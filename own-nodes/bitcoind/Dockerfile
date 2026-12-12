@@ -3,12 +3,13 @@
 # bitcoin-core/guix.sigs at a pinned commit). The Docker Hub images of Bitcoin Core are unofficial and say so; this node feeds our
 # services chain data, so the binary is checked here rather than trusted.
 #
+# electrs 0.12 needs Core 31 or newer (partial block reads over REST), so keep this at 31+.
 # Bumping: set BTC_VERSION, read the x86_64 line of https://bitcoincore.org/bin/bitcoin-core-<v>/SHA256SUMS into BTC_SHA256, and move
 # SIGS_COMMIT to the current head of bitcoin-core/guix.sigs. The build fails (it does not warn) when any of the checks does.
 FROM debian:bookworm-slim AS fetch
-ARG BTC_VERSION=30.5
-ARG BTC_SHA256=593de13690ea3ef15e7ac3a695cc60ca9c2d576a184aeec69c69f458c7707568
-ARG SIGS_COMMIT=93aacee89333de43a96e7d128baa84e737c41b0b
+ARG BTC_VERSION=31.3
+ARG BTC_SHA256=864a06a5106e437a1b87b3c048cd7f14ee6140555262aae9d0e9e3b7bea87568
+ARG SIGS_COMMIT=3edb056457ae6ae698caa2e85c8c3ad636372471
 ARG MIN_GOOD=5
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg && rm -rf /var/lib/apt/lists/*
 WORKDIR /w

@@ -7,7 +7,8 @@
 #   curl -fsSL https://tacit.finance/prove.sh | sh -s -- --status          is it running, what the pool has, what the address earned
 #   curl -fsSL https://tacit.finance/prove.sh | sh -s -- --uninstall       stop it and take it away
 #
-# Apple-silicon Macs and x86-64 Linux (Ubuntu 22.04, Debian 12 or newer), and so Windows through WSL 2: run it in the Ubuntu window. Where
+# Apple-silicon Macs, and x86-64 and arm64 Linux (Ubuntu 22.04, Debian 12 or newer; an arm64 build runs on the CPU only, so on a Mac the
+# native build is the faster one), and so Windows through WSL 2: run it in the Ubuntu window. Where
 # systemd's user manager is not running (WSL with systemd off, a container) it runs in the background instead, until the computer stops.
 # The whole script is one function called on the last line, so a download cut short runs nothing.
 # Environment: TACIT_PROVER_NO_SERVICE=1 installs the program and stops there (run it by hand: tacit-prover mine 0x...); TACIT_PROVER_HOME
@@ -16,9 +17,10 @@
 
 set -eu
 
-PIN_TAG=tacit-prover-v0.6.9
-PIN_MACOS_ARM64=b9c21e5a28959853408f8f00e6fa2145284b6c068cfd9ddbcc87a2fb6f7c7b3f
-PIN_LINUX_X86_64=1bc888a8be68465fd5841e97bc1cf4d6c6ce06abab444a151930bba112b11f3c
+PIN_TAG=tacit-prover-v0.7.1
+PIN_MACOS_ARM64=aaede6d0c9fe3c3a6fb735047ff0f4d98f5caa40c269a8f4bdcc0dbaa284b33e
+PIN_LINUX_X86_64=92f4a523c609242456b0d891c1761aaf76a636e811f83f0482da594e2776f9d2
+PIN_LINUX_AARCH64=dfc843a9fc0e6b0223712b132e6674b9e3a1e87c4ea36d7693b42c99111e27e7
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'note: %s\n' "$*" >&2; }
@@ -47,7 +49,8 @@ platform() {
     Linux)
       case $arch in
         x86_64|amd64) PLAT=linux-x86_64 ;;
-        *) die "there is no Linux build for $arch yet, only for x86-64." ;;
+        aarch64|arm64) PLAT=linux-aarch64 ;;
+        *) die "there is no Linux build for $arch, only for x86-64 and arm64." ;;
       esac
       check_glibc
       # WSL 1 has no Linux kernel of its own (its version line says Microsoft with a capital M, WSL 2's says microsoft-standard-WSL2).
@@ -55,7 +58,7 @@ platform() {
         warn "this looks like WSL 1, and tacit-prover is made for WSL 2. In PowerShell: wsl --set-version ${WSL_DISTRO_NAME:-Ubuntu} 2"
       fi ;;
     MINGW*|MSYS*|CYGWIN*) die "this does not run in Git Bash. On Windows, install WSL 2 (in PowerShell: wsl --install), open Ubuntu from the Start menu, and run the command there." ;;
-    *) die "tacit-prover has builds for Apple-silicon Macs and x86-64 Linux; this is $os $arch." ;;
+    *) die "tacit-prover has builds for Apple-silicon Macs and x86-64 and arm64 Linux; this is $os $arch." ;;
   esac
 }
 
@@ -63,6 +66,7 @@ pin_for() {
   case $1 in
     macos-arm64) printf '%s' "$PIN_MACOS_ARM64" ;;
     linux-x86_64) printf '%s' "$PIN_LINUX_X86_64" ;;
+    linux-aarch64) printf '%s' "$PIN_LINUX_AARCH64" ;;
   esac
 }
 

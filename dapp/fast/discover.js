@@ -4,9 +4,9 @@
 //   const list = await discoverProviders({ providers, boards })                         who there is to bridge with
 
 import { makeHttpCounter } from '/fastbridge-http.js';
-import { termsOf } from '/fastbridge-client.js?cb=8b4b5fae';
-import { readProviders } from '/fastbridge-mailbox.js?cb=9003c49b';
-import { makeBoardClient } from '/fastbridge-board-client.js?cb=129356b4';
+import { termsOf } from '/fastbridge-client.js?cb=50dcff07';
+import { readProviders } from '/fastbridge-mailbox.js?cb=ac593593';
+import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
 
 // The terms of the other direction (private TAC sent for TAC on Bitcoin), from an ad that has them. A provider that sells only the one way has no `reverse`.
 export const reverseTermsOf = (r) => ({
@@ -15,7 +15,7 @@ export const reverseTermsOf = (r) => ({
 });
 
 // Every provider there is to bridge with: the ones that serve HTTP (checked against the key the page pins for each) and the ones on the
-// boards (their ads, checked). One entry for each provider key, the one that serves HTTP first.
+// boards (their ads, checked). One entry for each provider key, the one that serves HTTP first (reached through its board ad when it has one).
 // What a provider swaps is named by its ad (or its /info): the asset it takes on Bitcoin and the one it pays in the pool. The bridge page lists only providers of TAC for TAC
 // (the default `assets`), so a provider of another pair on the same board (Bitcoin for ETH, dapp/fastbridge-pair.js) is never taken for one that bridges TAC, with its
 // amounts read in the wrong unit; a page of another pair names its own. A provider that names no asset (an ad from before they were named) is taken as TAC's.
@@ -23,31 +23,53 @@ export const TAC_PAIR = { btcAsset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194ef
 const bare = (h) => String(h == null ? '' : h).replace(/^0x/, '').toLowerCase();
 const assetsOf = (x, want) => {
   const a = { btcAsset: bare(x.btcAsset), evmAsset: bare(x.evmAsset) };
+  if (want.named && (!a.btcAsset || !a.evmAsset)) return null;   // a pair that is not TAC's takes only a provider that names both
   return (!a.btcAsset || a.btcAsset === bare(want.btcAsset)) && (!a.evmAsset || a.evmAsset === bare(want.evmAsset)) ? { btcAsset: a.btcAsset || bare(want.btcAsset), evmAsset: a.evmAsset || bare(want.evmAsset) } : null;
 };
 
 export async function discoverProviders({ providers = [], boards = [], fetchImpl = (...a) => fetch(...a), now, assets = TAC_PAIR }) {
   const out = [];
+  let reached = 0; // providers and boards that answered at all: none of them means "not reached", which is not "none online"
   await Promise.all(providers.map(async (p) => {
     try {
-      const i = await makeHttpCounter({ base: p.base, fetchImpl }).info();
+      // the other direction's terms, read beside the forward ones: a provider that sells only one way answers no /reverse/info, and is listed without them
+      const [i, ri] = await Promise.all([
+        makeHttpCounter({ base: p.base, fetchImpl }).info(),
+        fetchImpl(`${String(p.base).replace(/\/$/, '')}/reverse/info`, { signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+      reached++;
       const claimPub = String(i.claimPub || '').toLowerCase(), a = assetsOf(i, assets);
       if (p.claimPub && p.claimPub.toLowerCase() !== claimPub) return;
       if (!a) return;
-      out.push({ id: claimPub, name: p.name || 'Provider', ref: { kind: 'http', base: p.base, claimPub }, terms: termsOf(i), assets: a, http: true });
+      let reverse = null;
+      try { if (ri && ri.direction === 'out' && bare(ri.btcAsset) === a.btcAsset && bare(ri.evmAsset) === a.evmAsset) reverse = reverseTermsOf(ri); } catch { reverse = null; }
+      out.push({ id: claimPub, name: p.name || 'Provider', ref: { kind: 'http', base: p.base, claimPub }, terms: termsOf(i), assets: a, http: true, ...(reverse ? { reverse } : {}) });
     } catch { /* a provider that does not answer is not listed */ }
   }));
   await Promise.all(boards.map(async (boardBase) => {
     try {
-      for (const p of await readProviders({ board: makeBoardClient({ base: boardBase, fetchImpl }), ...(now ? { now } : {}) })) {
+      const listed = await readProviders({ board: makeBoardClient({ base: boardBase, fetchImpl }), ...(now ? { now } : {}) });
+      reached++;
+      for (const p of listed) {
         const a = assetsOf(p.ad, assets);
         if (!a) continue;
         out.push({ id: p.id, name: p.name, ref: { kind: 'mailbox', boardBase, gateway: p.ad.gateway, claimPub: p.ad.claimPub }, terms: termsOf(p.ad), assets: a, ...(p.ad.reverse ? { reverse: reverseTermsOf(p.ad.reverse) } : {}) });
       }
     } catch { /* a board that does not answer has no providers here */ }
   }));
+  // A provider that serves HTTP and also has a checked ad on a board under the same key and assets keeps its HTTP terms and its `http` mark,
+  // and is called through the board's mailbox (the request sealed to its gateway), so a swap's calls do not go from the browser to its host.
+  for (const h of out) {
+    if (!h.http) continue;
+    const twin = out.find((m) => m.ref.kind === 'mailbox' && bare(m.ref.claimPub) === bare(h.ref.claimPub) && m.ref.gateway
+      && m.assets.btcAsset === h.assets.btcAsset && m.assets.evmAsset === h.assets.evmAsset);
+    if (twin) h.ref = { ...twin.ref };
+  }
   const seen = new Set();
-  return out.sort((a, b) => (b.http ? 1 : 0) - (a.http ? 1 : 0)).filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)));
+  const list = out.sort((a, b) => (b.http ? 1 : 0) - (a.http ? 1 : 0)).filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)));
+  // (list.reached: false when there was something to ask and nothing answered; not enumerable, so the list reads as before everywhere else)
+  Object.defineProperty(list, 'reached', { value: reached > 0 || !(providers.length + boards.length), enumerable: false });
+  return list;
 }
 
 // A provider's defaults, in base units of TAC (8 places): 0.30% and 1 TAC, from 10 to 1,000 TAC.

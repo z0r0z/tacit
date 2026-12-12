@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The admin deploy pages (dapp/admin/{proof-market,gas-relay,tacit-chain,token-pools}) and the signer of the /sats/ ETH panel, offline: a stub
+// The admin deploy pages (dapp/admin/{gas-relay,tacit-chain,token-pools}) and the signer of the /sats/ ETH panel, offline: a stub
 // wallet (EIP-1193), a stub JSON-RPC node and one headless Chromium, nothing leaves the machine. What the pages are held to:
 //   - a deploy goes out only after the wallet's chain is read again, and never on another chain
 //   - Deploy is off while a deploy runs, so a second click is not a second wallet prompt
@@ -30,7 +30,7 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 
 // ── the pages' keccak-256 against noble's ──
 console.log('\nkeccak-256 in the deploy pages');
-for (const page of ['proof-market', 'gas-relay', 'tacit-chain']) {
+for (const page of ['gas-relay', 'tacit-chain']) {
   const html = readText(`admin/${page}/index.html`), a = html.indexOf('function keccak256(msg)'), b = html.indexOf('const hashOfCode', a);
   const keccak256 = new Function(`${html.slice(a, b)}\nreturn keccak256;`)();
   const lens = [0, 1, 31, 32, 33, 134, 135, 136, 137, 271, 272, 273, 20615, ...Array.from({ length: 24 }, () => Math.floor(Math.random() * 600))];
@@ -38,7 +38,7 @@ for (const page of ['proof-market', 'gas-relay', 'tacit-chain']) {
   ok(bad.length === 0, `${page}: ${lens.length} inputs, from empty to 20 KB, across the 136-byte block edge${bad.length ? ' (bad lengths ' + bad + ')' : ''}`);
 }
 console.log('\nthe pages\' CSP hashes');
-for (const page of ['proof-market', 'gas-relay', 'tacit-chain', 'token-pools']) {
+for (const page of ['gas-relay', 'tacit-chain', 'token-pools']) {
   const html = readText(`admin/${page}/index.html`), { createHash } = await import('node:crypto');
   const want = 'sha256-' + createHash('sha256').update(scriptOf(html)).digest('base64');
   ok(html.includes(`script-src '${want}'`), `${page}: the CSP pins the script as it is (run node build/build.mjs if not)`);
@@ -105,7 +105,7 @@ async function open(pagePath, opts, run) {
 }
 const scenario = (pagePath, name, opts, run) => { console.log(`\n${pagePath} · ${name}`); return open(pagePath, opts, run); };
 
-for (const pagePath of ['admin/proof-market', 'admin/gas-relay', 'admin/tacit-chain']) {
+for (const pagePath of ['admin/gas-relay', 'admin/tacit-chain']) {
   await scenario(pagePath, 'a normal deploy: one send, on the kit chain', {}, async ({ view, connect, page, sent }) => {
     let v = await view(); ok(v.label === 'not deployed', `reads 'not deployed' (${v.label})`);
     await connect(); v = await view(); ok(v.go && !v.go.disabled, 'Deploy is on once the wallet is on the kit chain');

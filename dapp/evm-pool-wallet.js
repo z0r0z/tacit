@@ -17,14 +17,21 @@
 import { secp, keccak_256, sha256, hmac, concatBytes } from './vendor/tacit-deps.min.js';
 import { makeBtcShieldedPool } from './btc-shielded-pool.js';
 import { poolAsset, extDataHash } from './evm-pool-zk.js';
+import { L_BJJ } from './btc-pool-zk.js';
 import { sharedSecrets } from './evm-pool-scan.js';
 import { relaysOf, orderQuotes, QUOTE_MS } from './evm-pool-relays.js';
+import { resolveTarget, stealthExitFor, ethMetadata, announceCalldata, ANNOUNCER as STEALTH_ANNOUNCER } from './stealth-withdraw.js';
 import { collectQuotes } from './evm-pool-open-relays.js';
 export { jsonRpc } from './json-rpc.js';
 import { depositIntent, receiveKeys, receivedNote, receiveBoxAddress, sweepWitness, callIntent, callEscrowAddress, callIntentJson, callIntentAbi, CALL_INTENT_SIG, calldata, selector, abiEncode, bridgeEthCall, L2_BRIDGES, RECEIVE_FEE_BPS, RECEIVE_INDEX } from './evm-pool-gateway.js';
 
 export const MEMO_LEN = 65;
 const REFUND_GAP = 20;
+// Refund boxes in a range of their own, from REFUND_BASE, as tacit.wei takes them (its escrows' refunds): watched here too, so a refund it took is found.
+export const REFUND_BASE = 1 << 20;
+// The one receive box a deposit box's refund goes to (intoRefundBox): a fixed index outside both sequential ranges, always watched, so a refund
+// paid to it is found from the key alone however many deposit boxes were made and never refunded.
+export const INTO_REFUND_INDEX = 1 << 21;
 const te = new TextEncoder();
 const TAG_AEAD = te.encode('tacit-evm-pool-aead-v1');
 const TAG_MAC = te.encode('tacit-evm-pool-aead-tag-v1');
@@ -141,6 +148,24 @@ export function sealNote(zk, { to, value, asset, e = randomScalar() }) {
   return { v, npk: o.npk, rho: o.rho, leaf: zk.leafOf(asset, v, o.npk, o.rho), memo: concatBytes(G.multiply(BigInt(e)).toRawBytes(true), seal(s, v)) };
 }
 
+// A note to oneself in the self form (a root's: keys.pq): 65 bytes, shaped as a classical memo, opened only with the root.
+export function sealSelf(zk, { keys, value, asset, e = randomScalar() }) {
+  const v = BigInt(value);
+  if (v < 0n || v >= VMAX) throw new Error('evm-pool-wallet: value must be below 2^120');
+  const pk = G.multiply(BigInt(e)).toRawBytes(true), s = selfS(keys.pq.self, pk), o = zk.outputKeys(keys.A, keys.N, s);
+  return { v, npk: o.npk, rho: o.rho, leaf: zk.leafOf(asset, v, o.npk, o.rho), memo: concatBytes(pk, seal(s, v)) };
+}
+// A note in the hybrid form to `to` ({ V, A, N }) whose ML-KEM-768 key is `ek`: 1,153 bytes. `encaps(ek, m)` → { ct, ss } (evm-pool-pq.js); `ent`, the
+// sender's randomness key (keys.pq.ent), makes m from the one-time key, else m is random.
+export function sealHybrid(zk, { to, ek, value, asset, e = randomScalar(), ent = null, encaps }) {
+  const v = BigInt(value);
+  if (v < 0n || v >= VMAX) throw new Error('evm-pool-wallet: value must be below 2^120');
+  const pk = G.multiply(BigInt(e)).toRawBytes(true), dh = to.V.multiply(BigInt(e)).toRawBytes(true);
+  const m = ent ? hmac(sha256, ent, concatBytes(te.encode('tacit-evm-pool-kem-m-v1'), pk)) : crypto.getRandomValues(new Uint8Array(32));
+  const { ct, ss } = encaps(ek, m), s = hybridS(dh, ss, ct, pk), o = zk.outputKeys(to.A, to.N, s);
+  return { v, npk: o.npk, rho: o.rho, leaf: zk.leafOf(asset, v, o.npk, o.rho), memo: concatBytes(ct, pk, seal(s, v)) };
+}
+
 const memoBytes = (memo) => (memo instanceof Uint8Array ? memo : unhex(memo));
 function opened(zk, keys, s, sealed, { leaf, asset }) {
   const v = open(s, sealed);
@@ -150,23 +175,47 @@ function opened(zk, keys, s, sealed, { leaf, asset }) {
   return { v, rho: o.rho, sk: o.sk, nk: o.nk, npk: o.npk, s };
 }
 
+// Post-quantum memos, as tacit.wei makes them (evm-pool-pq.js has the keys; `keys.pq` is that key set, or absent). Both open only with the root:
+//   self    65 bytes, shaped as a classical memo: a note to oneself.        s = 0x04 ‖ HMAC(self, "tacit-evm-pool-s-self-v1" ‖ pk_eph)
+//   hybrid  1,153 bytes = kem_ct (1,088) ‖ pk_eph (33) ‖ ct (16) ‖ tag (16).  s = 0x01 ‖ SHA-256("tacit-evm-pool-s-v2" ‖ compress(v·pk_eph) ‖ ML-KEM shared secret ‖ kem_ct ‖ pk_eph)
+// The value is sealed under s and the note's keys come from s as in a classical memo, so a note found either way is spent as any other.
+export const PQ_MEMO = 1153;
+// The saved state's suffix for a wallet with a root (empty without one): ':pq' and the first 8 bytes of its ML-KEM key's hash.
+export const pqTag = (keys) => (keys?.pq?.hash ? ':pq' + hex(keys.pq.hash).slice(2, 18) : '');
+const KEM_CT = 1088;
+export const selfS = (self, pk) => concatBytes(Uint8Array.of(4), hmac(sha256, self, concatBytes(te.encode('tacit-evm-pool-s-self-v1'), pk)));
+export const hybridS = (dh, ss, ct, pk) => concatBytes(Uint8Array.of(1), sha256(concatBytes(te.encode('tacit-evm-pool-s-v2'), dh, ss, ct, pk)));
+// The memo's one-time key: a classical or self memo's first 33 bytes, a hybrid one's after its ML-KEM ciphertext (read only with a root).
+const memoKey = (m, pq) => (m.length === MEMO_LEN ? m.subarray(0, 33) : pq && m.length === PQ_MEMO ? m.subarray(KEM_CT, KEM_CT + 33) : null);
+// A memo opened with `dh` (the one-time key times the view key): hybrid, else classical and then, with a root, the self form.
+function openedAny(zk, keys, dh, m, item) {
+  const body = m.subarray(m.length - 32);
+  if (m.length === PQ_MEMO) {
+    const ct = m.subarray(0, KEM_CT);
+    let ss;
+    try { ss = keys.pq.decaps(ct); } catch { return null; }
+    return opened(zk, keys, hybridS(dh, ss, ct, m.subarray(KEM_CT, KEM_CT + 33)), body, item);
+  }
+  return opened(zk, keys, dh, body, item) || (keys.pq ? opened(zk, keys, selfS(keys.pq.self, m.subarray(0, 33)), body, item) : null);
+}
+
 // The owned note behind (memo, leaf), or null: { v, rho, sk, nk, npk, s }.
 export function openNote(zk, keys, item) {
-  const m = memoBytes(item.memo);
-  if (m.length !== MEMO_LEN) return null;
-  let s;
-  try { s = secp.ProjectivePoint.fromHex(m.subarray(0, 33)).multiply(keys.v).toRawBytes(true); } catch { return null; }
-  return opened(zk, keys, s, m.subarray(33), item);
+  const m = memoBytes(item.memo), pk = memoKey(m, keys.pq);
+  if (!pk) return null;
+  let dh;
+  try { dh = secp.ProjectivePoint.fromHex(pk).multiply(keys.v).toRawBytes(true); } catch { return null; }
+  return openedAny(zk, keys, dh, m, item);
 }
 
 // openNote for each of [{ memo, leaf, asset }], with the shared secrets computed as one batch.
 export function openNotes(zk, keys, items) {
   const ms = items.map((it) => memoBytes(it.memo));
   const live = [];
-  ms.forEach((m, i) => { if (m.length === MEMO_LEN) live.push(i); });
-  const ss = sharedSecrets(keys.v, live.map((i) => ms[i].subarray(0, 33)));
+  ms.forEach((m, i) => { if (memoKey(m, keys.pq)) live.push(i); });
+  const ss = sharedSecrets(keys.v, live.map((i) => memoKey(ms[i], keys.pq)));
   const out = items.map(() => null);
-  live.forEach((i, j) => { if (ss[j]) out[i] = opened(zk, keys, ss[j], ms[i].subarray(33), items[i]); });
+  live.forEach((i, j) => { if (ss[j]) out[i] = openedAny(zk, keys, ss[j], ms[i], items[i]); });
   return out;
 }
 
@@ -178,8 +227,12 @@ export function openNotes(zk, keys, items) {
 // from the key alone, to prove the payment to anyone who knows the recipient's address (verifyPayment). Deposits
 // have no input and use a random e.
 export const PAYMENT_ATTEMPTS = 16;
+// With a post-quantum root the key behind it is the root's (keys.pq.eph), as tacit.wei has it: the view key comes from the key whose public half is in
+// the address, so one-time keys made from it would let whoever solves that key find every spend of this wallet.
+// A root kept for reading only (keys.pq.write false: see pq-keys.js) leaves them as they were.
+export const pqWrites = (keys) => (keys?.pq && keys.pq.write !== false ? keys.pq : null);
 export function paymentKey(keys, { chainId, nf, k, attempt = 0 }) {
-  const key = sha256(concatBytes(TAG_EPH, word(keys.v)));
+  const key = pqWrites(keys)?.eph ?? sha256(concatBytes(TAG_EPH, word(keys.v)));
   const msg = concatBytes(word(BigInt(chainId)), word(BigInt(nf)), Uint8Array.of(k), attempt ? Uint8Array.of(attempt) : new Uint8Array());
   const e = toBig(hmac(sha256, key, msg)) % N_SECP;
   if (!e) throw new Error('evm-pool-wallet: degenerate payment key');
@@ -197,6 +250,18 @@ export function verifyPayment(zk, keys, { to, e, memo, leaf, asset }) {
   return zk.leafOf(asset, v, o.npk, o.rho) === BigInt(leaf) ? v : null;
 }
 
+// The keys of a post-quantum root's receive box `i` (keys.pq), as tacit.wei derives them: s = 0x05 ‖ HMAC(pq.box, be32(i)). → { npk, sk, nk, s, … }
+export function pqReceiveKeys(zk, keys, i) {
+  return keep(RECV_KEYS, `pq:${hex(keys.pq.hash)}:${i}`, () => { const s = concatBytes(Uint8Array.of(5), hmac(sha256, keys.pq.box, word(BigInt(i)))); return { ...zk.ownedKeys(keys.zkWallet, s), s }; });
+}
+// A recipient with its post-quantum key put on: `pq` { kemHash (32 bytes), ek (1,184, checked against the hash) or null, encaps }.
+const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+export function withPq(r, pq) {
+  if (!pq?.kemHash) return r;
+  r.kemHash = pq.kemHash;
+  if (pq.ek && pq.encaps && pq.kemHashOf && sameBytes(pq.kemHashOf(pq.ek), pq.kemHash)) { r.ek = pq.ek; r.encaps = pq.encaps; }
+  return r;
+}
 // A recipient from a Secret Sats address string.
 const RECIPIENTS = new Map();
 export function recipientOf(keys, address) {
@@ -211,9 +276,18 @@ export function recipientOf(keys, address) {
   return { ...r };
 }
 
+// Receive-box keys and addresses, kept across wallet instances: each box's keys take two scalar multiplications, and the
+// boxes a wallet watches are derived again by every wallet made for the same key (token pools, a chain switch, the worker).
+const RECV_KEYS = new Map(), RECV_BOXES = new Map();
+const keep = (m, k, make) => { let r = m.get(k); if (r === undefined) { r = make(); if (m.size >= 4096) m.delete(m.keys().next().value); m.set(k, r); } return r; };
+const recvKeys = (zk, w, i) => keep(RECV_KEYS, `${w.a}:${w.n}:${i}`, () => receiveKeys(zk, w, i));
+const recvBox = (npk, router) => keep(RECV_BOXES, `${npk}:${router}`, () => receiveBoxAddress(npk, RECEIVE_FEE_BPS, router));
+
 // ── chain ──
 
 const TRANSACT_TOPIC = hex(keccak_256(te.encode('Transact(bytes32,bytes32,bytes32,bytes32,uint256,bytes32,address,int256,address,uint256,bytes,bytes)')));
+const RAN_TOPIC = { call: hex(keccak_256(te.encode('CallExecuted(address,address)'))), wrap: hex(keccak_256(te.encode('WrapBoxCompleted(address,address)'))) };
+const HELD_KEPT = 200;
 const RECEIVED_TOPIC = hex(keccak_256(te.encode('Received(address,uint256,uint256,uint256,uint256,uint256)')));
 
 // A reader over `rpc` (a jsonRpc) for several wallets reading one chain at once: the calls they make within `wait` ms go to the
@@ -234,6 +308,8 @@ export function batchedRpc(rpc, { wait = 15, max = 40 } = {}) {
   };
   const call = (method, params = [], opts) => (opts ? rpc(method, params, opts) : new Promise((ok, no) => { q.push({ method, params, ok, no }); t ||= setTimeout(flush, wait); }));
   call.batch = rpc.batch;
+  // the node that answered last, as jsonRpc names it (readNew compares the nodes that named the tip and answered the logs)
+  Object.defineProperty(call, 'node', { get: () => rpc.node });
   return call;
 }
 
@@ -318,6 +394,13 @@ function routerBoxAt(router, salt) {
 export const wrapBoxAddress = (intent, router) => routerBoxAt(router, keccak_256(abiEncode(['bytes32', { tuple: WRAP_TYPES }], [WRAP_TAG, wrapValues(intent)])));
 export const depositBoxAddress = (intent, router) => routerBoxAt(router, keccak_256(abiEncode(['bytes32', { tuple: DEPOSIT_TYPES }], [DEPOSIT_TAG, depositValues(intent)])));
 // V1's tETH (native ETH) asset id and its unit: a wrap amount is a whole number of 1e10 wei.
+// The call intent of a stealth withdrawal from an ETH pool (api.withdrawStealth): pay `amount` wei to the one-time address, then announce it
+// (ERC-5564, scheme 1 or ERC-8441 scheme 3, ETH metadata) from the escrow. `ex` is stealthExitFor's answer.
+export function stealthCallIntent(ex, amount, { refund, deadline, nonce }) {
+  const a = BigInt(amount), scheme = ex.announce.scheme ?? 1;
+  const data = announceCalldata(ex.to, ex.announce.ephemeralPublicKey, ethMetadata(ex.announce.viewTag, a), scheme);
+  return callIntent({ calls: [{ target: ex.to, value: a }, { target: STEALTH_ANNOUNCER, data }], refund, deadline, nonce });
+}
 export const V1_TETH_ASSET_ID = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const V1_UNIT = 10n ** 10n;
 const sweepData = (npk, feeBps, t) => calldata(`sweepReceive(uint256,uint16,${TX_SIG})`, ['uint256', 'uint16', { tuple: TX_TYPES }], [npk, feeBps, txValues(t)]);
@@ -424,11 +507,23 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   const ethOnly = (what) => { if (isToken) throw new Error(`${what} is for the ETH pools, not a token pool`); };
   const asset = poolAsset({ chainId: BigInt(chain.chainId), pool: chain.pool, token });
   const boxes = new Map();      // an index's address is fixed by the key, so each is derived once
-  const boxOf = (i) => { if (!boxes.has(i)) boxes.set(i, receiveBoxAddress(receiveKeys(zk, keys.zkWallet, i).npk, RECEIVE_FEE_BPS, chain.router)); return boxes.get(i); };
-  const box = boxOf(RECEIVE_INDEX);
+  const boxOf = (i) => { if (!boxes.has(i)) boxes.set(i, recvBox(recvKeys(zk, keys.zkWallet, i).npk, chain.router)); return boxes.get(i); };
+  // With a post-quantum root, boxes of the root's as tacit.wei makes them: s = 0x05 ‖ HMAC(pq.box, be32(i)). The classical ones come from the nullifier key,
+  // which the key in the address gives away, so whoever solves that key could find every classical box; these it cannot. Watched beside the classical ones.
+  const pqRecv = (i) => pqReceiveKeys(zk, keys, i);
+  const pqBoxOf = (i) => { const k = `q${i}`; if (!boxes.has(k)) boxes.set(k, recvBox(pqRecv(i).npk, chain.router)); return boxes.get(k); };
+  const boxKeys = (b) => (b.q ? pqRecv(b.i) : recvKeys(zk, keys.zkWallet, b.i));
+  // The boxes this wallet gives out: with a root its own (as tacit.wei gives out once it has the words), else the classical ones; `classical` asks
+  // for the classical box of an index even with a root (one given out before it, still watched).
+  // (a root kept for reading only gives out the classical ones, as before)
+  const giveKeys = (i, classical = false) => (pqWrites(keys) && !classical ? pqRecv(i) : recvKeys(zk, keys.zkWallet, i));
+  const giveBox = (i, classical = false) => (pqWrites(keys) && !classical ? pqBoxOf(i) : boxOf(i));
+  const box = giveBox(RECEIVE_INDEX);
   const topicOf = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
   const confirmations = chain.confirmations ?? 12;
-  const skey = `tacit-evm-pool-v1:${chain.chainId}:${chain.pool.toLowerCase()}:${keys.address}`;
+  // With a post-quantum root (keys.pq) the state is kept apart, under the key's hash: notes in post-quantum memos the wallet passed over before it had
+  // the root are found only by reading the history again with it, and a wallet without the root keeps its own state.
+  const skey = `tacit-evm-pool-v1:${chain.chainId}:${chain.pool.toLowerCase()}:${keys.address}${pqTag(keys)}`;
 
   // State: { block, tree (an incTree tracking each unspent owned note), notes (unspent), nextRefund }. The tree keeps
   // the pool's right edge and owned paths only, so state stays small however large the pool grows. A state begun at a
@@ -458,25 +553,40 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
 
   // Receive boxes watched: box 0 (the public receive address) and the refund boxes of call intents, indices 1 up
   // to REFUND_GAP past the next unused one, so a wallet restored from its seed alone still finds every refund.
-  const boxIndex = new Map();
-  const boxTopics = () => { for (let i = boxIndex.size; i < saved.nextRefund + REFUND_GAP; i++) boxIndex.set(topicOf(boxOf(i)), i); };
+  // Each box is { i, q }: q for a root's. With a root both kinds are watched at every index, and the refund range from REFUND_BASE (to REFUND_GAP past the
+  // last one used there, `nextRefundR`) as well.
+  const boxIndex = new Map(), boxDone = new Set();
+  const boxTopics = () => {
+    const at = (i) => { for (const q of keys.pq ? [false, true] : [false]) { const k = `${q ? 'q' : 'c'}${i}`; if (boxDone.has(k)) continue; boxDone.add(k); boxIndex.set(topicOf(q ? pqBoxOf(i) : boxOf(i)), { i, q }); } };
+    for (let i = 0; i < saved.nextRefund + REFUND_GAP; i++) at(i);
+    for (let j = 0; j < (saved.nextRefundR ?? 0) + REFUND_GAP; j++) at(REFUND_BASE + j);
+    at(INTO_REFUND_INDEX);
+  };
   // This wallet's receipts among `all`, the Received events of one read (a feed page, or a chain-log read). A box found
   // used moves the next unused one past it, and with it the boxes watched, so they are matched again until that stops:
   // a run of paid boxes longer than the gap is found in one read.
   function ours(all) {
     for (;;) {
       boxTopics();
-      const mine = all.filter((r) => boxIndex.has(r.box));
-      const next = mine.reduce((a, r) => Math.max(a, boxIndex.get(r.box) + 1), saved.nextRefund);
-      if (next === saved.nextRefund) return mine;
-      saved.nextRefund = next;
+      const mine = all.filter((r) => boxIndex.has(r.box)), idx = mine.map((r) => boxIndex.get(r.box).i);
+      const next = idx.filter((i) => i < REFUND_BASE).reduce((a, i) => Math.max(a, i + 1), saved.nextRefund);
+      const nextR = idx.filter((i) => i >= REFUND_BASE && i < INTO_REFUND_INDEX).reduce((a, i) => Math.max(a, i - REFUND_BASE + 1), saved.nextRefundR ?? 0);
+      if (next === saved.nextRefund && nextR === (saved.nextRefundR ?? 0)) return mine;
+      saved.nextRefund = next; saved.nextRefundR = nextR;
     }
   }
 
-  // Spend and nullifier keys of a stored note, from the wallet keys: never stored.
+  // Spend and nullifier keys of a stored note, from the wallet keys: never stored. An owned note's scalars are the wallet's
+  // plus the note's tweaks (as ownedKeys has them), without the public points ownedKeys also multiplies out.
+  const ownedScalars = (s) => {
+    if (!zk.noteTweaks) return zk.ownedKeys(keys.zkWallet, s);
+    const { tA, tN } = zk.noteTweaks(s), sk = (keys.zkWallet.a + tA) % L_BJJ, nk = (keys.zkWallet.n + tN) % L_BJJ;
+    if (sk === 0n || nk === 0n) throw new Error('btc-pool-zk: degenerate note key');
+    return { sk, nk };
+  };
   function withKeys(n) {
     if (n.nk) return n;
-    const k = n.kind === 'receive' ? receiveKeys(zk, keys.zkWallet, n.box ?? RECEIVE_INDEX) : zk.ownedKeys(keys.zkWallet, unhex(n.s));
+    const k = n.kind === 'receive' && !n.s ? recvKeys(zk, keys.zkWallet, n.box ?? RECEIVE_INDEX) : ownedScalars(unhex(n.s));      // a root's box keeps its s, as a memo's note does
     return { ...n, sk: k.sk.toString(), nk: k.nk.toString(), nf: zk.nullifier(k.nk, BigInt(n.leaf), n.index).toString() };
   }
   saved = { ...saved, notes: saved.notes.map(withKeys) };
@@ -532,9 +642,17 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   const rebuilt = () => {
     const behind = saved.block < saved.spentSeen;
     return {
-      ...blank(), attempts: saved.attempts, nextRefund: saved.nextRefund, recentSpent: saved.recentSpent,
+      ...blank(), attempts: saved.attempts, nextRefund: saved.nextRefund, nextRefundR: saved.nextRefundR ?? 0, recentSpent: saved.recentSpent,
       spentSeen: behind ? saved.spentSeen : saved.block, held: [...(behind ? saved.held ?? [] : []), ...saved.notes.map((n) => n.index)],
     };
+  };
+  // Starts the state over for a rebuild from the chain. In a `partial` wallet a state that held the whole history is read whole again (`whole`:
+  // from the pool's first block, not from a catch-up point), and the stored one stays until the new read is kept, so the notes behind the
+  // point never drop out of the balance or out of storage.
+  const rebuildWhole = () => {
+    const whole = partial && !saved.from;
+    saved = whole ? { ...rebuilt(), whole: true } : rebuilt(); view = null;
+    if (!whole) persist();
   };
 
   // Appends `transacts` to a copy of `state`, keeping a path for each leaf found to be ours: a memo that opens, or
@@ -577,11 +695,11 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     }
     tree.append(batch, track);
     for (const r of receipts) {
-      const i = boxIndex.get(r.box) ?? RECEIVE_INDEX;
-      const n = receivedNote(zk, keys.zkWallet, i, r);
+      const b = boxIndex.get(r.box) ?? { i: RECEIVE_INDEX, q: false }, i = b.i, rk = boxKeys(b);
+      const v = BigInt(r.value), rho = BigInt(r.rho);
       const leaf = leafAt.get(r.index) ?? -1n;
-      if (leaf < 0n || n.v === 0n || n.v < dustFloor || zk.leafOf(asset, n.v, receiveKeys(zk, keys.zkWallet, i).npk, n.rho) !== leaf) { tree.untrack(r.index); continue; }
-      notes.set(`${r.index}`, withKeys({ index: r.index, leaf: leaf.toString(), v: n.v.toString(), rho: n.rho.toString(), block: r.block, tx: r.tx, kind: 'receive', box: i }));
+      if (leaf < 0n || v === 0n || v < dustFloor || zk.leafOf(asset, v, rk.npk, rho) !== leaf) { tree.untrack(r.index); continue; }
+      notes.set(`${r.index}`, withKeys({ index: r.index, leaf: leaf.toString(), v: v.toString(), rho: rho.toString(), block: r.block, tx: r.tx, kind: 'receive', box: i, ...(b.q ? { s: hex(rk.s) } : {}) }));
     }
     // A spent note is dropped with its path; nullifiers that are not ours are not kept. It is remembered for a few days apart from
     // the notes (no balance, spend or merge reads that list): a day's holding reward is for the notes held at a snapshot, and
@@ -608,17 +726,20 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     return st;
   }
 
+  // The window narrows when a read fails for its size. A limit a node names holds for the rest of the read; a quarter taken on a vaguer
+  // answer (often an upstream timeout) widens again, doubling after every four windows read, as far as that limit.
   async function logs(address, topics, from, to) {
     const out = [];
-    let step = Number(chain.logChunk ?? 5000), busy = 0;
+    let cap = Number(chain.logChunk ?? 5000), step = cap, busy = 0, run = 0;
     for (let a = from; a <= to;) {
       const b = Math.min(to, a + step - 1);
       try {
         for (const l of await chain.rpc('eth_getLogs', [{ address, topics, fromBlock: '0x' + a.toString(16), toBlock: '0x' + b.toString(16) }])) out.push(l);
         a = b + 1; busy = 0;
+        if (step < cap && ++run >= 4) { step = Math.min(cap, step * 2); run = 0; }
       } catch (e) {
         const f = logFailure(e, step);
-        if (f?.step) { step = f.step; continue; }
+        if (f?.step) { if (f.step !== Math.max(1, Math.floor(step / 4))) cap = f.step; step = f.step; run = 0; continue; }
         if (f?.busy && ++busy <= 6) { await sleep(1500 * busy); continue; }
         throw e;
       }
@@ -669,7 +790,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
         if (size !== BigInt(next.tree.size)) throw new Error('feed leaves do not match the pool');
       }
       // `nextRefund` from the live state: a refund box taken while the page was read raised it past the snapshot's.
-      saved = { ...next, nextRefund: Math.max(next.nextRefund, saved.nextRefund) };
+      saved = { ...next, nextRefund: Math.max(next.nextRefund, saved.nextRefund), nextRefundR: Math.max(next.nextRefundR ?? 0, saved.nextRefundR ?? 0) };
       persist();
     }
   }
@@ -702,7 +823,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const at = saved.from;
       if (e?.tail || !/ out of order /.test(e?.message || '') || (!at && Date.now() - healedAt < 600_000)) throw e;
       healedAt = Date.now();
-      saved = rebuilt(); view = null; readAt = 0; persist();
+      rebuildWhole(); readAt = 0;
       const f = feed; feed = false;
       try { return await readNew(); }
       catch (e2) {
@@ -771,7 +892,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       if (!saved.from) return true;
       if (b.block !== saved.block) return false;
       if (b.tree.size !== saved.tree.size || b.tree.root !== saved.tree.root) { dropBack(); return false; }
-      saved = { ...b, notes: b.notes.map(withKeys), attempts: { ...b.attempts, ...saved.attempts }, nextRefund: Math.max(b.nextRefund, saved.nextRefund), pointed: saved.from };
+      saved = { ...b, notes: b.notes.map(withKeys), attempts: { ...b.attempts, ...saved.attempts }, nextRefund: Math.max(b.nextRefund, saved.nextRefund), nextRefundR: Math.max(b.nextRefundR ?? 0, saved.nextRefundR ?? 0), pointed: saved.from };
       // The unconfirmed tail of the last read goes onto the whole history as it was on the point's state, so a note younger
       // than `confirmations` stays in view, and can be chosen for a spend, across the join.
       try { view = tail.after === saved.block ? absorb(saved, tail.ts, tail.rs) : null; } catch { view = null; }
@@ -791,11 +912,11 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
 
   async function readNew(until = Infinity) {
     // Another wallet on this page, or another tab, has taken the whole history in place of a point: go on from that.
-    if (saved.from) { try { const s = loadState(store?.get(skey)); if (s && !s.from && s.block >= saved.from.block) { saved = { ...s, notes: s.notes.map(withKeys), attempts: { ...s.attempts, ...saved.attempts }, nextRefund: Math.max(s.nextRefund, saved.nextRefund) }; view = null; } } catch {} }
+    if (saved.from) { try { const s = loadState(store?.get(skey)); if (s && !s.from && s.block >= saved.from.block) { saved = { ...s, notes: s.notes.map(withKeys), attempts: { ...s.attempts, ...saved.attempts }, nextRefund: Math.max(s.nextRefund, saved.nextRefund), nextRefundR: Math.max(s.nextRefundR ?? 0, saved.nextRefundR ?? 0) }; view = null; } } catch {} }
     const tip = Number(BigInt(await chain.rpc('eth_blockNumber'))), tipNode = chain.rpc.node;
     const safe = Math.min(tip - confirmations, until);
     // Nothing read yet: the newest point the pool vouches for, the history behind it read later.
-    if (saved.block < Number(chain.deployBlock ?? 0) && !saved.tree.size && until === Infinity) {
+    if (saved.block < Number(chain.deployBlock ?? 0) && !saved.tree.size && until === Infinity && !saved.whole) {
       const pt = await readPoint(safe);
       if (pt) { saved = { ...saved, block: pt.block, tree: zk.incTree({ size: pt.size, root: pt.root.toString(), filled: pt.filled.map(String), tracked: {} }), notes: [], from: { size: pt.size, block: pt.block, root: pt.root.toString() } }; view = null; persist(); }
     }
@@ -820,7 +941,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
         if (size !== BigInt(next.tree.size)) throw new Error('the node\'s logs do not match the pool');
       }
       // `nextRefund` from the live state: a refund box taken during the read raised it past the snapshot's.
-      saved = { ...next, nextRefund: Math.max(next.nextRefund, saved.nextRefund) };
+      saved = { ...next, nextRefund: Math.max(next.nextRefund, saved.nextRefund), nextRefundR: Math.max(next.nextRefundR ?? 0, saved.nextRefundR ?? 0) };
       persist();
     }
     tail = { after: saved.block, ts: ts.filter((t) => t.block > kept), rs: rs.filter((r) => r.block > kept) };
@@ -863,9 +984,25 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // The relays this wallet may use: the chain's list and the one `keeper` it has always named (with the address pinned for that one). Each is pinned to
   // the address its quote must name. `current` is the first, which what is not a spend goes to (an intent, a receive box); a spend goes through the relay
   // its quote came from (`q.relay`), for its queue slot, its proof and its send.
+  const ownKeeper = typeof keeper === 'string' ? keeper.replace(/\/+$/, '').toLowerCase() : null;      // the relay this wallet was made with, not one from a list
   const relays = relaysOf({ keeper, keepers: chain.keepers, relayer: wantRelayer, pinned: realOrigin });
   if (!keeper && relays[0]) keeper = relays[0].url;
   let current = relays[0] || null;
+  // The relays whose own rules refused a kind of spend here ('call', a withdrawal that makes a call, or 'spend'): left out of that kind's quotes for a day,
+  // so the next one does not prove for a relay that will refuse it again. Kept for every wallet on this page, and in the store when there is one.
+  const RULED_KEY = 'tacit-evm-pool-ruled-relays-v1', RULED_MS = 24 * 3600e3;
+  const ruledKey = (relay, kind) => `${chain.chainId}:${kind}:${String(relay?.url || '').toLowerCase()}`;
+  const ruledAll = () => {
+    const m = (globalThis.__tacitRuledRelays ||= new Map());
+    if (!m.loaded && store) { m.loaded = true; try { for (const [k, t] of Object.entries(JSON.parse(store.get(RULED_KEY) || '{}'))) if (t > Date.now()) m.set(k, t); } catch { } }
+    return m;
+  };
+  const isRuled = (relay, kind) => (ruledAll().get(ruledKey(relay, kind)) || 0) > Date.now();
+  function markRuled(relay, kind) {
+    if (!relay?.url) return;
+    const m = ruledAll(); m.set(ruledKey(relay, kind), Date.now() + RULED_MS);
+    if (store) try { store.set(RULED_KEY, JSON.stringify(Object.fromEntries([...m].filter(([, t]) => t > Date.now())))); } catch { }
+  }
   function vetQuote(q, relay = current) {
     if (Number(q.chainId) !== Number(chain.chainId) || String(q.pool).toLowerCase() !== chain.pool.toLowerCase()) {
       throw new Error('the relayer quoted another chain or pool, so nothing was signed');
@@ -884,15 +1021,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     if (!r.ok) throw new Error(j.error || `relayer returned ${r.status}`);
     return path.startsWith('/quote') ? vetQuote(j, relay) : j;
   }
-  // History is read from any relay that answers, the one that did last first; it does not move the relay a spend goes through.
-  let feedAt = 0;
+  // History is read only from the relay this wallet was made with; listed relays serve quotes and sends. When that relay does not answer, or there is
+  // none, the read fails and the chain-log scan reads the same blocks.
   async function feedGet(path, tries) {
-    if (relays.length < 2) return keeperGet(path, tries);
-    let first = null;
-    for (const relay of [...relays.slice(feedAt), ...relays.slice(0, feedAt)]) {
-      try { const j = await keeperGet(path, tries, relay); feedAt = relays.indexOf(relay); return j; } catch (e) { first ||= e; }
-    }
-    throw first;
+    const own = ownKeeper && relays.find((e) => e.url.toLowerCase() === ownKeeper);
+    if (!own) throw new Error('no relay of this wallet\'s own serves its history');
+    return keeperGet(path, tries, own);
   }
   async function keeperPost(path, body, relay = current) {
     const r = await keeperFetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, 4, relay);
@@ -1027,6 +1161,43 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   }
   const releaseSlot = (id, relay = current) => keeperPost('/cancel', { reservation: id }, relay).catch(() => {});
 
+  // The intent of each call escrow or wrap box this wallet pays, kept sealed from before it is sent: it is what runs the box (executeCall,
+  // completeWrap) or returns it after its deadline. Kept apart from the synced state, which a rescan rebuilds, and from the post-quantum state key.
+  const hkey = `tacit-evm-pool-held-v1:${chain.chainId}:${chain.pool.toLowerCase()}:${keys.address}`;
+  let heldHere = [];                                             // without a store, for this visit
+  const keptIntents = () => {
+    if (!store) return heldHere;
+    try { return JSON.parse(openState(keys.v, store.get(hkey)) || '[]'); } catch { return []; }
+  };
+  const decimals = (o) => JSON.parse(JSON.stringify(o, (k, v) => (typeof v === 'bigint' ? v.toString() : v)));
+  const callFrom = (j) => ({ ...j, calls: j.calls.map((c) => ({ ...c, value: BigInt(c.value), amount: BigInt(c.amount) })), minOuts: j.minOuts.map(BigInt), deadline: BigInt(j.deadline), nonce: BigInt(j.nonce) });
+  const wrapFrom = (j) => ({ ...j, amount: BigInt(j.amount), tip: BigInt(j.tip), deadline: BigInt(j.deadline), nonce: BigInt(j.nonce) });
+  function keepIntent(kind, boxAt, intent) {
+    const all = [{ kind, box: boxAt, intent: decimals(intent) }, ...keptIntents().filter((r) => String(r.box).toLowerCase() !== boxAt.toLowerCase())].slice(0, HELD_KEPT);
+    if (!store) { heldHere = all; return; }
+    const text = sealState(keys.v, JSON.stringify(all));
+    let kept = false;
+    try { store.set(hkey, text); kept = store.get(hkey) === text; } catch {}
+    if (!kept) throw Object.assign(new Error('This browser would not keep the record needed to recover this payment, so nothing was sent. Free some site storage and try again.'), { said: true });
+  }
+  // The pool asset at `at`, in wei or the token's base units.
+  const boxBalance = async (at, block = 'latest') => BigInt(isToken
+    ? await chain.rpc('eth_call', [{ to: token, data: calldata('balanceOf(address)', ['address'], [at]) }, block])
+    : await chain.rpc('eth_getBalance', [at, block]));
+  const stillHeld = (cause, at, hash) => Object.assign(new Error('The funds left your private balance but the next step did not run. They are not lost: open ' + (isToken ? 'tacit.finance/pay/eth/?chains=all with this key, choose the token,' : 'tacit.finance/pay/eth with this key') + ' and finish it there. Do not send it again.'), { said: true, maybeSent: true, escrow: at, hash, cause });
+  // Sends a withdrawal into `at` and answers its hash only when the router's own log says it ran what the box was for, or the box holds nothing.
+  async function ranInto(kind, at, send) {
+    let h;
+    try { h = await send(); }
+    catch (e) { if (await boxBalance(at).then((v) => v > 0n, () => false)) throw stillHeld(e, at); throw e; }
+    const rc = await chain.rpc('eth_getTransactionReceipt', [h]).catch(() => null);
+    if (!rc) return h;                                           // not shown yet: held() finds it if it did not run
+    const ran = (rc.logs || []).some((l) => String(l.address).toLowerCase() === String(chain.router).toLowerCase()
+      && String(l.topics?.[0]).toLowerCase() === RAN_TOPIC[kind] && l.topics[1] != null && BigInt(l.topics[1]) === BigInt(at));
+    if (!ran && await boxBalance(at, rc.blockNumber ?? 'latest').catch(() => boxBalance(at).catch(() => 0n)) > 0n) throw stillHeld(null, at, h);
+    return h;
+  }
+
   // true once mined, false if it reverted, 'unseen' on no answer in time (truthy: it may still land; sync will tell). A spend
   // counts only when the receipt carries the pool's Transact for its nullifiers, so a hash for some other transaction is not
   // taken as this payment.
@@ -1090,11 +1261,29 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   async function transact(args) {
     try { return await transactOnce(args); } finally { for (const n of args.ins) claimed.delete(n.nf); }
   }
-  async function transactOnce({ ins, outs, extAmount = 0n, recipient = ZERO, q = null, extra = {}, selfCall = null, ahead = null, onStep = () => {}, onSend = null, onSent = null }) {
+  // The memos of a transaction's outputs, as tacit.wei seals them. With a root (keys.pq) an output to oneself takes the self form; an output to an address
+  // whose ML-KEM key is known (its `ek`, with `encaps`) takes the hybrid form, and so does every other output of that transaction (the change to one's own
+  // ML-KEM key; a classical memo where the sender has no root), so lengths do not tell the payment from the change. chain.pqWrite() false (the pay
+  // registry's bit 7) stops the hybrid form only. A payee whose address names an ML-KEM key gets an ordinary memo only when the caller says so (`plain`):
+  // its key not here, or hybrid memos stopped, throws an error marked pqPlain, before anything is proved.
+  const mineTo = (to) => to === self || (!!to?.V && to.V.equals(keys.V));
+  function sealOuts(outs, eOf, plain = false) {
+    const on = chain.pqWrite ? chain.pqWrite() : true, pq = pqWrites(keys);      // the sender's own forms only where it writes with its root
+    if (!plain && outs.some((o) => o && !mineTo(o.to) && o.to.kemHash && (!o.to.ek || !o.to.encaps || !on))) throw Object.assign(new Error('This page cannot seal to their post-quantum key right now, so nothing was sent. It can still go unsealed: it reaches them, just not sealed against a future quantum computer.'), { pqPlain: true });
+    const hyTo = on ? outs.find((o) => o && !mineTo(o.to) && o.to.ek && o.to.encaps)?.to : null;
+    return outs.map((o, k) => {
+      if (!o) return null;
+      const e = eOf(k), mine = mineTo(o.to), ek = mine ? pq?.ek : o.to.ek;
+      if (hyTo && ek) return sealHybrid(zk, { to: mine ? self : o.to, ek, value: o.value, asset, e, ent: pq?.ent ?? null, encaps: hyTo.encaps });
+      if (!hyTo && mine && pq) return sealSelf(zk, { keys, value: o.value, asset, e });
+      return sealNote(zk, { to: o.to, value: o.value, asset, e });
+    });
+  }
+  async function transactOnce({ ins, outs, extAmount = 0n, recipient = ZERO, q = null, extra = {}, selfCall = null, ahead = null, onStep = () => {}, onSend = null, onSent = null, pqPlain = false }) {
     // A spend's outputs take one-time keys the sender can derive again (paymentKey); a deposit's are random.
     const attempt = ins.length ? nextAttempt(ins[0].nf) : 0;
     const eOf = (k) => (ins.length ? paymentKey(keys, { chainId: chain.chainId, nf: BigInt(ins[0].nf), k, attempt }) : undefined);
-    const sealed = outs.map((o, k) => (o ? sealNote(zk, { to: o.to, value: o.value, asset, e: eOf(k) }) : null));
+    const sealed = sealOuts(outs, eOf, pqPlain);
     const fee = q ? BigInt(q.fee) : 0n, relayer = q ? q.relayer : ZERO;
     const inputs = [...ins.map(asInput), ...Array(2 - ins.length).fill({ dummy: true })];
     const inserts = sealed.some(Boolean);
@@ -1162,7 +1351,10 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
           // A relay that cannot take this spend now (full, cannot front the gas, rate limiting this connection, its fee above what the spend was proved with)
           // says so before it sends anything: another relay may take it. The spend's fee is in its outputs, so it is built again for that relay's quote
           // (withRelays), not handed on as it is.
-          if (r.status === 429 || r.status === 503 || /^\d+$/.test(String(r.body?.needFee ?? ''))) {
+          // A relay whose own rules refuse this kind of spend (an outside relay that takes only some calls: a 400, 403 or 422 with nothing sent) is the same: another may take it.
+          const ruled = [400, 403, 422].includes(r.status) && !/revert|StaleRoot|WrongInsertionIndex|unknown membership root|Nullified|InvalidProof/i.test(why);
+          if (ruled) markRuled(q.relay, q.kind || 'spend');
+          if (ruled || r.status === 429 || r.status === 503 || /^\d+$/.test(String(r.body?.needFee ?? ''))) {
             const next = await q.failover?.().catch(() => null);
             if (next) throw Object.assign(new Error('this relay cannot take the spend now; another will'), { retryWith: next });
           }
@@ -1219,7 +1411,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   let feedOffs = 0, feedWas = false;
   async function rescanFromChain() {
     await reading.catch(() => {});
-    saved = rebuilt(); view = null; readAt = 0; persist();
+    rebuildWhole(); readAt = 0;
     if (!feedOffs++) feedWas = feed;
     feed = false;
     try { return await sync(); } finally { if (!--feedOffs) feed = feedWas; }
@@ -1247,6 +1439,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   function quoteOf(relay, q, rest, path, maxFee) {
     const out = { ...q };
     Object.defineProperty(out, 'relay', { enumerable: false, value: relay });
+    Object.defineProperty(out, 'kind', { enumerable: false, value: /[?&]gas=/.test(path) ? 'call' : 'spend' });
     Object.defineProperty(out, 'failover', { enumerable: false, value: async () => {
       for (let i = 0; i < rest.length; i++) {
         const next = await quoteAt(rest[i], path);
@@ -1267,13 +1460,20 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     }
     const path = gas ? `/quote?gas=${gas}` : '/quote';
     if (relays.length < 2) return withinFee(await keeperGet(path), maxFee);
-    const asked = await collectQuotes(relays, (e) => quoteAt(e, path));      // the fastest relays' quotes, not the slowest relay's wait
+    const kind = gas ? 'call' : 'spend', open = relays.filter((e) => !isRuled(e, kind));
+    const asked = await collectQuotes(open.length ? open : relays, (e) => quoteAt(e, path));      // the fastest relays' quotes, not the slowest relay's wait
     if (!asked.length) return withinFee(await keeperGet(path, 4, relays[0]), maxFee);      // none answered: the first relay's own answer, or its error
     const cheap = asked.filter((x) => maxFee == null || BigInt(x.q.fee) <= BigInt(maxFee));
     if (!cheap.length) throw feeWentUp(asked.map((x) => BigInt(x.q.fee)).reduce((a, b) => (a < b ? a : b)));
-    const [first, ...rest] = orderQuotes(cheap);
+    // the relays the person prefers win among the near-cheapest; with none chosen, a spend that makes a call (a one-time payment, a bridge) goes to the chain's own relay
+    // when it is among them, as an outside relay may take only some calls (it is then left out for a day: markRuled)
+    const pref = chain.prefer?.() || [], prefer = pref.length || kind !== 'call' || !relays[0] ? pref : [relays[0].url];
+    const [first, ...rest] = orderQuotes(cheap, Math.random, prefer);
     return quoteOf(first.e, first.q, rest.map((x) => x.e), path, maxFee);
   }
+  // The ordinary quotes spendQuote gave, which a withdrawal or a send may be built for as they are (a copy has lost its relay, and is priced afresh).
+  const given = new WeakSet();
+  const spendWith = async (via, quote, maxFee) => (quote && via !== 'self' && given.has(quote) ? withinFee(quote, maxFee) : quoteFor(via, null, maxFee));
 
   // A spend is built for one relay's quote: its fee is in the spend's outputs. When that relay refuses it before sending anything, the spend ends with
   // `retryWith`, the next relay's quote, and is built again for that, with its own fee, notes and change, not handed on as it is.
@@ -1352,27 +1552,50 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     // history behind the point is still unread (so that is not known yet); null for the pool's first block.
     historyFrom: () => (saved.from ? { size: saved.from.size, block: saved.from.block, partial: true }
       : saved.pointed && saved.first !== undefined && (saved.first === null || saved.first >= saved.pointed.size) ? { size: saved.pointed.size, block: saved.pointed.block, partial: false } : null),
-    // The relayer's quote: priced for a spend that burns `gas` (withdrawAndCall, toV1) when given, else an ordinary one.
+    // The relayer's service quote: priced for a spend that burns `gas` (withdrawAndCall, toV1) when given, else an ordinary one.
     quote: (gas = null) => keeperGet(gas ? `/quote?gas=${gas}` : '/quote'),
+    // A spend's quote, asked of every relay the way a spend asks them (with several, a draw among the cheapest), unlike `quote`, which is the built-in
+    // relay's alone. A spend draws again, so it can go through another relay at another fee (within the caller's maxFee), unless it is given this quote
+    // (`quote`, an ordinary one, with no `gas`): it then goes through the relay that gave it, at its fee.
+    spendQuote: async (gas = null, maxFee = null) => { const q = await quoteFor('relay', gas, maxFee); if (q && gas == null) given.add(q); return q; },
     // The receive box at `index` (0 is the private ETH address; later ones are one-time addresses, e.g. per payment
     // request, found again from the seed within the same gap as refund boxes). → address
-    receiveBoxAt: (index = RECEIVE_INDEX) => boxOf(index),
+    receiveBoxAt: (index = RECEIVE_INDEX, classical = false) => giveBox(index, classical),
     // ETH at a receive box not yet swept into a note. → wei
-    waiting: async (index = RECEIVE_INDEX) => BigInt(await chain.rpc('eth_getBalance', [boxOf(index), 'latest'])),
+    waiting: async (index = RECEIVE_INDEX, classical = false) => BigInt(await chain.rpc('eth_getBalance', [giveBox(index, classical), 'latest'])),
     // Asks the relayer to watch a receive box (and look now).
-    watchReceive: (index = RECEIVE_INDEX) => keeperPost('/receive', { chainId: chain.chainId, npk: receiveKeys(zk, keys.zkWallet, index).npk.toString(), feeBps: RECEIVE_FEE_BPS }),
+    watchReceive: (index = RECEIVE_INDEX, classical = false) => keeperPost('/receive', { chainId: chain.chainId, npk: giveKeys(index, classical).npk.toString(), feeBps: RECEIVE_FEE_BPS }),
 
-    // Pays `amount` wei (or 'max') out of the pool to `to` (0x…). → tx hash.
-    async withdraw({ to, amount, via = null, maxFee = null, onStep = () => {}, onSend = null, onSent = null }) {
+    // Pays `amount` wei (or 'max') out of the pool to `to` (0x…). → tx hash. `quote`: one spendQuote gave, for the spend to go through that relay at that fee.
+    async withdraw({ to, amount, via = null, maxFee = null, quote = null, onStep = () => {}, onSend = null, onSent = null }) {
       if (!/^0x[0-9a-fA-F]{40}$/.test(String(to)) || BigInt(to) === 0n) throw new Error('enter a 0x address');
       if (amount !== 'max' && BigInt(amount) <= 0n) throw new Error('enter an amount');
       await sync();
-      return withRelays(await quoteFor(via, null, maxFee), async (q) => {
+      return withRelays(await spendWith(via, quote, maxFee), async (q) => {
         const fee = q ? BigInt(q.fee) : 0n, a = amount === 'max' ? maxOf(fee) : BigInt(amount);
         const ins = await prepare(a + fee, q, onStep);
         const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
         return transact({ ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: to, q, onStep, onSend, onSent });
       }, onStep);
+    },
+
+    // A stealth withdrawal (stealth-withdraw.js): `to` is a meta-address (st:eth:0x…, scheme 1; with `pq` also an ERC-8441 scheme 3 one, stealth-pq.js)
+    // or an 0x address that registered one (ERC-6538). One withdraw-and-call: the escrow pays `amount` wei to a fresh one-time address and announces it
+    // on the ERC-5564 Announcer in the same transaction, so the announcement's caller is the escrow, never a wallet of the sender's, and the ETH never
+    // sits at the one-time address unannounced. With no meta-address registered it throws with `noMeta` set and nothing is sent. `now` as for
+    // bridgeOut. → { hash, to, announce, kept }: `kept` is what announces it again, should that ever be needed.
+    async withdrawStealth({ to, amount, pq = false, via = 'relay', maxFee = null, now = null, test = null, onStep = () => {} }) {
+      ethOnly('A stealth withdrawal');
+      const a = BigInt(amount);
+      if (a <= 0n) throw new Error('enter an amount');
+      const t = await resolveTarget(to, (m, p) => chain.rpc(m, p), { pq });
+      if (!t.meta) throw Object.assign(new Error(t.scheme === 3 ? 'That address has no post-quantum one-time address registered (ERC-8441 scheme 3), so nothing was sent. Turn the post-quantum option off to pay its plain one-time address, or withdraw to it as usual.' : 'That address has no stealth meta-address registered (ERC-6538). Withdraw to it as usual, or ask for their st:eth: address.'), { noMeta: true });
+      const ex = await stealthExitFor(t.meta, test);
+      const refund = await api.refundBox();
+      const nonce = BigInt(hex(globalThis.crypto.getRandomValues(new Uint8Array(16))));
+      const intent = stealthCallIntent(ex, a, { refund, deadline: BigInt((now ?? (await chainNow())) + 3600), nonce });
+      const hash = await api.withdrawAndCall({ intent, amount: a, via, maxFee, onStep });
+      return { hash, to: ex.to, announce: ex.announce, kept: ex.kept };
     },
 
     // Watches receive boxes through `index`, e.g. a payment-request box a payment reached on another chain, so a payment
@@ -1391,7 +1614,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     async depositBox({ amount, fee, refund, deadline, nonce = BigInt(hex(globalThis.crypto.getRandomValues(new Uint8Array(16)))) }) {
       const a = BigInt(amount), f = BigInt(fee);
       if (a <= f) throw new Error('the deposit box must hold more than the relay\u2019s fee');
-      const n = sealNote(zk, { to: self, value: a - f, asset });
+      const n = pqWrites(keys) ? sealSelf(zk, { keys, value: a - f, asset }) : sealNote(zk, { to: self, value: a - f, asset });
       const { intent, hint } = depositIntent(zk, { asset, amount: a, outputs: [{ v: n.v, npk: n.npk, rho: n.rho }], memo0: n.memo, refund, deadline, nonce });
       const box = depositBoxAddress(intent, chain.router);
       const str = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
@@ -1406,9 +1629,15 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     async refundBox() {
       const i = saved.nextRefund++;
       persist();
-      const npk = receiveKeys(zk, keys.zkWallet, i).npk;
+      const npk = giveKeys(i).npk;
       if (keeper) await keeperPost('/receive', { chainId: chain.chainId, npk: npk.toString(), feeBps: RECEIVE_FEE_BPS }).catch(() => {});
-      return boxOf(i);
+      return giveBox(i);
+    },
+    // The receive box for a deposit box's refund (what the box holds above its floor, paid after the deadline): one fixed index, always
+    // watched, so a wallet restored from its key alone finds such a refund; asks the relayer to watch it. → the box address.
+    async intoRefundBox() {
+      if (keeper) await keeperPost('/receive', { chainId: chain.chainId, npk: giveKeys(INTO_REFUND_INDEX).npk.toString(), feeBps: RECEIVE_FEE_BPS }).catch(() => {});
+      return giveBox(INTO_REFUND_INDEX);
     },
 
     // Withdraws `amount` (wei, or the token pool's base units) into `intent`'s escrow (gateway callIntent) and runs it in the same
@@ -1422,28 +1651,77 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       await sync();
       const self_ = via === 'self';
       const q0 = self_ ? null : await quoteFor('relay', gas ?? 450_000 + 250_000 * (intent.calls?.length ?? 1), maxFee);
-      return withRelays(q0, async (q) => {
+      const escrow = callEscrowAddress(intent, chain.router);
+      keepIntent('call', escrow, intent);
+      return ranInto('call', escrow, () => withRelays(q0, async (q) => {
         const fee = q ? BigInt(q.fee) : 0n;
         const ins = await prepare(a + fee, q, onStep, () => quoteFor(via, null, maxFee));
         const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
         return transact({
-          ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: callEscrowAddress(intent, chain.router),
+          ins, outs: [change > 0n ? { to: self, value: change } : null, null], extAmount: -a, recipient: escrow,
           q, extra: q ? { call: callIntentJson(intent) } : {}, onStep,
           selfCall: self_ ? (tx) => ({ to: chain.router, data: withdrawAndCallData(tx, intent) }) : null,
         });
-      }, onStep);
+      }, onStep));
     },
 
-    // Sends `amount` wei (or 'max') privately to a Secret Sats address. → tx hash.
-    async send({ to, amount, via = null, maxFee = null, onStep = () => {} }) {
-      const recipient = recipientOf(keys, to);
+    // The call escrows and wrap boxes of this wallet's that still hold what was paid to them (read from the chain, by the intents kept as they were
+    // made). → [{ box, kind: 'call' | 'wrap', amount, deadline, late, refund }]
+    async held() {
+      const all = keptIntents(), out = [];
+      if (!all.length) return out;
+      const now = await chainNow();
+      for (let i = 0; i < all.length; i += 8) {
+        await Promise.all(all.slice(i, i + 8).map(async (r) => {
+          const v = await boxBalance(r.box).catch(() => 0n);
+          if (v > 1n) out.push({ box: r.box, kind: r.kind, amount: v, deadline: Number(r.intent.deadline), late: now > Number(r.intent.deadline), refund: r.intent.refund });      // (1 wei is what publishing a key moves)
+        }));
+      }
+      return out;
+    },
+
+    // Finishes one of held() from the signer, which pays the gas (anyone may; it shows that wallet beside the box on chain): a call escrow runs its
+    // calls before its deadline and returns to its refund address after; a wrap box completes its wrap. → { hash, refunded }
+    async finishHeld(at, { onStep = () => {} } = {}) {
+      const r = keptIntents().find((x) => String(x.box).toLowerCase() === String(at).toLowerCase());
+      if (!r) throw new Error('this browser holds no record for that box');
+      const v = await boxBalance(r.box);
+      if (v === 0n) throw new Error('nothing is held there any more');
+      const late = (await chainNow()) > Number(r.intent.deadline);
+      let data, refunded = false;
+      if (r.kind === 'wrap') {
+        const i = wrapFrom(r.intent);
+        if (wrapBoxAddress(i, chain.router).toLowerCase() !== r.box.toLowerCase()) throw new Error('that record does not open this box');
+        if (v >= i.amount + i.tip) data = calldata(`completeWrap(${WRAP_SIG})`, [{ tuple: WRAP_TYPES }], [wrapValues(i)]);
+        else if (late) { refunded = true; data = calldata(`reclaimWrap(${WRAP_SIG},address)`, [{ tuple: WRAP_TYPES }, 'address'], [wrapValues(i), token]); }
+        else throw new Error('the box holds less than its wrap takes; it can be sent back after its deadline');
+      } else {
+        const i = callFrom(r.intent), a = callIntentAbi(i);
+        if (callEscrowAddress(i, chain.router).toLowerCase() !== r.box.toLowerCase()) throw new Error('that record does not open this box');
+        refunded = late;
+        data = late ? calldata(`refundCall(${CALL_INTENT_SIG},address)`, [a.type, 'address'], [a.value, token]) : calldata(`executeCall(${CALL_INTENT_SIG})`, [a.type], [a.value]);
+      }
+      const h = await sendSelf(chain.router, data, 0n, onStep);
+      if (!h) throw new Error('the pool moved while sending; try again');
+      onStep('waiting for the block');
+      const mined = await landed(h, [], signer?.rpc || chain.rpc);
+      if (mined === 'unseen') throw Object.assign(new Error('Sent, not confirmed yet. Look again in a few minutes.'), { said: true });
+      if (!mined) throw new Error('that did not go through; the funds are still held');
+      return { hash: h, refunded };
+    },
+
+    // Sends `amount` wei (or 'max') privately to a Secret Sats address. → tx hash. `quote`: as for withdraw.
+    // `pq`: the payee's post-quantum key, when its address names one: { kemHash, ek (or null when not known), encaps }; `plain`: send an ordinary memo
+    // to an address that names one all the same (the person said so, after a pqPlain refusal).
+    async send({ to, amount, via = null, maxFee = null, quote = null, onStep = () => {}, pq = null, plain = false }) {
+      const recipient = withPq(recipientOf(keys, to), pq);
       if (amount !== 'max' && BigInt(amount) <= 0n) throw new Error('enter an amount');
       await sync();
-      return withRelays(await quoteFor(via, null, maxFee), async (q) => {
+      return withRelays(await spendWith(via, quote, maxFee), async (q) => {
         const fee = q ? BigInt(q.fee) : 0n, a = amount === 'max' ? maxOf(fee) : BigInt(amount);
         const ins = await prepare(a + fee, q, onStep);
         const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
-        return transact({ ins, outs: [{ to: recipient, value: a }, { to: self, value: change }], q, onStep });
+        return transact({ ins, outs: [{ to: recipient, value: a }, { to: self, value: change }], q, onStep, pqPlain: plain });
       }, onStep);
     },
 
@@ -1479,7 +1757,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const mine = aheadDeposit = { amount: a, ready: false };
       mine.done = (async () => {
         await sync();
-        const tree = state().tree, sealed = [sealNote(zk, { to: self, value: a, asset }), null];
+        const tree = state().tree, sealed = [pqWrites(keys) ? sealSelf(zk, { keys, value: a, asset }) : sealNote(zk, { to: self, value: a, asset }), null];
         const tx = await proveTx({ tree, inputs: [{ dummy: true }, { dummy: true }], sealed, extAmount: a, recipient: ZERO, relayer: ZERO, fee: 0n });
         mine.ready = true; mine.at = Date.now();
         return { tx, root: tree.root, size: tree.size };
@@ -1491,19 +1769,19 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     // Deposits `amount` wei from the signer straight into a private note for someone else's pool address (bp1…),
     // proved here and sent by the signer: the deposit (its sender and amount) shows on chain, whom it pays does not;
     // the recipient finds it by its memo. → tx hash.
-    async depositTo({ to, amount, selfCall = null, onStep = () => {} }) {
-      const recipient = recipientOf(keys, to);
+    async depositTo({ to, amount, selfCall = null, onStep = () => {}, pq = null, plain = false }) {
+      const recipient = withPq(recipientOf(keys, to), pq);
       const a = BigInt(amount);
       if (a <= 0n) throw new Error('enter an amount');
       await sync();
-      return transact({ ins: [], outs: [{ to: recipient, value: a }, null], extAmount: a, selfCall, onStep });
+      return transact({ ins: [], outs: [{ to: recipient, value: a }, null], extAmount: a, selfCall, onStep, pqPlain: plain });
     },
 
     // Sweeps a receive box (the private ETH address by default) into a note here, submitted by the signer: no fee,
     // any amount. → tx hash.
-    async sweep({ index = RECEIVE_INDEX, onStep = () => {} } = {}) {
+    async sweep({ index = RECEIVE_INDEX, classical = false, onStep = () => {} } = {}) {
       ethOnly('Sweeping a receive box');
-      const npk = receiveKeys(zk, keys.zkWallet, index).npk, box = boxOf(index);
+      const npk = giveKeys(index, classical).npk, box = giveBox(index, classical);
       for (let round = 0; round < 4; round++) {
         await sync();
         const [bal, n] = await Promise.all([
@@ -1583,7 +1861,8 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       };
       // The proof's recipient: wrapBoxOf(intent), computed here from the intent and the router's address.
       const box = wrapBoxAddress(intent, chain.router);
-      return withRelays(q0, async (q) => {
+      keepIntent('wrap', box, intent);
+      return ranInto('wrap', box, () => withRelays(q0, async (q) => {
         const fee = q ? BigInt(q.fee) : 0n;
         const ins = await prepare(a + fee, q, onStep, () => quoteFor(via, null, maxFee));
         const change = ins.reduce((s, n) => s + BigInt(n.v), 0n) - a - fee;
@@ -1592,7 +1871,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
           extra: { wrap: { ...intent, amount: a.toString(), tip: '0', deadline: intent.deadline.toString(), nonce: intent.nonce.toString() } },
           selfCall: (tx) => ({ to: chain.router, data: withdrawToV1Data(tx, intent) }),
         });
-      }, onStep);
+      }, onStep));
     },
   };
   return api;

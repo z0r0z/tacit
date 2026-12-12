@@ -6,7 +6,8 @@
 // Run: node tests/confidential-settle.mjs
 
 import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
-import { makeConfidentialSettler } from '../worker/src/confidential-settle.js';
+import { makeConfidentialSettler, CANCELLED } from '../worker/src/confidential-settle.js';
+import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert';
 
 const hash = (s) => '0x' + Buffer.from(keccak_256(new TextEncoder().encode(s))).toString('hex');
@@ -613,7 +614,7 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
   ok('the sender and kind maps drop jobs that left the queue');
 }
 
-// ───────────────── 25b. the proofs nobody watches (a bridge mint, the fast bridge's lock, claim and refund) wait behind the ops a person is waiting on, for two minutes ─────────────────
+// ───────────────── 25b. the proofs nobody watches (a bridge mint, a swap's pool refund) wait behind the ops a person is waiting on, for two minutes ─────────────────
 {
   const t0 = t;
   const op = (k) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n: k });
@@ -621,8 +622,8 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
   // a run of bridge mints and fast-bridge proofs came first; a person's unwrap, send and wrap came after, and a swap came last
   const q = mk();
   const m1 = await q.submitJob({ type: 'bridgemint', op: op('pt-m1'), memos: [], client: 'a/24' });
-  const l1 = await q.submitJob({ type: 'adaptorlock', op: op('pt-l1'), memos: [], client: 'b/24' });
-  const c1 = await q.submitJob({ type: 'adaptorclaim', op: op('pt-c1'), memos: [], client: 'c/24' });
+  const l1 = await q.submitJob({ type: 'adaptorrefund', op: op('pt-l1'), memos: [], client: 'b/24' });
+  const c1 = await q.submitJob({ type: 'bridgestealthmint', op: op('pt-c1'), memos: [], client: 'c/24' });
   const u1 = await q.submitJob({ type: 'unwrap', op: op('pt-u1'), memos: [], client: 'd/24' });
   const tr = await q.submitJob({ type: 'transfer', op: op('pt-t1'), memos: [], client: 'e/24' });
   const w1 = await q.submitJob({ type: 'wrap', op: op('pt-w1'), memos: [], client: 'f/24' });
@@ -632,7 +633,17 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
   for (let k = 0; k < 7; k++) got.push((await q.nextJob()).jobId);
   assert.deepStrictEqual(got, [sw.jobId, u1.jobId, tr.jobId, w1.jobId, m1.jobId, l1.jobId, c1.jobId],
     'the swap first, then what a person waits on in arrival order, then the patient ones in arrival order');
-  ok('a bridge mint and the fast bridge\'s proofs are taken after the unwrap, send and wrap that arrived behind them');
+  ok('a bridge mint and a swap\'s refund are taken after the unwrap, send and wrap that arrived behind them');
+
+  // a swap's pool lock and claim are watched (the Bitcoin page): taken in their place by arrival, with what a person waits on
+  const q4 = mk();
+  const lk = await q4.submitJob({ type: 'adaptorlock', op: op('pw-l'), memos: [], client: 'a/24' });
+  const cl = await q4.submitJob({ type: 'adaptorclaim', op: op('pw-c'), memos: [], client: 'b/24' });
+  const uw = await q4.submitJob({ type: 'unwrap', op: op('pw-u'), memos: [], client: 'c/24' });
+  const seen4 = [];
+  for (let k = 0; k < 3; k++) seen4.push((await q4.nextJob()).jobId);
+  assert.deepStrictEqual(seen4, [lk.jobId, cl.jobId, uw.jobId], 'a swap\'s lock and claim are not held behind an unwrap that came after them');
+  ok('a swap\'s pool lock and claim are taken by arrival, not held two minutes behind the others');
 
   // a patient job that has waited the head start is back in its place by arrival: a run of unwraps cannot hold a bridge mint back
   const q2 = mk();
@@ -652,7 +663,7 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
 
   // alone, a patient job is taken at once: nothing is held for the others
   const q3 = mk();
-  const only = await q3.submitJob({ type: 'adaptorclaim', op: op('pl-c'), memos: [], client: 'a/24' });
+  const only = await q3.submitJob({ type: 'adaptorrefund', op: op('pl-c'), memos: [], client: 'a/24' });
   assert.strictEqual((await q3.nextJob()).jobId, only.jobId);
   ok('a patient job with nothing else waiting is taken at once');
 }
@@ -680,6 +691,46 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
   assert.strictEqual((await q.nextJob()).type, 'swap', 'a prove-only swap is the same kind of job for its pool');
   assert.strictEqual((await q.nextJob()).type, 'transfer');
   ok('queueStats: pendingPinned counts the relayed swaps and adds that wait, not prove-only, early, claimed or other kinds');
+}
+
+// ───────────────── cancel: a sender drops its own job while it waits unclaimed, with the secret only it holds ─────────────────
+{
+  const pair = () => { const secret = '0x' + randomBytes(32).toString('hex'); return { secret, hash: '0x' + createHash('sha256').update(secret).digest('hex') }; };
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep });
+  const k = pair(), other = pair();
+  const a = await q.submitJob({ type: 'route', op: routeOp, cancel: k.hash, client: '1.2.3.0/24' });
+  assert.strictEqual((await q.cancelJob({ jobId: a.jobId, secret: other.secret })).ok, false, 'a wrong secret drops nothing');
+  assert.strictEqual((await q.cancelJob({ jobId: a.jobId, secret: 'nope' })).ok, false, 'a malformed secret drops nothing');
+  assert.strictEqual(await q.pendingCount(), 1);
+  const r = await q.cancelJob({ jobId: a.jobId, secret: k.secret.toUpperCase().replace('0X', '0x') });
+  assert.strictEqual(r.ok, true, 'the secret drops it (hex case aside)');
+  assert.strictEqual(await q.pendingCount(), 0, 'out of the queue');
+  const st = await q.jobStatus(a.jobId);
+  assert.strictEqual(st.status, 'failed');
+  assert.strictEqual(st.error, CANCELLED);
+  assert.match(CANCELLED, /nothing was spent/);
+  assert.strictEqual(await q.nextJob(), null, 'nothing left to claim');
+  assert.strictEqual((await q.cancelJob({ jobId: a.jobId, secret: k.secret })).ok, false, 'twice is a no-op');
+  const again = await q.submitJob({ type: 'route', op: routeOp, cancel: k.hash });
+  assert.strictEqual(again.status, 'pending', 'the same op can be sent again after a cancel (a failed job is resubmittable)');
+  ok('cancelJob: the right secret drops a pending job (failed, out of the queue, never claimed); a wrong or malformed one does nothing');
+
+  const q2 = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep });
+  const b = await q2.submitJob({ type: 'route', op: routeOp, cancel: k.hash });
+  const c = await q2.nextJob();
+  assert.strictEqual(c.jobId, b.jobId);
+  const late = await q2.cancelJob({ jobId: b.jobId, secret: k.secret });
+  assert.strictEqual(late.ok, false, 'a claimed job runs its course');
+  assert.strictEqual(late.status, 'proving');
+  assert.strictEqual((await q2.jobStatus(b.jobId)).status, 'proving');
+  const d = await q2.submitJob({ type: 'swap', op: swapOp });
+  assert.strictEqual((await q2.cancelJob({ jobId: d.jobId, secret: k.secret })).ok, false, 'a job sent without a cancel hash cannot be dropped');
+  const e = await q2.submitJob({ type: 'swap', op: lpOp, mode: 'prove', cancel: k.hash });
+  assert.strictEqual((await q2.cancelJob({ jobId: e.jobId, secret: k.secret })).ok, false, 'a prove-only job keeps no cancel hash');
+  const sealed = { worker: 'w1', epk: '0x02' + '11'.repeat(32), iv: 'AAAAAAAAAAAAAAAA', ct: 'B'.repeat(64) };
+  const sj = await q2.submitJob({ type: 'route', mode: 'sealed', sealed, memos: [], cancel: other.hash });
+  assert.strictEqual((await q2.cancelJob({ jobId: sj.jobId, secret: other.secret })).ok, true, 'a sealed job is dropped the same way');
+  ok('cancelJob: a claimed job, one sent without a hash and a prove-only one are never dropped; a sealed one is');
 }
 
 console.log(`\n${n} confidential-settle checks passed.`);

@@ -35,30 +35,134 @@
 .swc #btc .coin { cursor: default; } .swc #btc .ack label { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--mute); }
 .swc .brd { display: grid; gap: 6px; margin: 10px 2px 0; font-size: 12px; line-height: 1.5; color: var(--mute); } .swc .brd em { font-style: normal; color: var(--warn); }
 .swc .brd button.link { padding: 0; font: 12px var(--mono); color: var(--ink); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* the lane's Swap and Pool views: a switch like the card's own, and the pool's panel (swap/bitcoin-pool.js) */
+.swc .lm { display: inline-flex; gap: 2px; margin: 0 0 12px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 12.5px; }
+.swc .lm button { min-height: 30px; padding: 2px 14px; border: 0; border-radius: 999px; background: none; color: var(--mute); cursor: pointer; transition: background .15s, color .15s; }
+.swc .lm button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+@media (pointer: coarse) { .swc .lm button { min-height: 38px; } }
+.swc #b-swapv[hidden], .swc .pool[hidden] { display: none; }
+.swc .pool .pl-h { margin-bottom: 2px; min-height: 30px; }
+.swc .pool .pl-t { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink); }
+.swc .pool .pl-t .tk { width: 24px; height: 24px; } .swc .pool .pl-t .pl-2 { margin-left: -14px; box-shadow: 0 0 0 2px var(--card); border-radius: 50%; }
+.swc .pool .note { margin: 6px 2px 0; font-size: 12px; line-height: 1.55; color: var(--mute); } .swc .pool .note a { color: var(--ink); }
+.swc .pool .pl-an { margin: 0 2px 10px; }
+.swc .pool .lbl.sep { margin: 20px 2px 8px; font-size: 12px; letter-spacing: .02em; color: var(--mute); }
+.swc .pool .kv { margin: 0 2px; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.swc .pool .pl-pos { margin-top: 4px; }
+.swc .pool #pl-rcpt > div, .swc .pool .pl-pos .rcpt > div { grid-column: 1 / -1; } /* the forms' rows are sentences: each takes the width */
+.swc .pool .pl-go { margin: 18px 2px 4px; }
+/* the pool's two figures: what it holds in dollars, and its price against the market */
+.swc .pool .pl-top { margin: 10px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.swc .pool .pl-top > div { display: grid; gap: 3px; align-content: start; min-width: 0; padding: 12px 12px 11px; border-radius: 12px; background: var(--field); }
+.swc .pool .pl-top dt { font-size: 11.5px; color: var(--mute); }
+.swc .pool .pl-top dd { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.swc .pool .pl-top small { font-size: 11.5px; line-height: 1.35; color: var(--mute); overflow-wrap: anywhere; }
+.swc .pool .pl-n .warn { color: var(--warn); }
+.swc .pool .pl-n { margin: 8px 2px 0; }
+.swc .pool .pl-an { margin: 0 2px 6px; }
+.swc .pool #pl-pos [data-punlock] { margin-right: .35em; }
+/* a form's figures as rows: a name, its figure; the rest behind a disclosure */
+.swc .pool .pl-kv { margin: 10px 2px 0; display: grid; gap: 5px; font-size: 12.5px; line-height: 1.4; }
+.swc .pool .pl-kv > div { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.swc .pool .pl-kv dt { flex: none; color: var(--mute); }
+.swc .pool .pl-kv dd { margin: 0; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+.swc .pool .pl-more { margin: 6px 2px 8px; font-size: 12.5px; color: var(--mute); }
+.swc .pool .pl-more summary { cursor: pointer; width: max-content; max-width: 100%; padding: 3px 0; }
+.swc .pool .pl-more .pl-kv { margin: 4px 0 0; }
+.swc .pool .pl-more .note { margin: 6px 0 0; }
+.swc .pool .pl-mine { margin: 0 2px; font-size: 13px; color: var(--mute); }
+.swc .pool .pl-mine b { margin-right: 4px; font-size: 22px; color: var(--ink); }
+.swc .pool .pl-mine small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.45; }
+.swc .pool button.link { position: relative; padding: 0; font: 12px var(--mono); color: var(--ink); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.swc .pool button.link::after { content: ''; position: absolute; inset: -10px -9px; }
+.swc .pool .mid { height: 8px; }
 .swc .snt { display: grid; gap: 8px; margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
 .swc .snt > div { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 14px; }
 .swc .snt b { font-weight: 500; color: var(--ink); } .swc .snt .what { grid-column: 1 / -1; color: var(--ink); } .swc .snt small { grid-column: 1 / -1; font-size: 12px; } .swc .snt a { color: var(--ink); }
 .swc .snt .dot { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--orange); }
-.swc .snt .ok .dot { background: var(--ok); } .swc .snt .warn .dot { background: var(--warn); }
+.swc .snt .ok .dot { background: var(--ok); } .swc .snt .warn .dot { background: var(--warn); } .swc .snt .idle .dot { background: var(--faint, var(--mute)); }
 .swc .snt .wait .dot { animation: swc-snt-pulse 1.8s ease-in-out infinite; } @keyframes swc-snt-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .swc .snt .wait .dot { animation: none; } }
 .swc .snt button.link { padding: 0 2px; font: 14px/1 var(--mono); color: var(--mute); background: none; border: 0; cursor: pointer; }
+/* the small text buttons (the × that dismisses a swap, Cancel) look as they did, with a hit area a finger can find: 12 x 14 px was under the 24 px least (WCAG 2.5.8) */
+.swc .snt button.link, .swc #atomic button.link { position: relative; }
+.swc .snt button.link::after, .swc #atomic button.link::after { content: ''; position: absolute; inset: -10px -9px; }
 @media (pointer: coarse) { .swc .mode button { min-height: 38px; } }
 /* the Bitcoin and Ethereum lane (swap/atomic.js): a third switch with the two marks, made once the boards name a provider of the pair (the card gets .ab); in the front page's card, whose
    switch is otherwise out of sight, it shows with Ethereum alone, as the way in and back; the lane is drawn with the fields, receipt and list of the Bitcoin lane's */
 .swc .mode button[data-mode="atomic"] { gap: 0; padding: 2px 10px; } .swc .mode button[data-mode="atomic"] .tk + .tk { margin-left: -5px; }
+.swc .mode button[data-mode="atomic"] .al { margin-left: 6px; white-space: nowrap; } /* the pair named beside its marks, so the way in is seen */
 .swc.mv:not(.btc) .mode button[data-mode="bitcoin"], .swc.mv.btc .mode button[data-mode="atomic"] { display: none; }
 .swc.atom > :not(.mode):not(#atomic):not(.sr) { display: none; }
 .swc #atomic .coin { cursor: default; }
+/* the From coin of a swap of ETH is a choice of where the ETH comes from: the private balance (tETH) or the wallet's own ETH */
+/* a link for the BTC and ETH pair is waiting to hear whether a provider exists: the card is its own pair for now, dimmed and out of reach, so nothing is entered into a form that is about to be replaced */
+.swc.lane-wait > :not(.mode):not(.sr):not(.q) { opacity: .45; pointer-events: none; transition: opacity .15s; }
+.swc.lane-wait .q { opacity: 1; }
+.swc #atomic .coin.srcpick { cursor: pointer; }
+.swc #atomic .coin.srcpick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.swc #atomic #a-pay { position: relative; }
+.swc #atomic #a-pay.srcopen { z-index: 4; }
+.swc #atomic .srcm { position: absolute; z-index: 5; right: 10px; top: calc(100% - 8px); width: min(320px, calc(100% - 20px)); display: grid; gap: 2px; padding: 6px; background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); border-radius: 14px; box-shadow: 0 18px 40px -16px rgba(0, 0, 0, .5); }
+.swc #atomic .srcm[hidden] { display: none; }
+.swc #atomic .srcr { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 10px; cursor: pointer; }
+.swc #atomic .srcr:hover, .swc #atomic .srcr:focus-visible { background: color-mix(in srgb, var(--ink) 6%, transparent); outline: none; }
+.swc #atomic .srcr[aria-selected="true"] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.swc #atomic .srcr .tk { width: 28px; height: 28px; }
+.swc #atomic .srcr b { display: block; font-weight: 500; font-size: 14px; }
+.swc #atomic .srcr small { display: block; font-size: 12px; color: var(--mute); }
+.swc #atomic .srcr em { font: 13px var(--mono); font-style: normal; color: var(--ink); }
+.swc #atomic .srcn { margin: 4px 8px 2px; font-size: 11.5px; line-height: 1.45; color: var(--mute); }
 .swc .snt.atm .stp { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 6px; margin: 4px 0 2px; padding: 0; list-style: none; }
 .swc .snt.atm .stp li { display: grid; align-content: start; gap: 6px; font-size: 11.5px; line-height: 1.3; color: var(--mute); }
 .swc .snt.atm .stp li i { width: auto; height: 3px; border: 0; border-radius: 2px; background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .swc .snt.atm .stp li.done, .swc .snt.atm .stp li.active { color: var(--ink); } .swc .snt.atm .stp li.done i { background: var(--ok); }
 .swc .snt.atm .stp li.active i { background: var(--orange); animation: swc-snt-pulse 1.8s ease-in-out infinite; }
 @media (max-width: 420px) { .swc .snt.atm .stp { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .swc .snt.atm .stp.s5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; } .swc .snt.atm .stp.s5 li { font-size: 10.5px; overflow-wrap: anywhere; } }
 @media (prefers-reduced-motion: reduce) { .swc .snt.atm .stp li.active i { animation: none; } }
+/* the front page's own step dots and its green .ok are not these cards': a card's text stays muted, its steps stay bars */
+.swc .snt > div { color: var(--mute); }
+.swc .snt.atm .stp li + li::before { content: none; }
+.swc .snt.atm .stp.s5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.swc .snt.atm .stp li i { flex: none; }
+/* under the button: the swaps of this card (a swap under way, one that needs a look, the latest finished), then a link to the rest on /btc/ */
+.swc #atomic .act + .snt { margin-top: 14px; }
+.swc #atomic .more-recs { margin: 2px 2px 0; font-size: 12px; color: var(--mute); }
+.swc #atomic .more-recs a { display: inline-block; padding: 6px 0; color: var(--ink); text-underline-offset: 3px; }
+/* a finished swap's next steps, and its said outcome (as on /btc/) */
+.swc .snt small.paid, .swc .snt small.sure { color: var(--ink); }
+.swc .snt small.paid.err { color: var(--err); }
+.swc .snt .nx { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
+.swc .snt .nx-b { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 16px; font: 500 12.5px var(--mono); color: var(--ink); background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 10px; cursor: pointer; text-decoration: none; }
+.swc .snt .nx-b:hover { border-color: var(--ink); }
+.swc .snt .nx-b.main { color: var(--card); background: var(--ink); border-color: var(--ink); }
+@media (pointer: coarse), (max-width: 540px) { .swc .snt .nx-b { min-height: 42px; flex: 1 1 140px; } }
+.swc .snt small.nx-n { color: var(--mute); }
 /* an amount before the wallet is open is an estimate at the market, set apart from a quote; the line that says when to be back is read first */
 .swc #atomic .big.est { color: var(--mute); font-size: 34px; }
+/* an amount sized to its field, as /btc/ draws it: smaller as it gets longer, never cut (--n is its length, set by the lane) */
+.swc #atomic .fm { container-type: inline-size; }
+.swc #atomic .fm :is(.amt, .big) { font-size: clamp(20px, calc((100cqi - 112px) / (var(--n, 5) * .6)), 38px); }
+.swc #atomic .fm .big.est { font-size: clamp(20px, calc((100cqi - 112px) / (var(--n, 5) * .6)), 34px); }
+/* where a BTC swap's ETH goes ("Receive as": kept private, or sent on to an address), and the one-press notes under the button: as /btc/ draws them */
+.swc #atomic .payto { margin: 12px 0 0; }
+.swc #atomic .rcpt button.fill { padding: 0; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px dotted currentColor; cursor: pointer; } /* a limit tapped puts it in the field */
+.swc #atomic .pt { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 10px 12px 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
+.swc #atomic .pt legend { padding: 0 4px; font-size: 12px; color: var(--mute); }
+.swc #atomic .pt label { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: var(--ink); cursor: pointer; }
+.swc #atomic .pt label span { white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+.swc #atomic .pt input[type="radio"] { accent-color: var(--ink); }
+.swc #atomic .pt code { font: 12px var(--mono); color: var(--mute); }
+.swc #atomic #a-pt-addr { width: 100%; min-height: 40px; padding: 6px 10px; font: 13px var(--mono); color: var(--ink); background: var(--card); border: 1px solid var(--hair-2); border-radius: 10px; outline: none; }
+.swc #atomic #a-pt-addr:focus { border-color: var(--ink); }
+.swc #atomic .pt-say { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--mute); white-space: normal; overflow-wrap: anywhere; }
+.swc #atomic .pt-say:empty { display: none; }
+.swc #atomic .pt-say.err { color: var(--err); }
+.swc #atomic .q.qnote { color: var(--ink); }
+.swc #atomic .q small { display: block; margin-top: 2px; color: var(--mute); font-size: 11.5px; }
+.swc #atomic .q .safe { display: block; margin-top: 6px; color: var(--ink); }
+.swc #atomic .q code { overflow-wrap: anywhere; font: 12px var(--mono); }
 .swc .snt.atm small.stay.by { color: var(--ink); }
 .swc .f { padding: 12px 14px 10px; background: var(--field); border: 1px solid color-mix(in srgb, var(--ink) 4%, transparent); border-radius: 16px; transition: border-color .15s, box-shadow .15s; }
 .swc .f:focus-within { border-color: color-mix(in srgb, var(--ink) 16%, transparent); }
@@ -104,6 +208,8 @@
 .swc .ff #max.over .mx { color: inherit; }
 @media (hover: hover) { .swc .ff #max:hover .mx { border-color: color-mix(in srgb, currentColor 55%, transparent); } }
 @media (hover: hover) { .swc .ff button:hover { color: var(--ink); text-decoration-color: currentColor; } }
+/* the balance and its Max are small to touch (24 px): a finger's 44 px, the extra drawn out of margins so the card does not grow */
+@media (pointer: coarse) { .swc .ff #max, .swc .ff #hx-max { box-sizing: border-box; min-height: 44px; margin-block: -10px; padding: 10px 8px; margin-inline: -8px; } }
 .swc .quick { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .swc .ff > #pay-side:has(> .quick), .swc .ff > #hx-bal:has(> .quick) { order: -1; margin-left: 0; margin-right: auto; }
 .swc .quick button { min-height: 26px; padding: 3px 10px; font: 12px var(--mono); color: var(--mute); text-decoration: none; background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .15s, color .15s; }
@@ -256,6 +362,13 @@
 .swc .recent { margin: 8px 2px 0; font-size: 12px; color: var(--mute); }
 .swc .recent summary { width: fit-content; list-style: none; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .swc .recent summary::-webkit-details-marker { display: none; }
+/* the parts of a swap that several providers fill: collapsed under the card, one line each */
+.swc .snt.atm .legs { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12.5px; }
+.swc .snt.atm .legs summary { cursor: pointer; color: var(--mute); }
+.swc .snt.atm .legs ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.swc .snt.atm .legs li { padding-left: 8px; border-left: 2px solid color-mix(in srgb, var(--ink) 14%, transparent); line-height: 1.35; }
+.swc .snt.atm .legs li.done { border-left-color: var(--ok, currentColor); }
+.swc .snt.atm .legs li.returned, .swc .snt.atm .legs li.stopped { border-left-color: var(--warn, currentColor); }
 .swc .recent ol { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
 .swc .recent li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .swc .recent a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--hair-2); overflow-wrap: break-word; }
@@ -325,6 +438,8 @@
 .swc .rcpt { padding: 0; border: 0; }
 .swc .acts { border: 0; }
 .swc .ack input[type="checkbox"] { accent-color: var(--ink); }
+.swc #btc .ack label[hidden] { display: none; }
+.swc #btc .ack input[inputmode="numeric"] { width: 64px; height: 28px; padding: 0 8px; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; }
 .swc .mid .flip { display: grid; margin: -18px 0 0 -18px; }
 .swc .btn:hover:not(:disabled), .swc .btn:active:not(:disabled) { transform: none; box-shadow: none; }
 .swc .tk.sm { width: 18px; height: 18px; }
@@ -440,6 +555,7 @@
 /* Shield and Withdraw: the To coin follows the From coin, so it is no picker */
 .swc.flow:not(.buy) #get-coin { cursor: default; pointer-events: none; }
 .swc.flow:not(.buy) #get-coin .car { display: none; }
+.swc.flow.xto #get-coin { cursor: pointer; pointer-events: auto; } .swc.flow.xto #get-coin .car { display: block; }
 .swc .flow-tip { margin: 10px 0 0; font: 11.5px/1.5 var(--mono); color: var(--mute); text-align: center; text-wrap: balance; }
 /* A text field under 16px makes iOS zoom the page in when it is focused, and leave it zoomed: on a touch screen they are 16px. */
 @media (pointer: coarse) { .swc .to input { font-size: 16px; } }
@@ -482,8 +598,11 @@ html:not([data-page="spx"]) {
   & .swc .rcpt:not(.hx-pts .rcpt) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 14px 0 0; }
   & .swc .rcpt:not(.hx-pts .rcpt) > div { display: grid; gap: 4px; align-content: start; padding: 10px 12px 11px; border-radius: 12px; background: var(--field); }
   & .swc .rcpt:not(.hx-pts .rcpt) > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
-  & .swc .rcpt:not(.hx-pts .rcpt) dt { font-size: 11.5px; line-height: 1.2; color: var(--faint, var(--mute)); white-space: normal; }
-  & .swc .rcpt:not(.hx-pts .rcpt) dd { text-align: left; font-size: 13.5px; font-weight: 500; line-height: 1.3; }
+  & .swc .rcpt:not(.hx-pts .rcpt) dt { font-size: 11.5px; line-height: 1.2; color: color-mix(in srgb, var(--faint, var(--mute)) 78%, var(--ink)); white-space: normal; }   /* (a little toward the text colour: the label was 4.3 to 1 in the dark scheme, under the 4.5 small text asks) */
+  & .swc .rcpt:not(.hx-pts .rcpt) dd { text-align: left; font-size: 13.5px; font-weight: 500; line-height: 1.3; font-variant-numeric: normal; }   /* (tiles hold no columns: tabular figures only spread the decimal point, "35 . 708") */
+  & .swc .rcpt:not(.hx-pts .rcpt) > .total dd { font-size: 15px; font-weight: 650; }
+  & .swc .rcpt:not(.hx-pts .rcpt) > .sub { grid-column: 1 / -1; padding: 2px 12px; background: none; }
+  & .swc .rcpt:not(.hx-pts .rcpt) > .sub dd { font-size: 12px; font-weight: 400; color: var(--mute); }
   & .swc .go { border-radius: 12px; font-size: 15.5px; }
   & .swc .go:disabled { color: var(--faint, var(--mute)); background: var(--field); border-color: transparent; }
   & .swc .to input { border-radius: 10px; border-color: var(--hair); background: var(--card); }

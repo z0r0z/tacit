@@ -293,6 +293,27 @@ test('the provider\'s screen: a note the bridge\'s proof cannot follow refuses t
   assert.ok(!(await screen({ 1: { state: 'unprovable' }, 2: { state: 'unread' } })([n('1'), n('2')])).retry, 'a note that cannot be followed ends it whatever else is unread');
 });
 
+test('a provider that refuses TAC out of the shielded pool but names a price says so in its signed ad, and the user\'s side reads it; one that takes any TAC, or names none, says nothing of a price', async () => {
+  for (const [settings, want] of [[{ anyTac: false, lineageBps: 200 }, 200], [{ anyTac: false }, null], [{ anyTac: true, lineageBps: 200 }, null]]) {
+    const pPriv = key(11), pPub = bytesToHex(secp.getPublicKey(pPriv, true));
+    let providerAddress = null;
+    const { fetchImpl, posts } = world({ coinsFor: (addr) => (addr === providerAddress ? [{ txid: 'c'.repeat(64), vout: 0, value: 200000, status: { confirmed: true, block_height: 1 } }] : []) });
+    const uxP = { cfg: { pool: POOL }, chainBindingHex: () => '0x' + '11'.repeat(32), rpc: async () => '0x0', balance: async () => ({ byAsset: { ['0x' + TAC_ASSET]: { notes: [{ value: 5000n * TAC, leaf: '0x' + 'ab'.repeat(32) }] } } }) };
+    openWallet(pPriv);
+    const provider = await openProvider({ T, ux: uxP, priv: pPriv, pubHex: pPub, boards: ['https://board.example'], fetchImpl, hrp: 'tb', pollMs: 15, tickSecs: 1 });
+    providerAddress = provider.address;
+    await provider.start({ settings: { feeBps: 30, flatFee: TAC, minAmount: 10n * TAC, maxAmount: 1000n * TAC, ...settings }, accept: true });
+    try {
+      await new Promise((r) => setTimeout(r, 80));
+      const ad = posts.at(-1);
+      assert.equal(ad && ad.lineageBps !== undefined ? ad.lineageBps : null, want, JSON.stringify(settings));
+      const found = await discoverProviders({ providers: [], boards: ['https://board.example'], fetchImpl });
+      assert.equal(found.length, 1); assert.equal(found[0].terms.lineageBps, want);
+    } finally { provider.stop(); }
+    T._testSetScanHoldingsOverride(null);
+  }
+});
+
 test('a provider that says nothing of it screens: only an ad or info that says `anyTac: true` is read as taking any TAC', () => {
   const base = { claimPub: '02' + 'ab'.repeat(32), minAmount: '1', maxAmount: '2', feeBps: 1, flatFee: '0' };
   assert.equal(termsOf(base).anyTac, false);
@@ -597,8 +618,8 @@ test('discovering providers on a board: one that sells the other way too is list
   assert.equal(both.terms.available, 2000000000n);
 });
 
-test('the explorers the page reads: the two main ones first, then two mirrors, all allowed by the pages that read them', async () => {
-  assert.deepEqual(EXPLORERS, ['https://mempool.space/api', 'https://blockstream.info/api', 'https://mempool.emzy.de/api', 'https://mempool.bitaroo.net/api']);
+test('the explorers the page reads: mempool.space first, then our own node, then blockstream and the mirrors, all allowed by the pages that read them', async () => {
+  assert.deepEqual(EXPLORERS, ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api', 'https://mempool.ninja/api', 'https://btcscan.org/api', 'https://mempool.emzy.de/api']);   // emzy last: it refuses connections from some networks
   const { readFileSync } = await import('node:fs');
   for (const page of ['dapp/index.html', 'dapp/fast/index.html', 'dapp/btc/index.html']) {
     const csp = (readFileSync(new URL(`../${page}`, import.meta.url), 'utf8').match(/connect-src[^;"]*/g) || []).join(' ');
@@ -659,6 +680,8 @@ test('a split bridge that cannot be had says why: the providers hold too little 
   const t = await one.open();
   const n = await t.sweepOffer(one.providers, 800n * TAC);
   assert.deepEqual([n.ok, n.why, n.parts, n.notes, n.held / TAC], [false, 'notes', 2, 1, 1000n]);
+  assert.equal(n.fit, 500n * TAC, 'what the one note can carry: the most any one provider takes whole (A, 500)');
+  assert.equal(await t.maxNow(one.providers), 500n * TAC, 'and Max says the same');
   // a provider that does not answer is left out and the split planned again over the rest; with none left it says so
   const down = splitSession([900, 300, 250, 100], { down: new Set(['c']) });
   const d = await down.open();

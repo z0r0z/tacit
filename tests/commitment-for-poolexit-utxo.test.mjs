@@ -70,8 +70,9 @@ ok('a pool service that cannot be reached is not an answer', await rejects(worke
 serve(rec());
 await worker.commitmentForUtxo({ ...e, BTC_POOL_API_MAINNET: 'https://pool.example/' }, TXID, 0, 'mainnet');
 ok('a deployment can name the mainnet pool service (a trailing slash is dropped)', asked[0] === `https://pool.example/btc-pool/exit/${TXID}/0`, asked[0]);
-await worker.commitmentForUtxo(e, TXID, 0, 'signet');
-ok('signet asks the signet pool service', asked.at(-1) === `https://tacit-btc-pool.onrender.com/btc-pool/exit/${TXID}/0`, asked.at(-1));
+ok('signet has no pool service of its own', await rejects(worker.commitmentForUtxo(e, TXID, 0, 'signet'), /not read on this network/));
+await worker.commitmentForUtxo({ ...e, BTC_POOL_API_SIGNET: 'https://signet.example' }, TXID, 0, 'signet');
+ok('a deployment can still name one', asked.at(-1) === `https://signet.example/btc-pool/exit/${TXID}/0`, asked.at(-1));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -55,7 +55,7 @@ test('the rest of the permanent refusals are op too: a wrong farm asset, reserve
     assert.equal(bySel.verdict, 'op', name); assert.equal(bySel.effect.name, name);
     assert.equal(readSettleCheck({ shortMessage: `reverted with custom error ${name}()` }, []).verdict, 'op', `${name} by name`);
   }
-  assert.ok(EFFECT_REVERTS.length === 9 && EFFECT_REVERTS.every((x) => /^0x[0-9a-f]{8}$/.test(x.selector)), 'a list of 4-byte selectors');
+  assert.ok(EFFECT_REVERTS.length === 11 && EFFECT_REVERTS.every((x) => /^0x[0-9a-f]{8}$/.test(x.selector)), 'a list of 4-byte selectors');
   assert.equal(new Set(EFFECT_REVERTS.map((x) => x.selector)).size, EFFECT_REVERTS.length, 'no selector twice');
 });
 
@@ -67,4 +67,15 @@ test('refusals that clear with time, or that the lane proves again, are not op: 
 test('the selectors are the contracts\' own: each is the 4-byte hash of its error name', async () => {
   const { keccak256, toHex } = await import('viem');
   for (const x of EFFECT_REVERTS) assert.equal(keccak256(toHex(`${x.name}()`)).slice(0, 10), x.selector, x.name);
+});
+
+test('a proof bound to another chain or pool (ChainMismatch), and an op naming a controller that is no contract (BadCdpController), are op: no network fallback, no mark against the worker', () => {
+  // the 2026-12-01 09:26:23 case: the log's own words, the selector on the next line
+  const real = { shortMessage: 'The contract function "settle" reverted with the following signature:\n0xa6226dc5' };
+  const v = readSettleCheck(real, STALE);
+  assert.equal(v.verdict, 'op'); assert.equal(v.effect.name, 'ChainMismatch'); assert.equal(v.effect.selector, '0xa6226dc5');
+  assert.equal(readSettleCheck({ shortMessage: 'reverted', cause: { data: '0x7d7f9f79' } }, STALE).effect.name, 'BadCdpController');
+  for (const name of ['ChainMismatch', 'BadCdpController']) assert.equal(readSettleCheck({ shortMessage: `reverted with custom error ${name}()` }, []).verdict, 'op', `${name} by name`);
+  // UnknownRoot (0x8c520116) stays bad: a node a block behind the pool recovers from it, so it is not permanent for the op
+  assert.equal(readSettleCheck({ shortMessage: 'reverted with the following signature:\n0x8c520116' }, STALE).verdict, 'bad');
 });

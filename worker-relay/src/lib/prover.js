@@ -16,7 +16,7 @@ import { keccak256, encodeFunctionData, parseAbi } from 'viem';
 import { CFG } from './config.js';
 import { POOL, POOL_ABI, publicClient, settleWallet } from './chain.js';
 import { reflectionEthProofPatient } from './worker-client.js';
-import { privateProvePlan, retryPublic, privateRefused, rememberRefusal, privateOff, unexecutable } from './private-prove.js';
+import { privateProvePlan, retryPublic, privateRefused, rememberRefusal, privateOff, unexecutable, privateOnly, privateOnlyRefusal } from './private-prove.js';
 import { CREDIT_SHORT } from './prove-pause.js';
 import { makeStdinProver, batchInput } from './stdin-prover.js';
 import { makeBoardProver } from './board-prover.js';
@@ -339,7 +339,7 @@ function btcBoardLane() {
       catch (e) { return /revert|execution|invalid/i.test(String(e && (e.shortMessage || e.message))) ? false : 'unchecked'; }
     },
     cycleLimit: CFG.reflectCycleLimit, gasLimit: CFG.reflectGasLimit, waitMs: CFG.btcStateBoardWaitSecs * 1000, maxWaitMs: CFG.btcStateBoardMaxWaitSecs * 1000,
-    perMBSecs: CFG.btcStateBoardSecsPerMB, maxBytes: CFG.btcStateBoardMaxBytes, log: boardLog,
+    perMBSecs: CFG.btcStateBoardSecsPerMB, maxBytes: CFG.btcStateBoardMaxBytes, unclaimedMs: CFG.btcStateBoardUnclaimedSecs * 1000, log: boardLog,
   });
   return btcBoard;
 }
@@ -598,6 +598,8 @@ export async function proveSealed({ type, sealed, memos = [], timeoutMs }) {
 let stdinProver = null;
 export async function proveMixed({ items, timeoutMs }) {
   if (!CFG.networkPrivateKey) throw new Error('proveMixed: NETWORK_PRIVATE_KEY is not set');
+  // (an op proved with a private input or not at all is proved on its own, by proveSettle: a mixed request may go public)
+  if (items.some((i) => privateOnly(i.type))) throw new Error('proveMixed: an adaptor op is proved on its own');
   const built = batchInput(items);
   const first = await viaBoard({ ...built, label: `mixed(${items.length})`, memos: items.flatMap((i) => i.memos || []), timeoutMs });
   if (first.proof) return { ...first.proof, numOps: built.numOps };
@@ -606,27 +608,14 @@ export async function proveMixed({ items, timeoutMs }) {
   const r = await stdinProver.proveBatch({ items, timeoutMs: Math.max(60_000, timeoutMs - first.spentMs), onUpdate: (u) => console.log(`${tag} ${u.requestId ? u.requestId.slice(0, 10) + ' ' : ''}${u.status}/${u.stage}${u.public ? ' (public input)' : ''}`) });
   return { ...r, lane: r.private === false ? 'network-public' : 'network-private' };
 }
-// A proof of one program input built elsewhere (a proof market order's wrap): Tacit's board first, then the prover network.
-// → { publicValues, proof, lane }
-// A proof checked on its own (the SP1 verifier, over eth_call) rather than as the pool's settle: a market order is proved before its holder's deposit lands, and the
-// pool's settle check refuses a proof whose deposit is not there yet, which sent every one of these to the slower network lane.
+// A proof checked on its own (the SP1 verifier, over eth_call) rather than as the pool's settle, which refuses a proof whose deposit has not landed yet.
 const SP1_VERIFIER = '0xb69f2584CBcFf99a58C4e7002E8b89Af54a6f4e2', POOL_PROGRAM_VKEY = '0x006cd47fd23937a6d247696cace28c22d2c6a8280447e6ac45a3571de232d6e3';
 const VERIFY_ABI = parseAbi(['function verifyProof(bytes32 programVKey, bytes publicValues, bytes proofBytes)']);
 const proofOnly = (expectPv) => async ({ publicValues, proof }) => {
-  if (expectPv && String(publicValues).toLowerCase() !== String(expectPv).toLowerCase()) return false;   // not this order's proof
+  if (expectPv && String(publicValues).toLowerCase() !== String(expectPv).toLowerCase()) return false;   // not the proof asked for
   try { await publicClient.call({ to: SP1_VERIFIER, data: encodeFunctionData({ abi: VERIFY_ABI, functionName: 'verifyProof', args: [POOL_PROGRAM_VKEY, publicValues, proof] }) }); return true; }
   catch (e) { return /revert|execution|invalid/i.test(String(e && (e.shortMessage || e.message))) ? false : 'unchecked'; }
 };
-export async function proveStdin({ stdin, type = 'wrap', memos = [], timeoutMs = 120_000, expectPublicValues = null }) {
-  const limits = LIMITS[type];
-  if (!limits) throw new Error(`proveStdin: no limits for ${type}`);
-  const first = await viaBoard({ stdin, ...limits, label: `market ${type}`, memos, timeoutMs, check: proofOnly(expectPublicValues) });
-  if (first.proof) return first.proof;
-  if (!CFG.networkPrivateKey) throw new Error('the board missed and NETWORK_PRIVATE_KEY is not set');
-  stdinProver ||= makeStdinProver({ key: CFG.networkPrivateKey, rpc: CFG.networkRpcUrl, env: process.env });
-  const r = await stdinProver.proveRaw({ stdin, ...limits, timeoutMs: Math.max(60_000, timeoutMs - first.spentMs) });
-  return { ...r, lane: r.private === false ? 'network-public' : 'network-private' };
-}
 // Where a proof was made, carried on the settle's ack so a page can say so: 'board' (Tacit's own machine; the input never
 // left Tacit), 'network-private' (the prover network, input readable only by the whitelisted prover) or 'network-public'
 // (the prover network, input readable by anyone).
@@ -723,6 +712,16 @@ export async function proveSettle({ type, op, memos = [], timeoutMs }) {
   // The witness file stays for every attempt below (a public retry reads it again) and goes once the last one is over.
   try { return await attempts(); } finally { await rm(opFile, { force: true }); releaseFiles(); }
   async function attempts() {
+  // An op that carries an adaptor kernel goes as a private input with the whole time, or fails (lib/private-prove.js PRIVATE_ONLY_TYPES): never a public retry.
+  if (privateOnly(type)) {
+    const why = privateOnlyRefusal(process.env, privateOff());
+    if (why) throw Object.assign(new Error(`exec:${type} — ${why}; nothing was spent: send it again`), { code: 'private_only' });
+    try { return laned(await attempt({ PRIVATE_STDIN: '1', PRIVATE_FALLBACK_PUBLIC: '0' }, timeoutMs), 'network-private'); }
+    catch (e) {
+      if (privateRefused(e)) rememberRefusal();
+      throw Object.assign(new Error(`exec:${type} — not proved with a private input (${String(e.message).split('\n')[0].slice(0, 160)}); it is not proved with a public one: send it again`), { code: 'private_only', creditShort: e.creditShort, unexecutable: e.unexecutable });
+    }
+  }
   const plan = privateProvePlan(process.env, timeoutMs);
   if (!plan.fallback) return laned(await attempt({}, timeoutMs), process.env.PRIVATE_STDIN === '1' ? 'network-private' : 'network-public');
   // The witness goes as a private input, which only provers that fetch it with the signed GetStdinUri call can read

@@ -1,0 +1,394 @@
+// STARFISH tracker, pure parts (dapp/starfish/tracker-core.js): event decoding, block rows, totals, status. No browser, no network.
+//   node --test tests/starfish-tracker.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, existsSync } from 'node:fs';
+import * as C from '../dapp/starfish/tracker-core.js';
+
+const w = (n) => BigInt(n).toString(16).padStart(64, '0');
+const sha = async (h) => createHash('sha256').update(Buffer.from(h, 'hex')).digest('hex');
+const bytesEnc = (hex) => w(hex.length / 2) + hex.padEnd(Math.ceil(hex.length / 64) * 64, '0');
+const arrEnc = (a) => w(a.length) + a.join('');
+// ABI-encode (bytes pv, Lists lists) as an event's data does
+function publishedData(pv, L) {
+  const parts = [bytesEnc(L.leaves), bytesEnc(L.memos), arrEnc(L.nullifiers), arrEnc(L.anchors), bytesEnc(L.deposits), bytesEnc(L.exits), arrEnc(L.refunds), bytesEnc(L.migrations), bytesEnc(L.migrationTotals)];
+  let off = 9 * 32, head = '', body = '';
+  for (const p of parts) { head += w(off); body += p; off += p.length / 2; }
+  const lists = head + body, pvEnc = bytesEnc(pv);
+  return '0x' + w(64) + w(64 + pvEnc.length / 2) + pvEnc + lists;
+}
+const pubWords = (over = {}) => { const a = Array.from({ length: 18 }, () => 0n); Object.assign(a, over); return a.map((x) => w(x)).join(''); };
+const lists = (n, d, e) => ({ leaves: 'ab'.repeat(32 * (n + 1)), memos: 'cd'.repeat(10), nullifiers: Array.from({ length: n }, (_, i) => w(i + 1)), anchors: [w(9)], deposits: 'de'.repeat(128 * d), exits: 'ef'.repeat(96 * e), refunds: Array.from({ length: d }, () => w(1)), migrations: '', migrationTotals: '' });
+const pubLog = (h, pv, L, blk = 100 + h) => ({ topics: [C.TOPIC.Published, '0x' + w(h)], data: publishedData(pv, L), transactionHash: '0x' + w(h + 1000), blockNumber: blk });
+const landLog = (h, pv, blk = 100 + h) => ({ topics: [C.TOPIC.Landed, '0x' + w(h), '0x' + w(0xabc)], data: '0x' + w(1) + w(2) + createHash('sha256').update(Buffer.from(pv, 'hex')).digest('hex'), transactionHash: '0x' + w(h + 1000), blockNumber: blk });
+
+test('topics and selectors match the Solidity source', async () => {
+  let keccak; try { ({ keccak_256: keccak } = await import(existsSync(new URL('../build/node_modules/@noble/hashes/sha3.js', import.meta.url)) ? new URL('../build/node_modules/@noble/hashes/sha3.js', import.meta.url).href : '/Users/z/tacit/build/node_modules/@noble/hashes/sha3.js')); } catch { return; }
+  const k = (s) => Buffer.from(keccak(new TextEncoder().encode(s))).toString('hex');
+  // the Solidity source lives on the V2 PR branch; on a tree without it the signatures below are still checked against the tracker's constants
+  let src = null; try { src = readFileSync(new URL('../contracts/starfish/src/TacitBlocksV2.sol', import.meta.url), 'utf8'); } catch {}
+  if (src) assert.ok(/event Landed\(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by, bytes32 words\)/.test(src));
+  if (src) assert.ok(/event Published\(uint256 indexed height, bytes publicValues, Lists lists\)/.test(src));
+  if (src) assert.ok(/uint256 internal constant DEPOSIT_LEN = 128/.test(src) && /uint256 internal constant EXIT_LEN = 96/.test(src) && /PUBLIC_WORDS = 18/.test(src));
+  assert.equal('0x' + k('Landed(uint256,bytes32,bytes32,address,bytes32)'), C.TOPIC.Landed);
+  assert.equal('0x' + k('Published(uint256,bytes,(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[],bytes,bytes))'), C.TOPIC.Published);
+  assert.equal('0x' + k('ExodusBegun(uint256,bytes32,bytes32)'), C.TOPIC.ExodusBegun);
+  for (const [name, sig] of Object.entries({ height: 'height()', lastLanded: 'lastLanded()', queued: 'queued()', queueDone: 'queueDone()', disabled: 'disabled()', frozen: 'frozen()', successor: 'successor()', caps: 'caps()', pools: 'pools(bytes32)', inChain: 'inChain(bytes32)', WINDOW: 'WINDOW()', VERIFIER_COUNT: 'VERIFIER_COUNT()', verifierAt: 'verifierAt(uint256)', pendingIn: 'pendingIn(bytes32)', balanceOf: 'balanceOf(address)', tacToken: 'tacToken()' }))
+    assert.equal('0x' + k(sig).slice(0, 8), C.SIG[name], name);
+});
+
+test('Published and Landed decode into a row with counts and forced deltas', async () => {
+  const pv1 = pubWords({ 10: 0n, 12: 1000n }), pv2 = pubWords({ 10: 3n, 12: 2000n | (2n << 224n) });
+  const L1 = lists(3, 2, 1), L2 = lists(5, 0, 2);
+  const p1 = C.decodePublished(pubLog(1, pv1, L1)), p2 = C.decodePublished(pubLog(2, pv2, L2));
+  assert.deepEqual(p1.counts, { spends: 3, notes: 4, deposits: 2, exits: 1 });
+  assert.equal(C.decodeLanded(landLog(2, pv2)).height, 2);
+  const rows = await C.foldBlocks([C.decodeLanded(landLog(2, pv2)), C.decodeLanded(landLog(1, pv1))], new Map([[1, C.compact(p1)], [2, C.compact(p2)]]), new Map([[101, 5000], [102, 5600]]), sha);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].height, 1); assert.equal(rows[0].forced, 0);
+  assert.equal(rows[1].spends, 5); assert.equal(rows[1].exits, 2); assert.equal(rows[1].forced, 3); assert.equal(rows[1].skipped, 2); assert.equal(rows[1].time, 5600);
+  assert.deepEqual(C.totals(rows), { blocks: 2, spends: 8, notes: 10, deposits: 2, exits: 3, fees: 0, forced: 3, unread: 0 });
+});
+
+test('a log\'s blockNumber, a hex string from a node, is a number in the decoded landing and block', () => {
+  const pv = pubWords({ 12: 10n });
+  assert.equal(C.decodeLanded({ ...landLog(1, pv), blockNumber: '0x195a2b3' }).block, 0x195a2b3);
+  assert.equal(C.decodePublished({ ...pubLog(1, pv, lists(1, 0, 0)), blockNumber: '0x195a2b3' }).block, 0x195a2b3);
+  assert.equal(C.decodeLanded(landLog(1, pv, 105)).block, 105);
+  assert.equal(typeof C.decodeLanded({ ...landLog(1, pv), blockNumber: '0x65' }).block, 'number');
+});
+
+test('a Published log that does not hash to the landing is flagged, a missing one is unread', async () => {
+  const pv = pubWords({ 12: 10n }), other = pubWords({ 12: 11n });
+  const bad = C.decodePublished(pubLog(1, other, lists(1, 0, 0)));
+  const rows = await C.foldBlocks([C.decodeLanded(landLog(1, pv)), C.decodeLanded(landLog(2, pv))], new Map([[1, C.compact(bad)]]), new Map(), sha);
+  assert.ok(rows[0].mismatch); assert.ok(rows[1].missing);
+  assert.equal(C.totals(rows).unread, 2);
+});
+
+test('malformed data throws instead of drawing nonsense', () => {
+  assert.throws(() => C.publicWords('00'));
+  assert.throws(() => C.decodePublished({ topics: [C.TOPIC.Published, '0x' + w(1)], data: '0x' + w(64) + w(1 << 20) }));
+});
+
+test('pools, caps, money and share price', () => {
+  const words = Array.from({ length: 18 }, () => 0n);
+  words[13] = (5n << 192n) | (4n << 128n) | (7n << 64n) | 6n;   // ETH pool 5 shares 4, TAC pool 7 shares 6
+  const p = C.poolsFromWords(words);
+  assert.deepEqual([p[0].pool, p[0].shares, p[1].pool, p[1].shares], [5n, 4n, 7n, 6n]);
+  const cw = '0x' + w((10n * 10n ** 8n << 192n) | (100000n * 10n ** 8n << 128n) | (25000n * 10n ** 8n << 64n) | (10n ** 9n));
+  const c = C.capsFrom(cw);
+  assert.equal(C.fmtCap(c[0]), '10'); assert.equal(C.fmtCap(c[1]), '100,000'); assert.equal(C.fmtCap(c[2]), '25,000'); assert.equal(C.fmtCap(c[3]), '10');
+  assert.equal(C.fmtCap((1n << 64n) - 1n), 'no cap');
+  assert.equal(C.fmtUnits(150000000n), '1.5');
+  assert.equal(C.sharePrice(10n ** 8n, 10n ** 8n, 1), 1);
+  assert.ok(C.sharePrice(102n * 10n ** 6n, 10n ** 8n, 1) > 1);
+});
+
+test('liveness: ok, slow, stalled, idle; legs and chain state', () => {
+  const b = { window: 3600, height: 5, lastLanded: 1000 };
+  assert.equal(C.liveness({ ...b, now: 1000 + 600 }).state, 'ok');
+  assert.equal(C.liveness({ ...b, now: 1000 + 4000 }).state, 'slow');
+  assert.equal(C.liveness({ ...b, now: 1000 + 8000 }).state, 'stalled');
+  assert.equal(C.liveness({ ...b, height: 0, now: 99999 }).state, 'idle');
+  assert.equal(C.ageText(45), '45s'); assert.equal(C.ageText(600), '10m'); assert.equal(C.ageText(7200), '2h'); assert.equal(C.ageText(3 * 86400), '3d');
+  const legs = C.legsStatus(0b10, ['0xaa', '0xbb'], { '0xaa': 'Ziren' });
+  assert.deepEqual(legs.map((l) => [l.name, l.enabled]), [['Ziren', true], ['leg 1', false]]);
+  assert.equal(C.chainState({ frozen: true }), 'frozen: exodus open');
+  assert.equal(C.chainState({ successor: '0x' + '0'.repeat(40) }), 'open');
+});
+
+test('demo data is labelled and self-consistent', () => {
+  const d = C.demoData(1_800_000_000);
+  assert.ok(d.demo && d.rows.every((r) => r.demo));
+  assert.equal(C.totals(d.rows).blocks, d.height);
+  assert.equal(d.assets.length, 4);
+});
+
+test('cap meter, stage and leg pips', () => {
+  assert.equal(C.capPct(5n * 10n ** 8n, 10n * 10n ** 8n), 50);
+  assert.equal(C.capPct(1n, (1n << 64n) - 1n), 0);
+  assert.equal(C.capPct(20n, 10n), 100);
+  assert.equal(C.capPct(5n, 0n), 0);
+  assert.equal(C.stageOf({ waiting: 0, live: { state: 'ok', age: 10 } }), 3);
+  assert.equal(C.stageOf({ waiting: 2, live: { state: 'ok', age: 900 } }), 0);
+  assert.equal(C.stageOf({ waiting: 0, live: { state: 'slow', age: 5000 } }), -1);
+  assert.deepEqual(C.pipsOf([{ name: 'Ziren', enabled: true }, { name: 'SP1', enabled: false }]), [{ name: 'Ziren', lit: true }, { name: 'SP1', lit: false }]);
+});
+
+// ---- block statistics
+const dep = (asset, amount) => w(asset) + w(7) + w(8) + w(amount);        // a deposit record: asset, shares, body, amount
+const exitRec = (asset, amount) => w(asset) + w(amount) + w(0xabc);       // an exit record: asset, amount, address
+const row = (height, time, over = {}) => ({ height, time, spends: 2, notes: 4, deposits: 1, exits: 0, forced: 0, gas: 1_000_000, vol: { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] }, ...over });
+const clean = (tiles) => tiles.every((t) => ![t.value, t.sub, t.label].some((x) => /NaN|Infinity|undefined|null/.test(String(x))));
+
+test('volumeOf reads deposit and exit amounts per asset and leaves out a record of an unknown asset', () => {
+  const v = C.volumeOf({ deposits: dep(1, 500) + dep(2, 70) + dep(1, 5) + dep(9, 999) + dep(0, 999), exits: exitRec(4, 12) + exitRec(2, 3) + exitRec(5, 1) });
+  assert.deepEqual(v.in, [505n, 70n, 0n, 0n]);
+  assert.deepEqual(v.out, [0n, 3n, 0n, 12n]);
+  assert.deepEqual(C.volumeOf({ deposits: '', exits: '' }), { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] });
+  assert.deepEqual(C.volumeOf({}).in, [0n, 0n, 0n, 0n]);
+});
+
+test('a decoded block carries its volume into the row, and a landing shares no gas when its transaction lands another block', async () => {
+  const pv1 = pubWords({ 10: 0n, 12: 1000n }), pv2 = pubWords({ 10: 0n, 12: 2000n });
+  const L1 = { ...lists(1, 2, 1), deposits: dep(1, 10) + dep(3, 4), exits: exitRec(1, 6) }, L2 = lists(1, 0, 0);
+  const p1 = C.decodePublished(pubLog(1, pv1, L1)), p2 = C.decodePublished(pubLog(2, pv2, L2));
+  assert.deepEqual(p1.volume, { in: [10n, 0n, 4n, 0n], out: [6n, 0n, 0n, 0n] });
+  const landed = [C.decodeLanded(landLog(1, pv1)), C.decodeLanded(landLog(2, pv2))], pub = new Map([[1, C.compact(p1)], [2, C.compact(p2)]]);
+  assert.deepEqual(C.compact(p1).volume, p1.volume);
+  const gas = new Map([[landed[0].tx, 1_234_567], [landed[1].tx, 999]]);
+  let rows = await C.foldBlocks(landed, pub, new Map(), sha, gas);
+  assert.equal(rows[0].gas, 1_234_567); assert.deepEqual(rows[0].vol.in, [10n, 0n, 4n, 0n]);
+  assert.equal(rows[1].gas, 999);
+  assert.equal((await C.foldBlocks(landed, pub, new Map(), sha)).every((r) => r.gas === null), true);   // no receipts read: no gas
+  const shared = [{ ...landed[0], tx: '0xaa' }, { ...landed[1], tx: '0xaa' }];     // two blocks, one transaction
+  rows = await C.foldBlocks(shared, pub, new Map(), sha, new Map([['0xaa', 5_000_000]]));
+  assert.deepEqual(rows.map((r) => r.gas), [null, null]);
+});
+
+test('an exit record paid to the block\'s own lander is its tip, not a user exit (as every pilot block shows)', async () => {
+  // block 3 of the pilot: one tip to the leader (Landed.by) and one user exit to another address
+  const by = '0x' + w(0xabc).slice(24), other = (asset, amount) => w(asset) + w(amount) + w(0xf24a);
+  const pv = pubWords({ 12: 1000n }), L = { ...lists(1, 0, 2), exits: exitRec(1, 19700) + other(1, 134000) };
+  const p = C.decodePublished(pubLog(1, pv, L));
+  assert.deepEqual(p.outs.map((o) => [o.asset, o.amount, o.to]), [[0, 19700n, by], [0, 134000n, '0x' + w(0xf24a).slice(24)]]);
+  const [r] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, C.compact(p)]]), new Map(), sha);
+  assert.equal(r.exits, 1); assert.equal(r.fees, 1);
+  assert.deepEqual(r.vol.out, [134000n, 0n, 0n, 0n]); assert.deepEqual(r.vol.fee, [19700n, 0n, 0n, 0n]);
+  const s = C.statsOf([r]);
+  assert.equal(s.exits, 1); assert.equal(s.fees, 1); assert.deepEqual(s.volume.fee, [19700n, 0n, 0n, 0n]);
+  assert.deepEqual(C.flowRows(s.volume, null).map((x) => [x.out, x.fee]), [['0.0013', '0.0001'], ['0', '0'], ['0', '0'], ['0', '0']]);
+  // a block kept from before this split (no recipients) still reads as it did
+  const old = { ...C.compact(p) }; delete old.outs; old.outs = null;
+  const [r0] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, old]]), new Map(), sha);
+  assert.equal(r0.exits, 2); assert.equal(r0.fees, 0);
+});
+
+test('median: odd, even, one, none, and numbers only', () => {
+  assert.equal(C.median([5, 1, 3]), 3);
+  assert.equal(C.median([4, 1, 3, 10]), 3.5);
+  assert.equal(C.median([7]), 7);
+  assert.equal(C.median([]), null);
+  assert.equal(C.median([NaN, 2, undefined, 4]), 3);
+});
+
+test('statsOf with no blocks gives zero counts and null for everything that needs one', () => {
+  for (const rows of [[], null, undefined]) {
+    const s = C.statsOf(rows);
+    assert.equal(s.blocks, 0); assert.equal(s.spends, 0); assert.equal(s.unread, 0);
+    for (const k of ['spendsAvg', 'spendsMax', 'depositsAvg', 'exitsAvg', 'gapMedian', 'gapAvg', 'gasAvg', 'gasMax', 'gasPerSpend', 'lastTime']) assert.equal(s[k], null, k);
+    assert.equal(s.gaps, 0); assert.equal(s.gasBlocks, 0);
+    assert.deepEqual(s.volume, { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n], fee: [0n, 0n, 0n, 0n] });
+  }
+});
+
+test('statsOf with one block has per-block figures and no times between blocks', () => {
+  const s = C.statsOf([row(1, 5000, { spends: 3, deposits: 2, exits: 1, forced: 1, gas: 1_500_000 })]);
+  assert.equal(s.blocks, 1); assert.equal(s.spends, 3); assert.equal(s.spendsAvg, 3); assert.equal(s.spendsMax, 3); assert.equal(s.depositsAvg, 2); assert.equal(s.exitsAvg, 1); assert.equal(s.forced, 1);
+  assert.equal(s.gaps, 0); assert.equal(s.gapMedian, null); assert.equal(s.gapAvg, null);
+  assert.equal(s.gasBlocks, 1); assert.equal(s.gasAvg, 1_500_000); assert.equal(s.gasMax, 1_500_000); assert.equal(s.gasPerSpend, 500_000);
+  assert.equal(s.lastTime, 5000);
+});
+
+test('statsOf with several blocks: totals, mean and max, gaps (median odd and even), gas, volume', () => {
+  const rows = [
+    row(1, 1000, { spends: 1, gas: 1_000_000, vol: { in: [5n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] } }),
+    row(2, 1600, { spends: 4, deposits: 3, exits: 1, gas: 1_300_000, vol: { in: [0n, 20n, 0n, 0n], out: [2n, 0n, 0n, 0n] } }),
+    row(3, 3400, { spends: 7, deposits: 0, exits: 2, gas: 2_000_000, vol: { in: [1n, 0n, 0n, 0n], out: [0n, 9n, 0n, 0n] } }),
+  ];
+  const s = C.statsOf(rows);
+  assert.equal(s.blocks, 3); assert.equal(s.spends, 12); assert.equal(s.deposits, 4); assert.equal(s.exits, 3);
+  assert.equal(s.spendsAvg, 4); assert.equal(s.spendsMax, 7);
+  assert.equal(s.gaps, 2); assert.equal(s.gapMedian, 1200); assert.equal(s.gapAvg, 1200);            // gaps 600 and 1800
+  assert.equal(C.statsOf([...rows, row(4, 3500)]).gapMedian, 600);                                     // gaps 600, 1800, 100: odd, the middle one
+  assert.equal(C.statsOf([...rows, row(4, 3500), row(5, 3900)]).gapMedian, 500);                       // gaps 600, 1800, 100, 400: even, the mean of the middle two (400 and 600)
+  assert.equal(s.gasBlocks, 3); assert.equal(s.gasAvg, 4_300_000 / 3); assert.equal(s.gasMax, 2_000_000); assert.equal(s.gasPerSpend, 4_300_000 / 12);
+  assert.deepEqual(s.volume.in, [6n, 20n, 0n, 0n]); assert.deepEqual(s.volume.out, [2n, 9n, 0n, 0n]);
+  assert.equal(s.lastTime, 3400);
+  assert.equal(C.statsOf(rows.slice().reverse()).gapMedian, 1200);                                     // row order does not matter
+});
+
+test('statsOf: unread and flagged blocks, missing fields, gaps that skip a height, bigint figures', () => {
+  const s = C.statsOf([
+    row(1, 1000), { height: 2, missing: true, time: null }, row(3, 1500, { spends: 4 }), { height: 4, mismatch: true, time: 1600 }, row(5, 1900),
+  ]);
+  assert.equal(s.blocks, 3); assert.equal(s.unread, 2); assert.equal(s.spends, 8);
+  assert.equal(s.gaps, 2); assert.equal(s.gapMedian, 200);                    // 3 to 4 (100) and 4 to 5 (300) are consecutive and timed; 1 to 3 skips a height
+  const lean = C.statsOf([{ height: 1 }, { height: 2, time: 90 }, { height: 3, time: 60 }, { height: 4, time: 'x', spends: 'x', gas: 0 }]);
+  assert.equal(lean.blocks, 4); assert.equal(lean.spends, 0); assert.equal(lean.gaps, 0);             // a negative gap and a time that is not a number are left out
+  assert.equal(lean.gasBlocks, 0); assert.equal(lean.gasPerSpend, null); assert.equal(lean.volume, null);   // no row carries a volume
+  const b = C.statsOf([{ height: 1, time: 10, spends: 2n, deposits: 1n, gas: 300000n }, { height: 2, time: 40, spends: 4n, gas: '600000', vol: { in: [1n, 2n, 3n, 4n], out: [0n, 0n, 0n, 0n] } }]);
+  assert.equal(b.spends, 6); assert.equal(b.gapMedian, 30); assert.equal(b.gasAvg, 450000); assert.equal(b.gasPerSpend, 150000); assert.deepEqual(b.volume.in, [1n, 2n, 3n, 4n]);
+  assert.equal(C.statsOf([row(1, 10, { spends: 0, gas: 800 })]).gasPerSpend, null);                    // gas but no spend: no per-spend figure
+});
+
+test('text: durations, counts, means', () => {
+  assert.equal(C.durText(0), '0s'); assert.equal(C.durText(59), '59s'); assert.equal(C.durText(60), '1m'); assert.equal(C.durText(942), '15m 42s');
+  assert.equal(C.durText(3600), '1h'); assert.equal(C.durText(5400), '1h 30m'); assert.equal(C.durText(3 * 86400 + 7200), '3d 2h');
+  assert.equal(C.durText(-5), '0s'); assert.equal(C.durText(null), '-'); assert.equal(C.durText(NaN), '-'); assert.equal(C.durText(119.6), '2m');
+  assert.equal(C.fmtCount(1234567), '1,234,567'); assert.equal(C.fmtCount(2.6), '3'); assert.equal(C.fmtCount(undefined), '-'); assert.equal(C.fmtCount(7n), '7');
+  assert.equal(C.fmtMean(4), '4'); assert.equal(C.fmtMean(4.25), '4.3'); assert.equal(C.fmtMean(1234.56), '1,234.6'); assert.equal(C.fmtMean(null), '-'); assert.equal(C.fmtMean(NaN), '-');
+});
+
+test('statTiles: 0 blocks shows dashes, 1 block shows the proof legs where a gap needs two, several blocks real figures; no NaN anywhere', () => {
+  const by = (t) => Object.fromEntries(t.map((x) => [x.key, x]));
+  const ctx0 = { height: 0, queued: 2, queueDone: 0 };
+  const t0 = C.statTiles(C.statsOf([]), ctx0), z = by(t0);
+  assert.equal(t0.length, 8); assert.ok(clean(t0));
+  assert.equal(z.blocks.value, '0'); assert.equal(z.blocks.since, null); assert.equal(z.spends.value, '0'); assert.equal(z.spends.sub, '');
+  for (const k of ['gas', 'gasSpend', 'proofs']) { assert.equal(z[k].value, '--', k); assert.ok(z[k].dim); }
+  assert.equal(z.legs.value, '2 of 2'); assert.equal(z.legs.sub, 'hash-based and SP1');
+  assert.ok(clean(C.statTiles(C.statsOf([]))));
+
+  const one = C.statsOf([row(1, 5000, { spends: 3, gas: 1_500_000 })]), t1 = C.statTiles(one, { height: 1, queued: 0, queueDone: 0, lastLanded: 5000 }), o = by(t1);
+  assert.ok(clean(t1));
+  assert.equal(o.blocks.value, '1'); assert.equal(o.blocks.since, 5000); assert.equal(o.blocks.sub, 'last block ');
+  assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, '');
+  assert.equal(o.legs.value, '2 of 2'); assert.equal(o.proofs.value, '2'); assert.equal(o.proofs.sub, ''); assert.ok(!o.legs.dim);
+  assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, ''); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, '');
+  const noGas = by(C.statTiles(C.statsOf([row(1, 5000, { gas: null })]), {}));
+  assert.equal(noGas.gas.value, 'n/a'); assert.equal(noGas.gasSpend.value, 'n/a'); assert.ok(clean(Object.values(noGas)));
+
+  const many = C.statsOf([row(1, 1000, { spends: 1 }), row(2, 1900, { spends: 5, deposits: 2 }), row(3, 3100, { spends: 3, exits: 1 })]);
+  const t3 = C.statTiles(many, { height: 3, queued: 9, queueDone: 4, lastLanded: 3100 }), m = by(t3);
+  assert.ok(clean(t3));
+  assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, '');
+  assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, ''); assert.equal(m.exits.sub, '');
+  assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, ''); assert.equal(m.gap.label, 'median time between blocks');                 // gaps 900 and 1200
+  assert.equal(m.proofs.value, '6'); assert.equal(m.proofs.sub, '');       // two verifiers per landed block
+  assert.equal(by(C.statTiles(many, { height: 40 })).blocks.value, '40');                              // the chain's own count when more blocks landed than were read
+});
+
+test('fmtAmt: short figures, never a positive amount shown as 0', () => {
+  assert.equal(C.fmtAmt(0n), '0'); assert.equal(C.fmtAmt(-5n), '0'); assert.equal(C.fmtAmt(undefined), '0'); assert.equal(C.fmtAmt('x'), '0');
+  assert.equal(C.fmtAmt(1n), '<0.0001'); assert.equal(C.fmtAmt(9999n), '<0.0001'); assert.equal(C.fmtAmt(10000n), '0.0001');
+  assert.equal(C.fmtAmt(386240000n), '3.8624'); assert.equal(C.fmtAmt(1233333333n), '12.33'); assert.equal(C.fmtAmt(3729639830000n), '37,296');
+  assert.equal(C.fmtAmt(99999999999n), '999.99'); assert.equal(C.fmtAmt(100000000000n), '1,000');
+});
+
+test('flowRows and pendingText: deposited, exited and waiting per asset', () => {
+  const v = { in: [5n * 10n ** 8n, 0n, 0n, 0n], out: [0n, 2500n * 10n ** 8n, 0n, 0n] };
+  const r = C.flowRows(v, [10n ** 7n, 0n, 0n, 3n * 10n ** 8n]);
+  assert.deepEqual(r.map((x) => x.name), ['ETH', 'TAC', 'DAI', 'wstETH']);
+  assert.deepEqual([r[0].dep, r[0].out, r[0].wait, r[0].live], ['5', '0', '0.1', true]);
+  assert.deepEqual([r[1].dep, r[1].out, r[1].wait], ['0', '2,500', '0']);
+  assert.equal(r[2].live, false); assert.equal(r[3].wait, '3');
+  assert.deepEqual(C.flowRows(null, null).map((x) => [x.dep, x.out, x.wait]), Array(4).fill(['--', '--', '--']));
+  assert.equal(C.pendingText(null), null); assert.equal(C.pendingText([null, null, null, null]), null); assert.equal(C.pendingText([0n, 0n, 0n, 0n]), 'none');
+  assert.equal(C.pendingText([4n * 10n ** 7n, 1500n * 10n ** 8n, 0n, null]), '0.4 ETH, 1,500 TAC'); assert.equal(C.pendingText([1n, 0n, 0n, 0n]), '<0.0001 ETH');
+});
+
+test('demo data takes a block count (0, 1, several) and its stats and tiles come out clean', () => {
+  for (const n of [0, 1, 2, 7, 41]) {
+    const d = C.demoData(1_800_000_000, n);
+    assert.equal(d.height, n); assert.equal(d.rows.length, n); assert.ok(d.rows.every((r) => r.demo && r.vol && r.gas > 0));
+    const s = C.statsOf(d.rows), t = C.statTiles(s, { height: d.height, queued: d.queued, queueDone: d.queueDone, lastLanded: d.lastLanded });
+    assert.equal(s.blocks, n); assert.ok(clean(t), 'blocks=' + n); assert.equal(d.assets.length, 4);
+    assert.equal(s.gaps, Math.max(0, n - 1)); assert.ok(d.queued >= d.queueDone);
+    if (n) assert.ok(d.assets.every((a) => a.inChain >= 0n));
+    else assert.ok(d.assets.every((a) => a.inChain === 0n) && C.pendingText(d.assets.map((a) => a.pending)) !== 'none');
+  }
+  const d = C.demoData(1_800_000_000, 41), v = C.statsOf(d.rows).volume;
+  assert.ok(v.in.every((x) => x > 0n) && v.out.some((x) => x > 0n));    // a mix of assets
+  assert.equal(C.demoData(1_800_000_000).height, 41);
+  assert.equal(C.totals(d.rows).spends, C.statsOf(d.rows).spends);
+});
+
+test('the page never calls a landing chain slow or stalled: a long gap is just LIVE', () => {
+  assert.equal(C.shownState('slow'), 'ok');
+  assert.equal(C.shownState('ok'), 'ok');
+  assert.equal(C.shownState('stalled'), 'ok');
+  assert.equal(C.pillState({ state: 'slow', age: 4000 }), 'ok');
+  assert.equal(C.pillState({ state: 'stalled', age: 9000 }), 'ok');
+  assert.equal(C.pillState({ state: 'idle', age: null }), 'soon');
+  assert.equal(C.pillState(null), 'soon');
+  for (const t of [...Object.values(C.BADGE_TEXT), ...Object.values(C.PILL_TEXT)]) assert.ok(!/slow|stall|fail|down/i.test(t), t);
+  // the user-visible source says none of it either: no SLOW/Slow/STALLED word in the page, its script or its labels
+  for (const f of ['index.html', 'tracker.js']) {
+    const src = readFileSync(new URL('../dapp/starfish/' + f, import.meta.url), 'utf8');
+    assert.ok(!/'(SLOW|Slow|STALLED|Stalled)'/.test(src), f);
+    assert.ok(!/>(SLOW|Slow|STALLED|Stalled)</.test(src), f);
+  }
+});
+
+test('deposit yield: how far a share has risen from 1, from the pool and share counts, never a projection', () => {
+  // the live pilot after block 1: ETH pool 257,465 units behind 257,336 shares (1 unit = 1e-8)
+  const t = C.yieldTiles([{ pool: 257465n, shares: 257336n }, { pool: 0n, shares: 0n }, {}, null]);
+  assert.equal(t.length, 4);
+  assert.deepEqual(t.map((x) => x.key), ['yield-ETH', 'yield-TAC', 'yield-DAI', 'yield-wstETH']);
+  assert.equal(t[0].value, '+0.036%');
+  assert.equal(t[0].sub, '1 share = 1.000361 ETH');
+  assert.equal(t[0].dim, false);
+  assert.ok(t[0].gain > 0.0360 && t[0].gain < 0.0362);
+  for (const x of t.slice(1)) { assert.equal(x.value, '--'); assert.equal(x.dim, true); assert.equal(x.sub, 'starts with the first deposit'); }
+  // a pool that has not earned yet reads 0%, and a share is never worth less than 1
+  const z = C.yieldTiles([{ pool: 10n ** 8n, shares: 10n ** 8n }])[0];
+  assert.equal(z.value, '0%'); assert.equal(z.dim, true);
+  // a bigger rise shows more digits to the left, never a rounded-up promise
+  assert.equal(C.yieldTiles([{ pool: 102n * 10n ** 6n, shares: 10n ** 8n }])[0].value, '+2.00%');
+  assert.equal(C.yieldTiles([{ pool: 10n ** 8n + 5n, shares: 10n ** 8n }, , , ])[0].value, '<0.0001%');
+  // no assets read (the chain is not live): four quiet tiles, nothing invented
+  assert.ok(C.yieldTiles(undefined).every((x) => x.value === '--'));
+  assert.ok(clean(C.yieldTiles([{ pool: 257465n, shares: 257336n }])));
+  // the demo data draws a yield on every asset
+  const d = C.demoData(1_700_000_000, 5);
+  assert.ok(C.yieldTiles(d.assets).every((x) => /^\+/.test(x.value)));
+});
+
+test('the proof notes keep each claim to its own proof: hash-based core, SP1 as the second, both required, notes that can move on', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  const pillars = html.match(/<section class="pillars"[\s\S]*?<\/section>/)[0];
+  assert.ok(/Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack/.test(pillars));
+  assert.ok(/Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both/.test(pillars));
+  assert.ok(/SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands/.test(pillars));
+  assert.ok(/A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one/.test(pillars));
+  assert.ok(/<h2>Regenerative by design<\/h2>/.test(pillars));
+  assert.ok(/A chain can retire to a successor with new cryptography, the way a starfish regrows an arm\. Notes move across in one private spend, exits stay open, and history stays on Ethereum/.test(pillars));
+  assert.ok(/Post an exit straight to Ethereum and every block must take it in order\. If a chain ever stops, anyone can open the exodus and each note withdraws on its own/.test(pillars));
+  assert.ok(!/exit in and walk out/.test(html));
+  assert.ok(!/hash functions alone/.test(html));
+  // the notes are static markup, drawn with the first paint, not by the tracker script
+  assert.equal((pillars.match(/<article>/g) || []).length, 4);
+  assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
+});
+
+test('the docs page names the deployed chain and keeps to what the contracts do', async () => {
+  const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
+  const docs = readFileSync(new URL('../dapp/starfish/docs/index.html', import.meta.url), 'utf8');
+  assert.ok(docs.includes(TRACKER.chain) && docs.includes(String(TRACKER.startBlock)));
+  for (const t of ['hash-based STARK proof', 'harvest-now-decrypt-later', 'ML-KEM-768 with secp256k1', 'retire once to a successor', 'exits charge 10 bps', '1,152 bytes']) assert.ok(docs.includes(t), t);
+  // every page of the product speaks as the live chain it is: no waiting words, no pre-launch tag
+  const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  for (const [name, text] of [['tracker page', page], ['docs page', docs]]) assert.ok(!/stalled|\bslow\b|pre-launch|not finished|Do not treat/i.test(text), name);
+  // the links the docs page offers point at the public repository, back into the app, or at a deployed contract on Etherscan or Sourcify
+  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(m[1]), m[1]);
+  // every deployed contract in the docs is the one the tracker names, with both links
+  for (const c of TRACKER.contracts) { assert.ok(docs.includes(`https://etherscan.io/address/${c.addr}#code`), c.name); assert.ok(docs.includes(`https://repo.sourcify.dev/1/${c.addr}`), c.name); }
+});
+
+test('the hero copy is short and says only what the contracts do', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
+  assert.equal(h1, 'Tacit Starfish is private, yield-bearing DeFi on Ethereum.');
+  assert.equal(root, 'Hash-based STARK proofs, batched to be affordable on mainnet. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
+  const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
+  assert.equal(desc, og);
+  assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
+  assert.ok(!/separate chains/.test(html));
+});
+
+test('the median time between blocks follows the most recent landings, so one long wait ages out (and says so in its label)', () => {
+  const at = (h, t) => ({ height: h, time: t, spends: 1, deposits: 0, exits: 0, forced: 0 });
+  // gaps (minutes): 40, 40, 546, 35, 36, 34, 35 -> the last five are 546, 35, 36, 34, 35
+  const gapsMin = [40, 40, 546, 35, 36, 34, 35]; let t = 0; const rows = [at(1, 0)];
+  gapsMin.forEach((g, i) => { t += g * 60; rows.push(at(i + 2, t)); });
+  const s = C.statsOf(rows);
+  assert.equal(s.gaps, 7); assert.equal(s.gapWindow, C.GAP_WINDOW); assert.equal(s.gapMedian, 35 * 60);          // median of 546, 35, 36, 34, 35 (sorted 34, 35, 35, 36, 546)
+  const g = C.statTiles(s, { height: 8 }).find((x) => x.key === 'gap');
+  assert.equal(g.label, `median time between blocks, last ${C.GAP_WINDOW}`); assert.equal(g.sub, '');
+  const few = C.statTiles(C.statsOf(rows.slice(0, 4)), { height: 4 }).find((x) => x.key === 'gap');       // 3 gaps: all of them are read, so no window is named
+  assert.equal(few.label, 'median time between blocks');
+});
+

@@ -13,7 +13,8 @@ import * as rootSecp from '@noble/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import * as X from '../dapp/adaptor-xswap.js';
 import { bigintToBytes32 } from '../dapp/bulletproofs.js';
-import { bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
+import { bytesToHex, hexToBytes, secp } from '../dapp/vendor/tacit-deps.min.js';
+import { deriveLock } from '../dapp/adaptor-btc-lock.js';
 import { makeAdaptorBtcTx, tacitKit } from '../dapp/adaptor-btc-tx.js';
 import { makeHttpCounter } from '../dapp/fastbridge-http.js';
 import { fetched, tacit } from './lib/btc-sim.mjs';
@@ -59,7 +60,7 @@ test('/info and /health: the LP\'s terms, and 503 once a tick has failed', async
   assert.equal((await call(s.base, 'GET', '/health')).status, 200);
 });
 
-test('/quote: the fee is a share of the amount plus a flat part, within limits, and the quote is kept', async () => {
+test('/quote: the fee is a share of the amount plus a flat part, within limits, and the quote is read back from its id', async () => {
   const { w } = httpWorld();
   w.lEvm.fund(100_000n, 'inv');
   const s = await serve(w, { config: configFor(w, { quote: { feeBps: 30, flatFee: 200, minAmount: 1000, maxAmount: 100_000 } }) });
@@ -67,10 +68,10 @@ test('/quote: the fee is a share of the amount plus a flat part, within limits, 
   assert.equal(q.btcValue, '5000');
   assert.equal(q.evmAmount, String(5000 - (15 + 200)), 'fee = 30 bps of 5000 + 200');
   assert.equal(q.claimPub, bytesToHex(w.lW.wallet.pub));
-  assert.match(q.id, /^[0-9a-f]{32}$/);
+  assert.match(q.id, /^01[0-9a-f]{120}$/);
   assert.equal(q.validUntil, q.created + 3600);
   assert.equal(q.minConfs, 1);
-  assert.deepEqual(await s.svc.quoter.get(q.id), q, 'the quote is stored');
+  assert.deepEqual(await s.svc.quoter.get(q.id), q, 'the quote is read back from its id');
   assert.equal(await s.svc.quoter.get('../../etc/passwd'), null, 'only a quote id is looked up');
   assert.equal(await s.svc.quoter.get('0'.repeat(32)), null);
   for (const [amount, re] of [['999', /between 1000 and 100000/], ['100001', /between/], ['12.5', /whole number/], ['-5', /whole number/], ['abc', /whole number/], [null, /whole number/]]) {
@@ -106,7 +107,7 @@ test('malformed and unknown requests are answered with a reason and change nothi
     ['POST', '/offer', {}, 400, /quoteId and offer/],
     ['POST', '/offer', { quoteId: 'x', offer: 'no' }, 400, /quoteId and offer/],
     ['GET', `/swap/${id}`, undefined, 404, /unknown swap/],
-    ['GET', `/swap/${id}/offer`, undefined, 404, /no offer yet/],
+    ['GET', `/swap/${id}/offer`, undefined, 200, /"offer":null/],
     ['GET', '/swap/xyz', undefined, 404, /not found/],
     ['GET', `/swap/${id}/extra`, undefined, 404, /not found/],
     ['POST', `/swap/${id}`, {}, 404, /not found/],
@@ -118,7 +119,7 @@ test('malformed and unknown requests are answered with a reason and change nothi
       ? await realFetch(s.base + path, { method, headers: { 'content-type': 'application/json' }, body }).then(async (x) => ({ status: x.status, body: await x.json() }))
       : await call(s.base, method, path, body);
     assert.equal(r.status, status, `${method} ${path}`);
-    assert.match(r.body.error, re, `${method} ${path}`);
+    assert.match(r.body.error ?? JSON.stringify(r.body), re, `${method} ${path}`);
   }
   // an offer the checks cannot read is an answer, not a server error
   for (const offer of [{}, { swapId: 'zz' }, { swapId: '0'.repeat(72) }, { swapId: '0'.repeat(72), btc: {}, evm: {} }]) {
@@ -257,6 +258,8 @@ test('an expired quote ends the swap before anything is locked: the user takes i
   const s = await serve(w, { config: configFor(w, { quote: { validSecs: 100 } }) });
   ref.base = s.base;
   const q = await makeHttpCounter({ base: s.base, fetchImpl: realFetch }).quote(VALUE);
+  // (locked once the quote has run out: a lock named to /extend while the quote stands holds it, with or without a reservation)
+  w.clock.advance(101);
   await startSwap(w, q);
   await w.run(async () => (await w.user())?.phase === 'refund-wait');
   assert.match((await w.user()).why, /quote expired/);
@@ -282,6 +285,7 @@ test('with a grace after the quote, a lock that confirmed late is still taken (t
   const t = await serve(late.w, { config: configFor(late.w, { quote: { validSecs: 100, graceSecs: 1 } }) });
   late.ref.base = t.base;
   const q2 = await makeHttpCounter({ base: t.base, fetchImpl: realFetch }).quote(VALUE);
+  late.w.clock.advance(102);
   await startSwap(late.w, q2);
   await late.w.run(async () => (await late.w.user())?.phase === 'refund-wait');
   assert.match((await late.w.user()).why, /quote expired/);
@@ -473,19 +477,26 @@ test('reservations are made one at a time: two users asking for the same invento
   assert.match(got.find((r) => !r.body.ok).body.why, /cannot take that amount right now/);
 });
 
-test('reservations with no transaction behind them hold only a share of the pool balance together, one alone may hold more, and a transaction makes one count as real', async () => {
+test('reservations with no confirmed lock behind them hold only a share of the pool balance together, one alone may hold more, and a lock that has confirmed makes one count as real', async () => {
   const { w, ref } = httpWorld();
   w.lEvm.fund(6000n, 'inv'); manyCoins(w);
-  const s = await serve(w);
+  const E = 'e'.repeat(64);
+  let confirmed = false;
+  const btc = { ...w.lBtc, status: async (t) => (t === E ? { confirmations: confirmed ? 1 : 0, height: 100 } : w.lBtc.status(t)), blockTime: async (h) => (h === 100 ? w.clock.now() : w.lBtc.blockTime(h)), fetchTx: async (t) => (t === E ? { vin: [{}, {}], vout: [], status: { confirmed } } : w.lBtc.fetchTx(t)) };
+  const s = await serve(w, { btc });
   ref.base = s.base;
   const quote = async (a) => (await post(s, '/quote', { amount: String(a) })).body;
   const a = await quote(5000);
   assert.equal((await post(s, '/reserve', { quoteId: a.id })).body.ok, true, 'a reservation alone may hold most of it');
   const b = await quote(1000);
   assert.deepEqual((await post(s, '/reserve', { quoteId: b.id })).body.ok, false, 'a second with nothing behind it does not fit under half');
-  // the first goes out as a lock: its transaction is on the network, and the held payout is real
-  s.svc.reservations.get(a.id).txid = 'e'.repeat(64);
-  assert.equal((await post(s, '/reserve', { quoteId: b.id })).body.ok, true, 'once the first has a transaction behind it, the second fits');
+  // the first goes out as a lock: its transaction is on the network, but a lock that has not confirmed can still be replaced, so the payout is not yet backed
+  s.svc.reservations.get(a.id).txid = E;
+  await s.svc.tick();
+  assert.equal((await post(s, '/reserve', { quoteId: b.id })).body.ok, false, 'an unconfirmed lock does not make the hold real');
+  confirmed = true;
+  await s.svc.tick();
+  assert.equal((await post(s, '/reserve', { quoteId: b.id })).body.ok, true, 'once the first lock has confirmed, the second fits');
   const tight = await serve(w, { config: configFor(w, { reserve: { maxUnbackedShare: 0.25 } }) });
   const q1 = (await post(tight, '/quote', { amount: '1000' })).body, q2 = (await post(tight, '/quote', { amount: '1000' })).body;
   assert.equal((await post(tight, '/reserve', { quoteId: q1.id })).body.ok, true);
@@ -654,7 +665,7 @@ test('a request line the URL parser refuses is answered 400 and the server stays
   assert.ok(codes.filter((c) => c === 429).length >= 3, `spoofed first hops did not give a bucket each (${codes})`);
 });
 
-test('extending a reservation needs a transaction that pays the take: not just any lock-shaped one, one transaction holds one quote, and a hold does not start over', async () => {
+test('extending a reservation needs a transaction that pays the take and this quote\'s own lock: not just any lock-shaped one, one transaction holds one quote, and a hold does not start over', async () => {
   const { w } = httpWorld();
   w.lEvm.fund(10_000n, 'inv'); manyCoins(w);
   const own = bytesToHex(w.lBtc.prims.p2wpkhScript(w.lW.wallet.pub));
@@ -663,24 +674,118 @@ test('extending a reservation needs a transaction that pays the take: not just a
   const s = await serve(w, { btc, config: configFor(w, { reserve: { reserveSecs: 900, extendSecs: 7200 } }) });
   const q1 = (await post(s, '/quote', { amount: '1000' })).body, q2 = (await post(s, '/quote', { amount: '1000' })).body;
   assert.ok(q1.takeSats > 0, 'a take fee is asked');
+  // the lock a quote's holder names: the adaptor point and the refund key, and the Taproot output they make with the provider's claim key and the quote's timelock
+  const lockFor = (q, n) => {
+    const T = bytesToHex(secp.getPublicKey(new Uint8Array(32).fill(n), true)), lockerXonly = bytesToHex(secp.getPublicKey(new Uint8Array(32).fill(n + 1), true)).slice(2);
+    const spk = bytesToHex(deriveLock({ prims: w.lBtc.prims, claimerPub: w.lW.wallet.pub, T: secp.ProjectivePoint.fromHex(T), lockerXonly: hexToBytes(lockerXonly), csvBlocks: Number(q.csvBlocks) }).spk);
+    return { lock: { T, lockerXonly }, spk };
+  };
+  const L1 = lockFor(q1, 3), L2 = lockFor(q2, 5);
   await post(s, '/reserve', { quoteId: q1.id }); await post(s, '/reserve', { quoteId: q2.id });
   const A = 'aa'.repeat(32), B = 'bb'.repeat(32);
-  txs.set(A, { vin: [{}, {}], vout: [{ scriptpubkey: '0014' + '11'.repeat(20), value: 1_000_000 }], status: { confirmed: false } });
-  assert.match((await post(s, '/extend', { quoteId: q1.id, txid: A })).body.why, /does not pay the fee of the take/, 'any two-input transaction is not a lock');
+  const extend = (q, txid, L = null) => post(s, '/extend', { quoteId: q.id, txid, ...(L ? { lock: L.lock } : {}) });
+  txs.set(A, { vin: [{}, {}], vout: [{ scriptpubkey: '0014' + '11'.repeat(20), value: 1_000_000 }, { scriptpubkey: L1.spk, value: 1000 }], status: { confirmed: false } });
+  assert.match((await extend(q1, A, L1)).body.why, /does not pay the fee of the take/, 'any two-input transaction is not a lock');
   assert.equal(s.svc.reservations.get(q1.id).txid, null);
-  txs.set(A, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q1.takeSats - 1 }], status: { confirmed: false } });
-  assert.match((await post(s, '/extend', { quoteId: q1.id, txid: A })).body.why, /does not pay the fee of the take/, 'a payment under the take is not enough');
+  txs.set(A, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q1.takeSats - 1 }, { scriptpubkey: L1.spk, value: 1000 }], status: { confirmed: false } });
+  assert.match((await extend(q1, A, L1)).body.why, /does not pay the fee of the take/, 'a payment under the take is not enough');
+  // it pays the take and no lock: a hold of two hours is for a lock, so it is not held, and neither is a transaction that names no lock
   txs.set(A, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q1.takeSats }], status: { confirmed: false } });
-  const first = await post(s, '/extend', { quoteId: q1.id, txid: A });
+  assert.match((await extend(q1, A, L1)).body.why, /does not pay the quoted amount to a Taproot lock of this quote/, 'paying the take is not paying the lock');
+  assert.match((await extend(q1, A)).body.why, /names no lock/, 'an extension that names no lock holds nothing');
+  assert.equal(s.svc.reservations.get(q1.id).txid, null, 'nothing was held for either');
+  // another quote's lock is not this one's
+  txs.set(A, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q1.takeSats }, { scriptpubkey: L2.spk, value: 1000 }], status: { confirmed: false } });
+  assert.match((await extend(q1, A, L1)).body.why, /Taproot lock of this quote/);
+  txs.set(A, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q1.takeSats }, { scriptpubkey: L1.spk, value: 1000 }], status: { confirmed: false } });
+  const first = await extend(q1, A, L1);
   assert.equal(first.body.ok, true);
   w.clock.advance(100);
-  assert.equal((await post(s, '/extend', { quoteId: q1.id, txid: A })).body.until, first.body.until, 'asking again does not hold it longer');
-  assert.match((await post(s, '/extend', { quoteId: q2.id, txid: A })).body.why, /already holds another reservation/, 'one transaction stands for one quote');
-  txs.set(B, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q2.takeSats }], status: { confirmed: false } });
-  assert.equal((await post(s, '/extend', { quoteId: q2.id, txid: B })).body.ok, true, 'its own transaction holds the other');
+  assert.equal((await extend(q1, A, L1)).body.until, first.body.until, 'asking again does not hold it longer');
+  assert.match((await extend(q2, A, L2)).body.why, /already holds another reservation|Taproot lock of this quote/, 'one transaction stands for one quote');
+  txs.set(B, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q2.takeSats }, { scriptpubkey: L2.spk, value: 1000 }], status: { confirmed: false } });
+  assert.equal((await extend(q2, B, L2)).body.ok, true, 'its own transaction holds the other');
   w.clock.advance(7200);
   assert.equal(s.svc.reservations.size, 2, 'the holds are still there until they run out');
   assert.equal((await infoOf(s)).available, '10000', 'and then the payout is free again');
+});
+
+// A provider for these checks: the transactions an explorer shows are the ones the test puts in `txs`, each paying the take and the quote's lock
+async function extendWorld({ reserve = {}, status = null } = {}) {
+  const { w } = httpWorld();
+  w.lEvm.fund(100_000n, 'inv'); manyCoins(w);
+  const own = bytesToHex(w.lBtc.prims.p2wpkhScript(w.lW.wallet.pub));
+  const txs = new Map(), reads = { status: 0 };
+  const btc = { ...w.lBtc, fetchTx: async (t) => txs.get(t) || null, status: async (t) => { reads.status++; return status ? status(t) : { confirmations: 0, height: 0 }; }, blockTime: async () => w.clock.now() };
+  const { svc } = await service(w, { btc, config: configFor(w, { reserve: { reserveSecs: 900, extendSecs: 7200, maxUnbackedShare: 1, ...reserve } }) });
+  const lockFor = (q, n) => {
+    const T = bytesToHex(secp.getPublicKey(new Uint8Array(32).fill(n), true)), lockerXonly = bytesToHex(secp.getPublicKey(new Uint8Array(32).fill(n + 1), true)).slice(2);
+    const spk = bytesToHex(deriveLock({ prims: w.lBtc.prims, claimerPub: w.lW.wallet.pub, T: secp.ProjectivePoint.fromHex(T), lockerXonly: hexToBytes(lockerXonly), csvBlocks: Number(q.csvBlocks) }).spk);
+    return { lock: { T, lockerXonly }, spk };
+  };
+  const handle = (path, body, client) => svc.handle({ method: 'POST', path, body, client });
+  // a quote, held, with a transaction that pays it and its lock, named to /extend
+  let seq = 0;
+  async function locked(client, { hold = true } = {}) {
+    const q = (await handle('/quote', { amount: '1000' }, client)).body;
+    if (hold) await handle('/reserve', { quoteId: q.id }, client);
+    const n = ++seq, L = lockFor(q, 2 * n + 1), txid = n.toString(16).padStart(64, 'a');
+    txs.set(txid, { vin: [{}, {}], vout: [{ scriptpubkey: own, value: q.takeSats }, { scriptpubkey: L.spk, value: 1000 }], status: { confirmed: false } });
+    return { q, txid, extend: () => handle('/extend', { quoteId: q.id, txid, lock: L.lock }, client) };
+  }
+  return { w, svc, txs, reads, locked, handle };
+}
+
+test('a hold for a lock that no explorer shows ten minutes after it was named is let go, and one whose lock is still in the mempool is kept', async () => {
+  const x = await extendWorld();
+  const gone = await x.locked('198.51.100.1'), kept = await x.locked('198.51.100.2');
+  assert.equal((await gone.extend()).body.ok, true); assert.equal((await kept.extend()).body.ok, true);
+  assert.equal(x.svc.reservations.size, 2);
+  x.txs.delete(gone.txid);                                       // replaced by another payment: no explorer shows it
+  x.w.clock.advance(599); await x.svc.tick();
+  assert.equal(x.svc.reservations.size, 2, 'within ten minutes both stand');
+  x.w.clock.advance(2); await x.svc.tick();
+  assert.deepEqual([x.svc.reservations.has(gone.q.id), x.svc.reservations.has(kept.q.id)], [false, true], 'the one that vanished is let go, the one that is in the mempool stands');
+  x.w.clock.advance(3000); await x.svc.tick();
+  assert.equal(x.svc.reservations.has(kept.q.id), true, 'a lock that stays in the mempool keeps its hold for the two hours');
+  // an explorer that cannot be reached is not a lock that vanished
+  const y = await extendWorld();
+  const a = await y.locked('198.51.100.1'); await a.extend();
+  y.txs.set(a.txid, undefined);
+  const ask = y.txs.get.bind(y.txs); y.txs.get = () => { throw new Error('explorers down'); };
+  y.w.clock.advance(700); await y.svc.tick();
+  assert.equal(y.svc.reservations.has(a.q.id), true, 'a failed read lets nothing go');
+  y.txs.get = ask;
+});
+
+test('one client address holds a few payouts for locks that have not confirmed, and no more; another address is not touched, and a confirmed lock is not counted', async () => {
+  const confirmedAt = new Set();
+  const x = await extendWorld({ reserve: { perClientLocks: 2 }, status: async (t) => (confirmedAt.has(t) ? { confirmations: 1, height: 100 } : { confirmations: 0, height: 0 }) });
+  const A = '198.51.100.1', B = '198.51.100.2';
+  const a = [];
+  for (let i = 0; i < 2; i++) { a.push(await x.locked(A)); assert.equal((await a[i].extend()).body.ok, true); }
+  a.push(await x.locked(A));
+  const third = (await a[2].extend()).body;
+  assert.equal(third.ok, false); assert.match(third.why, /as many unconfirmed locks as it may/); assert.equal(third.retry, true, 'a page tries again');
+  // the same when the hold was let go and the lock is named for a quote that holds nothing
+  const late = await x.locked(A, { hold: false });
+  assert.match((await late.extend()).body.why, /as many unconfirmed locks as it may/, 'by the late way too');
+  assert.equal((await (await x.locked(B)).extend()).body.ok, true, 'another address is not touched');
+  // a lock that has confirmed is backed by its block, and is no longer counted against the address
+  confirmedAt.add(a[0].txid); await x.svc.tick();
+  assert.equal((await a[2].extend()).body.ok, true, 'a place is free once one lock has confirmed');
+});
+
+test('the holds with a lock are looked at in turn, a few explorer reads each tick, the one looked at longest ago first', async () => {
+  const x = await extendWorld({ reserve: { holdReads: 2, perClientLocks: 0 } });
+  const holds = [];
+  for (let i = 0; i < 5; i++) { const h = await x.locked(`198.51.100.${i + 1}`); await h.extend(); holds.push(h); }
+  x.reads.status = 0; await x.svc.tick();
+  assert.equal(x.reads.status, 2, 'two reads for five holds');
+  await x.svc.tick(); await x.svc.tick();
+  assert.equal(x.reads.status, 6, 'two a tick');
+  const looked = holds.map((h) => x.svc.reservations.get(h.q.id).checkedAt || 0).filter(Boolean).length;
+  assert.equal(looked, 5, 'and every hold has been looked at by the third tick');
 });
 
 test('a slow explorer behind /extend does not hold the other requests: the transaction is read before the capacity lock is taken', async () => {
@@ -1026,10 +1131,10 @@ test('reservations survive a restart of the service, and quotes never used are f
   w.clock.advance(3 * 86400);
   await s.svc.tick();
   assert.equal(await quoteStore.get(unused.id), null, 'an unused quote is forgotten');
-  assert.equal((await s.svc.quoter.get(q.id)), null, 'and so is a reserved one whose time is long past');
+  assert.equal(await quoteStore.get(q.id), null, 'and so is a reserved one whose time is long past');
   const fresh = (await post(s, '/quote', { amount: '1000' })).body;
   await s.svc.tick();
-  assert.ok(await s.svc.quoter.get(fresh.id), 'a quote that is not old is kept');
+  assert.ok(await s.svc.quoter.get(fresh.id), 'a quote that is not old is read back');
 });
 
 // ── the files ──

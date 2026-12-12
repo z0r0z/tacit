@@ -232,19 +232,21 @@ export async function buildDirectUserOp({ key, chainId, paymaster, paymasterData
 
 const RETRYABLE_STATUS = new Set([408, 429, 502, 503, 504]);
 
+// A bundler that has not answered in this long is passed over like one that cannot be reached, so a call that hangs does not hold the withdrawal for good.
+const BUNDLER_MS = 90_000;
 export function bundlerClient(url, fetchImpl = globalThis.fetch.bind(globalThis)) {
   let id = 1;
   return {
     url,
     async request(method, params) {
-      let res;
+      let res, body = null;
+      const signal = AbortSignal.timeout?.(BUNDLER_MS);
       try {
-        res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }) });
+        res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }), signal });
+        try { body = await res.json(); } catch (e) { if (signal?.aborted) throw e; /* not JSON */ }
       } catch (e) {
         throw Object.assign(new Error(`the bundler could not be reached: ${e.message}`), { kind: 'network' });
       }
-      let body = null;
-      try { body = await res.json(); } catch { /* not JSON */ }
       if (body?.error) throw Object.assign(new Error(body.error.message || 'the bundler refused the request'), { kind: 'rpc', code: body.error.code, details: body.error.message, data: body.error.data });
       if (!res.ok) throw Object.assign(new Error(`the bundler answered ${res.status}`), { kind: 'http', status: res.status });
       return body?.result;

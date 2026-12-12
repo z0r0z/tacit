@@ -98,13 +98,13 @@ export function makeBitcoinSim(clock, { baseHeight = 800_000 } = {}) {
   // The note the validator derives from an output, as the Ethereum locker reads it.
   sim.resolveNote = async (txid, vout) => {
     const fetchTx = async (id) => { const e = sim.txs.get(id); return e ? { ...e.esplora, status: { confirmed: true, block_height: e.height ?? sim.tip } } : null; };
-    return makeNoteResolver({ validateOutpoint: (a, b, c, f) => tacit.validateOutpoint(a, b, c, f), txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx })(txid, vout);
+    return makeNoteResolver({ validateOutpoint: (a, b, c, f) => tacit.validateOutpoint(a, b, c, f), txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx, bound: !!sim.boundNotes })(txid, vout);
   };
   sim.crossLaneBlocked = async (tx) => { for (const i of tx.vin.slice(1)) if (sim.consumed.has(`${i.txid}:${i.vout}`)) return `${i.txid}:${i.vout}`; return null; };
   // the seam both machines use; `builder` is a makeAdaptorBtcTx whose pairs the sim records, `sats()` the wallet's plain coins
   sim.adapter = ({ prims, builder, sats }) => ({
     prims, wallet: { pub: prims.wallet.pub, priv: prims.wallet.priv, xonly: prims.wallet.pub.slice(1) }, address: prims.wallet.address(), tx: recordingBuilder(builder),
-    history: async () => [...sim.txs.entries()].reverse().map(([txid, e]) => ({ ...e.esplora, txid, status: { confirmed: e.height != null, block_height: e.height ?? undefined } })),
+    history: async () => [...sim.txs.entries()].reverse().map(([txid, e]) => ({ ...e.esplora, txid, status: { confirmed: e.height != null, block_height: e.height ?? undefined, block_time: e.height != null ? sim.blockTimes.get(e.height) : undefined } })),
     satsUtxos: async () => sats(), feeRate: async () => 3,
     // the plain-sat coins a confirmed transaction paid to this wallet that are still unspent (what a lock leaves for the take of it)
     coinsIn: async (txid) => {
@@ -131,7 +131,8 @@ function recordingBuilder(builder) {
   return {
     ...builder,
     lockTransfer: wrap(builder.lockTransfer), claimTransfer: wrap(builder.claimTransfer), refundTransfer: wrap(builder.refundTransfer),
-    lockSats: wrap(builder.lockSats), claimSats: wrap(builder.claimSats), refundSats: wrap(builder.refundSats),
+    lockSats: wrap(builder.lockSats), lockSatsMany: wrap(builder.lockSatsMany), claimSats: wrap(builder.claimSats), refundSats: wrap(builder.refundSats),
+    ...(builder.childSats ? { childSats: wrap(builder.childSats) } : {}),
   };
 }
 

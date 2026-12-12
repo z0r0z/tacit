@@ -19,6 +19,10 @@ export function makeOutFee({ api, fetchImpl = (...a) => fetch(...a) }) {
   };
 }
 
+// What a person agreed to pay a relay: the fee they were shown, with a tenth of room. Above that the page asks again, and a send is never built past it.
+export const feeCap = (seen) => seen + seen / 10n;
+export const feeRose = (now, seen) => now > feeCap(seen);
+
 export function limitText({ units, fee, min, cap, ticker, fmt }) {
   if (units < min) return `Bridge at least ${fmt(min)} ${ticker}: below that the fees take too much of it.`;
   if (cap && units > cap) return `One bridge carries at most ${fmt(cap)} ${ticker}, what one note holds. Bridge less, then again.`;

@@ -25,13 +25,15 @@ const PinnedCoordinatorKey = "c22b59ae8acf7a1c2b78c4da8cfd2a3e7a21f2d2809a4d35e3
 
 // ClientOptions for a contributor.
 type ClientOptions struct {
-	Coordinator    string        // the coordinator's URL
-	CoordinatorKey string        // hex ed25519 public key the receipt must be signed with
-	Name, Handle   string        // as they will appear in the transcript
-	Workdir        string        // where the head and the contribution are written (removed by Cleanup)
-	Poll           time.Duration // how often to poll; zero: as the coordinator asks
-	Log            func(string)  // status lines
-	Progress       io.Writer     // progress lines (nil: none)
+	Coordinator    string            // the coordinator's URL
+	CoordinatorKey string            // hex ed25519 public key the receipt must be signed with
+	Name, Handle   string            // as they will appear in the transcript
+	Lane           string            // "" for a person; "pool" for a prover-pool machine, which waits behind every person
+	Community      *CommunityOptions // nil: the ordinary line; set: prove a wallet's TAC, .wei or zOrgz for the community lane (people only, not the pool)
+	Workdir        string            // where the head and the contribution are written (removed by Cleanup)
+	Poll           time.Duration     // how often to poll; zero: as the coordinator asks
+	Log            func(string)      // status lines
+	Progress       io.Writer         // progress lines (nil: none)
 }
 
 // Client is one contributor's session with a coordinator: a place in the queue kept alive by polling, the slot, the
@@ -173,7 +175,11 @@ func (c *Client) join(ctx context.Context) error {
 		Poll  int    `json:"poll_seconds"`
 	}
 	err := retry(ctx, 6, c.o.Log, "joining the queue", func() error {
-		return c.call(ctx, "POST", "/api/join", map[string]string{"name": c.o.Name, "handle": c.o.Handle}, &j)
+		body := map[string]string{"name": c.o.Name, "handle": c.o.Handle}
+		if c.o.Lane != "" {
+			body["lane"] = c.o.Lane
+		}
+		return c.call(ctx, "POST", "/api/join", body, &j)
 	})
 	if err != nil {
 		return fmt.Errorf("could not join the queue: %w", err)
@@ -340,7 +346,10 @@ func (c *Client) Contribute(ctx context.Context) (*Receipt, string, error) {
 	if err := c.join(ctx); err != nil {
 		return nil, "", err
 	}
-	if err := c.waitTurn(ctx); err != nil {
+	stopCommunity := c.startCommunity(ctx)
+	err = c.waitTurn(ctx)
+	stopCommunity()
+	if err != nil {
 		return nil, "", err
 	}
 	slot, err := c.claim(ctx)
@@ -412,7 +421,10 @@ func (c *Client) UploadFile(ctx context.Context, in, out string) (*Receipt, erro
 	if err := c.join(ctx); err != nil {
 		return nil, err
 	}
-	if err := c.waitTurn(ctx); err != nil {
+	stopCommunity := c.startCommunity(ctx)
+	err = c.waitTurn(ctx)
+	stopCommunity()
+	if err != nil {
 		return nil, err
 	}
 	slot, err := c.claim(ctx)
@@ -609,6 +621,11 @@ func (c *Client) downloadOnce(ctx context.Context, url, part string, size int64,
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
+	c.mu.Lock()
+	if c.token != "" {
+		req.Header.Set(TokenHeader, c.token) // the slot's download: never limited, and counted as its progress
+	}
+	c.mu.Unlock()
 	resp, err := c.big.Do(req)
 	if err != nil {
 		return err

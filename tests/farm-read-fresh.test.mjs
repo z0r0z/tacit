@@ -13,16 +13,18 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
+import { frontPage } from './lib/front-page.mjs';
 
 const store = new Map();
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) }, configurable: true });
 const ETHN = await import('../dapp/eth-nodes.js');
 const { ETH_NODES } = ETHN;
 const { hedgedRpc } = await import('../dapp/trade/rpc.js');
-const LIGHT = ETH_NODES.find((u) => u.includes('tacit-node-gw'));
+// the stand-in 'light node' that runs a block behind is the reader's own light client (own-node.js puts it first in the list): our gateway's node is a FULL node now, keeps up with the chain and is no longer left out of a retry
+const LIGHT = 'http://127.0.0.1:8545';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const page = readFileSync(path.join(here, '..', 'dapp', 'index.html'), 'utf8');
+const page = frontPage(path.join(here, '..', 'dapp', 'index.html'));
 const between = (from, to) => {
   const a = page.indexOf(from), b = page.indexOf(to, a);
   if (a < 0 || b < 0) throw new Error(`cannot find ${JSON.stringify(from)} .. ${JSON.stringify(to)} in dapp/index.html`);
@@ -49,7 +51,7 @@ const E18 = 10n ** 18n;
 function world({ lightState = { block: 100, staked: 5n * E18, earned: 3n * E18 }, state = { staked: 0, earned: 0 }, head = 101, fresh = 'ok', pinned = 'ok', load = false } = {}) {
   const clock = { t: 1_800_000_000_000 }, log = { reads: 0, asks: [], sleeps: [] }, timers = [];
   const FakeDate = { now: () => clock.t };
-  const RPCS = ETH_NODES;
+  const RPCS = [LIGHT, ...ETH_NODES];
   const multicall = async (calls, block = 'latest', urls = RPCS) => {
     const withLight = urls.includes(LIGHT);
     log.reads++; log.asks.push({ block, light: withLight });
@@ -101,7 +103,7 @@ test('ethCall and multicall read the newest block from every node unless told ot
   assert.match(page, /import \* as ETHN from '\/eth-nodes\.js';/, 'the node list module is also imported as a namespace (a stale cached copy of it must not break the page)');
 });
 
-test('the premise: the light node is first for a read of the newest block; the other nodes (publicnode first) are the ones notLight() leaves; a numbered block is asked of neither the light node nor publicnode', async () => {
+test('the premise: the light node is first for a read of the newest block; the other nodes are the ones notLight() leaves, the first of them asked first; a numbered block is never asked of the light node', async () => {
   const w = world();
   const asked = async (hosts, block) => {
     const hits = [];
@@ -109,23 +111,20 @@ test('the premise: the light node is first for a read of the newest block; the o
     await hedgedRpc(hosts, 'eth_call', [{ to: addr(3), data: '0x42cbb15c' }, block], { fetchImpl, hedgeMs: 0 });
     return hits;
   };
-  assert.equal((await asked(ETH_NODES, 'latest'))[0], LIGHT, 'newest block: the light node is the first node asked');
+  assert.equal((await asked([LIGHT, ...ETH_NODES], 'latest'))[0], LIGHT, 'newest block: the light node is the first node asked');
   const others = w.notLight();
   assert.ok(!others.includes(LIGHT), 'notLight() leaves the light node out');
-  assert.equal(others.length, ETH_NODES.length - 1, 'and only that one');
-  assert.ok(others.some((u) => u.includes('publicnode')), 'publicnode stays');
+  assert.equal(others.length, ETH_NODES.length, 'and only that one: the page\'s own list, our full node first in it');
   assert.ok(others.length > 3, 'with several nodes to go to');
-  assert.ok(others.includes(ETH_NODES.find((u) => u.includes('publicnode'))));
-  assert.ok(!(await asked(others, 'latest')).includes(LIGHT) && (await asked(others, 'latest'))[0].includes('publicnode'), 'a read of the newest block over them goes to publicnode first');
-  const numbered = await asked(ETH_NODES, '0x1940877');
+  assert.ok(!(await asked(others, 'latest')).includes(LIGHT) && (await asked(others, 'latest'))[0] === others[0], 'a read of the newest block over them goes to the first of them');
+  const numbered = await asked([LIGHT, ...ETH_NODES], '0x1940877');
   assert.ok(!numbered.includes(LIGHT), 'a numbered block is not asked of the light node');
-  assert.ok(!numbered.some((u) => u.includes('publicnode')), 'nor of publicnode, which has no old state');
 });
 
 test('notLight() with an older node list module that has no logSpan: every node stays (no throw, the retry is then a plain second read)', () => {
   const w = world();
   const old = run(helperSrc, { ...w.scope, ETHN: {} }, 'notLight');
-  assert.deepEqual(old.notLight(), ETH_NODES);
+  assert.deepEqual(old.notLight(), [LIGHT, ...ETH_NODES]);
 });
 
 test('readFrom: no block to reach, one read of the newest block and no wait', async () => {

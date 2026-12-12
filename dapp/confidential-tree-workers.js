@@ -8,6 +8,7 @@
 // levels 1..h of the whole tree, the pieces of each level put in order; the page makes the rest (core.finish: a few hashes). null: too few leaves to be worth it, no Workers, none
 // could be made, or a worker failed, was too long or gave an answer that is not the size it has to be, and the page makes the whole of it, as it always did. The workers are
 // kept `idleMs` after the last tree, as a page asks for more than one (the pool's, the snapshot's, the live set's).
+import { workerCount } from './worker-count.js';
 import { startWorker } from './worker-start.js';
 import { chunkHeight, nodesAt, LIVE_PRE } from './confidential-tree-core.js';
 
@@ -18,7 +19,7 @@ const WARM_LEAVES = 256, WARM_H = 8;
 
 export function makeTreeWorkers({
   url = new URL('./confidential-tree-worker.js', import.meta.url),
-  count = () => Math.min(2, Math.max(1, ((globalThis.navigator && globalThis.navigator.hardwareConcurrency) || 2) - 2)),     // two are as quick as four for a tree of this size, and the page starts many workers
+  count = () => workerCount(2),     // two are as quick as four for a tree of this size, and the page starts many workers
   make = (u) => startWorker(u),
   available = () => typeof Worker === 'function',
   minLeaves = MIN_LEAVES, chunkMs = CHUNK_MS, idleMs = IDLE_MS,

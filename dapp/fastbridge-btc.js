@@ -5,6 +5,8 @@
 //     bases     ['https://mempool.space/api', 'https://blockstream.info/api', ...]
 //     feeFreshMs / feeStaleMs / feeRetryMs   how long a fee estimate is reused, how old one may be when no explorer answers, and how
 //                                            long after a failed read the explorers are left alone (a minute, two hours, 15 seconds)
+//     ownBase   one of `bases` that is our own node: a fee estimate asks it alone first, and the others only when it fails, gives nothing usable or is cooling (a provider's
+//               own node needs no second opinion, and the shared explorers rate limit the estimate calls); none for a page, which has no explorer of its own to trust
 //     prims     makeBtcWallet({ priv, hrp }).prims        builder  makeAdaptorBtcTx({ prims, kit })
 //   The Ethereum locker also reads notes and whether they are spent on Ethereum, which takes the rest:
 //     tacit     the dapp's tacit.js namespace                 pool    the pool wallet's .pool
@@ -18,7 +20,7 @@ const DUST = 546;
 const ZERO_AUTH = '0x' + '00'.repeat(32);
 const KNOWN = /already (in|known)|txn-already|already in block|already exists|duplicate/i;
 
-export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, nowMs = Date.now, log = () => {}, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
+export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, ownBase = null, nowMs = Date.now, log = () => {}, boundNotes = false, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
   const list = bases.map((b) => b.replace(/\/$/, ''));
   const wallet = { pub: prims.wallet.pub, priv: prims.wallet.priv, xonly: prims.wallet.pub.slice(1) };
   const address = prims.wallet.address();
@@ -49,9 +51,10 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   const underWay = new Map();
 
   // The first explorer that has the answer. A 404 from one is not the end of the search (another may know a newer
-  // transaction); when none has it the 404 is the answer when every explorer that was asked said so or two agree, and when none could answer it is an
+  // transaction); when none has it the 404 is the answer when every explorer that was asked said so or two agree (for a status look, two agreeing
+  // with no other failure end the search: a transaction not out yet is not asked of every explorer on each look), and when none could answer it is an
   // error. One explorer's 404 beside others that failed is not an answer (the one that said 404 may be the one that lags), so it is an error to ask again.
-  async function ask(path, init) {
+  async function ask(path, init, quick = false) {
     let last = null, notFound = null, notFounds = 0;
     for (const b of askOrder()) {
       try {
@@ -59,17 +62,18 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
         const text = (await r.text()).trim();
         if (r.ok) { healed(b); return text; }
         const err = Object.assign(new Error(`${path} -> ${r.status} ${text.slice(0, 160)}`), { status: r.status });
-        if (r.status === 404) { healed(b); notFound ||= err; notFounds++; } else { last = err; if (r.status === 429 || r.status >= 500) coolDown(b, retryAfter(r), `HTTP ${r.status}`); }
+        if (r.status === 404) { healed(b); notFound ||= err; if (++notFounds >= 2 && !last && quick) break; } else { last = err; if (r.status === 429 || r.status >= 500) coolDown(b, retryAfter(r), `HTTP ${r.status}`); }
       } catch (e) { last = e; coolDown(b, 0, e && e.name === 'TimeoutError' ? 'timed out' : (e && e.cause && e.cause.code) || (e && e.message) || e); }
     }
     if (notFound && (!last || notFounds >= 2)) throw notFound;
     throw last || notFound;
   }
-  async function req(path, init) {
+  async function req(path, init, quick = false) {
     if (init) { await takeSlot(); try { return await ask(path, init); } finally { giveSlot(); } }
-    if (underWay.has(path)) return underWay.get(path);
-    const p = (async () => { await takeSlot(); try { return await ask(path, init); } finally { giveSlot(); } })().finally(() => underWay.delete(path));
-    underWay.set(path, p);
+    const k = quick ? `${path}#quick` : path;                // (a read that must ask every explorer never joins a quick one under way)
+    if (underWay.has(k)) return underWay.get(k);
+    const p = (async () => { await takeSlot(); try { return await ask(path, init, quick); } finally { giveSlot(); } })().finally(() => underWay.delete(k));
+    underWay.set(k, p);
     return p;
   }
   const getJson = async (path) => JSON.parse(await req(path));
@@ -80,18 +84,23 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   const need = (txid) => { if (!isTxid(txid)) throw new Error('not a transaction id'); return txid; };
   // confirmed transactions never change: the last few hundred are kept
   const txs = new Map();
-  async function fetchTx(txid) {
+  // (`quick`: two explorers that agree it is not there end the look, for a check whose miss costs nothing, such as whether a transaction about to be sent is out
+  // already: a repeat send is refused as known. A read whose answer decides anything asks every explorer)
+  async function fetchTx(txid, { quick = false } = {}) {
     need(txid);
     if (txs.has(txid)) return txs.get(txid);
-    const tx = await orNull(() => getJson(`/tx/${txid}`));
+    const tx = await orNull(async () => JSON.parse(await req(`/tx/${txid}`, undefined, quick)));
     if (tx && tx.status && tx.status.confirmed) { txs.set(txid, tx); if (txs.size > 400) txs.delete(txs.keys().next().value); }
     return tx;
   }
-  const tip = async () => Number(await req('/blocks/tip/height'));
+  // a height is a whole number of blocks: an answer that is not one is no answer (a count read from it would be NaN, which no comparison against a confirmation count refuses)
+  const height = (v, what) => { const h = Number(v); if (v == null || v === '' || !Number.isSafeInteger(h) || h < 0) throw new Error(`the explorer gave no ${what}`); return h; };
+  const tip = async () => height(await req('/blocks/tip/height'), 'block height');
   async function status(txid) {
-    const st = await orNull(() => getJson(`/tx/${need(txid)}/status`));
+    const st = await orNull(async () => JSON.parse(await req(`/tx/${need(txid)}/status`, undefined, true)));
     if (!st || !st.confirmed) return { confirmations: 0, height: 0 };
-    return { confirmations: (await tip()) - st.block_height + 1, height: st.block_height };
+    const at = height(st.block_height, 'block height for the transaction');
+    return { confirmations: (await tip()) - at + 1, height: at };
   }
   const blockTimes = new Map();
   async function blockTime(height) {
@@ -108,19 +117,33 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   // An estimate above the ceiling (sat/vB) is a mistake or a lie; no fee market has been near it.
   const FEE_RATE_CEILING = 5000, FEE_RATE_SPREAD = 8;
   let fee = null, feeRead = null, feeLost = null;
-  async function readFee() {
+  async function readFee(target = feeTarget) {
     const why = [];
-    const seen = (await Promise.all(list.map(async (b) => {
-      const host = (() => { try { return new URL(b).host; } catch { return b; } })();
+    // Three explorers are asked first (the ones that answered lately, in turn: askOrder), and the rest only when fewer than two of them gave an estimate; one that
+    // fails is left alone for a while like any other read (coolDown), so a dead explorer is not asked again with every estimate.
+    const one = async (b) => {
+      const host = hostOf(b);
       try {
         const r = await fetchImpl(b + '/fee-estimates', { signal: AbortSignal.timeout(timeoutMs) });
-        if (!r.ok) { why.push(`${host} ${r.status}`); return null; }
-        const f = await r.json(), v = Number(f[feeTarget] ?? f['6']);
+        if (!r.ok) { why.push(`${host} ${r.status}`); coolDown(b, retryAfter(r), `fee estimate ${r.status}`); return null; }
+        const f = await r.json(), v = Number(f[target] ?? f['6']);
         if (Number.isFinite(v) && v > FEE_RATE_CEILING) { why.push(`${host} gave an implausible estimate`); return null; }
-        if (Number.isFinite(v) && v > 0) return v;
+        if (Number.isFinite(v) && v > 0) { healed(b); return v; }
         why.push(`${host} gave no estimate`); return null;
-      } catch (e) { why.push(`${host} ${e && e.name === 'TimeoutError' ? 'timed out' : 'was unreachable'}`); return null; }
-    }))).filter((v) => v != null).sort((a, b) => a - b);
+      } catch (e) { why.push(`${host} ${e && e.name === 'TimeoutError' ? 'timed out' : 'was unreachable'}`); coolDown(b, 0, 'fee estimate failed'); return null; }
+    };
+    const own = ownBase ? list.find((b) => b === ownBase.replace(/\/$/, '')) : null;
+    let tried = null, ownSaid = null;
+    if (own && health.get(own).until <= nowMs()) {
+      tried = own; ownSaid = await one(own);
+      // (a rate above the solo ceiling is taken only when two say so, as for any one explorer: the others are then asked, and it counts as one of them)
+      if (ownSaid != null && ownSaid <= soloFeeCeiling) return Math.max(1, minFeeRate, Math.ceil(ownSaid));
+    }
+    const order = askOrder().filter((b) => b !== tried);
+    let seen = (await Promise.all(order.slice(0, 3).map(one))).filter((v) => v != null);
+    if (seen.length < 2 && order.length > 3) seen = seen.concat((await Promise.all(order.slice(3).map(one))).filter((v) => v != null));
+    if (ownSaid != null) seen.push(ownSaid);
+    seen.sort((a, b) => a - b);
     if (!seen.length) throw new Error(`no explorer answered a fee estimate (${why.join(', ')})`);
     // (`minFeeRate`: a lock that a bridge waits on is not sent at the least the network relays when the explorers' estimates run under it, as they
     // do when the pool is busy with transactions above that line: one sent at 1.06 sat/vB sat unconfirmed for over an hour)
@@ -129,6 +152,17 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
     // one explorer's word alone is held to `soloFeeCeiling` (sat/vB): a rate above it is taken only when two say so
     if (seen.length === 1) return Math.max(1, minFeeRate, Math.ceil(Math.min(seen[0], soloFeeCeiling)));
     return Math.max(1, minFeeRate, Math.ceil(seen.length % 2 ? seen[(seen.length - 1) / 2] : (seen[seen.length / 2 - 1] + seen[seen.length / 2]) / 2));
+  }
+  // What the explorers give for the NEXT block (target 1), read the same way: a lock that a block went by without is bumped to this, not to the target the
+  // party sends at (a three-block estimate runs under what a block takes when a backlog builds: a lock bumped to it on 2026-11-28 waited three more blocks)
+  let nextFee = null, nextRead = null;
+  async function nextFeeRate(maxAgeMs = 60000) {
+    const t = nowMs();
+    if (nextFee && t - nextFee.at < maxAgeMs) return nextFee.v;
+    try {
+      nextRead ||= readFee('1').then((v) => { nextFee = { v, at: nowMs() }; return v; }).finally(() => { nextRead = null; });
+      return await nextRead;
+    } catch (e) { if (nextFee && t - nextFee.at < feeStaleMs) return nextFee.v; return feeRate(0); }
   }
   async function feeRate(maxAgeMs = feeFreshMs) {          // a caller that wants it newer than a quote needs it (the LP's tick) says so
     const t = nowMs();
@@ -155,7 +189,7 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   // The lock as the explorers see it, before this side locks anything against it: the transaction (its inputs and outputs), the block it is in, the tip, and
   // whether the lock output is spent. Ordinary reads take the first explorer that answers; this one asks them all. Two that show the same lock agree. An
   // explorer that does not answer (a refusal for too many requests, a timeout) is silent, which is not a contradiction: one explorer that answers alone
-  // gives `thin: true`, and the caller waits a while for a second before it goes on. An explorer that says the lock is not there or not in a block, or two
+  // gives `thin: true`, and the caller waits for a second before it goes on (dapp/fastbridge-el.js locks nothing on one explorer's word). An explorer that says the lock is not there or not in a block, or two
   // that show it differently, is a contradiction: it throws (to be asked again). With one explorer configured, that one is the source.
   async function lockAgreed(txid, vout) {
     need(txid);
@@ -171,7 +205,8 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
       if (!tx || tx.txid !== txid || !tx.status || !tx.status.confirmed) return { deny: true };
       const out = (tx.vout || [])[vout];
       if (!out) return { deny: true };
-      const tipH = Number(await get('/blocks/tip/height'));
+      const tipH = height(await get('/blocks/tip/height'), 'block height');
+      height(tx.status.block_height, 'block height for the transaction');
       const sp = JSON.parse(await get(`/tx/${txid}/outspend/${Number(vout) >>> 0}`));
       const spent = !!(sp && sp.spent);
       return {
@@ -214,14 +249,15 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
     }
     return out.sort((a, b) => b.value - a.value);
   }
-  // the same bytes to every explorer; one that takes it (or already has it) is enough
+  // the same bytes to each explorer in turn until one takes it (or already has it): its node passes it on to the network, and a second copy
+  // would only be refused as known (a refusal a page shows as an error, and two explorers send it without the header a page needs to read it)
   async function post(hex) {
     let took = false, last = 'no explorer answered';
     for (const b of list) {
       try {
         const r = await fetchImpl(b + '/tx', { method: 'POST', body: hex, headers: { 'content-type': 'text/plain' }, signal: AbortSignal.timeout(timeoutMs) });
         const text = (await r.text()).trim();
-        if (r.ok || KNOWN.test(text)) took = true; else last = text.slice(0, 160);
+        if (r.ok || KNOWN.test(text)) { took = true; break; } else last = text.slice(0, 160);
       } catch (e) { last = String((e && e.message) || e).slice(0, 160); }
     }
     if (!took) throw new Error(`broadcast refused: ${last}`);
@@ -270,7 +306,7 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
     if (ok !== true) { try { log({ level: 'warn', msg: 'a note is not valid', note: `${a}:${b}`, rejected: [...reasons].filter(([, v]) => v === 'invalid').slice(0, 3).map(([k]) => k), unread: [...reasons].filter(([, v]) => v === 'fetch-failed').length }); } catch { /* a log that fails is not a reason to answer otherwise */ } }
     return ok;
   };
-  const resolveNote = tacit ? makeNoteResolver({ validateOutpoint: validate, txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx }) : null;
+  const resolveNote = tacit ? makeNoteResolver({ validateOutpoint: validate, txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx, bound: boundNotes }) : null;
 
   // Whether a note the lock spends is already consumed on Ethereum, as the wallet asks before it spends a note. A reason
   // when it is (or cannot be told), null when the pool shows none of the note's identities spent.
@@ -298,5 +334,5 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
     return null;
   }
 
-  return { prims, wallet, tx: builder, address, satsUtxos, satsCoins, coinsIn, feeRate, broadcast, fetchTx, status, tip, blockTime, outspend, lockAgreed, history, resolveNote, crossLaneBlocked };
+  return { prims, wallet, tx: builder, address, satsUtxos, satsCoins, coinsIn, feeRate, nextFeeRate, broadcast, fetchTx, status, tip, blockTime, outspend, lockAgreed, history, resolveNote, crossLaneBlocked };
 }

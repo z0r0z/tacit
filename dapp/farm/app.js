@@ -4,7 +4,7 @@
 // private, and the relay bonds it. What the key holds in the private farms is the rewards page's panel (rewards/farms.js), on one
 // sign-in with the deposits. The borrow markets' pools are joined on the vault page: their tiles lead there.
 // Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js, trade/lp-campaign.js), so a farm's APR is the same on each.
-import { makeConnect } from '/trade/connect.js?cb=41394526';
+import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
@@ -13,10 +13,10 @@ import { aprText, readPrecision, readSpot, readStake, privateFarms, poolWorthEth
 import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { exitSaid, walletSettle, ownWhy } from '/farm-ops.js?cb=c5192cc4';
-import { quoteEthToToken } from '/swap/route.js?cb=c4135f43';
+import { quoteEthToToken } from '/swap/route.js?cb=5238ddec';
 import { zapPlanExt, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
-import { readReserves, marketOf, otherOf, zapMath, zapQuote, zapRun, bondShare, readNotes, looseOf, declined, assetRow, publicRate, ackKind, askedMore, poolRatio, CETH, ZAP_GAS } from '/farm/zap.js?cb=a9471e7a';
+import { readReserves, marketOf, otherOf, zapMath, zapQuote, zapRun, bondShare, readNotes, looseOf, declined, assetRow, publicRate, ackKind, askedMore, poolRatio, CETH, ZAP_GAS } from '/farm/zap.js?cb=b7b05d25';
 
 try { sessionStorage.removeItem('tacit-farm-back-v1'); } catch { /* the front page's way back to a farm: this page is where it goes, so it is spent */ }
 const API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', ROUTER = '0x000000005dA3E3B73726af3c774Deeb9472D4992';
@@ -30,19 +30,21 @@ const health = nodeHealth({ store: { getItem: store.get, setItem: store.set } })
 const call = batchReads(({ to, data, from }) => rpc('eth_call', [{ to: to.toLowerCase(), data, ...(from ? { from: from.toLowerCase() } : {}) }, 'latest'], undefined, { health })
   .catch((e) => { throw e?.revert ? Object.assign(e, { code: 3 }) : e; }));
 const txLink = (h) => `<a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">${h.slice(0, 10)}…${h.slice(-6)} ↗</a>`;
-const tk = (k) => `<svg class="tk" aria-hidden="true"><use href="#tk-${k}"/></svg>`;
+const LOGOS = { spx: '/swap/logos/0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c.webp' };
+const tk = (k) => (LOGOS[k] ? `<img class="tk" src="${LOGOS[k]}" alt="" aria-hidden="true" width="16" height="16" decoding="async">` : `<svg class="tk" aria-hidden="true"><use href="#tk-${k}"/></svg>`);
 const pairIcons = (icons) => `<span class="pairtk">${icons.map(tk).join('')}</span>`;
 const pctTxt = (x) => `${x.toFixed(x < 10 ? 1 : 0)}%`;
 const sharePct = (f) => `${(f * 100).toFixed(f >= 0.1 ? 0 : f >= 0.01 ? 1 : 2)}%`;
 const tacTxt = (n) => (n >= 99.5 ? Math.round(n).toLocaleString('en-US') : n >= 0.995 ? String(Number(n.toFixed(2))) : n > 0 ? String(Number(n.toPrecision(2))) : '0');
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-const joining = () => !!mineUi?.busy?.();                                         // the both-sides join in the card is under way (minutes, through the relay)
-const busyNow = () => !!Z.busy || joining();
+const panelBusy = () => !!mineUi?.busy?.();                                       // a step in the positions panel or the card's join is under way (minutes, through the relay)
+const busyNow = () => !!Z.busy || panelBusy();
+const held = () => !!Z.busy || !!mineUi?.joining?.();                            // a deposit or a join keeps its farm on screen
 const note = $('#note'), said = (t) => { note.textContent = ''; setTimeout(() => { note.textContent = t; }, 30); };
 
 const connect = makeConnect({
   describe: 'Farm TAC with ETH, in public or in private.',
-  name: 'tacit farm',
+  name: 'tacit farm', idle: 'Sign in',
   busy: () => busyNow() || !!pubUi?.busy(),
   say: (html, bad) => { const el = $('#menu-note'); el.innerHTML = html; el.classList.toggle('err', !!bad); },
   onChange: () => onWallet(),
@@ -210,11 +212,13 @@ function farms() {
 const pairName = (pair) => { const k = String(pair).split('/').map((x) => (x === 'cETH' ? 'tETH' : x)); if (k[1] === 'tETH') k.reverse(); return k.join(' / '); };
 const stakeHeld = () => !!S.stake && (S.stake.staked > 0n || S.stake.earned > 0n || S.stake.loose > 0n);
 // The farm the chef would pick: the most TAC over a week for a tenth of an ETH once the way in is paid, among those that stream now.
+// A pool priced off the market is never the pick: what it costs to leave is not in the way-in figure.
 function chefsPick(list) {
   let best = null;
   for (const f of list) {
-    if (!f.live || f.apr == null || f.cost == null) continue;
-    const net = f.apr * 7 / 365 - f.cost;
+    if (!f.live || f.off || f.apr == null || f.cost == null) continue;
+    const days = f.finish ? Math.min(7, streamDays({ end: f.finish, run: f.epoch?.fundedRunwaySeconds }) ?? 0) : 7;
+    const net = f.apr * days / 365 - f.cost;
     if (net > 0 && (!best || net > best.net)) best = { id: f.id, net };
   }
   return best?.id || null;
@@ -223,7 +227,9 @@ function chefsPick(list) {
 let FARMS = farms(), readTimer = 0;
 async function readAll() {
   clearTimeout(readTimer);
-  readTimer = setTimeout(() => { if (!document.hidden && !Z.busy) readAll(); else readTimer = setTimeout(readAll, 30e3); }, 120e3);
+  // a hidden or busy tab re-checks every 30 s without reading; coming back to the tab reads at once
+  const tick = () => { if (!document.hidden && !Z.busy) readAll(); else readTimer = setTimeout(tick, 30e3); };
+  readTimer = setTimeout(tick, 120e3);
   const facts = readPrecision(call).catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
   const prog = api('/farm/program?network=mainnet');
@@ -237,6 +243,7 @@ async function readAll() {
     readMarkets();                                                              // the public price of a coin with no price of its own here (SPX)
     if (keyPub && looseFor !== keyPub) readLoose();                              // a key opened before the program was read
     if (!VIEW && location.hash.length > 1) route();                             // a link to a farm only the program names
+    else if (VIEW?.kind === 'public' && pubUi) mountPublic();
   });
   Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }).catch(() => null), spot, facts]).then(([c, px, f]) => { S.camp = { c, tacUsd: (px?.ethUsd ?? S.px.ethUsd ?? 0) * (f?.tacEth || 0) }; paintMarkets(); });
 }
@@ -254,7 +261,7 @@ function tileFor(f) {
   let a = $(`#d-${f.id}`);
   if (a) return a;
   const li = document.createElement('li');
-  li.innerHTML = `<a class="dish" id="d-${esc(f.id)}" href="#${esc(f.id)}" data-farm="${esc(f.id)}"><span class="plate">${f.icons.map(tk).join('')}</span><b class="nm"></b><span class="kind">Private pool</span><span class="how">Deposit <b>ETH</b><br>Earn <b>TAC</b></span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a>`;
+  li.innerHTML = `<a class="dish" id="d-${esc(f.id)}" href="#${esc(f.id)}" data-farm="${esc(f.id)}"><span class="plate">${f.icons.map(tk).join('')}</span><b class="nm"></b><span class="kind">Private pool</span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a>`;
   li.querySelector('.nm').textContent = f.name;
   const at = $$('#dishes a[data-farm]').pop()?.closest('li');
   if (at) at.after(li); else $('#dishes').prepend(li);
@@ -272,11 +279,11 @@ function paintTiles() {
     $('.kind', a).title = size && !dry ? 'What the pool holds, in dollars: its APR is shared by everyone in it, so a small pool pays a small deposit a lot and a large one little.' : '';
     $('.sel', a).textContent = f.yours ? 'Manage' : 'Select';
     $('.day', a).textContent = f.live && f.perDay ? `${tacTxt(f.perDay)} TAC a day` : '';
-    flag(a, 'tag', f.id === pick ? 'Chef’s pick' : '', 'The most TAC over a week for 0.1 ETH, once the way in is paid');
+    flag(a, 'tag', f.id === pick ? 'Chef’s pick · most TAC for 0.1 ETH' : '', 'The most TAC over a week for 0.1 ETH, once the way in is paid');
     flag(a, 'yours', f.yours ? 'Yours' : '');
     const dear = f.cost != null && f.cost >= 5;
-    flag($('.sub', a), 'cost', dear ? `0.1 ETH entry −${pctTxt(f.cost)}` : '', dear ? costWhy(f) : '');
-    flag($('.sub', a), 'offm', f.off ? `Off the market · ${pctTxt(f.off.gap * 100)} ${f.off.dear ? 'above' : 'below'}` : '', f.off ? offSaid(f, f.off) : '');
+    flag($('.sub', a), 'cost', dear ? `Putting in 0.1 ETH costs about ${pctTxt(f.cost)} on the way in` : '', dear ? costWhy(f) : '');
+    flag($('.sub', a), 'offm', f.off ? `Its price for ${otherOf(f.pool?.pair || f.name)} is ${pctTxt(f.off.gap * 100)} ${f.off.dear ? 'above' : 'below'} the market` : '', f.off ? offSaid(f, f.off) : '');
   }
 }
 // a line a tile has only when there is something to say
@@ -325,7 +332,7 @@ function show(f, { first = false } = {}) {
   const was = VIEW;
   if (shown && (was?.id || null) === (f?.id || null) && !first) return;
   shown = true;
-  if (busyNow() && was && was.id !== f?.id) { history.replaceState(null, '', `#${was.id}`); return; }      // a deposit under way keeps its farm on screen
+  if (held() && was && was.id !== f?.id) { history.replaceState(null, '', `#${was.id}`); return; }      // a deposit under way keeps its farm on screen
   const swap = () => {
     if (!was) menuY = scrollY;
     VIEW = f;
@@ -347,10 +354,10 @@ function show(f, { first = false } = {}) {
   if (f) react('pick', 900);
 }
 addEventListener('hashchange', () => route());
-$('#bk').addEventListener('click', (e) => { e.preventDefault(); if (busyNow()) return; history.pushState(null, '', location.pathname + location.search); route(); });
+$('#bk').addEventListener('click', (e) => { e.preventDefault(); if (held()) return; history.pushState(null, '', location.pathname + location.search); route(); });
 // Escape leaves a field being typed in, and from anywhere else closes the farm
 addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !VIEW || busyNow() || document.querySelector('.bsheet')) return;
+  if (e.key !== 'Escape' || !VIEW || held() || document.querySelector('.bsheet')) return;
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) { document.activeElement.blur(); return; }
   $('#bk').click();
 });
@@ -373,7 +380,9 @@ function paintStation() {
   $('#k-apr').textContent = f.apr == null ? (f.read ? '—' : '') : aprText(f.apr);
   const others = FARMS.filter((x) => x.id !== f.id), sw = others.map((x) => `<a href="#${esc(x.id)}" title="${esc(x.name)}">${pairIcons(x.icons)}<b class="num">${x.apr == null ? '' : aprText(x.apr)}</b></a>`).join('');
   if ($('#sw').__h !== sw) { $('#sw').__h = sw; $('#sw').innerHTML = sw; }
-  $('#k-more').innerHTML = f.kind === 'private' && f.pid != null
+  $('#k-more').innerHTML = f.kind === 'private' && f.pid >= 1000
+    ? (hasEth(f) ? 'With ETH as liquidity with no farm: <a href="/spx/#card=earn:ether:spx&amp;lp=1">the SPX page’s Earn card</a>.' : '')
+    : f.kind === 'private' && f.pid != null
     ? `With one private coin alone, or as liquidity with no farm: <a href="/#card=earn:ether:p${f.pid}">the front page’s Earn card</a>.`
     : 'The stake, what it earns and its exit are public, at your wallet’s address. <a href="#teth-tac">A private farm</a> keeps them to you.';
   if (f.kind === 'private') paintPrivate();
@@ -383,13 +392,14 @@ function paintStation() {
 // ── the TAC/ETH farm: the Precision farm's form, with amounts a press away under its ETH field ──
 let pubP = null, pubUi = null;
 function mountPublic() {
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=431619ca'), import('/evm-trade-venues.js?cb=9aac0fac')]).then(([{ mountFarm }, E]) => {
+  if (pubUi && !pubUi.busy() && pubUi.stale()) pubUi.refresh();                  // a read that failed, a balance since funded, a pool since moved
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=a9799094'), import('/evm-trade-venues.js?cb=9aac0fac')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');
-    const done = () => {
+    const done = (what) => {
       // a deposit that went in is cheered; a claim or a withdrawal gets a nod
-      if (/^Farming\./.test($('#fm-status .ok', host)?.textContent || '')) cheer('In the farm'); else { react('up', 2600); said('Farm updated'); }
+      if (what === 'deposit') cheer('In the farm'); else { react('up', 2600); said('Farm updated'); }
       readPrecision(call).then((x) => { if (x) { S.pub = x; paint(); readStakeNow(); } }, () => {});
     };
     pubUi = mountFarm(host, { ethCall, batch, rpc, api, wallet, W, connect: () => connect.connect(), fmtUnits, parseUnits, esc, usd, ethUsd: () => S.px.ethUsd || 0, txLink, onDone: done, refarm: true, buyTac: '/#card=swap:ether:tac&amp;back=tac-eth' });
@@ -456,10 +466,11 @@ function setMode(m, user = false) {
   const other = f?.name?.split(' / ')[1] || 'TAC', first = f?.name?.split(' / ')[0] || 'tETH';
   $('#pz-how').textContent = !eth ? (both ? `This pool has no ETH side: bring your private ${first} and ${other}, at the pool’s ratio. Nothing is swapped.` : 'This pool has no ETH side, and its farm is not taking joins until the next reward period.')
     : Z.mode === 'both' ? `From your private ${first} and ${other}, at the pool’s ratio: nothing is swapped. Holding only ETH? Use the ETH tab.` : 'Half is swapped inside the pool, then both go in privately: one transaction.';
+  if (Z.mode === 'eth') gate();
   if (Z.mode === 'both' && both && Z.joinFor !== f.pid) { Z.joinFor = f.pid; session().then(() => mountMine()).then((ui) => ui?.choose(f.pid), () => { Z.joinFor = null; }); }
 }
 $('#pz-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-pm]'); if (b && !b.disabled) setMode(b.dataset.pm, true); });
-rcpt.addEventListener('click', (e) => { if (e.target.closest('[data-alt="both"]')) { setMode('both', true); $('#pz-mode').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'nearest' }); } });
+rcpt.addEventListener('click', (e) => { if (e.target.closest('[data-alt="retry"]')) { requote(); return; } if (e.target.closest('[data-alt="both"]')) { setMode('both', true); $('#pz-mode').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'nearest' }); } });
 // The join's way in and the positions' Show mine open the key as a deposit does: the wallet connected here signs, with no sheet on a first
 // visit. Show mine works before the panel has mounted too (it mounts, then reads).
 for (const host of ['#pz-join', '#pf-mine']) $(host).addEventListener('click', (e) => {
@@ -468,7 +479,8 @@ for (const host of ['#pz-join', '#pf-mine']) $(host).addEventListener('click', (
   e.stopImmediatePropagation();
   if (b.getAttribute('aria-busy') === 'true') return;
   b.setAttribute('aria-busy', 'true');
-  openKey().then(() => mountMine()).then((ui) => ui?.read(), () => {}).finally(() => b.removeAttribute('aria-busy'));
+  statusEl.textContent = '';
+  openKey().then(() => mountMine()).then((ui) => ui?.read(), (err) => { if (!declined(err) && !err?.unlockCancelled) statusEl.innerHTML = `<span class="err">${esc(String(err?.message || err).slice(0, 220))}</span>`; }).finally(() => b.removeAttribute('aria-busy'));
 }, true);
 // Where the TAC that funds a stream runs out before its period does (the stream stops then, whatever the date says), as a line under the date.
 function fundedNote(f) {
@@ -521,6 +533,7 @@ function gate() {
   const f = Z.f, q = Z.q, wei = parseUnits(amtIn.value) || 0n;
   goBtn.disabled = false;
   if (!W.account) { goBtn.textContent = 'Connect wallet'; return; }
+  if (panelBusy()) { goBtn.textContent = 'Waiting for the step under way'; goBtn.disabled = true; return; }
   if (!f?.pool) { goBtn.textContent = f?.read ? 'This farm is not open now' : 'Reading the farm…'; goBtn.disabled = true; return; }
   if (!wei) { goBtn.textContent = 'Enter an amount'; goBtn.disabled = true; return; }
   if (q && !q.plan) { goBtn.textContent = 'Enter a larger amount'; goBtn.disabled = true; return; }
@@ -552,7 +565,7 @@ async function requote() {
     const q = await quoteOf(f, wei);
     if (my !== Z.seq) return;
     Z.q = q; paintQuote(); gate();
-  } catch (e) { if (my === Z.seq) bad(esc(e?.said ? e.message : 'The pool could not be read. Try again in a moment.')); }
+  } catch (e) { if (my === Z.seq) bad(`${esc(e?.said ? e.message : 'The pool could not be read. Try again in a moment.')} <button class="linkbtn" type="button" data-alt="retry">Try again</button>`); }
 }
 function paintQuote() {
   const f = Z.f, q = Z.q, eu = S.px.ethUsd || 0;
@@ -591,7 +604,7 @@ function typed() {
   clearTimeout(Z.timer);
   Z.seq++;                                                                       // a quote still on its way is for the amount before this one
   dropReady(); Z.q = null; gate();
-  if (!Z.busy) { statusEl.innerHTML = ''; if (!Z.share) cookHide(); }
+  if (!Z.busy) { statusEl.innerHTML = ''; if (!Z.share && !cook.dataset.keep) cookHide(); }
   Z.timer = setTimeout(requote, 260);
 }
 amtIn.addEventListener('input', typed);
@@ -613,8 +626,8 @@ function barRun(secs) {
   fill.style.width = '2%';
   barTimer = setInterval(() => { fill.style.width = `${Math.min(94, 2 + (Date.now() - t0) / (secs * 10))}%`; }, 1000);
 }
-function cookSay(html, { secs = 0, live = true } = {}) { cook.hidden = false; cook.toggleAttribute('data-live', live); sayEl.innerHTML = html; barRun(secs); }
-function cookHide() { cook.hidden = true; clearInterval(barTimer); acts.innerHTML = ''; Z.share = null; }
+function cookSay(html, { secs = 0, live = true } = {}) { cook.hidden = false; delete cook.dataset.keep; cook.toggleAttribute('data-live', live); sayEl.innerHTML = html; barRun(secs); }
+function cookHide() { cook.hidden = true; delete cook.dataset.keep; clearInterval(barTimer); acts.innerHTML = ''; Z.share = null; }
 function onStep(step, d) {
   if (step === 'prepare') { steps('prove'); cookSay('Reading your private balance…'); }
   else if (step === 'proving') cookSay('Making your share’s proof, about a minute. Nothing has left your wallet.', { secs: 50 });
@@ -635,7 +648,7 @@ const ownSender = (t) => walletSettle(t, wallet, async () => W.account || (await
 let keyP = null, key = null, K = null, mineUi = null, mineP = null, uxP = null, ownP = null, runner = null;
 const getUx = () => (uxP ||= import('/trade/poolux.js?cb=59d125e5').then((m) => m.getUx()).catch((e) => { uxP = null; throw e; }));
 function session() {
-  return keyP ||= import('/trade/key.js?cb=efcc4e71').then((m) => {
+  return keyP ||= import('/trade/key.js?cb=b5ee5f9a').then((m) => {
     K = m;
     key = m.makeKeySession({ moved: (why) => { mineUi ? mineUi.forget(why) : key.lock(); statusEl.innerHTML = `<span class="err">${esc(why)}</span>`; }, busy: busyNow });
     key.onChange(onKey);
@@ -654,14 +667,18 @@ async function openKey() {
   if (!k.unlocked) await Promise.race([k.ready(), pause(3000)]);                 // the tab's own key, if its wallet answers soon
   if (k.unlocked) return;
   const here = hereWallet();
-  if (here && !k.known() && !k.other()) { cookSay('Sign in your wallet to open your Tacit wallet: free, and two signatures the first time.'); await k.open.eth({ address: here.address }, async () => here.uuid); return; }
+  if (here && !k.known() && !k.other()) {
+    cookSay('Sign in your wallet to open your Tacit wallet: free, and two signatures the first time.');
+    try { await k.open.eth({ address: here.address }, async () => here.uuid); } finally { if (!Z.busy) cookHide(); }
+    return;
+  }
   await K.signInSheet(k, { pick: pickProvider, here, why: 'Open your Tacit wallet to farm in private. It stays open in this tab only.' });
 }
 let keyPub = null;
 function onKey() {
   const pub = key?.unlocked ? key.key.pubHex : null;
   if (pub === keyPub) return;
-  keyPub = pub; ownP = null; dropReady(true); S.mine = new Map(); Z.share = null;
+  keyPub = pub; ownP = null; dropReady(true); S.mine = new Map(); if (Z.share && !Z.busy) cookHide(); Z.share = null;
   if (pub) readLoose(); else { $('#pz-loose').innerHTML = ''; import('/trade/poolux.js?cb=59d125e5').then((m) => m.forgetUx(), () => {}); }
   paint();
 }
@@ -696,7 +713,7 @@ function dropReady(quiet = false) {
   getUx().then((t) => t.releaseShareIndex({ walletPriv: key.priv(), poolId: r.poolId, index: r.index })).catch(() => {});
 }
 const lock = (on) => { amtIn.disabled = on; for (const b of $$('#pz .quick button, #pz-max, #pz-mode button')) b.disabled = on; if (on) { goBtn.setAttribute('aria-busy', 'true'); goBtn.disabled = true; } else goBtn.removeAttribute('aria-busy'); };
-const frontLink = (f, wei) => `<a href="/#card=earn:ether:p${f.pid}&amt=${plain(wei)}">The front page can prove it another way →</a>`;
+const frontLink = (f, wei) => `<a href="${f.pid >= 1000 ? '/spx/#card=earn:ether:spx' : `/#card=earn:ether:p${f.pid}`}&amp;amt=${plain(wei)}">The front page can prove it another way →</a>`;
 
 goBtn.addEventListener('click', async () => {
   if (busyNow()) return;
@@ -725,7 +742,8 @@ goBtn.addEventListener('click', async () => {
     farmed(f, out.bond?.txHash || out.hash);
   } catch (e) {
     if (hash && e?.reverted) J?.put(`tx:1:${String(hash).toLowerCase()}`, { status: 'failed', err: 'The transaction reverted.' });
-    failed(f, q, e, e?.reverted ? null : hash);
+    if (hash && e?.replaced && !e.share) J?.put(`tx:1:${String(hash).toLowerCase()}`, { status: 'failed', err: e.message, hash: e.hash, replaced: true });
+    failed(f, q, e, e?.reverted || e?.replaced ? null : hash);
   }
   finally { Z.busy = false; lock(false); gate(); if (chef.dataset.mood === 'cook') react('idle'); ownP = null; readBal(); }
 });
@@ -755,15 +773,16 @@ function failed(f, q, e, hash) {
     if (!e.note) watchLoose(f.pool);                                            // a balance that does not show it yet is read again, so the Farm it under the positions is there when it does
     return;
   }
-  if (e?.reverted) {                                                            // sent and failed: the fee is gone, the share was not made, the proof is kept
+  if (e?.reverted || e?.replaced) {                                             // sent and failed, or cancelled in the wallet: the share was not made, the proof is kept
     steps('send', true);
-    sayEl.innerHTML = `<span class="err">${msg}</span>`;
+    sayEl.innerHTML = `<span class="err">${msg}</span>${e.replaced ? ' The deposit did not go in. Your share’s proof is kept: press again to send it.' : ''}`;
     react('down', 1600);
     return;
   }
   if (e?.sent || hash) {                                                        // sent, and not seen to land
     steps('send', true); clearForm();
     sayEl.innerHTML = `<span class="err">Sent, not confirmed yet.</span> ${txLink(e.sent || hash)} Check it there before sending anything again. Once it lands, your share shows under Your private farms.`;
+    cook.dataset.keep = '1';
     react('down', 1600); readLoose(); watchLoose(f.pool);                       // and is read again until it does
     return;
   }
@@ -799,6 +818,7 @@ function watchLoose(pool) {
   watchTimer = setTimeout(() => tick(20), 30e3);
 }
 async function farmIt(pool, note0, btn = null) {
+  if (panelBusy()) { statusEl.textContent = 'A step on your positions is under way: press again when it is done.'; return; }
   if (busyNow()) return;
   if (Z.mode === 'both' && hasEth(Z.f)) setMode('eth');                           // its steps are said in the ETH form's card, which is the one on screen
   const f = FARMS.find((x) => x.pool && x.pool.poolId === pool.poolId) || { name: pairName(pool.pair), pid: Number(pool.pid) };
@@ -836,11 +856,11 @@ $('#pz-loose').addEventListener('click', async (e) => {
 
 // the key's positions in the private farms: the rewards page's panel, on this page's key
 function mountMine() {
-  return mineP ||= import('/rewards/farms.js?cb=bc6f1449').then((m) => {
+  return mineP ||= import('/rewards/farms.js?cb=68e35326').then((m) => {
     mineUi = m.mountFarms($('#pf-mine'), { pick: pickProvider, session: key, wallet, W, connect: () => connect.connect(), program: () => S.prog,
       names: () => new Map(S.priv.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = S.priv.find((x) => String(x.pid) === String(pid))?.icons; return icons ? pairIcons(icons) : ''; },
       onRead: (list) => { S.mine = new Map(list.map((p) => [Number(p.pid), p])); paint(); },
-      joinAt: $('#pz-join'), more: getRow, onAct: (name, ok) => { if (name !== 'join') return; if (ok) { cheer('In the farm'); readLoose(); } else react('down', 1600); } });
+      joinAt: $('#pz-join'), more: getRow, onAct: (name, ok) => { gate(); if (name !== 'join') return; if (ok) { cheer('In the farm'); readLoose(); } else react('down', 1600); } });
     if (Z.mode === 'both' && Z.f?.pid != null) { Z.joinFor = Z.f.pid; mineUi.choose(Z.f.pid); }
     return mineUi;
   }).catch((e) => { mineP = null; console.warn('your farms:', e?.message || e); });

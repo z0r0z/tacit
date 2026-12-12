@@ -1,0 +1,75 @@
+{
+  "mint": {
+    "size": 10000,
+    "keys": [
+      "08c337dabb1a2411cb50d54b03dd594f2f10963dbcc636c81fb6a4f72ef2339c",
+      "659077e6d3aa97871ae928a0fe636f04adba77d4a41f69adf4911b9399ffb799",
+      "cab3240a3fe9ab097b44d644ff9aea25cd62539999a5da8846b783906b3da904",
+      "53d9e303a42210b8f90092862be56eab7200800adf0c8fed6cc89f0fb06389ad",
+      "35a394736dd6d97821ffae72ad97e597fe4629e2242a1417e54446456fa96633",
+      "97cc5d38944ef450172a7ecf7d37fbe4012b09769a593c1af743cc8a0c5b3672",
+      "94a46c0e3afe7afced397612c5f24d8f728b4f096ab2b755654cb2ce4c75259a",
+      "40322902c0c6da4476f19b10cdd52d87398b49f1d218dbf6a6956dd9dc6a07a6",
+      "7aae2592d1af0a571e3693909edee41185e71bd58a03a13028533dcaeaa1abb1",
+      "7965cc79f98480487c98d54d17da58fdfe9d7d20a7a31ba9bd4df063f86f658e",
+      "1d8decd9d303baaa937e98bdb607c2c8402cb32c3d0a388542bd4e0bdc6ea5f2",
+      "1de207ceb34622e9b72e743c5dd69720ed9b5d04fb8e83509604f25cbf08e048",
+      "6566c0e9bfa3cd1f6faa7d5b7892bd13865892e456c348eed7813ea14f59d532",
+      "dbdc21f9d479509b6f3b435158cac18620d5c90d003b45b5b8cff99dc8548ed9",
+      "d743891888efbb2626d45032f2e7201a620e49bb1d7329ee5adc443ecbfd25e3",
+      "e1f8be7e80ad7594bc01f64b1a7fcdc93120fcbeb255ac856d17d92bb267c389",
+      "dca1969c6b6d9187dcc37c0efec1c4438b0a477bb253980f75909c2aad46dfb6",
+      "692a76dd136c982481fae43d75d027f432fae23a90d40508688691a593262028",
+      "27df0182deca24b28bf14f60ea3b7f86eec2ebba5a5d9d4af7186acf1c9a87a5",
+      "4c1bdd4df2e995ab23324cc8283df3c9aed06dac02395f6bddd37dde4c9c14e1",
+      "14c61c76811fcc73cb8babaf6ad3d80325c1f779e56b3dd29ef3541a706ffdc6",
+      "38b620d4703a5722a7fd1822809e9c8dbf6794e99e01481262eddd36314837dd",
+      "9ef01deffe17124ae85e2f7c9781fd742c2c773b380de30b6eba13e14dc5c13c",
+      "036eff54bf3864c913355b20e262e4ed6e57603df71784d6e7f60d8b596e7bcb",
+      "f54a290c2d94b2727bbb919e6bec33d3098f77466fce46db68524df9139dac4b",
+      "b20c775a100f469704e0f3988253f0a9aed9fa9b3ae89b1cf1ca4136dde67060",
+      "6d6a9b7797c485a2c003800a612ddb86ed70c5525b9ea83b651dedf4ab7e5cd6",
+      "c4a0c906cd90acd504704f8682e5725231548408232e8d3043a6618607793bd7",
+      "e1961854794a3c51ad6f2d14778229a07fde6692cc05046685971c4646c30b5a",
+      "1a6b688d970e2cee2a6c160e454ffcfe421550aaf4e25fe40e8341adf2875c9f",
+      "59d500aee7063fe2feddcdf512866ae852abd0c6952c24e67656c87f8cd584ce",
+      "27a1dadd7610d3579a4a516959ab1c8c824ce016d040b4656c3919d4ad972574",
+      "92a72b3a2b6c9e160672936b3454807945b7d0762bdd3ee3b520425f90dde2d3",
+      "d463e3d86510d883964d1311e13d41db9fb1c10392ffe6b8cbd31ece284af2d1",
+      "e3a3dbcdeb868a887eeec1fd0d8a6ab6d491807ce3e8a0028c2b5bde57637efe",
+      "53879bf48ee1d73a81e7b137dd59a760d987881405fddcbfbfb0b08cf4f8c0d7",
+      "4603877aa83e73854049a26764b26c97a228be9b795f958d50600426002db347",
+      "d16b75ecff0efa80cb4bc15bf98f136ff6ffb39535b0d83c1049e05e9a805795",
+      "a0720046e45136f79a778d4974d5351ade1433141b7d8f33d51fd7207df1118b",
+      "63bd6493ced22d5d2d7a028ffafabf062abc7319ecac8c669fc71c4d0187b157",
+      "bfbfe38f5a41945bba1ce1c9aa11676b7db1679044c50928069627bea0828a46"
+    ]
+  },
+  "contracts": { "relay": "0xa6A1072527111133d3653CbA4738f66B6fC17dAE", "locks": "0x000000000005fb0093b26898f37B09CB97F17Ab1", "pool": "0xcdcc309831cEFBF3C0Cb91D18012f35432d503F2", "token": "0x595A87F1d67B0399DC5e11d8E1e6F16E53a620dB" },
+  "status": [
+    {"label": "Done", "state": "done-step", "title": "A full-size lock", "text": "Paid on signet, claimed on Sepolia, opened with the ceremony's sample proof and spent."},
+    {"label": "Live", "state": "now", "title": "A pooled token", "text": "txBTC, one ERC-20 over many locks of 10,000 sats, live on Sepolia. The first mint came from a real signet payment, and the locks above are open for anyone to mint from."},
+    {"label": "Next", "state": "next", "title": "Open on a burn", "text": "A program whose proof says that a claim was burned and names your Bitcoin key. Locks made for it open on the burn, and anyone can make one or claim one."},
+    {"label": "Open", "state": "next", "title": "Checking a lock", "text": "A way to check that a lock's file holds its key, so nobody has to take its maker's word."}
+  ],
+  "notes": [
+    {"when": "5 Dec", "title": "First mint", "text": "A real signet payment of 10,000 sats minted 0.0001 txBTC on Sepolia. Three steps: take a lock, pay it once the booking is final, then one transaction that shows the payment against signet's headers. The pool records the payment's own transaction id against the lock.", "code": ["praxis/sol/src/PraxisPool.sol", "dapp/praxis/signet/mint.js"]},
+    {"when": "3 Dec", "title": "A pooled token", "text": "txBTC is one ERC-20 over many locks, issued the way tacBTC is: 18 decimals, 1e10 units to a sat. A curator lists locks. You book one, pay it the pool's size and receive txBTC. Burning it names your Bitcoin key on a lock the pool holds. Live on Sepolia, with locks listed for anyone to mint from.", "code": ["praxis/sol/src/PraxisPool.sol"]},
+    {"when": "3 Dec", "title": "Round 1 done", "text": "A lock was paid on signet, claimed on Sepolia, opened and spent."},
+    {"when": "3 Dec", "title": "Claims on Sepolia", "text": "The claims contract and a signet header relay are deployed and verified.", "code": ["praxis/sol/src/PraxisLocks.sol"]}
+  ],
+  "rounds": [
+    {
+      "n": 1,
+      "outputKey": "2647c196b6bf125cd937a438c94a63d302c1677f6e5e11d4fbed0cbec5f483f4",
+      "steps": [
+        { "id": "lock", "state": "done", "when": "3 Dec", "title": "Lock", "text": "A new Bitcoin key share is encrypted to a Groth16 proof statement and forgotten.", "facts": [["Unknowns", "849,401"], ["Checks", "5,688 and one per unknown"], ["Lock file", "17.1 GiB"], ["Made in", "39 min"]], "links": [["signet-address", "tb1pyerur94khuf9ekfh5suvjjnr6vpvzemlde0pr48ma5xta305s06qyc4nf2"]] },
+        { "id": "reserved", "state": "done", "when": "3 Dec", "title": "Reserve", "text": "The payer takes the lock on Sepolia, so its claim can only be theirs.", "links": [["sepolia-tx", "0xc1cb27598008f558c4ee6635f34bc8f104bbe0c929a8aceaed7252e90d5b9c68"]] },
+        { "id": "paid", "state": "done", "when": "3 Dec", "title": "Pay", "text": "Signet coins are sent to the lock.", "links": [["signet-tx", "13c494d4494451a56b70904c9faca296658a357412086fb3de5ee0d196ecc975"]] },
+        { "id": "claimed", "state": "done", "when": "3 Dec", "title": "Claim", "text": "Sepolia checks the payment against signet's block headers and records who holds the claim.", "links": [["sepolia-tx", "0x52d2794558eec4df950683be919d2251c4f2172aeafbefde6270cd9b0d0f5510"]] },
+        { "id": "opened", "state": "done", "when": "3 Dec", "title": "Open", "text": "The ceremony's sample proof opens the share.", "facts": [["Opened in", "37 min"]] },
+        { "id": "spent", "state": "done", "when": "3 Dec", "title": "Spend", "text": "The opened key signs the coins away.", "links": [["signet-tx", "26bafec8fae050156c13dba1aeec06ae0dacceb924c87652bcf3c17cf144e189"]] }
+      ]
+    }
+  ]
+}

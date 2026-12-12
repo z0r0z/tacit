@@ -447,13 +447,58 @@ async function sendBuybackShare(excess, wallet) {
 const isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a || ''));
 const SPLITTER_ABI = [{ type: 'function', name: 'distribute', inputs: [], outputs: [], stateMutability: 'nonpayable' }];
 
+// A buyback transfer sent but not mined when its receipt wait ended: { hash, nonce, wei, owner, wallet, at }. Its amount is neither
+// paid nor owed until the chain says which. In memory only: after a restart an unresolved one stays off the owed figure, which at
+// worst pays less, never twice.
+let buybackInFlight = null;
+const BUYBACK_DROP_AFTER_MS = 30 * 60_000;
+const oweAgain = (wei) => { const o = ledger.owed() + wei; ledger.setOwed(o > CFG.buybackOwedCapWei ? CFG.buybackOwedCapWei : o); };
+async function receiptOrNull(hash) {
+  try { return await publicClient.getTransactionReceipt({ hash }); }
+  catch (e) { if (e?.name === 'TransactionReceiptNotFoundError') return null; throw e; }
+}
+// Settles the earlier transfer: true when nothing is left in flight. Its amount goes back to owed only once its nonce is taken by
+// another transaction, it reverted, or the sending endpoint no longer holds it pending.
+async function resolveBuybackInFlight(now = Date.now()) {
+  const f = buybackInFlight;
+  if (!f) return true;
+  try {
+    const done = (r) => {
+      buybackInFlight = null;
+      if (r && r.status === 'success') { ledger.boughtBack(f.wei); log(`  buyback: earlier transfer ${f.hash} mined`); }
+      else { oweAgain(f.wei); log(`  buyback: earlier transfer ${f.hash} ${r ? 'reverted' : 'replaced or dropped'} — owed again`); }
+      return true;
+    };
+    const r = await receiptOrNull(f.hash);
+    if (r) return done(r);
+    const mined = await publicClient.getTransactionCount({ address: f.owner, blockTag: 'latest' });
+    if (mined > f.nonce) {
+      // The nonce is used but no receipt was found. The read may have hit an endpoint that has not indexed the receipt yet, so the
+      // transfer stays pending for one more pass and is owed again only if its receipt is still missing then.
+      if (!f.nonceUsedSeen) {
+        f.nonceUsedSeen = true;
+        log(`  buyback: earlier transfer ${f.hash} nonce ${f.nonce} used, receipt not found yet — checked again next pass`);
+        return false;
+      }
+      return done(await receiptOrNull(f.hash));
+    }
+    if (now - f.at > BUYBACK_DROP_AFTER_MS) {
+      const pending = BigInt(await f.wallet.request({ method: 'eth_getTransactionCount', params: [f.owner, 'pending'] }));
+      if (pending <= BigInt(f.nonce)) return done(null);
+    }
+    log(`  buyback: earlier transfer ${f.hash} (nonce ${f.nonce}) still pending — income carried`);
+    return false;
+  } catch (e) { log(`  buyback: could not read earlier transfer ${f.hash} (${e.message}) — income carried`); return false; }
+}
+
 // The standing buyback (CFG.buybackIncomeBps): its share of the fee income the ledger counted since the last pass goes to TacBuyback,
 // from the wallet that earned it, as far as that wallet can spare it; the rest is carried as owed (lib/income-allocation.js). Never throws:
 // a failure hands the income back to the next pass and the settle loop goes on.
-async function payIncomeBuyback(owner, wallet) {
+export async function payIncomeBuyback(owner, wallet) {
   const to = CFG.buybackAddr;
   if (!(CFG.buybackIncomeBps > 0)) return;
   if (!isAddr(to)) { log('  buyback: BUYBACK_ADDR is not an address — skipping'); return; }
+  if (!(await resolveBuybackInFlight())) return;
   const baseUsd = ledger.takeBuybackBase();
   let plan;
   try {
@@ -464,14 +509,26 @@ async function payIncomeBuyback(owner, wallet) {
   ledger.setOwed(plan.owedAfterWei);
   log(`  buyback: ${(CFG.buybackIncomeBps / 100).toFixed(1)}% of $${baseUsd.toFixed(2)} fee income: ${plan.dueWei} wei due, ${plan.payWei} wei paid, ${plan.owedAfterWei} wei owed (${plan.reason})`);
   if (plan.payWei === 0n) return;
+  let sent = null;
   try {
-    const h = await withNonceRetry('buyback income', () => wallet.sendTransaction({ to, value: plan.payWei }));
-    const r = await publicClient.waitForTransactionReceipt({ hash: h });
-    if (r.status !== 'success') throw new Error(`transfer reverted ${h}`);
+    // Prepared first so the nonce it goes out with is known (read through the wallet's own endpoint, as a plain send does).
+    sent = await withNonceRetry('buyback income', async () => {
+      const req = await wallet.prepareTransactionRequest({ to, value: plan.payWei, ...(await sendFees()) });
+      return { nonce: req.nonce, hash: await wallet.sendTransaction(req) };
+    });
+    const r = await publicClient.waitForTransactionReceipt({ hash: sent.hash });
+    // The wait can resolve with the receipt of another transaction that took the same nonce; then this transfer was replaced.
+    if (String(r.transactionHash).toLowerCase() !== String(sent.hash).toLowerCase()) { const h = sent.hash; sent = null; throw new Error(`transfer ${h} replaced by ${r.transactionHash}`); }
+    if (r.status !== 'success') { sent = null; throw new Error(`transfer reverted ${r.transactionHash}`); }
     ledger.boughtBack(plan.payWei);
-    log(`  buyback: sent ${plan.payWei} wei ETH -> ${to} (tx ${h})`);
+    log(`  buyback: sent ${plan.payWei} wei ETH -> ${to} (tx ${r.transactionHash})`);
   } catch (e) {
-    ledger.setOwed(ledger.owed() + plan.payWei > CFG.buybackOwedCapWei ? CFG.buybackOwedCapWei : ledger.owed() + plan.payWei);
+    if (sent && sent.nonce != null) {
+      buybackInFlight = { hash: sent.hash, nonce: sent.nonce, wei: plan.payWei, owner, wallet, at: Date.now() };
+      log(`  buyback: ${sent.hash} not mined yet — kept pending, not owed again (${e.message})`);
+      return;
+    }
+    oweAgain(plan.payWei);
     log(`  buyback send failed — owed again (${e.message})`);
   }
 }
@@ -531,7 +588,7 @@ async function runTreasury(earner, sink, { credit, convertToProve }) {
       relay: toSink ? { wei: relayWei, burnPerDayWei: relayBurn, floorWei: relayFloor, hardMinWei: CFG.attestGasBudget * (gasPrice * 2n) * BigInt(CFG.relayHardMinAttests) } : { wei: 0n, burnPerDayWei: 0n, floorWei: 0n },
       prove: { wei: credit ?? 0n, burnPerDayWei: credit == null ? 0n : proveBurn, floorWei: CFG.proveCreditFloorWei,
         urgentBelowWei: credit == null ? 0n : CFG.proveUrgentBelowWei, urgentToWei: CFG.proveUrgentToWei },
-      targetDays: CFG.treasuryTargetDays, minMoveWei: CFG.treasuryMinMoveWei, minSwapWei, urgentMinSwapWei, maxSwapWei: CFG.proveTopUpMaxWei,
+      targetDays: CFG.treasuryTargetDays, cushionWei: toSink ? CFG.settleCushionWei : 0n, minMoveWei: CFG.treasuryMinMoveWei, minSwapWei, urgentMinSwapWei, maxSwapWei: CFG.proveTopUpMaxWei,
       proveWeiPerEth: credit == null ? null : proveWeiPerEth,
     });
     const d = (x) => daysText(x);

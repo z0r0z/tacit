@@ -67,7 +67,7 @@ const newId = () => randomBytes(16).toString('hex');
 const bpm = makeBtcShieldedPool({ secp, keccak256: keccak_256, sha256 });
 
 export class RelayError extends Error {
-  constructor(status, message, extra = null) { super(message); this.status = status; this.extra = extra; }
+  constructor(status, message, extra = null, retryAfter = 0) { super(message); this.status = status; this.extra = extra; if (retryAfter) this.retryAfter = retryAfter; }
 }
 const bad = (m) => new RelayError(400, m);
 
@@ -245,10 +245,10 @@ export function makeBitcoindMempool({ rpc, maxFetchPerRefresh = 5000, maxTxids =
 }
 
 // ── admission helpers ──
-export function makeRateLimiter({ perMin = 30, burst = 10, maxClients = 10_000, now = () => Date.now() } = {}) {
+export function makeRateLimiter({ perMin = 60, burst = 30, maxClients = 10_000, now = () => Date.now() } = {}) {
   const buckets = new Map();
   const fill = (b, t) => { b.tokens = Math.min(burst, b.tokens + ((t - b.at) * perMin) / 60_000); b.at = t; };
-  return (key) => {
+  const check = (key) => {
     const t = now();
     let b = buckets.get(key);
     if (!b) {
@@ -262,6 +262,12 @@ export function makeRateLimiter({ perMin = 30, burst = 10, maxClients = 10_000, 
     b.tokens -= 1;
     return true;
   };
+  // Whole seconds until this key has a token again, so a 429 can say how long to wait.
+  check.retryAfter = (key) => {
+    const b = buckets.get(key);
+    return b ? Math.max(1, Math.ceil(((1 - b.tokens) * 60_000) / perMin / 1000)) : 1;
+  };
+  return check;
 }
 
 export { clientKey };
@@ -284,6 +290,7 @@ function makeSemaphore(n) {
 //             pendingSpend?(nf) → { txid, body }|null, aheadComplete?() }
 // verifier: { enabled, verify({ proof, publics }) → bool }  (lib/btc-pool-verify.js)
 // mempool:  { refresh(), conflict(nfs, ignoreTxids) → txid|null, spender?(nf, ignoreTxids) → { txid, body }|null }
+//           (accepted for configuration; conflicts are taken from the replay only, see spentElsewhere)
 // persist:  { save(payloadRecs, carrierRecs), load() → { payloads, carriers } } (optional)
 // aggregator: async ({ spends: [{ proof: hex, publics: [dec; 12] }] }) → { wrap: 'plonk'|'groth16', proof: hex }
 //           (optional). With it, a carrier of at least `aggMin` spends posts them proofless under one T_BTC_AGG,
@@ -293,6 +300,9 @@ export function createRelayer({
   network = 'signet', btcKey, poolSeed, fees, pool, verifier, chain, mempool = null, persist = null,
   exitSats = 546, batchMs = 60_000, maxPayloads = 16, maxSlots = 8, anchorMargin = 6, anchorHeadroom,
   bumpWithin = 3, maxReplayLag = 12,
+  // Reveal replacements one carrier may make (fee bumps and dropping replayed payloads together). Past it a
+  // payload spent elsewhere rides along and the replay rejects it; an expiring carrier is cancelled.
+  maxReplacements = 6,
   maxFeeRate = 50, dropAfterMs = 6 * 3600_000, maxPending = 256, maxVerify = 2,
   // How long a carrier may fail to reach the chain before its payloads are handed back. dropAfterMs cannot
   // serve here: it is measured from broadcastAt, which a carrier that never broadcasts never sets. Set
@@ -363,7 +373,7 @@ export function createRelayer({
     cancelHex: c.cancelHex || null, cancelTxid: c.cancelTxid || null,
     outputs: (c.outputs || []).map((o) => ({ value: o.value, script: bytesToHex(o.script) })),
     utxos: c.utxos || [], picked: c.picked || [], rate: c.rate ?? null, commitFee: c.commitFee ?? null, revealFee: c.revealFee ?? null,
-    broadcastAt: c.broadcastAt ?? null, height: c.height ?? null, replaced: c.replaced || [], failures: c.failures || 0,
+    broadcastAt: c.broadcastAt ?? null, height: c.height ?? null, replaced: c.replaced || [], bumps: c.bumps || 0, failures: c.failures || 0,
     bumpedAt: c.bumpedAt ?? null, needsReplace: !!c.needsReplace, lastError: c.lastError || null, agg: c.agg || null,
   });
   const save = (c, ...ps) => { if (persist) persist.save(ps.filter(Boolean).map(pRec), c ? [cRec(c)] : []); };
@@ -461,16 +471,13 @@ export function createRelayer({
     save(null, p);
   }
 
-  // Spend of `nf` by a transaction other than the relayer's own carriers.
+  // Spend of `nf` by a transaction other than the relayer's own carriers, as recorded by the replay. A
+  // mempool transaction or a block past the replayed tip only names nullifiers: its proof has not been
+  // checked, and one that does not verify spends nothing. Such a spend counts once the replay accepts it;
+  // if it is rejected instead, the carrier's spend still lands.
   function spentElsewhere(nf, own) {
     const by = pool.spentBy ? pool.spentBy(nf) : null;
     if (by && !own.has(by)) return { txid: by, body: null };
-    const pend = pool.pendingSpend ? pool.pendingSpend(nf) : null;
-    if (pend && !own.has(pend.txid)) return pend;
-    if (mempool) {
-      if (mempool.spender) { const m = mempool.spender(nf, own); if (m) return m; }
-      else { const t = mempool.conflict([nf], own); if (t) return { txid: t, body: null }; }
-    }
     return null;
   }
 
@@ -567,13 +574,12 @@ export function createRelayer({
     const root = pool.rootAt(s.hAnchor);
     if (!root) throw bad('no root retained for h_anchor');
 
-    const own = ownTxids();
+    // Only the replayed nullifier set counts here (see spentElsewhere): a mempool or not-yet-replayed
+    // envelope naming these nullifiers is unverified.
     for (const nf of nfs) {
       if (pool.isSpent(nf)) throw bad('nullifier already spent');
-      if (pool.pendingSpend && pool.pendingSpend(nf)) throw bad('nullifier spent in a recent block');
       if (holds.has(nf)) throw bad('nullifier held by another pending payload');
     }
-    if (mempool && mempool.conflict(nfs, own)) throw bad('nullifier conflicts with a mempool transaction');
 
     const got = s.outputs.map((o) => bp.tryReceive(wallet, o)).filter(Boolean);
     if (!got.length) throw bad('no output is received by the relayer');
@@ -652,8 +658,6 @@ export function createRelayer({
     if (p.hAnchor < chainRef() + 2 - ANCHOR_WINDOW) return 'h_anchor expired';
     if (pool.rootAt(p.hAnchor) !== p.root) return 'root no longer retained';
     if (p.nullifiers.some((n) => pool.isSpent(n))) return 'nullifier spent';
-    if (p.nullifiers.some((n) => { const x = pool.pendingSpend && pool.pendingSpend(n); return x && !own.has(x.txid); })) return 'nullifier spent';
-    if (mempool && mempool.conflict(p.nullifiers, own)) return 'mempool conflict';
     return null;
   }
 
@@ -876,6 +880,8 @@ export function createRelayer({
     const agg = c.agg && c.agg.ids === live.map((p) => p.id).join(',') ? c.agg : null;
     const built = await buildCarrier(live, layout(c.slots, live), { bind: c.bind, rate, force: c.picked, replaces: (c.commitFee || 0) + (c.revealFee || 0), agg });
     adopt(c, built, live);
+    // Only replacements of a broadcast carrier count toward maxReplacements; rebuilds after failed broadcasts do not.
+    c.bumps = (c.bumps || 0) + 1;
     save(c, ...live);
     log(`carrier ${c.id}: replaced at ${rate} sat/vB`);
     await advance(c);
@@ -941,7 +947,12 @@ export function createRelayer({
         return;
       }
       if (!rest.length) return cancel(c, rest, 'carrier emptied');
-      if (left <= 0 || (expiring && c.rate >= maxFeeRate)) return cancel(c, rest, 'h_anchor expiring before confirmation');
+      const capped = (c.bumps || 0) >= maxReplacements;
+      if (left <= 0 || (expiring && (c.rate >= maxFeeRate || capped))) return cancel(c, rest, 'h_anchor expiring before confirmation');
+      if (capped) {
+        if (changed) { c.needsReplace = false; save(c); log(`carrier ${c.id}: replacement limit reached, kept as broadcast`); }
+        return;
+      }
       let rate = Math.max(c.rate || 1, await currentRate());
       if (expiring) { rate = Math.min(maxFeeRate, Math.max(Math.ceil((c.rate || 1) * 1.25), (c.rate || 1) + 1, rate)); c.bumpedAt = ref; }
       return replace(c, rest, rate);
@@ -1013,7 +1024,6 @@ export function createRelayer({
   // Tracks carriers: retries unbroadcast ones with their stored bytes, replaces or cancels ones that can no
   // longer confirm as built, finalizes confirmed ones once the replay has passed them.
   async function tick() {
-    if (mempool) { try { await mempool.refresh(); } catch (e) { log(`mempool refresh failed: ${e?.message || e}`); } }
     // A batch past closesAt stops quoting; it is carried once no unexpired quote for its bind is outstanding.
     if (batch && !batch.closed && now() >= batch.closesAt) drain(batch);
     pruneQuotes();
@@ -1121,8 +1131,8 @@ export function createRelayer({
     if (!url) return false;                      // no URL: not this handler's, and the next one answers it
     const p = url.pathname.replace(/\/$/, '');
     if (!p.startsWith(PREFIX)) return false;
-    const send = (code, body) => {
-      res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', ...(code === 429 ? { 'Retry-After': '10' } : {}) });
+    const send = (code, body, retryAfter) => {
+      res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', ...(code === 429 ? { 'Retry-After': String(retryAfter || 10) } : {}) });
       res.end(JSON.stringify(body));
     };
     if (req.method === 'OPTIONS') {
@@ -1133,7 +1143,7 @@ export function createRelayer({
     try {
       let m;
       const client = clientKey(req);
-      const limited = (route) => { if (!limiter(`${route} ${client}`)) throw new RelayError(429, 'rate limited'); };
+      const limited = (route) => { if (!limiter(`${route} ${client}`)) throw new RelayError(429, 'rate limited: too many requests from this address, wait and ask again (a batch should be paced)', null, limiter.retryAfter(`${route} ${client}`)); };
       if (p === `${PREFIX}/info` && req.method === 'GET') send(200, await info());
       else if (p === `${PREFIX}/quote` && req.method === 'POST') { limited('quote'); send(200, await quote(await readBody(req), client)); }
       else if (p === `${PREFIX}/submit` && req.method === 'POST') { limited('submit'); send(200, await submit(await readBody(req), client)); }
@@ -1142,7 +1152,7 @@ export function createRelayer({
         send(s ? 200 : 404, s || { error: 'unknown payload' });
       } else send(404, { error: 'not found' });
     } catch (e) {
-      send(e instanceof RelayError ? e.status : 500, e instanceof RelayError ? { error: e.message, ...(e.extra || {}) } : { error: 'internal error' });
+      send(e instanceof RelayError ? e.status : 500, e instanceof RelayError ? { error: e.message, ...(e.extra || {}) } : { error: 'internal error' }, e instanceof RelayError ? e.retryAfter : 0);
       if (!(e instanceof RelayError)) log(`relay handler error: ${e?.message || e}`);
     }
     return true;
@@ -1351,11 +1361,12 @@ export function startBtcPoolRelayerFromEnv({ ix, store = null, verifier, network
     anchorMargin: num('BTC_POOL_RELAYER_ANCHOR_MARGIN', 6),
     bumpWithin: num('BTC_POOL_RELAYER_BUMP_WITHIN', 3),
     maxReplayLag: num('BTC_POOL_RELAYER_MAX_REPLAY_LAG', 12),
+    maxReplacements: num('BTC_POOL_RELAYER_MAX_REPLACEMENTS', 6),
     aggregator,
     aggMin: num('BTC_POOL_RELAYER_AGG_MIN', 2),
     log,
   });
-  r.setRateLimit({ perMin: num('BTC_POOL_RELAYER_RATE_PER_MIN', 30), burst: num('BTC_POOL_RELAYER_RATE_BURST', 10) });
+  r.setRateLimit({ perMin: num('BTC_POOL_RELAYER_RATE_PER_MIN', 60), burst: num('BTC_POOL_RELAYER_RATE_BURST', 30) });
   r.start();
   log(`relayer enabled: pool address ${r.address}, funding ${r.fundAddress}, mempool ${source}`);
   return r;

@@ -23,6 +23,15 @@ await test('at most two reads are with the wallet at once, counted across the no
   assert.equal(a.usable('eth_getBalance', READ), true);
 });
 
+await test('a log read wider than the wallet\'s 10,000-block limit, or with an open end, is left to the public nodes', () => {
+  const node = walletNode(() => ({ request: async () => [] }));
+  assert.equal(node.usable('eth_getLogs', [{ fromBlock: '0x10', toBlock: '0x20' }]), true);
+  assert.equal(node.usable('eth_getLogs', [{ fromBlock: '0x0', toBlock: '0x29d7b' }]), false, '171,515 blocks');
+  assert.equal(node.usable('eth_getLogs', [{ fromBlock: '0x10', toBlock: 'latest' }]), false);
+  assert.equal(node.usable('eth_getLogs', [{}]), false);
+  assert.equal(node.usable('eth_getBalance', READ), true);
+});
+
 await test('a read the wallet refuses frees its place, and one made with no wallet too', async () => {
   const wallet = { request: async () => { throw new Error('user rejected'); } };
   const node = walletNode(() => wallet);

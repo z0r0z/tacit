@@ -443,4 +443,28 @@ ok('a locked wallet that opened this account before is the one asked to connect,
   ok('one that is not cancelled still opens', id4.address === C4.addr.slice(2) && store.has('tacit-eth-identity-anchor:' + C4.addr.slice(2)));
 }
 
+// Brave's own wallet, beside announced ones: it is not announced and is only at window.braveEthereum
+{
+  const calls = [];
+  const brave = { isBraveWallet: true, async request({ method }) { calls.push(method); if (method === 'eth_requestAccounts' || method === 'eth_accounts') return ['0x' + '3'.repeat(40)]; throw new Error('unexpected ' + method); }, on() {} };
+  window.braveEthereum = brave;
+  const e = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+  e.soleWallet(); e.soleWallet();                                                  // asking again does not list it again
+  const names = e.listProviders().map((w) => w.name);
+  ok('Brave Wallet is listed beside the announced wallets, once', names.filter((n) => n === 'Brave Wallet').length === 1 && names.length > 1);
+  const got = await e.connect({ pick: async (list) => list.find((w) => w.name === 'Brave Wallet')?.uuid });
+  ok('choosing it connects Brave Wallet', calls.includes('eth_requestAccounts') && !!got);
+  delete window.braveEthereum;
+}
+
+{
+  const one = wallet('PickerOne', 'b1'.repeat(32)), two = wallet('PickerTwo', 'b2'.repeat(32));
+  const picker = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar });
+  const first = await picker.deriveIdentity({ uuid: 'uuid-PickerOne' });
+  const second = await picker.deriveIdentity({ uuid: 'uuid-PickerTwo' });
+  ok('a wallet row signs with its chosen provider even when another wallet was active', first.provider === one.provider && second.provider === two.provider);
+  await assert.rejects(picker.deriveIdentity({ uuid: 'uuid-missing' }), /Wallet not detected/);
+  ok('a missing wallet row does not change the active provider', picker.provider() === two.provider);
+}
+
 console.log(`\n${pass} passed, 0 failed`);

@@ -1,0 +1,47 @@
+name: Code agent suites
+permissions:
+  contents: read
+
+# The code agent's own tests (tools/pr-agent: the loop, the gates, the delivery, and the command line run on a throwaway repository with a scripted stand-in for the model). Until now
+# nothing ran them: the js-suites gate looks in tests/ and worker-relay/tests/ only, so a change to the harness that the agent's nightly run depends on was checked by whoever
+# remembered to. They take about two minutes, so they run only when the agent's code changes (and by hand).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/pr-agent/**'
+      - 'tools/noweb.cjs'
+      - '.github/workflows/pr-agent-tests.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/pr-agent/**'
+      - 'tools/noweb.cjs'
+      - '.github/workflows/pr-agent-tests.yml'
+  workflow_dispatch:
+
+# a later push to the same branch supersedes the run still going
+concurrency:
+  group: pr-agent-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    name: tools/pr-agent suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      # no install: the suites use Node's own modules and the agent's files. Each one is a plain script that exits non-zero when a check fails.
+      - name: Run the agent's suites
+        run: |
+          set -e
+          for t in tools/pr-agent/*.test.mjs; do echo "::group::$t"; node "$t"; echo "::endgroup::"; done

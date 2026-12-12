@@ -33,7 +33,8 @@ A proof lands on the board in one of two ways:
   - router-embedded proofs: `wraptransfer`, `wraplp`, `wrapswap`, `wrapcdpmint` (a posted `wrapswap` whose deposit
     already waits in the pool settles as a plain `pool.settle`, and is listed);
   - proofs pinned to a root that moves with the reflection: `bridgemint`, `cbtcmint`, `fastlane`;
-  - adaptor-swap legs (`adaptorlock`, `adaptorclaim`, `adaptorrefund`): when one lands is part of the swap;
+  - adaptor-swap legs relayed (`adaptorlock`, `adaptorclaim`, `adaptorrefund`): when one lands is part of the swap. A pool lock proved ahead
+    (`adaptorlock`, prove only) and posted by its holder once the other chain's lock is confirmed is listed: its holder chose when by posting it;
   - relayed exits that carry an L2 recipe for the relay to activate. A holder may post such an exit; Tacit's relay
     activates its recipe when it sends it.
 - **Leaving the board:** a relayed job stays until its own deadline. A posted proof also leaves after a day if
@@ -70,6 +71,10 @@ complete one. It:
 4. sends it through Flashbots Protect, so a reverting copy is never mined and the calldata stays private
    until it lands;
 5. reports the landing.
+
+A send is waited on for up to 3 minutes, and no longer once the settle would revert (another sender got there
+first). A job whose send was not included is skipped for a minute, then sent again at the same nonce with higher
+fees. The relayer logs which job it is skipping and until when; it needs no restart.
 
 ```sh
 cd worker-relay && npm ci

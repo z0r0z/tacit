@@ -16,7 +16,7 @@
 //   POST /reverse/quote   { amount, claimPub }  amount = the pool TAC the user locks; claimPub = the Bitcoin key the user will take the note with
 //   POST /reverse/start   { quoteId }           the provider locks (and broadcasts) its Bitcoin note: -> { swapId }
 //   GET  /reverse/swap/<swapId>                 { phase, why }
-//   GET  /reverse/swap/<swapId>/offer           the provider's lock offer, once its lock is confirmed (404 before)
+//   GET  /reverse/swap/<swapId>/offer           the provider's lock offer, once its lock is confirmed (`{ offer: null }` before; a provider before that answered 404)
 //   POST /reverse/swap/<swapId>/evm-offer { evmOffer }   the user's pool lock offer, checked before it is kept
 //
 //   seed, btc, evm   the machine's secrets; the DEDICATED Bitcoin chain (its wallet, coins and notes); the pool side
@@ -26,6 +26,7 @@
 //                      minConfsFor(value), anyTac, alertSecs, refreshSecs, policy: { minClaimSecs, offerWaitSecs, maxEvmWindowSecs } }
 
 import { makeBitcoinLocker } from './fastbridge-bl.js';
+import { makeWatchdog } from './fastbridge-watch.js';
 import { pickNotes } from './fastbridge-client.js';
 import { feeOf } from './fastbridge-price.js';
 import { takeSatsAt } from './fastbridge-provider.js';
@@ -45,6 +46,14 @@ const MAX_INPUTS = 6, MAX_OFFER_BYTES = 12000, FAILURE_MEMORY_SECS = 10;
 export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmOffers, inventory, config, now = () => Math.floor(Date.now() / 1000), log = () => {}, alert = () => {} }) {
   const q = config.quote, min = BigInt(q.minAmount), max = BigInt(q.maxAmount), validSecs = q.validSecs ?? 600;
   const maxOpen = config.maxOpen ?? 2, maxOpenPerKey = config.maxOpenPerKey ?? Infinity, maxLocked = config.maxLocked == null ? null : BigInt(config.maxLocked);
+  // The sends one client address holds at once (the user chooses its key, so `maxOpenPerKey` limits no one): a start costs the user nothing, and each lock holds this
+  // side's coins for its timelock. The requests that come with no address of their own (a board's, with no tag) share one allowance, `maxOpenPerBoard`.
+  const maxOpenPerClient = config.maxOpenPerClient ?? Infinity, maxOpenPerBoard = config.maxOpenPerBoard ?? maxOpenPerClient;
+  // The pool offers one swap may ask this side to look at (each is a read of the pool): an honest user asks until its lock is in, which can take a while
+  const maxOfferLooks = config.maxOfferLooks ?? 200;
+  // The fee of the user's take of a note is locked with the lock (a second output of its own script) and not paid to the user's address: the user has it when the swap
+  // is done, and this side has it back with the note when it is not, so a start that is never finished costs this side its fees and not the take as well.
+  const takeInLock = config.takeInLock !== false;
   const refreshSecs = config.refreshSecs ?? 60, alertSecs = config.alertSecs ?? 3600;
   const pol = config.policy || {};
   const lockerPub = bytesToHex(btc.wallet.pub);
@@ -74,11 +83,13 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
   let chain = Promise.resolve();
   const exclusive = (fn) => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
 
+  // the flat part of the fee: a number, or a function that gives it now (a provider whose flat part follows its own costs)
+  const flatNow = () => BigInt((typeof q.flatFee === 'function' ? q.flatFee() : q.flatFee) ?? 0);
   // what a pool amount the user locks becomes: the Bitcoin note it gets is that less the provider's fee (a rate on the amount, and a flat part)
   function price(amount) {
     const a = BigInt(amount);
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
-    const fee = feeOf(q, a);
+    const fee = feeOf({ ...q, flatFee: flatNow() }, a);
     let out = a - fee;
     if (sats && out > 0n) { const { num, den } = rateNow(); out = (out * den) / num; }   // the fee is in pool units; what is left buys sats at the rate
     if (a - fee <= 0n || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
@@ -149,7 +160,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
     const p = await picture().catch(() => null), a = await availableAmount();
     return {
       v: 1, direction: 'out', lockerPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(min), maxAmount: String(max), available: a == null ? null : String(a),
-      feeBps: q.feeBps, flatFee: String(q.flatFee ?? 0), csvBlocks: config.csvBlocks ?? 96, evmWindowSecs: config.evmWindowSecs, minClaimSecs: pol.minClaimSecs ?? 3600,
+      feeBps: q.feeBps, flatFee: String(flatNow()), csvBlocks: config.csvBlocks ?? 96, evmWindowSecs: config.evmWindowSecs, minClaimSecs: pol.minClaimSecs ?? 3600,
       maxOpen, open: p ? p.open : null, anyTac: config.anyTac !== false,
     };
   }
@@ -165,13 +176,14 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       lockerPub, lockerXonly: lockerPub.slice(2), csvBlocks: config.csvBlocks ?? 96, evmWindowSecs: config.evmWindowSecs, minConfs: config.minConfsFor ? config.minConfsFor(btcValue) : 1,
       takeSats: await takeSats(), created: now(), validUntil: now() + validSecs,
     };
+    if (takeInLock && rec.takeSats > 0) rec.takeInLock = true;
     await quotes.put(rec);
     return rec;
   }
 
   // The provider locks: a note of the exact size is not needed (the rest of the note comes back as change once the lock confirms). One at a time, so
   // two starts never pick one note or one fee coin.
-  function startSwap({ quoteId }) {
+  function startSwap({ quoteId, client = null }) {
     return exclusive(async () => {
       const rec = isId(quoteId) ? await quotes.get(quoteId) : null;
       if (!rec) return no('unknown quote');
@@ -180,9 +192,15 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       const p = await picture(), btcValue = BigInt(rec.btcValue), why = roomFor(p, btcValue);
       if (why) return no(why, true);
       // one key asks for at most `maxOpenPerKey` locks at a time (the pair provider: 1): a start costs the user nothing, and each lock holds this side's coins for its timelock
-      let mine = 0;
-      for (const r of await swaps.list()) if (!TERMINAL.has(r.phase) && strip(r.counterClaimPub || '') === strip(rec.claimPub)) mine++;
+      const who = client ? String(client) : 'board', cap = client ? maxOpenPerClient : maxOpenPerBoard;
+      let mine = 0, byWho = 0;
+      for (const r of await swaps.list()) {
+        if (TERMINAL.has(r.phase)) continue;
+        if (strip(r.counterClaimPub || '') === strip(rec.claimPub)) mine++;
+        if (r.client === who) byWho++;
+      }
       if (mine >= maxOpenPerKey) return no('this key already has a send under way with this provider: finish it first', true);
+      if (byWho >= cap) return no('this address already has a send under way with this provider: finish it first', true);
       // a lock of sats picks its own coins, from the address's, leaving alone those that open swaps hold; a lock of a note is built from the notes picked here
       const pick = sats ? null : pickNotes(p.free, btcValue);
       const avoid = sats ? new Set(p.feeCoins) : new Set([...p.all.map(key), ...p.feeCoins]);
@@ -190,7 +208,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       try {
         swap = await bl.start({
           asset: hexToBytes(rec.btcAsset), amount: btcValue, notes: pick ? pick.notes : [], counterClaimPub: hexToBytes(rec.claimPub),
-          evmAsset: rec.evmAsset, evmAmount: BigInt(rec.evmAmount), quoteId: rec.id, takeSats: Number(rec.takeSats ?? 0), avoid,
+          evmAsset: rec.evmAsset, evmAmount: BigInt(rec.evmAmount), quoteId: rec.id, takeSats: Number(rec.takeSats ?? 0), takeInLock: rec.takeInLock === true, avoid,
         });
       } catch (e) {
         const m = String((e && e.message) || e);
@@ -198,6 +216,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
         if (/already part of a swap/.test(m)) return no('that note is already in a swap', true);
         throw e;
       }
+      swap.client = who; await swaps.put(swap);                     // (whose send it is, for the allowance above; every later step keeps it)
       await quotes.put({ ...rec, swapId: swap.id });
       stale();
       log({ level: 'info', msg: 'reverse swap started', id: swap.id, amount: String(btcValue) });
@@ -209,6 +228,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
 
   // The user's pool offer, kept only if it is the offer this swap is waiting for: so a stranger who learns a swap id cannot post one that sends the swap
   // to its refund. (The machine checks it again before it claims.)
+  const offerLooks = new Map();
   async function keepEvmOffer(id, body) {
     const swap = await swaps.get(id);
     if (!swap) return reply({ error: 'unknown swap' }, 404);
@@ -217,6 +237,10 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
     if (!offer || typeof offer !== 'object' || JSON.stringify(offer).length > MAX_OFFER_BYTES) return no('malformed offer');
     if (!['broadcast', 'offered'].includes(swap.phase)) return no(`this swap is ${swap.phase}`);
     if (!/^[0-9a-f]{64}$/.test(strip(offer.lockLeaf || ''))) return no('malformed offer: lock leaf');
+    const looked = (offerLooks.get(id) || 0) + 1;
+    if (offerLooks.size >= 2048 && !offerLooks.has(id)) for (const [k] of offerLooks) { offerLooks.delete(k); if (offerLooks.size < 1024) break; }
+    offerLooks.set(id, looked);
+    if (looked > maxOfferLooks) return no('this swap has looked at enough offers');
     const position = await evm.lockPosition(offer.lockLeaf);
     if (!position) return no('the lock is not in the pool yet', true);
     const sid = hexToBytes(id), sec = X.deriveSwapSecrets({ seed, swapId: sid }), recipient = await evm.recipient(id);
@@ -225,26 +249,62 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       inLockSet: true, nowSecs: await evm.now(), minClaimSecs: pol.minClaimSecs ?? 3600,
     });
     if (!v.ok) return no('offer: ' + v.reasons.join('; '));
+    // (a deadline counted from the ask, as a lock built ahead has, is taken on the same terms as one counted from the block: time to claim, and not further out
+    // than this side accepts; the machine checks both again before it claims)
+    if (Number(offer.deadline) - (await evm.now()) > (pol.maxEvmWindowSecs ?? 6 * 3600)) return no('offer: the deadline is further out than this side accepts');
     await evmOffers.put({ id, offer });
+    // (the swap is stepped now rather than at the next tick: the claim is built at once; steps of one swap run one at a time, so this and a tick never overlap)
+    (async () => {
+      for (let i = 0, was = null; i < 4; i++) {
+        const r = await bl.step((await swaps.get(id)) || swap), at = r && JSON.stringify([r.phase, !!r.claim, !!(r.claim && r.claim.jobId)]);
+        if (!r || !['broadcast', 'offered', 'claiming'].includes(r.phase) || (r.claim && r.claim.jobId) || at === was) break;
+        was = at;
+      }
+    })().catch(() => {});
     return reply({ ok: true });
   }
 
-  async function handle({ method, path, body }) {
+  // The lock offer as soon as the lock is sent (a lock of plain sats only): the same terms the offer carries once the lock is confirmed, so the user can build and
+  // prove its pool lock while the block is awaited. The user checks it against the transaction itself, and locks nothing before the lock has its confirmations.
+  async function earlyOffer(id) {
+    const s = await swaps.get(id);
+    if (!s || !X.isSats(s.asset) || !['broadcast', 'offered'].includes(s.phase) || !s.lock || !/^[0-9a-f]{64}$/.test(String(s.lock.txid || ''))) return reply({ offer: null });
+    const sec = X.deriveSwapSecrets({ seed, swapId: hexToBytes(id) }), recipient = await evm.recipient(id);
+    return reply(X.makeBtcLockOffer({
+      swapId: hexToBytes(id), asset: s.asset, value: BigInt(s.amount), rLock: null, txid: s.lock.txid, vout: s.lock.vout, csvBlocks: s.csvBlocks, lockerXonly: btc.wallet.xonly, T: sec.T,
+      claimerPub: s.counterClaimPub, evm: { asset: s.evmAsset, amount: BigInt(s.evmAmount), recipient: bytesToHex(recipient.xonly), rOut: sec.rOut },
+    }));
+  }
+
+  async function handle({ method, path, body, client = null }) {
     try {
       if (method === 'GET' && path === '/reverse/info') return reply(await info());
       if (method === 'POST' && path === '/reverse/quote') {
         if (!body || !/^\d+$/.test(String(body.amount))) return reply({ error: 'amount must be a whole number' }, 400);
-        return reply(await exclusive(() => quote({ amount: body.amount, claimPub: String(body.claimPub || '').toLowerCase() })));
+        // Every quote asked for is said, and every one refused with its reason: what this side is asked for is how its operator learns whether anyone wants this direction
+        // (a page that sees nothing to take never asks, so asks are the demand there is).
+        try {
+          const made = await exclusive(() => quote({ amount: body.amount, claimPub: String(body.claimPub || '').toLowerCase() }));
+          log({ level: 'info', msg: 'reverse quote', amount: String(body.amount), receive: String(made.btcValue) });
+          return reply(made);
+        } catch (e) { if (e && e.status) log({ level: 'info', msg: 'reverse quote refused', amount: String(body.amount), why: String(e.message).slice(0, 100) }); throw e; }
       }
       if (method === 'POST' && path === '/reverse/start') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
-        return await startSwap({ quoteId: body.quoteId });
+        return await startSwap({ quoteId: body.quoteId, client });
       }
-      const m = /^\/reverse\/swap\/([0-9a-f]{72})(\/offer|\/evm-offer)?$/.exec(path);
+      const m = /^\/reverse\/swap\/([0-9a-f]{72})(\/offer|\/evm-offer|\/early-offer)?$/.exec(path);
       if (m && isSwapId(m[1])) {
-        if (method === 'GET' && !m[2]) { const s = await swaps.get(m[1]); return s ? reply({ phase: s.phase, why: s.why || null }) : reply({ error: 'unknown swap' }, 404); }
-        if (method === 'GET' && m[2] === '/offer') { const o = await offers.get(m[1]); return o ? reply(o.offer) : reply({ error: 'no offer yet' }, 404); }
-        if (method === 'POST' && m[2] === '/evm-offer') return await keepEvmOffer(m[1], body);
+        // (the lock's txid once it is sent: the user's page shows the lock and its confirmation while it waits for the offer, which comes after the block)
+        if (method === 'GET' && !m[2]) { const s = await swaps.get(m[1]); return s ? reply({ phase: s.phase, why: s.why || null, lockTxid: s.phase !== 'built' && s.lock && /^[0-9a-f]{64}$/.test(String(s.lock.txid || '')) ? s.lock.txid : null }) : reply({ error: 'unknown swap' }, 404); }
+        if (method === 'GET' && m[2] === '/offer') { const o = await offers.get(m[1]); return o ? reply(o.offer) : reply({ offer: null }); }
+        if (method === 'GET' && m[2] === '/early-offer') return await earlyOffer(m[1]);
+        if (method === 'POST' && m[2] === '/evm-offer') {
+          const r = await keepEvmOffer(m[1], body);
+          // (every pool offer refused is said with its reason; one taken, once)
+          log(r.body && r.body.ok ? { level: 'info', msg: 'reverse pool offer taken', id: m[1], kept: !!r.body.kept } : { level: 'warn', msg: 'reverse pool offer refused', id: m[1], status: r.status, why: String((r.body && (r.body.why || r.body.error)) || '').slice(0, 200) });
+          return r;
+        }
       }
       return reply({ error: 'not found' }, 404);
     } catch (e) {
@@ -255,8 +315,32 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
 
   async function start() { await swaps.list(); stale(); }
 
+  // A quote that started no swap is of no use once it has run out: it is let go `quoteKeepSecs` after (a look every ten minutes at most), and sooner, as soon as it
+  // runs out, while more than `maxQuotes` such quotes are kept. One that started a swap stays with it.
+  let lastPrune = -Infinity;
+  async function pruneQuotes() {
+    if (!quotes.del || now() - lastPrune < 600) return 0;
+    lastPrune = now();
+    const keepSecs = config.quoteKeepSecs ?? 3600, cap = config.maxQuotes ?? 5000;
+    const loose = (await quotes.list()).filter((r) => r && !r.swapId);
+    let n = 0;
+    for (const r of loose) if (Number(r.validUntil) + keepSecs < now() || (loose.length > cap && Number(r.validUntil) < now())) { await quotes.del(r.id); n++; }
+    return n;
+  }
+
+  // the watchdog (fastbridge-watch.js): a swap whose step has not moved for longer than it takes is read afresh and said. The lock's wait for its block, and the
+  // wait for a user who may never lock or take, have no time of their own (the timelock ends them); a user's pool offer that is kept and not acted on has.
+  const WATCH_BL = { claiming: 600 };
+  const watchdog = makeWatchdog({
+    now, log, alert,
+    budget: (r) => (r.phase === 'broadcast' ? (r.confirmedAt ? 600 : null) : r.phase === 'offered' ? (r.hasEvmOffer ? 600 : null) : WATCH_BL[r.phase] ?? null),
+    keyOf: (r) => JSON.stringify([r.phase, !!r.confirmedAt, !!r.hasEvmOffer, !!(r.claim && r.claim.jobId)]),
+    forget: () => { if (evm.forget) evm.forget(); },
+    kick: (r) => bl.step(r),
+  });
   const lastAlert = new Map();
   async function tick() {
+    await pruneQuotes().catch((e) => log({ level: 'warn', msg: 'the reverse quotes could not be pruned', error: String((e && e.message) || e).slice(0, 160) }));
     for (const rec of await swaps.list()) {
       if (TERMINAL.has(rec.phase)) continue;
       const before = rec.phase;
@@ -268,6 +352,7 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
         if (next.phase === 'refund-wait') alert({ level: 'warn', msg: 'a reverse swap is waiting out its timelock to take its Bitcoin note back', id: next.id, why: next.why || null });
       }
       if (next.lastError && next.lastError !== rec.lastError) log({ level: 'warn', msg: 'reverse swap step failed', id: next.id, phase: next.phase, error: next.lastError });
+      if (!TERMINAL.has(next.phase)) await watchdog.look({ ...next, hasEvmOffer: next.phase === 'offered' ? !!(await evmOffers.get(next.id).catch(() => null)) : false });
       const every = alertSecs, k = next.id + '|' + next.phase, t = now();
       // (the Ethereum nodes have not agreed on this swap for ten minutes: it waits and is read again; said every quarter hour while it lasts)
       if (next.nodesSince != null && t - next.nodesSince >= 600 && t - (lastAlert.get(next.id + '|nodes') ?? -Infinity) >= 900) {

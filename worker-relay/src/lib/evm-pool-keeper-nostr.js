@@ -4,19 +4,30 @@
 // reply event on the relays it hears them on. It sees the relays' addresses and the request, never the sender's address.
 //
 // `take(req, res)` is the service gateway (makeServiceGateway): it takes a POST to /sealed and returns true when the request was for it. Each
-// envelope is counted against one sender, the Nostr road itself, since the events are signed with keys made for them alone.
+// envelope reaches it under an address made from its event's key (the events are signed with keys made for them alone), so the gateway's and the
+// keepers' per-sender limits bind one envelope, not every caller on the road at once; and the road as a whole takes at most `roadPerMin` envelopes a
+// minute (`roadBurst` at once), so the total it carries stays bounded however many keys its callers make.
 import { Readable } from 'node:stream';
+import { createHash } from 'node:crypto';
 import { readRequest, makeReplyEvent, REQ_KIND, REQ_BITS, MAX_REPLY } from '../../../dapp/route-nostr.js';
+import { makeTokenBucket } from './token-bucket.js';
 
-const ROAD = '127.0.0.9';   // the sender every envelope on this road is counted under (never a caller's address)
+const ROAD = '127.0.0.9';   // the socket address every envelope on this road comes from (never a caller's address)
 
-export function makeNostrRoad({ take, kidHex, relays, WS, minBits = REQ_BITS, now = () => Math.floor(Date.now() / 1000), log = () => {}, maxInFlight = 16, seenMax = 50_000, reconnectMs = 2000 }) {
+// The address an envelope is counted under: 10.x.y.z from a hash of its event's key, never a caller's address.
+export function envelopeAddr(pubkey) {
+  const h = createHash('sha256').update('tacit-nostr-road:' + String(pubkey || '')).digest();
+  return `10.${h[0]}.${h[1]}.${h[2]}`;
+}
+
+export function makeNostrRoad({ take, kidHex, relays, WS, minBits = REQ_BITS, now = () => Math.floor(Date.now() / 1000), log = () => {}, maxInFlight = 16, seenMax = 50_000, reconnectMs = 2000, roadPerMin = 600, roadBurst = 100, clock }) {
   if (typeof take !== 'function' || !/^[0-9a-f]{8}$/.test(String(kidHex))) throw new Error('nostr road: needs the gateway and its key id');
   if (!relays?.length) throw new Error('nostr road: needs a relay');
   const open = new Map();              // url → socket, while connected
   const seen = new Map();              // request event id → until when it is remembered
   let inflight = 0, stopped = false, sub = 'kr' + Math.random().toString(36).slice(2, 8);
   const stats = { heard: 0, answered: 0, dropped: 0, tooBig: 0 };
+  const road = makeTokenBucket({ perMin: roadPerMin, burst: roadBurst, maxKeys: 1, ...(clock ? { now: clock } : {}) });
 
   const remember = (id) => {
     if (seen.has(id)) return false;
@@ -26,9 +37,9 @@ export function makeNostrRoad({ take, kidHex, relays, WS, minBits = REQ_BITS, no
   };
 
   // The envelope through the gateway as a POST /sealed from the road → { status, body }.
-  const runTake = (bytes) => new Promise((resolve) => {
+  const runTake = (bytes, pubkey) => new Promise((resolve) => {
     const req = Readable.from([Buffer.from(bytes)]);
-    req.method = 'POST'; req.url = '/sealed'; req.headers = { 'content-length': String(bytes.length) }; req.socket = { remoteAddress: ROAD };
+    req.method = 'POST'; req.url = '/sealed'; req.headers = { 'content-length': String(bytes.length), 'cf-connecting-ip': envelopeAddr(pubkey) }; req.socket = { remoteAddress: ROAD };
     const chunks = []; let status = 200, done = false;
     const end = (d) => { if (done) return; done = true; if (d) chunks.push(Buffer.from(d)); resolve({ status, body: Buffer.concat(chunks) }); };
     const res = { headersSent: false, setHeader() {}, writeHead(code) { status = code; this.headersSent = true; }, write(d) { chunks.push(Buffer.from(d)); }, end };
@@ -42,10 +53,10 @@ export function makeNostrRoad({ take, kidHex, relays, WS, minBits = REQ_BITS, no
     if (!bytes) return;
     if (!remember(ev.id)) return;
     stats.heard++;
-    if (inflight >= maxInFlight) { stats.dropped++; return; }
+    if (inflight >= maxInFlight || !road(ROAD)) { stats.dropped++; return; }
     inflight++;
     try {
-      const out = await runTake(bytes);
+      const out = await runTake(bytes, ev.pubkey);
       if (out.status !== 200) { stats.dropped++; return; }          // refused (rate limit, bad envelope, replay): no answer is sent, the caller moves on
       if (out.body.length > MAX_REPLY) { stats.tooBig++; return; }  // too large for relays: the caller asks another road
       publish(makeReplyEvent(new Uint8Array(out.body), ev.id, { nowSec: now() }));

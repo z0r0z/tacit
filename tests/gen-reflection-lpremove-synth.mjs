@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import { computeTxid, computeMerkleRoot, mineHeader, varint, cat, makeCoinbaseForEnvTx } from './btc-mini.mjs';
 import { lpRemoveKernelSig } from './_swapvar-kernel.mjs';
+import { assertSpendable } from './_reflection-spendable.mjs';
 
 const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
 const pool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
@@ -24,8 +25,12 @@ const hb = (h) => Buffer.from(h.replace(/^0x/, ''), 'hex');
 const ASSET_A = '0x' + 'a1'.repeat(32), ASSET_B = '0x' + 'b2'.repeat(32), POOL_ID = '0x' + '2e'.repeat(32); // a1 < b2 → canonical (A,B)
 const ZERO_OWNER = '0x' + '00'.repeat(32);
 const BLOCK_HEIGHT = 314000;
-const reserveA = 1000000n, reserveB = 2000000n, totalShares = 1000000n, shareAmount = 100000n;
-const deltaA = (reserveA * shareAmount) / totalShares, deltaB = (reserveB * shareAmount) / totalShares; // 100000, 200000
+// LPREMOVE_SCENARIO=wpkh-recv pays both withdrawn notes to P2WPKH outputs, as the app builds a remove (their authority is the zero key).
+// LPREMOVE_SCENARIO=dust burns a share so small that a leg of the payout rounds to nothing: the shares come back at vout 2 and the pool does not move.
+const SCENARIO = process.env.LPREMOVE_SCENARIO || 'accept';
+const REFUND_NONP2TR = SCENARIO === 'refund-nonp2tr', WPKH_RECV = SCENARIO === 'wpkh-recv', DUST_LEG = SCENARIO === 'dust';
+const reserveA = 1000000n, reserveB = 2000000n, totalShares = DUST_LEG ? 3000000n : 1000000n, shareAmount = DUST_LEG ? 1n : 100000n;
+const deltaA = DUST_LEG ? 1n : (reserveA * shareAmount) / totalShares, deltaB = DUST_LEG ? 1n : (reserveB * shareAmount) / totalShares; // 100000, 200000 (declared)
 const rShare = 0x5151n, rRecvA = 0xA1A1n, rRecvB = 0xB2B2n;
 const seedTxid = Buffer.alloc(32, 0x2e), seedVout = 0;
 
@@ -38,8 +43,6 @@ const recvB = pool.compressXY(...Object.values(pool.commitXY(deltaB, rRecvB)));
 // LPREMOVE_SCENARIO=refund-nonp2tr makes vout 2 a P2WPKH output. Its authority reads as the zero key (the kernel
 // signs that), and the fold declines the whole remove because a refund note there would be unspendable: the
 // check runs before the accept-vs-refund branch, so the pool is untouched and no withdrawal note is onboarded.
-const SCENARIO = process.env.LPREMOVE_SCENARIO || 'accept';
-const REFUND_NONP2TR = SCENARIO === 'refund-nonp2tr';
 const RECV_REFUND_XONLY = REFUND_NONP2TR ? '00'.repeat(32) : 'e2'.repeat(32);
 const kernelSig = lpRemoveKernelSig({ poolIdHex: POOL_ID, shareAmount, deltaA, deltaB, recvAHex: recvA, recvBHex: recvB, lpOutpoints: [['0x' + seedTxid.toString('hex'), seedVout]], refundDestXonlyHex: '0x' + RECV_REFUND_XONLY }, rShare);
 
@@ -68,8 +71,11 @@ const witKp = cat([[0x01], [0x40], Buffer.alloc(0x40)]); // note-spend: 64-byte 
 const RECV_A_XONLY = 'e0'.repeat(32), RECV_B_XONLY = 'e1'.repeat(32);
 const p2trOut = (xonlyHex) => cat([u64le(0), [0x22], [0x51, 0x20], Buffer.from(xonlyHex, 'hex')]);
 // THREE outputs: recvA @0, recvB @1, share-refund @2 (P2TR, kernel-bound; onboarded only on the zero-leg branch).
+const wpkhOut = (b) => cat([u64le(0), [0x16], [0x00, 0x14], Buffer.alloc(20, b)]);
+const recvOutA = WPKH_RECV ? wpkhOut(0xe0) : p2trOut(RECV_A_XONLY), recvOutB = WPKH_RECV ? wpkhOut(0xe1) : p2trOut(RECV_B_XONLY);
+const RECV_A_KEY = WPKH_RECV ? '00'.repeat(32) : RECV_A_XONLY, RECV_B_KEY = WPKH_RECV ? '00'.repeat(32) : RECV_B_XONLY;
 const refundOut = REFUND_NONP2TR ? cat([u64le(0), [0x16], [0x00, 0x14], Buffer.alloc(20, 0xe2)]) : p2trOut(RECV_REFUND_XONLY);
-const tx = cat([[0x02, 0x00, 0x00, 0x00], [0x00, 0x01], varint(2), inEnv, inShare, [0x03], p2trOut(RECV_A_XONLY), p2trOut(RECV_B_XONLY), refundOut, witEnv, witKp, Buffer.alloc(4)]);
+const tx = cat([[0x02, 0x00, 0x00, 0x00], [0x00, 0x01], varint(2), inEnv, inShare, [0x03], recvOutA, recvOutB, refundOut, witEnv, witKp, Buffer.alloc(4)]);
 const txid = computeTxid(tx);
 const { coinbaseSpec, cbTxid } = makeCoinbaseForEnvTx(tx);
 const header = mineHeader(computeMerkleRoot([cbTxid, txid]));
@@ -109,6 +115,11 @@ if (REFUND_NONP2TR) {
   const leafA0 = pool.btcNoteLeaf(ASSET_A, fa0.cx, fa0.cy, '0x' + RECV_A_XONLY);
   if (state.pools.root() !== poolsRoot0) { console.error('FATAL: a remove with a non-P2TR refund output moved the pool'); process.exit(1); }
   if (state._acc.notes.leaves.some((l) => pool.hx(l).toLowerCase() === leafA0.toLowerCase())) { console.error('FATAL: a declined remove onboarded a withdrawal note'); process.exit(1); }
+} else if (DUST_LEG) {
+  if (state.pools.root() !== poolsRoot0) { console.error('FATAL: a remove with a leg that pays nothing moved the pool'); process.exit(1); }
+  const back = pool.commitXY(shareAmount, rRecvA);
+  const leaf = pool.btcNoteLeaf(lpAsset, back.cx, back.cy, '0x' + RECV_REFUND_XONLY);
+  if (!state._acc.notes.leaves.some((l) => pool.hx(l).toLowerCase() === leaf.toLowerCase())) { console.error('FATAL: the burned shares did not come back at vout 2'); process.exit(1); }
 } else {
   if (!lr) { console.error('FATAL: lp_remove was not folded (a gate failed) — fixture would not validate'); process.exit(1); }
   // Anti-false-pass: a fold-object is set even on a skip path, so assert the pool registry ACTUALLY changed
@@ -118,8 +129,9 @@ if (REFUND_NONP2TR) {
   }
   // Both withdrawn notes are FORMED from the recomputed payout under the on-chain blindings, at the vout-0/1 keys.
   const fa = pool.commitXY(deltaA, rRecvA), fb = pool.commitXY(deltaB, rRecvB);
-  const leafA = pool.btcNoteLeaf(ASSET_A, fa.cx, fa.cy, '0x' + RECV_A_XONLY), leafB = pool.btcNoteLeaf(ASSET_B, fb.cx, fb.cy, '0x' + RECV_B_XONLY);
+  const leafA = pool.btcNoteLeaf(ASSET_A, fa.cx, fa.cy, '0x' + RECV_A_KEY), leafB = pool.btcNoteLeaf(ASSET_B, fb.cx, fb.cy, '0x' + RECV_B_KEY);
   const has = (lf) => state._acc.notes.leaves.some((l) => pool.hx(l).toLowerCase() === lf.toLowerCase());
   if (!has(leafA) || !has(leafB)) { console.error('FATAL: FORMED recv leaves not onboarded at vout 0/1'); process.exit(1); }
 }
+await assertSpendable({ pool, state, coords, header, tx: txSpec, height: BLOCK_HEIGHT, vouts: REFUND_NONP2TR ? [] : DUST_LEG ? [2] : [0, 1] });   // both withdrawn notes, or the shares handed back
 console.log(JSON.stringify(input));

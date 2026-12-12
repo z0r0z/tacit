@@ -13,6 +13,23 @@ one Ethereum block. Unstaked LP shares and unclaimed rewards do not count.
 The existing private Bitcoin TAC proof path remains available in the Classic app.
 This is a verification-time check; roles are not periodically revoked.
 
+### Safe and other smart accounts
+
+A Safe connects to the page through WalletConnect (in Safe{Wallet}, paste the
+pairing code). The API asks the account itself whether the signature is good
+(ERC-1271), then applies the same 100 TAC rule to the account's address. This
+needs a Safe 1.3.0 or later with its default fallback handler, on Ethereum.
+
+Safe{Wallet} returns a signature only once the threshold is met, which can take
+longer than a link lasts. So a smart account signs a message that does not name
+the link: it names a tag derived from the Discord account with the bot token
+(`HMAC-SHA256`, so signed messages, which anyone can list, do not identify the
+member). Once the owners have signed, the member clicks **Verify** for a new
+link and presses Verify on the page; Safe{Wallet} returns the signature it
+already holds. A Safe set to sign on chain works the same way: after the
+transaction executes, the page needs no further wallet request. Changing the bot
+token changes every tag, so signatures collected before it no longer count.
+
 ## Configure the API
 
 Deploy the worker with these settings:
@@ -59,7 +76,15 @@ link expires after ten minutes; clicking the shared panel again makes a fresh
 one. The panel itself never contains an individual member's link. A wallet
 signature proves ownership without a transaction or token approval. The API
 only consumes the link after Discord accepts the role grant, so a failed grant
-can be retried.
+can be retried. After granting the role, the API replaces that member's private
+link reply with “Verification succeeded!” and the role they now have. The shared
+panel stays available for everyone else. Updating this reply is best effort:
+a Discord message error does not reverse or fail the completed verification.
+
+The pending nonce keeps the interaction's short-lived reply credential for the
+ten-minute verification window; the verified record drops it.
+
+Rollout: merge the PR and redeploy the `tacit-api` service.
 
 The existing `/verify` command continues to work as a fallback. Registering it
 is optional (`DISCORD_CLIENT_ID=… npm run register`).
@@ -72,7 +97,10 @@ Run these one at a time from the repository root:
 node --test-concurrency=1 tests/discord-panel.test.mjs
 node tests/discord-gate.test.mjs
 PLAYWRIGHT=playwright-core node tests/discord-page.mjs
+FORK=https://ethereum-rpc.publicnode.com node tests/discord-safe-fork.mjs
 ```
 
-The page test needs the Playwright Chromium headless shell installed. Tests use
-mocked Ethereum and Discord endpoints; they do not publish a panel or grant live roles.
+The page test needs the Playwright Chromium headless shell installed. The fork
+test needs `anvil` and viem (`worker-relay/node_modules`); it asks real Safe
+1.3.0, 1.4.1 and 1.5.0 contracts on a mainnet fork. The other tests use mocked
+Ethereum. All use mocked Discord endpoints; none publishes a panel or grants a live role.

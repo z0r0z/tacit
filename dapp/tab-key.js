@@ -19,8 +19,14 @@ export function tabKeyWrite(k) {
   for (const f of FIELDS) if (k[f] != null) rec[f] = k[f];
   rec.priv = priv;
   try { sessionStorage.setItem(K, JSON.stringify(rec)); } catch { }
+  said();
 }
 export function tabKeyClear() { try { sessionStorage.removeItem(K); } catch { } }
+// A page can hold more than one session (the front page's own and the Bitcoin and Ethereum lane's in its swap card): a key opened by one after the
+// other has loaded is told to the others in this tab, which open it the way they open it at load (tabKeyRead). The event carries no key.
+const EV = 'tacit:tab-key';
+function said() { try { dispatchEvent(new Event(EV)); } catch { } }
+export function onTabKey(fn) { try { addEventListener(EV, fn); } catch { } return () => { try { removeEventListener(EV, fn); } catch { } }; }
 
 let last = 0;
 function touch() {
@@ -44,10 +50,11 @@ export function tabKeyWatch({ onIdle = null, busy = null } = {}) {
   for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, bump, { passive: true, capture: true });
   const check = () => {
     const now = Date.now();
-    if (now - seen < IDLE) return;
     let working = false;
     try { working = !!busy?.(); } catch { }
-    if (working) { seen = now; return; }
+    // (while it runs, the tab's saved key is kept fresh too: a page opened from this one in the tab, once the action is done, finds the key still open)
+    if (working) { seen = now; touch(); return; }
+    if (now - seen < IDLE) return;
     seen = now;
     tabKeyClear();
     try { onIdle?.(IDLE_WHY); } catch { }

@@ -32,6 +32,18 @@ test('a signed order is listed, and the digest the board hashes is the one the w
   assert.equal((await board.list()).length, 0);
 });
 
+test('a payer short of what the order spends is not listed; an unreadable chain does not hold a post back', async () => {
+  const x = await signed();
+  const seen = [];
+  const short = makeGasBoard({ kv: kvOf(), now: () => NOW, funded: async (o) => { seen.push(o.payer); return false; } });
+  assert.deepEqual(await short.post(x), { ok: false, error: 'the payer does not hold what the order spends' });
+  assert.equal(seen[0], x.order.payer);
+  assert.equal((await short.list()).length, 0);
+  assert.equal((await makeGasBoard({ kv: kvOf(), now: () => NOW, funded: async () => null }).post(x)).ok, true);
+  assert.equal((await makeGasBoard({ kv: kvOf(), now: () => NOW, funded: async () => { throw new Error('down'); } }).post(x)).ok, true);
+  assert.equal((await makeGasBoard({ kv: kvOf(), now: () => NOW, funded: async () => true }).post(x)).ok, true);
+});
+
 test('every way an order can be junk is refused', async () => {
   const x = await signed();
   const bad = (m) => checkGasOrder(m, { now: NOW });
@@ -50,6 +62,16 @@ test('the fee is paid in TAC or the token spent, and a swap into itself is refus
   assert.throws(() => mk({ feeToken: USDC }), /TAC or the token spent/);
   assert.throws(() => mk({ tokenOut: gr.TAC }), /nothing to swap/);
   assert.equal(mk({ feeToken: gr.TAC, tokenIn: USDC, tokenOut: '0x0000000000000000000000000000000000000000' }).order.tokenIn, USDC);
+});
+
+test('an order paying its fee in a token the relay does not value is refused, whatever the address case', async () => {
+  const junk = '0x' + '42'.repeat(20);
+  const x = await signed({ tokenIn: junk, feeToken: junk, tokenOut: USDC });
+  assert.match(checkGasOrder(x, { now: NOW }), /fee must be paid in TAC, WETH, USDC, USDT or wstETH/);
+  const r = await makeGasBoard({ kv: kvOf(), now: () => NOW }).post(x);
+  assert.equal(r.ok, false);
+  const y = await signed({ tokenIn: USDC.toLowerCase(), feeToken: USDC.toLowerCase(), tokenOut: '0x0000000000000000000000000000000000000000' });
+  assert.equal(checkGasOrder(y, { now: NOW }), null);
 });
 
 test('fee and the no-ETH test', async () => {

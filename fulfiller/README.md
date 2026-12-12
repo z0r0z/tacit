@@ -113,6 +113,26 @@ Structured JSON logs on stdout — one event per line. Key events:
 
 ### Operational notes
 
+**Announcement availability (legacy Bitcoin airdrops).** The hosted claim queue requires
+a live announcement on the same network. New submissions and re-submissions return
+`404 drop_unavailable` when the announcement is missing, or `410 drop_expired` when an
+expired record is still present. Rejections do not change existing claims or their
+funding-tip records, and do not consume claim-submission rate limits. Existing queue
+entries remain readable, subject to their existing TTL.
+
+The daemon exits at startup on either status. A missing record may have been deleted
+by KV expiry; a 404 does not establish that the drop was never announced. To resume,
+the issuer must re-announce the same root, asset and snapshot on the same network,
+using the original issuer/treasury key and a future expiry, then restart with the same
+drop record and fulfilment state file. Recipients should wait for renewal before
+submitting or sending more tips. Renewal does not restore claim records whose own TTL
+has already elapsed, and this change does not recover the expired announcement.
+
+Private drops can still exchange signed claim tuples directly for manual fulfilment.
+They must publish an announcement to use the hosted queue; the announcement's issuer
+key is already required to authenticate paid stamps and queue cleanup. Announcement
+availability alone does not guarantee funding or an online fulfiller.
+
 **Local state file.** `fulfiller-state-<root_prefix>.json` records every fulfilled leaf with its txid + timestamp. Back it up alongside the dapp's drop record JSON. If you delete it, the daemon can re-broadcast claims it already fulfilled and pay those recipients twice.
 
 **Run as a service.** For long campaigns, run under `pm2`, `systemd`, or a Docker container. The daemon is single-threaded.

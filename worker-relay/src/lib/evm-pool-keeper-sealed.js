@@ -24,7 +24,7 @@ const CARRIED = [
   ['POST', /^\/(relay|receive|deposit|wrap|rpc)$/],
 ];
 // A gateway in front of several keepers (the multi-keeper service) carries paths that name the keeper: /<id>/evm-pool/keeper/events.
-const KEEPER_PATH = /^(?:\/\d+(?:-x[0-9a-f]+)?)?\/evm-pool\/keeper(?=\/)/;
+const KEEPER_PATH = /^(?:\/\d+(?:-[a-z][a-z0-9]*)?)?\/evm-pool\/keeper(?=\/)/;
 const FORWARDED = ['cf-connecting-ip', 'x-forwarded-for'];
 const MAX_SEEN = 100_000;
 const JSON_TYPE = { 'content-type': 'application/json' };
@@ -65,7 +65,7 @@ function run(handle, inner, timeoutMs) {
 // { key, handle(req, res, send) }: `handle` is the keeper's own request handler, `prefix` the path its routes live under, `send`
 // the handler's way of answering with JSON. `idPrefixed` is for a gateway in front of several keepers: the paths it carries name
 // the keeper (/<id>/evm-pool/keeper/…), and it hands them to `handle` as they are.
-// `carried`: the [method, path pattern] pairs this gateway carries (the relay's by default). `innerHeaders(outerRequest)`: the headers an inner request gets in place of
+// `carried`: the [method, path pattern] pairs this gateway carries (the relay's by default). `innerHeaders(outerRequest, { method, path })`: the headers an inner request gets in place of
 // the outer request's address headers: for a service that must count each caller without being told who it is.
 export function makeSealedGateway({ secret, handle, prefix, now = () => Math.floor(Date.now() / 1000), timeoutMs = 200_000, maxSeen = MAX_SEEN, idPrefixed = false, carried: carriedList = CARRIED, innerHeaders = null }) {
   const keys = gatewayKeys(secret);
@@ -86,7 +86,7 @@ export function makeSealedGateway({ secret, handle, prefix, now = () => Math.flo
   };
   return {
     key: { kid: bytesToHex(keys.kid), key: bytesToHex(keys.pub) },
-    async handle(req, res, send) {
+    async handle(req, res, send, settle = null) {
       let bytes;
       try { bytes = await readBytes(req, MAX_REQUEST); } catch { return send(413, { error: 'body too large' }); }
       let opened;
@@ -94,6 +94,8 @@ export function makeSealedGateway({ secret, handle, prefix, now = () => Math.flo
         if (!(e instanceof SealedError)) throw e;
         return send(400, { error: 'bad request', t: now() });
       }
+      // `settle(requests)`: the service's last say once the envelope is open (a different allowance for a kind of read): a { status, body } refuses the envelope.
+      if (settle) { const no = settle(opened.requests); if (no) return send(no.status, no.body); }
       const respond = (sealed) => {
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
         res.end(Buffer.from(sealed));
@@ -113,7 +115,7 @@ export function makeSealedGateway({ secret, handle, prefix, now = () => Math.flo
         inner.url = `${prefix}${path}`;
         inner.socket = req.socket;
         inner.headers = { ...(json ? { 'content-type': 'application/json', 'content-length': String(json.length) } : {}) };
-        if (innerHeaders) Object.assign(inner.headers, innerHeaders(req));
+        if (innerHeaders) Object.assign(inner.headers, innerHeaders(req, { method, path }));
         else for (const h of FORWARDED) if (req.headers[h] !== undefined) inner.headers[h] = req.headers[h];
         return run(handle, inner, timeoutMs);
       };
@@ -158,7 +160,10 @@ export function makeSealedGateway({ secret, handle, prefix, now = () => Math.flo
 // would share one small allowance. With `isolate` an envelope from a listed forwarder is counted under an address made for it alone: the forwarder already limits
 // each person it carries (FORWARDER_RATE_PER_MIN), and this gateway limits the forwarder's envelopes (below), so the keeper's own limits then bind a caller, not a crowd.
 // An address that is not a listed forwarder keeps its own.
-export function makeServiceGateway({ secret, serve, json, forwarders = [], ratePerMin = 20, log = () => {}, now, accounts = [], isolate = false, idPrefixed = true, carried, innerHeaders }) {
+// `bulk`: { carried: [[method, pattern]…], perMin, burst, allPerMin, allBurst, sender(req) }: reads that are many by nature (a page walking a history) and so should not use the allowance the
+// writes need. An envelope that holds nothing but these is counted, once opened, against a bucket for its sender (`sender(req)`, a key for the one asking) and one for all senders, and the
+// allowance it took before opening is given back (a refused one too, from a listed forwarder); any other envelope is counted as before.
+export function makeServiceGateway({ secret, serve, json, forwarders = [], ratePerMin = 20, log = () => {}, now, accounts = [], isolate = false, idPrefixed = true, carried, innerHeaders, bulk = null }) {
   let gateway;
   try { gateway = makeSealedGateway({ secret, handle: serve, prefix: '', idPrefixed, ...(carried ? { carried } : {}), ...(innerHeaders ? { innerHeaders } : {}), ...(now ? { now } : {}) }); } catch (e) { throw new Error(`EVM_POOL_KEEPER_GATEWAY_KEY: ${e.message}`); }
   const v4 = (k) => String(k).replace(/^::ffff:/, '');
@@ -166,6 +171,18 @@ export function makeServiceGateway({ secret, serve, json, forwarders = [], rateP
   const burst = Math.max(1, Math.min(30, ratePerMin * 3));
   const one = makeTokenBucket({ perMin: ratePerMin * 6, burst }), many = makeTokenBucket({ perMin: ratePerMin * 60, burst: burst * 10 });
   const allowed = (req) => { const key = clientKey(req); return listed.has(v4(key)) ? many(key) : one(key); };
+  const giveBack = (req) => { const key = clientKey(req); (listed.has(v4(key)) ? many : one)(key, -1); };
+  const bulkOne = bulk && makeTokenBucket({ perMin: bulk.perMin, burst: bulk.burst }), bulkAll = bulk && makeTokenBucket({ perMin: bulk.allPerMin, burst: bulk.allBurst });
+  const isBulk = (r) => { const route = String(r?.path || '').split('?')[0]; return bulk.carried.some(([m, re]) => m === r?.method && re.test(route)); };
+  const settleFor = (req, res) => !bulk ? null : (requests) => {
+    if (!Array.isArray(requests) || !requests.length || !requests.every(isBulk)) return null;
+    const ok = bulkOne(String(bulk.sender(req)), requests.length) && bulkAll('all', requests.length);
+    // A refused read from a listed forwarder is given back too (the forwarder limits each person it carries): a loop of reads must not use up what the writes behind it need. Anyone else's refused read stays counted.
+    if (ok || listed.has(v4(clientKey(req)))) giveBack(req);
+    if (ok) return null;
+    res.setHeader('Retry-After', '10');
+    return { status: 429, body: { error: 'rate limited' } };
+  };
   const docs = new Map();
   const docsOf = async () => {
     for (const a of accounts) {
@@ -185,7 +202,7 @@ export function makeServiceGateway({ secret, serve, json, forwarders = [], rateP
     if (req.method !== 'POST') { json(res, 404, { error: 'not found' }); return true; }
     if (!allowed(req)) { res.setHeader('Retry-After', '10'); json(res, 429, { error: 'rate limited' }); return true; }
     if (isolate && listed.has(v4(clientKey(req)))) { const b = crypto.getRandomValues(new Uint8Array(3)); req.headers = { ...req.headers, 'cf-connecting-ip': `10.${b[0]}.${b[1]}.${b[2]}` }; delete req.headers['x-forwarded-for']; }
-    gateway.handle(req, res, (code, body) => json(res, code, body)).catch((e) => {
+    gateway.handle(req, res, (code, body) => json(res, code, body), settleFor(req, res)).catch((e) => {
       log(`private route: ${safeErr(e)}`);
       if (!res.headersSent) json(res, 500, { error: 'internal error' }); else res.end();
     });

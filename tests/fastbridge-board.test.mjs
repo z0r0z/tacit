@@ -16,7 +16,7 @@ import { realFetch } from './lib/real-fetch.mjs';
 import { secp, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { signSchnorr, verifySchnorr } from '../dapp/bulletproofs.js';
 import { sealRequest, openRequest, SealedError } from '../dapp/sealed-request.js';
-import { makeBoard, signAd, checkAd, signWant, checkWant, adDigest, wantDigest, replyDigest, dropDigest, messageId, adLabel, OWN_PROVIDERS, LIMITS, AD_MEMBERS, REVERSE_MEMBERS } from '../dapp/fastbridge-board.js';
+import { makeBoard, signAd, checkAd, signWant, checkWant, adDigest, wantDigest, replyDigest, dropDigest, messageId, adLabel, OWN_PROVIDERS, LIMITS, AD_MEMBERS, REVERSE_MEMBERS, AD_VERSION } from '../dapp/fastbridge-board.js';
 import { gatewayOf, makeMailboxCall, makeMailboxServer, makeAdPublisher, makeProvider, readProviders, defaultAdName } from '../dapp/fastbridge-mailbox.js';
 import { makeFastBridgeClient } from '../dapp/fastbridge-client.js';
 import { makeBoardClient } from '../dapp/fastbridge-board-client.js';
@@ -47,6 +47,17 @@ const asNamed = (p) => NAMES.find((n) => adLabel({ claimPub: p.id, name: n }) ==
 const thrown = (fn) => { try { fn(); } catch (e) { return e; } return null; };
 
 // ── wants ──
+
+test('an ad from provider code of an earlier version is not listed, and the answer says to update', () => {
+  const ad = adOf(1, T0);
+  assert.equal(ad.v, AD_VERSION);
+  assert.equal(checkAd(ad, T0 + 1), ad);
+  const p = priv(1), { sig, ...body } = ad, old = { ...body, v: 1 };
+  const signedOld = { ...old, sig: bytesToHex(signSchnorr(adDigest(old), p)) };
+  assert.throws(() => checkAd(signedOld, T0 + 1), /older provider: update it/);
+  assert.throws(() => makeBoard({ now: () => T0 + 1 }).putAd(signedOld), /older provider/);
+  assert.throws(() => checkAd({ ...ad, v: '2' }, T0 + 1), /not an ad/);
+});
 
 test('a want: signed by its one-time key, kept a day at most, replaced only by a later one of that key, taken down by amount 0, bounded', () => {
   const c = clock(), board = makeBoard({ now: c.now, limits: { maxWants: 2 } });
@@ -219,7 +230,7 @@ test('an ad: signed by its provider\'s key and checked for shape and time; any c
   const forged = signAd({ ...adOf(1, T0), sig: undefined }, priv(2));
   assert.match(thrown(() => checkAd(forged, T0)).message, /not signed by its key/, 'signed by another key than the ad names');
   const bad = [
-    [{ v: 2 }, /not an ad/], [{ claimPub: 'zz' }, /claimPub is not a key/], [{ gateway: '03' }, /gateway is not a key/], [{ btcAsset: 'ab' }, /btcAsset is not an asset/],
+    [{ v: 3 }, /not an ad/], [{ v: 1 }, /older provider/], [{ claimPub: 'zz' }, /claimPub is not a key/], [{ gateway: '03' }, /gateway is not a key/], [{ btcAsset: 'ab' }, /btcAsset is not an asset/],
     [{ minAmount: '-5' }, /minAmount is not an amount/], [{ available: 'lots' }, /available is not an amount/], [{ feeBps: 20000 }, /feeBps is out of range/], [{ csvBlocks: 1.5 }, /csvBlocks is out of range/],
     [{ name: 'x'.repeat(41) }, /name is too long/], [{ until: T0 + 100000 }, /time is not valid/], [{ until: T0 - 5, at: T0 - 100 }, /has run out/], [{ at: T0 + 500, until: T0 + 600 }, /from the future/],
   ];
@@ -312,17 +323,20 @@ test('answered requests no longer count against the provider\'s queue: only the 
   assert.deepEqual(board.inbox(gw, 0).items.map((m) => m.seq), [7, 8, 9], 'answering one makes room for the next');
 });
 
-test('all of a provider\'s requests that are still kept are bounded too, answered or not, and run out', () => {
-  const c = clock(), board = makeBoard({ now: c.now, limits: { maxQueue: 3, maxPosted: 4 } });
+test('the requests waiting for a provider are bounded and answered ones count no longer; one address\'s requests still known are bounded too, and run out', () => {
+  const c = clock(), board = makeBoard({ now: c.now, limits: { maxQueue: 3, maxPosted: 4, maxPostedFrom: 4 } });
   const ad = adOf(1, T0), p = priv(1), gw = ad.gateway;
   board.putAd(ad);
   const answer = (id, n) => { const b = bytesOf(1200, n); board.putReply(id, b, bytesToHex(signSchnorr(replyDigest(id, b), p))); };
   for (let n = 1; n <= 4; n++) { const { id } = board.post(gw, bytesOf(4100, n)); answer(id, n); }
-  assert.equal(thrown(() => board.post(gw, bytesOf(4100, 5))).status, 503, 'four kept, with the queue empty: a fifth is turned away');
+  assert.ok(board.post(gw, bytesOf(4100, 5)).seq > 4, 'four answered, with the queue empty: a fifth is taken');
   assert.equal(board.post(gw, bytesOf(4100, 1)).kept, true, 'a kept one posted again is not counted twice');
+  for (let n = 6; n <= 9; n++) { const { id } = board.post(gw, bytesOf(4100, n), { client: 'ip:a' }); answer(id, n); }
+  assert.equal(thrown(() => board.post(gw, bytesOf(4100, 10), { client: 'ip:a' })).status, 503, 'one address with four still known: its fifth is turned away');
+  assert.ok(board.post(gw, bytesOf(4100, 11), { client: 'ip:b' }).id, 'another address is taken');
   c.advance(601);
   board.putAd(adOf(1, c.t));
-  assert.equal(board.post(gw, bytesOf(4100, 5)).seq > 4, true, 'once they have run out there is room again');
+  assert.equal(board.post(gw, bytesOf(4100, 10), { client: 'ip:a' }).seq > 9, true, 'once they have run out there is room again');
   // another provider's requests are not counted against this one
   const other = adOf(2, c.t); board.putAd(other);
   assert.equal(board.post(other.gateway, bytesOf(4100, 6)).seq > 5, true);
@@ -403,7 +417,12 @@ test('the reverse terms of an ad have only theirs, and every member the provider
   assert.equal(checkAd(ad, c.now()), ad); assert.equal(board.ads().length, 1);
   assert.deepEqual(Object.keys(ad).filter((k) => !AD_MEMBERS.includes(k)), [], 'nothing it posts is a member the board refuses');
   assert.deepEqual(Object.keys(ad.reverse).filter((k) => !REVERSE_MEMBERS.includes(k)), []);
-  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad)), [], 'and the list has no member the publisher never posts');
+  // a provider that screens by history posts its price for the rest (lineageBps) where the one above posts anyTac
+  const Q = providerOf(2, async (req) => (req.path === '/info' ? { status: 200, body: { ...info, anyTac: false, lineageBps: 150 } } : { status: 404, body: {} }), c);
+  const priced = await makeAdPublisher({ board, handle: Q.handle, claimPriv: Q.p, claimPub: Q.claimPub, keys: Q.keys, name: 'Priced one', now: c.now, everySecs: 60 }).publish();
+  assert.equal(priced.lineageBps, 150); assert.equal(checkAd(priced, c.now()), priced);
+  assert.deepEqual(Object.keys(priced).filter((k) => !AD_MEMBERS.includes(k)), []);
+  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad) && !(k in priced)), [], 'and the list has no member the publisher never posts');
   assert.deepEqual(REVERSE_MEMBERS.filter((k) => !(k in ad.reverse)), []);
 });
 
@@ -647,6 +666,33 @@ async function echoServer(opts) {
   return { seen, get, who };
 }
 
+test('a body that is not declared JSON is refused unread: a page of another site can send one without being asked first; JSON bodies and requests with no body are taken as before', async () => {
+  let handled = 0;
+  const server = makeHttpServer({ handle: async ({ body }) => { handled++; return { status: 200, body: { got: body } }; }, kindOf: () => 'default', limits: { default: [1000, 3600] }, origins: ['https://tacit.finance'] });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  closers.push(() => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }));
+  const base = `http://127.0.0.1:${server.address().port}`, json = JSON.stringify({ a: 1 });
+  const send = (method, headers, body) => realFetch(base + '/x', { method, headers, body });
+  for (const method of ['POST', 'PUT']) {
+    for (const type of ['text/plain', 'text/plain;charset=UTF-8', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/jsonx']) {
+      const r = await send(method, { 'content-type': type, origin: 'https://evil.example' }, json);
+      assert.equal(r.status, 415, `${method} as ${type} is refused`);
+    }
+    assert.equal((await send(method, undefined, json)).status, 415, `${method} with no content type is refused (fetch gives a string body text/plain)`);
+  }
+  assert.equal(handled, 0, 'none of them reached the handler');
+  assert.deepEqual(await (await send('POST', { 'content-type': 'application/json' }, json)).json(), { got: { a: 1 } });
+  assert.equal((await send('PUT', { 'content-type': 'Application/JSON; charset=utf-8' }, json)).status, 200, 'the type is read as a type: case and parameters do not matter');
+  assert.equal((await send('POST', undefined, undefined)).status, 200, 'a request with no body needs none');
+  assert.equal((await send('GET', undefined, undefined)).status, 200);
+  assert.equal(handled, 4, 'the two JSON bodies, the bodyless POST and the GET');
+  // and the page's own JSON request still passes the browser's check: the server answers the preflight for its listed origin only
+  const pre = await realFetch(base + '/x', { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(pre.headers.get('access-control-allow-origin'), null, 'another site is not given the preflight');
+  const ok = await realFetch(base + '/x', { method: 'OPTIONS', headers: { origin: 'https://tacit.finance', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://tacit.finance');
+});
+
 test('behind Render the client is the address its Cloudflare edge added to the forwarded list, the one before the edge\'s own', async () => {
   const { get, who } = await echoServer({ trustProxy: true });
   // as Render passes a request on: what the client sent (if anything), the address the edge accepted, the edge's own address
@@ -659,8 +705,9 @@ test('behind Render the client is the address its Cloudflare edge added to the f
   // a request that did not come through the edge: the last entry is the address that connected, and it is the client
   assert.equal(await who({ 'x-forwarded-for': '192.0.2.77, 198.51.100.10' }), '198.51.100.10');
   assert.equal(await who({ 'x-forwarded-for': '198.51.100.11' }), '198.51.100.11');
-  assert.equal(await who({ 'x-forwarded-for': '2001:db8:1:2:aaaa:bbbb:cccc:dddd, 2a06:98c0:3600::103' }), '2001:db8:1:2::/64', 'an IPv6 client is one client by its /64');
-  assert.equal(await who({ 'x-forwarded-for': '2001:0db8:0001:0002:1111::4444, 2606:4700::1' }), '2001:db8:1:2::/64');
+  assert.equal(await who({ 'x-forwarded-for': '2001:db8:1:2:aaaa:bbbb:cccc:dddd, 2a06:98c0:3600::103' }), '2001:db8:1::/48', 'an IPv6 client is one client by its /48');
+  assert.equal(await who({ 'x-forwarded-for': '2001:0db8:0001:0002:1111::4444, 2606:4700::1' }), '2001:db8:1::/48');
+  assert.equal(await who({ 'x-forwarded-for': '2001:db8:1:ffff::1, 2606:4700::1' }), '2001:db8:1::/48', 'another /64 of the same /48 is the same client');
   assert.equal(await who({ 'x-forwarded-for': 'not an ip!, 104.23.0.1' }), '127.0.0.1', 'an entry that is not an address is not a client: the socket\'s is used');
   assert.equal(await who({}), '127.0.0.1');
 });
@@ -681,6 +728,24 @@ test('the client address rule can be named: hops from the right, the proxies pas
   assert.throws(() => makeHttpServer({ handle: async () => ({}), clientIp: { proxies: ['10.0.0.0'] } }), /address range/);
   const plain = await echoServer({ trustProxy: false });
   assert.equal(await plain.who({ 'true-client-ip': '203.0.113.5', 'x-forwarded-for': '203.0.113.5' }), '127.0.0.1', 'with no proxy named no header is read');
+});
+
+test('an answer the service cannot give is still one a page may read: it carries the CORS headers, and the failure is logged', async () => {
+  const lines = [];
+  const server = makeHttpServer({ handle: async () => { throw new TypeError('a read of state that is not there'); }, origins: ['https://tacit.finance'], kindOf: () => 'default', limits: { default: [100, 1] }, log: (o) => lines.push(o) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  closers.push(() => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const named = await realFetch(base + '/info?x=1', { headers: { origin: 'https://tacit.finance' } });
+  assert.equal(named.status, 500);
+  assert.equal(named.headers.get('access-control-allow-origin'), 'https://tacit.finance', 'a browser reads the 500 as the answer it is, not as a blocked request');
+  assert.equal(named.headers.get('vary'), 'origin');
+  assert.deepEqual(await named.json(), { error: 'the service could not answer' });
+  const other = await realFetch(base + '/info', { headers: { origin: 'https://example.org' } });
+  assert.equal(other.status, 500);
+  assert.equal(other.headers.get('access-control-allow-origin'), null, 'an origin that is not named is not given it');
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].level === 'error' && lines[0].method === 'GET' && lines[0].path === '/info' && /not there/.test(lines[0].error), 'the failure is logged with its path and what threw, and not its query');
 });
 
 test('one client address may have only a few provider keys on the board at once, and gets them back as the ads run out', async () => {

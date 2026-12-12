@@ -8,8 +8,9 @@
 // is a plain pool.settle(publicValues, proof, memos). A router-embedded proof pulls from its sender, a bridge mint or a
 // fast-lane exit is pinned to a root that moves with the reflection, and an adaptor leg's landing is part of a swap.
 export const OPEN_TYPES = ['wrap', 'unwrap', 'transfer', 'swap', 'route', 'lp', 'otc', 'bid', 'bridgeburn', 'cdpmint', 'farmbond', 'farmharvest', 'farmunbond', 'cdpclose', 'cdpliquidate', 'cdptopup', 'stealthlock', 'stealthlockbatch', 'stealthclaim', 'stealthrefund', 'sendunwrap', 'lpbond', 'lpremove'];
-// And a posted proof may be a wrap-swap whose deposit already waits in the pool (POSTED_TYPES there, kept equal by the same test).
-export const POSTED_TYPES = [...OPEN_TYPES, 'wrapswap'];
+// And a posted proof may be a wrap-swap whose deposit already waits in the pool, or an atomic swap's pool lock proved ahead and posted once the other
+// chain's lock is confirmed (POSTED_TYPES there, kept equal by the same test).
+export const POSTED_TYPES = [...OPEN_TYPES, 'wrapswap', 'adaptorlock'];
 
 // Reverts that mean the proof no longer fits the chain rather than the op being wrong: proved again from the witness.
 export const STALE_PROOF_SELECTORS = ['0x8a98f245' /* StaleBitcoinBurnRoot */, '0xb14b466c' /* StaleBitcoinSpentRoot */, '0xe677decb' /* StaleReflectionDigest */];
@@ -60,4 +61,11 @@ export function pickOpen(jobs, { settleCostWei, ethAssetId, ethUnitScale, margin
   if (need == null) return null;
   // a posted step the API took on the day's free settles (j.free: a stealth send's lock) is sent as the same step relayed would be
   return live.filter((j) => j.posted && (j.free || ethFeeWei(j.publicValues, { ethAssetId, ethUnitScale }) >= need)).sort(byAge)[0] || null;
+}
+
+// Whether a posted proof's tETH fee covers its settle at the gas it was estimated to take, at `gasPrice` (base fee and tip, per gas),
+// plus `tipTotalWei` (a floor on the total tip a send may add over the per-gas tip), with `marginBps` to spare.
+export function feeCoversSettle({ feeWei, gas, gasPrice, tipTotalWei = 0n, marginBps = 0n }) {
+  const cost = BigInt(gas) * BigInt(gasPrice) + BigInt(tipTotalWei);
+  return BigInt(feeWei) >= (cost * (10000n + BigInt(marginBps))) / 10000n;
 }

@@ -21,21 +21,22 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { CFG, ADDR, OP_GAS, DEFAULT_OP_GAS, OP_PROVE } from './lib/config.js';
-import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialStage, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
+import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialStage, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, shopOrders, shopClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
 import { makeBatchWindow } from './lib/batch-window.js';
 import { memoSafeOrder } from './lib/memo-order.js';
 import { makeJobPicker } from './lib/job-picker.js';
-import { proveSettle, proveMixed, proveSealed, proveStdin, boardAlive, withStageReport } from './lib/prover.js';
+import { proveSettle, proveMixed, proveSealed, boardAlive, withStageReport } from './lib/prover.js';
 import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
 import { makeGasSolver } from './lib/gas-solver.js';
+import { makeShopSolver, SHOP_ABI, SHOP_READ_ABI, SHOP_TOKEN_ABI, fillCall, refundCall, orderArg } from './lib/shop-solver.js';
 import { abi as GAS_ABI, executeCall } from './lib/gas-calls.js';
 import { notExecuted } from './lib/stdin-prover.js';
 import { assertMemosMatchProof } from './lib/memo-root.js';
 import { assertMemoPairing, memoClassOrderProblem } from './lib/memo-pairing.js';
-import { consumedInput, consumedAck, unlandedDeposits, spentInputsOf, noteNullifier } from './lib/spent-precheck.js';
-import { findCarrier, isRevert, isPendingRevert, isRateLimited, errDetail, holdPendingRevert, splitRoutes, looseAllowed } from './lib/landed-elsewhere.js';
+import { consumedInput, consumedAck, unlandedDeposits, spentNullifiersOf } from './lib/spent-precheck.js';
+import { findCarrier, isRevert, isPendingRevert, isRateLimited, isTransportFailure, errDetail, holdPendingRevert, splitRoutes, looseAllowed } from './lib/landed-elsewhere.js';
 import { cbtcMintBlocker } from './lib/cbtc-mint-precheck.js';
 import { cdpBlocker } from './lib/cdp-precheck.js';
 import { bridgeMintBlocker } from './lib/bridge-mint-precheck.js';
@@ -49,7 +50,7 @@ import { ROUTER_EXIT_ABI, recipeArgs, exitCheck, activationCover } from './lib/e
 import { makeAbandonedSettles } from './lib/abandoned-settles.js';
 import { quoteRelayFee, provePriceUsd, replenishOnce, drainToSink, feeAssets, depositArrivedProve, lastProverCredit, readProverCredit, creditForEager } from './replenish.js';
 import { proveFloorWei } from './lib/prove-floor.js';
-import { openable, pickOpen, ethFeeWei, STALE_PROOF_SELECTORS, pvFees } from './lib/open-board.js';
+import { openable, pickOpen, ethFeeWei, feeCoversSettle, STALE_PROOF_SELECTORS, pvFees } from './lib/open-board.js';
 import { boardProving, standingNote, creditShort, makeProvePause } from './lib/prove-pause.js';
 import { replenishDue } from './lib/replenish-schedule.js';
 import { tipFor, makeTipFloor, TIP_HISTORY_BLOCKS, TIP_PERCENTILE } from './lib/gas-tip.js';
@@ -205,10 +206,13 @@ async function submitSettle(proof, memos, label, { competitive = false, jobs = [
   assertMemosMatchProof(proof.publicValues, memos);
   // And they must land on the leaves they were sealed for: the pool pairs the list by place and takes any order that hashes right (lib/memo-pairing.js).
   assertMemoPairing(proof.publicValues, memos, jobs);
-  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction carrying these public
-  // values is this job's result even when another sender landed it first.
+  // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction that ran these public
+  // values is this job's result even when another sender landed it first. Sent through another contract, only the
+  // pool's logs show what ran, and they carry the memos, not the public values: those are looked for second.
   const fromBlock = (await publicClient.getBlockNumber()) - LANDED_MARGIN_BLOCKS;
-  const landed = () => findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock });
+  const logged = (memos || []).filter((m) => String(m || '').replace(/^0x/i, '').length >= 64);
+  const landed = async () => (await findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock }))
+    || (logged.length ? findCarrier({ client: publicClient, pool: POOL, needles: logged, fromBlock }) : null);
   return submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed, competitive });
 }
 
@@ -347,7 +351,9 @@ async function sendCall(base, label, { gasLimit = null, landed = null, competiti
   const finishReverted = async (h) => {
     const other = await elsewhere();
     if (other) return other;
-    throw new Error(`${base.functionName} reverted ${h}`);
+    // The same call asked again names why, so the ack can say it (a moved pool is proved again, not shown as a bare hash).
+    const why = await wouldRevert().catch(() => null);
+    throw Object.assign(new Error(`${base.functionName} reverted ${h}`), why?.revertSelector ? { revertSelector: why.revertSelector } : {});
   };
   // Nothing we could send would succeed any more: our own landing, another sender's, or the revert itself.
   const settledOrDead = async (revert) => {
@@ -623,16 +629,16 @@ async function skipConsumed(job) {
 // A relayed wrap whose deposit the pool has not recorded can only revert. The dapp sends the job once the deposit
 // has a receipt, so a node a block behind is the usual cause: look again for a few blocks before failing it, and
 // fail it without proving.
-async function skipUnlanded(job) {
+export async function skipUnlanded(job, { client = publicClient, wait = sleep, ack = confidentialAck } = {}) {
   for (let i = 0; ; i++) {
-    const missing = await unlandedDeposits(job, { client: publicClient, pool: POOL });
+    const missing = await unlandedDeposits(job, { client, pool: POOL });
     if (!missing.length) return false;
-    if (i >= 3) {
+    if (i >= 8) {
       log(`job ${job.jobId} type=${job.type} not proved: deposit ${missing[0]} is not on chain`);
-      await confidentialAck({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken; send it again once the deposit transaction confirms' });
+      await ack({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
       return true;
     }
-    await sleep(8);
+    await wait(8);
   }
 }
 
@@ -756,7 +762,7 @@ async function batchCycle() {
   // batch is done, where they resolve against what the first one did.
   const spent = new Set(), later = [];
   jobs = jobs.filter((j) => {
-    const nus = spentInputsOf(j.op || {}).map((n) => String(noteNullifier(n)).toLowerCase());
+    const nus = spentNullifiersOf(j.op || {}).map((n) => String(n).toLowerCase());
     if (nus.some((n) => spent.has(n))) { later.push(j); return false; }
     for (const n of nus) spent.add(n);
     return true;
@@ -933,6 +939,12 @@ async function settleSealed(job, memos) {
     txHash = await submitSettle(proof, memos, `job ${jobId}`);
   } catch (e) {
     log(`job ${jobId} (sealed) settle failed: ${e.message}`);
+    const tries = transientHold(jobId, e);
+    if (tries) {
+      // not acked: the API still holds the job as being settled and serves it again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})
+      log(`job ${jobId} not failed: no node answered, nothing was sent; it is served again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})`);
+      return true;
+    }
     const pending = Array.isArray(e.broadcastHashes) && e.broadcastHashes.length ? ` — broadcast and possibly still pending: ${e.broadcastHashes.join(', ')}` : '';
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
@@ -940,6 +952,7 @@ async function settleSealed(job, memos) {
     return true;
   }
   log(`settled: job=${jobId} tx=${txHash} (board, sealed)`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash, lane: 'board' });
   bookSettled([job], txHash);
   await beat(`settled ${jobId}`);
@@ -1044,12 +1057,17 @@ async function beating(detail, fn) {
 // is read at most every OPEN_BOARD_POLL_SECS (straight away again after a send, there may be more), and the claim makes
 // sure two relays never send the same job.
 let openReadAt = 0;
+// posted jobs whose fee did not cover their estimated settle: jobId -> until when they are not taken again here
+const openSkipped = new Map();
+const OPEN_SKIP_MS = 10 * 60_000;
 // TacitGasRelay (lib/gas-solver.js): an order is simulated, and sent only when its fee (TAC or the token spent, valued by a KyberSwap quote into
-// ETH) covers the gas with the margin; the contract pays the fee only if the whole swap lands.
+// ETH) covers the gas with the margin; the contract pays the fee only if the whole swap lands. Only fees in CFG.gasRelayFeeTokens are valued,
+// and the gas sent in a UTC day stops at CFG.gasRelayDailyWei.
 let gasReadAt = 0;
 const ETH_KYBER = '0xEeeeeEeeeEeEeeEeEeeEeEEEeeeeEeeeeeeeEEeE';
 async function gasFeeWei(x) {
   const o = x.order;
+  if (!CFG.gasRelayFeeTokens.includes(String(o.feeToken).toLowerCase())) return null;
   if (BigInt(o.fee) === 0n) return 0n;
   const r = await fetch(`https://aggregator-api.kyberswap.com/ethereum/api/v1/routes?${new URLSearchParams({ tokenIn: o.feeToken, tokenOut: ETH_KYBER, amountIn: String(o.fee) })}`, { signal: AbortSignal.timeout(8000) }).then((q) => (q.ok ? q.json() : null)).catch(() => null);
   const out = r?.data?.routeSummary?.amountOut;
@@ -1057,6 +1075,8 @@ async function gasFeeWei(x) {
 }
 const gasSolver = makeGasSolver({
   marginBps: CFG.gasRelayMarginBps,
+  feeTokens: CFG.gasRelayFeeTokens,
+  dailyWei: CFG.gasRelayDailyWei,
   listOrders: () => gasOrders(),
   used: (payer, nonce) => publicClient.readContract({ address: CFG.gasRelayAddr, abi: GAS_ABI, functionName: 'used', args: [payer, BigInt(nonce)] }),
   simulate: async (x) => {
@@ -1078,10 +1098,54 @@ async function gasCycle() {
   return worked;
 }
 
+// TacitShop (lib/shop-solver.js): a private buyer's paid order is filled, a dead one refunded, both simulated first; the relay pays the gas as the
+// shop's service to its buyers. Off until SHOP_ADDR is set.
+let shopReadAt = 0;
+// The shop's TAC and chain addresses, read once (both immutable there).
+let shopTokens = null;
+const shopTokensOf = async () => shopTokens || (shopTokens = await Promise.all(['TAC', 'CHAIN'].map((functionName) => publicClient.readContract({ address: CFG.shopAddr, abi: SHOP_READ_ABI, functionName }))));
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+const shopSolver = CFG.shopAddr ? makeShopSolver({
+  listOrders: () => shopOrders(),
+  simulateFill: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...fillCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  simulateRefund: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...refundCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  gasPrice: () => publicClient.getGasPrice(),
+  send: (x, kind, gas) => submitCall({ address: CFG.shopAddr, abi: SHOP_ABI, ...(kind === 'fill' ? fillCall(x) : refundCall(x)) }, `shop ${kind} ${x.id.slice(0, 10)}`, { gasLimit: gas }),
+  clear: (x) => shopClear(x),
+  // what the order's box holds of the order's own asset: ETH, or TAC with what the chain owes the box (a refund takes that in first)
+  boxHolds: async (x) => {
+    const box = await publicClient.readContract({ address: CFG.shopAddr, abi: SHOP_READ_ABI, functionName: 'boxOf', args: [orderArg(x.order)] });
+    if (x.order.eth) return publicClient.getBalance({ address: box });
+    const [tac, chain] = await shopTokensOf();
+    const held = await publicClient.readContract({ address: tac, abi: SHOP_TOKEN_ABI, functionName: 'balanceOf', args: [box] });
+    const owed = chain && chain.toLowerCase() !== ZERO_ADDR ? await publicClient.readContract({ address: chain, abi: SHOP_TOKEN_ABI, functionName: 'owed', args: [box] }).catch(() => 0n) : 0n;
+    return held + owed;
+  },
+  maxGasWei: CFG.shopMaxGasWei,
+  dailyWei: CFG.shopDailyWei,
+  log,
+}) : null;
+async function shopCycle() {
+  if (!shopSolver || Date.now() - shopReadAt < CFG.shopPollSecs * 1000) return false;
+  shopReadAt = Date.now();
+  const worked = await shopSolver.pass();
+  if (worked) shopReadAt = 0;
+  return worked;
+}
+
 async function openCycle() {
   if (!CFG.openBoard || Date.now() - openReadAt < CFG.openBoardPollSecs * 1000) return false;
   openReadAt = Date.now();
-  const jobs = await confidentialOpenList().catch(() => []);
+  for (const [id, until] of openSkipped) if (until <= Date.now()) openSkipped.delete(id);
+  const jobs = (await confidentialOpenList().catch(() => [])).filter((j) => !openSkipped.has(j?.jobId));
   if (!jobs.length) return false;
   const gasPrice = await publicClient.getGasPrice().catch(() => null);
   const pick = pickOpen(jobs, {
@@ -1092,6 +1156,19 @@ async function openCycle() {
   if (!job?.jobId) return false;
   openReadAt = 0;
   const { jobId, type } = job;
+  // A posted proof that is not one of the day's free settles is sent only when its fee covers the gas it is estimated to take, not just an ordinary
+  // settle's: one that falls short goes back on the board for another sender and is not taken here again for a while. A call the node cannot estimate
+  // goes on to the send below, which refuses one that would revert.
+  if (job.posted && !job.free && !pick.free && gasPrice != null) {
+    const est = await publicClient.estimateContractGas({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [job.publicValues, job.proof, job.memos || []], account: settleWallet.account }).catch(() => null);
+    const feeWei = ethFeeWei(job.publicValues, { ethAssetId: CFG.ethAssetId, ethUnitScale: CFG.ethUnitScale });
+    if (est != null && !feeCoversSettle({ feeWei, gas: est, gasPrice })) {
+      log(`job ${jobId} type=${type} left on the open board: its fee (${feeWei} wei) does not cover the ${est} gas it would take at ${gasPrice} wei a gas`);
+      openSkipped.set(jobId, Date.now() + OPEN_SKIP_MS);
+      await confidentialAck({ jobId, release: true });
+      return true;
+    }
+  }
   // how long it sat on the board before this loop took it (what a send waits on: the loop's board poll and whatever else it was doing), so a slow pickup shows in the log
   const onBoard = pick.openSince ? Math.max(0, Math.round((Date.now() - Number(pick.openSince)) / 1000)) : null;
   log(`job ${jobId} type=${type} — sending its proof from the open board${job.posted ? ' (posted by its holder)' : ''}${onBoard != null ? `, ${onBoard} s on the board` : ''}`);
@@ -1101,6 +1178,13 @@ async function openCycle() {
     txHash = await submitSettle({ publicValues: job.publicValues, proof: job.proof }, job.memos || [], `job ${jobId}`, { competitive: true });   // on the open board: another sender may land it first
   } catch (e) {
     log(`job ${jobId} open settle failed: ${e.message}`);
+    const tries = transientHold(jobId, e);
+    if (tries) {
+      // the node could not be reached and nothing was sent: the job goes back on the board for the next look (the API keeps it open), not to failed
+      log(`job ${jobId} put back on the open board: no node answered, nothing was sent (try ${tries} of ${TRANSIENT_MAX})`);
+      await confidentialAck({ jobId, release: true });
+      return true;
+    }
     // A proof pinned to a root that moved is proved again from the witness the API holds; one that cannot be sent at all
     // fails. Nothing that was broadcast and might still land is dropped: its hashes stay on the record.
     const requeue = !job.posted && !!job.op && STALE_PROOF_SELECTORS.includes(e.revertSelector || '');
@@ -1110,6 +1194,7 @@ async function openCycle() {
     return true;
   }
   log(`settled from the open board: job=${jobId} tx=${txHash}`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash });
   // an exit proved on its holder's machine and posted with its recipe: run the recipe as a relayed exit's is
   if (job.exit) await activateRelayedExit(job, txHash);
@@ -1149,6 +1234,15 @@ async function freeProveAllowed(type) {
 const pickJob = makeJobPicker({ confidentialJob, proveTurnEvery: CFG.proveTurnEvery, proveTurnSecs: CFG.proveTurnSecs, proveHoldSecs: CFG.proveHoldSecs });
 let pinnedNotedAt = 0;
 
+// The open-board sender loop's pass: the board is read at its poll, a job found is sent (openCycle takes the wallet's turn for the send), and an empty look waits out the poll.
+async function openSenderStep() {
+  try {
+    if (!(await fundsShort()) && await openCycle()) return;
+  } catch (e) {
+    log('open-board sender error (continuing):', e.message);
+  }
+  await sleep(Math.max(1, CFG.openBoardPollSecs));
+}
 async function cycle() {
   const short = await fundsShort();
   const paused = await pause.check();
@@ -1262,6 +1356,13 @@ async function cycle() {
   } catch (e) {
     // A revert is typically a lost-ack re-serve of an already-applied op (nullifier spent).
     log(`job ${jobId} settle failed: ${e.message}`);
+    {
+      const tries = transientHold(jobId, e);
+      if (tries) {
+        log(`job ${jobId} not failed: no node answered, nothing was sent; it is served again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})`);
+        return true;
+      }
+    }
     // Acking an error is TERMINAL for the job — the worker marks it failed and drops it from the queue, and
     // nothing retries. So distinguish "the chain rejected this" from "we stopped waiting": a private
     // endpoint keeps re-submitting an accepted bundle well past our inclusion window, so a broadcast that
@@ -1278,12 +1379,27 @@ async function cycle() {
   }
 
   log(`settled: job=${jobId} tx=${txHash}${proof.lane ? ` (${proof.lane})` : ''}`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash, lane: proof.lane });
   bookSettled([job], txHash);
   await activateRelayedExit(job, txHash);
   await beat(`settled ${jobId}`);
   return true;
 }
+
+// A settle that failed on the way to a node (lib/landed-elsewhere.js isTransportFailure) is not a verdict on the op, so the job is not failed for it. How many times a
+// job may meet one is bounded here, so an op that can never be sent still ends as failed once the tries are used.
+const TRANSIENT_MAX = 5;
+const transientTries = new Map();
+function transientHold(jobId, e) {
+  if (!isTransportFailure(e)) return 0;
+  const n = (transientTries.get(jobId) || 0) + 1;
+  transientTries.set(jobId, n);
+  if (transientTries.size > 500) transientTries.delete(transientTries.keys().next().value);
+  return n <= TRANSIENT_MAX ? n : 0;
+}
+// A job that settled or ended leaves no count behind.
+const transientDone = (jobId) => { transientTries.delete(jobId); };
 
 // Settles acked failed whose broadcast may still land (lib/abandoned-settles.js): checked from the loop's idle time, and a
 // relayed exit that lands late is activated as one that settled in time.
@@ -1406,15 +1522,21 @@ async function main() {
   // and the top-up runs inside the wallet's turn so it never shares a nonce with another loop's settle.
   const count = Math.max(1, Math.min(4, Math.floor(CFG.settleConcurrency) || 1));
   if (count > 1) log(`running ${count} settle loops side by side; settles take turns on the wallet`);
+  // One more loop that only SENDS proofs from the open board and never proves: the loops above each sit in a prove for 25-43 s, and a holder's posted proof waited behind them
+  // (2026-12-01: 17 s on the board while all three were proving), then a send. Its sends take the wallet's turn like every other; the board's claim keeps two loops from sending one job.
+  const sender = CFG.openBoard && CFG.openSenderLoop;
+  if (sender) log('running a loop that only sends from the open board (OPEN_SENDER_LOOP=0 turns it off)');
   await runLoops({
-    count,
+    count: count + (sender ? 1 : 0),
     stopping: () => stopping,
     stopped: async () => { log('stopped cleanly'); process.exit(0); },
     step: async (i) => {
+      if (sender && i === count) return openSenderStep();
       try {
         let worked = await cycle();
         if (i > 0) { if (!worked) await idleWait(); return; }
         if (!worked) worked = await gasCycle();
+        if (!worked) worked = await shopCycle();
         // An empty queue is the common case, not an error — but it must still beat, or /prover-health
         // goes stale (and "down") after 10 quiet minutes on a perfectly healthy relay. heartbeat() itself
         // only fires on real activity (proving/settled/error), so idle time needs its own signal. While the relay is short or

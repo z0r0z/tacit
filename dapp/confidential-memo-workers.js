@@ -10,6 +10,7 @@
 // the same pool (the front page and its swap card each open the wallet's balance): a request that is the same key over the same memos as
 // one still running waits for that one's answer instead of starting a second set of workers on the same work.
 
+import { workerCount } from './worker-count.js';
 export const CHUNK = 96;
 export const MIN_MEMOS = 64;
 export const CHUNK_MS = 30e3;
@@ -30,7 +31,7 @@ import { startWorker } from './worker-start.js';
 
 export function makeMemoWorkers({
   url = new URL('./confidential-memo-worker.js', import.meta.url),
-  count = () => Math.min(4, Math.max(1, ((globalThis.navigator && globalThis.navigator.hardwareConcurrency) || 2) - 2)),
+  count = () => workerCount(4),
   make = (u) => startWorker(u),
   available = () => typeof Worker === 'function',
   chunk = CHUNK, minMemos = MIN_MEMOS, chunkMs = CHUNK_MS, idleMs = IDLE_MS,

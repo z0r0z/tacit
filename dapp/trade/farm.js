@@ -23,7 +23,7 @@ const wordAt = (hex, i) => BigInt('0x' + (strip(hex).slice(i * 64, (i + 1) * 64)
 const now = () => Math.floor(Date.now() / 1000);
 
 export function mountFarm(host, ctx) {
-  const { ethCall, batch, api, wallet, W, connect, fmtUnits: fmt, parseUnits, esc, usd, ethUsd, txLink, onDone, refarm = false, gasPrice = () => null, buyTac = '/#card=swap:ether:tac' } = ctx;
+  const { ethCall, batch, api, wallet, W, connect, fmtUnits: fmt, parseUnits, esc, usd, ethUsd, txLink, onDone, refarm = false, eager = true, gasPrice = () => null, buyTac = '/#card=swap:ether:tac' } = ctx;
   const F = { wdOpen: false, rseq: 0, ackKey: null, x: null, prog: null, mode: 'eth', outPct: '100', outAmt: '', outAs: 'both', q: null, seq: 0, w: null, wseq: 0, busy: false, tick: 0, err: false };
   const $ = (s) => host.querySelector(s);
   const plain = (v) => { const n = BigInt(v), b = 10n ** 18n, f = (n % b).toString().padStart(18, '0').replace(/0+$/, ''); return `${n / b}${f ? `.${f}` : ''}`; };
@@ -258,7 +258,7 @@ export function mountFarm(host, ctx) {
     say(at, 'Confirm in your wallet…');
     const hash = await wallet.sendTx({ to: FARM, data: tx.data, value: tx.value || 0n, from });
     say(at, `${label}… ${txLink(hash)}`);
-    const r = await wallet.receipt(hash).catch((e) => { throw Object.assign(e, { sentHash: hash }); });
+    const r = await wallet.receipt(hash).catch((e) => { throw e?.replaced ? e : Object.assign(e, { sentHash: hash }); });
     if (r.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`);
     return { hash, r };
   }
@@ -311,7 +311,7 @@ export function mountFarm(host, ctx) {
       const { hash } = await send(tx, 'Farming', status, from);
       ethIn.value = ''; tacIn.value = ''; F.q = null; rc.hidden = true;
       say(status, `<span class="ok">Farming.</span> TAC streams to you every second. ${txLink(hash)}`);
-      onDone();
+      onDone('deposit');
     });
   };
 
@@ -448,6 +448,9 @@ export function mountFarm(host, ctx) {
   }
 
   async function refresh() {
+    // a loss being typed in to accept it is not drawn over
+    const acking = [...host.querySelectorAll('.ack input')].some((i) => i === document.activeElement || (i.type !== 'checkbox' && i.value));
+    if (acking && F.x && F.x.who === W.account && !F.busy) return;
     await Promise.allSettled([read().catch(() => { if (!F.x) F.err = true; }), F.prog ? null : readProgram()]);
     renderStats(); renderForm();
     if (!F.busy) { renderPos(); if (ethIn.value || tacIn.value) requote(); }
@@ -465,6 +468,6 @@ export function mountFarm(host, ctx) {
     host.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return true;
   }
-  renderForm(); refresh();
-  return { refresh, paint: renderStats, busy: () => F.busy, pairWith, use };
+  renderForm(); if (eager) refresh();
+  return { refresh, paint: renderStats, busy: () => F.busy, stale: () => F.err || (!!F.x && now() - F.x.at > 30), pairWith, use };      // `stale`: the read failed, or is half a minute old
 }

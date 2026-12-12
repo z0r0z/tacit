@@ -5,6 +5,7 @@
 //   sweepRoom(providers)                      the most that can be split now
 //   splitAmount({ amount, providers })        -> [{ legs: [{ provider, amount, fee }], fee, receive }], the best first
 //   assignNotes(amounts, notes, pick)         -> [{ notes, change }] for each amount (no note in two), or null when the notes cannot be shared out
+//   reachable({ providers, notes, pick })     the most the key can bridge now: one part, or split, as far as its notes reach
 //
 //   providers  [{ id, name, ref, terms }] as fast/discover.js lists them (terms: feeBps, flatFee, minAmount, maxAmount, available, anyTac)
 
@@ -83,4 +84,35 @@ export function assignNotes(amounts, notes, pick) {
   };
   const largestFirst = index.slice().sort((x, y) => (amounts[x] > amounts[y] ? -1 : amounts[x] < amounts[y] ? 1 : 0));
   return attempt(largestFirst) || orders(index).map(attempt).find(Boolean) || null;
+}
+
+// The most a lock can be funded for from `notes`: what `pick` (the client's choice of notes for a lock) can cover. Covering is monotonic (what covers an
+// amount covers any less), so a search over the amount finds it.
+export function coverable(notes, pick) {
+  let lo = 0n, hi = notes.reduce((s, n) => s + BigInt(n.amount), 0n);
+  while (lo < hi) { const mid = (lo + hi + 1n) / 2n; if (pick(notes, mid)) lo = mid; else hi = mid - 1n; }
+  return lo;
+}
+
+// The most the key can bridge now. The providers' room is not the whole answer: a lock spends notes whole and its change is not confirmed for the next
+// one, so a bridge in N parts needs N notes of its own. This is the larger of the most one part can carry (one provider's room, as far as the notes
+// cover it) and the most a split can carry that the notes can be shared out for (the amounts between the two are tried, the biggest first).
+// `exclude` holds provider ids left out; `pick` is the client's own choice of notes.
+export function reachable({ providers, notes, pick, exclude = new Set() }) {
+  const cover = coverable(notes, pick);
+  let single = 0n;
+  for (const p of providers) {
+    if (exclude.has(p.id) || !room(p)) continue;
+    const a = capOf(p.terms) < cover ? capOf(p.terms) : cover;
+    if (a >= p.terms.minAmount && a > single) single = a;
+  }
+  const together = sweepRoom(providers.filter((p) => !exclude.has(p.id))), total = notes.reduce((s, n) => s + BigInt(n.amount), 0n);
+  const target = together < total ? together : total;
+  if (target <= single) return single;
+  const fits = (amount) => splitAmount({ amount, providers, exclude }).slice(0, 12).some((plan) => assignNotes(plan.legs.map((l) => l.amount), notes, pick));
+  for (let k = 0n; k < 8n; k++) {
+    const a = target - ((target - single) * k) / 8n;
+    if (a > single && fits(a)) return a;
+  }
+  return single;
 }

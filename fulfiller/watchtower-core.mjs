@@ -61,7 +61,7 @@ export async function bidWalletSats(ctx) {
 export async function fetchCandidateIntents(ctx) {
   const url = `${ctx.workerBase}/assets/${ctx.assetId}/atomic-intents?network=${encodeURIComponent(ctx.network)}`;
   let j;
-  try { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); j = await r.json(); }
+  try { const r = await fetch(url, { signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); j = await r.json(); }
   catch (e) { ctx.log('warn', 'atomic-intents list failed', { err: e.message }); return []; }
   const intents = Array.isArray(j.intents) ? j.intents : (Array.isArray(j) ? j : []);
   const now = Math.floor(Date.now() / 1000);
@@ -105,7 +105,7 @@ export async function attemptFill(ctx, state, it) {
   let intentRec = it;
   let refetched = false;
   try {
-    const r = await fetch(`${ctx.workerBase}/assets/${ctx.assetId}/atomic-intents/${intentIdHex}?network=${encodeURIComponent(ctx.network)}`);
+    const r = await fetch(`${ctx.workerBase}/assets/${ctx.assetId}/atomic-intents/${intentIdHex}?network=${encodeURIComponent(ctx.network)}`, { signal: AbortSignal.timeout(20_000) });
     if (r.ok) { const jj = await r.json(); intentRec = jj.intent || jj || it; refetched = true; }
   } catch { /* fall back to list record */ }
   // Falling back to the (possibly stale) list record is still SAFE — takeAxferIntent's
@@ -144,7 +144,7 @@ export async function attemptFill(ctx, state, it) {
 export async function fetchCandidateBoundOffers(ctx) {
   const url = `${ctx.workerBase}/assets/${ctx.assetId}/bound-offers?network=${encodeURIComponent(ctx.network)}&bid=${encodeURIComponent(ctx.bidId || '')}`;
   let j;
-  try { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); j = await r.json(); }
+  try { const r = await fetch(url, { signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); j = await r.json(); }
   catch (e) { ctx.log('warn', 'bound-offers list failed', { err: e.message }); return []; }
   const now = Math.floor(Date.now() / 1000);
   return (Array.isArray(j.offers) ? j.offers : []).filter((o) => o && o.id && o.status === 'open' && Number(o.expiry || 0) > now

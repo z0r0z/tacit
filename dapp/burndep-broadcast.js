@@ -1,4 +1,6 @@
 
+import { assertDepositsOpen } from './deposit-pause.js';
+
 const SLIPSTREAM_BASE = 'https://slipstream.mara.com';
 const JOURNAL_KEY = 'tacit-burndep-pending-v1';
 
@@ -43,13 +45,13 @@ export function makeBurnDepositBroadcaster({ workerBase, fetchImpl, slipstreamBa
 
   async function slipstreamStatus(txid) {
     if (!txid) throw new Error('burndep-broadcast: txid required');
-    const res = await f(`${slipstreamBase}/api/transactions/status?tx_id=${txid}`, { headers: mhdrs({}) });
+    const res = await f(`${slipstreamBase}/api/transactions/status?tx_id=${txid}`, { headers: mhdrs({}), signal: AbortSignal.timeout(20e3) });
     if (!res.ok) throw Object.assign(new Error(`burndep-broadcast: slipstream status failed (${res.status})`), { status: res.status });
     return res.json();
   }
 
   async function slipstreamRates() {
-    const res = await f(`${slipstreamBase}/api/rates`, { headers: mhdrs({}) });
+    const res = await f(`${slipstreamBase}/api/rates`, { headers: mhdrs({}), signal: AbortSignal.timeout(20e3) });
     if (!res.ok) throw new Error(`burndep-broadcast: slipstream rates failed (${res.status})`);
     return res.json();
   }
@@ -105,6 +107,7 @@ export function makeBurnDepositBroadcaster({ workerBase, fetchImpl, slipstreamBa
   }
 
   async function completeBurnDepositToEthereum({ txHex, txid, burnTxidDisplay, bundle, network = 'mainnet', checkConfirmed, waitOpts } = {}) {
+    assertDepositsOpen();
     const submitResult = await submitToSlipstream(txHex);
     journalPut({ txid, txHex, burnTxidDisplay: burnTxidDisplay || txid, bundle, network, stage: 'submitted', at: Date.now() });
     await waitForBurnDepositMined({ txid, checkConfirmed, ...waitOpts });

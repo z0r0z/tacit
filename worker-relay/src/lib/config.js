@@ -96,9 +96,12 @@ export const ADDR = {
   // PM — zfi's parimutuel prediction-market singleton (Created/Bet/Transfer — see points-indexer.js's
   // scanPmCycle). Mainnet only.
   pm: opt('PM_ADDR', '0x0000003b32cDD39bc950e56093df98aF220aB5C5'),
-  // NameNFT — .wei name registrations via zRouter's revealName (NameRegistered/Transfer — see
+  // NameNFT — .wei name registrations via zRouter's revealName or WeiTerms (NameRegistered/Transfer — see
   // points-indexer.js's scanWeinameCycle). Mainnet only.
   nameNft: opt('NAME_NFT_ADDR', '0x0000000000696760E15f265e828DB644A0c242EB'),
+  // WeiTerms — wei.domains' helper for registering a name for several years in one transaction (verified source): it reveals as
+  // itself, hands the name on, renews the extra years and refunds the rest.
+  weiTerms: opt('WEI_TERMS_ADDR', '0x0000002ba1dd65dBe75388F6672826FaC6Ec69fe'),
   // Routes an EscrowPosted whose `from` is any of these helpers back to the real depositor via the
   // helper's own HelperEscrowPosted event — see points-indexer.js. Comma-separated: every CbtcEscrowHelper
   // ever deployed stays here, since old ones keep taking reclaimEscrow calls (and, in principle, further
@@ -163,6 +166,8 @@ export const CFG = {
   // from the relay wallet that holds the subname, at gas no dearer than SNAPSHOT_POINTER_MAX_GWEI.
   snapshotPointer: process.env.SNAPSHOT_POINTER === '1',
   snapshotPointerMaxGwei: num('SNAPSHOT_POINTER_MAX_GWEI', 3),
+  // The node box's checkpoint that the same record dates (lib/checkpoint-stamp.js); SNAPSHOT_CHECKPOINT_URL=off leaves it out.
+  snapshotCheckpointUrl: opt('SNAPSHOT_CHECKPOINT_URL', 'https://node.tacit.finance/checkpoints/latest.json'),
   // The same step appends the tacit chain's next header (TacitHeaders.append) every TACIT_HEADERS_EVERY_SECS when TACIT_HEADERS names the
   // deployed contract, at the same gas ceiling; off until then.
   tacitHeaders: opt('TACIT_HEADERS', ''),
@@ -189,15 +194,19 @@ export const CFG = {
 
   // Ethereum execution RPC for the relay's own on-chain calls (settle/attest/replenish).
   rpcUrl: req('RPC_URL'),
-  // Ordered read endpoints, RPC_URL first. Reads are retried down the list, so a provider that times out
-  // or rate-limits mid-cycle costs a retry instead of the cycle (and, for reflection, a paid proof).
-  rpcUrls: [req('RPC_URL'), ...opt('RPC_URLS_FALLBACK', 'https://ethereum-rpc.publicnode.com,https://1rpc.io/eth,https://eth-mainnet.public.blastapi.io')
+  // Ordered read endpoints, RPC_URL first. Reads go down the list (lib/rpc-failover.js), and an endpoint that is over its quota, rate limited or down is put aside
+  // for a while instead of being asked first on every call, so a provider that fails mid-cycle costs a retry instead of the cycle (and, for reflection, a paid proof).
+  // Keyless endpoints that answered when last measured (2026-11-28): ethereum-rpc.publicnode.com (calls, logs to 10k blocks, no proofs), rpc.mevblocker.io (calls, logs, proofs
+  // at any depth; rate-limits the address every Render service shares), mainnet.rpc.buidlguidl.com (calls, logs to 10k, proofs within 128 blocks), eth.drpc.org (calls and
+  // recent proofs, no logs on the free tier), 1rpc.io/eth (calls only, logs to 50 blocks). Not defaults: a keyed gateway over its plan's quota (Tenderly answers 403), 0xrpc.io
+  // (no longer resolves), eth-mainnet.public.blastapi.io (429 within a burst).
+  rpcUrls: [req('RPC_URL'), ...opt('RPC_URLS_FALLBACK', 'https://rpc.mevblocker.io,https://mainnet.rpc.buidlguidl.com,https://eth.drpc.org,https://1rpc.io/eth')
     .split(',').map((u) => u.trim()).filter(Boolean)]
     .filter((u, i, a) => a.indexOf(u) === i),
   // Independent confirmation endpoint for the reflection attest ack — deliberately NOT part of rpcUrls
   // above, so it can never be the same provider whose receipt is being cross-checked (see chain.js
-  // verifyClient). Default assumes RPC_URL is a third-party gateway; override if RPC_URL is already this.
-  reflectionVerifyRpcUrl: opt('REFLECTION_VERIFY_RPC_URL', 'https://ethereum-rpc.publicnode.com'),
+  // verifyClient). Default assumes RPC_URL is not this one (the default read primary is ethereum-rpc.publicnode.com); override if it is.
+  reflectionVerifyRpcUrl: opt('REFLECTION_VERIFY_RPC_URL', 'https://mainnet.rpc.buidlguidl.com'),
   // Private submission endpoint for settle txs so the proof isn't exposed in the public mempool (a searcher can
   // otherwise copy it, land it first as msg.sender to steal the bound fee, and revert our tx). Flashbots Protect
   // routes straight to builders AND drops reverting txs (no wasted gas on a lost race). Reads stay on rpcUrl.
@@ -253,6 +262,13 @@ export const CFG = {
   vastApiKey: opt('VAST_API_KEY', ''),
   vastHoursWarn: num('VAST_HOURS_WARN', 48),
   vastHoursCritical: num('VAST_HOURS_CRITICAL', 12),
+  praxisUrl: opt('PRAXIS_URL', 'https://tacit-praxis-ceremony.onrender.com').replace(/\/$/, ''),
+  praxisStallWarnSecs: num('PRAXIS_STALL_WARN_SECS', 2 * 60 * 60),
+  praxisStallCriticalSecs: num('PRAXIS_STALL_CRITICAL_SECS', 3 * 60 * 60),
+  // our own node box and the browser gateway (src/lib/node-box-health.js); NODE_BOX_URL='' turns the check off, NODE_BOX_BTC=1 once Bitcoin is wanted on it
+  nodeBoxUrl: opt('NODE_BOX_URL', 'https://node.tacit.finance').replace(/\/$/, ''),
+  nodeGatewayUrl: opt('NODE_GATEWAY_URL', 'https://tacit-node-gw.onrender.com').replace(/\/$/, ''),
+  nodeBoxBtc: opt('NODE_BOX_BTC', '0') === '1',
   proveFailuresCritical: num('PROVE_FAILURES_CRITICAL', 4),
   proverBoardQuietSecs: num('PROVER_BOARD_QUIET_SECS', 600),
   // The monitor warns on a proof the pool refused from a board worker within this many seconds (two 5-minute runs), not on the lifetime count.
@@ -306,8 +322,21 @@ export const CFG = {
   gasRelayAddr: opt('GAS_RELAY_ADDR', '0x000000197E8f0B64463B2010e568fF42090Af88d'),
   gasRelayMarginBps: num('GAS_RELAY_MARGIN_BPS', 12000),
   gasRelayPollSecs: num('GAS_RELAY_POLL_SECS', 5),
+  // The fee tokens an order may pay in for the relay to send it: FEE_ASSETS (ETH as WETH, USDC, USDT, wstETH), which the settle wallet converts,
+  // and TAC, which it holds. A fee in any other token is not valued. GAS_RELAY_FEE_TOKENS replaces the list (comma-separated addresses).
+  gasRelayFeeTokens: opt('GAS_RELAY_FEE_TOKENS', '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48,0xdAC17F958D2ee523a2206206994597C13D831ec7,0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0,0xA1313eb9f3A445606D9583bcAc3ebeB56a858279')
+    .split(',').map((a) => a.trim().toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a)),
+  // The most gas (limit x price, wei) the gas relay commits to in a UTC day; past it the relay sends no order until the next day.
+  gasRelayDailyWei: BigInt(opt('GAS_RELAY_DAILY_WEI', '50000000000000000')), // 0.05 ETH
+  // TacitShop's private-buy board (worker/src/shop-board.js): fill a paid order, refund a dead one. Off until SHOP_ADDR names the deployed shop.
+  shopAddr: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR', '')) ? opt('SHOP_ADDR', '') : null,
+  shopPollSecs: num('SHOP_POLL_SECS', 15),
+  shopMaxGasWei: BigInt(opt('SHOP_MAX_GAS_WEI', '3000000000000000')),
+  shopDailyWei: BigInt(opt('SHOP_DAILY_WEI', '50000000000000000')), // 0.05 ETH of gas a UTC day for fills and refunds
   openBoard: opt('OPEN_BOARD', '1') === '1',
   openBoardPollSecs: num('OPEN_BOARD_POLL_SECS', 5),
+  // A loop that only sends proofs from the open board and never proves, so a posted proof does not wait behind the proving loops (OPEN_SENDER_LOOP=0 turns it off).
+  openSenderLoop: num('OPEN_SENDER_LOOP', 1) !== 0,
   // Relay fees paid in cTAC are never sold (TAC is never in FEE_ASSETS), so they pile up on the earning wallet.
   // When set, each replenish pass moves that TAC to this reserve once it reaches tacReserveMinWei. Empty = hold.
   tacReserveAddr: opt('TAC_RESERVE_ADDR', ''),
@@ -325,6 +354,9 @@ export const CFG = {
   treasuryTargetDays: num('TREASURY_TARGET_DAYS', 3),
   settleFloorSettles: num('SETTLE_FLOOR_SETTLES', 6),
   settleFloorWei: BigInt(opt('SETTLE_FLOOR_WEI', '0')),                    // 0 = from settleFloorSettles at live gas
+  // What the ordinary moves leave in the settle wallet whatever its floor says (lib/treasury-plan.js): room for a gas spike. 0.03 ETH
+  // pays for a settle up to about 20 gwei.
+  settleCushionWei: BigInt(opt('SETTLE_CUSHION_WEI', '30000000000000000')),
   relayFloorCycles: num('RELAY_FLOOR_CYCLES', 2),
   relayFloorWei: BigInt(opt('RELAY_FLOOR_WEI', '0')),                      // 0 = from relayFloorCycles at live gas
   // The relay wallet's gas a day when the books cannot say (headers and attests): 36M gas, the 2026-10-09..16 measurement.
@@ -495,6 +527,10 @@ export const CFG = {
   // a large one a good machine was still proving. 0 seconds a megabyte is the flat wait.
   btcStateBoardSecsPerMB: num('BTC_STATE_BOARD_SECS_PER_MB', 300),
   btcStateBoardMaxWaitSecs: num('BTC_STATE_BOARD_MAX_WAIT_SECS', 2 * 60 * 60),
+  // A batch no worker has claimed after this long goes to the network (a claimed one keeps the whole wait above). Community machines that prove btc-state claim
+  // within seconds when one is polling and prove a batch in 3 to 5 minutes; the one that sat unclaimed for 81 minutes (2026-11-29) cost the lane that long.
+  // 0 = no cutoff (the whole wait, claimed or not).
+  btcStateBoardUnclaimedSecs: num('BTC_STATE_BOARD_UNCLAIMED_SECS', 10 * 60),
   // The board's limit on a btc-state input (worker/src/prover-board.js maxStdinBytesByProgram). A batch over it is asked for again
   // with fewer blocks (lib/block-cap.js), unless someone waits on the attest; 0 sends it to the network as before.
   btcStateBoardMaxBytes: num('BTC_STATE_BOARD_MAX_BYTES', 16 * 1024 * 1024),
@@ -531,7 +567,7 @@ export const CFG = {
   sourceProofRpc: opt('SOURCE_PROOF_RPC', ''), // falls back to sourceExecutionRpc inside eth_prove if unset
   // eth_prove takes one execution RPC; before each run the first of SOURCE_EXECUTION_RPC and these that serves the
   // run's getLogs window and getProof is the one it gets (lib/rpc-pick.js), so one provider throttling doesn't fail it.
-  sourceExecutionRpcsFallback: opt('SOURCE_EXECUTION_RPCS_FALLBACK', 'https://rpc.mevblocker.io,https://0xrpc.io/eth,https://eth.drpc.org,https://ethereum-rpc.publicnode.com')
+  sourceExecutionRpcsFallback: opt('SOURCE_EXECUTION_RPCS_FALLBACK', 'https://rpc.mevblocker.io,https://mainnet.rpc.buidlguidl.com,https://ethereum-rpc.publicnode.com,https://eth.drpc.org')
     .split(',').map((u) => u.trim()).filter(Boolean),
   ethCallOutbox: opt('ETH_CALL_OUTBOX', ''),
   ethProveDeployBlock: opt('DEPLOY_BLOCK', ''), // first-run-only lower bound; ignored once state_path() exists
@@ -788,7 +824,7 @@ export const CFG = {
   pmDeployBlock: num('PM_DEPLOY_BLOCK', 26033835),
 
   // ── .wei name registration activity (src/points-indexer.js's scanWeinameCycle) ──
-  // A sixth way to earn points: registering a .wei name through zRouter (NameNFT). Mainnet only. Unlike
+  // A sixth way to earn points: registering a .wei name through zRouter or, for several years at once, WeiTerms. Mainnet only. Unlike
   // wrap/sweep, this ETH is spent for good — NameNFT keeps it, there's no round trip — so it's scored
   // immediately with no gaming mitigation needed. A free .id.wei name costs 0 and so earns 0 automatically.
   pointsBasePerWeiname: num('POINTS_BASE_PER_WEINAME', 1000),
@@ -866,6 +902,8 @@ export const CFG = {
   pointsCategoryShareCaps: opt('POINTS_CATEGORY_SHARE_CAPS', ''),
   // The activities whose ETH an address counts only net of what the EVM pool paid it that day, from a day forward (lib/points-engagement.js): "20782:evmpooldeposit".
   pointsNetOfPayouts: opt('POINTS_NET_OF_PAYOUTS', ''),
+  pointsExcludeAddresses: opt('POINTS_EXCLUDE_ADDRESSES', ''),
+  pointsSwapFeeWeight: opt('POINTS_SWAP_FEE_WEIGHT', ''),
   // Reserved budgets (src/lib/points-budgets.js): from a day forward, named groups of activities are each set aside a share of the day's
   // pot and paid at a TAC-per-point ceiling of their own, and whatever a group does not use goes back to the rest:
   // "20747:retention=holding+cbtchold@0.25/0.02,use=zswapeth+cusdmint@0.15/0.01;20790:off". Empty means one pro-rata split of the day.
@@ -972,6 +1010,28 @@ export const CFG = {
   pointsMineSchedule: opt('POINTS_MINE_SCHEDULE', ''),
   pointsMinePocket: opt('POINTS_MINE_POCKET_WEI', ''),
   pointsMineEndSec: opt('POINTS_MINE_END_SEC', ''),
+  // The Tacit Praxis ceremony's points: the same shape as proof mining with its own pocket and credit ids (pc:), off unless all four
+  // are set. POINTS_CEREMONY_FEED is the ceremony proxy's GET /api/credits (one credit per address, CEREMONY_POINTS points each);
+  // with "<day>:daily=<TAC>,cap=<TAC per point>" a cap of 0.05 at 100 points pays 5 TAC a contribution while the day's amount is enough.
+  pointsCeremonyFeed: opt('POINTS_CEREMONY_FEED', ''),
+  pointsCeremonySchedule: opt('POINTS_CEREMONY_SCHEDULE', ''),
+  pointsCeremonyPocket: opt('POINTS_CEREMONY_POCKET_WEI', ''),
+  pointsCeremonyEndSec: opt('POINTS_CEREMONY_END_SEC', ''),
+  // tETH held on Bitcoin (lib/points-btchold-service.js): the same shape as proof mining with its own pocket and credit ids (tb:), off unless the schedule, the
+  // pocket and the end time are set. POINTS_TETHBTC_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off", a point being 0.001 tETH held for a day.
+  // POINTS_TETHBTC_API is tacit-api: the reflection's live set and the Bitcoin reads that check registered notes.
+  pointsTethbtcSchedule: opt('POINTS_TETHBTC_SCHEDULE', ''),
+  pointsTethbtcPocket: opt('POINTS_TETHBTC_POCKET_WEI', ''),
+  pointsTethbtcEndSec: opt('POINTS_TETHBTC_END_SEC', ''),
+  pointsTethbtcApi: opt('POINTS_TETHBTC_API', 'https://api.tacit.finance'),
+  // Back pay, once, for tETH already held there before the campaign: "<day>:daily=<TAC budget>,cap=<TAC per point>". Holders join by the end of that UTC day and still
+  // hold through it; each whole day a note was held before the campaign's first earning day is a point per 0.001 tETH. Paid after the day, from a budget of its own.
+  pointsTethbtcBack: opt('POINTS_TETHBTC_BACK', ''),
+  // tETH put in the Bitcoin tETH pool (lib/points-btcpool.js): the same shape again with its own schedule, pocket and credit ids (tbl:), ending when the held-tETH
+  // campaign does (POINTS_TETHBTC_END_SEC) and reading through POINTS_TETHBTC_API. A point is 0.001 tETH a deposit's share can take out, held for a day.
+  pointsTethbtcLpSchedule: opt('POINTS_TETHBTC_LP_SCHEDULE', ''),
+  pointsTethbtcLpPocket: opt('POINTS_TETHBTC_LP_POCKET_WEI', ''),
+  pointsTethbtcLpPool: opt('POINTS_TETHBTC_LP_POOL', 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79'),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),

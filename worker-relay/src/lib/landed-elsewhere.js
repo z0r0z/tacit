@@ -1,3 +1,5 @@
+import { keccak256, toHex } from 'viem';
+
 // Finds the transaction that already did a job's work on chain.
 //
 // A settle pays its bound fee to whoever sends it, and the proof alone decides what the settle does, so a copy of
@@ -6,10 +8,11 @@
 // reported settled with that transaction, not failed because our own transaction had nothing left to do.
 //
 // findCarrier looks through the pool's logs from `fromBlock` to the head, newest first, for a successful
-// transaction whose calldata carries every needle (hex: a proof's public values, or a job's sealed memos). The
-// calldata is what the pool executed, whether the pool was called directly or through a contract, so a match on
-// the public values is a match on the whole op. Bounded by `maxTxs` distinct transactions read.
-export async function findCarrier({ client, pool, needles, fromBlock, maxTxs = 60, chunk = 5000n }) {
+// transaction whose calldata carries every needle (hex: a proof's public values, or a job's sealed memos), and that
+// ran them: sent to the pool itself, or a relayer batch whose Relayed event counts every call as run. Through any
+// other contract the calldata need not be what the pool was given, so there the pool's own logs in the receipt
+// must carry every needle (a settle's memos are logged). Bounded by `maxTxs` distinct transactions read.
+export async function findCarrier({ client, pool, needles, fromBlock, maxTxs = 60, chunk = 5000n, relayer = RELAYER }) {
   const want = (needles || []).map((n) => String(n || '').replace(/^0x/i, '').toLowerCase()).filter((n) => n.length >= 64);
   if (!want.length) return null;
   const head = await client.getBlockNumber();
@@ -27,11 +30,37 @@ export async function findCarrier({ client, pool, needles, fromBlock, maxTxs = 6
       const input = String(tx.input || '').toLowerCase();
       if (!want.every((n) => carries(input, n))) continue;
       const r = await client.getTransactionReceipt({ hash: h });
-      if (r.status === 'success') return h;
+      if (r.status === 'success' && ran(tx, r, input, want, pool, relayer)) return h;
     }
     if (lo === floor) break;
   }
   return null;
+}
+
+// TacitRelayer: relaySettle and relaySettleSeeded take the call list first and second; Relayed(address,address,uint256,uint256) logs the calls asked and run.
+const RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+const RELAY_CALLS_AT = { fcccb833: 0, e2b28725: 1 };
+const RELAYED = keccak256(toHex('Relayed(address,address,uint256,uint256)'));
+const lower = (x) => String(x || '').toLowerCase();
+
+function relayedAll(input, receipt, relayer) {
+  const at = RELAY_CALLS_AT[input.slice(2, 10)];
+  if (at === undefined) return false;
+  const word = (i) => BigInt('0x' + (input.slice(10 + i * 64, 10 + i * 64 + 64) || '0'));
+  const off = word(at);
+  if (off % 32n || off > BigInt(input.length)) return false;
+  const n = word(Number(off / 32n));
+  const ev = (receipt.logs || []).find((l) => lower(l.address) === lower(relayer) && lower(l.topics?.[0]) === RELAYED);
+  const d = lower(ev?.data).replace(/^0x/, '');
+  return n > 0n && d.length >= 128 && BigInt('0x' + d.slice(0, 64)) === n && BigInt('0x' + d.slice(64, 128)) === n;
+}
+
+function ran(tx, receipt, input, want, pool, relayer) {
+  const to = lower(tx.to);
+  if (to === lower(pool)) return true;
+  if (to === lower(relayer) && relayedAll(input, receipt, relayer)) return true;
+  const logged = (receipt.logs || []).filter((l) => lower(l.address) === lower(pool)).map((l) => lower(l.data).replace(/^0x/, ''));
+  return want.every((n) => logged.some((d) => carries(d, n)));
 }
 
 // Byte-aligned containment: a needle found at an odd hex offset is not the same bytes.
@@ -71,6 +100,23 @@ export function isRateLimited(e) {
     if (x.status === 429 || RATE_LIMITED.test(String(x.details || '')) || RATE_LIMITED.test(String(x.shortMessage || '')) || RATE_LIMITED.test(String(x.message || ''))) return true;
   }
   return false;
+}
+
+// A settle that never got a verdict: the node could not be reached, or answered with a fault of its own (viem's HttpRequestError and TimeoutError, or the generic
+// "RPC Request failed." / "HTTP request failed." a provider's outage or quota gives), with nothing broadcast and no revert named. Acking that as a revert ends the
+// job for good (2026-11-28 a burst of "RPC Request failed." failed a holder's note split with "settle reverted"); the op itself was never judged, so it is tried again.
+// Anything the chain or an endpoint judged about the transaction (a revert, a nonce, a fee, funds, an already-known copy) is a verdict and stays one.
+const TX_VERDICT = /revert|nonce|underpriced|insufficient|already known|known transaction|exceeds|intrinsic|invalid (sender|signature|transaction)|max fee|gas (limit|too)|pending block/i;
+const NODE_DOWN = /RPC Request failed|HTTP request failed|took too long|timed? ?out|fetch failed|internal error|header not found|missing trie|temporarily unavailable|service unavailable|bad gateway|gateway time-?out|econn|enotfound|etimedout|socket hang up|network (error|request failed)/i;
+export function isTransportFailure(e) {
+  if (!e || e.revertSelector || (Array.isArray(e.broadcastHashes) && e.broadcastHashes.length)) return false;
+  let down = isRateLimited(e);   // every endpoint asking us to slow down is the same kind of answer: nothing was judged
+  for (let x = e, d = 0; x && d < 8; x = x.cause, d++) {
+    const text = `${x.shortMessage || ''} ${x.details || ''} ${x.message || ''}`;
+    if (TX_VERDICT.test(text)) return false;
+    if (x.name === 'HttpRequestError' || x.name === 'TimeoutError' || x.status >= 500 || NODE_DOWN.test(text)) down = true;
+  }
+  return down;
 }
 
 // Which routes a settle may be offered to. A route that simulates the transaction and drops it when it would revert (Flashbots Protect, MEV Blocker) cannot waste the relay's gas;

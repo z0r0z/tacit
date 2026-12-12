@@ -14,6 +14,11 @@ const hexToBytes = (h) => {
   return a;
 };
 const bytesToHex = (b) => '0x' + [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+// A wire point may use the compact SEC1 form (05 ‖ x, the even-y point), which the guest reads. Only the parse maps it;
+// signed messages and challenges that hash the encoding keep the bytes as they came.
+const sec1 = (h) => String(h).replace(/^(0x)?05(?=[0-9a-fA-F]{64}$)/, (_, x) => (x || '') + '02');
+
 const cat = (arrs) => {
   const t = arrs.reduce((n, a) => n + a.length, 0);
   const o = new Uint8Array(t);
@@ -743,7 +748,7 @@ export function makeBurnDepositKit({ secp, keccak256, sha256 }) {
     return { c0Compressed: cetch.c0Compressed, mintAuthority: cetch.mintAuthority };
   };
 
-  const decompress = (cHex) => { try { return secp.ProjectivePoint.fromHex(strip(cHex)); } catch { return null; } };
+  const decompress = (cHex) => { try { return secp.ProjectivePoint.fromHex(sec1(strip(cHex))); } catch { return null; } };
   const commitmentHashCompressed = (cHex) => { const { cx, cy } = pool.decompressCommitment(cHex); return pool.commitmentHash(cx, cy); };
   const bip340Verify = (sigHex, msgBytes, pxHex) => verifySchnorr(hexToBytes(sigHex), msgBytes, hexToBytes(pxHex));
   const verifyRange = (points, rpHex) => {
@@ -854,6 +859,9 @@ export function makeBurnDepositKit({ secp, keccak256, sha256 }) {
     if (!eqBytes(merklePathRoot(cbTxid, cbTxidSiblings, 0), txidRoot)) return 'no';
     const cc = coinbaseCommitment(coinbase);
     if (!cc) return coinbaseCommitmentOutput(coinbase) ? 'abort' : 'no';
+    // A block's two trees have one depth: the wtxid path is as long as the coinbase's, and the index is a position within it.
+    const depth = cbTxidSiblings.length;
+    if (wtxidSiblings.length !== depth || (txIndex >>> 0) >= 2 ** Math.min(depth, 32)) return 'no';
     const wroot = merklePathRoot(dsha(tx), wtxidSiblings, txIndex);
     return eqBytes(dsha(cat([wroot, cc.reserved])), cc.commitment) ? 'ok' : 'no';
   }
@@ -864,7 +872,7 @@ export function makeBurnDepositKit({ secp, keccak256, sha256 }) {
         : bppRangeVerify(compressedList.map((c) => bppPoint(c)), proof);
     } catch { return false; }
   }
-  const pointOk = (c33) => { try { secp.ProjectivePoint.fromHex(bytesToHex(c33).slice(2)); return c33.length === 33; } catch { return false; } };
+  const pointOk = (c33) => { try { secp.ProjectivePoint.fromHex(sec1(bytesToHex(c33).slice(2))); return c33.length === 33; } catch { return false; } };
   const chCompressed = (c33) => (pointOk(c33) ? commitmentHashCompressed(bytesToHex(c33)).toLowerCase() : null);
   const opKey = (txid, vout) => pool.outpointKey(bytesToHex(txid), vout >>> 0).toLowerCase();
   function parseBlob(b) {
@@ -954,7 +962,7 @@ export function makeBurnDepositKit({ secp, keccak256, sha256 }) {
       if (p.inputCommitments.length !== ins.length) return null;
       if (p.outputVouts.length !== cx.commitments.length) return null;
       if (!p.inputCommitments.every(pointOk)) return null;
-      const inputPoints = p.inputCommitments.map((c) => secp.ProjectivePoint.fromHex(bytesToHex(c).slice(2)));
+      const inputPoints = p.inputCommitments.map((c) => secp.ProjectivePoint.fromHex(sec1(bytesToHex(c).slice(2))));
       let conserves = false;
       try {
         conserves = pool.verifyCxferConservation({

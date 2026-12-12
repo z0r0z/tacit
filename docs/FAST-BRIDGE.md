@@ -155,7 +155,7 @@ lock), and a bridge that ends is said once. `?fast=0` turns the preference off i
   arriving together cannot both be given what is left for one. A reservation is extended once, by a transaction that pays the take, and one
   transaction stands for one quote.
 - A lock is made from a pool note of exactly the amount. When there is none, one is cut from a larger note, once, and
-  the tries that follow are spaced by growing waits, since each reads the wallet's notes.
+  the tries that follow are spaced by waits that grow to a minute, since each reads the wallet's notes.
 - No claim is built with less than `minClaimSecs` left before the deadline: a claim that is sent and misses the
   deadline still publishes `t`.
 - Time on Ethereum is the latest block's timestamp. The Ethereum locker refunds only after the deadline plus a margin,
@@ -248,6 +248,27 @@ needed. The wait is paid once, when the TAC is made ready, not when it moves.
 
 Each machine takes its chain access as arguments (`ctx`, documented in its header), keeps one JSON record per swap,
 and advances with `step(record)`.
+
+## A price for a history the proof cannot follow (prototype, not live)
+
+A provider that screens refuses a note whose history the bridge's proof cannot follow (a pool or farm trade, an exit from the shielded pool), because it
+rebalances by bridging home and could not bridge that note back. It may still take such a note for a price: `lineageBps` in its terms, a rate on the amount
+kept on top of its fee. A provider that takes any TAC (`anyTac`) needs none, and says nothing of it.
+
+- **Terms and ad.** `lineageBps` (an integer, 1 to 10000) is in the signed ad and `/info` of a provider that screens and names a price; `termsOf` reads it
+  as `terms.lineageBps` (null otherwise). It is an ad member (`AD_MEMBERS`), so a page that does not know it does not list that provider: see Rollout.
+- **Quote.** `POST /quote { amount, lineage: true }` answers a quote priced with the rate on top, sealed as version `02` (the version byte is under the MAC,
+  so a plain quote cannot be turned into one that passes the screen). A provider with no rate refuses to quote it.
+- **Screen.** A lock for a version-02 quote is let through for a note the proof cannot follow (`lineageScreen(inputs, { lineage })`); a note that could not
+  be read still asks again, so a price never buys a guess.
+- **Page.** When every provider turns a history away, the page asks those that name a price for it (`quoteAll(..., { lineage: true })`), shows the quote with
+  a line saying why it costs more, and locks as for any quote (`takesAny` is true for a lineage quote). The press asks again at the same kind of price.
+- **Rollout.** Ads with an unknown member are hidden from a page that does not know it, so the order is: ship the page and the board's `AD_MEMBERS` first, let
+  the cached pages age out (the service worker updates within a visit or two), and only then let providers advertise `lineageBps`. Nothing advertises it yet.
+- **Provider setting.** In the `/fast/` provider panel, with "Take TAC that came out of the shielded pool" switched off, an "Extra fee for them, %" field appears (0.01 to 50, two places; blank keeps refusing). It is kept for the key and sent with the start, and the ad and `/info` then carry `lineageBps`. The LP daemon takes any TAC and has no such switch, so it needs none.
+- **Not done.** The Bridge tab's use of a lineage quote
+  (`dapp/fast/route.js` still says "the providers online do not take this note's history"), and what a provider does with the notes it then holds (they can
+  only be traded on Bitcoin: the notes buyer, or its own book).
 
 ## Known limits
 

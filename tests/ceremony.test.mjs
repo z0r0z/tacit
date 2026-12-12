@@ -29,7 +29,7 @@
 //
 // Approach: drive the worker's default fetch handler with constructed
 // Request objects against a stubbed REGISTRY_KV / UPLOAD_KV pair, with a
-// global fetch mock that returns canned Pinata IpfsHash responses. No real
+// global fetch mock that answers Filebase S3 PUTs with a canned CID. No real
 // IPFS, no real network — the test is deterministic.
 //
 // Run: `node ceremony.test.mjs`
@@ -92,35 +92,13 @@ function makeKv() {
   };
 }
 
-// ---- Pinata fetch stub ----
-// Returns the CIDv1 raw sha2-256 of the uploaded bytes, which the worker
-// recomputes and requires to match. Every pin is logged so CAS-race tests
-// can confirm the loser's pin still happened (we don't hide the wasted-pin
-// cost — see worker handleCeremonyContribute comment) but didn't land in KV
-// state.
-let _pinCount = 0;
-const _pinLog = [];
-const _B32 = 'abcdefghijklmnopqrstuvwxyz234567';
-async function rawCidV1(bytes) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  const cidBytes = new Uint8Array([0x01, 0x55, 0x12, 0x20, ...digest]);
-  let bits = 0, value = 0, out = '';
-  for (const b of cidBytes) {
-    value = (value << 8) | b; bits += 8;
-    while (bits >= 5) { out += _B32[(value >>> (bits - 5)) & 31]; bits -= 5; }
-  }
-  if (bits > 0) out += _B32[(value << (5 - bits)) & 31];
-  return 'b' + out;
-}
-function mockPinataFetch() {
+// ---- Filebase fetch stub ----
+// Answers every S3 PUT with a canned CID in `x-amz-meta-cid`; every PUT is
+// logged so tests can check what was pinned and where.
+const _filebaseLog = [];
+function mockFilebaseFetch() {
   globalThis.fetch = async (urlOrReq, init = {}) => {
     const url = typeof urlOrReq === 'string' ? urlOrReq : urlOrReq.url;
-    if (url.includes('api.pinata.cloud/pinning/pinFileToIPFS')) {
-      _pinCount += 1;
-      const cid = await rawCidV1(await init.body.get('file').arrayBuffer());
-      _pinLog.push(cid);
-      return new Response(JSON.stringify({ IpfsHash: cid }), { status: 200 });
-    }
     if (url.startsWith('https://s3.filebase.com/')) {
       _filebaseLog.push({ url, method: init.method, auth: !!init.headers?.Authorization, size: init.body?.byteLength ?? init.body?.length });
       return new Response(null, { status: 200, headers: { 'x-amz-meta-cid': `QmFilebase${_filebaseLog.length}` } });
@@ -128,8 +106,7 @@ function mockPinataFetch() {
     throw new Error(`unmocked fetch: ${url}`);
   };
 }
-const _filebaseLog = [];
-mockPinataFetch();
+mockFilebaseFetch();
 
 // ---- Env builder ----
 // Use `_NO_TOKEN_` sentinel rather than `undefined` so callers can explicitly
@@ -141,7 +118,9 @@ function makeEnv({ token } = {}) {
   const env = {
     REGISTRY_KV: makeKv(),
     UPLOAD_KV: makeKv(),
-    PINATA_JWT: 'fake-jwt',
+    FILEBASE_KEY: 'k'.repeat(20),
+    FILEBASE_SECRET: 's'.repeat(40),
+    FILEBASE_BUCKET: 'bucket',
     DAILY_LIMIT: '1000',
     ALLOWED_ORIGINS: '*',
   };
@@ -343,18 +322,45 @@ await test('init: success records state with contribution_count=0 and a genesis 
   return ar.attestations.length === 1 && ar.attestations[0].index === 0;
 });
 
-await test('init: with Filebase configured, inline files pin to Filebase and Pinata is not used', async () => {
+await test('init: inline files pin to Filebase', async () => {
   const env = makeEnv();
-  delete env.PINATA_JWT;
-  Object.assign(env, { FILEBASE_KEY: 'k'.repeat(20), FILEBASE_SECRET: 's'.repeat(40), FILEBASE_BUCKET: 'bucket' });
-  const pinsBefore = _pinCount;
   const logBefore = _filebaseLog.length;
   const res = await postInit(env, { token: env.CEREMONY_INIT_TOKEN, initiator: 'alice' });
   if (res.status !== 200) return false;
   const body = await res.json();
   const puts = _filebaseLog.slice(logBefore);
-  return _pinCount === pinsBefore && puts.length === 3 && puts.every((p) => p.method === 'PUT' && p.auth && p.url.includes('/bucket/ceremony/'))
+  return puts.length === 3 && puts.every((p) => p.method === 'PUT' && p.auth && p.url.includes('/bucket/ceremony/'))
     && body.state.head_cid.startsWith('QmFilebase');
+});
+
+await test('init: 500 when no pin provider is configured', async () => {
+  const env = makeEnv();
+  delete env.FILEBASE_KEY; delete env.FILEBASE_SECRET; delete env.FILEBASE_BUCKET;
+  const logBefore = _filebaseLog.length;
+  const res = await postInit(env, { token: env.CEREMONY_INIT_TOKEN });
+  return res.status === 500 && _filebaseLog.length === logBefore;
+});
+
+await test('upload-token route is gone (404, nothing fetched)', async () => {
+  const env = makeEnv();
+  await postInit(env, { token: env.CEREMONY_INIT_TOKEN });
+  const logBefore = _filebaseLog.length;
+  const res = await worker.default.fetch(new Request(`http://localhost/ceremony/${CIRCUIT_HASH}/upload-token`, { method: 'POST', body: '{}' }), env);
+  return res.status === 404 && _filebaseLog.length === logBefore;
+});
+
+await test('contribute: a zkey_cid without a zkey file is refused (400)', async () => {
+  const env = makeEnv();
+  const init = await postInit(env, { token: env.CEREMONY_INIT_TOKEN });
+  const head = (await init.json()).state.head_cid;
+  const tok = await enqueueHead(env);
+  const fd = new FormData();
+  fd.append('zkey_cid', 'bafkrei' + 'a'.repeat(52));
+  fd.append('prev_cid', head);
+  fd.append('contributor_name', 'alice');
+  const res = await worker.default.fetch(new Request(`http://localhost/ceremony/${CIRCUIT_HASH}/contribute?queue_token=${tok}`, { method: 'POST', body: fd }), env);
+  const body = await res.json();
+  return res.status === 400 && /"zkey" \(file\)/.test(body.error);
 });
 
 await test('init: second init on same circuit_hash returns 409 (no overwrite)', async () => {
@@ -384,7 +390,7 @@ await test('contribute: 404 when ceremony not initialized', async () => {
 // /contribute requires a bulletproof envelope proving the contributor
 // wallet holds ≥ 1 TAC on mainnet, which the worker verifies by hitting
 // commitmentForUtxo + apiJson(/tx/...) + chainOutspendProbe + fetchTipHeight.
-// The current test harness mocks only Pinata, so these on-chain probes all
+// The current test harness mocks only Filebase, so these on-chain probes all
 // fail and the worker rejects with 403 before reaching the success path.
 //
 // Wire-format + crypto-path parity is covered by

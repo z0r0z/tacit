@@ -1,6 +1,7 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=41394526';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
 import { declinedWords } from '/wallet-prompts.js';
-import { esc } from '/trade/sheet.js?cb=d857446c';
+import { esploraGet } from '/esplora-route.js';
+import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { rpc, RPCS, $, short, fmtUnits } from '/trade/util.js?cb=9c8b4133';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { bodyType } from '/trade/rpc.js';
@@ -75,8 +76,11 @@ const W = conn.W;
 $('#wallet-chip').hidden = false;
 
 const get = (url) => fetch(url, { signal: AbortSignal.timeout(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const BTC_API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', BTC_NODES = ['https://blockstream.info/api', 'https://mempool.space/api'];
+const BTC_API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', BTC_NODES = ['https://blockstream.info/api', 'https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api'];
 async function esplora(path, text = false) {
+  // a job's own transaction goes through the private route and fails when the road does; it is not asked of the explorers in the open (dapp/esplora-route.js). A transaction the explorer does not know is null, as before.
+  const routed = await esploraGet(path, text ? 'text' : 'json').catch((e) => { if (e.status === 404) return { value: null, none: true }; throw new Error('explorers'); });
+  if (routed) return routed.none ? null : { data: text ? String(routed.value).trim() : routed.value };
   let missing = 0;
   for (const base of BTC_NODES) {
     try { const r = await fetch(base + path, { signal: AbortSignal.timeout(12e3) }); if (r.ok) return { data: text ? (await r.text()).trim() : await r.json() }; if (r.status === 404) missing++; } catch { }
@@ -85,7 +89,7 @@ async function esplora(path, text = false) {
   throw new Error('explorers');
 }
 let burnKit = null;
-const readKit = () => (burnKit ||= Promise.all([import('/burn-deposit-bitcoin.js?cb=5a017049'), import('/confidential-crosslane-guard.js?cb=1f92a331')]));
+const readKit = () => (burnKit ||= Promise.all([import('/burn-deposit-bitcoin.js?cb=6a848b1f'), import('/confidential-crosslane-guard.js?cb=1f92a331')]));
 const tripDeps = {
   look: async (txid) => {
     const j = await esplora(`/tx/${txid}`);

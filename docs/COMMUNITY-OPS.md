@@ -96,6 +96,10 @@ two places, and either one alone is enough:
   the latest block's time. Of those, the runner takes the oldest whose fee pays its gas with `MARGIN_BPS` to
   spare: first at 600,000 gas, then again at the job's own estimate. A job the pool refuses in simulation is passed
   over for ten minutes.
+- **A send that is not included.** The runner waits up to three minutes, and no longer once the settle would revert
+  (another sender got there first). A job whose send was not included is passed over for a minute, then sent again at
+  the same unused nonce with higher fees, and an earlier send that lands late is still reported. The log names the job
+  being passed over and until when. No restart is needed.
 - **What a fee is worth.** tETH legs at their face value in ETH. TAC legs at 80% of the TAC/tETH pool's spot price,
   read from the pool's reserves at most once a minute. The discount covers the price risk of being paid in TAC.
   Moving that price far enough to fool a sender costs more than the gas a sender could lose.
@@ -170,7 +174,7 @@ curl -fsSL https://tacit.finance/prove.sh | sh -s -- --uninstall      # stop it 
 [tacit prove](https://tacit.finance/prove/) gives the same command with your address filled in, then starts and pauses the installed prover and shows the
 proof under way and what the address has earned (it talks to `tacit-prover` on 127.0.0.1: `GET /mine`, `POST /mine {miner, on}`, kept in
 `~/.tacit-prover/mine.json`). [`dapp/prove.sh`](../dapp/prove.sh) picks the build
-for the machine (an Apple-silicon Mac or x86-64 Linux; on Windows, run it inside WSL 2, see [On Windows](../contracts/sp1/confidential/device-prover/README.md#on-windows)), downloads the release it pins and runs nothing from it unless the
+for the machine (an Apple-silicon Mac, or x86-64 or arm64 Linux; on Windows, run it inside WSL 2, see [On Windows](../contracts/sp1/confidential/device-prover/README.md#on-windows)), downloads the release it pins and runs nothing from it unless the
 archive's sha256 is the pinned one, puts the program in `~/.tacit-prover/bin`, and sets it to start at login (a launchd agent, or a systemd user unit). Run
 again, it updates the program and keeps the address. Cutting a new release means `node tools/prove-pins.mjs tacit-prover-vX.Y.Z`, which writes its sums into the script.
 

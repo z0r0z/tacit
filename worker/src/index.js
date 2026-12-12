@@ -74,7 +74,7 @@
 // (~3000 txs each) burn far more subrequests than near-empty signet blocks.
 //
 // Secrets (set via `wrangler secret put`):
-//   PINATA_JWT     — Pinata API JWT for image uploads
+//   FILEBASE_KEY / FILEBASE_SECRET / FILEBASE_BUCKET — Filebase S3 credentials for IPFS pinning
 //   FAUCET_PRIV    — 64-hex signet wallet privkey for the auto-faucet
 //
 // All trust-bearing logic stays in the dApp (rangeproof, kernel sig, recursive
@@ -85,31 +85,39 @@ import { sha256 } from '@noble/hashes/sha256';
 import { ripemd160 } from '@noble/hashes/ripemd160';
 import { hmac } from '@noble/hashes/hmac';
 import { ipBucket } from './ip-bucket.js';
+import { reserve as kvReserve, credit as kvCredit, release as kvRelease } from './kv-counter.js';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { bech32, bech32m } from '@scure/base';
 import { buildScanReflectionAttester } from './reflection-attest.js';
 import { buildTreeLevels } from './merkle-levels.js';
-import { burnsAwaitingBundle } from './pending-burns.js';
+import { burnsAwaitingBundle, burnSweepOrder, mintsHere } from './pending-burns.js';
+import { makeOwnBlockReads } from './own-blocks.js';
 import { handleFarm, farmActivityTick } from './farm-program.js';
 import { buildConfidentialSettler, FREE_POSTED_TYPES } from './confidential-settle.js';
-import { pvDeadline, pvFees, settleCalldata as openSettleCalldata, carriesPublicValues, checkPostedShape } from './confidential-open.js';
+import { pvDeadline, pvFees, settleCalldata as openSettleCalldata, carriesPublicValues, ranBy, checkPostedShape } from './confidential-open.js';
 import { passesFloor, feeAssetOf, floorInFeeUnits, totalFee, decodePoolState, ammUsdPerUnitBest, AMM_PRICE_DEFAULTS, FEELESS_TYPES } from './relay-quote.js';
 import { makeMetrics, handleMetricEvent, handleMetricsGet } from './metrics.js';
 import { makeConfidentialIndex } from './confidential-index.js';
+import { callsRan } from '../../dapp/confidential-lock-scan.js';
 import { makePoolAnonymity } from './pool-anonymity.js';
 import { makeChainAnonymity } from './chain-anonymity.js';
 import { buildFlow, appendSeries, flowPoint } from './flow-feed.js';
-import { ethStatsBody, pageStatsBody } from './stats-views.js';
+import { ethStatsBody, pageStatsBody, capSeries } from './stats-views.js';
 import { preauthSalesBookBody } from './book-views.js';
 import { buildCrossoutConsumer, crossoutMintLeaf } from './crossout-consumer.js';
 import { makeBoundOffers } from './bound-offers.js';
+import { makeTakePresigs } from './take-presig.js';
 import { buildGovernance } from './governance.js';
-import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
+import { buildZombiSupport } from './zombi-support.js';
+import { discordGateMessage, discordGateAccountMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
 import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
+import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport, netspekText, parsePrState, markPrState, bugReport, bugApprove } from './pr-agent.js';
+import { isModCommand, isModComponent, modCommand, modComponent, handleWatchFlag, handleStray, bugwarnTick, watchStats } from './moderation.js';
 import { makeTacAncestry } from './tac-ancestry.js';
+import { parseSpend as parsePoolSpend } from './btc-shielded-pool.js';
 import { makeOutpointClassifier } from './outpoint-classify.js';
 import { makeTacArchive, ARCHIVE_MAX_ROOTS, ARCHIVE_MAX_IMPORT } from './tac-archive.js';
 import { traceBurnDepositProvenance, rebuiltRawTx } from './burndep-live-tracer.js';
@@ -123,6 +131,8 @@ import { makeBurnDepositTracer } from '../../dapp/burn-deposit-tracer.js';
 import { buildOversight } from './governance-oversight.js';
 import { validateConsumedSource, deriveConsumedSource } from './consumed-source.js';
 import { makeConfidentialPool } from '../../dapp/confidential-pool.js';
+import { ammFollowMatch, ammFollowOpKey, ammFollowRun, ammFollowCheck } from './amm-follow.js';
+import { checkPendingSwap, followedNotes } from './amm-hint.js';
 import { makeConfidentialEvmLog } from '../../dapp/confidential-evm-log.js';
 import { opExpiry } from '../../dapp/confidential-relay.js';
 import { sanitizeLedger, sanitizeBooks, readChain, readTips, buildEconomics } from './relay-economics.js';
@@ -142,6 +152,25 @@ import { buildSaltPool } from './salt-pool.js';
 import { buildOracleProof } from './oracle-proof.js';
 import { ETH_LOG_NODES } from '../../dapp/eth-nodes.js';
 import { makeGasBoard, GAS_RELAY, GAS_RELAY_ADDR } from './gas-relay-queue.js';
+import { makeShopBoard, SHOP_BOARD } from './shop-board.js';
+import { makeNftHoldings } from './nft-holdings.js';
+import { makeNftHistory } from './nft-history.js';
+import { makeShopListings } from './shop-listings.js';
+import { NFT_SETS } from './nft-holdings.js';
+import { makePfpStore } from './profile-pfp.js';
+import { cardMeta } from './nft-meta.js';
+import { makeHttpArt } from './nft-art-http.js';
+import { makeShopSales } from './shop-sales.js';
+import { makeShopMarket } from './shop-market.js';
+import { edgeServe } from './edge-cache.js';
+import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE } from '../../dapp/shop/cards.js';
+import { makeGovernFeed } from './govern-feed.js';
+import { handleQday } from './qday-board.js';
+import { handlePqStats } from './pq-count.js';
+import { sendBotMessageTo as sendBotMessageToChannel, createBotThread } from './nudger.js';
+import { makeShopShelf } from './shop-shelf.js';
+import { SHOP as VANITY_SHOP, FROM_BLOCK as VANITY_FROM } from '../../dapp/shop/shelf.js';
+import { reconcileHoldings } from './nft-reconcile.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
 import { makeBridgeRecover } from '../../dapp/bridge-recover.js';
@@ -264,6 +293,8 @@ const PREAUTH_BIDS_POST_ENABLED = false;
 function watchtowerRegisterEnabled(env) {
   return String(env?.WATCHTOWER_REGISTER_ENABLED ?? '') === 'true';
 }
+const WATCHTOWER_MAX_EXPIRY_SEC = 40 * 86400;   // the page's longest order is 30 days (btc-market.js EXPIRY_CHOICES); a registration may not outlast that by more than a margin
+const WATCHTOWER_FUNDING_REUSE = 5;             // registrations one funding output may back (a bid is placed again at most a few times)
 // 0x60–0x64: trustless ETH↔Tacit bridge.
 const T_CROSSOUT_MINT           = 0x65; // ETH→BTC cross-out mint: reflect a confidential-pool bridge_burn to Bitcoin
 // 0x6C–0x6D: the Bitcoin shielded pool (worker/src/btc-shielded-pool.js).
@@ -666,7 +697,7 @@ const reverseBytes = b => { const r = new Uint8Array(b); r.reverse(); return r; 
 // caller (curl, another server) could already do. This is what lets a third-party page with no fixed
 // origin (an IPFS/web3-gateway-hosted frontend, e.g.) use the relay directly from a browser instead of
 // needing its own backend proxy or a per-deploy entry in ALLOWED_ORIGINS.
-const OPEN_ORIGIN_PATHS = new Set(['/stats', '/flow', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
+const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/stats', '/flow', '/qday/top', '/qday/score', '/qday/alltime', '/pq/stats', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
 // Usage counts (worker/src/metrics.js): one instance per environment, writing to the same store as the rest.
 const _metricsOfEnv = new WeakMap();
 function metricsOf(env) { let m = _metricsOfEnv.get(env); if (!m) { m = makeMetrics({ kv: env.REGISTRY_KV }); _metricsOfEnv.set(env, m); } return m; }
@@ -707,12 +738,15 @@ const POINTS_API_BASE = 'https://tacit-points.onrender.com';
 async function handlePointsProxy(pathname, search, cors) {
   let upstream;
   try {
-    upstream = await fetch(`${POINTS_API_BASE}${pathname}${search}`);
+    // Identical reads in flight together share one request to the service.
+    upstream = await _swrDedupedKick(`points-proxy:${pathname}${search}`, async () => {
+      const r = await fetch(`${POINTS_API_BASE}${pathname}${search}`, { signal: AbortSignal.timeout(15000) });
+      return { status: r.status, body: await r.text() };
+    });
   } catch {
     return jsonResponse({ error: 'points service unavailable' }, 502, { ...cors, 'Cache-Control': 'no-store' });
   }
-  const body = await upstream.text();
-  return new Response(body, { status: upstream.status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  return new Response(upstream.body, { status: upstream.status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 }
 
 // Prover liveness: the prover services post /prover-heartbeat every ~2m; anyone GETs /prover-health.
@@ -867,8 +901,8 @@ function scanReflectionAttesterFor(env, network) {
   let lastEthContentHash = null, lastEthCandidate = null;
   const att = buildScanReflectionAttester(env, {
     deps: { secp, keccak256: keccak_256, sha256 },
-    api: apiText,
-    apiRawBytes,
+    api: _blockReads.text,
+    apiRawBytes: _blockReads.raw,
     network,
     classifyTx: ({ rawHex }) => classifyConfidentialTx(rawHex),
     ethBundleSource: async ({ from, to, blocks }) => {
@@ -992,6 +1026,8 @@ async function recordCrossBlock(env, { jobId, attestedTo, txHash, eth }) {
 // refuses logs up to another's head), and kept newest last in tc:recent ({ to, list }).
 const TACIT_BLOCKS = '0x00000000000a9147ffd8d41d152d730ca5f84e6c', TACIT_BLOCKS_FROM = 26366005;
 const T_TACIT_LANDED = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('Landed(uint256,bytes32,bytes32,address)')));
+// Public nodes that serve debug_traceTransaction.
+const ETH_TRACE_NODES = ['https://eth.drpc.org', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
 // A week of blocks has to fit (the chain page's 7-day figures read it back; a busy day lands ~150): 1200 holds more than a week at that pace.
 export const ROLLUP_KEEP = 1200;
 // The pool and shares a landed block left (public word 18 of its land call: pool ‖ shares, 64 bits each, in units of 1e-8 TAC), from its
@@ -1058,7 +1094,12 @@ export async function rollupList(env) {
     if (missing.length) {
       for (const x of missing) {
         for (const rpc of ETH_LOG_NODES.slice(0, 3)) {
-          try { const ps = tacitPoolSharesOf((await _ethRpcOrThrow(rpc, 'eth_getTransactionByHash', [x.tx]))?.input); if (ps) Object.assign(x, ps); break; } catch { /* the next node */ }
+          try {
+            const t = await _ethRpcOrThrow(rpc, 'eth_getTransactionByHash', [x.tx]);
+            const ps = String(t?.to || '').toLowerCase() === TACIT_BLOCKS ? tacitPoolSharesOf(t.input) : null;
+            if (ps) Object.assign(x, ps);
+            break;
+          } catch { /* the next node */ }
         }
       }
       if (missing.some((x) => x.pool != null)) await kv.put('tc:recent', JSON.stringify(st));
@@ -1997,10 +2038,17 @@ async function handleReflectionWait(req, env, url, cors) {
 }
 // The reflection's status from its persisted record (cached for REFLECTION_STATUS_TTL_MS), for /reflection/status and
 // for the stats reading this API keeps: { body } or { error, status }.
+// The persisted record is several MB: readers that arrive while it is being read share that one read.
+function reflectionScanRaw(env, network) {
+  return _swrDedupedKick(`reflection-scan:${network}`, () => env.REGISTRY_KV.get(`reflection:scan:${network}`));
+}
 async function reflectionStatusBody(env, network) {
   const hit = _reflectionStatusCache.get(network);
   if (hit && Date.now() - hit.at < REFLECTION_STATUS_TTL_MS) return { body: hit.body };
-  const [raw, tipRaw] = await Promise.all([env.REGISTRY_KV.get(`reflection:scan:${network}`), env.REGISTRY_KV.get(`reflection:tip:${network}`)]);
+  return _swrDedupedKick(`reflection-status:${network}`, () => readReflectionStatus(env, network));
+}
+async function readReflectionStatus(env, network) {
+  const [raw, tipRaw] = await Promise.all([reflectionScanRaw(env, network), env.REGISTRY_KV.get(`reflection:tip:${network}`)]);
   if (!raw) return { error: 'no persisted state', status: 404 };
   let s;
   try { s = JSON.parse(raw); } catch { return { error: 'corrupt state', status: 500 }; }
@@ -2015,9 +2063,17 @@ async function reflectionStatusBody(env, network) {
   let awaiting = { count: null, oldestHeight: null };
   try {
     const norm = (t) => String(t || '').replace(/^0x/, '').toLowerCase();
-    const open = (Array.isArray(snap.pendingDepositRecords) ? snap.pendingDepositRecords : []).filter((r) => r && !r.completed && r.burnTxidDisplay);
-    const stored = await Promise.all(open.map((r) => env.REGISTRY_KV.get(`reflection:burndep:${network}:${norm(r.burnTxidDisplay)}`)));
-    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((_, i) => stored[i]).map((r) => r.burnTxidDisplay));
+    const binding = burnBinding(env, network);
+    const open = (Array.isArray(snap.pendingDepositRecords) ? snap.pendingDepositRecords : []).filter((r) => r && !r.completed && r.burnTxidDisplay && mintsHere(r, binding));
+    // one listing of the registered bundles, not one read per open burn
+    const prefix = `reflection:burndep:${network}:`, registered = new Set();
+    for (let cursor, more = open.length > 0; more;) {
+      const page = await env.REGISTRY_KV.list({ prefix, cursor });
+      for (const k of page.keys) registered.add(k.name.slice(prefix.length));
+      cursor = page.list_complete ? undefined : page.cursor;
+      more = !!cursor;
+    }
+    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((r) => registered.has(norm(r.burnTxidDisplay))).map((r) => r.burnTxidDisplay), binding);
   } catch { /* the rest of the status stands without it */ }
   const body = {
     network,
@@ -2132,7 +2188,7 @@ function refreshStats(env) {
     .then(async ({ reading, keep }) => {
       _stats.keep = keep;
       _stats.reading = mergeReadings(_stats.reading, reading);
-      _stats.body = statsJson(_stats.reading);
+      _stats.body = statsJson(capSeries(_stats.reading, { now: Date.now() / 1000 }));   // the served and stored body is capped; the reading in memory stays whole
       _stats.at = Date.now();
       await saveStats(env);
       flowRecord(env);   // the history point is taken beside the reading, never ahead of it: a slow status read must not hold /stats
@@ -2278,21 +2334,27 @@ async function handleReflectionDump(req, env, url, cors) {
 // GET /reflection/live?network= → { height, parts, liveTriples }: the reflection's live set (the notes it tracks) with the other
 // words of its digest, so a wallet checks the set against attestedReflectionDigest() by rebuilding only the set's root (a few
 // hundred KB and tens of milliseconds) rather than the whole state from /reflection/dump. Built once per attested state.
-const _reflectionLiveCache = new Map(); // network -> { raw, body }
+// The answer carries a tag of its bytes: a browser that holds this state already asks with it and is told 304, with no body.
+const _reflectionLiveCache = new Map(); // network -> { raw, body, tag }
 async function handleReflectionLive(req, env, url, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
-  const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+  const raw = await reflectionScanRaw(env, network);
   if (!raw) return jsonResponse({ error: 'no persisted state' }, 404, { ...cors, 'Cache-Control': 'no-store' });
   let hit = _reflectionLiveCache.get(network);
   if (!hit || hit.raw !== raw) {
     const snap = JSON.parse(raw).snapshot;
     const idx = makeScanReflectionIndexer({ secp, keccak256: keccak_256, sha256, swapBatchVk: SWAP_BATCH_VK });
     idx.load(snap);
-    hit = { raw, body: JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples }) };
+    // (the pool registry goes with them: a wallet rebuilds its root against words 11 and 12 and reads a pool from Ethereum's word rather than from a record)
+    const body = JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples, pools: snap.pools || [] });
+    hit = { raw, body, tag: `"${bytesToHex(sha256(new TextEncoder().encode(body))).slice(0, 32)}"` };
     _reflectionLiveCache.set(network, hit);
   }
-  return new Response(hit.body, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10' } });
+  // (weak: the edge compresses the answer, and a weak tag is the one that survives that)
+  const headers = { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10', ETag: `W/${hit.tag}` };
+  const held = (req.headers.get('If-None-Match') || '').split(',').some((t) => t.trim().replace(/^W\//, '') === hit.tag);
+  return new Response(held ? null : hit.body, { status: held ? 304 : 200, headers });
 }
 
 // Owned-notes / membership-witness lookup for Bitcoin-side (reflected) notes — the piece /reflection/dump
@@ -2338,7 +2400,7 @@ async function handleReflectionNoteWitness(req, env, url, cors) {
       nullifiers = body.nullifiers;
     }
   }
-  const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+  const raw = await reflectionScanRaw(env, network);
   if (!raw) return jsonResponse({ error: 'no persisted state' }, 404, { ...cors, 'Cache-Control': 'no-store' });
   // the tree is built once per attested state, as /reflection/live is, not once per request
   let hit = _noteWitnessCache.get(network);
@@ -2644,7 +2706,7 @@ async function buildBurndepBundle({ env, network, noteTxid, noteVout, asset, max
   // where a request that failed at once would be read as a failed trace. A longer rest still ends it (handleBurnDepositTrace answers 202).
   const patient = { waitCoolingMs: 12_000 };
   const res = await traceBurnDepositProvenance({
-    env, apiText: (e, p, o = {}, n) => apiText(e, p, { ...patient, ...o }, n), apiRawBytes: (e, p, n, o = {}) => apiRawBytes(e, p, n, { ...patient, ...o }),
+    env, apiText: (e, p, o = {}, n) => _blockReads.text(e, p, { ...patient, ...o }, n), apiRawBytes: (e, p, n, o = {}) => _blockReads.raw(e, p, n, { ...patient, ...o }),
     network, outpointKey: pool.outpointKey, sha256, trace, maxDepth, deadline,
     note: { txid: noteTxid, vout: noteVout },
     leaves: [{ txid: asset.etch_txid, vout: asset.etch_vout || 0 }],
@@ -3059,7 +3121,7 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
   const anchorHeight = snap && Number.isInteger(snap.attestedHeight) ? snap.attestedHeight : null;
   if (anchorHeight == null) return { status: 409, body: { ok: false, error: 'no reflection state available yet to check against' } };
 
-  const admission = makeBurndepAdmission({ env, api: apiText, apiRawBytes, network, kit, deps });
+  const admission = makeBurndepAdmission({ env, api: _blockReads.text, apiRawBytes: _blockReads.raw, network, kit, deps });
   let enriched, withHeaders;
   const t0 = Date.now();
   let tEnriched = t0, tHeaders = t0;
@@ -3107,6 +3169,9 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
   } });
 }
 
+// The configured binding is the mainnet pool's, so only mainnet burns are judged by it.
+function burnBinding(env, network) { return (network === 'mainnet' && env.REFLECTION_CHAIN_BINDING) || null; }
+
 // Auto-completes pending burn-deposits from pure on-chain data — the same two steps a holder would run
 // themselves (trace, then register), run here so a burn's completion never depends on its original
 // broadcaster's browser session coming back. burndep-broadcast.js's own journal is a convenience for THAT
@@ -3122,16 +3187,19 @@ export async function burnDepositCheckOutcome(env, network, body, hooks = null) 
 // now runs it from the tick, on a waitUntil of its own so a slow trace never holds up the other stages.
 // Options: `checkStored: false` leaves a burn that has any registration alone (the automatic pass, which would otherwise repeat the checks of
 // registrations waiting for the next fold on every tick); `skip(txid)` passes over a burn the caller has just failed on; `build` stands in
-// for buildBurndepBundle in tests.
-async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStored = true, skip = null, build = buildBurndepBundle } = {}) {
-  const result = { network, attempted: 0, registered: 0, skipped: 0, checked: 0, errors: [] };
+// for buildBurndepBundle in tests; `lookedAt(txid)` says when a burn was last read, and
+// `looked` in the answer names those read this time (see burnSweepOrder).
+async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStored = true, skip = null, lookedAt = null, build = buildBurndepBundle } = {}) {
+  const result = { network, attempted: 0, registered: 0, skipped: 0, checked: 0, errors: [], looked: [] };
   if (!env.REGISTRY_KV) return result;
   const snap = await getReflectionSnapshotForStatus(env, network);
   if (!snap || !Number.isInteger(snap.attestedHeight)) return result;
-  for (const rec of snap.pendingDepositRecords) {
+  const txidOf = (rec) => String(rec.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase();
+  const binding = burnBinding(env, network);
+  const open = snap.pendingDepositRecords.filter((r) => r && !r.completed && r.burnedTxid && mintsHere(r, binding));
+  for (const rec of burnSweepOrder(open, lookedAt ? (r) => lookedAt(txidOf(r)) : undefined)) {
     if (result.attempted >= maxCount) break;
-    if (!rec || rec.completed || !rec.burnedTxid) continue;
-    const revealTxidDisplay = String(rec.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase();
+    const revealTxidDisplay = txidOf(rec);
     if (!/^[0-9a-f]{64}$/.test(revealTxidDisplay)) { result.skipped++; continue; }
     const regKey = `reflection:burndep:${network}:${revealTxidDisplay}`;
     if (skip && skip(revealTxidDisplay)) { result.skipped++; continue; }
@@ -3141,11 +3209,13 @@ async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStore
     if (stored) {
       if (!checkStored || result.checked >= maxCount) { result.skipped++; continue; }
       result.checked++;
+      result.looked.push(revealTxidDisplay);
       let storedBundle = null;
       try { storedBundle = JSON.parse(stored); } catch { /* replaced below */ }
       if (storedBundle && await burndepReplacementAdmitted(env, network, revealTxidDisplay, storedBundle)) { result.skipped++; continue; }
     }
     result.attempted++;
+    result.looked.push(revealTxidDisplay);
     try {
       const assetIdHex = String(rec.asset || '').replace(/^0x/, '').toLowerCase();
       const asset = await env.REGISTRY_KV.get(assetKey(network, assetIdHex), 'json');
@@ -3179,9 +3249,11 @@ async function sweepPendingBurnDeposits(env, network, { maxCount = 3, checkStore
 //  - one pass at a time in this process, and a short lease in the store so the two API services that both run the cron do not trace the
 //    same burn twice (a lease that outlives a crashed pass costs four minutes);
 //  - a burn that fails is not tried again for half an hour, so a lineage that cannot be built is not read from the chain every tick;
+//  - what was read and what failed is kept in the store, so the turn passes along across restarts and between the two API services;
 //  - BURNDEP_AUTOSWEEP=0 turns it off.
-const _burnAuto = { running: false, failedAt: new Map() };
+const _burnAuto = { running: false };
 const BURN_AUTO_RETRY_MS = 30 * 60_000;
+const BURN_AUTO_SEEN_MS = 30 * 86400_000;
 async function autoSweepStrandedBurns(env, network, { now = Date.now, maxCount = 2, tickIdx = 0, checkStoredEvery = 12, sweep = sweepPendingBurnDeposits } = {}) {
   if (env.BURNDEP_AUTOSWEEP === '0' || !env.REGISTRY_KV || _burnAuto.running) return null;
   _burnAuto.running = true;
@@ -3190,12 +3262,22 @@ async function autoSweepStrandedBurns(env, network, { now = Date.now, maxCount =
     if (await env.REGISTRY_KV.get(lease)) return null;
     await env.REGISTRY_KV.put(lease, String(now()), { expirationTtl: 240 });
     const t = now();
+    // txid -> { at: last read, failedAt: last failure, absent once it has not failed }
+    const seenKey = `reflection:burndep-seen:${network}`;
+    let seen = {};
+    try { seen = JSON.parse(await env.REGISTRY_KV.get(seenKey)) || {}; } catch { /* start the turns over */ }
     const r = await sweep(env, network, {
       maxCount, checkStored: tickIdx % checkStoredEvery === 0,
-      skip: (txid) => (_burnAuto.failedAt.get(txid) || 0) > t - BURN_AUTO_RETRY_MS,
+      skip: (txid) => (seen[txid]?.failedAt || 0) > t - BURN_AUTO_RETRY_MS,
+      lookedAt: (txid) => seen[txid]?.at || 0,
     });
-    for (const e of r.errors) _burnAuto.failedAt.set(String(e.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase(), t);
-    for (const [k, at] of _burnAuto.failedAt) if (at <= t - BURN_AUTO_RETRY_MS) _burnAuto.failedAt.delete(k);
+    const failed = r.errors.map((e) => String(e.burnTxidDisplay || '').replace(/^0x/, '').toLowerCase());
+    if (failed.length || r.looked?.length) {
+      for (const txid of r.looked || []) seen[txid] = { at: t };
+      for (const txid of failed) seen[txid] = { at: t, failedAt: t };
+      for (const [txid, v] of Object.entries(seen)) if (!(v?.at > t - BURN_AUTO_SEEN_MS)) delete seen[txid];
+      await env.REGISTRY_KV.put(seenKey, JSON.stringify(seen), { expirationTtl: BURN_AUTO_SEEN_MS / 1000 });
+    }
     if (r.attempted || r.registered || r.errors.length) {
       console.log(`[burn-autosweep] ${network}: attempted ${r.attempted}, registered ${r.registered}, checked ${r.checked}, errors ${r.errors.length}${r.errors.length ? ` (${r.errors.map((e) => `${String(e.burnTxidDisplay || '').replace(/^0x/, '').slice(0, 10)}: ${e.error}`).join('; ').slice(0, 400)})` : ''}`);
     }
@@ -3411,6 +3493,7 @@ async function weiPerFeeUnitOf(p) {
   return w > 0n ? w : null;
 }
 
+const isCethAsset = (id) => !!id && (_CONFIDENTIAL_DEPLOYMENTS?.mainnet?.assets || []).some((a) => a.ticker === 'cETH' && String(a.assetId || '').toLowerCase() === String(id).toLowerCase());
 function buildRelayFeeGate(env) {
   if (env.RELAY_FEE_FLOOR !== '1') return null;
   const marginBps = BigInt(env.RELAY_FEE_MARGIN_BPS || '1000');
@@ -3420,6 +3503,9 @@ function buildRelayFeeGate(env) {
     // An add-and-bond into a farm is the same: the relay sponsors it, and with a first asset the gate can price (tETH) the missing fee leg
     // was read as an underpaid fee, so a tETH pair join was turned back at submit (FREE_RELAY_CAP_FARM bounds it).
     if ((type === 'transfer' || type === 'lpbond') && totalFee(type, op) === 0n) return true;
+    // A fast bring-back of tETH carries no fee either: out of an escrow-backed asset leaving Bitcoin by the fast lane the pool takes none (it refuses the op,
+    // BtcHomedValueExitMustBridge), so it rides the day's free settles too. Fee-bearing assets (TAC) are still held to the floor.
+    if (type === 'fastlane' && totalFee(type, op) === 0n && isCethAsset(op?.transfer?.asset)) return true;
     const p = feeAssetRow(type, op, env) || ammFeeAsset(type, op, env);
     if (!p) return true; // can't price it — pass through
     const weiPerFeeUnit = await weiPerFeeUnitOf(p);
@@ -3506,10 +3592,10 @@ const QUOTE_RELAY_FEE_ASSETS = {
   // spends settling a transfer or an exit stays under it across an ordinary range of gas prices, not only the lowest,
   // and in line with the minimum the other assets' published floors carry. The settle gate refuses a fee
   // under the op's cost AFTER the job was accepted, so a floor set for the quietest gas of the month fails the day
-  // gas rises. Static, not AMM-quoted (thin pool, manipulable). The dapp's own table starts lower and asks again at
-  // twice that when refused (confidential-pool-ux.js), so it is unchanged. No figure here may be turned into a price
-  // per TAC: the reference stays in the deployment's configuration.
-  cTAC:  { minUnderlying: 4000000000000000000n },  // 4 TAC
+  // gas rises. Static, not AMM-quoted (thin pool, manipulable). The dapp's own table starts at half of it and asks again
+  // at twice that when refused (confidential-pool-ux.js). No figure here may be turned into a price per TAC: the
+  // reference stays in the deployment's configuration.
+  cTAC:  { minUnderlying: 1500000000000000000n },  // 1.5 TAC
 };
 function handleConfidentialQuote(req, env, url, cors) {
   const assets = _CONFIDENTIAL_DEPLOYMENTS?.mainnet?.assets || [];
@@ -3648,7 +3734,7 @@ async function ethCallVerdict(env, call) {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: call }), signal: AbortSignal.timeout(10000) });
       if (!r.ok) continue;
       const j = await r.json();
-      if (j && typeof j.result === 'string') return { ok: true };
+      if (j && typeof j.result === 'string') return { ok: true, result: j.result };
       const e = j && j.error;
       if (!e) continue;
       const d = typeof e.data === 'string' ? e.data : (e.data && typeof e.data.data === 'string' ? e.data.data : '');
@@ -3735,6 +3821,8 @@ async function simulateSettle(env, { publicValues, proof, memos }) {
 }
 // A settle sent outside the relay closed this job when: its transaction succeeded, reached the pool, carries the job's
 // public values whole, and the same settle would now be refused (a settled proof cannot settle twice).
+const TACIT_RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+const RELAYED_TOPIC = '0x' + bytesToHex(keccak_256(new TextEncoder().encode('Relayed(address,address,uint256,uint256)')));
 async function openLanded(env, job, txHash) {
   const pool = String(confPool(env) || '').toLowerCase();
   const [rc, tx] = await Promise.all([_ethRpc('mainnet', 'eth_getTransactionReceipt', [txHash]), _ethRpc('mainnet', 'eth_getTransactionByHash', [txHash])]);
@@ -3742,6 +3830,7 @@ async function openLanded(env, job, txHash) {
   if (rc.status !== '0x1') return { ok: false, error: 'that transaction reverted' };
   if (!(rc.logs || []).some((l) => String(l.address || '').toLowerCase() === pool)) return { ok: false, error: 'that transaction did not reach the pool' };
   if (!carriesPublicValues(tx.input || '', job.publicValues)) return { ok: false, error: 'that transaction does not carry this job’s proof' };
+  if (!ranBy(tx, rc, { pool, relayer: TACIT_RELAYER, relayedTopic: RELAYED_TOPIC, memos: Array.isArray(job.memos) ? job.memos : [] })) return { ok: false, error: 'that transaction does not show this job’s proof was run' };
   const sim = await simulateSettle(env, job);
   if (sim.ok) return { ok: false, error: 'this proof would still settle, so that transaction did not settle it' };
   if (!sim.reverted || !sim.definite) return { ok: false, error: sim.error || 'the chain could not be read just now; try again' };
@@ -3841,6 +3930,12 @@ async function meterWork(req, env, cors, bucket = 'verify', burst = 60, refillMs
   const rl = await proveRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon', bucket, burst, refillMs);
   if (rl.ok) return null;
   return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': String(rl.retryAfter) });
+}
+// A bucket shared by every asker, for work that calls someone else's service: one crowd cannot spend what a service allows this host in all.
+async function globalMeter(env, cors, bucket, burst, refillMs) {
+  const rl = await proveRateLimit(env, 'all', bucket, burst, refillMs);
+  if (rl.ok) return null;
+  return jsonResponse({ ok: false, error: `busy, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': String(rl.retryAfter) });
 }
 // What settling one wrap costs this relay now, with its margin, in wei: settle gas at `gasPriceHex` plus the SP1
 // network prove (nothing for the prove when PROVE or ETH has no price). The quote recommends it as a wrap tip (capped
@@ -4093,17 +4188,18 @@ async function handleProverBoard(req, env, url, cors) {
   // Community provers: anyone races Tacit's own workers for public jobs (prover-board.js), named by the address their points go to, a few
   // asks a minute from one place. A race is held by the place it was claimed from (`client`: a hash of the sender as the relay's queue counts
   // it, queueSender). PROVER_BOARD_COMMUNITY=0 closes it.
-  if (url.pathname === '/prover/community/claim' || url.pathname === '/prover/community/result') {
+  if (url.pathname === '/prover/community/claim' || url.pathname === '/prover/community/result' || url.pathname === '/prover/community/beat') {
     if (env.PROVER_BOARD_COMMUNITY === '0') return jsonResponse({ ok: false, error: 'community proving is closed' }, 404, nostore);
     if (req.method !== 'POST') return jsonResponse({ error: 'method' }, 405, nostore);
     const b = await body();
     if (!b || typeof b.miner !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(b.miner)) return jsonResponse({ ok: false, error: 'miner must be the 0x address the points go to' }, 400, nostore);
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
-    const claimPath = url.pathname === '/prover/community/claim';
-    const rl = await proveRateLimit(env, ip, claimPath ? 'board-community-claim' : 'board-community-result', claimPath ? 20 : 6, claimPath ? 3000 : 20000);
+    const claimPath = url.pathname === '/prover/community/claim', beatPath = url.pathname === '/prover/community/beat';
+    const rl = await proveRateLimit(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
     if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many asks, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     const worker = { name: `c-${b.miner.toLowerCase()}`, classes: ['public'], community: true, client: clientOf(queueSender(ip) || ip, env) };
     try {
+      if (beatPath) return jsonResponse(await board.beat({ worker, jobId: b.jobId, progress: b.progress }), 200, nostore);
       if (claimPath) { const job = await board.claim({ worker, classes: ['public'], programs: Array.isArray(b.programs) ? b.programs.slice(0, 8).map(String) : null }); return jsonResponse(job ? { job } : {}, 200, nostore); }
       return jsonResponse(await board.result({ worker, jobId: b.jobId, publicValues: b.publicValues ?? null, proof: b.proof ?? null, error: b.error ?? null }), 200, nostore);
     } catch (e) { return jsonResponse({ ok: false, error: String(e.message || e) }, 400, nostore); }
@@ -4207,6 +4303,62 @@ async function handlePoolSnapshot(req, env, url, cors) {
   if (!pub) return jsonResponse({ error: 'no snapshot yet' }, 404, { ...cors, 'Cache-Control': 'public, max-age=60' });
   return new Response(pub, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } });
 }
+// GET /pool/snapshot/block/<cid>: one block of the pool snapshot (the manifest, a piece of logs, a piece of transaction inputs) from this origin, for a page that would
+// otherwise take it from a public IPFS gateway (third-party, slow from a browser and rate limited under concurrent requests: 2026-12-01, a first read took 6-35 s). The bytes
+// are the pinned ones: a block is fetched from the gateways once, its bytes checked against the CID (the page checks them again, so this is a mirror and no more), and kept in
+// memory. Only the blocks of the newest manifests are served, so this is not a proxy for any CID.
+const _snapBlocks = new Map();          // cid -> Uint8Array, oldest first
+let _snapBlocksBytes = 0, _snapAllowed = { at: 0, cids: new Set(), manifests: [] };
+const SNAP_BLOCK_CAP = 24 * 1024 * 1024, SNAP_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://ipfs.orbitor.dev/ipfs/', 'https://gateway.pinata.cloud/ipfs/'];
+const _snapPending = new Map();         // cid -> the read in flight, so a crowd asking for one block at once makes one request to a gateway
+function _snapBlock(cid) {
+  const have = _snapBlocks.get(cid);
+  if (have) return Promise.resolve(have);
+  let p = _snapPending.get(cid);
+  if (!p) { p = _snapBlockRead(cid).finally(() => _snapPending.delete(cid)); _snapPending.set(cid, p); }
+  return p;
+}
+async function _snapBlockRead(cid) {
+  for (const g of SNAP_GATEWAYS) {
+    try {
+      const r = await fetch(g + cid, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) continue;
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length > 1024 * 1024 || (await _verifyRawCid(cid, buf)) !== true) continue;
+      _snapBlocks.set(cid, buf); _snapBlocksBytes += buf.length;
+      for (const [k, v] of _snapBlocks) { if (_snapBlocksBytes <= SNAP_BLOCK_CAP) break; _snapBlocks.delete(k); _snapBlocksBytes -= v.length; }   // the oldest go first
+      return buf;
+    } catch { /* the next gateway */ }
+  }
+  return null;
+}
+// The CIDs the newest manifests name (the manifest itself, its pieces and its transaction-input pieces); the previous one is kept for a page that loaded it just before an hourly run.
+async function _snapAllowedCids(env) {
+  const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV;
+  if (!kv) return _snapAllowed.cids;
+  if (Date.now() - _snapAllowed.at < 30_000) return _snapAllowed.cids;
+  let pub = null;
+  try { pub = JSON.parse((await kv.get('snap:pub')) || 'null'); } catch { pub = null; }
+  if (pub && /^bafkrei[a-z2-7]{52}$/.test(String(pub.cid)) && !_snapAllowed.manifests.some((m) => m.cid === pub.cid)) {
+    const buf = await _snapBlock(pub.cid);
+    let man = null;
+    try { man = buf ? JSON.parse(new TextDecoder().decode(buf)) : null; } catch { man = null; }
+    if (man) {
+      const cids = [pub.cid, ...(man.pieces || []).map((p) => p && p.cid), ...(((man.txInputs || {}).pieces) || []).map((p) => p && p.cid)].filter((c) => typeof c === 'string' && /^bafkrei[a-z2-7]{52}$/.test(c));
+      _snapAllowed.manifests = [{ cid: pub.cid, cids }, ..._snapAllowed.manifests].slice(0, 2);
+    }
+  }
+  _snapAllowed = { at: Date.now(), cids: new Set(_snapAllowed.manifests.flatMap((m) => m.cids)), manifests: _snapAllowed.manifests };
+  return _snapAllowed.cids;
+}
+async function handlePoolSnapshotBlock(req, env, url, cors) {
+  const cid = url.pathname.slice('/pool/snapshot/block/'.length);
+  if (!/^bafkrei[a-z2-7]{52}$/.test(cid)) return jsonResponse({ error: 'not a snapshot block id' }, 400, cors);
+  if (!(await _snapAllowedCids(env)).has(cid)) return jsonResponse({ error: 'not a block of the current snapshot' }, 404, { ...cors, 'Cache-Control': 'public, max-age=30' });
+  const buf = await _snapBlock(cid);
+  if (!buf) return jsonResponse({ error: 'block not available right now' }, 502, { ...cors, 'Cache-Control': 'no-store' });
+  return new Response(buf, { status: 200, headers: { ...cors, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable', ETag: `"${cid}"`, 'X-Content-Type-Options': 'nosniff' } });
+}
 
 let _chain = null;
 function chainView(env) {
@@ -4237,12 +4389,15 @@ const _poolCache = new Map();
 async function poolCached(key, ms, make) {
   const hit = _poolCache.get(key);
   if (hit && Date.now() - hit.at < ms) return hit.r;
-  const r = await make();
-  if (r && r.status === 200) {
-    _poolCache.set(key, { at: Date.now(), r });
-    if (_poolCache.size > 64) _poolCache.delete(_poolCache.keys().next().value);
-  }
-  return r;
+  // Callers that arrive while the answer is being made share it.
+  return _swrDedupedKick(`pool-read:${key}`, async () => {
+    const r = await make();
+    if (r && r.status === 200) {
+      _poolCache.set(key, { at: Date.now(), r });
+      if (_poolCache.size > 64) _poolCache.delete(_poolCache.keys().next().value);
+    }
+    return r;
+  });
 }
 
 // GET /prover/salt (the day so far and the best salts banked), GET /prover/salt/credits?day= (the day's points by weight, for the points
@@ -4306,11 +4461,26 @@ async function handleSaltPool(req, env, url, cors) {
 
 // GET /oracle/proof, POST /oracle/proof { publicValues, proof }: the verifier contract checks a posted proof (an eth_call of verifyProof, as the proof
 // pool does), against the program key the oracles are deployed with.
+// Community nodes: only these paths and methods are passed on, with a bounded body; nothing of the visitor's but the address (for the service's rate limit) is sent.
+const NODES_PATHS = { '/nodes/list': 'GET', '/nodes/status': 'GET', '/nodes/records': 'GET', '/nodes/credits': 'GET', '/nodes/relay': 'POST', '/nodes/ad': 'POST' };
+async function handleNodesForward(req, env, url, cors) {
+  const origin = String(env.NODES_ORIGIN || '').replace(/\/+$/, '');
+  const h = { ...cors, 'cache-control': 'no-store' };
+  const json = (o, status) => new Response(JSON.stringify(o), { status, headers: { ...h, 'content-type': 'application/json' } });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: h });
+  if (!/^https:\/\//.test(origin) || NODES_PATHS[url.pathname] !== req.method) return json({ error: 'not found' }, 404);
+  let body;
+  if (req.method === 'POST') { body = await req.text(); if (body.length > 8192) return json({ error: 'too large' }, 413); }
+  try {
+    const r = await fetch(origin + url.pathname + url.search, { method: req.method, headers: { 'content-type': 'text/plain', 'x-forwarded-for': req.headers.get('CF-Connecting-IP') || '' }, body, signal: AbortSignal.timeout(15000) });
+    return new Response(await r.text(), { status: r.status, headers: { ...h, 'content-type': 'application/json' } });
+  } catch { return json({ error: 'the node service did not answer' }, 502); }
+}
 async function handleOracleProof(req, env, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const op = buildOracleProof(env, {
-    verify: ({ publicValues, proof, vkey, verifier }) => ethCallVerdict(env, [{ to: verifier, data: verifyCalldata({ vkey, publicValues, proof }) }, 'latest']),
+    verify: (call) => ethCallVerdict(env, [call, 'latest']),
   });
   if (!op) return jsonResponse({ error: 'not found' }, 404, cors);
   if (req.method === 'GET') { const r = await op.get(); return jsonResponse(r.body, r.status, r.status === 200 ? { ...cors, 'Cache-Control': 'max-age=5' } : nostore); }
@@ -4379,8 +4549,23 @@ async function handleProofPool(req, env, url, cors) {
 // public and hold no secret; one leaves the board only when the contract itself says its nonce is used.
 const gasBoard = (env) => {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, relay = env.GAS_RELAY_ADDR === 'off' ? null : env.GAS_RELAY_ADDR || GAS_RELAY_ADDR;
-  return relay && kv ? makeGasBoard({ kv, relay, chainId: 1 }) : null;
+  return relay && kv ? makeGasBoard({ kv, relay, chainId: 1, funded: (o) => gasPayerFunded(env, o) }) : null;
 };
+// Whether a gas order's payer holds what it spends: amountIn of tokenIn (plus the fee when the fee is paid in tokenIn) and the fee in feeToken
+// otherwise. null when a balance could not be read. The allowance is not read: a permit in the order itself may grant it.
+async function gasPayerFunded(env, o) {
+  const need = new Map();
+  const add = (t, v) => { const k = String(t).toLowerCase(); need.set(k, (need.get(k) || 0n) + BigInt(v)); };
+  add(o.tokenIn, o.amountIn);
+  if (BigInt(o.fee) !== 0n) add(o.feeToken, o.fee);
+  const who = String(o.payer).slice(2).toLowerCase().padStart(64, '0');
+  for (const [token, amount] of need) {
+    const r = await shopRead(env, 'eth_call', [{ to: token, data: '0x' + SHOP_SEL.balanceOf + who }, 'latest']);
+    if (!r || !/^0x[0-9a-fA-F]{64}$/.test(r)) return null;
+    if (BigInt(r) < amount) return false;
+  }
+  return true;
+}
 async function gasOrderUsed(env, payer, nonce) {
   const data = '0x' + GAS_USED_SEL + payer.slice(2).toLowerCase().padStart(64, '0') + BigInt(nonce).toString(16).padStart(64, '0');
   for (const rpc of [env.CONFIDENTIAL_SIM_RPC, 'https://mainnet.gateway.tenderly.co', ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
@@ -4396,6 +4581,8 @@ async function gasOrderUsed(env, payer, nonce) {
 const GAS_USED_SEL = 'ad04dc3f';   // used(address,uint256)
 async function handleGasRelay(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  // The browser's preflight before a POST /gas/order: without a 2xx here the page's order never leaves it.
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const board = gasBoard(env);
   if (!board) return jsonResponse({ error: 'the gas relay is not configured' }, 404, nostore);
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
@@ -4426,6 +4613,361 @@ async function handleGasRelay(req, env, url, cors) {
   if (!used) return jsonResponse({ ok: false, error: 'the relay does not report this order used' }, 409, nostore);
   const removed = await board.remove(id, { payer: b.payer, nonce: b.nonce });
   return jsonResponse(removed, removed.ok ? 200 : 409, nostore);
+}
+// TacitShop's private-buy board (worker/src/shop-board.js): a buyer who paid an order's box from a shielded balance posts { listing, sig, order }; the settle
+// relay fills it (or refunds it) and an order leaves only when the chain shows its box empty. Off until SHOP_ADDR names the deployed shop.
+const shopBoard = (env) => {
+  const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR || '')) ? env.SHOP_ADDR : null;
+  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1, contractSig: (seller, id, sig) => shopSellerContractSig(env, seller, id, sig) }) : null;
+};
+// A seller contract's ERC-1271 answer for a listing id (isValidSignature(bytes32,bytes) returning its own selector): true or false, null when no node answered.
+// A seller with no code answers nothing, which is false here.
+async function shopSellerContractSig(env, seller, id, sig) {
+  const b = String(sig).replace(/^0x/, '').toLowerCase(), w = (n) => n.toString(16).padStart(64, '0');
+  const data = '0x1626ba7e' + id.replace(/^0x/, '') + w(64) + w(b.length / 2) + b.padEnd(Math.ceil(b.length / 64) * 64, '0');
+  const code = await shopRead(env, 'eth_getCode', [seller, 'latest']);
+  if (code == null) return null;
+  if (code === '0x' || code === '0x0') return false;
+  const r = await shopRead(env, 'eth_call', [{ to: seller, data }, 'latest']);
+  return typeof r === 'string' && r.length >= 66 && r.slice(2, 10).toLowerCase() === '1626ba7e';
+}
+const SHOP_SEL = { boxOf: '91c4e808', done: '388a3cf5', balanceOf: '70a08231' };
+const SHOP_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
+async function shopRead(env, method, params) {
+  for (const rpc of [env.CONFIDENTIAL_SIM_RPC, ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
+    try {
+      const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      const j = r.ok ? await r.json() : null;
+      if (j && typeof j.result === 'string') return j.result;
+    } catch { /* next node */ }
+  }
+  return null;
+}
+// Whether an order is finished: its box holds no ETH and no TAC, and its listing is sold or called back or its deadline has passed. null when the chain could not be read.
+async function shopOrderFinished(env, e) {
+  const o = e.order, w = (v) => BigInt(v).toString(16).padStart(64, '0'), h = (x) => String(x).replace(/^0x/, '').toLowerCase();
+  const orderWords = h(o.listing) + h(o.recipient).padStart(64, '0') + w(o.eth ? 1 : 0) + w(o.pay) + h(o.refundCommit) + h(o.refundTo).padStart(64, '0') + w(o.deadline);
+  const boxR = await shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.boxOf + orderWords }, 'latest']);
+  if (!boxR || boxR.length < 66) return null;
+  const box = '0x' + boxR.slice(-40);
+  const [eth, tac, done] = await Promise.all([
+    shopRead(env, 'eth_getBalance', [box, 'latest']),
+    shopRead(env, 'eth_call', [{ to: SHOP_TAC, data: '0x' + SHOP_SEL.balanceOf + box.slice(2).padStart(64, '0') }, 'latest']),
+    shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.done + h(o.listing) }, 'latest']),
+  ]);
+  if (eth == null || tac == null || done == null) return null;
+  const empty = BigInt(eth) === 0n && BigInt(tac.length > 2 ? tac : '0x0') === 0n;
+  return empty && (BigInt(done.length > 2 ? done : '0x0') !== 0n || Number(o.deadline) < Math.floor(Date.now() / 1000));
+}
+// Who holds each Zombi, Zorgified Zombi and zOrg (worker/src/nft-holdings.js), kept from our own node by the cron; the shop's "Your cards" asks it once for a wallet.
+const NFT_NODES = ['https://tacit-node-gw.onrender.com/eth'];
+const nftNodes = (env) => [env.NFT_RPC, ...NFT_NODES, env.CONFIDENTIAL_SIM_RPC, ..._TETH_ETH_RPCS.mainnet].filter(Boolean);
+// one node's answer, refused past 32 MB (a broken or hostile node cannot exhaust the API's memory)
+async function nftRpcAt(url, method, params) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (Number(r.headers.get('content-length') || 0) > 32e6) throw new Error('answer too large');
+  const text = await r.text();
+  if (text.length > 32e6) throw new Error('answer too large');
+  const j = JSON.parse(text);
+  if (j.error || j.result === undefined) throw new Error(j.error?.message || 'no result');
+  return j.result;
+}
+async function nftRpcAny(env, method, params) {
+  let last = null;
+  for (const url of nftNodes(env)) { try { return await nftRpcAt(url, method, params); } catch (e) { last = e; } }
+  throw last || new Error('no node answered');
+}
+let _nft = null;
+const nftHoldings = (env) => _nft || (_nft = makeNftHoldings({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  // a whole catch-up on one node: the first that gives its head
+  pin: async () => {
+    for (const url of nftNodes(env)) { try { await nftRpcAt(url, 'eth_blockNumber', []); return (m, p) => nftRpcAt(url, m, p); } catch { /* next node */ } }
+    throw new Error('no node answered');
+  },
+  log: (m) => console.log(m),
+}));
+async function nftHoldingsTick(env) { if (env.NFT_HOLDINGS !== 'off') await nftHoldings(env).tick(); }
+async function handleNftHoldings(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  // /nft/rarity?group=zombi|zorgified|zorgz[&ids=1,2,3]: OpenRarity ranks (1 = rarest) out of n; cached for a minute, the same for everyone
+  if (url.pathname === '/nft/rarity') {
+    const group = String(url.searchParams.get('group') || '');
+    if (!['zombi', 'zorgified', 'zorgz', 'milady'].includes(group)) return jsonResponse({ ok: false, error: 'group is zombi, zorgified, zorgz or milady' }, 400, nostore);
+    const raw = url.searchParams.get('ids');
+    const ids = raw ? raw.split(',').filter((x) => /^\d{1,9}$/.test(x)).slice(0, 1000) : null;
+    const rl = await proveRateLimit(env, ip, 'nft-rarity', 60, 1000);
+    if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+    const r = await nftHoldings(env).ranks(group, ids);
+    if (!r) return jsonResponse({ ok: false, error: 'the ranks are still being worked out; try again in a few minutes' }, 503, nostore);
+    return jsonResponse({ ok: true, group, ...r }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+  }
+  const owner = String(url.searchParams.get('owner') || '').toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(owner)) return jsonResponse({ ok: false, error: 'owner is required' }, 400, nostore);
+  const rl = await proveRateLimit(env, ip, 'nft-holdings', 30, 2000);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const h = await nftHoldings(env).holdings(owner);
+  if (!h) return jsonResponse({ ok: false, error: 'the holdings are still being read; try again in a few minutes' }, 503, nostore);
+  // made right against the chain (a wallet that just received a card, or one the index missed, must not look empty): worker/src/nft-reconcile.js
+  let out = { ...h, stale: false };
+  // the log names no wallet: a line with an address and the request's time would tie that wallet to the client that asked
+  try { out = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile failed: ${String(e?.message || e).replace(/0x[0-9a-fA-F]{40}/g, '0x…')}`); }
+  if (out.stale) console.log('nft holdings stale');
+  return jsonResponse({ ok: true, owner, ...out }, 200, nostore);
+}
+// GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
+const VANITY_MARKET_ADDR = '0x000000000000b361194cfe6312ee3210d53c15aa';   // the vanity market (its tokens can be listed in the shop once the owner allows it)
+let _nftHist, _nftHistEnv = null;
+const nftHistory = () => _nftHist || (_nftHist = makeNftHistory({
+  sales: async (c, id) => (_nftHistEnv && shopSales(_nftHistEnv) ? shopSales(_nftHistEnv).ofCard(c, id) : []),   // the shop's own sales of this card, put on the transfer of the same transaction (no buyer)
+  collections: [...NFT_SETS.map((s) => s.address), VANITY_MARKET_ADDR],
+  fetchJson: async (u) => { const r = await fetch(u, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
+}));
+async function handleNftHistory(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const rl = await proveRateLimit(env, ip, 'nft-history', 30, 2000);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  _nftHistEnv = env;
+  const r = await nftHistory()(url.searchParams.get('c'), url.searchParams.get('id'));
+  return jsonResponse(r, r.ok ? 200 : r.status, r.ok ? { ...cors, 'Cache-Control': 'public, max-age=60' } : nostore);
+}
+// Profile pictures (worker/src/profile-pfp.js): GET /profile/pfps?owners=a,b,c -> { pfps: { address: { c, id } } }, POST /profile/pfp to set or take one down, and
+// GET /nft/art?c=&id= -> the card's own on-chain picture (an image data URL), the same for everyone and kept by the browser.
+function eip191Recover(message, sigHex) {
+  const sig = String(sigHex).replace(/^0x/, '').toLowerCase();
+  if (!/^[0-9a-f]{130}$/.test(sig)) throw new Error('eth sig must be 65 bytes');
+  let v = parseInt(sig.slice(128, 130), 16);
+  if (v >= 27) v -= 27;
+  if (v !== 0 && v !== 1) throw new Error('bad recovery id');
+  const m = new TextEncoder().encode(message);
+  const digest = keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${m.length}`), m));
+  const pub = secp.Signature.fromCompact(sig.slice(0, 128)).addRecoveryBit(v).recoverPublicKey(digest).toRawBytes(false).slice(1);
+  return '0x' + bytesToHex(keccak_256(pub).slice(12));
+}
+let _pfp = null;
+const pfpStore = (env) => _pfp || (_pfp = makePfpStore({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
+  sets: NFT_SETS,
+  recover: eip191Recover,
+  ownerOf: async (c, id) => { const r = await nftRpcAny(env, 'eth_call', [{ to: c, data: '0x6352211e' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']); return /^0x[0-9a-f]{64}$/i.test(r) && BigInt(r) !== 0n ? '0x' + r.slice(-40) : null; },
+  heldBy: (c, id, who) => nftHoldings(env).heldBy(c, id, who),
+  sha256hex: async (t) => bytesToHex(sha256(new TextEncoder().encode(t))),
+  randomToken: () => bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
+}));
+const artMem = new Map();
+let _httpArt = null;
+const httpArt = (env) => _httpArt || (_httpArt = makeHttpArt({ kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV }));
+async function handleProfile(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const limited = (rl) => jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  if (url.pathname === '/profile/pfps') {
+    if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+    const rl = await proveRateLimit(env, ip, 'pfp-get', 60, 1000);
+    if (!rl.ok) return limited(rl);
+    const owners = String(url.searchParams.get('owners') || '').split(',').filter(Boolean).slice(0, 60);
+    return jsonResponse({ ok: true, pfps: await pfpStore(env).get(owners) }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+  }
+  if (url.pathname === '/nft/art') {
+    if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+    const c = String(url.searchParams.get('c') || '').toLowerCase(), id = String(url.searchParams.get('id') || '');
+    const set = NFT_SETS.find((s) => s.address === c);
+    if (!set || !/^\d{1,9}$/.test(id) || !set.ranges.some(([a, b]) => Number(id) >= a && Number(id) <= b)) return jsonResponse({ ok: false, error: 'not a card this site shows' }, 400, nostore);
+    const key = `${c}:${id}`;
+    let meta = artMem.get(key);
+    if (!meta) {
+      const rl = await proveRateLimit(env, ip, 'nft-art', 40, 1500);
+      if (!rl.ok) return limited(rl);
+      if (set.metaUrl) {
+        // a collection served over http: its text from its server, its picture made small here (worker/src/nft-art-http.js)
+        try { meta = await httpArt(env).art(set, id); } catch (e) { console.log(`nft art ${set.key} ${id}: ${e.message}`); return jsonResponse({ ok: false, error: 'the picture could not be read just now' }, 503, nostore); }
+        return jsonResponse({ ok: true, ...meta }, 200, { ...cors, 'Cache-Control': 'public, max-age=86400, immutable' });
+      }
+      try {
+        const r = await nftRpcAny(env, 'eth_call', [{ to: c, data: '0xc87b56dd' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']);
+        const hex = String(r).replace(/^0x/, ''), len = parseInt(hex.slice(64, 128), 16);
+        if (!(len > 0 && len < 600000)) throw new Error('no uri');
+        meta = cardMeta(new TextDecoder().decode(hexToBytes(hex.slice(128, 128 + len * 2))));
+        if (!meta) throw new Error('no image');
+        if (artMem.size > 400) artMem.clear();
+        artMem.set(key, meta);
+      } catch { return jsonResponse({ ok: false, error: 'the picture could not be read just now' }, 503, nostore); }
+    }
+    return jsonResponse({ ok: true, ...meta }, 200, { ...cors, 'Cache-Control': 'public, max-age=86400, immutable' });
+  }
+  // POST /profile/pfp
+  if (req.method !== 'POST') return jsonResponse({ error: 'method' }, 405, nostore);
+  let b;
+  try { b = await req.json(); } catch { b = null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return jsonResponse({ ok: false, error: 'bad json' }, 400, nostore);
+  const rl = await proveRateLimit(env, ip, 'pfp-set', 10, 60000);
+  if (!rl.ok) return limited(rl);
+  const r = await pfpStore(env).set(b);
+  return jsonResponse(r, r.ok ? 200 : 400, nostore);
+}
+// What the shop has sold (worker/src/shop-sales.js): the cron keeps TacitShop's Sold events, GET /shop/sales?limit=&c=&id= gives the recent sales, the totals and one card's history.
+let _sales = null;
+const shopSales = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_sales ||= makeShopSales({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: env.SHOP_ADDR.toLowerCase(), fromBlock: Number(env.SHOP_FROM_BLOCK || 26526996),
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  log: (m) => console.log(m),
+})) : null);
+async function shopSalesTick(env) { await shopSales(env)?.tick(); }
+const edgeCache = () => (typeof caches !== 'undefined' && caches.default ? caches.default : null);
+// #govern: a message and a thread for each new proposal, and a line in the thread when voting ends (worker/src/govern-feed.js). Off until GOVERN_CHANNEL_ID names the channel.
+let _governFeed = null;
+const governFeed = (env) => (/^\d{17,20}$/.test(String(env.GOVERN_CHANNEL_ID || '')) && env.DISCORD_BOT_TOKEN ? (_governFeed ||= makeGovernFeed({
+  kv: env.REGISTRY_KV, channel: String(env.GOVERN_CHANNEL_ID), listProposals: () => _getGovernance().listPublic(env, 'mainnet'),
+  send: (channel, message) => sendBotMessageToChannel(env, channel, message), thread: (channel, messageId, name) => createBotThread(env, channel, messageId, name), log: (m) => console.log(m),
+})) : null);
+async function governFeedTick(env) { await governFeed(env)?.tick(); }
+// GET /shop/listings: what is for sale on TacitShop, checked against the chain and ready to buy (worker/src/shop-listings.js); the cron keeps the folded events.
+let _listings = null;
+const shopListings = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_listings ||= makeShopListings({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: env.SHOP_ADDR.toLowerCase(), fromBlock: Number(env.SHOP_FROM_BLOCK || 26526996),
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  log: (m) => console.log(m),
+})) : null);
+async function shopListingsTick(env) { await shopListings(env)?.tick(); }
+// GET /shop/market and /shop/market/history (worker/src/shop-market.js): floor, volume and last sale per collection, and the hourly history; derived from the shelf and the sales index.
+let _market = null;
+const shopMarket = (env) => (shopSales(env) && shopListings(env) ? (_market ||= makeShopMarket({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sales: shopSales(env), listings: shopListings(env), collections: [...SHOP_COLLECTIONS, ...SHOP_WIDE], log: (m) => console.log(m),
+})) : null);
+async function shopMarketTick(env) { await shopMarket(env)?.tick(); }
+async function shopOpenGate(req, env, cors, bucket) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  if (!shopMarket(env)) return jsonResponse({ ok: false, error: 'the shop is not live yet' }, 404, nostore);
+  const rl = await proveRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon', bucket, 40, 1500);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  return null;
+}
+async function handleShopMarket(req, env, url, cors) {
+  const stop = await shopOpenGate(req, env, cors, 'shop-market');
+  if (stop) return stop;
+  const v = await shopMarket(env).view();
+  if (!v) return jsonResponse({ ok: false, error: 'the market is still being read; try again in a minute' }, 503, { ...cors, 'Cache-Control': 'no-store' });
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+async function handleShopMarketHistory(req, env, url, cors) {
+  const stop = await shopOpenGate(req, env, cors, 'shop-market');
+  if (stop) return stop;
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  const c = url.searchParams.get('c'), days = url.searchParams.get('days');
+  if (c == null || !/^0x[0-9a-fA-F]{40}$/.test(c) || (days != null && (!/^\d{1,3}$/.test(days) || Number(days) < 1 || Number(days) > 90))) return jsonResponse({ ok: false, error: 'c is a collection address and days a number from 1 to 90' }, 400, nostore);
+  const v = await shopMarket(env).history(c, days == null ? 7 : Number(days));
+  if (v && v.error) return jsonResponse({ ok: false, error: v.error }, 400, nostore);
+  if (!v) return jsonResponse({ ok: false, error: 'the market history is still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+}
+async function handleShopListings(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const book = shopListings(env);
+  if (!book) return jsonResponse({ ok: false, error: 'the shop is not live yet' }, 404, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const rl = await proveRateLimit(env, ip, 'shop-listings', 40, 1500);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const q = (k) => url.searchParams.get(k);
+  const c = q('c'), seller = q('seller'), id = q('id'), limit = q('limit'), cursor = q('cursor');
+  if ((c != null && !/^0x[0-9a-fA-F]{40}$/.test(c)) || (seller != null && !/^0x[0-9a-fA-F]{40}$/.test(seller)) || (id != null && !/^\d{1,78}$/.test(id))
+    || (limit != null && !/^\d{1,3}$/.test(limit)) || (cursor != null && !/^\d{1,6}$/.test(cursor))) return jsonResponse({ ok: false, error: 'c and seller are addresses, id a token number, limit and cursor numbers' }, 400, nostore);
+  const v = await book.view({ c, seller, id, limit: limit == null ? 50 : Number(limit), cursor: cursor == null ? 0 : Number(cursor) });
+  if (!v) return jsonResponse({ ok: false, error: 'the listings are still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+async function handleShopSales(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const sales = shopSales(env);
+  if (!sales) return jsonResponse({ ok: false, error: 'the shop is not live yet' }, 404, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const rl = await proveRateLimit(env, ip, 'shop-sales', 40, 1500);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const c = url.searchParams.get('c'), id = url.searchParams.get('id');
+  if ((c != null && !/^0x[0-9a-fA-F]{40}$/.test(c)) || (id != null && !/^\d{1,78}$/.test(id))) return jsonResponse({ ok: false, error: 'c is an address and id a number' }, 400, nostore);
+  const v = await sales.view({ limit: Number(url.searchParams.get('limit')) || 10, c, id });
+  if (!v) return jsonResponse({ ok: false, error: 'the sales are still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+// The vanity shop's shelf (worker/src/shop-shelf.js): the cron keeps it folded from our own node, GET /shop/shelf gives the snapshot the shop page starts from (it reads only the blocks after it).
+// VANITY_SHELF_OFF=1 turns it off: the page then starts from its static copy (dapp/shop/shelf-snapshot.json).
+let _vshelf = null;
+const vanityShelf = (env) => (env.VANITY_SHELF_OFF === '1' ? null : (_vshelf ||= makeShopShelf({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: VANITY_SHOP, fromBlock: VANITY_FROM,
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  log: (m) => console.log(m),
+})));
+async function vanityShelfTick(env) { await vanityShelf(env)?.tick(); }
+async function handleVanityShelf(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const shelf = vanityShelf(env);
+  if (!shelf) return jsonResponse({ ok: false, error: 'the shelf is not kept here' }, 404, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const rl = await proveRateLimit(env, ip, 'shop-shelf', 40, 1500);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const v = await shelf.view();
+  if (!v) return jsonResponse({ ok: false, error: 'the shelf is still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse(v, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+async function handleShopBoard(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const board = shopBoard(env);
+  if (!board) return jsonResponse({ error: 'the shop is not live yet' }, 404, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  if (url.pathname === '/shop/orders' || (url.pathname === '/shop/order' && req.method === 'GET')) {
+    if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+    const rl = await proveRateLimit(env, ip, 'shop-list', 30, 2000);
+    if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+    if (url.pathname === '/shop/order') {
+      const id = String(url.searchParams.get('id') || '').toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(id)) return jsonResponse({ ok: false, error: 'id is required' }, 400, nostore);
+      const e = await board.get(id);
+      return jsonResponse(e ? { ok: true, order: e } : { ok: false, error: 'not on the board' }, e ? 200 : 404, nostore);
+    }
+    const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 20));
+    return jsonResponse({ shop: env.SHOP_ADDR, orders: await board.list(limit) }, 200, nostore);
+  }
+  if (req.method !== 'POST') return jsonResponse({ error: 'method' }, 405, nostore);
+  let b;
+  try { b = await req.json(); } catch { b = null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return jsonResponse({ ok: false, error: 'bad json' }, 400, nostore);
+  if (url.pathname === '/shop/order') {
+    const rl = await proveRateLimit(env, ip, 'shop-post', SHOP_BOARD.perClientPerHour, Math.floor(3600000 / SHOP_BOARD.perClientPerHour));
+    if (!rl.ok) return jsonResponse({ ok: false, error: `too many orders, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+    const r = await board.post(b, { client: senderKey(env, queueSender(ip)) });
+    return jsonResponse(r, r.ok ? 200 : 400, nostore);
+  }
+  // /shop/done { id }: takes an order off once the chain shows it finished (anyone may ask; the chain decides)
+  const id = String(b.id || '').toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(id)) return jsonResponse({ ok: false, error: 'id is required' }, 400, nostore);
+  const rl = await proveRateLimit(env, ip, 'shop-done', 30, 2000);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const e = await board.get(id);
+  if (!e) return jsonResponse({ ok: true, gone: true }, 200, nostore);
+  const fin = await shopOrderFinished(env, e);
+  if (fin === null) return jsonResponse({ ok: false, error: 'could not read the chain, try again' }, 502, nostore);
+  if (!fin) return jsonResponse({ ok: false, error: 'the order is not finished: its box still holds money, or it can still fill' }, 409, nostore);
+  return jsonResponse(await board.remove(id), 200, nostore);
 }
 // The queue as a picture anyone may read: counts, ages and the kind of job the loop is on (a word such as "swap"), never a job's contents (the box-token
 // /confidential/queue has the same numbers for the monitor). It is what
@@ -4614,10 +5156,31 @@ export function queueSender(ip) {
   const a = String(ip || '').trim().toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '');
   if (!a || a === 'anon') return null;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(a);
-  return (v4 ? `${v4[1]}.${v4[2]}.${v4[3]}.0/24` : a).slice(0, 64);
+  if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;
+  // an IPv6 address (or a /64 the server already made of one) by its first four groups, so every address in one /64 is one sender here too
+  const v6 = a.replace(/\/\d+$/, '').replace(/%.*$/, '');
+  if (v6.includes(':') && /^[0-9a-f:]+$/.test(v6) && (v6.match(/::/g) || []).length <= 1) {
+    const [h, t = ''] = v6.split('::'), head = h ? h.split(':') : [], tail = t ? t.split(':') : [];
+    const full = v6.includes('::') ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+    if (full.length >= 4 && full.slice(0, 4).every((x) => /^[0-9a-f]{1,4}$/.test(x))) return `${full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+  }
+  return a.slice(0, 64);
 }
 // What a job keeps of its sender: the same grouping, as a keyed hash instead of the network itself (a mint's own key is not an address and stays).
 export const senderKey = (env, s) => (!s || /^armed:/.test(s) ? s : 'n:' + ipBucket(env, s));
+// POST /confidential/cancel {jobId, secret} → drop the sender's own job while it still waits unclaimed (see confidential-settle.js cancelJob):
+// only the page that submitted it holds the secret whose hash the job carries. Metered on the strict bucket like a submit.
+async function handleConfidentialCancel(req, env, cors) {
+  const q = confSettler(env), h = { ...cors, 'Cache-Control': 'no-store' };
+  if (!q) return jsonResponse({ error: 'confidential settle not configured' }, 404, h);
+  const rl = await proveRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon');
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests — retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...h, 'Retry-After': String(rl.retryAfter) });
+  let body;
+  try { body = await req.json(); } catch { return jsonResponse({ ok: false, error: 'bad json' }, 400, h); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return jsonResponse({ ok: false, error: 'bad json' }, 400, h);
+  const r = await q.cancelJob({ jobId: body.jobId, secret: body.secret });
+  return jsonResponse(r, r.ok ? 200 : 409, h);
+}
 async function handleConfidentialSubmit(req, env, cors) {
   const q = confSettler(env);
   const sender = senderKey(env, queueSender(req.headers.get('CF-Connecting-IP')));
@@ -4659,7 +5222,7 @@ async function handleConfidentialSubmit(req, env, cors) {
       if (!cb.ok) return jsonResponse({ ok: false, error: `free relayed settles for today are used up (${cb.used}/${cb.cap}) — attach a fee above the floor, or prove-mode and settle it yourself`, code: 'free_budget', class: cls }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': '3600' });
     }
     try {
-      const r = await q.submitJob({ type: body.type, memos: body.memos, mode: 'sealed', feeAsset: body.feeAsset, sealed: body.sealed, client: sender });
+      const r = await q.submitJob({ type: body.type, memos: body.memos, mode: 'sealed', feeAsset: body.feeAsset, sealed: body.sealed, client: sender, cancel: body.cancel });
       if (sealedFree && !r.deduped) { await spendDailyBudget(env, 'free').catch(() => {}); await spendDailyBudget(env, `free:${freeClassOf(body.type)}`).catch(() => {}); }
       return jsonResponse({ ok: true, ...r, ...(relay ? { relay: relay.state } : {}) }, 200, { ...cors, 'Cache-Control': 'no-store' });
     } catch (e) { return jsonResponse({ ok: false, error: String(e.message || e) }, 400, { ...cors, 'Cache-Control': 'no-store' }); }
@@ -4672,7 +5235,9 @@ async function handleConfidentialSubmit(req, env, cors) {
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const rl = paying
       ? await proveRateLimit(env, ip, 'paid', Number(env.PAID_RL_BURST || 30), Number(env.PAID_RL_REFILL_MS || 10000))
-      : await proveRateLimit(env, ip);
+      // Farm bonds, harvests and unbonds carry no fee leg, so a wallet trying them out lands here: a burst of 15, one more every
+      // 15 s (about 240 an hour). The daily free budget below still bounds the subsidy for everyone.
+      : await proveRateLimit(env, ip, 'submit', Number(env.SUBMIT_RL_BURST || 15), Number(env.SUBMIT_RL_REFILL_MS || 15000));
     if (!rl.ok) return jsonResponse({ ok: false, error: `too many submit requests — retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': String(rl.retryAfter) });
   }
   // A proof made elsewhere goes on the open board for any sender; its shape is checked here and its settle simulated
@@ -4784,7 +5349,7 @@ async function handleConfidentialSubmit(req, env, cors) {
   const charge = feeless || postedFree ? { day: new Date().toISOString().slice(0, 10), names: ['free', `free:${freeClassOf(body.type)}`, ...(mintBurn ? [`bridgemint:${mintBurn}`] : [])] } : undefined;
   try {
     const r = await q.submitJob({ type: body.type, op: body.op, memos: body.memos, mode: body.mode, feeAsset: body.feeAsset, exit: body.exit,
-      publicValues: body.publicValues, proof: body.proof, paid: paidProve || undefined, sealed: body.sealed, charge, early: submitMode === 'prove' && body.ahead === true, free: postedFree, client: sender });
+      publicValues: body.publicValues, proof: body.proof, paid: paidProve || undefined, sealed: body.sealed, charge, early: submitMode === 'prove' && body.ahead === true, free: postedFree, client: sender, cancel: body.cancel });
     if (!r.deduped) wakeRelay();
     // Spend only on a job we actually accepted and will prove — a dedupe hit costs us nothing.
     if (!r.deduped) {
@@ -4954,6 +5519,11 @@ function confIndex(env) {
       rpcs: CONFIDENTIAL_INDEX_RPCS.map((rpc) => (method, params) => _ethRpcOrThrow(rpc, method, params)),
       pool: d.pool, deployBlock: Number(d.deployBlock) || 0, keccak256: keccak_256,
       lockRootOf: (leaves) => { const t = new LockTree(); for (const l of leaves) t.insert(l); return t.root(); },
+      trace: async (hash) => {
+        let last = null;
+        for (const rpc of ETH_TRACE_NODES) { try { return callsRan(await _ethRpcOrThrow(rpc, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }])); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node could trace it');
+      },
     });
   }
   return _confIndex;
@@ -5067,7 +5637,7 @@ function networkApis(env, network) {
   // Extra keyless Esplora mirrors (mainnet only) — the same independent hosts the
   // prover trusts. More failover legs so a blocked/rate-limited source self-heals.
   const extra = network === 'mainnet'
-    ? ['https://mempool.emzy.de/api', 'https://mempool.bitaroo.net/api']
+    ? ['https://mempool.emzy.de/api', 'https://mempool.bitaroo.net/api', 'https://mempool.fra.mempool.space/api', 'https://mempool.tk7.mempool.space/api', 'https://mempool.va1.mempool.space/api']
     : [];
   for (const fb of [mp, bs, ...extra]) if (!list.includes(fb)) list.push(fb);
   return list.length ? list : [mp, bs];
@@ -5115,6 +5685,54 @@ function _upstreamCooldownMs(base) {
   if (left <= 0) { _upstreamHealth.delete(base); return 0; }
   return left;
 }
+// Upstream explorer requests this process has made, by host and kind of read, since it started: what is spending the public explorers' allowance for this
+// address shows up here (it is printed with a refused /chain read).
+const _upCount = new Map(), _upStartedAt = Date.now();
+function _countUp(url) {
+  try {
+    const u = new URL(url);
+    const p = u.pathname.replace(/^\/(signet\/)?api/, '');
+    const kind = /^\/blocks\/tip\//.test(p) ? 'tip' : /fee/.test(p) ? 'fees' : /^\/block\/[0-9a-f]+\/raw$/i.test(p) ? 'block-raw' : /^\/block/.test(p) ? 'block' : /^\/tx\/[0-9a-f]+\/outspend/i.test(p) ? 'outspend' : /^\/tx\//.test(p) ? 'tx' : /\/utxo$/.test(p) ? 'utxo' : /^\/address\//.test(p) ? 'address-txs' : /^\/scripthash\//.test(p) ? 'scripthash' : 'other';
+    const k = u.hostname + ' ' + kind;
+    _upCount.set(k, (_upCount.get(k) || 0) + 1);
+  } catch {}
+}
+function _upStats() { return { sinceSec: Math.round((Date.now() - _upStartedAt) / 1000), calls: Object.fromEntries([..._upCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24)) }; }
+// Our own Bitcoin node (bitcoind behind the node gateway, OWN_ESPLORA) answers reads before any public explorer is asked, on mainnet only.
+// A pruned node answers the chain tip, the fee estimates and a block's hash by height. With an address index behind it (OWN_ESPLORA_INDEX=1,
+// bitcoind + electrs) it also answers transactions, outspends, addresses, script histories and blocks. Any miss, error or slow answer falls
+// through to the public explorers, so our node only ever removes load.
+const OWN_ESPLORA_PATHS = /^\/(blocks\/tip\/(height|hash)|fee-estimates|block-height\/\d+)$/;
+const OWN_ESPLORA_INDEX_PATHS = /^\/(tx\/[0-9a-f]{64}(\/(outspend\/\d+|outspends|status|hex))?|address\/[a-zA-Z0-9]{14,90}(\/(utxo|txs|txs\/mempool|txs\/chain(\/[0-9a-f]{64})?))?|scripthash\/[0-9a-f]{64}\/txs(\/chain\/[0-9a-f]{64})?|block\/[0-9a-f]{64}(\/txids)?|v1\/fees\/recommended)$/i;
+function ownEsploraServes(env, network, path) {
+  if (network !== 'mainnet' || !String(env.OWN_ESPLORA || '').trim()) return false;
+  return OWN_ESPLORA_PATHS.test(path) || (env.OWN_ESPLORA_INDEX === '1' && OWN_ESPLORA_INDEX_PATHS.test(path));
+}
+// One slow or failed answer from our node and it is skipped for a minute: a busy index (a compaction, a restart) costs readers one
+// timeout, not one per read. A 404 is an answer (a transaction it has not seen yet) and does not count.
+const _ownDownUntil = new Map(); // base -> skip until (ms)
+async function _ownEsplora(env, path, network) {
+  if (!ownEsploraServes(env, network, path)) return null;
+  const base = String(env.OWN_ESPLORA).trim().replace(/\/+$/, '');
+  if (Date.now() < (_ownDownUntil.get(base) || 0)) return null;
+  try {
+    const r = await fetch(base + path, { signal: AbortSignal.timeout(OWN_ESPLORA_PATHS.test(path) ? 3000 : 5000) });
+    if (!r.ok) { if (r.status !== 404) _ownDownUntil.set(base, Date.now() + 60_000); return null; }
+    const body = await r.text();
+    if (!body || /^\s*[<{]/.test(body) && /"error"|<html/i.test(body)) return null;
+    _upCount.set('own ' + path.split('/')[1], (_upCount.get('own ' + path.split('/')[1]) || 0) + 1);
+    return { body, contentType: r.headers.get('Content-Type') || 'text/plain' };
+  } catch { _ownDownUntil.set(base, Date.now() + 60_000); return null; }
+}
+// When every explorer is cooling, one request in each 1.5 s is still let through to the one that recovers soonest (the rest are refused at once): refusing
+// everything until the last cooldown ran out turned a few slow answers into a blackout for every reader, and a probe is how the cooldowns end early.
+let _chainProbeAt = 0;
+function _chainProbeSlot() {
+  const now = Date.now();
+  if (now - _chainProbeAt < 1500) return false;
+  _chainProbeAt = now;
+  return true;
+}
 function _allUpstreamsCoolingMs(bases) {
   if (!bases.length) return 0;
   let min = Infinity;
@@ -5151,7 +5769,7 @@ function _upstreamDegraded(base) {
 // (a 2xx or a non-retryable 4xx) wins while the losers are aborted. hedgeMs <= 0 keeps strict one-at-a-time failover.
 // Returns { r, sawRateLimit, retryAfter, lastErr, lastStatus }; r is null when every upstream failed.
 function _hedgedUpstreamFetch(bases, pathQuery, mkInit, hedgeMs, timeoutMs) {
-  const st = { r: null, sawRateLimit: false, retryAfter: null, lastErr: null, lastStatus: null };
+  const st = { r: null, sawRateLimit: false, retryAfter: null, lastErr: null, lastStatus: null, tried: [] };
   return new Promise((resolve) => {
     let next = 0, active = 0, done = false;
     const attempts = [];
@@ -5169,28 +5787,38 @@ function _hedgedUpstreamFetch(bases, pathQuery, mkInit, hedgeMs, timeoutMs) {
       attempts.push(a);
       const t0 = Date.now();
       const retry = () => { if (a.ended) return; a.ended = true; active--; clearTimeout(a.hedge); launch(); };
-      a.timer = setTimeout(() => { st.lastErr = new Error('upstream timeout'); _recordUpstream(base, false); _markUpstreamCooling(base, 10_000, 'timeout'); try { ctrl.abort(); } catch {} retry(); }, timeoutMs);
+      a.timer = setTimeout(() => { st.tried.push(new URL(base).hostname + ':timeout'); st.lastErr = new Error('upstream timeout'); _recordUpstream(base, false); _markUpstreamCooling(base, 4_000, 'timeout'); try { ctrl.abort(); } catch {} retry(); }, timeoutMs);
       if (hedgeMs > 0 && next < bases.length) a.hedge = setTimeout(launch, hedgeMs);
       const { init } = mkInit(ctrl.signal);
+      _countUp(`${base}${pathQuery}`);
       fetch(`${base}${pathQuery}`, init).then(async (r) => {
         clearTimeout(a.timer);
         if (done || a.ended) { try { await r.text(); } catch {} return; }
+        // 501: this source does not serve that path (our own node's esplora reads leave a few out). Ask the next one, with nothing held against it:
+        // a cooldown here would also pause its block reads, which it does serve.
+        if (r.status === 501) {
+          st.lastStatus = 501; st.tried.push(new URL(base).hostname + ':501');
+          try { await r.text(); } catch {}
+          retry(); return;
+        }
         if (r.status === 429 || r.status >= 500) {
           st.lastStatus = r.status; _recordUpstream(base, false);
+          st.tried.push(new URL(base).hostname + ':' + r.status);
           if (r.status === 429) {
             st.sawRateLimit = true;
             const ra = r.headers.get('retry-after'); if (ra) st.retryAfter = ra;
             _markUpstreamCooling(base, _retryAfterMs(r.headers, 30_000), 'rate-limited');
-          } else _markUpstreamCooling(base, 15_000, String(r.status));
+          } else _markUpstreamCooling(base, 6_000, String(r.status));
           try { await r.text(); } catch {}
           retry(); return;
         }
         _recordUpstream(base, true, Date.now() - t0);
-        st.r = r; a.ended = true; finish(a);
+        st.r = r; st.base = base; a.ended = true; finish(a);
       }, (e) => {
         clearTimeout(a.timer);
         if (done || a.ended) return;
-        st.lastErr = e; _recordUpstream(base, false); _markUpstreamCooling(base, 10_000, e?.name || 'network');
+        st.tried.push(new URL(base).hostname + ':' + (e?.cause?.code || e?.name || 'network'));
+        st.lastErr = e; _recordUpstream(base, false); _markUpstreamCooling(base, 4_000, e?.name || 'network');
         retry();
       });
     };
@@ -5226,7 +5854,9 @@ async function esploraFailoverFetch(bases, path, mkInit) {
   for (const base of _orderedUpstreams(bases, path)) {
     const { init, cleanup } = mkInit();
     try {
+      _countUp(`${base}${path}`);
       const r = await fetch(`${base}${path}`, init);
+      if (r.status === 501) { lastResp = r; continue; }   // not served by this source: the next is asked, nothing is held against it
       if (r.status === 429 || r.status >= 500) {
         _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status));
         lastResp = r;
@@ -5744,9 +6374,13 @@ async function _provePriceUsd(network = 'mainnet') {
 }
 // eth_getStorageAt for reading internal (no-getter) pool mappings by slot — e.g.
 // ConfidentialPool.nullifierSpent[ν], whose auto-getter was internalized to fit EIP-170.
-async function _ethGetStorageAt(network, address, slot) {
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getStorageAt', params: [address, slot, 'latest'] });
-  for (const rpc of (_TETH_ETH_RPCS[network] || [])) {
+// blockTag: a past block (governance snapshots) needs a node that keeps old state, so with `env` the
+// archive-capable GOV_ETH_ARCHIVE_RPC list is tried first, as _ethCallAt does. Default 'latest', as before.
+async function _ethGetStorageAt(network, address, slot, blockTag = 'latest', env = null) {
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getStorageAt', params: [address, slot, blockTag] });
+  const archive = blockTag !== 'latest' && network === 'mainnet' && env && env.GOV_ETH_ARCHIVE_RPC
+    ? String(env.GOV_ETH_ARCHIVE_RPC).split(',').map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)) : [];
+  for (const rpc of [...archive, ...(_TETH_ETH_RPCS[network] || [])]) {
     try {
       const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(8000) });
       if (!r.ok) continue;
@@ -6218,6 +6852,201 @@ async function ammPoolPut(env, network, poolIdHex, value) {
   await env.REGISTRY_KV.put(ammPoolKey(network, poolIdHex), JSON.stringify(value));
 }
 
+// One op moves a pool once. The scan reads a block again whenever a tick stops before the cursor moves past it (a failed
+// read or write, a held crossout mint), and an add, a remove or a swap passes its gates a second time. The pool record
+// therefore carries the txids it has taken in (`applied`), written by the same put as the state they changed. A pool
+// written before this field has `applied_floor`: every op below that height is already in its reserves.
+const AMM_APPLIED_MAX = 512;
+const AMM_APPLIED_LEGACY = ['last_swap', 'last_lp_add', 'last_lp_remove', 'last_swap_batch', 'last_protocol_fee_claim'];
+function ammAppliedFloor(pool) {
+  if (Number.isInteger(pool.applied_floor)) return pool.applied_floor;
+  if (Array.isArray(pool.applied)) return 0;
+  return Math.max(0, ...AMM_APPLIED_LEGACY.map((k) => Number(pool[`${k}_height`]) || 0));
+}
+function ammAppliedEntry(pool, txid) {
+  return (pool && Array.isArray(pool.applied) && pool.applied.find((e) => e.t === txid)) || null;
+}
+function ammSettled(pool, txid, h) {
+  if (!pool) return false;
+  if (ammAppliedEntry(pool, txid)) return true;
+  if (h < ammAppliedFloor(pool)) return true;
+  return AMM_APPLIED_LEGACY.some((k) => pool[`${k}_txid`] === txid);
+}
+// The fields to spread into the pool record that takes `txid` in. `extra` stays on the newest entry only: what a re-read
+// needs to finish writing when the tick stopped right after this put.
+function ammMarkApplied(pool, txid, h, extra = {}) {
+  const list = (Array.isArray(pool.applied) ? pool.applied : []).map((e) => ({ t: e.t, h: e.h }));
+  list.push({ t: txid, h, ...extra });
+  let floor = ammAppliedFloor(pool);
+  while (list.length > AMM_APPLIED_MAX) floor = Math.max(floor, list.shift().h + 1);
+  return { applied: list, applied_floor: floor };
+}
+
+// Before the guard above existed, the tETH/TAC pool took the add 79f7699d in twice, and a re-read of two swaps it had
+// filled rewrote their records as refunds. Take one add back out and put the two fills' records back, each only while the
+// record is exactly the wrong one; afterwards it no longer matches, so this runs once.
+const AMM_REPAIR_1 = {
+  pool: 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79',
+  txid: '79f7699df48ade487514a663d7199f74a462276a1a567a1a2f1d7ffbefff87b3', h: 978393,
+  from: { reserve_a: '278275', reserve_b: '32262138', lp_total_shares: '2983822' },
+  to: { reserve_a: '228275', reserve_b: '26465329', lp_total_shares: '2447694' },
+  swaps: [
+    { txid: '7b7b9a1872b69851ef33ed6e73216057f0b4a607399f7b6f0bc59b3c6cac1077', h: 977206, out: '43725',
+      asset: '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', commitment: '03739d6b1e701ce1f25facea92b94b8e7606608815d253fddb6adfb9ef41b36076' },
+    { txid: '7b6d787710d7ba7ad94a5a11205f8cc57e82554dc12fe691fa2ca3059d1a5587', h: 978339, out: '2860668934',
+      asset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', commitment: '025253ae462fea83baf1101f45d19603a3bac51ca370ffc1168f6cf32775eeecda' },
+  ],
+};
+async function ammRepairDoubledAdd(env, network) {
+  if (network !== 'mainnet') return false;
+  const r = AMM_REPAIR_1;
+  for (const s of r.swaps) {
+    const rec = await ammSwapAcceptedGet(env, network, s.txid);
+    if (rec?.outcome !== 'passthrough' || rec.h !== s.h) continue;
+    await ammSwapAcceptedPut(env, network, s.txid, {
+      h: s.h, pool_id: r.pool, outcome: 'execute', delta_out_actual: s.out, quoted_delta_out: s.out,
+      receipt: { asset_id: s.asset, commitment: s.commitment }, change: rec.change ?? null,
+    });
+  }
+  const pool = await ammPoolGet(env, network, r.pool);
+  if (!pool || pool.last_lp_add_txid !== r.txid) return false;
+  if (Object.keys(r.from).some((k) => String(pool[k]) !== r.from[k])) return false;
+  await ammPoolPut(env, network, r.pool, {
+    ...pool, ...r.to,
+    k_last: (BigInt(r.to.reserve_a) * BigInt(r.to.reserve_b)).toString(),
+    ...(ammAppliedEntry(pool, r.txid) ? {} : ammMarkApplied(pool, r.txid, r.h)),
+  });
+  return true;
+}
+
+// Pools the scan leaves as they are: no op is applied to them while they are held.
+const AMM_HELD_POOLS = new Set(['aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79']);
+// Self-custody mixer slots (T_SLOT_MINT: lock N sats, mint N raw units of the pool's asset) are a 1:1-sats mechanism
+// meant for a Bitcoin-pegged asset. On mainnet they, and new pool registrations (T_DEPOSIT pool_init), are permitted
+// only for an asset in this list; empty until one is added. Does not touch a pool or leaf registered before this gate.
+// Mainnet pools are founded only from this list, and each one's record follows reflection from its founding (amm-follow.js).
+const AMM_MAINNET_NEW_POOLS = new Set([]);
+const MIXER_MAINNET_SLOT_ASSETS = new Set([]);
+// Every mainnet pool follows reflection. (Tests that replay mainnet blocks with the scan applying ops turn this off.)
+const AMM_MAINNET_FOLLOW = { all: true };
+// The held pools follow reflection (amm-follow.js): the static set above, and any the check below has added (KV, read at most every 30 s).
+const _ammFollowedCache = new Map(); // network -> { at, set }
+async function ammFollowedSet(env, network) {
+  const c = _ammFollowedCache.get(network);
+  if (c && Date.now() - c.at < 30_000) return c.set;
+  const set = new Set([...AMM_HELD_POOLS, ...(network === 'mainnet' ? AMM_MAINNET_NEW_POOLS : [])]);
+  try { for (const id of ((await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [])) set.add(String(id).toLowerCase()); } catch { }
+  // every mainnet pool follows reflection (ammHeld below says so whatever this list holds; the list is what amm-follow settles)
+  if (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) {
+    try {
+      const prefix = `ammpool:${network}:`;
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix, cursor });
+        for (const k of page.keys) set.add(k.name.slice(prefix.length).toLowerCase());
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+    } catch { }
+  }
+  _ammFollowedCache.set(network, { at: Date.now(), set });
+  return set;
+}
+const ammHeld = async (env, network, id) => (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) || (await ammFollowedSet(env, network)).has(String(id || '').toLowerCase());
+const ammScanPoolGet = async (env, network, id) => ((await ammHeld(env, network, id)) ? null : ammPoolGet(env, network, id));
+// The scan notes an op on a followed pool for amm-follow to settle once the attested state covers its block.
+const _ammFollowPairs = new Map(); // network -> { at, pools: [{ id, a, b }] }
+async function ammFollowNote(env, network, decoded, tx, h, txIndex) {
+  let c = _ammFollowPairs.get(network);
+  if (!c || Date.now() - c.at > 60_000) {
+    const pools = [];
+    for (const id of await ammFollowedSet(env, network)) {
+      const p = await ammPoolGet(env, network, id).catch(() => null);
+      if (p && p.asset_a && p.asset_b) pools.push({ id, a: String(p.asset_a).toLowerCase(), b: String(p.asset_b).toLowerCase() });
+    }
+    c = { at: Date.now(), pools }; _ammFollowPairs.set(network, c);
+  }
+  const pid = ammFollowMatch(decoded.opcode, decoded.payload, c.pools);
+  if (!pid) return;
+  try { await env.REGISTRY_KV.put(ammFollowOpKey(network, pid, h, txIndex, tx.txid), JSON.stringify({ txid: tx.txid, h, opcode: decoded.opcode, payload: bytesToHex(decoded.payload) })); } catch { }
+}
+// One service settles followed pools: tacit-reflection-api (Render names it), or wherever AMM_FOLLOW_WRITER=1. Both read the same attested state.
+const ammFollowWriter = (env) => env.AMM_FOLLOW_WRITER === '1' || (env.AMM_FOLLOW_WRITER !== '0' && globalThis.process?.env?.RENDER_SERVICE_NAME === 'tacit-reflection-api');
+async function ammFollowTick(env, network) {
+  const kit = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+  const followed = await ammFollowedSet(env, network);
+  const deps = {
+    kv: env.REGISTRY_KV, kit, log: (m) => console.log(m),
+    scanRaw: () => env.REGISTRY_KV.get(`reflection:scan:${network}`),
+    decode: { swapVar: (b) => decodeTSwapVarPayload(b), lpAdd: (b) => decodeTLpAddPayload(b), lpRemove: (b) => decodeTLpRemovePayload(b) },
+    fetchTx: async (txid) => { try { const r = await esploraFailoverFetch(proxyBases(env, network), `/tx/${txid}`, () => _buildUpstreamInit({ timeoutMs: 10_000 })); return r.ok ? await r.json() : null; } catch { return null; } },
+    poolGet: (id) => ammPoolGet(env, network, id), poolPut: (id, v) => ammPoolPut(env, network, id, v),
+    swapAcceptedPut: (t, v) => ammSwapAcceptedPut(env, network, t, v), opAcceptedPut: (t, v) => ammOpAcceptedPut(env, network, t, v),
+    lpRefundPut: (t, v) => ammLpRefundPut(env, network, t, v),
+    markApplied: (pool, t, h) => (ammAppliedEntry(pool, t) ? {} : ammMarkApplied(pool, t, h)),
+  };
+  const res = await ammFollowRun(network, [...followed], deps);
+  // the check: every other pool against reflection; a pool that does not agree joins the followed set
+  try {
+    const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+    const snap = raw ? JSON.parse(raw).snapshot : null;
+    if (snap) {
+      const pools = [];
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix: network === 'signet' ? 'ammpool:' : `ammpool:${network}:`, cursor });
+        for (const k of page.keys) { const v = await env.REGISTRY_KV.get(k.name, 'json'); if (v && v.pool_id) pools.push(v); }
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+      const bad = ammFollowCheck(pools, snap, followed);
+      if (bad.length) {
+        for (const b of bad) console.log(`[amm-follow] MISMATCH ${b.id.slice(0, 12)}: ${b.why}; the pool now follows reflection`);
+        const cur = (await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [];
+        await env.REGISTRY_KV.put(`ammfollow:pools:${network}`, JSON.stringify([...new Set([...cur, ...bad.map((b) => b.id)])]));
+        _ammFollowedCache.delete(network); _ammFollowPairs.delete(network);
+      }
+    }
+  } catch (e) { console.log(`[amm-follow] check failed: ${String(e?.message || e).slice(0, 160)}`); }
+  return res;
+}
+
+// The tETH/TAC pool's record, set once to the state reflection holds for it (founded by 84552c02), with the records of the ops in it to match.
+const AMM_REALIGN_1 = {
+  pool: 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79',
+  state: { reserve_a: '12376', reserve_b: '123230245', lp_total_shares: '1234648', founder_shares: '1233648', locked_shares: '1000',
+    k_last: '1524358123424', protocol_fee_accrued: '0', init_txid: '84552c02c6e5b84eba39316e794f848b49d50a8607fffca42949cc754583d8eb', init_height: 968188 },
+  init: { txid: '84552c02c6e5b84eba39316e794f848b49d50a8607fffca42949cc754583d8eb', h: 968188, share: '1233648',
+    commitment: '033ce8b07bb2b14836ae5b39397e0c652e5ea431b0e1cc929d5ae689a98ebc65cf' },
+  second: { txid: '665bdd4b1b9d6220d62aa3d154a8de9870dd9a9ae92658ab03452660c2437bd5', h: 968397, da: '20000', db: '182704255',
+    ra: '8d019120a70575fbf8fc43f4af13fe1b660b14f75e39b741e74c2eed67acdd88', rb: 'c3beac97c5fc1a3758dca7cf435ad0dfa89be6abe15bf02114b823a4b4c4e43c' },
+  swap: { txid: '01ced38af3dd7877743586f3c1feda624e9ff96284efd68925c000ffdcc21735', h: 978462, out: '23681679',
+    r: '240016651c0f2c6d38b297f92fc302b219f1979b0693f068323aa5b9ecfa6b9e' },
+  dropOps: ['79f7699df48ade487514a663d7199f74a462276a1a567a1a2f1d7ffbefff87b3', '177a1f3e087f7eece2022bca924476874041c0ca4715c2fbdc9cb5de5dcacbe1',
+    '4ca2473de427336234fcf3a9428c5bc441c9a5ef961ba4f9b7dbd10909b06fea'],
+  dropSwaps: ['22ea0aec8c2069211f6f50b6f0c132fac2c4bf286f7f7f7921498db29d4f9719', 'd9f8047624d909a58152a821a5f8aafcbe5714087c0a1da9f250d2b524512f2a'],
+};
+async function ammRealignPool1(env, network) {
+  if (network !== 'mainnet') return false;
+  const r = AMM_REALIGN_1;
+  const pool = await ammPoolGet(env, network, r.pool);
+  if (!pool || pool.realigned_1 || !AMM_HELD_POOLS.has(r.pool) || pool.init_txid !== r.second.txid) return false;
+  const tac = pool.asset_b, teth = pool.asset_a;
+  await ammOpAcceptedPut(env, network, r.init.txid, { h: r.init.h, op: 'pool_init', pool_id: r.pool,
+    outputs: [{ vout: 0, asset_id: pool.lp_asset_id, amount: r.init.share, commitment: r.init.commitment }] });
+  await ammLpRefundPut(env, network, r.second.txid, { h: r.second.h, op: 'lp_add_refund', pool_id: r.pool,
+    outputs: [ammMintedNote(2, teth, BigInt(r.second.da), r.second.ra), ammMintedNote(3, tac, BigInt(r.second.db), r.second.rb)] });
+  for (const t of [r.second.txid, ...r.dropOps]) await env.REGISTRY_KV.delete(ammOpAcceptedKey(network, t));
+  for (const t of r.dropSwaps) await env.REGISTRY_KV.delete(ammSwapAcceptedKey(network, t));
+  const prior = await ammSwapAcceptedGet(env, network, r.swap.txid);
+  const m = ammMintedNote(1, tac, BigInt(r.swap.out), r.swap.r);
+  await ammSwapAcceptedPut(env, network, r.swap.txid, { h: r.swap.h, pool_id: r.pool, outcome: 'execute', delta_out_actual: r.swap.out,
+    quoted_delta_out: r.swap.out, receipt: { asset_id: tac, commitment: m.commitment }, change: prior?.change ?? null });
+  await ammPoolPut(env, network, r.pool, {
+    ...pool, ...r.state,
+    last_swap_txid: r.swap.txid, last_swap_height: r.swap.h, last_lp_add_txid: null, last_lp_add_height: null,
+    last_lp_remove_txid: null, last_lp_remove_height: null,
+    applied: [{ t: r.swap.txid, h: r.swap.h }], applied_floor: 0, realigned_1: true,
+  });
+  return true;
+}
+
 // Per-pool op index (DISCOVERY for trustless client-side replay — per the spec,
 // "anyone can reconstruct ... by replaying confirmed envelopes"). One key per
 // VALID op, canonically ordered by zero-padded (height, tx_index) so KV.list
@@ -6282,6 +7111,21 @@ async function ammOpAcceptedGet(env, network, txidHex) {
 async function ammOpAcceptedPut(env, network, txidHex, value) {
   await env.REGISTRY_KV.put(ammOpAcceptedKey(network, txidHex), JSON.stringify(value));
 }
+// A variant-0 LP_ADD the pool refunded (expired, or the pool had moved below the share floor it signed). Reflection mints the two refund notes at
+// vout 1 / 2 (fold_lp_add), so they are spendable notes: this record is what says so. Kept apart from the accepted marker: the add was not taken.
+function ammLpRefundKey(network, txidHex) {
+  return network === 'signet' ? `ammlprefund:${txidHex}` : `ammlprefund:${network}:${txidHex}`;
+}
+async function ammLpRefundGet(env, network, txidHex) {
+  return env.REGISTRY_KV.get(ammLpRefundKey(network, txidHex), 'json');
+}
+async function ammLpRefundPut(env, network, txidHex, value) {
+  await env.REGISTRY_KV.put(ammLpRefundKey(network, txidHex), JSON.stringify(value));
+}
+// One note an LP op minted: the amount the pool actually paid, committed under the blinding the envelope publishes (as reflection forms it).
+function ammMintedNote(vout, assetIdHex, amount, blindingHex) {
+  return { vout, asset_id: assetIdHex, amount: String(amount), commitment: bytesToHex(pedersenCommit(BigInt(amount), BigInt('0x' + blindingHex) % secp.CURVE.n).toRawBytes(true)) };
+}
 async function ammOpAcceptedSince(env, network) {
   try {
     const n = parseInt(await env.REGISTRY_KV.get(ammOpAcceptedSinceKey(network)), 10);
@@ -6294,9 +7138,10 @@ async function ammOpAcceptedSince(env, network) {
 // projected-reserves view so wallets can quote against in-flight fills
 // (the outcome taxonomy makes quoting from projected state safe:
 // the signed min_out floor is the price consent, and a projection miss
-// resolves as a pass-through refund, never a burn). One small array per
-// pool; entries prune on read once their accepted record lands or they
-// age out. Best-effort coordination data — never consulted by the
+// resolves as a pass-through refund, never a burn). On a followed pool the
+// line takes only swaps the bridge would take (amm-hint.js). One small
+// array per pool; entries prune on read once their accepted record lands
+// or they age out. Best-effort coordination data — never consulted by the
 // validator.
 const AMM_SWAP_PENDING_MAX = 32;          // per-pool line cap
 const AMM_SWAP_PENDING_MAX_AGE_S = 7200;  // prune unconfirmed entries after 2h
@@ -6314,6 +7159,39 @@ async function ammSwapPendingPut(env, network, poolIdHex, list) {
     JSON.stringify(list),
     { expirationTtl: 6 * 3600 },
   );
+}
+// A reported swap on a followed pool, checked as the bridge would read it (amm-hint.js). The followed notes are parsed once per attested state,
+// and a refusal is remembered for a while, so the same transaction is not checked again and again.
+const _ammHintFollowed = new Map(); // network -> { raw, followed }
+const _ammHintRefused = new Map();  // network:txid -> { at, why }, oldest first
+let _ammHintKit = null;
+async function ammHintCheck(env, network, txid, status) {
+  const unread = (why) => ({ ok: false, why, later: true });
+  const key = `${network}:${txid}`, seen = _ammHintRefused.get(key);
+  if (seen && Date.now() - seen.at < 600_000) return { ok: false, why: seen.why };
+  try {
+    const raw = await reflectionScanRaw(env, network);
+    let hit = _ammHintFollowed.get(network);
+    if (raw && (!hit || hit.raw !== raw)) {
+      hit = { raw, followed: followedNotes(JSON.parse(raw).snapshot) };
+      _ammHintFollowed.set(network, hit);
+    }
+    if (!raw || !hit.followed) return unread('the bridge state cannot be read yet');
+    const rawTxOf = async (id) => (await apiText(env, `/tx/${id}/hex`, {}, network)).trim();
+    const tip = status?.confirmed ? null : await fetchTipHeight(env, network);
+    const height = status?.confirmed ? Number(status.block_height) : (tip == null ? NaN : tip + 1);
+    if (!Number.isInteger(height)) return unread('the chain height cannot be read yet');
+    _ammHintKit ||= makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+    const got = await checkPendingSwap({ kit: _ammHintKit, secp, followed: hit.followed, chainBinding: env.REFLECTION_CHAIN_BINDING || null, rawTx: await rawTxOf(txid), txid, height, rawTxOf });
+    if (!got.ok && !got.later) {
+      _ammHintRefused.delete(key);
+      _ammHintRefused.set(key, { at: Date.now(), why: got.why });
+      if (_ammHintRefused.size > 1000) _ammHintRefused.delete(_ammHintRefused.keys().next().value);
+    }
+    return got;
+  } catch {
+    return unread('the swap cannot be checked yet');
+  }
 }
 
 // Per-pair reverse index. Multiple pools can share an (assetA, assetB) pair
@@ -9933,6 +10811,65 @@ async function _recordSettledTradeVolume(env, network, assetIdHex, lastTrade) {
   return true;
 }
 
+// Authenticated one-off repair for a transaction that was observed in a
+// mempool, persisted by the legacy hint path, and later disappeared. The
+// caller identifies the exact asset + txid; no prefix or bulk deletion is
+// supported. This keeps every aggregate derived from that record in sync.
+async function _removePhantomTrade(env, network, assetIdHex, txidHex) {
+  if (!/^[0-9a-f]{64}$/.test(assetIdHex) || !/^[0-9a-f]{64}$/.test(txidHex)) {
+    throw new Error('asset_id and txid must be 64 lowercase hex chars');
+  }
+  const eventKey = tradeEventKey(network, assetIdHex, txidHex);
+  const ringKey = tradesRingKey(network, assetIdHex);
+  const [event, ringRaw, lastTrade, outlierTrade, seen] = await Promise.all([
+    env.REGISTRY_KV.get(eventKey, 'json'),
+    env.REGISTRY_KV.get(ringKey),
+    env.REGISTRY_KV.get(lastTradeKey(network, assetIdHex), 'json'),
+    env.REGISTRY_KV.get(`${lastTradeKey(network, assetIdHex)}:outlier`, 'json'),
+    env.REGISTRY_KV.get(transferSeenKey(network, assetIdHex, txidHex)),
+  ]);
+  let ring = [];
+  try { const parsed = ringRaw ? JSON.parse(ringRaw) : []; if (Array.isArray(parsed)) ring = parsed; } catch {}
+  const ringTrade = ring.find(t => t?.txid === txidHex) || null;
+  const record = event || ringTrade;
+  if (!record && !seen && lastTrade?.txid !== txidHex && outlierTrade?.txid !== txidHex) {
+    return { removed: false, reason: 'not-found', asset_id: assetIdHex, txid: txidHex };
+  }
+
+  const priceSats = Math.max(0, Number(record?.price_sats) || 0);
+  const ts = Number(record?.ts) || 0;
+  await env.REGISTRY_KV.delete(eventKey);
+  if (ringTrade) {
+    ring = ring.filter(t => t?.txid !== txidHex);
+    await env.REGISTRY_KV.put(ringKey, JSON.stringify(ring));
+  }
+  if (lastTrade?.txid === txidHex) {
+    if (ring.length > 0) await env.REGISTRY_KV.put(lastTradeKey(network, assetIdHex), JSON.stringify(ring[0]));
+    else await env.REGISTRY_KV.delete(lastTradeKey(network, assetIdHex));
+  }
+  if (outlierTrade?.txid === txidHex) {
+    await env.REGISTRY_KV.delete(`${lastTradeKey(network, assetIdHex)}:outlier`);
+  }
+  if (priceSats > 0) {
+    if (ts > 0) {
+      const dayKey = tradeDayKey(network, assetIdHex, _utcYyyymmdd(ts));
+      const day = Number(await env.REGISTRY_KV.get(dayKey)) || 0;
+      await env.REGISTRY_KV.put(dayKey, String(Math.max(0, day - priceSats)), { expirationTtl: TRADE_DAY_TTL_SECONDS });
+    }
+    const lifeKey = tradeLifetimeKey(network, assetIdHex);
+    const life = Number(await env.REGISTRY_KV.get(lifeKey)) || 0;
+    await env.REGISTRY_KV.put(lifeKey, String(Math.max(0, life - priceSats)));
+  }
+  if (seen) {
+    await env.REGISTRY_KV.delete(transferSeenKey(network, assetIdHex, txidHex));
+    const countKey = transferCountKey(network, assetIdHex);
+    const count = parseInt((await env.REGISTRY_KV.get(countKey)) || '0', 10) || 0;
+    await env.REGISTRY_KV.put(countKey, String(Math.max(0, count - 1)));
+  }
+  try { await _bustAssetDetailCache(network, assetIdHex); } catch {}
+  return { removed: true, asset_id: assetIdHex, txid: txidHex, price_sats: priceSats, transfer_count_adjusted: !!seen };
+}
+
 // Recent-trades ring buffer per asset. Bounded at TRADES_RING_CAP entries.
 // Newest first; older entries fall off the end. Each entry is the same
 // shape we write to lastTradeKey so client renderers can reuse the same
@@ -9996,6 +10933,7 @@ function _buildUpstreamInit(opts) {
 // hiccup instead of a hard failure. Callers that explicitly don't want
 // the retry pass `abortRetry: false`.
 async function _fetchUpstreamWithAbortRetry(url, opts) {
+  _countUp(url);
   const allowRetry = opts.abortRetry !== false;
   const { init: init1, cleanup: cleanup1 } = _buildUpstreamInit(opts);
   try {
@@ -10062,6 +11000,7 @@ async function apiFetch(env, network, path, opts = {}) {
     const start = Math.min(Math.max(_apiPref[network] | 0, 0), bases.length - 1);
     errs = [];
     let retryable = false;
+    let notProvided = false;   // a source said 501 (it does not serve this path) before the one that answered
     const hasHealthy = bases.some(b => _upstreamCooldownMs(b) <= 0);
     for (let n = 0; n < bases.length; n++) {
       const i = (start + n) % bases.length;
@@ -10073,8 +11012,10 @@ async function apiFetch(env, network, path, opts = {}) {
         const r = await _fetchUpstreamWithAbortRetry(`${base}${path}`, useOpts);
         // 401/402/403 = this source's auth/quota, not a real answer — fail over to the next source.
         const authFail = r.status === 401 || r.status === 402 || r.status === 403;
-        if (!authFail && (r.ok || (r.status < 500 && r.status !== 429))) { _apiPref[network] = i; return r; }
+        // A fallback that answered because the first source does not serve the path is not made the new start: the first still serves the rest.
+        if (!authFail && (r.ok || (r.status < 500 && r.status !== 429))) { if (!notProvided) _apiPref[network] = i; return r; }
         errs.push(`${host}:${r.status}`);
+        if (r.status === 501) { notProvided = true; continue; }   // not served here (our own node's esplora reads leave a few out): no cooldown, no second pass
         if (authFail) _markUpstreamCooling(base, 10 * 60_000, 'auth');
         if (r.status === 429 || r.status >= 500) {
           _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status));
@@ -10122,7 +11063,7 @@ async function apiRawBytes(env, path, network = 'signet', opts = {}) {
       const r = await _fetchUpstreamWithAbortRetry(`${base}${path}`, opts);
       if (r.ok) return new Uint8Array(await r.arrayBuffer());
       errs.push(`${host}:${r.status}`);
-      if (r.status === 429 || r.status >= 500) {
+      if (r.status === 429 || (r.status >= 500 && r.status !== 501)) {
         _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status));
       }
     } catch (e) {
@@ -10132,6 +11073,8 @@ async function apiRawBytes(env, path, network = 'signet', opts = {}) {
   }
   throw new Error(`raw ${path} — all sources failed [${errs.join(', ')}]`);
 }
+// the reflection's and the burn-deposit admission's block reads: our own node first (own-blocks.js)
+const _blockReads = makeOwnBlockReads({ apiText, apiRawBytes });
 async function apiJson(env, path, opts = {}, network = 'signet') {
   const r = await apiFetch(env, network, path, opts);
   if (!r.ok) throw new Error(`${network} ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -10173,9 +11116,9 @@ const UPSTREAM_IMMUTABLE_CACHE_TTL = 3600;
 // /wrappers/* queries (rather than at scan time) to amortize cost; results are
 // cached in KV under wrapperMetaKey() with a TTL so subsequent reads hit cache.
 //
-// Gateway list ordered by reliability + cost. The worker is already a Pinata
-// pin-customer so Pinata's gateway is the canonical fetch path; the public
-// fallbacks cover gateway outages without changing wrapper-discovery liveness.
+// Gateway list ordered by reliability + cost. Pinata's gateway still serves
+// content pinned there before pinning moved to Filebase; the other gateways
+// cover outages without changing wrapper-discovery liveness.
 const WRAPPER_IPFS_GATEWAYS = [
   'https://gateway.pinata.cloud/ipfs',
   'https://ipfs.filebase.io/ipfs',
@@ -10361,8 +11304,39 @@ function magicMatches(bytes, mime) {
   return false;
 }
 
+// What every client together may pin in a day (PIN_DAILY_GLOBAL pins, PIN_DAILY_GLOBAL_BYTES bytes), beside each client's own DAILY_LIMIT: the pin account
+// is one budget. Taken just before a pin, so a request refused for its own reasons spends none of it. → a 429 response, or null when the pin may go on.
+async function pinGlobalGate(env, cors, bytes) {
+  const m = await globalMeter(env, cors, 'pin-all', 60, 60000);
+  if (m) return m;
+  const key = `pin-all:${new Date().toISOString().slice(0, 10)}`;
+  return withKvKeyLock(key, async () => {
+    let c; try { c = JSON.parse((await env.UPLOAD_KV.get(key)) || 'null'); } catch { c = null; }
+    if (!c || typeof c.n !== 'number' || typeof c.b !== 'number') c = { n: 0, b: 0 };
+    const maxN = safeInt(env.PIN_DAILY_GLOBAL, 500, { min: 0 }), maxB = safeInt(env.PIN_DAILY_GLOBAL_BYTES, 1024 * 1024 * 1024, { min: 0 });
+    if (c.n + 1 > maxN || c.b + bytes > maxB) {
+      if (!c.full) { c.full = true; console.warn(`pin: the day's shared pin budget is spent (${c.n} pins, ${c.b} bytes)`); await env.UPLOAD_KV.put(key, JSON.stringify(c), { expirationTtl: 90000 }); }
+      return jsonResponse({ error: 'daily upload limit reached' }, 429, cors);
+    }
+    c.n += 1; c.b += bytes;
+    await env.UPLOAD_KV.put(key, JSON.stringify(c), { expirationTtl: 90000 });
+    return null;
+  });
+}
+// A snarkjs Groth16 verifying key as snarkjs writes it, rebuilt from its own fields only (in the order they came, so a clean key pins to the same CID):
+// every curve point a list of decimal field elements. null when it is not one.
+const SNARKJS_VK_KEYS = new Set(['protocol', 'curve', 'nPublic', 'vk_alpha_1', 'vk_beta_2', 'vk_gamma_2', 'vk_delta_2', 'vk_alphabeta_12', 'IC']);
+function snarkjsVk(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const nums = (x, depth) => Array.isArray(x) && x.length > 0 && x.length <= 4096 && x.every((y) => (depth > 1 ? nums(y, depth - 1) : typeof y === 'string' && /^\d{1,78}$/.test(y)));
+  const depth = { vk_alpha_1: 1, vk_beta_2: 2, vk_gamma_2: 2, vk_delta_2: 2, vk_alphabeta_12: 3, IC: 2 };
+  for (const [k, d] of Object.entries(depth)) if (v[k] !== undefined && !nums(v[k], d)) return null;
+  if (v.nPublic !== undefined && !(Number.isInteger(v.nPublic) && v.nPublic >= 0 && v.nPublic < 4096)) return null;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => SNARKJS_VK_KEYS.has(k)));
+}
+
 async function handlePin(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) {
+  if (!_filebaseConfigured(env)) {
     return jsonResponse({ error: 'server not configured (no pin provider)' }, 500, cors);
   }
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
@@ -10395,6 +11369,7 @@ async function handlePin(req, env, cors) {
     return jsonResponse({ error: 'file content does not match declared mime' }, 415, cors);
   }
 
+  { const g = await pinGlobalGate(env, cors, bytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, bytes, file.type, 'tacit'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -10528,7 +11503,7 @@ async function _ceremonyPubkeyIndexBackfillStep(env, circuitHash) {
 
 // Magic-byte tags at offset 0 in snarkjs file formats. Validated server-side
 // before pinning so a malicious client can't waste contributors' bandwidth
-// (and our Pinata storage) on garbage that the next contributor would only
+// (and our pin storage) on garbage that the next contributor would only
 // detect after a 5-MB download + verifyFromR1cs failure.
 const _CEREMONY_MAGIC = {
   zkey: [0x7a, 0x6b, 0x65, 0x79], // "zkey"
@@ -10710,12 +11685,12 @@ async function _peekCidPrefix(cid, n) {
 }
 
 // Module-level CID validator — accepted by /ceremony/init (pre-pinned
-// artifacts) AND /ceremony/<hash>/contribute (zkey_cid path bypasses
-// the CF→Pinata upload leg). 46-80 chars covers v0 + v1 base32/58.
+// artifacts) AND /ceremony/<hash>/finalize (coordinator zkey_cid path).
+// 46-80 chars covers v0 + v1 base32/58.
 const CID_RE = /^[A-Za-z0-9]{46,80}$/;
 
 // CIDv1 raw sha2-256 helpers (`bafkrei…`). Everything the worker pins sits
-// under Pinata's 256 KiB chunk threshold, so it lands as a single raw block
+// under the 256 KiB chunk threshold, so it lands as a single raw block
 // whose CID is a direct sha-256 of the bytes — cheap to recompute on both
 // sides of the trust boundary: outbound (assert the pin provider returned
 // the CID our bytes hash to, before that CID lands in an on-chain envelope)
@@ -10772,13 +11747,13 @@ async function _expectedRawCid(buf) {
   return 'b' + _b32Encode(cidBytes);
 }
 
-// ============== Filebase (S3 CAR-import) pinning — primary, Pinata fallback ==============
+// ============== Filebase (S3) pinning ==============
 // Filebase's plain S3 upload returns a different (CIDv0 dag-pb) CID, so for a
 // single raw block (<=256 KiB) we wrap the bytes in a one-block CARv1 and PUT
 // it with `x-amz-meta-import: car`: Filebase pins the exact DAG and echoes the
 // root in `x-amz-meta-cid`, which we assert equals the byte-derived CIDv1.
-// Multi-block payloads (>256 KiB) and any Filebase failure fall through to
-// Pinata, so on-chain CIDs stay byte-stable regardless of which provider wins.
+// Multi-block payloads (>256 KiB) go up as a plain S3 object and keep the CID
+// Filebase returns.
 function _filebaseConfigured(env) {
   return !!(env.FILEBASE_KEY && env.FILEBASE_SECRET && env.FILEBASE_BUCKET);
 }
@@ -10840,8 +11815,23 @@ async function _filebaseS3(env, method, key, body, extraHeaders = {}) {
   const auth = `AWS4-HMAC-SHA256 Credential=${env.FILEBASE_KEY}/${scope}, SignedHeaders=${signedHeaders}, Signature=${sig}`;
   return fetch(`https://${host}${path}`, { method, headers: { ...headers, Authorization: auth }, body: method === 'DELETE' ? undefined : body });
 }
+// A Filebase PUT, tried up to three times with backoff when the request throws or Filebase answers 5xx or 429.
+// Each try is signed afresh so its x-amz-date stays current. Any other answer is returned as is.
+async function _filebaseS3Retry(env, method, key, body, extraHeaders = {}) {
+  const tries = 3;
+  for (let i = 1; ; i++) {
+    try {
+      const r = await _filebaseS3(env, method, key, body, extraHeaders);
+      if (i >= tries || !(r.status >= 500 || r.status === 429)) return r;
+      try { await r.body?.cancel(); } catch {}
+    } catch (e) {
+      if (i >= tries) throw e;
+    }
+    await new Promise((res) => setTimeout(res, 300 * 3 ** (i - 1)));
+  }
+}
 // Pin a single raw block (<=256 KiB) to Filebase via CAR import. Returns the
-// asserted CID on success, or null to fall back to Pinata. The object key is
+// asserted CID on success, or null when it did not pin. The object key is
 // the CID itself — content-addressed, so re-pinning the same bytes is
 // idempotent and never collides (the ticker-keyed-overwrite trap, neutralized).
 async function _tryPinFilebase(env, bytes) {
@@ -10852,97 +11842,59 @@ async function _tryPinFilebase(env, bytes) {
     const cidBytes = await _rawCidBytes(bytes);
     const cid = 'b' + _b32Encode(cidBytes);
     const car = _buildRawCarV1(cidBytes, bytes);
-    const r = await _filebaseS3(env, 'PUT', cid, car, { 'x-amz-meta-import': 'car', 'content-type': 'application/vnd.ipld.car' });
+    const r = await _filebaseS3Retry(env, 'PUT', cid, car, { 'x-amz-meta-import': 'car', 'content-type': 'application/vnd.ipld.car' });
     if (!r.ok) { try { console.error(`filebase ${r.status}: ${(await r.text()).slice(0, 200)}`); } catch {} return null; }
     const got = r.headers.get('x-amz-meta-cid');
     if (got !== cid) { console.error(`filebase returned ${got}; expected ${cid}`); return null; }
     return cid;
   } catch (e) { try { console.error('filebase pin failed:', e?.message); } catch {} return null; }
 }
-// Pin bytes to IPFS, CID-stable. Filebase primary (single raw block), Pinata
-// fallback + the multi-block path, with transient-error retry. Returns
-// { cid, size } or throws { status, msg }. For <=256 KiB the returned CID is
-// asserted byte-for-byte against the input.
+// Plain S3 upload of a whole object: Filebase chunks and pins it and returns its CID.
+async function _pinFilebaseObject(env, bytes, key, contentType) {
+  const r = await _filebaseS3Retry(env, 'PUT', key, bytes, { 'content-type': contentType || 'application/octet-stream' });
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    throw new Error(`filebase ${r.status}: ${txt.slice(0, 240)}`);
+  }
+  const cid = r.headers.get('x-amz-meta-cid');
+  if (!cid) throw new Error('filebase returned no CID');
+  return cid;
+}
+// Pin bytes to IPFS through Filebase. Returns { cid, size } or throws
+// { status, msg }. For <=256 KiB the returned CID is asserted byte-for-byte
+// against the input; larger payloads keep the CID Filebase returns, under an
+// object key derived from the bytes so a re-pin is idempotent.
 async function _pinFileToIpfs(env, bytes, contentType, filenameStem) {
   const len = bytes.byteLength ?? bytes.length;
-  const fb = await _tryPinFilebase(env, bytes);
-  if (fb) return { cid: fb, size: len };
-  if (!env.PINATA_JWT) throw { status: 500, msg: 'no pin provider configured' };
-  const ext = (contentType || '').split('/')[1] || 'bin';
-  const pinFd = new FormData();
-  pinFd.append('file', new Blob([bytes], { type: contentType || 'application/octet-stream' }), `${filenameStem || 'tacit'}-${Date.now()}.${ext}`);
-  pinFd.append('pinataOptions', JSON.stringify({ cidVersion: 1 }));
-  // Retry transient Pinata failures (network blip / 5xx / 429); 4xx is
-  // deterministic (auth / payload) and surfaces immediately.
-  const delays = [0, 500, 1500, 3500];
-  let resp = null, lastErr = '';
-  for (let attempt = 0; attempt < delays.length; attempt++) {
-    if (delays[attempt]) await new Promise((r) => setTimeout(r, delays[attempt]));
-    try {
-      resp = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', { method: 'POST', headers: { Authorization: `Bearer ${env.PINATA_JWT}` }, body: pinFd });
-    } catch (e) { lastErr = `pinata unreachable: ${e?.message || ''}`; resp = null; continue; }
-    if (resp.ok) break;
-    if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
-      try { console.error(`pinata ${resp.status}: ${(await resp.text()).slice(0, 240)}`); } catch {}
-      throw { status: 502, msg: `pinata error (status ${resp.status})` };
-    }
-    try { lastErr = `pinata ${resp.status}: ${(await resp.text()).slice(0, 240)}`; } catch { lastErr = `pinata ${resp.status}`; }
-    resp = null;
+  if (!_filebaseConfigured(env)) throw { status: 500, msg: 'no pin provider configured' };
+  if (len <= _RAW_BLOCK_MAX) {
+    const fb = await _tryPinFilebase(env, bytes);
+    if (!fb) throw { status: 502, msg: 'pin failed' };
+    return { cid: fb, size: len };
   }
-  if (!resp || !resp.ok) { if (lastErr) try { console.error(lastErr); } catch {} throw { status: 502, msg: lastErr || 'pinata unreachable after retries' }; }
-  const j = await resp.json();
-  if (!j.IpfsHash) throw { status: 502, msg: 'pinata returned no CID' };
-  if (len <= _RAW_BLOCK_MAX && j.IpfsHash !== await _expectedRawCid(bytes)) {
-    throw { status: 502, msg: 'pin provider returned a CID that does not match the uploaded bytes' };
+  try {
+    const key = `blob/${_hexLower(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))}`;
+    return { cid: await _pinFilebaseObject(env, bytes, key, contentType), size: len };
+  } catch (e) {
+    try { console.error(e?.message || e); } catch {}
+    throw { status: 502, msg: 'pin failed' };
   }
-  return { cid: j.IpfsHash, size: j.PinSize ?? len };
 }
 
 // Pin an arbitrary binary blob to IPFS. Used for zkey files (~5 MB each).
-// MAX_BYTES env var caps total upload size; we want zkeys to fit so we
-// override locally to 16 MB minimum (the env default of 2 MB is for images).
+// The CID is not the byte-derived CIDv1 a local import would give, which is
+// fine here: callers record whatever CID the provider returns, and zkey
+// consumers verify content, not the CID.
 async function pinBinaryToIpfs(env, bytes, filename, contentType = 'application/octet-stream') {
-  if (_filebaseConfigured(env)) {
-    // Plain S3 upload: Filebase chunks and pins the object and returns its CID. The CID is not the
-    // byte-derived CIDv1 a local import would give, which is fine here: callers record whatever CID
-    // the provider returns, and zkey consumers verify content, not the CID.
-    const key = `ceremony/${String(filename).replace(/[^A-Za-z0-9._-]/g, '_')}`;
-    const r = await _filebaseS3(env, 'PUT', key, bytes, { 'content-type': contentType });
-    if (!r.ok) {
-      const txt = await r.text().catch(() => '');
-      throw new Error(`filebase ${r.status}: ${txt.slice(0, 240)}`);
-    }
-    const cid = r.headers.get('x-amz-meta-cid');
-    if (!cid) throw new Error('filebase returned no CID');
-    return cid;
-  }
-  const pinFd = new FormData();
-  pinFd.append('file', new Blob([bytes], { type: contentType }), filename);
-  pinFd.append('pinataOptions', JSON.stringify({ cidVersion: 1 }));
-  const pinResp = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.PINATA_JWT}` },
-    body: pinFd,
-  });
-  if (!pinResp.ok) {
-    const txt = await pinResp.text().catch(() => '');
-    throw new Error(`pinata ${pinResp.status}: ${txt.slice(0, 240)}`);
-  }
-  const j = await pinResp.json();
-  if (!j.IpfsHash) throw new Error('pinata returned no CID');
-  const len = bytes.byteLength ?? bytes.length;
-  if (len <= _RAW_BLOCK_MAX) {
-    const want = await _expectedRawCid(bytes);
-    if (j.IpfsHash !== want) throw new Error(`pin provider returned ${j.IpfsHash}; bytes hash to ${want}`);
-  }
-  return j.IpfsHash;
+  if (!_filebaseConfigured(env)) throw new Error('no pin provider configured');
+  return _pinFilebaseObject(env, bytes, `ceremony/${String(filename).replace(/[^A-Za-z0-9._-]/g, '_')}`, contentType);
 }
 
 // POST /ceremony/init — start a new ceremony. Multipart form with three
 // files (zkey0, r1cs, ptau) + form field circuit_hash (sha256 of r1cs in hex).
 // First-write-wins per circuit_hash.
 async function handleCeremonyInit(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
   // Coordinator-only, so only the coordinator can bind the canonical
   // (asset_id, denomination) pair to a ptau.
   if (!ceremonyAuthOk(req, env)) {
@@ -10979,7 +11931,7 @@ async function handleCeremonyInit(req, env, cors) {
   // Per-artifact: coordinator passes ONE of {file, cid}, never both.
   // 100 MB = Cloudflare Workers request body ceiling. AMM swap_batch
   // genesis zkey is ~95 MB so 32 MB (prior cap) rejected the artifact
-  // outright. Operator-side scripts pre-pin via Pinata + pass *_cid
+  // outright. Operator-side scripts pre-pin to IPFS + pass *_cid
   // form fields, but raising the cap here lets the genesis init also
   // accept the file directly when smaller circuits are pinned.
   const MAX_PER_FILE = 100 * 1024 * 1024;
@@ -11016,8 +11968,8 @@ async function handleCeremonyInit(req, env, cors) {
   // paths rests on each contributor's snarkjs.zKey.verifyFromR1cs(r1cs,
   // ptau, head_zkey) — a wrong artifact makes the first verification fail
   // before any contribution lands, and the coordinator's local hash
-  // precheck (see pin-pot18.sh / pin-amm-swap-batch.sh) is the operator-
-  // side guarantee that pinned artifacts match the canonical files.
+  // precheck (see pin-pot18.sh; the swap_batch CIDs are pinned by hand) is
+  // the operator-side guarantee that pinned artifacts match the canonical files.
   let zkeyBytes = null, r1csBytes = null, ptauBytes = null;
   if (haveZkeyFile) {
     zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
@@ -11035,7 +11987,7 @@ async function handleCeremonyInit(req, env, cors) {
   // Pin filenames are derived from circuit_hash short form, not from a
   // circuit-name string the coordinator picks. This keeps the worker
   // circuit-agnostic (mixer, AMM, future ceremonies all use the same
-  // /ceremony/init endpoint) and means the Pinata dashboard distinguishes
+  // /ceremony/init endpoint) and means the pin dashboard distinguishes
   // ceremonies by the short hash an auditor can cross-reference against
   // the r1cs sha256, not by a self-asserted name.
   const shortHash = circuitHash.slice(0, 8);
@@ -11071,7 +12023,7 @@ async function handleCeremonyInit(req, env, cors) {
   };
   await env.REGISTRY_KV.put(ceremonyContribKey(circuitHash, 0, zkeyCid), JSON.stringify(initRec));
 
-  await env.UPLOAD_KV.put(kvKey, String(prior + 1), { expirationTtl: 60 * 60 * 25 });
+  await kvCredit(env.UPLOAD_KV, kvKey, 60 * 60 * 25);
   return jsonResponse({ state }, 200, cors);
 }
 
@@ -11321,11 +12273,8 @@ async function handleCeremonyReserve(req, env, circuitHash, cors) {
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const day = new Date().toISOString().slice(0, 10);
     const joinKey = `ceremony:join:${day}:${ipBucket(env, ip)}`;
-    const prior = safeInt(await env.UPLOAD_KV.get(joinKey), 0, { min: 0 });
-    if (prior >= 20) {
-      return jsonResponse({ error: 'rate limited (20 fresh queue joins/day per IP)' }, 429, cors);
-    }
-    await env.UPLOAD_KV.put(joinKey, String(prior + 1), { expirationTtl: 25 * 3600 });
+    const joined = await kvReserve(env.UPLOAD_KV, [{ key: joinKey, limit: 20, reason: 'rate limited (20 fresh queue joins/day per IP)' }], { ttl: 25 * 3600 });
+    if (!joined.ok) return jsonResponse({ error: joined.reason }, 429, cors);
   }
   if (myEntry) {
     myEntry = {
@@ -11407,72 +12356,6 @@ async function handleCeremonyReserveRelease(req, env, circuitHash, cors) {
   if (!entry) return jsonResponse({ released: false, reason: 'not in queue' }, 200, cors);
   await env.REGISTRY_KV.delete(entry.key);
   return jsonResponse({ released: true }, 200, cors);
-}
-
-// POST /ceremony/<hash>/upload-token — mint a Pinata v3 presigned upload
-// URL so the contributor can POST zkey bytes directly to Pinata without
-// any Authorization header on the upload (the URL itself is signed).
-// That dodges the CORS preflight that killed the older scoped-JWT
-// approach (browsers won't send Authorization cross-origin without an
-// OPTIONS allowlist Pinata's /pinning/pinFileToIPFS doesn't provide).
-//
-// Security: master PINATA_JWT stays server-side. The signed URL is
-// time-limited (10 min), size-capped (200 MB), and mime-restricted to
-// the snarkjs zkey content-type; it grants one zkey-sized upload and
-// nothing else on the account.
-async function handleCeremonyUploadToken(req, env, circuitHash, cors) {
-  if (!env.PINATA_JWT) return jsonResponse({ error: 'server not configured (PINATA_JWT missing)' }, 500, cors);
-  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
-  const day = new Date().toISOString().slice(0, 10);
-  const rlKey = `ceremony:${day}:${ipBucket(env, ip)}`;
-  const state = await env.REGISTRY_KV.get(ceremonyKey(circuitHash), 'json');
-  if (!state) return jsonResponse({ error: 'ceremony chain not initialized' }, 404, cors);
-  if (state.finalized) return jsonResponse({ error: 'ceremony has been finalized; chain is locked' }, 409, cors);
-  // a contribution needs one token: a client address is given so many a day, counted before the token is asked for
-  const perDay = safeInt(env.CEREMONY_TOKENS_PER_DAY, 20, { min: 1 });
-  const room = await withKvKeyLock(rlKey, async () => {
-    const prior = safeInt(await env.UPLOAD_KV.get(rlKey), 0, { min: 0 });
-    if (prior >= perDay) return false;
-    await env.UPLOAD_KV.put(rlKey, String(prior + 1), { expirationTtl: 90000 });
-    return true;
-  });
-  if (!room) return jsonResponse({ error: `rate limited (${perDay}/day per IP)` }, 429, cors);
-
-  const filename = `ceremony-${circuitHash.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.zkey`;
-  const expiresInSec = 600;
-  let signResp;
-  try {
-    signResp = await fetch('https://uploads.pinata.cloud/v3/files/sign', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${env.PINATA_JWT}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        network: 'public',
-        date: Math.floor(Date.now() / 1000),
-        expires: expiresInSec,
-        filename,
-        max_file_size: 200 * 1024 * 1024,
-      }),
-    });
-  } catch (e) {
-    return jsonResponse({ error: 'pinata sign-url mint failed: ' + (e?.message || e) }, 502, cors);
-  }
-  if (!signResp.ok) {
-    const txt = await signResp.text().catch(() => '');
-    return jsonResponse({ error: `pinata ${signResp.status}: ${txt.slice(0, 240)}` }, 502, cors);
-  }
-  const signJson = await signResp.json().catch(() => null);
-  const signedUrl = signJson?.data;
-  if (!signedUrl || typeof signedUrl !== 'string') {
-    return jsonResponse({ error: 'pinata returned no signed url' }, 502, cors);
-  }
-  return jsonResponse({
-    upload_url: signedUrl,
-    filename,
-    expiresInSec,
-  }, 200, cors);
 }
 
 // POST /ceremony/:circuit_hash/contribute
@@ -11623,10 +12506,13 @@ async function verifyCeremonyEligibilityProof(env, envelopeBytes, expectedContri
   const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
   // Shared across every outpoint in this proof — see the same note in governance.js's verifyThresholdAttestation.
   const ancestryMemo = new Map();
+  const walkUntil = Date.now() + 20_000;      // one budget for the histories of all the cited notes (see verifyThresholdAttestation in governance.js)
   for (const op of dec.outpoints) {
     // Full chain-of-custody proof, not just a decode of this one envelope — see tac-ancestry.js.
-    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo });
+    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo, deadline: walkUntil });
     if (!resolved.ok) {
+      // a history too long for one request is not a refusal: what was verified is kept, and asking again goes on from there
+      if (ancestryOutOfTime(resolved)) return { ok: false, status: 503, reason: 'eligibility_proof: still reading the history of your notes, try again shortly' };
       return { ok: false, status: 403, reason: `eligibility_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
     }
     if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
@@ -11722,10 +12608,13 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
   const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
   // Shared across every outpoint in this proof — see the same note in governance.js's verifyThresholdAttestation.
   const ancestryMemo = new Map();
+  const walkUntil = Date.now() + 20_000;      // one budget for the histories of all the cited notes (see verifyThresholdAttestation in governance.js)
   for (const op of dec.outpoints) {
     // Full chain-of-custody proof, not just a decode of this one envelope — see tac-ancestry.js.
-    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo });
+    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo, deadline: walkUntil });
     if (!resolved.ok) {
+      // a history too long for one request is not a refusal: what was verified is kept, and asking again goes on from there
+      if (ancestryOutOfTime(resolved)) return { ok: false, status: 503, reason: 'discord_gate: still reading the history of your notes, try again shortly' };
       return { ok: false, status: 403, reason: `discord_gate: ${op.txid}:${op.vout} ${resolved.reason}` };
     }
     if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
@@ -11780,7 +12669,7 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
 }
 
 async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
   if (!/^[0-9a-f]{64}$/.test(circuitHash)) {
     return jsonResponse({ error: 'invalid circuit_hash' }, 400, cors);
   }
@@ -11846,11 +12735,6 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   try { fd = await req.formData(); }
   catch { return jsonResponse({ error: 'expected multipart form-data' }, 400, cors); }
   const zkey = fd.get('zkey');
-  // zkey_cid alternative: client pre-pinned to Pinata via the scoped-JWT
-  // path (handleCeremonyUploadToken), so worker only needs to validate
-  // + advance chain. Bypasses the CF→Pinata round-trip that exceeds
-  // wall-clock for 91MB swap_batch zkeys.
-  const zkeyCidProvided = String(fd.get('zkey_cid') || '').trim();
   const queueTokenForm = String(fd.get('queue_token') || '').trim().slice(0, 64);
   if (queueTokenForm && queueTokenForm !== headToken) return jsonResponse({ error: 'queue_token mismatch' }, 400, cors);
   const contributorName = String(fd.get('contributor_name') || 'anonymous').slice(0, 64);
@@ -11859,16 +12743,11 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   const prevCid = String(fd.get('prev_cid') || '');
   const contribHash = String(fd.get('contribution_hash') || '').slice(0, 256);
 
-  const haveZkeyFile = (zkey instanceof File);
-  const haveZkeyCid = zkeyCidProvided && CID_RE.test(zkeyCidProvided);
-  if (!haveZkeyFile && !haveZkeyCid) {
-    return jsonResponse({ error: 'expected form field "zkey" (file) OR "zkey_cid" (string) — neither supplied' }, 400, cors);
+  if (!(zkey instanceof File)) {
+    return jsonResponse({ error: 'expected form field "zkey" (file)' }, 400, cors);
   }
-  if (haveZkeyFile && haveZkeyCid) {
-    return jsonResponse({ error: 'pass zkey OR zkey_cid, not both' }, 400, cors);
-  }
-  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) {
-    return jsonResponse({ error: 'zkey too large (max 100 MB — Cloudflare Workers body ceiling). Pre-pin to IPFS via /ceremony/<hash>/upload-token and submit zkey_cid instead.' }, 413, cors);
+  if (zkey.size > 100 * 1024 * 1024) {
+    return jsonResponse({ error: 'zkey too large (max 100 MB — Cloudflare Workers body ceiling)' }, 413, cors);
   }
   if (!prevCid || prevCid !== state.head_cid) {
     return jsonResponse({
@@ -11977,90 +12856,28 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
 
   let newCid;
   let newConstHdr = null;  // extracted below; used for header-continuity check after CAS
-  if (haveZkeyFile) {
-    // File path: structural sniff before pinning + pin to Pinata
-    // (original flow; works for circuits <100MB and on networks where
-    // the CF→Pinata leg completes within wall-clock).
-    const zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
-    const shapeErr = _validateZkeyShape(zkeyBytes);
-    if (shapeErr) {
-      await _releaseClaim();
-      return jsonResponse({ error: shapeErr }, 400, cors);
-    }
-    newConstHdr = _extractZkeyConstHeader(zkeyBytes);
-    if (!newConstHdr) {
-      await _releaseClaim();
-      return jsonResponse({ error: 'zkey shape: could not extract sections 1+2 header prefix' }, 400, cors);
-    }
-    try {
-      newCid = await pinBinaryToIpfs(env, zkeyBytes, `circuit_${circuitHash.slice(0,8)}_${String(state.contribution_count + 1).padStart(4, '0')}.zkey`);
-    } catch (e) {
-      await _releaseClaim();
-      return jsonResponse({ error: 'pin failed: ' + (e.message || 'unknown') }, 502, cors);
-    }
-  } else {
-    // CID path: client pinned directly to Pinata. Two-stage validation:
-    //  (1) Confirm the CID is present in our Pinata account via the
-    //      authenticated Files API. Only uploads through our scoped
-    //      signed URL land in the account, so presence here == this
-    //      CID came through our flow.
-    //  (2) Range-fetch a small prefix from a public gateway so the
-    //      shape + Phase 2 header checks (further below) can run.
-    //      Pinata has no auth-content endpoint for raw bytes; public
-    //      gateway propagation can lag for fresh pins, so this peek
-    //      soft-skips on gateway timeout — the existence check above
-    //      remains the load-bearing assurance in that fallback path.
-    const apiUrl = `https://api.pinata.cloud/v3/files/public?cid=${encodeURIComponent(zkeyCidProvided)}&limit=1`;
-    let pinFound = false;
-    let lastErr = '';
-    for (let attempt = 0; attempt < 8 && !pinFound; attempt++) {
-      try {
-        const r = await fetch(apiUrl, {
-          method: 'GET',
-          headers: { 'Authorization': `Bearer ${env.PINATA_JWT}` },
-        });
-        if (!r.ok) {
-          lastErr = `HTTP ${r.status}`;
-        } else {
-          const j = await r.json().catch(() => null);
-          const files = j?.data?.files || j?.files || [];
-          pinFound = files.some(f => (f?.cid || '').toLowerCase() === zkeyCidProvided.toLowerCase());
-          if (!pinFound) lastErr = 'CID not yet visible in account file list';
-        }
-      } catch (e) {
-        lastErr = e?.message || String(e);
-      }
-      if (!pinFound && attempt < 7) await new Promise(r => setTimeout(r, 1000));
-    }
-    if (!pinFound) {
-      await _releaseClaim();
-      return jsonResponse({ error: `zkey_cid not found in account after 8 attempts: ${lastErr}` }, 502, cors);
-    }
-    // Header-only structural peek. The Pinata existence check above proves
-    // the CID came through our scoped upload flow but says nothing about
-    // the bytes themselves; without this peek a /upload-token holder could
-    // submit any CID of any blob in our account and the chain would advance
-    // to it. Pulling 2 KB via a gateway Range request is cheap and lets
-    // _validateZkeyShape parse the container header + first section header
-    // AND lets _extractZkeyConstHeader read sections 1+2's constant prefix
-    // for the continuity check below. Soft-skip if every gateway is
-    // unreachable so a gateway outage doesn't block legit contributions
-    // (the continuity check tolerates a null newConstHdr the same way).
-    const peek = await _peekCidPrefix(zkeyCidProvided, 2048);
-    if (peek) {
-      const shapeErr = _validateZkeyShape(peek, { headerOnly: true });
-      if (shapeErr) {
-        await _releaseClaim();
-        return jsonResponse({ error: shapeErr }, 400, cors);
-      }
-      newConstHdr = _extractZkeyConstHeader(peek);
-    }
-    newCid = zkeyCidProvided;
+  // Structural sniff before pinning.
+  const zkeyBytes = new Uint8Array(await zkey.arrayBuffer());
+  const shapeErr = _validateZkeyShape(zkeyBytes);
+  if (shapeErr) {
+    await _releaseClaim();
+    return jsonResponse({ error: shapeErr }, 400, cors);
+  }
+  newConstHdr = _extractZkeyConstHeader(zkeyBytes);
+  if (!newConstHdr) {
+    await _releaseClaim();
+    return jsonResponse({ error: 'zkey shape: could not extract sections 1+2 header prefix' }, 400, cors);
+  }
+  try {
+    newCid = await pinBinaryToIpfs(env, zkeyBytes, `circuit_${circuitHash.slice(0,8)}_${String(state.contribution_count + 1).padStart(4, '0')}.zkey`);
+  } catch (e) {
+    await _releaseClaim();
+    return jsonResponse({ error: 'pin failed: ' + (e.message || 'unknown') }, 502, cors);
   }
 
   // Re-read state for the CAS — concurrent contributions can race here.
   // If the head moved between our initial check and the pin, reject. We
-  // accept the cost of a wasted Pinata pin in that case (cheap relative to
+  // accept the cost of a wasted pin in that case (cheap relative to
   // the social cost of dropping the contributor's actual entropy).
   const fresh = await env.REGISTRY_KV.get(ceremonyKey(circuitHash), 'json');
   if (!fresh || fresh.head_cid !== prevCid) {
@@ -12149,7 +12966,7 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   // check itself only needs presence.
   await env.REGISTRY_KV.put(dupKey, String(newCount));
 
-  await env.UPLOAD_KV.put(rlKey, String(prior + 1), { expirationTtl: 60 * 60 * 25 });
+  await kvCredit(env.UPLOAD_KV, rlKey, 60 * 60 * 25);
   // Invalidate the GET-endpoint edge caches BEFORE responding so the
   // contributor's immediate post-flight verification (which calls
   // /attestations to look for their just-landed contribution_hash) sees
@@ -12590,10 +13407,9 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
   try { fd = await req.formData(); }
   catch { return jsonResponse({ error: 'expected multipart form-data' }, 400, cors); }
   const zkey = fd.get('zkey');
-  // zkey_cid alternative: coordinator pre-pinned to Pinata directly,
-  // bypassing the CF→Pinata round-trip that exceeds worker resource
-  // limits for 91 MB swap_batch zkeys (CF error 1102). Same pattern
-  // as the contribute handler's zkey_cid path.
+  // zkey_cid alternative: coordinator pre-pinned to IPFS directly,
+  // bypassing the worker upload leg that exceeds worker resource
+  // limits for 91 MB swap_batch zkeys (CF error 1102).
   const zkeyCidProvided = String(fd.get('zkey_cid') || '').trim();
   const beaconHash = String(fd.get('beacon_block_hash') || '').toLowerCase();
   // Tightened range: snarkjs's beacon() rejects values outside [10, 63]
@@ -12637,7 +13453,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
   if (haveZkeyFile && haveZkeyCid) {
     return jsonResponse({ error: 'pass zkey OR zkey_cid, not both' }, 400, cors);
   }
-  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) return jsonResponse({ error: 'zkey too large (max 100 MB). Pre-pin to Pinata and submit zkey_cid instead.' }, 413, cors);
+  if (haveZkeyFile && zkey.size > 100 * 1024 * 1024) return jsonResponse({ error: 'zkey too large (max 100 MB). Pre-pin to IPFS and submit zkey_cid instead.' }, 413, cors);
   // 64 hex = sha256 / Bitcoin block hash — what snarkjs's beacon stage expects.
   if (!/^[0-9a-f]{64}$/.test(beaconHash)) {
     return jsonResponse({ error: 'beacon_block_hash must be exactly 64 hex chars (Bitcoin block hash)' }, 400, cors);
@@ -12659,7 +13475,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
     }
   }
 
-  // Re-read state for the CAS check — Pinata pins can take seconds and
+  // Re-read state for the CAS check — IPFS pins can take seconds and
   // a contribute landing during that window would advance state.head_cid
   // past what the beacon was applied to. Without this check, finalize
   // would silently overwrite the contribute's chain advance, leaving an
@@ -12724,7 +13540,7 @@ async function handleCeremonyFinalize(req, env, circuitHash, cors, ctx) {
 
 // POST /ceremony/:hash/repair-beacon — idempotently backfill a missing
 // beacon attestation record for an already-finalized ceremony. The file-
-// upload finalize path can hit CF's wall-clock limit during the Pinata
+// upload finalize path can hit CF's wall-clock limit during the IPFS
 // pin, killing the worker after the state KV put but before the contrib
 // KV put lands. The state shows finalized=true but the attestation list
 // has no is_beacon record — breaking the bundle's chain-walk. This
@@ -12796,12 +13612,12 @@ async function handleCeremonyRepairBeacon(req, env, circuitHash, cors, ctx) {
 // (~3-4 KB for our circuit) whose fields don't fit /pin-json's whitelist
 // (protocol, curve, vk_alpha_1, vk_beta_2, IC, etc.). This endpoint accepts
 // snarkjs's exact shape, validates it structurally (protocol == 'groth16',
-// curve == 'bn128'/'bn254'), pins to IPFS via Pinata, and returns the CID.
+// curve == 'bn128'/'bn254'), pins to IPFS, and returns the CID.
 //
 // Same daily-limit + size-cap as /pin-json — there's no privileged path here,
 // just a different field schema.
 async function handlePinMixerVk(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -12833,13 +13649,17 @@ async function handlePinMixerVk(req, env, cors) {
   if (!Array.isArray(body.IC) || body.IC.length < 2) {
     return jsonResponse({ error: 'IC must be array length >= 2' }, 400, cors);
   }
+  // only the verifying key's own fields are pinned
+  const vk = snarkjsVk(body);
+  if (!vk) return jsonResponse({ error: 'not a snarkjs verifying key' }, 400, cors);
 
-  const json = JSON.stringify(body);
+  const json = JSON.stringify(vk);
   if (json.length > 32 * 1024) {
     return jsonResponse({ error: 'vk exceeds 32 KB' }, 413, cors);
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-mixer-vk'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -12870,7 +13690,7 @@ async function handlePinMixerVk(req, env, cors) {
 // Each sub-vk validated by the same shape-check as /pin-mixer-vk so a
 // malformed bundle can't get pinned and shipped as canonical.
 async function handlePinAmmVk(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -12906,9 +13726,12 @@ async function handlePinAmmVk(req, env, cors) {
     if (!Array.isArray(sub.IC) || sub.IC.length < 2) {
       return jsonResponse({ error: `${key}.IC must be array length >= 2` }, 400, cors);
     }
+    if (!snarkjsVk(sub)) return jsonResponse({ error: `${key} is not a snarkjs verifying key` }, 400, cors);
   }
+  // only the wrapper's own fields and each key's own fields are pinned, in the order they came
+  const wrapper = Object.fromEntries(Object.entries(body).filter(([k]) => ['schema', 'lp_add', 'lp_remove', 'swap_batch'].includes(k)).map(([k, v]) => [k, k === 'schema' ? v : snarkjsVk(v)]));
 
-  const json = JSON.stringify(body);
+  const json = JSON.stringify(wrapper);
   // Three vks of similar size to mixer (~10–30 KB each) plus wrapper —
   // cap at 256 KB to leave headroom but reject anything wildly malformed.
   if (json.length > 256 * 1024) {
@@ -12916,6 +13739,7 @@ async function handlePinAmmVk(req, env, cors) {
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-amm-vk'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -12932,7 +13756,7 @@ async function handlePinAmmVk(req, env, cors) {
 // resulting CID goes into the CETCH envelope's image_uri field; renderers
 // dereference it to find { name, description, image, external_url }.
 async function handlePinJson(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -12977,6 +13801,7 @@ async function handlePinJson(req, env, cors) {
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', 'tacit-meta'); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13035,7 +13860,7 @@ function _buildAirdropMerkleRoot(leaves) {
 // pattern as /pin-mixer-vk: dedicated endpoint with a shape validator + a
 // schema-appropriate size cap. Same daily-limit semantics.
 async function handlePinAirdropSnapshot(req, env, cors) {
-  if (!env.PINATA_JWT && !_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+  if (!_filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
 
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const day = new Date().toISOString().slice(0, 10);
@@ -13075,7 +13900,7 @@ async function handlePinAirdropSnapshot(req, env, cors) {
   }
   // Cap row count to match the dapp's localStorage-quota-driven cap. Anything
   // larger would not be storable on a recipient's machine anyway, and burns
-  // Pinata storage for blobs no one can load.
+  // pin storage for blobs no one can load.
   if (body.rows.length > 100_000) {
     return jsonResponse({ error: 'rows length exceeds 100,000 — split into multiple drops' }, 413, cors);
   }
@@ -13220,12 +14045,13 @@ async function handlePinAirdropSnapshot(req, env, cors) {
   const json = JSON.stringify(body);
   // 16 MB cap. 100k recipients × ~110 bytes/row ≈ 11 MB; the extra headroom
   // covers source/blacklist metadata and JSON whitespace from re-pretty-printing.
-  // CF Worker body limits and Pinata both accept well over this.
+  // CF Worker body limits and Filebase both accept well over this.
   if (json.length > 16 * 1024 * 1024) {
     return jsonResponse({ error: 'snapshot exceeds 16 MB' }, 413, cors);
   }
 
   const jsonBytes = new TextEncoder().encode(json);
+  { const g = await pinGlobalGate(env, cors, jsonBytes.length); if (g) return g; }
   let pinned;
   try { pinned = await _pinFileToIpfs(env, jsonBytes, 'application/json', `tacit-airdrop-${body.merkle_root.slice(0, 12)}`); }
   catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -13367,6 +14193,8 @@ const IPFS_GATEWAYS = [
   'https://gateway.pinata.cloud/ipfs/',
 ];
 async function handleIpfsProxy(req, env, cors) {
+  // each read races up to five gateways: an asker has a bucket, and so do all askers together
+  { const m = await meterWork(req, env, cors, 'ipfs', 120, 500) || await globalMeter(env, cors, 'ipfs-all', 400, 100); if (m) return m; }
   const u = new URL(req.url);
   const cidPath = u.pathname.slice('/ipfs/'.length);
   // CIDv0 (Qm…46) or CIDv1 (baf…) with optional sub-path. We pass the
@@ -13461,6 +14289,8 @@ async function handleIpfsProxy(req, env, cors) {
 // across the same 5 gateways used by /ipfs/<cid> with the same per-CID
 // edge cache. Cap = 32 CIDs per call to bound worker CPU + fan-out.
 async function handleIpfsBatch(req, env, cors) {
+  // a batch is up to 32 reads, each raced across the gateways: one every three seconds after a burst of 20, and a shared one for all askers
+  { const m = await meterWork(req, env, cors, 'ipfsb', 20, 3000) || await globalMeter(env, cors, 'ipfsb-all', 60, 1000); if (m) return m; }
   let body;
   try { body = await req.json(); }
   catch { return new Response(JSON.stringify({ error: 'expected JSON body' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } }); }
@@ -13540,6 +14370,22 @@ async function _raceIpfsGatewaysForJson(cid) {
   return winner;
 }
 
+// One read for a batch. An answer that cannot change (a confirmed transaction, a confirmed spend) is kept in the /chain read cache, so a
+// wallet's re-scan and another wallet's scan of the same history do not go back to the public explorers.
+async function _batchRead(network, bases, path) {
+  const key = `${network}:batch:${path}`;
+  const hit = _chainCacheGet(key);
+  if (hit) return JSON.parse(hit.body);
+  const r = await esploraFailoverFetch(bases, path, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
+  if (r.status === 404) return { error: 'not found' };
+  if (!r.ok) return { error: `upstream ${r.status}` };
+  const body = await r.text();
+  const j = JSON.parse(body);
+  const ttl = _chainCacheTtlMs(path, body);
+  if (ttl > 0) _chainCachePut(key, { body, status: 200, contentType: 'application/json', exp: Date.now() + ttl, size: body.length });
+  return j;
+}
+
 // Batch tx fetcher. Accepts up to 64 txids in one POST and returns a map
 // keyed by txid → tx object (Esplora shape) or { error: "..." } on per-txid
 // failure. Each upstream fetch goes through the same _buildUpstreamInit
@@ -13574,12 +14420,9 @@ async function handleChainTxBatch(req, env, network, cors) {
   // txids across batches from the same colo hit the cache. Each fetch
   // fails over across the keyless mirrors so one throttled host never
   // fails the whole batch.
-  const fetches = valid.map(async (txid) => {
+  const fetches = [...new Set(valid)].map(async (txid) => {
     try {
-      const r = await esploraFailoverFetch(bases, `/tx/${txid}`, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
-      if (r.status === 404) { out[txid] = { error: 'not found' }; return; }
-      if (!r.ok) { out[txid] = { error: `upstream ${r.status}` }; return; }
-      out[txid] = await r.json();
+      out[txid] = await _batchRead(network, bases, `/tx/${txid}`);
     } catch (e) {
       out[txid] = { error: e?.message || 'fetch failed' };
     }
@@ -13621,10 +14464,7 @@ async function handleChainOutspendsBatch(req, env, network, cors) {
   const bases = proxyBases(env, network);
   const fetches = valid.map(async ({ key, txid, vout }) => {
     try {
-      const r = await esploraFailoverFetch(bases, `/tx/${txid}/outspend/${vout}`, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
-      if (r.status === 404) { out[key] = { error: 'not found' }; return; }
-      if (!r.ok) { out[key] = { error: `upstream ${r.status}` }; return; }
-      out[key] = await r.json();
+      out[key] = await _batchRead(network, bases, `/tx/${txid}/outspend/${vout}`);
     } catch (e) {
       out[key] = { error: e?.message || 'fetch failed' };
     }
@@ -13696,10 +14536,35 @@ async function handleTacImport(req, env, network, cors) {
 // multiplies that by hundreds of txs. This keeps immutable responses in a bounded in-process LRU and collapses
 // concurrent identical requests into one upstream call. Responses that can still change (unconfirmed tx, address
 // state, a spend not yet confirmed) are never stored.
-const CHAIN_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const CHAIN_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 const _chainCache = new Map(); // key -> { body, status, contentType, exp, size }
 let _chainCacheBytes = 0;
 const _chainInflight = new Map(); // key -> Promise<{ body, status, contentType, cached }>
+// The last good answer for each path, kept past its freshness and served only when every explorer has just refused (a rate limit or an outage), so a wallet shows
+// what the chain said a little while ago instead of nothing. Marked X-Chain-Cache: stale.
+const CHAIN_STALE_MAX = 4000, CHAIN_STALE_MAX_AGE_MS = 6 * 3600_000, CHAIN_STALE_MAX_BODY = 256 * 1024;
+const _chainStale = new Map(); // key -> { body, status: 200, contentType, at }
+function _chainStalePut(key, out) {
+  if (out.status !== 200 || out.body.length > CHAIN_STALE_MAX_BODY) return;
+  _chainStale.delete(key); _chainStale.set(key, { body: out.body, status: 200, contentType: out.contentType, at: Date.now() });
+  while (_chainStale.size > CHAIN_STALE_MAX) _chainStale.delete(_chainStale.keys().next().value);
+}
+function _chainStaleGet(key) {
+  const e = _chainStale.get(key);
+  if (!e) return null;
+  if (Date.now() - e.at > CHAIN_STALE_MAX_AGE_MS) { _chainStale.delete(key); return null; }
+  return e;
+}
+// The /chain/main/ front door answers a page's own reads (its history, its coins, whether a transaction has confirmed), so a replay of an old answer is allowed only for what cannot have
+// changed (a confirmed transaction, a spend that is confirmed); anything else is replayed for at most CHAIN_DOOR_STALE_MS. Those answers are also kept for CHAIN_DOOR_STATE_TTL_MS,
+// so one wallet's repeated reads of a script or an address (and another's) cost the explorers one call.
+const CHAIN_DOOR_STALE_MS = 60_000, CHAIN_DOOR_STATE_TTL_MS = 12_000;
+function _chainDoorStaleOk(path, e) { return Date.now() - e.at <= CHAIN_DOOR_STALE_MS || _chainCacheTtlMs(path, e.body) > 0; }
+function _chainDoorTtlMs(path, body) {
+  const ttl = _chainCacheTtlMs(path, body);
+  if (ttl > 0) return ttl;
+  return /^\/(?:scripthash|address)\//.test(path) ? CHAIN_DOOR_STATE_TTL_MS : 0;
+}
 const _chainCacheStats = { hit: 0, miss: 0, coalesced: 0, stored: 0 };
 function _chainCacheGet(key) {
   const e = _chainCache.get(key);
@@ -13731,40 +14596,100 @@ function _chainCacheTtlMs(path, body) {
     let j; try { j = JSON.parse(body); } catch { return 0; }
     const confirmed = /\/outspend\//.test(p) ? (j && j.spent === true && j.status && j.status.confirmed === true) : (j && j.confirmed === true) || (j && j.status && j.status.confirmed === true);
     if (!confirmed) return 0;
-    return 30 * 60_000;
+    return 6 * 3600_000; // a confirmed answer only changes in a reorg; six hours keeps a wallet's re-reads off the public explorers (which rate-limit this host)
   }
   return 0;
 }
-async function handleChainProxy(req, env, network, cors) {
+// GET /chain/tac/notes?address=<bc1…> → { height, notes: [{ txid, vout, value, h }] }: the outputs paying this address that Tacit's own archive holds and the reflected live set still
+// lists as unspent. It is what a wallet falls back on when no public explorer will give it its unspent outputs (they rate-limit this host and its readers): the transactions come
+// from /chain/tac/ancestry, so the wallet reads and checks every note exactly as it does with an explorer's list. Only outputs that carry a Tacit note appear; ordinary coins do not.
+const _liveKeysCache = new Map(); // network -> { raw, keys: Set, height }
+async function handleTacNotes(req, env, url, network, cors) {
+  const addr = decodeBitcoinAddress(String(url.searchParams.get('address') || ''));
+  const hrp = network === 'mainnet' ? 'bc' : 'tb';
+  if (!addr || addr.hrp !== hrp) return jsonResponse({ error: 'not a ' + hrp + ' segwit address' }, 400, cors);
+  const spk = addr.version === 0
+    ? '00' + addr.program.length.toString(16).padStart(2, '0') + bytesToHex(addr.program)
+    : '5120' + bytesToHex(addr.program);
+  const raw = await reflectionScanRaw(env, network);
+  if (!raw) return jsonResponse({ error: 'no live set yet' }, 503, { ...cors, 'Cache-Control': 'no-store' });
+  let hit = _liveKeysCache.get(network);
+  if (!hit || hit.raw !== raw) {
+    const snap = JSON.parse(raw).snapshot || {};
+    hit = { raw, keys: new Set((snap.liveTriples || []).map((t) => String(t[0]).toLowerCase())), height: snap.height };
+    _liveKeysCache.set(network, hit);
+  }
+  const pool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+  const found = await tacArchive(env, network).notesAt(spk);
+  // the live set records a txid in internal byte order, the reverse of the display order everything else uses
+  const internal = (txid) => String(txid).match(/../g).reverse().join('');
+  const notes = found.filter((n) => hit.keys.has(String(pool.outpointKey('0x' + internal(n.txid), n.vout)).toLowerCase()));
+  return jsonResponse({ height: hit.height, notes }, 200, { ...cors, 'Cache-Control': 'public, max-age=15' });
+}
+
+// The reads /chain/main/<path> answers (the same list the private route's gateway carries, server/sealed-api.mjs API_CARRIED): a script's history by hash, a transaction, an address's coins and history. Hex is lowercase.
+const CHAIN_MAIN_READ = /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/;
+// the most one explorer read may return (a page of 25 transactions is far below it); a larger answer is refused, so a read cannot hold a response of any size
+const CHAIN_BODY_MAX = 6 * 1024 * 1024;
+// The text of an upstream answer, read while it comes: null (and the rest left unread) once it passes `max`.
+async function _readCapped(r, max) {
+  const declared = Number(r.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) { try { await r.body?.cancel(); } catch {} return null; }
+  if (!r.body || typeof r.body.getReader !== 'function') { const t = await r.text(); return t.length > max ? null : t; }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let text = '', size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) { try { await reader.cancel(); } catch {} return null; }
+    text += dec.decode(value, { stream: true });
+  }
+  return text + dec.decode();
+}
+// `door`: the request came in by /chain/main/ (a page's reads through the private route): its answers are kept apart from the plain /chain ones, a 404 needs a second explorer to agree,
+// and an old answer is not replayed for a read that can change (see _chainDoorStaleOk).
+async function handleChainProxy(req, env, network, cors, door = false) {
   const u = new URL(req.url);
-  const key = `${network}:${u.pathname}${u.search}`;
+  const key = `${door ? 'door:' : ''}${network}:${u.pathname}${u.search}`;
   const mk = (e, how) => {
     const h = new Headers(cors);
     h.set('Content-Type', e.contentType || 'application/json');
     h.set('X-Chain-Cache', how);
     if (e.retryAfter) h.set('Retry-After', e.retryAfter);
-    if (e.status === 200 && e.ttl > 0) h.set('Cache-Control', 'public, max-age=60');
+    if (e.status === 200 && e.ttl > 0) h.set('Cache-Control', `public, max-age=${Math.min(60, Math.ceil(e.ttl / 1000))}`);
     return new Response(e.body, { status: e.status, headers: h });
   };
   const hit = _chainCacheGet(key);
   if (hit) { _chainCacheStats.hit++; return mk(hit, 'hit'); }
   const running = _chainInflight.get(key);
-  if (running) { _chainCacheStats.coalesced++; return mk(await running, 'coalesced'); }
+  if (running) { _chainCacheStats.coalesced++; const r = await running; return r.limited ? r.limited.clone() : mk(r, 'coalesced'); }
+  // A read nobody has made yet costs one call to a public explorer, and the asker chooses the txid, address or height, so a loop of fresh ones would spend the
+  // explorers' limit for every wallet. Each asker has a bucket (4 a second after a burst of 300: a wallet's first scan fits), and all askers together have one
+  // (10 a second after 600), so a crowd cannot do it either. A cache hit and a coalesced read never reach here.
+  // (It is paid inside the shared read, which is marked in flight before anything is awaited: askers of the same read that arrive meanwhile wait on it and pay nothing.)
   const job = (async () => {
-    const r = await _handleChainProxyUncached(req, env, network, cors);
+    const limited = await meterWork(req, env, cors, 'chainget', 300, 250) || await globalMeter(env, cors, 'chainget-all', 600, 100);
+    if (limited) return { limited };
+    const r = await _handleChainProxyUncached(req, env, network, cors, door);
     const body = await r.text();
     const out = { body, status: r.status, contentType: r.headers.get('Content-Type'), retryAfter: r.headers.get('Retry-After'), ttl: 0 };
+    if (r.status === 200) _chainStalePut(key, out);
+    if (r.status === 429 || r.status >= 500) {
+      const old = _chainStaleGet(key);
+      if (old && (!door || _chainDoorStaleOk(u.pathname.slice('/chain'.length), old))) { _chainCacheStats.stale = (_chainCacheStats.stale || 0) + 1; return { ...old, ttl: 0, stale: true }; }
+    }
     if (r.status === 200) {
-      const ttl = _chainCacheTtlMs(u.pathname.slice('/chain'.length), body);
+      const ttl = (door ? _chainDoorTtlMs : _chainCacheTtlMs)(u.pathname.slice('/chain'.length), body);
       if (ttl > 0) { out.ttl = ttl; _chainCachePut(key, { ...out, exp: Date.now() + ttl, size: body.length }); }
     }
     return out;
   })();
   _chainInflight.set(key, job);
   _chainCacheStats.miss++;
-  try { return mk(await job, 'miss'); } finally { _chainInflight.delete(key); }
+  try { const o = await job; return o.limited ? o.limited : mk(o, o.stale ? 'stale' : 'miss'); } finally { _chainInflight.delete(key); }
 }
-async function _handleChainProxyUncached(req, env, network, cors) {
+async function _handleChainProxyUncached(req, env, network, cors, door = false) {
   const u = new URL(req.url);
   const rawPath = u.pathname.slice('/chain'.length);   // strip leading "/chain"
   const path = rawPath || '/';
@@ -13824,9 +14749,11 @@ async function _handleChainProxyUncached(req, env, network, cors) {
   // extras) so a throttled or blocked host rotates through every healthy leg,
   // not just a single blockstream fallback. Path-hashed start spreads load
   // across the hosts while keeping each path sticky for edge-cache coherence.
+  { const own = await _ownEsplora(env, path, network);
+    if (own) { const h = new Headers(cors); h.set('Content-Type', own.contentType); h.set('X-Chain-Source', 'own'); return new Response(own.body, { status: 200, headers: h }); } }
   const proxyUpstreamBases = proxyBases(env, network);
   const allCoolingMs = _allUpstreamsCoolingMs(proxyUpstreamBases);
-  if (allCoolingMs > 1000) {
+  if (allCoolingMs > 1000 && !_chainProbeSlot()) {
     const respHeaders = new Headers(cors);
     respHeaders.set('Content-Type', 'application/json');
     respHeaders.set('Retry-After', String(Math.max(1, Math.ceil(allCoolingMs / 1000))));
@@ -13847,8 +14774,22 @@ async function _handleChainProxyUncached(req, env, network, cors) {
   const { sawRateLimit: sawUpstream429, retryAfter: lastRetryAfter, lastErr, lastStatus } = res;
   if (res.r) {
     // Pass-through (2xx or non-retryable 4xx).
-    const r = res.r;
-    const body = await r.text();
+    let r = res.r;
+    // One explorer behind on the chain answers 404 for a transaction or a history the others hold, and a page reads that as "not there": on the front door a 404 stands only when a second
+    // explorer says it too (a 200 from any of the next two is the answer; none that can be reached means nothing is told).
+    if (door && r.status === 404) {
+      let agreed = 0, again = null;
+      for (const b of upstreams.filter((x) => x !== res.base).slice(0, 2)) {
+        const q = await _hedgedUpstreamFetch([b], `${path}${u.search}`, (signal) => _buildUpstreamInit({ cacheTtl, timeoutMs: 0, signal }), 0, 8_000);
+        if (!q.r) continue;
+        if (q.r.status === 404) { agreed++; try { await q.r.text(); } catch {} break; }
+        again = q.r; break;
+      }
+      if (again) r = again;
+      else if (!agreed) return new Response(JSON.stringify({ error: 'not found on the one explorer that could be asked', path, tried: res.tried }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json' } });
+    }
+    const body = await _readCapped(r, CHAIN_BODY_MAX);
+    if (body === null) return new Response(JSON.stringify({ error: 'answer too large' }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json' } });
     const respHeaders = new Headers(cors);
     respHeaders.set('Content-Type', r.headers.get('Content-Type') || 'application/json');
     if (cacheTtl > 0 && r.ok) respHeaders.set('Cache-Control', 'public, max-age=60');
@@ -13863,7 +14804,7 @@ async function _handleChainProxyUncached(req, env, network, cors) {
     const respHeaders = new Headers(cors);
     respHeaders.set('Content-Type', 'application/json');
     if (lastRetryAfter) respHeaders.set('Retry-After', lastRetryAfter);
-    return new Response(JSON.stringify({ error: 'all upstreams rate-limited', path }), {
+    return new Response(JSON.stringify({ error: 'all upstreams rate-limited', path, tried: res.tried, stats: _upStats() }), {
       status: 429,
       headers: respHeaders,
     });
@@ -13871,21 +14812,10 @@ async function _handleChainProxyUncached(req, env, network, cors) {
   const errMsg = lastErr
     ? `all upstreams unreachable: ${lastErr.message}`
     : `all upstreams returned ${lastStatus}`;
-  return new Response(JSON.stringify({ error: errMsg, path }), {
+  return new Response(JSON.stringify({ error: errMsg, path, tried: res.tried }), {
     status: 502,
     headers: { ...cors, 'Content-Type': 'application/json' },
   });
-}
-
-async function handleBalance(env, cors) {
-  let f;
-  try { f = faucetKeys(env); }
-  catch { return jsonResponse({ error: 'faucet unavailable' }, 500, cors); }
-  let utxos;
-  try { utxos = await apiJson(env, `/address/${f.address}/utxo`); }
-  catch { return jsonResponse({ error: 'upstream unavailable' }, 502, cors); }
-  const balance = utxos.reduce((s, u) => s + u.value, 0);
-  return jsonResponse({ address: f.address, balance, utxos: utxos.length }, 200, cors);
 }
 
 async function handleDrip(req, env, cors) {
@@ -13904,23 +14834,14 @@ async function handleDrip(req, env, cors) {
   const addrKey = `drip:addr:${day}:${recipient}`;
   const ipLimit = safeInt(env.FAUCET_IP_LIMIT, 1, { min: 0 });
   const addrLimit = safeInt(env.FAUCET_ADDR_LIMIT, 1, { min: 0 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  const addrPrior = safeInt(await env.REGISTRY_KV.get(addrKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit)   return jsonResponse({ error: `IP daily limit reached (${ipLimit}/day)` }, 429, cors);
-  if (addrPrior >= addrLimit) return jsonResponse({ error: `address daily limit reached (${addrLimit}/day)` }, 429, cors);
-
-  // Pre-increment the per-IP / per-address counters BEFORE the slow broadcast.
-  // KV has no CAS, so two requests racing within the broadcast window would
-  // both see prior=0 and both broadcast — draining the faucet at twice the
-  // intended rate. Pre-incrementing closes the window from "broadcast time"
-  // (~hundreds of ms) to "two KV reads + writes" (~tens of ms). Best-effort
-  // rollback on broadcast failure so a transient mempool.space error doesn't
-  // permanently consume the user's daily quota.
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  await env.REGISTRY_KV.put(addrKey, String(addrPrior + 1), { expirationTtl: 90000 });
+  // Count the per-IP and per-address limits BEFORE the slow broadcast, both checked and counted as one step (kv-counter.js): requests that arrive together
+  // cannot all read the same count and all broadcast, which would drain the faucet at many times the intended rate. A failure before the broadcast gives the slots back, so a
+  // transient mempool.space error does not use up the user's daily quota.
+  const slot = await kvReserve(env.REGISTRY_KV, [{ key: ipKey, limit: ipLimit, reason: `IP daily limit reached (${ipLimit}/day)` }, { key: addrKey, limit: addrLimit, reason: `address daily limit reached (${addrLimit}/day)` }]);
+  if (!slot.ok) return jsonResponse({ error: slot.reason }, 429, cors);
   const rollbackCounters = async () => {
-    try { await env.REGISTRY_KV.put(ipKey, String(ipPrior), { expirationTtl: 90000 }); } catch {}
-    try { await env.REGISTRY_KV.put(addrKey, String(addrPrior), { expirationTtl: 90000 }); } catch {}
+    try { await kvRelease(env.REGISTRY_KV, ipKey); } catch {}
+    try { await kvRelease(env.REGISTRY_KV, addrKey); } catch {}
   };
 
   let f;
@@ -14013,9 +14934,7 @@ function decodeEnvelopeScript(script) {
       const ln = script[p] | (script[p + 1] << 8); p += 2;
       if (p + ln > script.length) return null;
       data = script.slice(p, p + ln); p += ln;
-    } else if (op === 0x00) {
-      data = new Uint8Array(0);
-    } else { return null; }
+    } else { return null; } // an empty push (OP_0) in the body is not an envelope, matching the proving program's parser
     pushes.push(data);
   }
   if (!sawEndif || p !== script.length || pushes.length < 3) return null;
@@ -15703,22 +16622,38 @@ function _computeWindowedPriceDeltas(ring, unitFn, markUnit, fallbackLatestU, no
 // Canonical mark-price selector shared by bulk /assets and single
 // /assets/:id. Last trade remains visible as last_trade/history, but it
 // should not always become the valuation mark in thin markets. Two guards:
-//   1. hard outlier: outside 0.2x–5x of the recent trade-ring median.
+//   1. hard outlier: outside 0.2x–5x of the recent-fills median.
 //   2. thin-liquidity: only one 24h trade and that print is outside
 //      0.5x–2x of the median. This catches "one lonely fill moved mark
 //      60%" without hiding the fill from history.
+// The median is of the market as it trades NOW: the fills of the last
+// MARK_REF_DAYS days, or, when fewer than MARK_REF_MIN fills are that
+// recent, the newest MARK_REF_FALLBACK fills whatever their age. It is not
+// the median of the whole ring: a full ring spans months and sits at the
+// price an asset had before it repriced, so after a repricing the only
+// print of a quiet day read as an outlier and the mark became that old
+// median (TAC on Bitcoin: a real 910-sat fill, a 224-sat mark).
+const MARK_REF_DAYS = 7;
+const MARK_REF_MIN = 5;
+const MARK_REF_FALLBACK = 20;
 function _computeMarkPriceFromTrades({ lastTrade, ring, unitFn, nowSec }) {
   const trades = Array.isArray(ring) ? ring : [];
-  const units = trades.map(t => unitFn(t.price_sats, t.amount))
-    .filter(u => Number.isFinite(u) && u > 0)
-    .sort((a, b) => a - b);
+  const now = Number(nowSec || Math.floor(Date.now() / 1000));
+  const fills = [];
+  for (const t of trades) {
+    const u = unitFn(t.price_sats, t.amount);
+    if (Number.isFinite(u) && u > 0) fills.push({ u, ts: Number(t?.ts) || 0 });
+  }
+  let ref = fills.filter(f => f.ts >= now - MARK_REF_DAYS * 86400);
+  if (ref.length < MARK_REF_MIN) ref = fills.slice().sort((a, b) => b.ts - a.ts).slice(0, MARK_REF_FALLBACK);
+  const units = ref.map(f => f.u).sort((a, b) => a - b);
   let median = null;
   if (units.length > 0) {
     const mid = units.length >> 1;
     median = (units.length % 2) ? units[mid] : (units[mid - 1] + units[mid]) / 2;
   }
   const sample = units.length;
-  const dayCutoff = Number(nowSec || Math.floor(Date.now() / 1000)) - 86400;
+  const dayCutoff = now - 86400;
   const trades24h = trades.reduce((n, t) => {
     const ts = Number(t?.ts) || 0;
     if (ts < dayCutoff) return n;
@@ -16816,6 +17751,13 @@ async function handleAttest(assetIdHex, req, env, network, cors) {
   return jsonResponse({ ok: true, attestation }, 200, cors);
 }
 
+// Only confirmed transactions may enter durable transfer/trade history. Kept
+// as a tiny named predicate so the mempool-eviction invariant has direct unit
+// coverage instead of being buried inside the large hint handler.
+function _shouldPersistAssetHint(confirmed) {
+  return confirmed === true;
+}
+
 // Targeted-scan endpoint. The cron polls in 5-min ticks, so a freshly broadcast
 // etch can take ~5–15 min to surface in /assets. The dApp calls this right after
 // broadcast with the reveal txid; the worker fetches the tx directly from
@@ -16887,7 +17829,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const aid = assetIdFor(txidHex, vout >>> 0);
     const existing = await env.REGISTRY_KV.get(assetKey(network, aid), 'json');
     if (existing && Number.isInteger(existing.etched_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, asset: existing, source: 'registry', network }, 200, cors);
     }
     const meta = {
@@ -16906,7 +17848,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(assetKey(network, aid), JSON.stringify(meta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({ ok: true, asset: meta, source: 'hint', network }, 200, cors);
   }
 
@@ -16916,7 +17858,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const mk = mintKeyFor(network, cm.asset_id, txidHex);
     const existing = await env.REGISTRY_KV.get(mk, 'json');
     if (existing && Number.isInteger(existing.minted_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, mint: existing, source: 'registry', network }, 200, cors);
     }
     const mintMeta = {
@@ -16931,7 +17873,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(mk, JSON.stringify(mintMeta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({ ok: true, mint: mintMeta, source: 'hint', network }, 200, cors);
   }
 
@@ -16964,7 +17906,20 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       try { derived = await _deriveTradeFromChain(env, network, tx, decoded.opcode, dx.asset_id, dx); }
       catch { return jsonResponse({ ok: true, source: 'deferred', asset_id: dx.asset_id, network }, 200, cors); }
     }
-    const counted = await bumpTransferCount(env, network, dx.asset_id, txidHex);
+    // A mempool sighting is not durable chain history. Transactions can be
+    // evicted or replaced after an explorer has briefly served them; writing
+    // xferseen + trade aggregates here used to leave a permanent phantom
+    // trade and also made the later confirmed cron scan dedupe itself away.
+    //
+    // Keep returning the optimistic decoded record to the submitting dapp,
+    // but only persist counters/history once an explorer reports the tx as
+    // confirmed. An unconfirmed tx that later confirms is picked up by the
+    // normal block scanner (or a repeated hint), neither of which is blocked
+    // by a premature xferseen marker.
+    const persistHint = _shouldPersistAssetHint(confirmed);
+    const counted = persistHint
+      ? await bumpTransferCount(env, network, dx.asset_id, txidHex)
+      : false;
     let lastTrade = null;
     if (derived && derived.price_sats > 0) {
       lastTrade = {
@@ -16990,9 +17945,9 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       const settled = _settleFillRecords(env, network, dx.asset_id, derived.fills).catch(() => {});
       if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(settled); else await settled;
     }
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({
-      ok: true, source: counted ? 'hint' : 'already-counted',
+      ok: true, source: !persistHint ? 'pending-confirmation' : counted ? 'hint' : 'already-counted',
       asset_id: dx.asset_id,
       kind: decoded.opcode === T_AXFER ? 'axfer'
           : decoded.opcode === T_AXFER_VAR ? 'axfer-var'
@@ -17013,7 +17968,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const bk = burnKeyFor(network, cb.asset_id, txidHex);
     const existing = await env.REGISTRY_KV.get(bk, 'json');
     if (existing && Number.isInteger(existing.burned_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, burn: existing, source: 'registry', network }, 200, cors);
     }
     const burnMeta = {
@@ -17026,7 +17981,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(bk, JSON.stringify(burnMeta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({ ok: true, burn: burnMeta, source: 'hint', network }, 200, cors);
   }
 
@@ -17049,7 +18004,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const aid = assetIdFor(txidHex, vout >>> 0);
     const existing = await env.REGISTRY_KV.get(petchKey(network, aid), 'json');
     if (existing && Number.isInteger(existing.etched_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, asset: existing, source: 'registry', network }, 200, cors);
     }
     const meta = {
@@ -17070,7 +18025,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(petchKey(network, aid), JSON.stringify(meta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     // Refresh the /petch-assets edge cache so the next discover render sees
     // the newly-hinted asset without waiting for the FRESH/STALE TTL to lapse.
     // Fire-and-forget; the response goes out regardless.
@@ -17169,17 +18124,17 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     // (height, tx_index) canonical key. Caller (postHint fire-and-forget)
     // doesn't read the body, so source='pending' is purely informational.
     if (!confirmed || !Number.isInteger(blockHeight)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, mint: mintMeta, source: 'pending', network }, 200, cors);
     }
     const pmk = pmintKeyFor(network, cm.asset_id, blockHeight, txIndex, txidHex);
     const existing = await env.REGISTRY_KV.get(pmk, 'json');
     if (existing && Number.isInteger(existing.minted_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, mint: existing, source: 'registry', network }, 200, cors);
     }
     await env.REGISTRY_KV.put(pmk, JSON.stringify(mintMeta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     // Best-effort cleanup of any height-0 orphan that an earlier worker
     // version may have written for this same txid. Loop over candidate
     // tx_index values is unnecessary — Fix B above prevents new orphans —
@@ -17235,7 +18190,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     if (vout !== 0) return jsonResponse({ error: 'a T_CROSSOUT_MINT note is vout 0' }, 400, cors);
     const cc = buildCrossoutConsumer(env, { network, keccak256: keccak_256, rpcsForNetwork: (n) => _TETH_ETH_RPCS[n] });
     if (!cc) return jsonResponse({ error: 'crossout bridge not active', network }, 400, cors);
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     // Only a confirmed tx has a chain position to order by; the block scan records it once it confirms.
     if (!confirmed || !Number.isInteger(blockHeight) || !tx.status?.block_hash) {
       return jsonResponse({ ok: true, source: 'hint', opcode: T_CROSSOUT_MINT, crossoutMint: { claimId: cm.claimId, status: 'unconfirmed' }, network }, 202, cors);
@@ -17266,12 +18221,20 @@ const crossoutTxKey = (network, txid) => `crossout-tx:${network}:${String(txid).
 // A later tx never replaces an earlier one; an earlier one replaces a later one. A tx once recorded minted stays
 // minted: finalized storage never drops a leaf, so a later read that fails or lags cannot demote it. Returns
 // { status, leaf }.
-async function recordCrossoutMint(env, network, cc, { cm, txidHex, tx, height, txIndex }) {
+// `budget` ({ left }), when given, bounds the storage reads one scan tick spends on mints: a mint that would need a read
+// once it is spent comes back 'deferred' and is decided on a later tick. A tx already decided 'rejected' is final (its
+// verdict came from complete reads, and the scan does not revisit a block it has passed), so it is not read again.
+async function recordCrossoutMint(env, network, cc, { cm, txidHex, tx, height, txIndex }, budget = null) {
   const leaf = crossoutMintLeaf(keccak_256, { ...cm, destScriptPubKey: tx?.vout?.[0]?.scriptpubkey });
   const key = crossoutMintedKey(network, cm.assetId, cm.claimId);
   const prev = await env.REGISTRY_KV.get(key, 'json').catch(() => null);
   const same = prev && String(prev.txid).toLowerCase() === txidHex;
   const settled = same && prev.status === 'minted';
+  if (!settled && (await env.REGISTRY_KV.get(crossoutTxKey(network, txidHex)).catch(() => null)) === 'rejected') return { status: 'rejected', leaf };
+  if (!settled && leaf && budget) {
+    if (budget.left <= 0) return { status: 'deferred', leaf };
+    budget.left--;
+  }
   const onChain = !settled && leaf && cc.mintStatus ? await cc.mintStatus(cm.claimId, leaf) : null;
   const recorded = !settled && leaf && onChain == null ? await cc.consumer.getRecorded(network, cm.claimId) : null;
   const status = settled ? 'minted'
@@ -17319,6 +18282,9 @@ async function handleCrossoutRelayInfo(url, env, cors) {
 async function handleCrossoutRelayAsk(req, url, env, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   if (!crossoutRelayOn(env)) return jsonResponse({ error: 'the relay is not sending Bitcoin steps now' }, 410, cors);
+  // An ask reads the chain (up to two Ethereum RPC calls) for a claim the asker names, once per claim for a real bridger: 10 for an asker, then one every 6 s, and 60
+  // then one every 2 s for all askers together, so a loop of made-up claims cannot spend the node's allowance. The service's own token is not metered.
+  { const m = await meterWork(req, env, cors, 'crossout', 10, 6000) || await globalMeter(env, cors, 'crossout-all', 60, 2000); if (m) return m; }
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
   const pool = _CROSSOUT_POOL_DEPLOYMENTS[network]?.pool;
   if (!pool) return jsonResponse({ error: 'no pool on this network' }, 410, cors);
@@ -18801,9 +19767,30 @@ function verifySchnorr(sig64, msgHash, pubXonly32) {
 // a deployment can point at its own. '' where no pool runs.
 function btcPoolApi(env, network) {
   const v = network === 'mainnet' ? env?.BTC_POOL_API_MAINNET || 'https://tacit-btc-pool-mainnet.onrender.com'
-    : network === 'signet' ? env?.BTC_POOL_API_SIGNET || 'https://tacit-btc-pool.onrender.com'
+    : network === 'signet' ? env?.BTC_POOL_API_SIGNET || ''
       : '';
   return String(v).replace(/\/+$/, '');
+}
+
+// The replay's record of the pool exit at txid:vout: { exists: true, asset, cx, cy } (hex, no 0x), or { exists: false,
+// height } where height is the block the replay has reached (null if it does not say). A record for another output counts
+// as no record. Throws when the service is not configured, does not answer, or returns an exit record that is unusable.
+async function poolExitRecord(env, network, txidHex, vout) {
+  const base = btcPoolApi(env, network);
+  if (!base) throw new Error('pool exits are not read on this network');
+  let rec;
+  try {
+    const r = await fetch(`${base}/btc-pool/exit/${txidHex}/${vout}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    rec = await r.json();
+  } catch (e) { throw new Error(`the pool service did not answer (${e?.message || e})`); }
+  if (rec?.exists !== true || String(rec.txid).toLowerCase() !== String(txidHex).toLowerCase() || Number(rec.vout) !== vout) {
+    return { exists: false, height: Number.isInteger(rec?.height) ? rec.height : null };
+  }
+  const h = (s) => (typeof s === 'string' && /^(0x)?[0-9a-fA-F]{64}$/.test(s) ? s.replace(/^0x/, '').toLowerCase() : null);
+  const asset = h(rec.asset), cx = h(rec.Cx), cy = h(rec.Cy);
+  if (!asset || !cx || !cy) throw new Error('the pool service returned a malformed exit record');
+  return { exists: true, asset, cx, cy, height: Number.isInteger(rec.height) ? rec.height : null };
 }
 
 // Resolve the on-chain commitment + declared asset_id for an arbitrary tacit
@@ -18908,22 +19895,39 @@ async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
     const commitment = bytesToHex(concatBytes(new Uint8Array([prefix]), hexToBytes(cm.cx.slice(2))));
     return { commitment, asset_id: cm.assetId.slice(2) };
   }
+  // Notes the pool minted are what its records say: an envelope's own bytes say what was asked, not what was paid.
+  if (decoded.opcode === T_LP_ADD || decoded.opcode === T_LP_REMOVE) {
+    const rec = await ammOpAcceptedGet(env, network, txidHex);
+    const refund = decoded.opcode === T_LP_ADD ? await ammLpRefundGet(env, network, txidHex) : null;
+    const out = (rec?.outputs || refund?.outputs || []).find((o) => o.vout === vout);
+    if (out) return { commitment: out.commitment, asset_id: out.asset_id };
+    // records from before outputs were kept: the pool then took an op only when it paid exactly what was declared
+    if (rec && !rec.outputs) {
+      if (decoded.opcode === T_LP_ADD && vout === 0) {
+        const lp = decodeTLpAddPayload(decoded.payload);
+        const pool = await ammPoolGet(env, network, rec.pool_id);
+        if (lp && pool) return { commitment: lp.share_c_secp, asset_id: pool.lp_asset_id };
+      }
+      if (decoded.opcode === T_LP_REMOVE && (vout === 0 || vout === 1)) {
+        const rm = decodeTLpRemovePayload(decoded.payload);
+        if (rm) return vout === 0 ? { commitment: rm.recv_a_c_secp, asset_id: rm.asset_a } : { commitment: rm.recv_b_c_secp, asset_id: rm.asset_b };
+      }
+    }
+    throw new Error('not a note the pool minted');
+  }
+  if (decoded.opcode === T_SWAP_VAR) {
+    const rec = await ammSwapAcceptedGet(env, network, txidHex);
+    const out = vout === 1 ? rec?.receipt : vout === 2 ? rec?.change : null;
+    if (out?.commitment && out?.asset_id) return { commitment: out.commitment, asset_id: out.asset_id };
+    throw new Error('not a note the pool minted');
+  }
   if (decoded.opcode === T_BTC_SPEND) {
     // An output of a pool spend is a note only if it is an exit the pool's replay accepted: the envelope alone cannot
     // say (its proof and nullifiers are checked there), so the commitment and the asset come from the replay's record
     // of that exit and never from the envelope's own bytes. The encoding is the dApp's: 02/03 by the parity of cy, then cx.
-    const base = btcPoolApi(env, network);
-    if (!base) throw new Error('pool exits are not read on this network');
-    let rec;
-    try {
-      const r = await fetch(`${base}/btc-pool/exit/${txidHex}/${vout}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      rec = await r.json();
-    } catch (e) { throw new Error(`the pool service did not answer (${e?.message || e})`); }
-    const h = (s) => (typeof s === 'string' && /^(0x)?[0-9a-fA-F]{64}$/.test(s) ? s.replace(/^0x/, '').toLowerCase() : null);
-    const asset = h(rec?.asset), cx = h(rec?.Cx), cy = h(rec?.Cy);
-    if (rec?.exists !== true || String(rec.txid).toLowerCase() !== String(txidHex).toLowerCase() || Number(rec.vout) !== vout) throw new Error('not an accepted pool exit');
-    if (!asset || !cx || !cy) throw new Error('the pool service returned a malformed exit record');
+    const rec = await poolExitRecord(env, network, txidHex, vout);
+    if (!rec.exists) throw new Error('not an accepted pool exit');
+    const { asset, cx, cy } = rec;
     return { commitment: ((parseInt(cy.slice(-2), 16) & 1) ? '03' : '02') + cx, asset_id: asset };
   }
   throw new Error('unsupported envelope opcode');
@@ -18932,7 +19936,7 @@ async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
 // Real chain-of-custody check for a UTXO's declared TAC balance (kernel signatures + rangeproofs walked
 // back to a CETCH root) — used anywhere a UTXO's balance GRANTS something rather than just being
 // displayed. See worker/src/tac-ancestry.js for why this differs from commitmentForUtxo above.
-const { verifyTacAncestry } = makeTacAncestry({
+const { verifyTacAncestry, ancestryOutOfTime } = makeTacAncestry({
   apiJson, secp, sha256, hexToBytes, bytesToHex, concatBytes,
   decodeEnvelopeScript, bpRangeAggVerify,
   // The BP+ verifier runs on the dapp's vendored secp256k1, a different copy from this file's @noble/secp256k1,
@@ -18940,11 +19944,12 @@ const { verifyTacAncestry } = makeTacAncestry({
   bppRangeVerify: (pts, proof) => bppRangeVerify(pts.map((p) => bppPoint(p.toRawBytes(true))), proof),
   verifySchnorr,
   kernelMsg: ammKernelMsgV1, H: PEDERSEN_H,
+  poolExitRecord, parseSpend: parsePoolSpend,
 });
 
 // POST /outpoints/classify — which coins are Tacit notes, for wallets with no owner key (multisig vaults).
 const { handleClassify: handleOutpointsClassify } = makeOutpointClassifier({
-  apiJson, decodeEnvelopeScript, hexToBytes, verifyTacAncestry,
+  apiJson, decodeEnvelopeScript, hexToBytes, verifyTacAncestry, ancestryOutOfTime,
 });
 
 // T_DEPOSIT kernel sig: BIP-340 over kernel_msg under
@@ -22495,6 +23500,8 @@ function watchtowerBidKey(network, ownerH160, bidIdHex) {
 }
 // Bound swap offers of bridged tokens into watchtower bids (bound-offers.js); POST off unless BOUND_OFFERS_ENABLED=true.
 const boundOffers = makeBoundOffers({ jsonResponse, verifySchnorr, watchtowerBidKey });
+// Pre-signed takes of ETH-for-Bitcoin swaps, for a watcher to finish (take-presig.js); open, verified, rate limited.
+const takePresigs = makeTakePresigs({ jsonResponse, ipBucket });
 function watchtowerBidPrefix(network, ownerH160) {
   return ownerH160 ? `wtbid:${network}:${ownerH160}:` : `wtbid:${network}:`;
 }
@@ -22559,6 +23566,10 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!watchtowerRegisterEnabled(env)) {
     return jsonResponse({ error: 'watchtower registration is not currently open' }, 410, cors);
   }
+  // Every attempt is counted, before the signature is checked or the funding is read: a registration that fails its funding check is not counted below (the page asks again
+  // while its just-broadcast funding is not seen), so without this a loop of fresh keys makes the service ask an explorer as often as it likes. An asker has 30 after which one
+  // every 2 s (the page's own pre-check and its retries fit), and all askers together have 300 and then 2 a second. The service's own token is not metered.
+  { const m = await meterWork(req, env, cors, 'wtreg', 30, 2000) || await globalMeter(env, cors, 'wtreg-all', 300, 500); if (m) return m; }
   let body;
   try { body = await req.json(); } catch { return jsonResponse({ error: 'invalid JSON body' }, 400, cors); }
   const assetIdHex = String(body.asset_id ?? '').toLowerCase();
@@ -22588,6 +23599,8 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!/^\d+$/.test(bidAmountBaseStr) || BigInt(bidAmountBaseStr) <= 0n || BigInt(bidAmountBaseStr) >= (1n << 64n)) return jsonResponse({ error: 'bid_amount_base must be a positive u64 integer string' }, 400, cors);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) return jsonResponse({ error: 'decimals must be in [0, 18]' }, 400, cors);
   if (!Number.isInteger(expiry) || expiry <= now) return jsonResponse({ error: 'expiry must be future unix-seconds' }, 400, cors);
+  // the record lives as long as the bid does, so an expiry far off is a record that is never let go: the page offers at most 30 days
+  if (expiry > now + WATCHTOWER_MAX_EXPIRY_SEC) return jsonResponse({ error: `expiry must be within ${Math.round(WATCHTOWER_MAX_EXPIRY_SEC / 86400)} days` }, 400, cors);
   if (!/^[0-9a-f]{64}$/.test(fundingTxidHex)) return jsonResponse({ error: 'funding_outpoint.txid must be 64 hex chars' }, 400, cors);
   if (!Number.isInteger(fundingVout) || fundingVout < 0) return jsonResponse({ error: 'funding_outpoint.vout must be a non-negative integer' }, 400, cors);
   if (!/^[0-9a-f]{128}$/.test(authSigHex)) return jsonResponse({ error: 'auth_sig must be 128 hex chars' }, 400, cors);
@@ -22608,6 +23621,9 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!_peekRl.ok) return jsonResponse({ error: `register rate limited: ${_peekRl.reason}` }, 429, cors);
   const _funding = await watchtowerFundingCheck(env, network, fundingTxidHex, fundingVout, bidPubHex, bidPriceSats);
   if (_funding) return jsonResponse(_funding.body, _funding.status, cors);
+  // one funding output backs a bid: it cannot back registrations under any number of fresh owner keys and bid ids (a few, for a bid placed again)
+  const _reuse = await kvReserve(env.REGISTRY_KV, [{ key: `wt-fund:${network}:${fundingTxidHex}:${fundingVout}`, limit: WATCHTOWER_FUNDING_REUSE, reason: 'this funding output already backs as many registrations as it can' }], { ttl: WATCHTOWER_MAX_EXPIRY_SEC + 86400 });
+  if (!_reuse.ok) return jsonResponse({ error: _reuse.reason, code: 'funding_reused' }, 409, cors);
   const _orderRl = await _orderbookWriteRateLimit(req, env, ownerPubHex, 'watchtower-register');
   if (!_orderRl.ok) return jsonResponse({ error: `register rate limited: ${_orderRl.reason}` }, 429, cors);
 
@@ -22995,6 +24011,9 @@ async function handlePreauthBidVarDelete(assetIdHex, bidIdHex, req, env, network
 
 // ============== AIRDROP CLAIM QUEUE ==============
 // Recipients submit signed claim tuples here; issuers pull them in batches.
+// Queued submissions require a live announcement: its issuer key authorizes
+// paid stamps and queue cleanup. Private drops can still exchange claim tuples
+// directly, but must announce before using this hosted queue.
 // The worker performs format validation only — it doesn't have the snapshot
 // rows, so it can't (and doesn't try to) verify the merkle proof or the eth
 // signature. The issuer's dapp re-verifies before broadcast. Worker is dumb
@@ -23066,21 +24085,13 @@ async function _orderbookWriteRateLimit(req, env, pubHex, kind, opts = {}) {
   const day = new Date().toISOString().slice(0, 10);
   const ipKey = `ob-write-rl:ip:${day}:${kind}:${ipBucket(env, ip)}`;
   const ipLimit = safeInt(env.ORDERBOOK_WRITE_IP_DAILY, opts.ipDefault ?? 150, { min: 1 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit) return { ok: false, reason: `${kind} IP daily limit (${ipLimit}/day)` };
-  let pkKey = null;
-  let pkPrior = 0;
+  const gates = [{ key: ipKey, limit: ipLimit, reason: `${kind} IP daily limit (${ipLimit}/day)` }];
   if (pubHex) {
-    pkKey = `ob-write-rl:pk:${day}:${kind}:${pubHex}`;
     const pkLimit = safeInt(env.ORDERBOOK_WRITE_PUBKEY_DAILY, opts.pkDefault ?? 50, { min: 1 });
-    pkPrior = safeInt(await env.REGISTRY_KV.get(pkKey), 0, { min: 0 });
-    if (pkPrior >= pkLimit) return { ok: false, reason: `${kind} pubkey daily limit (${pkLimit}/day)` };
+    gates.push({ key: `ob-write-rl:pk:${day}:${kind}:${pubHex}`, limit: pkLimit, reason: `${kind} pubkey daily limit (${pkLimit}/day)` });
   }
-  // Commit counters only after every gate has passed (opts.peek: check the limits, count nothing).
-  if (opts.peek) return { ok: true };
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  if (pkKey) await env.REGISTRY_KV.put(pkKey, String(pkPrior + 1), { expirationTtl: 90000 });
-  return { ok: true };
+  // Every gate is checked and counted as one step (kv-counter.js): a burst of requests arriving together cannot all read the same count. (opts.peek: check the limits, count nothing.)
+  return kvReserve(env.REGISTRY_KV, gates, { peek: !!opts.peek });
 }
 
 async function _airdropRateLimit(req, env, tacitPubHex, rootHex) {
@@ -23088,42 +24099,24 @@ async function _airdropRateLimit(req, env, tacitPubHex, rootHex) {
   const day = new Date().toISOString().slice(0, 10);
   const ipKey = `airdrop-rl:ip:${day}:${ipBucket(env, ip)}`;
   const ipLimit = safeInt(env.AIRDROP_DAILY_LIMIT, 200, { min: 1 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit) return { ok: false, reason: `IP daily limit (${ipLimit}/day)` };
+  const gates = [{ key: ipKey, limit: ipLimit, reason: `IP daily limit (${ipLimit}/day)` }];
   // Per-root + IP: scopes per-drop abuse without throttling cross-drop use.
   // Default 50/day/IP/drop covers re-sign churn (account swap, retry) on a
   // single drop without enabling fill-the-queue attacks.
-  let ipRootKey = null;
-  let ipRootPrior = 0;
   if (rootHex) {
-    ipRootKey = `airdrop-rl:root-ip:${day}:${rootHex}:${ipBucket(env, ip)}`;
     const ipRootLimit = safeInt(env.AIRDROP_DAILY_LIMIT_ROOT_IP, 50, { min: 1 });
-    ipRootPrior = safeInt(await env.REGISTRY_KV.get(ipRootKey), 0, { min: 0 });
-    if (ipRootPrior >= ipRootLimit) return { ok: false, reason: `per-drop IP limit (${ipRootLimit}/day)` };
+    gates.push({ key: `airdrop-rl:root-ip:${day}:${rootHex}:${ipBucket(env, ip)}`, limit: ipRootLimit, reason: `per-drop IP limit (${ipRootLimit}/day)` });
   }
-  let pkKey = null;
-  let pkPrior = 0;
-  let pkRootKey = null;
-  let pkRootPrior = 0;
   if (tacitPubHex) {
-    pkKey = `airdrop-rl:pk:${day}:${tacitPubHex}`;
     const pkLimit = safeInt(env.AIRDROP_DAILY_LIMIT_PUBKEY, 50, { min: 1 });
-    pkPrior = safeInt(await env.REGISTRY_KV.get(pkKey), 0, { min: 0 });
-    if (pkPrior >= pkLimit) return { ok: false, reason: `pubkey daily limit (${pkLimit}/day)` };
+    gates.push({ key: `airdrop-rl:pk:${day}:${tacitPubHex}`, limit: pkLimit, reason: `pubkey daily limit (${pkLimit}/day)` });
     if (rootHex) {
-      pkRootKey = `airdrop-rl:root-pk:${day}:${rootHex}:${tacitPubHex}`;
       const pkRootLimit = safeInt(env.AIRDROP_DAILY_LIMIT_ROOT_PUBKEY, 25, { min: 1 });
-      pkRootPrior = safeInt(await env.REGISTRY_KV.get(pkRootKey), 0, { min: 0 });
-      if (pkRootPrior >= pkRootLimit) return { ok: false, reason: `per-drop pubkey limit (${pkRootLimit}/day)` };
+      gates.push({ key: `airdrop-rl:root-pk:${day}:${rootHex}:${tacitPubHex}`, limit: pkRootLimit, reason: `per-drop pubkey limit (${pkRootLimit}/day)` });
     }
   }
-  // Commit counters only after every gate has passed so a rejection upstream
-  // doesn't burn slots on the limits downstream of it.
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  if (ipRootKey) await env.REGISTRY_KV.put(ipRootKey, String(ipRootPrior + 1), { expirationTtl: 90000 });
-  if (pkKey) await env.REGISTRY_KV.put(pkKey, String(pkPrior + 1), { expirationTtl: 90000 });
-  if (pkRootKey) await env.REGISTRY_KV.put(pkRootKey, String(pkRootPrior + 1), { expirationTtl: 90000 });
-  return { ok: true };
+  // All the gates are checked, and only if every one has room are they all counted, as one step (so a rejection downstream does not burn slots upstream, and a burst cannot pass together).
+  return kvReserve(env.REGISTRY_KV, gates);
 }
 
 async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
@@ -23175,6 +24168,23 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   }
   if (!/^[0-9a-f]{130}$/.test(ethSigHex)) {
     return jsonResponse({ error: 'eth_sig must be 65 bytes (130 hex chars)' }, 400, cors);
+  }
+
+  // Check availability before charging rate limits or changing claims/tips.
+  // Read directly: the discovery GET lazily deletes expired announcements.
+  // Missing records may have expired in KV; do not claim they never existed.
+  const announcement = await env.REGISTRY_KV.get(dropAnnounceKey(network, rootHex), 'json');
+  if (!announcement) {
+    return jsonResponse({
+      code: 'drop_unavailable',
+      error: 'This drop is not available for queued claims. Ask the issuer to publish or renew its announcement before submitting or tipping.',
+    }, 404, cors);
+  }
+  if (announcement.expires_at && announcement.expires_at <= Math.floor(Date.now() / 1000)) {
+    return jsonResponse({
+      code: 'drop_expired',
+      error: 'This drop announcement has expired. Ask the issuer to renew it before submitting or tipping.',
+    }, 410, cors);
   }
 
   const rl = await _airdropRateLimit(req, env, tacitPubHex, rootHex);
@@ -23479,13 +24489,7 @@ async function _dropAnnounceRateLimit(req, env, issuerPubHex) {
   const pkKey = `drop-announce-rl:pk:${day}:${issuerPubHex}`;
   const ipLimit = safeInt(env.DROPS_DAILY_LIMIT_IP, 50, { min: 1 });
   const pkLimit = safeInt(env.DROPS_DAILY_LIMIT_PUBKEY, 10, { min: 1 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  const pkPrior = safeInt(await env.REGISTRY_KV.get(pkKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit) return { ok: false, reason: `IP daily limit (${ipLimit}/day)` };
-  if (pkPrior >= pkLimit) return { ok: false, reason: `pubkey daily limit (${pkLimit}/day)` };
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  await env.REGISTRY_KV.put(pkKey, String(pkPrior + 1), { expirationTtl: 90000 });
-  return { ok: true };
+  return kvReserve(env.REGISTRY_KV, [{ key: ipKey, limit: ipLimit, reason: `IP daily limit (${ipLimit}/day)` }, { key: pkKey, limit: pkLimit, reason: `pubkey daily limit (${pkLimit}/day)` }]);
 }
 
 async function handleDropAnnouncePost(req, env, network, cors) {
@@ -23501,7 +24505,7 @@ async function handleDropAnnouncePost(req, env, network, cors) {
 
   if (!/^[0-9a-f]{64}$/.test(assetIdHex)) return jsonResponse({ error: 'invalid asset_id' }, 400, cors);
   if (!/^[0-9a-f]{64}$/.test(rootHex)) return jsonResponse({ error: 'invalid merkle_root' }, 400, cors);
-  // Match dApp's `_claimNormaliseCid` regex — same shape Pinata returns.
+  // Match dApp's `_claimNormaliseCid` regex — the CID shapes pin providers return.
   if (!/^(Qm[1-9A-HJ-NP-Za-km-z]{44,}|baf[a-z0-9]{50,})$/.test(cid)) {
     return jsonResponse({ error: 'invalid ipfs_cid' }, 400, cors);
   }
@@ -24848,6 +25852,10 @@ export async function tacArchiveCatchUp(env, network, { budget, keys, deadlineMs
       return { bytes: hexToBytes(hex), h: j.status.block_height, b: j.status.block_hash };
     };
     const res = await archive.catchUp({ ids, readTx, budget: reads, shouldStop: () => Date.now() - t0 > deadlineMs });
+    try {
+      const ix = await archive.indexPage({ limit: 100, shouldStop: () => Date.now() - t0 > deadlineMs });
+      if (ix.indexed) console.log(`[tac-archive] address index ${network}: ${ix.indexed} outputs indexed${ix.done ? ', complete' : ''}`);
+    } catch (e) { console.log(`[tac-archive] address index ${network} failed: ${String(e && e.message || e).slice(0, 120)}`); }
     if (!res.stopped) { if (list.list_complete || !list.cursor) await kv.delete(cursorKey); else await kv.put(cursorKey, list.cursor); }
     if (res.kept || res.funding) console.log(`[tac-archive] catch-up ${network}: kept ${res.kept} transfers and ${res.funding} funding transactions (${res.failed} reads failed${res.stopped ? ', stopped for its budget' : ''})`);
     return res;
@@ -24971,6 +25979,8 @@ async function rewindLastScanned(env, from, network) {
 }
 
 async function scanForEtches(env, network) {
+  try { await ammRepairDoubledAdd(env, network); } catch { /* retried next tick */ }
+  try { await ammRealignPool1(env, network); } catch { /* retried next tick */ }
   // Distinguish "never scanned" (key absent) from "scanned through 0" (value
   // '0'). Without this distinction, `/rescan?from=1` writes '0' into the key
   // and the next tick mistakes that for "never scanned" and triggers backfill.
@@ -25029,6 +26039,8 @@ async function scanForEtches(env, network) {
   let scanned = 0, found = 0;
   let _subreqEstimate = 0;
   const _SUBREQ_BUDGET = 40;
+  // Storage reads for cross-out mints per tick (each is a few quorum RPC calls); the rest wait for the next tick.
+  const _crossoutBudget = { left: Number(env.CROSSOUT_MINT_READS_PER_TICK) > 0 ? Number(env.CROSSOUT_MINT_READS_PER_TICK) : 64 };
   // Per-scan petch lookup cache: one petch lookup per asset per scan tick
   // rather than one KV.get per T_PMINT, so a dense fair-launch block (~300
   // reveals) stays inside the 1000-subrequest budget and no T_PMINT is
@@ -25115,6 +26127,7 @@ async function scanForEtches(env, network) {
       }
       if (!decoded) continue;
       archiveTacitTx(env, network, tx, h, blockHash);
+      await ammFollowNote(env, network, decoded, tx, h, txIndex);
       if (decoded.opcode === T_CETCH) {
         const ce = decodeCEtchPayload(decoded.payload);
         if (!ce) continue;
@@ -25508,6 +26521,7 @@ async function scanForEtches(env, network) {
         if (!td || td.kind !== 'pool_init') continue;
         const k = poolInitKey(network, td.asset_id, td.pool_denom);
         const existing = await env.REGISTRY_KV.get(k);
+        if (!existing && network === 'mainnet' && !MIXER_MAINNET_SLOT_ASSETS.has(td.asset_id)) continue;
         if (!existing) {
           await env.REGISTRY_KV.put(k, JSON.stringify({
             asset_id: td.asset_id,
@@ -25531,6 +26545,7 @@ async function scanForEtches(env, network) {
         // Supply tracking falls out of leaves_count − nullifiers_consumed.
         const sm = decodeTSlotMintPayload(decoded.payload);
         if (!sm) continue;
+        if (network === 'mainnet' && !MIXER_MAINNET_SLOT_ASSETS.has(sm.asset_id)) continue;
         const initRec = await env.REGISTRY_KV.get(poolInitKey(network, sm.asset_id, sm.denomination), 'json');
         if (!initRec) continue;
         // Network-tag must match the scan network (defends against cross-net replay
@@ -26261,6 +27276,7 @@ async function scanForEtches(env, network) {
             );
           } catch { continue; }
           const poolIdHex = bytesToHex(poolIdBytes);
+          if (network === 'mainnet' && !AMM_MAINNET_NEW_POOLS.has(poolIdHex)) continue;
           const existing = await ammPoolGet(env, network, poolIdHex);
           if (existing) continue;  // first-confirmed-wins
 
@@ -26372,7 +27388,8 @@ async function scanForEtches(env, network) {
           const lpAssetId = bytesToHex(ammDeriveLpAssetId(poolIdBytes));
 
           await recordAmmOp(env, network, poolIdHex, h, txIndex, tx.txid);
-          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
+          // a mainnet pool's founding note is the one reflection tracks: no record of its own here
+          if (network !== 'mainnet') await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
           await ammPoolPut(env, network, poolIdHex, {
             pool_id: poolIdHex,
             asset_a: bytesToHex(aBytes),
@@ -26411,6 +27428,7 @@ async function scanForEtches(env, network) {
           // and T_LP_REMOVE can enumerate candidate pools at fee tiers /
           // capability_flags they don't carry in their wire format.
           await ammPairAppend(env, network, bytesToHex(aBytes), bytesToHex(bBytes), poolIdHex);
+          if (network === 'mainnet') _ammFollowPairs.delete(network);   // ops on it are noted from now on
           found++;
         } else {
           // Variant 0 standard LP add — append liquidity to existing pool.
@@ -26463,7 +27481,7 @@ async function scanForEtches(env, network) {
           let poolIdHex0 = null;
           let poolIdBytes0 = null;
           for (const candidate of v0Candidates) {
-            const cPool = await ammPoolGet(env, network, candidate);
+            const cPool = await ammScanPoolGet(env, network, candidate);
             if (!cPool) continue;
             if (cPool.validation !== 'xcurve-verified'
                 && cPool.validation !== 'verified') continue;
@@ -26491,6 +27509,7 @@ async function scanForEtches(env, network) {
             break;
           }
           if (!pool0) continue;
+          if (ammSettled(pool0, tx.txid, h)) continue;
 
           // Initial-LP lock window: first AMM_INITIAL_LP_LOCK_BLOCKS after
           // POOL_INIT, only swaps are accepted. Arbitrageurs correct any
@@ -26514,8 +27533,6 @@ async function scanForEtches(env, network) {
               dA0, dB0, xPool0.reserve_a, xPool0.reserve_b, xPool0.lp_total_shares,
             );
           } catch { continue; }
-          if (expectedShares === 0n) continue;  // zero-share guard
-          if (expectedShares !== BigInt(lp.share_amount)) continue;
 
           // XCurve sigma binding on share commit (same gate as POOL_INIT).
           const v0ShareCSecpBytes = hexToBytes(lp.share_c_secp);
@@ -26535,12 +27552,27 @@ async function scanForEtches(env, network) {
           });
           if (!v0KernelOkB) continue;
 
+          // As fold_lp_add: both refund outputs must be P2TR; an expired add, or one the pool has moved below the share floor it signed, is
+          // refunded (pool unchanged) rather than dropped; otherwise the add is taken and mints what the pool computes, never less than declared.
+          if (v0RefundXonlyA.every((b) => b === 0) || v0RefundXonlyB.every((b) => b === 0)) continue;
+          if (await ammLpRefundGet(env, network, tx.txid)) continue;   // decided once: a re-read must not reconsider it against a later pool
+          if (v0ExpiryHeight === 0 || v0ExpiryHeight < h || expectedShares <= 0n || expectedShares < BigInt(lp.share_amount)) {
+            await ammLpRefundPut(env, network, tx.txid, {
+              h, op: 'lp_add_refund', pool_id: poolIdHex0,
+              outputs: [
+                ammMintedNote(1, lp.asset_a, BigInt(lp.delta_a), lp.refund_a_blinding),
+                ammMintedNote(2, lp.asset_b, BigInt(lp.delta_b), lp.refund_b_blinding),
+              ],
+            });
+            found++;
+            continue;
+          }
           // Update pool state atomically.
           const newReserveA = BigInt(xPool0.reserve_a) + dA0;
           const newReserveB = BigInt(xPool0.reserve_b) + dB0;
           if (newReserveA >= 1n << 64n || newReserveB >= 1n << 64n) continue;
           await recordAmmOp(env, network, poolIdHex0, h, txIndex, tx.txid);
-          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_add', pool_id: poolIdHex0 });
+          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_add', pool_id: poolIdHex0, outputs: [ammMintedNote(0, xPool0.lp_asset_id, expectedShares, lp.share_r)] });
           await ammPoolPut(env, network, poolIdHex0, {
             ...xPool0,
             reserve_a: newReserveA.toString(),
@@ -26549,6 +27581,7 @@ async function scanForEtches(env, network) {
             k_last: (newReserveA * newReserveB).toString(),
             last_lp_add_txid: tx.txid,
             last_lp_add_height: h,
+            ...ammMarkApplied(xPool0, tx.txid, h),
           });
           found++;
         }
@@ -26591,7 +27624,7 @@ async function scanForEtches(env, network) {
         let lpSide = null;
         let expected = null;
         for (const candidate of rmCandidates) {
-          const cPool = await ammPoolGet(env, network, candidate);
+          const cPool = await ammScanPoolGet(env, network, candidate);
           if (!cPool) continue;
           if (cPool.validation !== 'xcurve-verified'
               && cPool.validation !== 'verified') continue;
@@ -26606,16 +27639,14 @@ async function scanForEtches(env, network) {
           // Crystallize before computing expected (matches reference validator).
           const xCPool = ammCrystallizeProtocolFee(cPool);
           const totalShares = BigInt(xCPool.lp_total_shares);
-          if (shareAmount === 0n || shareAmount > totalShares) continue;
+          if (shareAmount === 0n || shareAmount > totalShares || totalShares - shareAmount < 1000n) continue;   // the locked first shares stay
           let cExpected;
           try { cExpected = ammLpRemoveOutputs(shareAmount, xCPool.reserve_a, xCPool.reserve_b, totalShares); }
           catch { continue; }
-          if (cExpected.deltaA !== dARecv || cExpected.deltaB !== dBRecv) continue;
-          if (cExpected.deltaA === 0n || cExpected.deltaB === 0n) continue;
           // Provisional kernel-sig check to disambiguate; full re-check below.
           const trialOk = ammLpRemoveKernelVerify({
             poolId: cPoolIdBytes, shareAmount,
-            deltaA: cExpected.deltaA, deltaB: cExpected.deltaB,
+            deltaA: dARecv, deltaB: dBRecv,   // what the LP signed; what is paid is computed above
             recvACSecpBytes, recvBCSecpBytes,
             lpInputs: cLpSide.inputs,
             lpInputCommitments: cLpSide.commitments,
@@ -26631,6 +27662,7 @@ async function scanForEtches(env, network) {
           break;
         }
         if (!poolR) continue;
+        if (ammSettled(poolR, tx.txid, h)) continue;
 
         // XCurve sigma binding on BOTH recv A and recv B commits. Each
         // proves recv_X_C_secp opens to the same hidden ΔX as recv_X_C_BJJ,
@@ -26643,11 +27675,22 @@ async function scanForEtches(env, network) {
         const recvBSigmaBytes = hexToBytes(rm.recv_b_xcurve_sigma);
         if (!verifyXCurve(recvBSigmaBytes, recvBCSecpBytes, recvBCBJJBytes)) continue;
 
+        if (rmRefundXonly.every((b) => b === 0)) continue;   // as fold_lp_remove: vout 2 must be able to hold a share refund
+        const rmRa = swappedR ? rm.r_recv_b : rm.r_recv_a, rmRb = swappedR ? rm.r_recv_a : rm.r_recv_b;
+        // A leg that rounds to nothing re-mints the burned shares at vout 2 and leaves the pool.
+        if (expected.deltaA === 0n || expected.deltaB === 0n) {
+          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_remove', pool_id: poolIdHexR, outputs: [ammMintedNote(2, poolR.lp_asset_id, shareAmount, rmRa)] });
+          found++;
+          continue;
+        }
         const newReserveA = BigInt(poolR.reserve_a) - expected.deltaA;
         const newReserveB = BigInt(poolR.reserve_b) - expected.deltaB;
         if (newReserveA <= 0n || newReserveB <= 0n) continue;  // defensive
         await recordAmmOp(env, network, poolIdHexR, h, txIndex, tx.txid);
-        await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_remove', pool_id: poolIdHexR });
+        await ammOpAcceptedPut(env, network, tx.txid, {
+          h, op: 'lp_remove', pool_id: poolIdHexR,
+          outputs: [ammMintedNote(0, bytesToHex(aR), expected.deltaA, rmRa), ammMintedNote(1, bytesToHex(bR), expected.deltaB, rmRb)],
+        });
         await ammPoolPut(env, network, poolIdHexR, {
           ...poolR,
           reserve_a: newReserveA.toString(),
@@ -26656,6 +27699,7 @@ async function scanForEtches(env, network) {
           k_last: (newReserveA * newReserveB).toString(),
           last_lp_remove_txid: tx.txid,
           last_lp_remove_height: h,
+          ...ammMarkApplied(poolR, tx.txid, h),
         });
         found++;
       } else if (decoded.opcode === T_SWAP_BATCH) {
@@ -26720,7 +27764,7 @@ async function scanForEtches(env, network) {
         let sbPool = null;
         let sbPoolIdBytes = null;
         for (const cand of sbCandidates) {
-          const cPool = await ammPoolGet(env, network, cand);
+          const cPool = await ammScanPoolGet(env, network, cand);
           if (!cPool) continue;
           if (cPool.fee_bps !== probeFeeBps) continue;
           let cPoolIdBytes;
@@ -26732,6 +27776,7 @@ async function scanForEtches(env, network) {
           break;
         }
         if (!sbPool) continue;
+        if (ammSettled(sbPool, tx.txid, h)) continue;
         if (sbPool.validation !== 'xcurve-verified' && sbPool.validation !== 'verified') continue;
 
         // Now re-decode with the correct hasArbiter hint.
@@ -26794,6 +27839,8 @@ async function scanForEtches(env, network) {
           if (!inp || typeof inp.txid !== 'string' || typeof inp.vout !== 'number') { inputsResolved = false; break; }
           try {
             const parent = await commitmentForUtxo(env, inp.txid, inp.vout, network);
+            // each input is of the asset its intent spends (direction 0 spends asset A), as for T_SWAP_VAR
+            if (String(parent.asset_id).toLowerCase() !== String(env_.intents[i].direction === 0 ? sbPool.asset_a : sbPool.asset_b).toLowerCase()) { inputsResolved = false; break; }
             const cp = compressedPointFromHex(parent.commitment);
             inputCommitmentsByIntent[i] = [cp];
           } catch { inputsResolved = false; break; }
@@ -26973,6 +28020,7 @@ async function scanForEtches(env, network) {
           last_swap_batch_txid: tx.txid,
           last_swap_batch_height: h,
           last_swap_batch_at: tx.status?.block_time || Math.floor(Date.now() / 1000),
+          ...ammMarkApplied(sbPool, tx.txid, h),
           // Don't upgrade validation tag — Groth16 verify is deferred to
           // the browser-side consumer.
         };
@@ -27001,8 +28049,9 @@ async function scanForEtches(env, network) {
         //   9. Reset protocol_fee_accrued = 0; k_last already advanced by step 5.
         const cl = decodeTProtocolFeeClaimPayload(decoded.payload);
         if (!cl) continue;
-        const poolCl = await ammPoolGet(env, network, cl.pool_id);
+        const poolCl = await ammScanPoolGet(env, network, cl.pool_id);
         if (!poolCl) continue;
+        if (ammSettled(poolCl, tx.txid, h)) continue;
         if (poolCl.validation !== 'xcurve-verified' && poolCl.validation !== 'verified') continue;
         if (!poolCl.protocol_fee_address || _ammIsZeroAddressHex(poolCl.protocol_fee_address)) continue;
         if (!poolCl.protocol_fee_bps || poolCl.protocol_fee_bps === 0) continue;
@@ -27041,6 +28090,7 @@ async function scanForEtches(env, network) {
           protocol_fee_accrued: '0',
           last_protocol_fee_claim_txid: tx.txid,
           last_protocol_fee_claim_height: h,
+          ...ammMarkApplied(poolCl, tx.txid, h),
         });
         found++;
       } else if (decoded.opcode === T_SWAP_VAR) {
@@ -27212,7 +28262,13 @@ async function scanForEtches(env, network) {
         // canonical position. In-block ordering affects only the PRICE a
         // fill receives — never validity: a same-pool swap later in the
         // block settles at post-earlier-fill reserves or passes through.
+        // Settled once: an answered swap stays answered (a refund is not re-quoted against a later price).
+        if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
+        if (await ammHeld(env, network, sv.pool_id)) continue;
         const pool = await ammPoolGet(env, network, sv.pool_id);
+        const priorSv = ammAppliedEntry(pool, tx.txid);
+        if (priorSv?.rec) await ammSwapAcceptedPut(env, network, tx.txid, priorSv.rec);   // the pool took it; its record did not land
+        if (ammSettled(pool, tx.txid, h)) continue;
         let passReason = null;
         let curve = null;
         if (!pool) passReason = 'pool not registered';
@@ -27274,16 +28330,17 @@ async function scanForEtches(env, network) {
             last_swap_at: tx.status?.block_time || Math.floor(Date.now() / 1000),
             validation: 'verified',
           };
-          await recordAmmOp(env, network, sv.pool_id, h, txIndex, tx.txid);
-          await ammPoolPut(env, network, sv.pool_id, newPool);
-          await ammSwapAcceptedPut(env, network, tx.txid, {
+          const accepted = {
             h, pool_id: sv.pool_id,
             outcome: 'execute',
             delta_out_actual: deltaOutActual.toString(),
             quoted_delta_out: String(sv.delta_out),
             receipt: { asset_id: receiptAssetId, commitment: receiptCommitment },
             change: changeRecord,
-          });
+          };
+          await recordAmmOp(env, network, sv.pool_id, h, txIndex, tx.txid);
+          await ammPoolPut(env, network, sv.pool_id, { ...newPool, ...ammMarkApplied(pool, tx.txid, h, { rec: accepted }) });
+          await ammSwapAcceptedPut(env, network, tx.txid, accepted);
           found++;
         }
       } else if (decoded.opcode === T_SWAP_ROUTE) {
@@ -27298,6 +28355,30 @@ async function scanForEtches(env, network) {
         const sr = decodeTSwapRoutePayload(decoded.payload);
         if (!sr) { _DR('decode failed'); continue; }
         _DR(`decoded n_hops=${sr.n_hops}`);
+        if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
+        { let held = false; for (const hp of sr.hops || []) if (await ammHeld(env, network, hp.pool_id)) { held = true; break; } if (held) continue; }
+        // A tick that stopped between a route's pool writes left the plan on the pools it reached: write the rest from it.
+        let routePlan = null;
+        for (const hop of sr.hops || []) {
+          const pid = typeof hop.pool_id === 'string' ? hop.pool_id : null;
+          const seen = pid && ammAppliedEntry(await ammPoolGet(env, network, pid), tx.txid);
+          if (seen?.plan) { routePlan = seen.plan; break; }
+        }
+        if (routePlan) {
+          for (const leg of routePlan) {
+            const p = await ammPoolGet(env, network, leg.pool_id);
+            if (!p || ammAppliedEntry(p, tx.txid)) continue;
+            await recordAmmOp(env, network, leg.pool_id, h, txIndex, tx.txid);
+            await ammPoolPut(env, network, leg.pool_id, {
+              ...p, reserve_a: leg.reserve_a, reserve_b: leg.reserve_b,
+              last_swap_txid: tx.txid, last_swap_height: h,
+              last_swap_at: tx.status?.block_time || Math.floor(Date.now() / 1000), validation: 'verified',
+              ...ammMarkApplied(p, tx.txid, h, { plan: routePlan }),
+            });
+          }
+          await ammSwapAcceptedPut(env, network, tx.txid, { h, route: true });
+          continue;
+        }
 
         // OP_RETURN binding.
         const vout0sr = tx.vout?.[0];
@@ -27484,6 +28565,8 @@ async function scanForEtches(env, network) {
         _DR('ALL GATES PASS — committing pool state');
 
         // All gates pass — commit per-pool state transitions atomically.
+        if ([...poolSnapshot].some(([, snap]) => ammSettled(snap._orig, tx.txid, h))) continue;
+        const plan = [...poolSnapshot].map(([pool_id, snap]) => ({ pool_id, reserve_a: snap.reserve_A.toString(), reserve_b: snap.reserve_B.toString() }));
         for (const [pid_hex, snap] of poolSnapshot) {
           const newPool = {
             ...snap._orig,
@@ -27500,7 +28583,7 @@ async function scanForEtches(env, network) {
           // Index the route under EVERY pool it touches so the trustless replay
           // can discover + re-apply this hop (a route changes reserves like a swap).
           await recordAmmOp(env, network, pid_hex, h, txIndex, tx.txid);
-          await ammPoolPut(env, network, pid_hex, newPool);
+          await ammPoolPut(env, network, pid_hex, { ...newPool, ...ammMarkApplied(snap._orig, tx.txid, h, { plan }) });
         }
         await ammSwapAcceptedPut(env, network, tx.txid, { h, route: true });
         found++;
@@ -27509,6 +28592,7 @@ async function scanForEtches(env, network) {
         // over a registered AMM pool by consuming a reward-asset UTXO via
         // kernel-sig closure into virtual `treasury_remaining`. No on-chain
         // treasury UTXO — mirrors AMM virtual-pool custody.
+        if (network === 'mainnet') continue;   // no new farms on mainnet for now
         const fi = decodeTFarmInitPayload(decoded.payload);
         if (!fi) continue;
 
@@ -27526,7 +28610,7 @@ async function scanForEtches(env, network) {
         if (!opReturnOkFi) continue;
 
         // Pool must be a verified V1 pool.
-        const farmPool = await ammPoolGet(env, network, fi.pool_id);
+        const farmPool = await ammScanPoolGet(env, network, fi.pool_id);
         if (!farmPool) continue;
         if (farmPool.validation !== 'verified' && farmPool.validation !== 'xcurve-verified') continue;
 
@@ -27660,7 +28744,8 @@ async function scanForEtches(env, network) {
           confirmed_at:      tx.status?.block_time || Math.floor(Date.now() / 1000),
           network,
         };
-        await ammFarmPut(env, network, farmIdHex, farmRecord);
+        // A re-read of this block must not put a farm that has since moved back to its first state.
+        if (!existingFarm?.confirmed_txid) await ammFarmPut(env, network, farmIdHex, farmRecord);
         await ammFarmPoolAppend(env, network, fi.pool_id, farmIdHex);
         found++;
       } else if (decoded.opcode === T_LP_BOND) {
@@ -28224,9 +29309,13 @@ async function scanForEtches(env, network) {
         if (!cc) continue;
         let rc;
         try {
-          rc = await recordCrossoutMint(env, network, cc, { cm, txidHex: String(tx.txid).toLowerCase(), tx, height: h, txIndex });
+          rc = await recordCrossoutMint(env, network, cc, { cm, txidHex: String(tx.txid).toLowerCase(), tx, height: h, txIndex }, _crossoutBudget);
         } catch (e) {
           _stallReason = `crossout mint ${tx.txid}: ${String(e?.message || e)}`;
+          break;
+        }
+        if (rc && rc.status === 'deferred') {
+          _stallReason = `crossout mints: read allowance for this tick used, continuing next tick at block ${h}`;
           break;
         }
         // The mint is decided once, when the scan reaches its block. It holds the cursor only while its answer
@@ -28359,6 +29448,8 @@ async function scanForEtches(env, network) {
 // Workers ignores extra named exports — only the default object's fetch /
 // scheduled handlers are invoked at runtime — so this has no production effect.
 export {
+  // The chain-of-custody walk (worker/src/tac-ancestry.js), so tests/tac-ancestry-pool-exit can run it through the real wiring.
+  verifyTacAncestry, ancestryOutOfTime,
   _ethGasPrice, _forgetGasPrice, fetchIpfsJson, _deriveTradeFromChain, _settleFillRecords, _hintMaySettle, magicMatches,
   assembleReflectionJobBody,
   openingMsg, buyerOpeningMsg, disclosureMsg, listingMsg, cancelMsg, claimMsg,
@@ -28408,6 +29499,7 @@ export {
   // (b) helper writes match the hint-path aggregates byte-for-byte.
   // Drift in either silently breaks lifetime + 24h volume accuracy.
   _deriveAxferTradeFromChain, _recordSettledTradeVolume, sweepPreauthPhantoms, _recordPreauthFillFromSweep,
+  _removePhantomTrade, _shouldPersistAssetHint,
   // Journal-based reconcile — race-free authoritative recompute of the
   // lifetime counter from the trade-event journal. Tests pin (a) sum
   // correctness across N entries, (b) single put semantics (no RMW),
@@ -28438,7 +29530,8 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, AMM_MAINNET_FOLLOW, MIXER_MAINNET_SLOT_ASSETS, ammFollowTick, ammFollowWriter, ammFollowedSet,
+  ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
   decodeTSwapRoutePayload, ammSwapRouteEnvelopeHash,
@@ -28628,6 +29721,8 @@ async function handleDiscordNonce(req, env, cors) {
 // The proof and the role are one step: the nonce is consumed only once Discord has accepted the role,
 // so a refused grant (bot below the role, member left the server, ...) leaves the link usable for a retry.
 async function completeDiscordGate(env, nonce, record, holder) {
+  // someone the moderators are holding out of the server (/jail) must not get the holder role back by verifying: it would open their channels again. The link stays pending; they can verify after /unjail.
+  try { if (await env.REGISTRY_KV.get(`mod:q:${record.guild_id}:${record.discord_user_id}`)) return { ok: false, status: 403, reason: 'discord_gate: this account is on hold while the moderators look at something' }; } catch {}
   let res;
   try {
     res = await fetch(
@@ -28642,17 +29737,62 @@ async function completeDiscordGate(env, nonce, record, holder) {
     try { detail = (await res.json())?.message || ''; } catch {}
     return { ok: false, status: 502, reason: `discord_gate: Discord refused the role (${res.status}${detail ? `: ${detail}` : ''})` };
   }
+  // Keep the short-lived reply credential only while verification is pending.
+  const { interaction_reply: interactionReply, ...verifiedRecord } = record;
   await env.REGISTRY_KV.put(`dgate:${nonce}`, JSON.stringify({
-    ...record,
+    ...verifiedRecord,
     status: 'verified',
     holder,
     verified_at: Date.now(),
   }), { expirationTtl: 3600 });
+  if (interactionReply) {
+    // @original is this member's ephemeral link reply, not the shared panel.
+    // A notification failure must not undo a successful role grant.
+    try {
+      const updated = await fetch(
+        `https://discord.com/api/v10/webhooks/${interactionReply.application_id}/${encodeURIComponent(interactionReply.token)}/messages/@original`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: `**Verification succeeded!**\n\nYou now have the <@&${env.TAC_ROLE_ID}> role. You're all set.`,
+            components: [],
+            allowed_mentions: { parse: [] },
+          }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (!updated.ok) console.warn(`[discord_gate] Private success reply refused (${updated.status})`);
+    } catch {
+      // Do not log the exception: it can contain the webhook URL and token.
+      console.warn('[discord_gate] Could not update the private success reply');
+    }
+  }
   return { ok: true };
 }
 
-// An Ethereum signature proves ownership of wallet TAC or TAC backing staked Precision LP shares.
-// The private Bitcoin proof remains available. The role goes to the Discord account the link was made for.
+// The name a smart account's signed message gives its Discord account (discordGateAccountMessage): the same on every link for it, and keyed with the
+// bot token so that nobody reading a Safe's signed messages can work out whose it is. A new bot token means a Safe signs again.
+const discordAccountTag = (env, record) => bytesToHex(hmac(sha256, new TextEncoder().encode(env.DISCORD_BOT_TOKEN),
+  new TextEncoder().encode(`tacit-discord-account-v1:${record.guild_id}:${record.discord_user_id}`))).slice(0, 32);
+
+// ERC-1271: asks the account at `address` whether `signature` is its own for the EIP-191 hash of `message`. A Safe takes its owners' signatures put
+// together, or none ('0x') for a message it has signed on chain, and reverts on anything else. Only the exact 32-byte yes counts (an address that
+// echoes what it is sent must not pass). → true, false, or null when no node answered.
+const ERC1271_YES = '0x1626ba7e' + '0'.repeat(56);
+async function erc1271Signed(env, address, message, signature) {
+  const text = new TextEncoder().encode(message);
+  const hash = bytesToHex(keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${text.length}`), text)));
+  const sig = signature.slice(2);
+  const data = '0x1626ba7e' + hash + word32(64) + word32(sig.length / 2) + sig.padEnd(Math.ceil(sig.length / 64) * 64, '0');
+  const v = await ethCallVerdict(env, [{ to: address, data }, 'latest']);
+  if (v.ok) return v.result.toLowerCase() === ERC1271_YES;
+  return v.reverted ? false : null;
+}
+
+// An Ethereum signature proves ownership of wallet TAC or TAC backing staked Precision LP shares: recovered to an account with a key, or, for a smart
+// account named as `eth_contract`, accepted by that account itself. The private Bitcoin proof remains available. The role goes to the Discord
+// account the link was made for.
 async function handleDiscordVerify(req, env, cors) {
   if (!env.DISCORD_BOT_TOKEN || !env.TAC_ROLE_ID) {
     return jsonResponse({ error: 'discord_gate: role grant not configured' }, 500, cors);
@@ -28663,7 +29803,12 @@ async function handleDiscordVerify(req, env, cors) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) return jsonResponse({ error: 'invalid nonce' }, 400, cors);
   const ethSig = String(body?.eth_sig || '');
   const envelopeHex = String(body?.envelope_hex || '');
-  if (ethSig) {
+  const ethContract = String(body?.eth_contract || '').toLowerCase();
+  if (ethContract) {
+    if (!/^0x[0-9a-f]{40}$/.test(ethContract)) return jsonResponse({ error: 'invalid eth_contract' }, 400, cors);
+    // whatever the account's own code accepts: any whole number of bytes, none for a message signed on chain
+    if (!/^0x(?:[0-9a-fA-F]{2}){0,8192}$/.test(ethSig)) return jsonResponse({ error: 'invalid eth_sig' }, 400, cors);
+  } else if (ethSig) {
     if (!/^0x[0-9a-fA-F]{130}$/.test(ethSig)) return jsonResponse({ error: 'invalid eth_sig' }, 400, cors);
   } else if (!/^[0-9a-f]+$/i.test(envelopeHex) || envelopeHex.length < 100) {
     return jsonResponse({ error: 'eth_sig or envelope_hex required' }, 400, cors);
@@ -28673,7 +29818,16 @@ async function handleDiscordVerify(req, env, cors) {
   if (record.status !== 'pending') return jsonResponse({ error: 'nonce already used' }, 409, cors);
 
   let holder;
-  if (ethSig) {
+  if (ethContract) {
+    // the asker chooses the contract and the bytes it is sent, so each one takes from their allowance
+    { const metered = await meterWork(req, env, cors, 'discordsafe', 30, 2000); if (metered) return metered; }
+    const signed = await erc1271Signed(env, ethContract, discordGateAccountMessage(discordAccountTag(env, record)), ethSig);
+    if (signed === null) return jsonResponse({ error: 'discord_gate: the signature could not be checked, try again' }, 502, cors);
+    if (!signed) return jsonResponse({ error: 'discord_gate: this account has not signed the message', code: 'unsigned' }, 403, cors);
+    const r = await _getGovernance().publicTacHolding(env, CER_ELIGIBILITY_NETWORK, ethContract, DISCORD_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
+    if (!r.ok) return jsonResponse({ error: `discord_gate: ${r.reason}` }, r.status, cors);
+    holder = `eth:${r.address}`;
+  } else if (ethSig) {
     const r = await _getGovernance().publicTacHolder(env, CER_ELIGIBILITY_NETWORK, discordGateMessage(nonce), ethSig, DISCORD_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
     if (!r.ok) return jsonResponse({ error: `discord_gate: ${r.reason}` }, r.status, cors);
     holder = `eth:${r.address}`;
@@ -28699,7 +29853,8 @@ async function handleDiscordGate(req, env, nonce, cors) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) return jsonResponse({ error: 'invalid nonce' }, 400, cors);
   const record = await env.REGISTRY_KV.get(`dgate:${nonce}`, 'json');
   if (!record) return jsonResponse({ error: 'nonce not found or expired' }, 404, { ...cors, 'Cache-Control': 'no-store' });
-  return jsonResponse({ status: record.status, username: record.username || null }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  const account_tag = env.DISCORD_BOT_TOKEN ? discordAccountTag(env, record) : null;
+  return jsonResponse({ status: record.status, username: record.username || null, account_tag }, 200, { ...cors, 'Cache-Control': 'no-store' });
 }
 async function handleDiscordStatus(req, env, nonce, cors) {
   const secret = env.DISCORD_BOT_SECRET;
@@ -28741,6 +29896,14 @@ async function handleDiscordInteraction(req, env, cors) {
     return new Response(JSON.stringify({ type: 1 }), { headers: { 'Content-Type': 'application/json' } });
   }
 
+  // the code agent: a "Prepare a fix" click, the /improve command, the "Prepare a PR" message command (pr-agent.js decides who may ask)
+  if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(FIX_PREFIX)) return jsonResponse(await fixButton(env, interaction), 200, cors);
+  if (interaction.type === 2 && (interaction.data?.name === IMPROVE_COMMAND || interaction.data?.name === IMPROVE_MESSAGE_COMMAND)) return jsonResponse(await improveCommand(env, interaction), 200, cors);
+  if (interaction.type === 2 && interaction.data?.name === REVIEW_COMMAND) return jsonResponse(await reviewCommand(env, interaction), 200, cors);
+  // community moderation: /timeout, /kick and its confirm buttons, "Remove and warn", /ticket-panel and the ticket buttons (moderation.js decides who may do what)
+  if (isModCommand(interaction)) return jsonResponse(await modCommand(env, interaction), 200, cors);
+  if (isModComponent(interaction)) return jsonResponse(await modComponent(env, interaction), 200, cors);
+
   if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(NUDGE_PREFIX)) {
     return jsonResponse(await nudgeButton(env, interaction), 200, cors);
   }
@@ -28769,6 +29932,11 @@ async function handleDiscordInteraction(req, env, cors) {
       username: discordNameOf(interaction.member?.user || interaction.user),
       status: 'pending',
       ts: Date.now(),
+      // Discord's interaction credential can edit the private reply for 15 minutes;
+      // our pending nonce expires after 10. Older/programmatic nonces omit it.
+      ...(/^\d{17,20}$/.test(interaction.application_id || '') && typeof interaction.token === 'string' && interaction.token ? {
+        interaction_reply: { application_id: interaction.application_id, token: interaction.token },
+      } : {}),
     }), { expirationTtl: DISCORD_GATE_NONCE_TTL });
 
     const link = `${env.DAPP_URL || 'https://tacit.finance'}/discord/#gate=${nonce}`;
@@ -28786,6 +29954,44 @@ async function handleDiscordInteraction(req, env, cors) {
 
 // ============== REVIEW CHANNEL (nudger.js) ==============
 // The reviewer's digest in, its labels out. Both routes take the one NUDGER_SECRET as a bearer token.
+// The message watcher (discord-watch/) reports with its own secret, which can post a report and read the counters and nothing else.
+function modWatchAuth(req, env, cors) {
+  const secret = env.MOD_WATCH_SECRET;
+  if (!secret || secret.length < 32) return jsonResponse({ ok: false, error: 'MOD_WATCH_SECRET not configured' }, 503, cors);
+  if (!checkBearerConstantTime(req, secret)) return jsonResponse({ ok: false, error: 'unauthorized' }, 401, { ...cors, 'Cache-Control': 'no-store' });
+  return null;
+}
+async function handleModFlag(req, env, cors) {
+  const denied = modWatchAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 32000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const r = await handleWatchFlag(env, b);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
+}
+// A bug report in a chat channel (worker/src/moderation.js handleStray): the watcher's report, with its own secret. It answers 200 with what was done or why not.
+async function handleModStray(req, env, cors) {
+  const denied = modWatchAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 8000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const r = await handleStray(env, b);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
+}
+// The bugs channel (worker/src/pr-agent.js): the watcher forwards a new report and a ✅ reaction, with its own secret. Both answer 200 with what was done or why not (the watcher never retries on that).
+async function handleBugs(kind, req, env, cors) {
+  const denied = modWatchAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 12000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const r = await (kind === 'approve' ? bugApprove : bugReport)(env, b);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
+}
+async function handleModStats(req, env, cors) {
+  const denied = modWatchAuth(req, env, cors); if (denied) return denied;
+  return jsonResponse({ ok: true, ...(await watchStats(env)) }, 200, { ...cors, 'Cache-Control': 'no-store' });
+}
+
 function nudgerAuth(req, env, cors) {
   const secret = env.NUDGER_SECRET;
   if (!secret || secret.length < 32) return jsonResponse({ ok: false, error: 'NUDGER_SECRET not configured' }, 500, cors);
@@ -28810,6 +30016,40 @@ async function handleNudgerReport(req, env, url, cors) {
   const one = url.pathname.match(/^\/nudger\/finding\/(n\d{6}-\d{1,2})$/);
   if (one) { const f = await findingById(env, one[1]); return f ? jsonResponse(f, 200, { ...cors, 'Cache-Control': 'no-store' }) : jsonResponse({ ok: false, error: 'not found' }, 404, cors); }
   return jsonResponse(await labelsReport(env, url.searchParams.get('since')), 200, { ...cors, 'Cache-Control': 'no-store' });
+}
+
+// The code agent's outcome, posted by its runner with the same NUDGER_SECRET: a draft PR to read, a suggestion, or a note. The runner's text is cleaned again here.
+async function handlePrAgentReport(req, env, cors) {
+  const denied = nudgerAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 20000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const { report, error } = parseReport(b);
+  if (error) return jsonResponse({ ok: false, error }, 400, cors);
+  const r = await postReport(env, report);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
+}
+
+// The code agent's runner asks for its pull request's title and body in netspek (the translator is only on this host): the same NUDGER_SECRET, and only encoded texts come back.
+async function handlePrAgentNetspek(req, env, cors) {
+  const denied = nudgerAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 20000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const r = netspekText(env, b);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
+}
+
+// A pull request the code agent opened (a bot/ branch) was merged or closed: tells the review channel's report, with the same NUDGER_SECRET, from .github/workflows/pr-agent-state.yml.
+async function handlePrAgentState(req, env, cors) {
+  const denied = nudgerAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 2000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const p = parsePrState(b);
+  if (p.error) return jsonResponse({ ok: false, error: p.error }, 400, cors);
+  const r = await markPrState(env, p);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
 }
 
 // ============== ROUTER ==============
@@ -28883,15 +30123,38 @@ function _getGovernance() {
     sha256, concatBytes, bytesToHex, hexToBytes,
     secp, PEDERSEN_H, PEDERSEN_ZERO,
     verifySchnorr, decodeCeremonyEligibilityEnvelope, bpRangeAggVerify,
-    commitmentForUtxo, verifyTacAncestry, apiJson, chainOutspendProbe, fetchTipHeight, hash160,
+    commitmentForUtxo, verifyTacAncestry, ancestryOutOfTime, apiJson, chainOutspendProbe, fetchTipHeight, hash160,
     ethCall: _ethCall, ethGetStorageAt: _ethGetStorageAt, keccak256: keccak_256,
     ethCallAt: _ethCallAt, ethBlockNumber: _ethBlockNumber, ethRpc: _ethRpc,
     pinFileToIpfs: _pinFileToIpfs, filebaseConfigured: _filebaseConfigured,
     CANONICAL_TAC_ASSET_ID_HEX,
     evmPool: _evmPool,
     confidentialPoolAddrFor: (net) => (_CONFIDENTIAL_DEPLOYMENTS?.[net]?.pool || null),
+    // TAC held on the Tacit chain votes through a Halo2 spend proof that is never landed (worker/src/gov-chain.js). The verifier is the host's:
+    // plain Node (server/index.mjs) sets env.chainSpendVerify; without it the lane stays off.
+    chainLane: {
+      blocks: TACIT_BLOCKS, from: TACIT_BLOCKS_FROM, landedTopic: T_TACIT_LANDED,
+      rpc: async (env, method, params) => {
+        let last = null;
+        for (const rpc of ETH_LOG_NODES.slice(0, 3)) { try { return await _ethRpcOrThrow(rpc, method, params); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node answered');
+      },
+      ethCallAt: _ethCallAt, ethCall: _ethCall,
+      trace: async (_env, hash) => {
+        let last = null;
+        for (const rpc of ETH_TRACE_NODES) { try { return await _ethRpcOrThrow(rpc, 'debug_traceTransaction', [hash, { tracer: 'callTracer' }]); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node could trace it');
+      },
+      verify: async (env, args) => (typeof env.chainSpendVerify === 'function' ? env.chainSpendVerify(args) : null),
+      verifyReady: (env) => typeof env.chainSpendVerify === 'function',
+    },
   });
   return _governance;
+}
+// Project Zombi supporter signals (worker/src/zombi-support.js), built once like governance.
+let _zombiSupport = null;
+function _getZombiSupport() {
+  return _zombiSupport || (_zombiSupport = buildZombiSupport({ jsonResponse, safeInt, secp, keccak256: keccak_256 }));
 }
 
 async function _routeFetch(req, env, ctx) {
@@ -28908,7 +30171,7 @@ async function _routeFetch(req, env, ctx) {
     // /points/0x…(/days) and /claim/0x… carry the address as a path segment, not a query param like every other
     // OPEN_ORIGIN_PATHS entry, so a plain Set.has() can't match them — check the prefix instead.
     const openOrigin = OPEN_ORIGIN_PATHS.has(url.pathname)
-      || url.pathname === '/leaderboard' || url.pathname === '/recent' || url.pathname.startsWith('/points/') || url.pathname.startsWith('/claim/');
+      || url.pathname === '/leaderboard' || url.pathname === '/recent' || url.pathname.startsWith('/points/') || url.pathname.startsWith('/claim/') || url.pathname.startsWith('/pool/snapshot/block/');
     const cors = corsHeaders(env, req.headers.get('Origin') || '', openOrigin);
     // The proof pool (worker/src/proof-pool.js) is open to anyone: pages post wraps, miners lease and prove them.
     if (url.pathname === '/prover/pool' || url.pathname.startsWith('/prover/pool/')) return handleProofPool(req, env, url, cors);
@@ -28916,10 +30179,23 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/prover/salt' || url.pathname.startsWith('/prover/salt/')) return handleSaltPool(req, env, url, cors);
     // The newest TacProvenOracle proof (worker/src/oracle-proof.js): the prover box posts it, the keeper and the vault page read it.
     if (url.pathname === '/oracle/proof') return handleOracleProof(req, env, cors);
+    // Community nodes (node-prober/): the signed list and status, ads, and the allowlisted relay, passed to the prober service named by NODES_ORIGIN (unset: not found).
+    if (url.pathname.startsWith('/nodes/')) return handleNodesForward(req, env, url, cors);
     if (url.pathname === '/prover/blocks' && req.method === 'GET') return handleChainBlocks(req, env, url, cors);
     if (url.pathname === '/prover/rollup' && req.method === 'GET') return handleRollup(req, env, url, cors);
     if (url.pathname === '/pool/snapshot' && req.method === 'GET') return handlePoolSnapshot(req, env, url, cors);
+    if (url.pathname.startsWith('/pool/snapshot/block/') && req.method === 'GET') return handlePoolSnapshotBlock(req, env, url, cors);
     if (url.pathname === '/gas/order' || url.pathname === '/gas/orders' || url.pathname === '/gas/done') return handleGasRelay(req, env, url, cors);
+    // the shop's open reads are answered from the edge cache while fresh (no rate-limit KV read/write, no handler work)
+    if (url.pathname === '/shop/sales') return edgeServe(edgeCache(), req, url, cors, () => handleShopSales(req, env, url, cors));
+    if (url.pathname === '/shop/listings') return edgeServe(edgeCache(), req, url, cors, () => handleShopListings(req, env, url, cors));
+    if (url.pathname === '/shop/market') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarket(req, env, url, cors));
+    if (url.pathname === '/shop/market/history') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarketHistory(req, env, url, cors));
+    if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
+    if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
+    if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
+    if (url.pathname === '/nft/history') return handleNftHistory(req, env, url, cors);
+    if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
     // A page proving with its holder's own prover account passes its program input and the finished proof through here
     // (the network's artifact store sends no CORS headers). These answer their own preflight, which names X-Artifact-Url.
     // The prover board (worker/src/prover-board.js): the relay posts, reads and cancels jobs with the box token; workers claim and
@@ -28932,10 +30208,17 @@ async function _routeFetch(req, env, ctx) {
       }
       return url.pathname === '/prover/upload' ? handleProverUpload(req, env, cors) : handleProverDownload(req, env, cors);
     }
+    // Project Zombi supporters: its own origin list and preflight, so it is routed before the shared OPTIONS answer.
+    if (url.pathname.startsWith('/zombi/')) {
+      const zResp = await _getZombiSupport().handle(req, env, url);
+      if (zResp) return zResp;
+    }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
     if (url.pathname === '/stats' && req.method === 'GET') return handleStats(env, cors, url);
     if (url.pathname === '/flow' && req.method === 'GET') return handleFlow(env, cors);
+    if (url.pathname === '/pq/stats' && req.method === 'GET') return handlePqStats(env, cors);
+    if (url.pathname.startsWith('/qday/')) return handleQday(req, env, url, cors, { ip: req.headers.get('CF-Connecting-IP') || 'anon' });
     if (url.pathname === '/metrics/event' && req.method === 'POST') return handleMetricEvent(req, metricsOf(env), cors);
     if (url.pathname === '/metrics' && req.method === 'GET') return handleMetricsGet(url, metricsOf(env), cors);
     if (url.pathname === '/relay/economics' && req.method === 'GET') return handleRelayEconomics(env, cors);
@@ -29004,6 +30287,7 @@ async function _routeFetch(req, env, ctx) {
     // /confidential/submit enqueues a user's confidential op; /confidential/job lets the relayer claim +
     // prove it; /confidential/ack records the on-chain settle; /confidential/status is the dapp poll.
     if (url.pathname === '/confidential/submit' && req.method === 'POST') return handleConfidentialSubmit(req, env, cors);
+    if (url.pathname === '/confidential/cancel' && req.method === 'POST') return handleConfidentialCancel(req, env, cors);
     if (url.pathname === '/confidential/job' && req.method === 'GET') return handleConfidentialJob(req, env, cors);
     if (url.pathname === '/confidential/queue' && req.method === 'GET') return handleConfidentialQueue(req, env, cors);
     if (url.pathname === '/confidential/wake' && req.method === 'GET') return handleConfidentialWake(req, env, cors);
@@ -29032,6 +30316,8 @@ async function _routeFetch(req, env, ctx) {
     // Off-chain TAC governance (Snapshot-style, advisory → multisig). Network
     // is ?network= (defaults mainnet, where canonical TAC lives).
     if (url.pathname.startsWith('/governance/')) {
+      // a vote can verify proofs and a delegation reads a balance from an RPC: a write is metered per asker, the reads are left as they are
+      if (req.method === 'POST') { const m = await meterWork(req, env, cors, 'govwrite', 30, 2000); if (m) return m; }
       const govNet = parseNetwork(url.searchParams.get('network'));
       const govResp = (await _getOversight().handle(req, env, url, govNet, cors))
         || (await _getGovernance().handle(req, env, url, govNet, cors, ctx));
@@ -29053,13 +30339,6 @@ async function _routeFetch(req, env, ctx) {
     {
       const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/contribute$/i);
       if (m && req.method === 'POST') return handleCeremonyContribute(req, env, m[1].toLowerCase(), cors, ctx);
-    }
-    {
-      // POST /ceremony/<hash>/upload-token — mint a single-use scoped
-      // Pinata JWT for the contributor to upload zkey bytes directly
-      // (bypassing the CF→Pinata leg that times out for large zkeys).
-      const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/upload-token$/i);
-      if (m && req.method === 'POST') return handleCeremonyUploadToken(req, env, m[1].toLowerCase(), cors);
     }
     {
       // POST/DELETE /ceremony/<hash>/reserve — soft slot reservation so
@@ -29132,12 +30411,19 @@ async function _routeFetch(req, env, ctx) {
       const m = url.pathname.match(/^\/ceremony\/([0-9a-f]{64})\/drain$/i);
       if (m && req.method === 'POST') return handleCeremonyDrain(req, env, m[1].toLowerCase(), cors, ctx);
     }
-    if (url.pathname === '/balance' && req.method === 'GET')   return handleBalance(env, cors);
     if (url.pathname === '/drip' && req.method === 'POST')     return handleDrip(req, env, cors);
     if (url.pathname === '/discord/interaction' && req.method === 'POST') return handleDiscordInteraction(req, env, cors);
     if (url.pathname === '/discord/nonce' && req.method === 'POST')  return handleDiscordNonce(req, env, cors);
     if (url.pathname === '/discord/verify' && req.method === 'POST') return handleDiscordVerify(req, env, cors);
     if (url.pathname === '/nudger/digest' && req.method === 'POST') return handleNudgerDigest(req, env, cors);
+    if (url.pathname === '/pr-agent/report' && req.method === 'POST') return handlePrAgentReport(req, env, cors);
+    if (url.pathname === '/pr-agent/netspek' && req.method === 'POST') return handlePrAgentNetspek(req, env, cors);
+    if (url.pathname === '/pr-agent/pr-state' && req.method === 'POST') return handlePrAgentState(req, env, cors);
+    if (url.pathname === '/mod/flag' && req.method === 'POST') return handleModFlag(req, env, cors);
+    if (url.pathname === '/mod/stray' && req.method === 'POST') return handleModStray(req, env, cors);
+    if (url.pathname === '/bugs/report' && req.method === 'POST') return handleBugs('report', req, env, cors);
+    if (url.pathname === '/bugs/approve' && req.method === 'POST') return handleBugs('approve', req, env, cors);
+    if (url.pathname === '/mod/stats' && req.method === 'GET') return handleModStats(req, env, cors);
     if ((url.pathname === '/nudger/labels' || /^\/nudger\/finding\/n\d{6}-\d{1,2}$/.test(url.pathname)) && req.method === 'GET') return handleNudgerReport(req, env, url, cors);
     { const g = url.pathname.match(/^\/discord\/gate\/([0-9a-f]{32})$/); if (g && req.method === 'GET') return handleDiscordGate(req, env, g[1], cors); }
     {
@@ -29213,9 +30499,13 @@ async function _routeFetch(req, env, ctx) {
           const nowS = Math.floor(Date.now() / 1000);
           const line = await ammSwapPendingGet(env, network, poolIdHex);
           const kept = [];
+          // a followed pool settles a swap only when the attested state covers its block (hours): its line is kept that long
+          const held = await ammHeld(env, network, poolIdHex);
+          const maxAge = held ? Math.max(AMM_SWAP_PENDING_MAX_AGE_S, 12 * 3600) : AMM_SWAP_PENDING_MAX_AGE_S;
           for (const e of line) {
             if (!e || typeof e.txid !== 'string') continue;
-            if (nowS - (e.seen_at || 0) > AMM_SWAP_PENDING_MAX_AGE_S) continue;
+            if (held && !e.checked) continue;     // a followed pool counts only checked swaps
+            if (nowS - (e.seen_at || 0) > maxAge) continue;
             const acc = await ammSwapAcceptedGet(env, network, e.txid);
             if (acc) continue;            // confirmed + resolved — reflected in pool state
             kept.push(e);
@@ -29251,6 +30541,7 @@ async function _routeFetch(req, env, ctx) {
             pending,
             fee_bps: pool.fee_bps,
             validation: pool.validation,
+            ...(pool.follow_height ? { final_height: pool.follow_height } : {}),
           }, 200, cors);
         } catch (e) {
           return jsonResponse({ error: 'amm pool head failed', detail: String(e?.message || e) }, 500, cors);
@@ -29263,10 +30554,10 @@ async function _routeFetch(req, env, ctx) {
     //
     //   POST /amm/swap-hint   { txid }
     //
-    // Structurally verified against the mempool tx (envelope decode +
-    // OP_RETURN binding + registered pool) before it enters the line;
-    // full validation still happens at scan time. Same per-IP posture as
-    // /assets/hint.
+    // Verified against the mempool tx (envelope decode + OP_RETURN binding +
+    // registered pool) before it enters the line, and on a followed pool also
+    // as a swap the bridge would take (amm-hint.js); full validation still
+    // happens at settlement. Same per-IP posture as /assets/hint.
     if (url.pathname === '/amm/swap-hint' && req.method === 'POST') {
       let body;
       try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, cors); }
@@ -29304,20 +30595,31 @@ async function _routeFetch(req, env, ctx) {
       }
       const pool = await ammPoolGet(env, network, sv.pool_id);
       if (!pool) return jsonResponse({ error: 'pool not registered', pool_id: sv.pool_id }, 404, cors);
-      const line = await ammSwapPendingGet(env, network, sv.pool_id);
-      if (!line.some(e => e && e.txid === txidHex)) {
-        line.push({
-          txid: txidHex,
-          direction: sv.direction,
-          delta_in: String(sv.delta_in),
-          min_out: String(sv.min_out),
-          expiry_height: sv.expiry_height,
-          seen_at: Math.floor(Date.now() / 1000),
-        });
-        while (line.length > AMM_SWAP_PENDING_MAX) line.shift();
-        await ammSwapPendingPut(env, network, sv.pool_id, line);
+      ctx.waitUntil(kvCredit(env.REGISTRY_KV, kvKey, 90000));   // counted before the checks below, whatever they answer
+      const held = await ammHeld(env, network, sv.pool_id);
+      const lined = (e) => e && e.txid === txidHex && (!held || e.checked);
+      const standing = await ammSwapPendingGet(env, network, sv.pool_id);
+      if (standing.some(lined)) return jsonResponse({ ok: true, pool_id: sv.pool_id, pending: standing.length }, 200, cors);
+      let spends = null;
+      if (held) {
+        const got = await ammHintCheck(env, network, txidHex, tx.status);
+        if (!got.ok) return jsonResponse({ error: got.why }, got.later ? 503 : 400, cors);
+        spends = got.spends;
       }
-      ctx.waitUntil(env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 }));
+      // (read again: the check takes a while.) A note is spent once, so a swap resting on the same followed note takes the other's place.
+      const line = (await ammSwapPendingGet(env, network, sv.pool_id))
+        .filter((e) => e && e.txid !== txidHex && !(spends && (e.spends || []).some((k) => spends.includes(k))));
+      line.push({
+        txid: txidHex,
+        direction: sv.direction,
+        delta_in: String(sv.delta_in),
+        min_out: String(sv.min_out),
+        expiry_height: sv.expiry_height,
+        seen_at: Math.floor(Date.now() / 1000),
+        ...(spends ? { checked: true, spends } : {}),
+      });
+      while (line.length > AMM_SWAP_PENDING_MAX) line.shift();
+      await ammSwapPendingPut(env, network, sv.pool_id, line);
       return jsonResponse({ ok: true, pool_id: sv.pool_id, pending: line.length }, 200, cors);
     }
 
@@ -29439,12 +30741,15 @@ async function _routeFetch(req, env, ctx) {
         const scanned_height = await readScannedHeight(env, network);
         const since_height = await ammOpAcceptedSince(env, network);
         const rec = await ammOpAcceptedGet(env, network, txid);
+        const refund = rec ? null : await ammLpRefundGet(env, network, txid);
         return jsonResponse({
           txid, network,
           accepted: !!rec,
-          height: rec?.h ?? null,
-          op: rec?.op ?? null,
-          pool_id: rec?.pool_id ?? null,
+          height: rec?.h ?? refund?.h ?? null,
+          op: rec?.op ?? refund?.op ?? null,
+          pool_id: rec?.pool_id ?? refund?.pool_id ?? null,
+          outputs: rec?.outputs ?? null,
+          refund: refund ? { outputs: refund.outputs } : null,
           since_height,
           scanned_height,
         }, 200, cors);
@@ -29736,6 +31041,13 @@ async function _routeFetch(req, env, ctx) {
     // all colos hit the cache.
     //
     // Whitelisted prefixes only — this is NOT a generic open proxy.
+    // The same reads with the network in the path (/chain/main/<esplora path>), for a page that reads them through the private route (dapp/esplora-route.js): nothing in the request but the path,
+    // a query is refused, and only mainnet. An explorer's answer for a script's or an address's history and a transaction goes through the same whitelist, cache, limits and failover as above.
+    if (url.pathname.startsWith('/chain/main/')) {
+      if (req.method !== 'GET' || url.search || !CHAIN_MAIN_READ.test(url.pathname)) return jsonResponse({ error: 'not a read this path carries' }, 400, cors);
+      return handleChainProxy(new Request(`${url.origin}/chain${url.pathname.slice('/chain/main'.length)}`, { method: 'GET', headers: req.headers }), env, 'mainnet', cors, true);
+    }
+    if (url.pathname === '/chain/tac/notes' && req.method === 'GET') return handleTacNotes(req, env, url, network, cors);
     if (url.pathname.startsWith('/chain/') && req.method === 'GET') {
       return handleChainProxy(req, env, network, cors);
     }
@@ -30662,7 +31974,7 @@ async function _routeFetch(req, env, ctx) {
           await env.REGISTRY_KV.put(dropKey(network, dropId), JSON.stringify(meta));
           // Bump the per-IP hint counter on success only — a 400/502 response
           // doesn't consume budget. Same TTL as the /assets/hint precedent.
-          await env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 90000 });
+          await kvCredit(env.REGISTRY_KV, hintKey, 90000);
           return jsonResponse({ ok: true, drop_id: dropId, kind: 'drop' }, 200, cors);
         } else {
           // Reclaim variant. Write the same drop-reclaim KV record the cron
@@ -30686,7 +31998,7 @@ async function _routeFetch(req, env, ctx) {
           if (!(await putDropReclaim(env, network, reclaimMeta, decoded.signingPubXonly))) {
             return jsonResponse({ error: 'not the first reclaim signed by this drop\'s depositor' }, 400, cors);
           }
-          await env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 90000 });
+          await kvCredit(env.REGISTRY_KV, hintKey, 90000);
           return jsonResponse({ ok: true, reclaim_drop_id: cd.reclaim_drop_id, kind: 'drop-reclaim' }, 200, cors);
         }
       }
@@ -30754,7 +32066,7 @@ async function _routeFetch(req, env, ctx) {
         };
         const dck = dclaimKeyFor(network, dropId, h, txIndex, txid);
         await env.REGISTRY_KV.put(dck, JSON.stringify(claimMeta));
-        await env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 90000 });
+        await kvCredit(env.REGISTRY_KV, hintKey, 90000);
         return jsonResponse({ ok: true, drop_id: dropId, kind: 'dclaim' }, 200, cors);
       }
       return jsonResponse({ error: `not a T_DROP or T_DCLAIM envelope (opcode 0x${decoded.opcode.toString(16)})` }, 400, cors);
@@ -31168,6 +32480,8 @@ async function _routeFetch(req, env, ctx) {
     // owner. POST is flag-gated; GET (by ?owner=pubkey) + DELETE stay open.
     if (url.pathname === '/watchtower/bids' && req.method === 'POST')   return handleWatchtowerBidPost(req, env, network, cors);
     if (url.pathname === '/watchtower/bids' && req.method === 'GET')    return handleWatchtowerBidsList(url, env, network, cors);
+    if (url.pathname === '/take-presig' && req.method === 'POST')       return takePresigs.post(req, env, network, cors);
+    if (url.pathname === '/take-presig' && req.method === 'GET')        return takePresigs.list(url, env, network, cors, req);
     // Bound swap offers (bridged tokens into watchtower bids). POST off unless BOUND_OFFERS_ENABLED=true; reads stay open.
     const mbo = url.pathname.match(/^\/assets\/([0-9a-f]{64})\/bound-offers$/);
     if (mbo && req.method === 'POST')                          return _mutateAndBust(mbo[1], () => boundOffers.post(mbo[1], req, env, network, cors));
@@ -31817,6 +33131,21 @@ async function _routeFetch(req, env, ctx) {
         return jsonResponse(result, 200, cors);
       } catch (e) { return jsonResponse({ error: e.message }, 500, cors); }
     }
+    // POST /admin/remove-phantom-trade?aid=X&txid=Y
+    //   Remove one explicitly identified mempool-evicted trade written by
+    //   the pre-confirmation hint path. DEBUG_TOKEN-gated and deliberately
+    //   non-bulk: operators must first verify the tx is absent from chain.
+    if (url.pathname === '/admin/remove-phantom-trade' && req.method === 'POST') {
+      if (!checkDebugAuth(req, env)) return jsonResponse({ error: 'not found' }, 404, cors);
+      try {
+        const aid = (url.searchParams.get('aid') || '').toLowerCase();
+        const txid = (url.searchParams.get('txid') || '').toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(aid) || !/^[0-9a-f]{64}$/.test(txid)) {
+          return jsonResponse({ error: 'aid and txid are required (64-hex)' }, 400, cors);
+        }
+        return jsonResponse(await _removePhantomTrade(env, network, aid, txid), 200, cors);
+      } catch (e) { return jsonResponse({ error: e.message }, 500, cors); }
+    }
     // GET /admin/volume-disagree?aid=X[&limit=N]
     //   List the `volume-disagree:<aid>:<txid>` markers the cron writes
     //   when the chain-derived AXFER price disagrees with the hint-supplied
@@ -32232,7 +33561,7 @@ async function _routeFetch(req, env, ctx) {
           reason: 'asset has no IPFS image_uri, fetch failed, or metadata blob has no valid tacit_wrapper field',
         }, 200, cors);
       }
-      ctx.waitUntil(env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 24 * 60 * 60 }));
+      ctx.waitUntil(kvCredit(env.REGISTRY_KV, hintKey, 24 * 60 * 60));
       return jsonResponse({
         asset_id: aid, network,
         wrapper: true,
@@ -32331,6 +33660,16 @@ export default {
       for (const net of cronNetworks(env)) await autoSweepStrandedBurns(env, net, { tickIdx: idx }).catch((e) => _logCronError(env, 'burnAutoSweep', net, e));
     })());
     ctx.waitUntil(poolSnapshotTick(env).catch((e) => _logCronError(env, 'poolSnapshot', 'mainnet', e)));
+    // who holds each Zombi and zOrg, caught up from our own node (nft-holdings.js), for the shop's "Your cards"
+    ctx.waitUntil(nftHoldingsTick(env).catch((e) => _logCronError(env, 'nftHoldings', 'mainnet', e)));
+    ctx.waitUntil(shopSalesTick(env).catch((e) => _logCronError(env, 'shopSales', 'mainnet', e)));
+    ctx.waitUntil(governFeedTick(env).catch((e) => _logCronError(env, 'governFeed', 'mainnet', e)));
+    ctx.waitUntil(bugwarnTick(env).catch((e) => _logCronError(env, 'bugwarn', 'mainnet', e)));
+    ctx.waitUntil(shopListingsTick(env).catch((e) => _logCronError(env, 'shopListings', 'mainnet', e)).then(() => shopMarketTick(env)).catch((e) => _logCronError(env, 'shopMarket', 'mainnet', e)));
+    // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
+    ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));
+    // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.
+    ctx.waitUntil(_getGovernance().chainWarm(env).catch((e) => _logCronError(env, 'govChain', 'mainnet', e)));
     // How often each confidential pool's state changes is logged from the farm program's read (farm-program.js): a deposit's proof is ended by any change, and a page says how likely that is.
     ctx.waitUntil(farmActivityTick(env).catch((e) => _logCronError(env, 'farmActivity', 'mainnet', e)));
     // The Tacit transaction archive catches itself up (tacArchiveCatchUp), on a waitUntil of its own so it never delays a stage below and never throws into the tick.
@@ -32380,6 +33719,11 @@ export default {
           await scanForEtches(env, net).catch(e => _logCronError(env, 'scanForEtches', net, e));
         }
       });
+      if (ammFollowWriter(env)) {
+        await _stage('ammFollow', async () => {
+          for (const net of _cronNets) await ammFollowTick(env, net).catch((e) => _logCronError(env, 'ammFollow', net, e));
+        });
+      }
       // Reflection attestation (full-scan model): the cron advances the confirmed TIP (the latest
       // finality-buried Bitcoin height) so the relayer's job (/reflection/job → prove → submit →
       // /reflection/ack) assembles the newly-buried blocks. The cron does NOT prove (the relayer does),

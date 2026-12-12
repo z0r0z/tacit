@@ -25,7 +25,7 @@ globalThis.fetch = (u, o) => { const p = String(u); if (/\/path\/\d+/.test(p)) p
 
 const T = 100_000_000n; // 1 TAC in units
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BIN = join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
+const BIN = process.env.CHAIN_NODE_BIN || join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
 const D = join(HERE, '../dapp/btc-pool/');
 const PORT = 19100 + Math.floor(Math.random() * 400);
 const LEADER = `http://127.0.0.1:${PORT}`;

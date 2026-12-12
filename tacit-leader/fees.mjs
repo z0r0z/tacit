@@ -13,6 +13,8 @@
 //   LEADER_CHAIN_SEED  32 bytes (hex): the leader's chain keys; with none, no fee is asked
 //   FEE_SPEND_GAS (45000)  FEE_BLOCK_GAS (300000)  FEE_BATCH (8)  FEE_TIP_WEI (default: the tip the leader offers, its node's suggestion)  FEE_MARGIN_BPS (2000)
 //   FEE_MIN (100000 units, 0.001 TAC)  FEE_TAC_PER_ETH (none)  FEE_WINDOW_SECS (600)  FEE_PRICE_READS (5)
+//   FEE_ANNOUNCE_GAS (60000): what a stealth exit's ERC-5564 announcement costs the leader on top; a spend that carries one pays `announceFee` more
+//   FEE_ANNOUNCE_PQ_GAS (100000): the same for an ERC-8441 scheme 3 announcement (about 1.1 kB of calldata), `announcePqFee`
 
 import { poseidon2, poseidon3, poseidon4, poseidon5 } from '../dapp/vendor/tacit-poseidon.min.js';
 import { makeChainWallet, worthOf } from '../dapp/tacit-chain-wallet.js';
@@ -38,7 +40,7 @@ export function feeTerms(env = {}) {
     fallback = [BigInt(i || 0) * 10n ** 8n + BigInt((f + '00000000').slice(0, 8)), 10n ** 18n];   // TAC units per wei, as a fraction
   }
   return {
-    spendGas: n('FEE_SPEND_GAS', 45000), sweepGas: n('FEE_SWEEP_GAS', 150000), blockGas: n('FEE_BLOCK_GAS', 300000), batch: n('FEE_BATCH', 8), tipWei: env.FEE_TIP_WEI ? n('FEE_TIP_WEI', 0) : null,
+    spendGas: n('FEE_SPEND_GAS', 45000), announceGas: n('FEE_ANNOUNCE_GAS', 60000), announcePqGas: n('FEE_ANNOUNCE_PQ_GAS', 100000), sweepGas: n('FEE_SWEEP_GAS', 150000), blockGas: n('FEE_BLOCK_GAS', 300000), batch: n('FEE_BATCH', 8), tipWei: env.FEE_TIP_WEI ? n('FEE_TIP_WEI', 0) : null,
     marginBps: n('FEE_MARGIN_BPS', 2000), min: n('FEE_MIN', 100_000), fallback, window: Number(env.FEE_WINDOW_SECS || 600), reads: Number(env.FEE_PRICE_READS || 5),
     pool: env.FEE_POOL || PRICE_POOL, poolId: env.FEE_POOL_ID || TAC_ETH_POOL_ID,
   };
@@ -62,6 +64,15 @@ export function sweepFeeOf(terms, baseFee, price, tip = null) {
   const wei = terms.sweepGas * (BigInt(baseFee) + BigInt(tip ?? terms.tipWei ?? 100_000_000n));
   const units = ceilDiv(ceilDiv(wei * price[0], price[1]) * (10_000n + terms.marginBps), 10_000n);
   return (units > terms.min ? units : terms.min) * 10n ** 10n;
+}
+
+/// The extra a spend that carries an announcement pays (units): FEE_ANNOUNCE_GAS at the base fee and tip, at TAC's price, with the margin;
+/// the spend fee's minimum when there is no price.
+export function announceFeeOf(terms, baseFee, price, tip = null, pq = false) {
+  if (!price) return terms.min;
+  const wei = (pq ? terms.announcePqGas ?? 100_000n : terms.announceGas ?? 60_000n) * (BigInt(baseFee) + BigInt(tip ?? terms.tipWei ?? 100_000_000n));
+  const units = ceilDiv(ceilDiv(wei * price[0], price[1]) * (10_000n + terms.marginBps), 10_000n);
+  return units > terms.min ? units : terms.min;
 }
 
 export function feeOf(terms, baseFee, price, tip = null) {
@@ -112,9 +123,10 @@ export function makeFeeDesk({ seed, chain, asset, terms }) {
     const use = sorted.length ? sorted[(sorted.length - 1) >> 1] : terms.fallback;
     const fee = feeOf(terms, baseFee, use, tip);
     const sweepFee = sweepFeeOf(terms, baseFee, use, tip);
-    quoted.push({ fee, sweepFee, at: now });
+    const announceFee = announceFeeOf(terms, baseFee, use, tip), announcePqFee = announceFeeOf(terms, baseFee, use, tip, true);
+    quoted.push({ fee, sweepFee, announceFee, announcePqFee, at: now });
     while (quoted.length && quoted[0].at < now - terms.window) quoted.shift();
-    return { address, fee: String(fee), sweepFee: String(sweepFee), at: now, window: terms.window };
+    return { address, fee: String(fee), sweepFee: String(sweepFee), announceFee: String(announceFee), announcePqFee: String(announcePqFee), at: now, window: terms.window };
   };
   /// The least a holder's permit may pay for its sweep now (token wei): the lowest quoted in the window (null before the first quote).
   desk.sweepAccepted = (now) => {
@@ -129,9 +141,15 @@ export function makeFeeDesk({ seed, chain, asset, terms }) {
   /// Whether a waiting spend pays: what its notes to the leader are worth at `rate` against the least accepted now. A spend whose deposit
   /// is already on Ethereum (`funded`: its TAC has left the depositor's hands, so refusing it strands the TAC for RECLAIM_AFTER) is held to
   /// the landing's cost without the quote's margin (fundedFloor): a fee that moved since it was made no longer refuses it.
-  desk.judge = (paid, now, { funded = false } = {}) => {
+  /// The least extra a spend that carries an announcement pays now (the lowest quoted in the window).
+  desk.announceAccepted = (now, pq = false) => {
+    const live = quoted.filter((q) => q.at >= now - terms.window), k = pq ? 'announcePqFee' : 'announceFee';
+    return live.length ? live.reduce((m, q) => (q[k] < m ? q[k] : m), live[0][k]) : null;
+  };
+  desk.judge = (paid, now, { funded = false, announce = false } = {}) => {
     const quote = desk.accepted(now);
-    const need = quote != null && funded ? fundedFloor(quote, terms) : quote;
+    let need = quote != null && funded ? fundedFloor(quote, terms) : quote;
+    if (need != null && announce) need += desk.announceAccepted(now, announce === 3) ?? 0n;
     return { ok: need != null && paid >= need, paid, need };
   };
   desk.check = (detail, rate, now, o) => {
@@ -152,7 +170,7 @@ export async function admitPaying({ desk, node, paying, ids, funded = null, now 
   const rate = { pool: BigInt(st.pool), shares: BigInt(st.shares) };
   const refused = [];
   for (const s of detail.spends.filter((x) => fresh.includes(x.id) && x.memos)) {
-    const r = desk.check(s, rate, now, { funded: !!(funded && s.deposit && (await Promise.resolve(funded(s)).catch(() => false))) });
+    const r = desk.check(s, rate, now, { funded: !!(funded && s.deposit && (await Promise.resolve(funded(s)).catch(() => false))), announce: s.announce ? (Number(s.announce.scheme ?? 1) === 3 ? 3 : 1) : false });
     if (r.need == null) continue;
     if (r.ok) { paying.add(s.id); continue; }
     await node('POST', '/drop', { ids: [s.id], reason: `it pays this leader ${r.paid} units, less than its fee of ${r.need}: ask for the fee again (GET /fee) and add it` });

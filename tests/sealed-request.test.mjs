@@ -394,16 +394,48 @@ await check('a forwarder that fails is passed over, a new envelope is sealed eac
   await assert.rejects(none('https://k.test/k/head'), /503|refused/);
 });
 
-await check('a forwarder that says the envelope is bad is believed, not retried, and only the keeper\'s own URLs are carried', async () => {
-  let calls = 0;
-  const fetchImpl = async () => { calls++; return new Response('bad', { status: 400 }); };
+await check('a forwarder that refuses the envelope is passed over for the next one and then Nostr, never a direct request, and only the keeper\'s own URLs are carried', async () => {
+  let calls = 0, viaNostr = 0;
+  const fetchImpl = async (url) => { calls++; assert.match(String(url), /\/f\/1$/); return new Response('bad', { status: 400 }); };
   const sf = makeSealedFetch({ keeper: 'https://k.test/k', chainId: 1, gateway: PUB, forwarders: ['https://a.test', 'https://b.test'], fetchImpl, now: () => T });
   await assert.rejects(sf('https://k.test/k/head'), /400/);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2, 'both forwarders were tried');
+  const g = gateway();
+  const withNostr = makeSealedFetch({ keeper: 'https://k.test/k', chainId: 1, gateway: PUB, forwarders: ['https://a.test'], fetchImpl, now: () => T,
+    nostr: { carry: async (bytes) => { viaNostr++; return new Uint8Array(await (await g.f('https://n.test/f/1', { method: 'POST', body: bytes })).arrayBuffer()); } } });
+  const r = await withNostr('https://k.test/k/relay', { method: 'POST', body: '{"a":1}' });
+  assert.equal(r.status, 200); assert.equal(viaNostr, 1, 'the refused envelope went over Nostr');
   await assert.rejects(sf('https://other.test/k/head'), /own keeper/);
   await assert.rejects(sf('https://k.test/kk/head'), /own keeper/);
   assert.throws(() => makeSealedFetch({ keeper: 'https://k.test/k', chainId: 1, gateway: PUB, forwarders: [] }), /forwarder/);
   assert.throws(() => makeSealedFetch({ keeper: 'https://k.test/k', chainId: 1, gateway: '02' + '00'.repeat(32), forwarders: ['https://a.test'] }), SealedError);
+});
+
+await check('a caller whose clock is off takes the time from the forwarder\'s refusal and seals again once, and keeps it', async () => {
+  const AHEAD = 3600, seenIds = new Set(), log = [];
+  const fetchImpl = async (url, init) => {
+    log.push(String(url));
+    try {
+      const opened = await openRequest(keys, init.body, { now: () => T + AHEAD, seen: (id) => (seenIds.has(id) ? false : (seenIds.add(id), true)) });
+      return new Response(await opened.reply(200, { 'content-type': 'application/json' }, te.encode('{"ok":true}')), { status: 200 });
+    } catch (e) {
+      if (!(e instanceof SealedError)) throw e;
+      return new Response('{"error":"the keeper did not take the request"}', { status: 400, headers: { date: new Date((T + AHEAD) * 1000).toUTCString() } });
+    }
+  };
+  const sf = makeSealedFetch({ keeper: 'https://k.test/k', chainId: 1, gateway: PUB, forwarders: ['https://only.test'], fetchImpl, now: () => T });
+  const r = await sf('https://k.test/k/relay', { method: 'POST', body: '{}' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(log, ['https://only.test/f/1', 'https://only.test/f/1'], 'refused, then sealed again at the same forwarder');
+  log.length = 0;
+  assert.equal((await sf('https://k.test/k/head')).status, 200);
+  assert.equal(log.length, 1, 'the next request is sealed with the corrected time at once');
+  // a refusal whose Date is close to this clock is not a reason to seal again
+  let tries = 0;
+  const near = makeSealedFetch({ keeper: 'https://k.test/k', chainId: 1, gateway: PUB, forwarders: ['https://only.test'], now: () => T,
+    fetchImpl: async () => { tries++; return new Response('bad', { status: 400, headers: { date: new Date((T + 30) * 1000).toUTCString() } }); } });
+  await assert.rejects(near('https://k.test/k/head'), /400/);
+  assert.equal(tries, 1);
 });
 
 console.log(`\n${n} checks passed`);

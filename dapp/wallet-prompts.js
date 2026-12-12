@@ -1,4 +1,6 @@
 
+import { assertNotPausedDeposit } from './deposit-pause.js';
+
 const PROMPTS = new Set([
   'eth_requestAccounts', 'wallet_requestPermissions', 'personal_sign', 'eth_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4',
   'eth_sendTransaction', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset', 'wallet_sendCalls',
@@ -9,7 +11,11 @@ export const QUICK_MS = 2000;
 export const SLOW_MS = 45e3;
 const SHOWN_MS = 300;
 
-const MARK = Symbol.for('tacit.promptGuard');
+// The wallets already guarded, in one set that every copy of this module shares (a page can load it under two cache-bust URLs). Kept here, not
+// as a mark on the wallet: MetaMask's window.ethereum is a Proxy that does not pass unknown keys through, so a fixed mark left on it broke a
+// Proxy invariant on the next read ("'get' on proxy: property 'Symbol(tacit.promptGuard)' is a read-only and non-configurable data property...")
+// and the wallet could not be connected.
+const guarded = (globalThis[Symbol.for('tacit.promptGuarded')] ||= new WeakSet());
 
 // How many prompts this page has put to a wallet that have not been answered. A wallet that is showing a signature request should not also be
 // the page's read node (eth-nodes.js walletNode): its extension has the request to serve, and a hung read queued in front of it is how a prompt
@@ -25,7 +31,7 @@ export const declinedWords = (e, tail = '') => (e?.quick
   : `Cancelled in your wallet.${tail ? ` ${tail}` : ''}`);
 
 export function guardProvider(provider, { quiet = QUIET_MS, retryQuiet = RETRY_QUIET_MS, quick = QUICK_MS, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
-  if (!provider || typeof provider.request !== 'function' || provider[MARK]) return provider;
+  if (!provider || typeof provider.request !== 'function' || guarded.has(provider)) return provider;
   const ask = provider.request;
   let answered = 0;
   const prompted = async (args) => {
@@ -43,7 +49,7 @@ export function guardProvider(provider, { quiet = QUIET_MS, retryQuiet = RETRY_Q
         return answer;
       } catch (e) {
         const took = now() - asked;
-        if (refused(e) && took < quick) {
+        if (!e?.cancelled && refused(e) && took < quick) {
           answered = now();
           if (tries) throw instantly(e);
           continue;
@@ -53,11 +59,15 @@ export function guardProvider(provider, { quiet = QUIET_MS, retryQuiet = RETRY_Q
       }
     }
   };
-  const request = (args) => (PROMPTS.has(args?.method) ? prompted(args) : ask.call(provider, args));
-  try {
-    Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true });
-    Object.defineProperty(provider, MARK, { value: true });
-  } catch { }
+  const request = (args) => {
+    try {
+      if (args?.method === 'eth_sendTransaction') assertNotPausedDeposit(args.params?.[0]);
+      if (args?.method === 'wallet_sendCalls') assertNotPausedDeposit(args.params?.[0]?.calls || []);
+    } catch (e) { return Promise.reject(e); }
+    return PROMPTS.has(args?.method) ? prompted(args) : ask.call(provider, args);
+  };
+  try { Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true }); } catch { }
+  guarded.add(provider);
   return provider;
 }
 

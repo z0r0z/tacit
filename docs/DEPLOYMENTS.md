@@ -185,13 +185,12 @@ is in [`TAC-VAULTS-DEPLOY.md`](./TAC-VAULTS-DEPLOY.md).
 
 ### TAC for gas and proofs
 
-Two immutable contracts let TAC pay for work, outside the pool's own surface. Integrator notes:
+An immutable contract lets TAC pay for work, outside the pool's own surface. Integrator notes:
 [`TAC.md`](./TAC.md#what-tac-does) and the [build guide](https://tacit.finance/build/#api).
 
 | Contract | Address |
 | --- | --- |
 | TacitGasRelay (a signed order pays a solver in TAC or the token spent; calls only the routers it was deployed with) | [`0x000000197E8f0B64463B2010e568fF42090Af88d`](https://etherscan.io/address/0x000000197E8f0B64463B2010e568fF42090Af88d) |
-| ProofMarket (a signed TAC order pays the prover whose proof the pool accepts) | [`0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609`](https://etherscan.io/address/0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609) |
 
 ### Bitcoin-native AMM pool
 

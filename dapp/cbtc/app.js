@@ -5,13 +5,13 @@
 // transactions, and it is done on tacit.finance's Borrow sheet, which each button here opens; this page sizes the bond for an amount before it does.
 import { sha256 } from '/vendor/tacit-deps.min.js';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { makeConnect } from '/trade/connect.js?cb=41394526';
+import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=efcc4e71';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=ae9c9cde';
+import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=b5ee5f9a';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=ad802575';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=3784b81d';
-import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=ca6e2054';
+import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=d08d9f88';
 import { $, esc, api, now, fmtUnits, parseUnits, grp, usd, short, sig } from '/trade/util.js?cb=9c8b4133';
 
 const SCAN = 'https://etherscan.io/', MEMPOOL = 'https://mempool.space/';
@@ -165,7 +165,7 @@ const { wallet, W } = connect;
 function pickProvider(list) { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : pickWalletSheet(list); }
 const signIn = () => signInSheet(key, { pick: pickProvider, first: btcSeen() ? 'btc' : 'eth', why: 'Sign in to see your locks, cBTC and loans. Nothing is stored or sent.' });
 let mineSeq = 0, histP = null, mineP = null, mineFor = null;
-const btcHistory = () => (histP ||= import('/confidential-recovery-btc.js').then(({ makeBtcHistoryProvider }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o) })).catch((e) => { histP = null; throw e; }));
+const btcHistory = () => (histP ||= import('/confidential-recovery-btc.js').then(async ({ makeBtcHistoryProvider, routedHistoryOptions }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o), ...(await routedHistoryOptions('bc')) })).catch((e) => { histP = null; throw e; }));
 function loadMine(force = false) {
   if (!key.unlocked) return Promise.resolve();
   if (!force && mineP && mineFor === key.key.pubHex) return mineP;                                   // a read for this key is under way: ask once, not twice
@@ -273,7 +273,9 @@ async function loadHistory() {
     if (h.partial && D.hist && !D.hist.partial) return;
     D.hist = h; D.live = h.partial ? null : h.live; D.histFailed = h.partial;
   } catch { if (!D.hist) D.histFailed = true; }
+  histMiss = D.histFailed ? histMiss + 1 : 0; histAt = tick + Math.min(2 ** histMiss, 5);
 }
+let histMiss = 0, histAt = 0, tick = 0;
 async function loadTotals() { const j = await api('/stats?network=mainnet&view=front'); const t = totalsOf(j); if (t) D.totals = t; }
 async function loadChain() { const [e, r] = await Promise.allSettled([readEngine(), readRates()]); if (e.status === 'fulfilled') D.engine = e.value; if (r.status === 'fulfilled') D.rates = r.value; }
 async function loadPools() { const [pl, pg] = await Promise.allSettled([readPools(), readProgram()]); if (pl.status === 'fulfilled') D.pools = pl.value; if (pg.status === 'fulfilled' && pg.value?.epoch) D.program = pg.value; if (D.pools) D.rows = poolRows(D.pools, D.program, { ethUsd: ethUsd(), usdBtc: usdBtc(), tacEth: D.rates.tacEth }); }
@@ -321,9 +323,8 @@ totals.catch(() => {}).then(() => loadHistory()).then(paintAll);          // the
 Promise.allSettled([totals, loadChain().then(() => { renderHead(); renderBacking(); return loadPools(); }).then(paintAll)]).then(() => {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
-  if (params.get('amount')) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); }
+  if (params.get('amount') && params.get('amount').length <= 64) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); }
   paintAll();
 });
-let tick = 0;
-// the minute's reads (the history every fifth minute, and every minute while it is missing or short of the newest events), painted once when they are all in
-setInterval(() => { if (!document.hidden) Promise.allSettled([loadTotals(), loadChain().then(() => loadPools()), ++tick % 5 === 0 || D.histFailed ? loadHistory() : null]).then(paintAll); }, 60e3);
+// the minute's reads (the history every fifth minute, and sooner while it is missing or short of the newest events: after 2, 4, then 5 minutes), painted once when they are all in
+setInterval(() => { if (!document.hidden) Promise.allSettled([loadTotals(), loadChain().then(() => loadPools()), ++tick % 5 === 0 || (D.histFailed && tick >= histAt) ? loadHistory() : null]).then(paintAll); }, 60e3);

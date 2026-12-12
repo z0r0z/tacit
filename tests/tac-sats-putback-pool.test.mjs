@@ -103,6 +103,7 @@ const t = Object.assign(Object.create(T), {
   broadcastWithRetry: async (hex) => { sent.reveal = hex; return 'x'; },
   txOutputEnvelope: () => ({ opcode: 0x6d, payload: new Uint8Array(0) }),      // the take-out's carrier, as onChainNote reads it
   getParentEnvelopeData: async () => ({ assetIdHex: ASSET_HEX, commitment }),   // the commitment the pool recorded for the exit
+  requireShieldInput: async () => {},      // the history walk is tests/shield-input-replay.test.mjs
 });
 const t0 = performance.now();
 const res = await secret.shieldFromSaleKey(t, { key: sale, note: { txid: EXIT_TXID, vout: 0, value: BigInt(rec.value), blinding: BigInt(rec.blinding) }, asset: ASSET_HEX, poolWallet: pw, say: () => {} });

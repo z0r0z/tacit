@@ -20,6 +20,8 @@ export function readActivity() {
   return { items: [].concat(Array.isArray(v?.items) ? v.items : []).filter((x) => x && typeof x === 'object' && x.id && ENDS[x.kind]).map((x) => (x.kind === 'op' && !Array.isArray(x.steps) ? { ...x, steps: [] } : x)), cleared: Number(v?.cleared) || 0 };
 }
 export const listed = (items) => items.filter((x) => !x.in);
+const actRedone = (it, all) => (it.status === 'failed' || it.status === 'unknown') && !String(it.id).includes('~') && all.some((x) => x !== it && x.label === it.label && x.at > it.at && x.at - (it.end || it.at) < 86400e3 && (x.status === 'settled' || x.status === 'confirmed'));
+export const activityHistory = (items) => items.filter((it, _, all) => !it.retried && !actRedone(it, all));
 
 // The Activity item for a fast bridge record (fastbridge-client.js describe(): the fast route keeps the records in this browser and says where each stands). One for
 // each that is under way, or that ended in the last day; a bridge that came back to Bitcoin is a failed one (returned, not done). null for an old ended one.
@@ -30,7 +32,7 @@ export function fastItem(r, { fmt = (v) => String(v), now = Date.now() / 1000, p
     id: `fast:${r.id}`,
     patch: {
       kind: 'fast', label: `Fast bridge: ${fmt(BigInt(r.amount))} TAC`, status, pub, at: r.created * 1000, fa: r.at, title: r.title, note: r.detail, receive: r.receive,
-      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? 'The lock came back to your Bitcoin address.' : undefined,
+      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? (r.phase === 'aborted' ? 'Your TAC is still at your Bitcoin address.' : 'The lock came back to your Bitcoin address.') : undefined,
     },
   };
 }
@@ -66,6 +68,19 @@ export const OPENISH = ['open', 'sending'];
 // sending it reverts. That is a failure, and the row says so rather than offering to send it again.
 export const ahead = (next, cur) => next !== cur && (cur == null || cur === 'unknown' || next === 'settled' || next === 'confirmed' || (next === 'failed' && cur === 'proven') || (OPENISH.includes(next) && OPENISH.includes(cur)) || (RANK[next] ?? -1) > (RANK[cur] ?? -1));
 
+// The words a row keeps are short. A relay's job error, a label or a note is text from outside: one of megabytes would be kept in the browser's storage with every row, drawn on each
+// open of Activity, and survive a reload (and a store that is over its quota loses rows). Longer than any real message, it is cut.
+export const ACT_TEXT_MAX = 600;
+const TEXT_KEYS = ['err', 'label', 'stop', 'warn', 'note', 'title', 'selfErr'];
+export function shortText(patch) {
+  let out = patch;
+  for (const k of TEXT_KEYS) {
+    const v = patch?.[k];
+    if (typeof v === 'string' && v.length > ACT_TEXT_MAX) { if (out === patch) out = { ...patch }; out[k] = v.slice(0, ACT_TEXT_MAX) + '…'; }
+  }
+  return out;
+}
+
 export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = () => {}, onChange = () => {}, shared = false } = {}) {
   const state = readActivity();
   const fresh = () => { if (shared) Object.assign(state, readActivity()); };
@@ -82,6 +97,7 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
     }
   }
   function put(id, patch) {
+    patch = shortText(patch);
     let it = get(id);
     const prev = it ? it.status : null;
     if (!it) {
@@ -95,6 +111,9 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
     }
     if (it.status !== prev) {
       it.up = Date.now();
+      // (for a day a Tacit transaction's entry was written with its tacitscan mark under `ts`, the name of this map: such an entry is kept, with
+      // the mark where it is read now, or its next change of status would throw here)
+      if (it.ts != null && typeof it.ts !== 'object') { it.tscan ??= 1; it.ts = {}; }
       (it.ts ||= {})[it.status] ??= it.up;
       if (ended(it) && ['failed', 'stale', 'unknown'].includes(prev) && !it.sent) it.flip = true;
       it.end = ended(it) ? it.end || Date.now() : null;
@@ -222,6 +241,12 @@ export async function waitMined({ read, hash, timeoutMs = 10 * 60e3, every = 300
 export function makeFollow({ journal, jobStatus, receipt, receiptOnce, trace = null, btcConfirmed, live = () => false, own = () => false, onOwn = () => {}, onSlow = () => {}, finished = () => {} }) {
   const going = new Map(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const hidden = () => typeof document !== 'undefined' && document.hidden;
+  // A hidden tab's wait, cut short when the tab is shown again.
+  const nap = (ms) => new Promise((r) => {
+    const done = () => { clearTimeout(t); document.removeEventListener('visibilitychange', done); r(); };
+    const t = setTimeout(done, ms);
+    document.addEventListener('visibilitychange', done);
+  });
   function job(id) {
     if (own(id)) return onOwn(id);
     if (going.has(id)) return;
@@ -236,7 +261,7 @@ export function makeFollow({ journal, jobStatus, receipt, receiptOnce, trace = n
           const st = await jobStatus(id.slice(4)).catch(() => null);
           if (st?.status && (st.status !== 'unknown' || age > 120e3)) journal.put(id, { status: st.status, hash: st.txHash || undefined, err: st.error || undefined, ahead: st.ahead ?? undefined, board: st.stage ?? undefined });
         }
-        await sleep(age < 180e3 ? 5000 : age < 1800e3 ? 15000 : 60000);
+        await (hidden() ? nap(60000) : sleep(age < 180e3 ? 5000 : age < 1800e3 ? 15000 : 60000));
       }
     })().finally(() => going.delete(id));
     going.set(id, run);
@@ -401,4 +426,12 @@ export function makeRunner({ api, base, pub = () => null, btcConfirmed = async (
     onJob: (jobId) => { named.set(jobId, label); journal.put('job:' + jobId, { kind: 'job', label, status: 'pending' }); follow.job('job:' + jobId); },
   });
   return { journal, relay, follow, wait };
+}
+
+// Activity as a file to keep (it is only held in this browser): one line each, newest first. `urlOf(item)` gives an item's transaction link, or ''.
+const csvCell = (v) => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+const csvTime = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : '');
+export function actCsv(items, urlOf = () => '') {
+  const rows = items.map((it) => [csvTime(it.at), csvTime(it.end), it.label, it.status, it.height ?? '', it.hash ? urlOf(it) : ''].map(csvCell).join(','));
+  return ['started_utc,ended_utc,what,status,tacit_block,link', ...rows].join('\n') + '\n';
 }

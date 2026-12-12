@@ -32,6 +32,8 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
 // A proposal's Ethereum address, derived from its (compressed, secp256k1) proposer_pubkey — the same key as
 // the Bitcoin/Tacit wallet, address-derived the standard Ethereum way. Pure and offline.
 function ethAddressFromCompressedPubHex(pubHex) {
+  // a proposal opened from an Ethereum wallet (the /govern/ page) records the address itself
+  if (/^0x[0-9a-fA-F]{40}$/.test(String(pubHex || ''))) return String(pubHex).toLowerCase();
   try {
     const pt = secp.ProjectivePoint.fromHex(String(pubHex || '').replace(/^0x/, ''));
     return '0x' + bytesToHex(keccak_256(pt.toRawBytes(false).slice(1)).slice(12));
@@ -387,7 +389,8 @@ async function openBatchPopup(p, choice) {
           const sel = overlay.querySelector('.gov-src-tier[data-key="btc"]');
           const tier = BigInt(sel.value);
           setStatus('btc', 'Building threshold proof (balance hidden)…');
-          const res = await _gov.votePrivate(p.id, choice, tier);
+          // a long history takes the API more than one request (the wallet asks again by itself): say so, or this sits on "Building…" for minutes
+          const res = await _gov.votePrivate(p.id, choice, tier, { onWait: (n) => setStatus('btc', `Reading the history of your notes${n > 1 ? `, asked ${n} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`) });
           setStatus('btc', `<span class="gov-ok">✓ Voted at ${tierLabel(_gov, tier)}${res.revote ? ' (updated)' : ''}.</span>`); anyOk = true;
         } else if (key === 'ceth') {
           const sel = overlay.querySelector('.gov-src-tier[data-key="ceth"]');
@@ -547,7 +550,7 @@ async function renderCreate(body) {
         snapshot_height: 0, quorum,
         exec_target: el('gp-exec-target').value.trim(),
         exec_note: el('gp-exec-note').value.trim(),
-      });
+      }, { onWait: (n) => { status.textContent = `Reading the history of your notes${n > 1 ? `, asked ${n} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`; } });
       _tacBalance = null; // force re-read on next ballot
       _view.mode = 'detail'; _view.id = res.id;
       renderGovernTab(_wallet, _gov);

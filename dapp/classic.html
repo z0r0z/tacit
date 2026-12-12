@@ -59,7 +59,7 @@
   not read that file, so these headers must be mirrored into the Render
   Dashboard's static-site header config for them to actually take effect.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ipfs.filebase.io https://mempool.space https://*.mempool.space https://mempool.emzy.de https://mempool.bitaroo.net https://blockstream.info https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://api.tacit.finance https://tacit-api.onrender.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool.onrender.com https://www.tacitscan.io https://ipfs.orbitor.dev https://uploads.pinata.cloud https://gateway.pinata.cloud https://gateway.liquify.com https://ethereum-sepolia-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://1rpc.io https://eth.drpc.org https://sepolia.drpc.org https://mainnet.gateway.tenderly.co https://sepolia.gateway.tenderly.co https://slipstream.mara.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data: https://ipfs.filebase.io https://api.tacit.finance https://tacit-api.onrender.com https://ipfs.orbitor.dev; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ipfs.filebase.io https://mempool.space https://*.mempool.space https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://blockstream.info https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://api.tacit.finance https://tacit-api.onrender.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool.onrender.com https://www.tacitscan.io https://ipfs.orbitor.dev https://uploads.pinata.cloud https://gateway.pinata.cloud https://gateway.liquify.com https://ethereum-sepolia-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://1rpc.io https://eth.drpc.org https://sepolia.drpc.org https://mainnet.gateway.tenderly.co https://sepolia.gateway.tenderly.co https://slipstream.mara.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data: https://ipfs.filebase.io https://api.tacit.finance https://tacit-api.onrender.com https://ipfs.orbitor.dev; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
 <title>tacit classic</title>
 <meta name="description" content="Confidential money across Bitcoin and Ethereum — one shielded note you can send privately, swap, borrow against, and bridge. Mint cBTC/tacBTC from SP1-reflected Bitcoin locks and borrow cUSD against it.">
 <meta name="theme-color" content="#f7931a">
@@ -108,7 +108,7 @@
      so iOS Safari's stale-modulepreload cache flushes on every change. -->
 <link rel="modulepreload" href="./vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="./prf-wallet.js">
-<link rel="modulepreload" href="./tacit.js?cb=35e43051">
+<link rel="modulepreload" href="./tacit.js?cb=e3056418">
 <link rel="modulepreload" href="./bulletproofs-plus.js">
 <link rel="modulepreload" href="./amm-bjj.js">
 <link rel="modulepreload" href="./amm-sigma.js">
@@ -8697,7 +8697,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-book-head em { text-transform: none; letter-spacing: 0; }
 .bm-book-head > span:not(:first-child), .bm-row > span:not(:first-child) { text-align: right; }
 .bm-row { position: relative; width: 100%; height: 25px; background: transparent; border: 0; text-align: left; cursor: pointer; font-size: 12px; line-height: 1; z-index: 0; }
-.bm-row::before { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: var(--w, 0%); z-index: -1; pointer-events: none; transition: width 0.25s ease-out; }
+.bm-row::before { content: ''; position: absolute; right: 0; top: 1px; bottom: 1px; width: calc(var(--w, 0%) * 0.56); border-radius: 3px 0 0 3px; z-index: -1; pointer-events: none; transition: width 0.25s ease-out; }   /* the depth stays clear of the price and the marks */
 .bm-row.ask::before { background: color-mix(in srgb, var(--sell) 9%, transparent); }
 .bm-row.bid::before { background: color-mix(in srgb, var(--buy) 9%, transparent); }
 .bm-row:hover, .bm-row:focus-visible { background: var(--bg-alt); outline: none; }
@@ -8705,11 +8705,24 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-row.ask .p { color: var(--sell); font-weight: 600; }
 .bm-row.bid .p { color: var(--buy); font-weight: 600; }
 .bm-row .a, .bm-row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bm-row .a { padding-right: 2px; }      /* (a 0 or 9 ends past its box: a cell edge on a part pixel would clip it) */
 .bm-row .t { color: var(--ink-mid); }
 .bm-tag { font-style: normal; font-size: 9px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; margin-right: 6px; vertical-align: 1px; color: var(--ink-mid); }
 .bm-tag.you { color: var(--orange); }
 .bm-tag.auto { color: var(--green); }
+.bm-row.bm-fold { font-style: italic; color: var(--ink-mid); border-top: 1px dashed var(--bm-line, currentColor); }
+.bm-row.bm-fold::before { display: none; }
 .bm-tag.wait { color: var(--amber); }
+.bm-tag.slow { color: var(--amber); }
+.bm-tag.stay { color: var(--red-warn); }
+.bm-tag.young { color: var(--amber); }
+/* in the ladder and its key a mark is a small pill tinted with its own colour, at the start of the amount column; a slow bid is marked by its pill, not dimmed */
+.bm-row .bm-tag, .bm-kinds .bm-tag { display: inline-block; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 9%, transparent); font-weight: 500; line-height: 15px; white-space: nowrap; }
+.bm-row .a.tagged { display: flex; justify-content: space-between; align-items: center; gap: 6px; } .bm-row .a.tagged .mk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-n { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid var(--bm-line); border-radius: 4px; font-style: normal; font-weight: 400; font-size: 10px; line-height: 14px; color: var(--ink-mid); vertical-align: 1px; }
+.bm-kinds { display: flex; flex-wrap: wrap; column-gap: 14px; row-gap: 2px; padding: 6px 12px 4px; font-size: 10px; line-height: 1.4; color: var(--ink-mid); }
+.bm-kinds:empty { display: none; }
+.bm-kinds .bm-tag { margin-right: 5px; }
 .bm-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 .bm-dot.wait { background: var(--amber); } .bm-dot.auto { background: var(--green); }
 .bm-unit { display: inline-flex; align-items: center; gap: 6px; }
@@ -8757,7 +8770,10 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 @media (max-width: 480px) {
   .bm-book-head, .bm-row { padding-left: 8px; padding-right: 8px; gap: 6px; }
   .bm-row { font-size: 11px; }
-  .bm-row .bm-tag:not(.you) { display: none; }
+  .bm-row .bm-tag:not(.you, .slow, .stay, .young) { display: none; }
+  .bm-book-head, .bm-row { grid-template-columns: 0.75fr 1.55fr 0.8fr; }
+  .bm-row .bm-tag { padding: 0 3px; margin-right: 0; letter-spacing: 0.02em; }
+  .bm-row::before { width: calc(var(--w, 0%) * 0.5); }
 }
 @media (max-width: 560px) {
   .bm-orow { grid-template-columns: 40px 1fr 1fr auto; }
@@ -8777,6 +8793,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-mbody h2 { font-family: var(--serif); font-weight: 400; font-size: 24px; margin: 0 0 12px; line-height: 1.2; }
 .bm-mbody .bm-qr { padding: 7px 0; border-bottom: 1px dotted var(--bm-line); }
 .bm-mbody .bm-qr em { color: var(--ink-mid); font-style: normal; }
+.bm-quote .bm-qr em { color: var(--ink-mid); font-style: normal; }
 /* Footer: one unmistakable primary action, reusing the ticket's own CTA language
    (full-width, bold, side-colored) so confirming here feels like the same button —
    not a second, weaker decision. Anything else (Cancel, a bail-out offer, Stop) is a
@@ -8835,6 +8852,51 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 @media (max-width: 560px) {
   .bm-lane-note { margin-left: 12px; margin-right: 12px; }
 }
+/* limit orders (evm-limit-orders.js): the Market/Limit switch, the price field, the order
+   board that replaces the venues panel in Limit mode, and the "Your open orders" panel */
+.bm-modes { display: flex; gap: 16px; margin: 0 0 10px; border-bottom: 1px solid var(--bm-line); }
+.bm-modes button { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 4px 0 6px; cursor: pointer; color: var(--ink-mid); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
+.bm-modes button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.bm-limit[hidden] { display: none; }
+.bm-pricehint { margin-top: 6px; font-size: 11px; color: var(--ink-mid); line-height: 1.45; }
+.bm-pricehint b { font-weight: 600; }
+.bm-good { color: var(--green); }
+.bm-book-sub { display: flex; justify-content: space-between; gap: 8px; padding: 7px 12px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-mid); border-top: 1px solid var(--bm-line); background: var(--bg-alt); }
+.bm-book-sub a { color: inherit; text-transform: none; letter-spacing: 0; }
+.bm-book-head + .bm-book-sub { border-top: 0; }
+.bm-book-mid { padding: 6px 12px; font-size: 11px; text-align: center; color: var(--ink-mid); border-top: 1px solid var(--bm-line); }
+.bm-venues .bm-vrow.ask .v { color: var(--red); }
+.bm-venues .bm-vrow.bid .v { color: var(--green); }
+.bm-venues .bm-book-head.lim, .bm-venues .bm-vrow.ask, .bm-venues .bm-vrow.bid { grid-template-columns: 1.1fr 1fr 0.8fr 54px; }
+.bm-vrow .x { text-align: right; }
+.bm-fillbtn { background: var(--bg); border: 1px solid var(--ink); padding: 3px 0; width: 100%; font-size: 11px; cursor: pointer; color: var(--ink); }
+.bm-fillbtn:hover { background: var(--bg-alt); }
+.bm-vrow.mine { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.bm-vrow .bm-tag { font-style: normal; font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid var(--ink-faint); padding: 0 4px; margin-left: 4px; }
+.bm-orders { margin-top: 14px; border: 1px solid var(--ink); background: var(--bg); }
+.bm-orders[hidden] { display: none; }
+.bm-orders-head { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; border-bottom: 1px solid var(--bm-line); }
+.bm-orders-head h3 { margin: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
+.bm-orders .bm-empty, .bm-orders .bm-muted { color: var(--ink-mid); }
+.bm-orders .bm-empty { padding: 14px; font-size: 12px; line-height: 1.5; }
+.bm-orders-sub { padding: 7px 14px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-mid); background: var(--bg-alt); border-top: 1px solid var(--bm-line); }
+.bm-ord { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--bm-line); }
+.bm-orders-head + .bm-ord { border-top: 0; }
+.bm-ord-main { flex: 1; min-width: 0; }
+.bm-ord-title { font-size: 12px; line-height: 1.4; }
+.bm-ord-title em, .bm-ord-sub em { color: var(--ink-mid); font-style: normal; }
+.bm-ord-sub { margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--ink-mid); }
+.bm-ord.closed { opacity: 0.7; }
+.bm-ord.expired .bm-ord-title { opacity: 0.7; }
+.bm-kind { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 6px; color: #fff; }
+.bm-kind.buy { background: var(--buy); }
+.bm-kind.sell { background: var(--sell); }
+.bm-bar { display: block; height: 3px; margin-top: 6px; background: var(--bm-line); }
+.bm-bar > i { display: block; height: 100%; background: var(--ink); }
+.bm-ord-x { flex: none; background: var(--bg); border: 1px solid var(--ink); padding: 6px 12px; font-size: 11px; cursor: pointer; color: var(--ink); min-height: 32px; }
+.bm-ord-x:hover:not(:disabled) { background: var(--bg-alt); }
+.bm-ord-x:disabled { opacity: 0.5; cursor: default; }
+@media (max-width: 560px) { .bm-ord { flex-wrap: wrap; } .bm-ord-x { width: 100%; } }
 
 /* ── Shielded Send composer (confidential-send-tab.js) ───────────────────
    The tab is one long flow — identity, balance, composer, then a handful
@@ -11808,7 +11870,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
   </div>
 </div>
 
-<script type="module" src="./tacit.js?cb=35e43051"></script>
+<script type="module" src="./tacit.js?cb=e3056418"></script>
 
 <!-- Service worker registration moved into tacit.js (the dapp's CSP forbids
      inline scripts; only 'self' module scripts are allowed). See sw.js for

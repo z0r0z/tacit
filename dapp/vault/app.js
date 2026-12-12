@@ -1,12 +1,13 @@
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import * as M from '/vault/math.js?cb=ac1ed53e';
-import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=3c1d1b84';
+import * as M from '/vault/math.js?cb=57814eee';
+import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=d6944a3e';
 import { makeFeed } from '/vault/feed.js?cb=bd584ab8';
-import { makePools } from '/vault/pools.js?cb=32f5128e';
-import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=9a968a9d';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=41394526';
-import { tabKeyRead } from '/tab-key.js?cb=ad0c42e2';
+import { makePools } from '/vault/pools.js?cb=dbb47e31';
+import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=dc4b0b43';
+import { makeCloser } from '/vault/close.js?cb=616e20d7';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
+import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
 import * as WP from '/wallet-prompts.js';   // a namespace, and `?.` below: wallet-prompts.js has no cache token, so a visit can hold it older than this file
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -17,7 +18,7 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const icon = (key) => `<svg class="tk" aria-hidden="true"><use href="#tk-${key === 'usd' ? 'tacd' : 'tace'}"/></svg>`;
 const mk = (id) => `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-${id}"/></svg>`;
 const synMk = (x) => mk(x.V.key === 'usd' ? 'tacd' : 'tace');
-const ACTS = [['deposit', 'Deposit'], ['borrow', 'Borrow'], ['repay', 'Repay'], ['withdraw', 'Withdraw']];
+const ACTS = [['deposit', 'Deposit'], ['borrow', 'Borrow'], ['repay', 'Repay'], ['withdraw', 'Withdraw'], ['close', 'Close']];   // Close (vault/close.js) is offered while the account owes something
 
 const params = () => new URLSearchParams(location.hash.replace(/^#/, ''));
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
@@ -35,7 +36,9 @@ const ROUTER = (() => { const a = LOCAL && ADDR.test(params().get('router') || '
 
 const S = { v: VS[0]?.key, t: 'borrow', pre: true, batchOk: false, batchFor: null, routerFor: null, routerOff: false, routerSettled: false, batchBusy: false, amt: '', view: null, busy: false, seq: 0, chainT: 0, chainAt: 0, loaded: false, failed: false, more: false, toPools: false };
 const BOOT = now();
-const MORE_KEY = 'tacit-vault-more';
+// A new key resets the old always-expanded preference for the redesigned compact board. The detail choice is
+// still remembered after someone opens it again.
+const MORE_KEY = 'tacit-vault-details-v2';
 try { S.more = localStorage.getItem(MORE_KEY) === '1'; } catch { }
 const WALLET_READS = new Set(['eth_call', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getProof', 'eth_getTransactionReceipt', 'eth_gasPrice']);
 let walletNow = null;
@@ -82,8 +85,9 @@ const pools = makePools({
 function renderPromo() {
   const el = $('#promo');
   if (!el) return;
-  const t = pools.promo();
-  el.hidden = !t;
+  const t = pools.promo(), due = !t && pools.campaignDue();      // its line's room is held until the points service answers, so nothing below moves
+  el.classList.toggle('hold', due);
+  el.hidden = !t && !due;
   if (t) setHtml(el, `${t} <button class="linkbtn" type="button" data-to-pools>See the markets ↓</button>`);
 }
 
@@ -124,9 +128,13 @@ function statusOf(x) {
     const ceil = x.d.debtCeiling, g = (v) => `${syn(x, v)} ${x.sym}`;
     if (x.ownerCap && ceil === 0n) return { state: 'thin', short: 'switched off', why: 'The owner has switched borrowing off.', next: '' };
     if (x.ownerCap) return { state: 'thin', short: 'cap reached', why: `The owner caps borrowing at ${g(ceil)}; ${g(x.room)} is left, under the smallest debt (${g(x.s.minDebt)}).`, next: '' };
-    const after = afterAnnounced(x), why = x.room === 0n ? `All ${g(x.cap)} is borrowed.` : `Room (${g(x.room)}) is under the smallest debt (${g(x.s.minDebt)}).`;
-    if (after && after.room >= after.minDebt && after.room > 0n) return { state: 'thin', short: 'room too small', why, next: `The announced change makes the room ${g(after.room)} (smallest debt ${g(after.minDebt)}): borrowing opens from ${onDay(after.eta)}.` };
-    return { state: 'thin', short: 'room too small', why, next: 'More liquidity in the TAC pools adds room. <a href="/rewards/#farm">Add liquidity →</a>' };
+    const after = afterAnnounced(x), used = x.room === 0n;
+    const why = used && x.d.totalDebt != null && x.cap != null
+      ? `${g(x.d.totalDebt)} is owed against ${g(x.cap)} of current capacity.`
+      : `${g(x.room)} is available; a new position needs at least ${g(x.s.minDebt)}.`;
+    const short = used ? 'capacity used' : 'below minimum';
+    if (after && after.room >= after.minDebt && after.room > 0n) return { state: 'thin', short, why, next: `The announced change makes ${g(after.room)} available from ${onDay(after.eta)}.` };
+    return { state: 'thin', short, why, next: `Capacity follows the TAC markets’ lowest depth over eight hours. <a href="/rewards/#farm">Add liquidity →</a>` };
   }
   return { state: 'open', short: '', why: '', next: '' };
 }
@@ -166,7 +174,7 @@ function renderBoard() {
   if (!xs.length) { setHtml(el, `${head}<p class="verdict off">${S.failed ? 'Could not read the vaults.' : 'Reading the vaults…'}</p>${S.failed ? '<p class="note">Try again in a moment.</p>' : '<div class="sk" aria-hidden="true">' + '<i></i>'.repeat(9) + '</div>'}`); return; }
   for (const x of xs) x.status = statusOf(x);
   const open = xs.filter((x) => x.status.state === 'open'), waiting = xs.some((x) => x.status.state === 'wait');
-  const verdict = waiting ? 'Checking whether borrowing is open…' : open.length === xs.length ? (xs.length > 1 ? 'Borrowing is open on both vaults' : `Borrowing is open on ${xs[0].k.name}`) : open.length ? `Borrowing is open on ${open.map((x) => x.k.name).join(' and ')}` : 'Borrowing is not open yet';
+  const verdict = waiting ? 'Checking borrowing capacity…' : open.length === xs.length ? (xs.length > 1 ? 'New borrowing is available' : `New borrowing is available on ${xs[0].k.name}`) : open.length ? `New borrowing is available on ${open.map((x) => x.k.name).join(' and ')}` : 'New borrowing is unavailable';
   const need = GROUP(xs.filter((x) => x.status.state !== 'open').map((x) => [x, { why: x.status.why, next: x.status.next }]));
   const shared = need.length === 1 && need[0].names.length === xs.length;
   for (const x of xs) x.hideShort = shared;
@@ -194,7 +202,7 @@ function renderHow() {
     <li><b>Prices move slowly.</b> They come from the TAC pools over hours, so a brief dip does not liquidate you.</li>
     <li><b>Under ${pctOf(x.s.liq)}, a vault can be auctioned.</b> Bids repay its debt for its TAC at a bonus that grows over ${esc(M.span(x.s.auctionDuration))}; only the vault’s owner can bid for the first ${esc(M.span(x.s.ownerWindow))}. Repaying or adding TAC ends it.</li>
     <li><b>${pctOf(x.s.liq)} to ${pctOf(x.safe)}, it can be redeemed against.</b> A ${sym} holder swaps it for the vault’s TAC at its price (${redeem} fee), which lowers the debt.</li>
-    <li><b>Repay any time.</b> Your debt includes the fee, so closing it takes a little more ${sym} than you borrowed: the market below sells it. The debt left must be zero or at least ${esc(syn(x, x.s.minDebt))} ${sym}.</li>
+    <li><b>Repay any time.</b> Your debt includes the fee, so closing it takes a little more ${sym} than you borrowed: the market below sells it, and Close buys it for you, repays everything and takes your TAC out in one go. The debt left must be zero or at least ${esc(syn(x, x.s.minDebt))} ${sym}.</li>
   </ol>
   <p>The owner can lower the cap, set fees (up to 5% to borrow, 2.5% to redeem) and pause auctions for up to 12 hours. Other changes are announced here 2 to 3 days ahead.</p>`);
 }
@@ -302,7 +310,11 @@ function renderTicket() {
   }
   const P = planOf();
   const sym = x?.sym || KIND[S.v]?.sym || '', isTac = t === 'deposit' || t === 'withdraw';
-  setHtml($('#acts'), ACTS.map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${k === t}"${S.busy ? ' disabled' : ''}>${l}</button>`).join(''));
+  const unavailable = t === 'borrow' && x && !x.paused && x.room != null && x.room < x.s.minDebt;
+  $('#ticket').classList.toggle('unavailable', !!unavailable);
+  setHtml($('#acts'), ACTS.filter(([k]) => k !== 'close' || t === 'close' || (!!x && x.me.debt > 0n)).map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${k === t}"${S.busy ? ' disabled' : ''}>${l}</button>`).join(''));
+  const closing = t === 'close';
+  $('#amt-row').hidden = closing; $('#amt-box').hidden = closing; $('#chips').hidden = closing;
   const st = V && derive(V) ? statusOf(derive(V)) : null;
   setHtml($('#tk-h'), `<span>${esc(x ? `${x.k.name} vault` : 'Vault')}</span>${st ? `<span class="st s-${st.state}"><i class="sd"></i>${st.state === 'open' ? 'Borrowing open' : st.state === 'wait' ? 'Checking' : 'Borrowing not open'}</span>` : ''}`);
   $('#amt-lbl').textContent = isTac ? `TAC to ${t}` : `${sym} to ${t}`;
@@ -320,7 +332,7 @@ function renderTicket() {
   else if (!canAct()) { go.textContent = 'Viewing another account'; go.disabled = true; }
   else if (S.busy || (F.busy && P.record)) { go.textContent = F.busy && P.record ? 'Recording…' : 'Working…'; go.disabled = true; }
   else { go.textContent = P.cta; go.disabled = !P.ok && !P.record; }
-  $('#amt').disabled = S.busy;
+  $('#amt').disabled = S.busy || !!unavailable;
   maybePrepare();
 }
 function setAmount(pct) {
@@ -359,13 +371,17 @@ const feed = makeFeed({
 });
 // `ticket`: the recording under way was started from the ticket, which shows its progress too
 // the vaults' engine (vault/engine.js), with this page's state, wallet and markup; what it says lands in the ticket's status line and the feed's
+const marketLink = (key, sym) => { const live = pools.live(key); return `${live === false ? `No market has ${esc(sym)} yet. ` : ''}<button class="linkbtn" type="button" data-to-pools>${live === false ? 'See the market' : 'Get the rest in the market'} ↓</button>`; };
+// where a market trades the token, Close (the tab) buys the little the debt holds beyond the wallet: the hints say so
+const closeLink = (key) => (pools.live(key) ? ' · <button class="linkbtn" type="button" data-to-close>Close it for me</button>' : '');
+const busyHook = (on) => { if (on) S.pre = false; lockAll(); if (on) renderTicket(); else renderAll(); };
 const E = makeVaultEngine({
   S, VS, ROUTER, rpc, feed, wallet, W, who, canAct, UserStopped,
   ui: { esc, mk, synMk, txLink, zone: (z, t) => `<span class="z-${z}">${t}</span>`, fill: (amt, text) => `<button class="linkbtn" type="button" data-fill="${amt}">${esc(text)}</button>`,
-    buy: BUY, market: (key, sym) => { const live = pools.live(key); return `${live === false ? `No market has ${esc(sym)} yet. ` : ''}<button class="linkbtn" type="button" data-to-pools>${live === false ? 'See the market' : 'Get the rest in the market'} ↓</button>`; }, stop: '<button class="linkbtn" type="button" data-stop>stop waiting</button>' },
+    buy: BUY, market: marketLink, closeLink, stop: '<button class="linkbtn" type="button" data-stop>stop waiting</button>' },
   hooks: {
     say, feed: () => { renderFeed(); renderBoard(); }, all: () => renderAll(), ticket: () => renderTicket(), refresh: () => refresh(), connect: () => connectWallet(),
-    busy: (on) => { if (on) S.pre = false; lockAll(); if (on) renderTicket(); else renderAll(); },
+    busy: busyHook,
     sent: () => { S.amt = ''; $('#amt').value = ''; },
     focusAmount: () => $('#amt').focus({ preventScroll: true }),
     feedNote: (note, bad) => { const el = $('#feed-status'); if (el) { el.innerHTML = note; el.className = `status${bad ? ' err' : ''}`; } },
@@ -373,8 +389,10 @@ const E = makeVaultEngine({
 });
 const { load, derive, readable, postOf, lapsed, needs, lapsedCure, loadFeed, prepare, checkRouter, detectBatch, feedOf, oracleOf, viaOf, viaPending, F, PREP, VENUE,
   recordHint, gasEth, tac, syn, pctOf, feeText, priceText, chainNow, chainDeadline, setFeed } = E;
-const planOf = () => E.planOf(cur(), S.t, S.amt);
-const run = (kind) => E.run(cur(), S.t, S.amt, () => S.amt, kind);
+const closer = makeCloser({ E, S, W, wallet, rpc, canAct, UserStopped, StopWaiting, pools, ui: { esc, mk, synMk, txLink, market: marketLink },
+  hooks: { say, busy: busyHook, connect: () => connectWallet(), sent: () => { S.amt = ''; $('#amt').value = ''; }, closed: () => { S.t = 'deposit'; keepInHash(); } } });
+const planOf = () => (S.t === 'close' ? closer.plan(cur()) : E.planOf(cur(), S.t, S.amt));
+const run = (kind) => (S.t === 'close' && !kind ? closer.run(cur()) : E.run(cur(), S.t, S.amt, () => S.amt, kind));
 const pokeFeed = (leave = 0, what = '') => E.pokeFeed(cur(), leave, what);
 const maybePrepare = () => E.maybePrepare(cur(), S.t);
 function renderFeed() { drawFeed(); renderTicket(); }
@@ -404,7 +422,7 @@ function readHash() {
 }
 // A link ending in &pools opens on the markets, once they are drawn, and the page's address then drops it
 function toPools() {
-  if (!S.toPools || $('#pools').hidden) return;
+  if (!S.toPools || $('#pools').hidden || !$('#pools #pl-rows')) return;
   S.toPools = false;
   const p = params();
   p.delete('pools');
@@ -456,12 +474,12 @@ document.addEventListener('click', (e) => {
 // The Bitcoin side's own position (vault/mine.js): loaded on the holder's first press, or with the side when this tab already has a Tacit
 // wallet open, so the side reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
-const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=efcc4e71').then((m) => m.pickWalletSheet(list)); };
+const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=b5ee5f9a').then((m) => m.pickWalletSheet(list)); };
 let mineP = null;
 function openMine(press, btn = null) {
   if (mineP) return;
   if (btn) { btn.textContent = 'Opening…'; btn.disabled = true; }
-  mineP = import('/vault/mine.js?cb=2e40f6b7').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
+  mineP = import('/vault/mine.js?cb=ebd9753e').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
     .catch((err) => { mineP = null; if (btn) { btn.textContent = 'Could not load. Try again'; btn.disabled = false; } console.warn('your position:', err?.message || err); });
 }
 $('#btc').addEventListener('click', (e) => {
@@ -469,11 +487,22 @@ $('#btc').addEventListener('click', (e) => {
   e.stopImmediatePropagation();
   openMine(true, e.target.closest('[data-mine="open"]'));
 });
-const refresh = () => load().catch((e) => { console.warn('vault read:', e?.message || e); if (!S.loaded) S.failed = true; }).then(() => { renderAll(); pools.read(); });
+// The pools are read alongside the vaults: load() fills in the deployment's addresses as it starts, which is all they need. Where it had none, they are read after.
+const refresh = () => {
+  const loading = load();
+  pools.read();
+  return loading.catch((e) => { console.warn('vault read:', e?.message || e); if (!S.loaded) S.failed = true; }).then(() => { renderAll(); pools.readMissing(); });
+};
 
-$('#pick').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b || S.busy || b.dataset.v === S.v) return; S.v = b.dataset.v; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderAll(); });
+$('#pick').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b || S.busy || pools.busy() || b.dataset.v === S.v) return; S.v = b.dataset.v; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderAll(); });
 $('#acts').addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (!b || S.busy || b.dataset.t === S.t) return; S.t = b.dataset.t; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderTicket(); });
 $('#amt').addEventListener('input', (e) => { S.pre = false; S.amt = e.target.value; if ($('#status').dataset.kind === 'trade') say('', ''); renderTicket(); });
+// The mobile help bubble is useful below the form, but a fixed 52 px control over this dense ticket can cover
+// the amount field or its primary action. Hide only the closed launcher while the ticket is in view; opening
+// help or scrolling to the position/status brings the normal widget back.
+if ('IntersectionObserver' in window) new IntersectionObserver(([e]) => {
+  document.documentElement.classList.toggle('vault-ticket-in-view', !!e?.isIntersecting);
+}, { threshold: 0.12 }).observe($('#ticket'));
 $('#amt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); });
 $('#chips').addEventListener('click', (e) => { const b = e.target.closest('[data-pct]'); if (b && !S.busy) setAmount(Number(b.dataset.pct)); });
 $('#bal').addEventListener('click', () => { if (!S.busy) setAmount(100); });
@@ -481,6 +510,7 @@ $('#go').addEventListener('click', () => run());
 document.addEventListener('click', (e) => {
   const f = e.target.closest('[data-fill]');
   if (f && !S.busy) { S.t = 'deposit'; S.pre = false; S.amt = f.dataset.fill; $('#amt').value = S.amt; say('', ''); keepInHash(); renderTicket(); $('#ticket').scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); return; }
+  if (e.target.closest('[data-to-close]')) { if (!S.busy) { S.t = 'close'; S.pre = false; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderTicket(); $('#ticket').scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } return; }
   if (e.target.closest('[data-to-pools]')) { $('#pools').scrollIntoView?.({ block: 'start', behavior: 'smooth' }); return; }
   if (e.target.closest('[data-more]')) { S.more = !S.more; try { localStorage.setItem(MORE_KEY, S.more ? '1' : '0'); } catch { } renderBoard(); return; }
   if (e.target.closest('[data-refresh]')) { if (!S.busy) { refresh(); loadFeed(); } return; }

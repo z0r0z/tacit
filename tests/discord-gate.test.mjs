@@ -1,6 +1,7 @@
 // Discord TAC gate: the signed panel button hands back a private link to the Discord page, a bad signature is
 // refused, a holder's Ethereum signature earns the role if the account holds 100 TAC in the public ERC-20, and the
-// role is granted before the link is consumed. The Bitcoin ZK proof verifier is not exercised here (it needs live
+// role is granted before the link is consumed. A smart account's answer (ERC-1271) is stood in for here; tests/discord-safe-fork.mjs asks real
+// Safes. The Bitcoin ZK proof verifier is not exercised here (it needs live
 // TAC outpoints); this drives everything around it.
 //
 // Run: `node tests/discord-gate.test.mjs`
@@ -11,7 +12,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { readFileSync } from 'node:fs';
-import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS, DISCORD_MIN_TAC_ERC20 } from '../dapp/discord/message.js';
+import { discordGateMessage, discordGateAccountMessage, DISCORD_MIN_TAC_BASE_UNITS, DISCORD_MIN_TAC_ERC20 } from '../dapp/discord/message.js';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
 import { DISCORD_VERIFY_BUTTON_ID, verificationPanel } from '../discord/panel.js';
@@ -67,7 +68,9 @@ const unsigned = await fetch(`${base}/discord/interaction`, { method: 'POST', bo
 ok('unsigned request is refused', unsigned.status === 401);
 
 const C = '423456789012345678';
-const button = (user = U) => ({ type: 3, data: { component_type: 2, custom_id: DISCORD_VERIFY_BUTTON_ID }, guild_id: G, channel_id: C, member: { user: { id: user } }, message: { id: '523456789012345678', ...verificationPanel() } });
+const A = '823456789012345678';
+let interactionNumber = 0;
+const button = (user = U) => ({ type: 3, application_id: A, token: `interaction-${user}-${++interactionNumber}`, data: { component_type: 2, custom_id: DISCORD_VERIFY_BUTTON_ID }, guild_id: G, channel_id: C, member: { user: { id: user } }, message: { id: '523456789012345678', ...verificationPanel() } });
 // The same persistent panel, clicked by two different members.
 const cmd = await post(button());
 const cmdBody = await cmd.json();
@@ -77,6 +80,8 @@ ok('link goes to the Discord page', !!m, cmdBody.data?.content);
 const rec = m && await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json');
 ok('nonce is stored pending for that member and server',
   rec && rec.status === 'pending' && rec.discord_user_id === U && rec.guild_id === G, rec);
+ok('the pending nonce retains the private reply credential without exposing it in the response',
+  rec.interaction_reply?.application_id === A && typeof rec.interaction_reply?.token === 'string' && !JSON.stringify(cmdBody).includes(rec.interaction_reply.token));
 const otherUser = '623456789012345678';
 const otherReply = await (await post(button(otherUser))).json();
 const otherNonce = /#gate=([0-9a-f]{32})/.exec(otherReply.data.content)[1];
@@ -98,7 +103,7 @@ ok('a second member gets a separate private link bound to their own account', ot
   ok('an unknown link is not found', (await fetch(`${base}/discord/gate/${'0'.repeat(32)}`)).status === 404);
   ok('a link that is not a link is refused', (await fetch(`${base}/discord/gate/not-a-nonce`)).status !== 200);
 }
-const legacy = await (await post({ type: 2, data: { name: 'verify' }, guild_id: G, channel_id: C, member: { user: { id: U } } })).json();
+const legacy = await (await post({ type: 2, application_id: A, token: 'legacy-command-token', data: { name: 'verify' }, guild_id: G, channel_id: C, member: { user: { id: U } } })).json();
 ok('/verify remains available as a fallback', legacy.type === 4 && legacy.data.flags === 64 && /#gate=/.test(legacy.data.content));
 env.DISCORD_VERIFY_CHANNEL_ID = C;
 const elsewhere = await (await post({ ...button(), channel_id: '723456789012345678' })).json();
@@ -124,6 +129,8 @@ env.DISCORD_BOT_TOKEN = 'bot-token';
 env.TAC_ROLE_ID = '323456789012345678';
 const realFetch = globalThis.fetch;
 let call = null, reply = () => new Response(null, { status: 204 });
+const notifications = [], discordCalls = [];
+let notificationReply = () => new Response(null, { status: 204 });
 // The worker reads balanceOf(address) through these nodes: each holder's TAC (18 decimals) is answered here, an unknown address holds none.
 const TAC = 10n ** 18n;
 const balances = new Map();
@@ -131,12 +138,24 @@ const stakes = new Map();
 const farmReads = [];
 let reserveTac = 10_000n * TAC, supply = 10_000n * TAC, farmDown = false, farmMalformed = false;
 let rpcDown = false;
+// smart accounts: address → whether it accepts this (hash, signature). One that does not reverts, as a Safe does.
+const contracts = new Map();
 globalThis.fetch = (url, init) => {
-  if (String(url).startsWith('https://discord.com/')) { call = { url: String(url), init }; return Promise.resolve(reply()); }
-  if (/^https:\/\/(ethereum-rpc\.publicnode\.com|rpc\.mevblocker\.io|eth\.merkle\.io)/.test(String(url))) {
+  if (String(url).startsWith('https://discord.com/')) {
+    const request = { url: String(url), init };
+    discordCalls.push(request);
+    if (request.url.includes('/webhooks/')) { notifications.push(request); return Promise.resolve(notificationReply()); }
+    call = request; return Promise.resolve(reply());
+  }
+  if (/^https:\/\/(ethereum-rpc\.publicnode\.com|rpc\.mevblocker\.io|eth\.merkle\.io|mainnet\.gateway\.tenderly\.co)/.test(String(url))) {
     if (rpcDown) return Promise.resolve(new Response('down', { status: 503 }));
     const { method, params } = JSON.parse(init.body);
     if (method === 'eth_blockNumber') return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x123456' })));
+    if (params[0].data.startsWith('0x1626ba7e')) {
+      const d = params[0].data, len = Number(BigInt('0x' + d.slice(138, 202)));
+      const answer = contracts.get(params[0].to.toLowerCase())?.(d.slice(10, 74), '0x' + d.slice(202, 202 + len * 2));
+      return Promise.resolve(Response.json(answer === undefined ? { jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted' } } : { jsonrpc: '2.0', id: 1, result: answer }));
+    }
     const who = '0x' + params[0].data.slice(-40);
     const to = params[0].to.toLowerCase(), data = params[0].data;
     const isFarm = to === FARM.toLowerCase() || to === POOL.toLowerCase();
@@ -159,13 +178,22 @@ const refused = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + '
 ok('a refused grant is reported with Discord\'s reason', !refused.ok && refused.status === 502
   && /403/.test(refused.reason) && /Missing Permissions/.test(refused.reason), refused);
 ok('a refused grant leaves the nonce pending', (await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).status === 'pending');
+ok('a refused grant sends no success reply and retains the credential for retry', notifications.length === 0 && !!(await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).interaction_reply);
 
 reply = () => { throw new Error('socket hang up'); };
 const down = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'.repeat(20));
 ok('an unreachable Discord is reported, nonce still pending', !down.ok && /socket hang up/.test(down.reason)
   && (await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).status === 'pending', down);
 
+// a person the moderators are holding out (/jail) cannot verify their way back in: no grant is made, and the link stays pending
+{ await env.REGISTRY_KV.put(`mod:q:${G}:${U}`, JSON.stringify({ roles: [], role: '1', at: Date.now() }));
+  const callsBefore = call; reply = () => new Response(null, { status: 204 });
+  const held = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'.repeat(20));
+  ok('a person held by the moderators is refused the holder role, with a plain reason, and no grant is made', !held.ok && held.status === 403 && /on hold/.test(held.reason) && call === callsBefore, held);
+  ok('and their link stays pending, so they can verify after they are let out', (await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).status === 'pending');
+  await env.REGISTRY_KV.delete(`mod:q:${G}:${U}`); }
 reply = () => new Response(null, { status: 204 });
+discordCalls.length = 0;
 const good = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'.repeat(20));
 ok('an accepted grant succeeds', good.ok === true, good);
 ok('the grant is a PUT of the holder role on that member',
@@ -173,6 +201,14 @@ ok('the grant is a PUT of the holder role on that member',
 ok('the grant authenticates as the bot', call.init.headers.Authorization === 'Bot bot-token');
 const after = await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json');
 ok('the nonce is consumed only after the grant', after.status === 'verified' && after.holder === 'eth:0x' + 'ab'.repeat(20), after);
+ok('success updates the private original response after granting the role', discordCalls.length === 2 && discordCalls[0].init.method === 'PUT'
+  && discordCalls[1].init.method === 'PATCH' && notifications[0].url === `https://discord.com/api/v10/webhooks/${A}/${rec.interaction_reply.token}/messages/@original`);
+const confirmation = JSON.parse(notifications[0].init.body);
+ok('the confirmation names the granted role and replaces the verification link', /Verification succeeded!/.test(confirmation.content)
+  && confirmation.content.includes(`<@&${env.TAC_ROLE_ID}>`) && !/#gate=/.test(confirmation.content));
+ok('the private reply edit cannot ping the role and uses the interaction credential', confirmation.allowed_mentions.parse.length === 0
+  && notifications[0].init.headers.Authorization === undefined && !notifications[0].url.includes('/channels/'));
+ok('the verified record no longer retains the interaction credential', !('interaction_reply' in after));
 
 // ── an Ethereum holder, through the route the page uses ──
 env.GOV_TAC_ERC20_MAINNET = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
@@ -195,6 +231,42 @@ reply = () => new Response(null, { status: 204 });
 
 const rich = holderOf('discord-holder-250tac'), poor = holderOf('discord-holder-99tac'), exact = holderOf('discord-holder-100tac'), nobody = holderOf('discord-holder-none');
 balances.set(rich.addr, 250n * TAC); balances.set(poor.addr, 100n * TAC - 1n); balances.set(exact.addr, 100n * TAC);
+
+const otherSuccess = await verify({ nonce: otherNonce, eth_sig: await personalSign(rich.priv, discordGateMessage(otherNonce)) });
+ok('another member receives confirmation on their own interaction only', otherSuccess.status === 200
+  && notifications.at(-1).url.includes(`/${otherRecord.interaction_reply.token}/messages/@original`)
+  && call.url.includes(`/members/${otherUser}/roles/`));
+const legacyNonce = /#gate=([0-9a-f]{32})/.exec(legacy.data.content)[1];
+const legacySuccess = await verify({ nonce: legacyNonce, eth_sig: await personalSign(rich.priv, discordGateMessage(legacyNonce)) });
+ok('the /verify fallback also receives a private success reply', legacySuccess.status === 200 && notifications.at(-1).url.includes('/legacy-command-token/messages/@original'));
+
+// Existing links remain usable; a failed notification never reverses a role grant.
+const oldNonce = await newNonce();
+const oldRecord = await env.REGISTRY_KV.get(`dgate:${oldNonce}`, 'json');
+delete oldRecord.interaction_reply;
+await env.REGISTRY_KV.put(`dgate:${oldNonce}`, JSON.stringify(oldRecord));
+const beforeOld = notifications.length;
+const oldSuccess = await verify({ nonce: oldNonce, eth_sig: await personalSign(rich.priv, discordGateMessage(oldNonce)) });
+ok('links issued before this update still grant the role without a callback', oldSuccess.status === 200 && await status(oldNonce) === 'verified' && notifications.length === beforeOld);
+
+const warnings = [], originalWarn = console.warn;
+console.warn = (message) => warnings.push(message);
+try {
+  for (const failure of ['expired', 'network']) {
+    const n = await newNonce();
+    const pending = await env.REGISTRY_KV.get(`dgate:${n}`, 'json');
+    notificationReply = failure === 'expired' ? () => Response.json({ message: 'Unknown Webhook' }, { status: 404 })
+      : () => { throw new Error(`unreachable https://discord.com/api/v10/webhooks/${A}/${pending.interaction_reply.token}`); };
+    const result = await verify({ nonce: n, eth_sig: await personalSign(rich.priv, discordGateMessage(n)) });
+    const verified = await env.REGISTRY_KV.get(`dgate:${n}`, 'json');
+    ok(`${failure} notification failures preserve the completed verification and discard the credential`, result.status === 200
+      && (await result.json()).ok === true && verified.status === 'verified' && !('interaction_reply' in verified));
+    ok(`${failure} notification errors do not log the private reply token`, warnings.length > 0 && !warnings.join(' ').includes(pending.interaction_reply.token));
+  }
+} finally {
+  console.warn = originalWarn;
+  notificationReply = () => new Response(null, { status: 204 });
+}
 
 let n1 = await newNonce(); call = null;
 let res = await verify({ nonce: n1, eth_sig: await personalSign(rich.priv, discordGateMessage(n1)) });
@@ -283,6 +355,58 @@ ok('a holder whose role Discord refuses is told why and can try again', res.stat
 reply = () => new Response(null, { status: 204 });
 res = await verify({ nonce: n3, eth_sig: await personalSign(rich.priv, discordGateMessage(n3)) });
 ok('and the retry on the same link gets the role', res.status === 200 && await status(n3) === 'verified');
+
+// ── a smart account (a Safe): the API asks the account itself ──
+{
+  const YES = '0x1626ba7e' + '0'.repeat(56);
+  const safe = '0x' + '5afe'.repeat(10), echo = '0x' + '0'.repeat(39) + '4', sig = '0x' + '1b'.repeat(130);
+  const eip191 = (text) => bytesToHex(keccak_256(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${new TextEncoder().encode(text).length}${text}`)));
+  const tagOf = async (n) => (await (await fetch(`${base}/discord/gate/${n}`)).json()).account_tag;
+  const first = await newNonce(), tag = await tagOf(first);
+  ok('the gate read gives a tag for the account that is not its id', /^[0-9a-f]{32}$/.test(tag) && !tag.includes(U), tag);
+  const second = await newNonce();
+  ok('every link for one account gives the same tag', await tagOf(second) === tag);
+  ok('another account has another', await tagOf((await (await post(button(otherUser))).json()).data.content.match(/#gate=([0-9a-f]{32})/)[1]) !== tag);
+  env.DISCORD_BOT_TOKEN = 'another-token';
+  ok('the tag is keyed with the bot token', await tagOf(second) !== tag);
+  env.DISCORD_BOT_TOKEN = 'bot-token';
+
+  balances.set(safe, 100n * TAC);
+  const asked = [];
+  contracts.set(safe, (hash, s) => { asked.push([hash, s]); return hash === eip191(discordGateAccountMessage(tag)) && s === sig ? YES : undefined; });
+  call = null;
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: '0x' + '2c'.repeat(130) });
+  const body = await res.json();
+  ok('a signature the account reverts on is refused as unsigned, and the link stays good', res.status === 403 && body.code === 'unsigned' && call === null && await status(second) === 'pending', body);
+  ok('the account was asked about the account message\'s hash', asked.at(-1)[0] === eip191(discordGateAccountMessage(tag)));
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: '0x' });
+  ok('no signature, for a message not signed on chain, is refused the same way', res.status === 403 && (await res.json()).code === 'unsigned' && asked.at(-1)[1] === '0x');
+
+  contracts.set(echo, (hash) => '0x1626ba7e' + hash); balances.set(echo, 500n * TAC);
+  res = await verify({ nonce: second, eth_contract: echo, eth_sig: sig });
+  ok('an answer that only begins with the magic value is not a yes', res.status === 403 && call === null);
+
+  rpcDown = true;
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: sig });
+  ok('a signature that cannot be checked is a retry, not a refusal', res.status === 502 && await status(second) === 'pending', res.status);
+  rpcDown = false;
+
+  balances.set(safe, 100n * TAC - 1n);
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: sig });
+  const short = await res.json();
+  ok('an accepted signature from an account under 100 TAC says so', res.status === 403 && !short.code && /less than the TAC required/.test(short.error), short);
+  stakes.set(safe, 250n * TAC);
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: sig });
+  const rec2 = await env.REGISTRY_KV.get(`dgate:${second}`, 'json');
+  ok('its farm stake counts as an account with a key\'s does, and the link names the account', res.status === 200 && rec2.status === 'verified' && rec2.holder === `eth:${safe}`, rec2);
+  ok('the role went to the member the link was made for', call?.url.endsWith(`/members/${U}/roles/${env.TAC_ROLE_ID}`), call?.url);
+
+  for (const [name, bad] of [['an address', { eth_contract: '0x12', eth_sig: sig }], ['half a byte', { eth_contract: safe, eth_sig: '0x1' }],
+    ['no signature field', { eth_contract: safe }], ['more than 8 KB', { eth_contract: safe, eth_sig: '0x' + '00'.repeat(8193) }]]) {
+    res = await verify({ nonce: first, ...bad });
+    ok(`a malformed smart-account request is refused (${name})`, res.status === 400, res.status);
+  }
+}
 
 // the figure is one: the page's ERC-20 reading, the API's two checks and the Classic modal's Bitcoin proof all ask for the same TAC
 ok('100 TAC in base units, and the ERC-20 figure is the same TAC at 18 decimals', DISCORD_MIN_TAC_BASE_UNITS === 10_000_000_000n && DISCORD_MIN_TAC_ERC20 === 100n * TAC);

@@ -166,6 +166,10 @@ function _bytesEqual(a, b) {
   return diff === 0;
 }
 
+// The worker is never load-bearing. CacheStorage can refuse to open (a full disk, a damaged profile: Chromium's "internal error opening backing store") and then refuses on every
+// request until the site's data is cleared, and a handler that rejects fails every file it was asked for. A handler that fails goes to the network, as with no worker.
+const _orNetwork = (req, answer) => answer.catch(() => fetch(req));
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   // Only handle GET. POSTs (batch endpoints) and other methods pass through.
@@ -178,20 +182,20 @@ self.addEventListener('fetch', (event) => {
   // rules below, which answer only for the same files with no token in the URL.
   const token = _tokenOf(url);
   if (token) {
-    event.respondWith(_tokenedFirst(req, token));
+    event.respondWith(_orNetwork(req, _tokenedFirst(req, token)));
     return;
   }
 
   // Same-origin static handling.
   const staticHandling = _cacheForRequest(url);
   if (staticHandling) {
-    event.respondWith(staticHandling.mode === 'network-first' ? _networkFirst(req, staticHandling.cache) : _cacheFirst(req, staticHandling.cache));
+    event.respondWith(_orNetwork(req, staticHandling.mode === 'network-first' ? _networkFirst(req, staticHandling.cache) : _cacheFirst(req, staticHandling.cache)));
     return;
   }
 
   // Confirmed-tx bodies: pattern-matched, immutable once confirmed, nothing to verify.
   if (_isImmutableTxPath(url)) {
-    event.respondWith(_cacheConfirmedTx(req));
+    event.respondWith(_orNetwork(req, _cacheConfirmedTx(req)));
     return;
   }
 
@@ -203,7 +207,7 @@ self.addEventListener('fetch', (event) => {
   if (cid) {
     const expected = _rawSha256Digest(cid);
     if (expected) {
-      event.respondWith(_cacheFirstVerifiedIpfs(req, expected));
+      event.respondWith(_orNetwork(req, _cacheFirstVerifiedIpfs(req, expected)));
       return;
     }
   }
@@ -239,8 +243,16 @@ async function _tokenedFirst(req, token) {
   catch { return Response.error(); }
   if (resp.status === 200 && resp.type === 'basic') {
     try {
-      const forHash = resp.clone(), forCache = resp.clone();
-      if (await _tokenHex(forHash) === token) {
+      let right = await _tokenHex(resp.clone()) === token;
+      if (!right) {
+        // The browser's own cache can hold another deploy's bytes under this URL (the host marks these files immutable, so a copy fetched while an edge still served the last deploy is
+        // kept for a year, and a reload does not ask again). One more request that goes past that cache, and replaces what it holds; the answer is used only if it matches the token.
+        let again = null;
+        try { again = await fetch(new Request(req, { cache: 'reload' })); } catch { /* the first answer stands */ }
+        if (again && again.status === 200 && again.type === 'basic' && await _tokenHex(again.clone()) === token) { resp = again; right = true; }
+      }
+      if (right) {
+        const forCache = resp.clone();
         await cache.put(req, forCache);
         // a deploy gives a changed file a new URL and the earlier one is never asked for again: one version of a path is kept (these can be
         // megabytes), and past that the oldest entries go
@@ -259,13 +271,15 @@ async function _tokenHex(resp) {
   return Array.from(digest.subarray(0, 4), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Network-first: the network's answer, kept for when it cannot be had. A response that is not ok (a 404 or 5xx) is returned as it came, and
-// the kept copy answers only when the request itself fails.
+// Network-first: the network's answer, kept for when it cannot be had. A 404 is returned as it came; the kept copy answers when the request itself
+// fails and when the host answers with a server error.
 async function _networkFirst(req, cacheName) {
   const cache = await caches.open(cacheName);
   try {
     const resp = await fetch(req);
     if (resp && resp.ok) { try { _putReplacingBuilds(cache, req, resp.clone()).catch(() => {}); } catch { /* quota */ } }
+    // a server error (a host in an outage) is no answer: the kept copy is better than it. A 404 is the host's answer and is returned.
+    else if (resp && resp.status >= 500) { const kept = await cache.match(req); if (kept) return kept; }
     return resp;
   } catch {
     return (await cache.match(req)) || Response.error();
@@ -285,7 +299,8 @@ async function _cacheFirst(req, cacheName) {
     // Skipped for immutable cache (the content never changes by definition).
     // Detached promise — the SW may be killed before revalidate completes;
     // worst case the next visit re-revalidates.
-    if (cacheName === STATIC_CACHE) {
+    // Fonts are not revalidated: they never change at their paths (a new font needs a CACHE_VERSION label bump).
+    if (cacheName === STATIC_CACHE && !new URL(req.url).pathname.startsWith('/fonts/')) {
       _revalidate(req, cache).catch(() => {});
     }
     return cached;

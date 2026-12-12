@@ -29,10 +29,12 @@ export const OPEN_TYPES = ['wrap', 'unwrap', 'transfer', 'swap', 'route', 'lp', 
 // A proof posted from elsewhere may also be a wrap-swap whose deposit already waits in the pool (a staged deposit, or one sent first): its settle
 // is then a plain pool.settle too, and verifyPosted's simulation refuses one whose deposit is not there, so a proof meant to go with its deposit
 // through the router never goes on the board.
-export const POSTED_TYPES = [...OPEN_TYPES, 'wrapswap'];
+// And an atomic swap's pool lock proved ahead (prove only, while the other chain's lock waits for its block), posted by its holder the moment that lock is
+// confirmed: when it lands is the holder's choice, made by when it posts it, and once posted it should land at once.
+export const POSTED_TYPES = [...OPEN_TYPES, 'wrapswap', 'adaptorlock'];
 // The posted steps the relay sends with no fee in them, on its free settles for the day, as it does the same step relayed: a stealth send's lock
-// (the recipient's claim pays the relay). Proved ahead of the press, the lock is then only sent at it.
-export const FREE_POSTED_TYPES = ['stealthlock'];
+// (the recipient's claim pays the relay), and an atomic swap's pool lock (relayed, it is fee-less too: FEELESS_TYPES). Proved ahead, each is then only sent.
+export const FREE_POSTED_TYPES = ['stealthlock', 'adaptorlock'];
 // KV has no compare-and-swap (real Cloudflare KV doesn't either, and this queue must stay portable to
 // it — see server/kv-store.mjs), so a plain read-then-write claim races once more than one poller hits
 // the same pending job. CLAIM_VERIFY_DELAY_MS narrows that window from "the whole poll interval" to
@@ -48,10 +50,11 @@ const MAX_PENDING_PER_SENDER = 32;
 // rest, which wait only this long behind them (after it a job takes its place in the arrival order, so a stream of swaps cannot hold the others back).
 const PINNED_TYPES = ['route', 'swap', 'wrapswap', 'wraplp', 'lp', 'lpbond', 'lpremove'];
 const PINNED_HEAD_START_MS = 120 * 1000;
-// Proofs a person is not watching a spinner for: a bridge mint (the Bitcoin burn behind it took an hour to confirm) and the fast bridge's pool lock, claim and refund (a bridge takes minutes
-// whichever way it goes, and each has hours of margin on its deadline). They are taken behind the ops a person is waiting on (an unwrap, a send, a wrap), for the same two minutes the
-// others are held behind a swap, and after that by arrival: a run of them cannot be held back, and a run of them cannot hold back a person's unwrap either.
-const PATIENT_TYPES = ['bridgemint', 'bridgestealthmint', 'adaptorlock', 'adaptorclaim', 'adaptorrefund'];
+// Proofs a person is not watching a spinner for: a bridge mint (the Bitcoin burn behind it took an hour to confirm) and a swap's pool refund (hours of margin on its deadline). They are
+// taken behind the ops a person is waiting on (an unwrap, a send, a wrap), for the same two minutes the others are held behind a swap, and after that by arrival: a run of them cannot be
+// held back, and a run of them cannot hold back a person's unwrap either. A swap's pool lock and claim are not among them: the Bitcoin page's swaps are watched as they go, and two
+// minutes held on each added four to every swap.
+const PATIENT_TYPES = ['bridgemint', 'bridgestealthmint', 'adaptorrefund'];
 // A sender whose swap or liquidity add was refused because the pool had moved has already waited its turn once, and the page builds it again on the pool's
 // reserves at once, so that second job goes before every other: queued behind the rest again it would be stale by the time it was looked at. Each refusal
 // gives its sender one such place, for RETRY_LANE_MS (about the page's own budget for chasing a swap).
@@ -111,6 +114,14 @@ export function makeLock() {
 // an op is refused at submit. Without it every op is queued as it comes.
 // `senders`: a Map kept across the settlers built over one store, of each queued job's sender (see servedOrder); a sender never changes, so each is
 // read once. Without it the settler keeps its own. `kinds` is the same for each job's `{ pinned, at }` (whether it pins reserves, and when it was queued). `retries`: a Map kept the same way, of each sender's one place at the head of the queue and when it ends (see RETRY_LANE_MS).
+// A job's cancel hash (submit's `cancel`): sha256 of the page's secret, hex. The words a cancelled job ends with name what happened and that nothing was spent.
+const CANCEL_HASH = (h) => typeof h === 'string' && /^0x[0-9a-f]{64}$/i.test(h);
+export const CANCELLED = 'cancelled by its sender before the relay took it: it was built again on the pool as it is now, so nothing was spent';
+async function sha256Hex(s) {
+  const d = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  return '0x' + [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee, sleep, lock, verifyPosted, expiryOf, refund, checkOp = null, senders = new Map(), kinds = new Map(), retries = new Map(), maxProveOnlyPerSender = MAX_PROVE_ONLY_PER_SENDER }) {
   // storage: { getPending()->id[], putPending(id[]), getJob(id)->job|null, putJob(id, job) }
   // feeGate({ type, op }) -> bool : OPTIONAL profitability gate for the relayed (mode:'settle') flow — reject
@@ -223,14 +234,14 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
   const chargeOf = (c) => (c && typeof c === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(c.day)) && Array.isArray(c.names)
     ? { day: String(c.day), names: c.names.map(String).slice(0, 6) } : null);
   // `client`: who sent it (a short key for the sender's network), for the order the queue is served in and the per-sender cap.
-  async function submitJob({ type, op, memos, mode = 'settle', feeAsset = null, exit = null, publicValues = null, proof = null, paid = false, sealed = null, charge = null, early = false, free = false, client = null }) {
+  async function submitJob({ type, op, memos, mode = 'settle', feeAsset = null, exit = null, publicValues = null, proof = null, paid = false, sealed = null, charge = null, early = false, free = false, client = null, cancel = null }) {
     if (mode === 'preproven') return postProven({ type, memos, publicValues, proof, exit, free: !!free && FREE_POSTED_TYPES.includes(type), charge: free ? chargeOf(charge) : null });
     const sender = typeof client === 'string' && /^[0-9A-Za-z.:/_-]{1,64}$/.test(client) ? client : null;
     if (mode === 'sealed') {
       if (!type || !SEALED_SHAPE(sealed)) throw new Error('submitJob: a sealed job needs type + sealed { worker, epk, iv, ct }');
       if (!OPEN_TYPES.includes(type)) throw new Error(`submitJob: a ${type} cannot be sent sealed (its settle is not a plain pool.settle)`);
       if (exit != null) throw new Error('submitJob: a sealed job cannot carry an exit recipe');
-      return submitSealed({ type, sealed, memos: memos || [], feeAsset, sender });
+      return submitSealed({ type, sealed, memos: memos || [], feeAsset, sender, cancel });
     }
     if (!type || !op) throw new Error('submitJob: type + op required');
     // Drop a caller-supplied feeUsd FIRST, before anything derives from `op`.
@@ -292,6 +303,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
       ...(sender ? { client: sender } : {}),
       status: 'pending', createdAt: clock(), claimedAt: 0, txHash: null, error: null,
       publicValues: null, proof: null,
+      ...(mode === 'settle' && CANCEL_HASH(cancel) ? { cancelHash: cancel.toLowerCase() } : {}),
     };
     // Dedupe, backpressure, record and queue entry are one step: the record is what makes a later submit
     // read as a duplicate, so it is only ever left behind together with its queue entry.
@@ -475,7 +487,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
   // `mode`, when given, takes only jobs of that mode ('prove' or 'settle'), oldest first; others stay queued.
   // `openable` takes only a relayed job that may go on the board once proved (the relay proves those while it cannot
   // pay for settles, so a sender can take them).
-  async function submitSealed({ type, sealed, memos, feeAsset, sender = null }) {
+  async function submitSealed({ type, sealed, memos, feeAsset, sender = null, cancel = null }) {
     const id = hash(JSON.stringify({ type, sealed: sealed.ct }));
     return exclusive(async () => {
       const seen = await storage.getJob(id);
@@ -484,6 +496,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
         id, type, op: null, mode: 'settle', sealed: { worker: sealed.worker, epk: sealed.epk, iv: sealed.iv, ct: sealed.ct }, memos,
         feeUnits: null, feeUsd: null, feeToken: null, feeAsset: feeAsset || null, exit: null, activateTx: null, activateError: null,
         ...(sender ? { client: sender } : {}),
+        ...(CANCEL_HASH(cancel) ? { cancelHash: cancel.toLowerCase() } : {}),
         status: 'pending', createdAt: clock(), claimedAt: 0, txHash: null, error: null,
       };
       const pend = await storage.getPending();
@@ -493,6 +506,24 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
       senders.set(id, sender || ''); kinds.set(id, { pinned: PINNED_TYPES.includes(type), patient: PATIENT_TYPES.includes(type), at: job.createdAt, retry: !!job.retryLane });
       if (!pend.includes(id)) { pend.push(id); await storage.putPending(pend); }
       return { jobId: id, status: 'pending' };
+    });
+  }
+
+  // A sender drops its own job while it still waits unclaimed: a swap whose pool moved before the relay took it is built again by the page, and the
+  // job left behind would only take the relay's look (and a place at the front of the queue, with the other swaps) to be refused. The job was
+  // submitted with `cancel` = sha256 of a secret only the page holds, so nobody else can drop it; once claimed ('proving') it runs its course.
+  async function cancelJob({ jobId, secret } = {}) {
+    if (typeof jobId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(jobId) || typeof secret !== 'string' || !/^0x[0-9a-f]{64}$/i.test(secret)) return { ok: false, error: 'cancel needs jobId and secret (0x + 64 hex each)' };
+    const want = await sha256Hex(secret.toLowerCase());
+    return exclusive(async () => {
+      const j = await storage.getJob(jobId);
+      if (!j || !j.cancelHash || j.cancelHash !== want) return { ok: false, error: 'no such job to cancel' };
+      if (j.status !== 'pending') return { ok: false, status: j.status, error: `the job is ${j.status}, so it runs its course` };
+      await storage.putJob(jobId, { ...j, status: 'failed', error: CANCELLED, cancelledAt: clock() });
+      const pend = await storage.getPending();
+      if (pend.includes(jobId)) await storage.putPending(pend.filter((x) => x !== jobId));
+      senders.delete(jobId); kinds.delete(jobId);
+      return { ok: true, jobId, status: 'failed' };
     });
   }
 
@@ -837,7 +868,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
     });
   }
 
-  return { submitJob, nextJob, nextBatch, ackJob, stageJob, requeueJob, renewJobOp, jobStatus, pendingCount, queueStats, jobIdOf, openList, nextOpen, landedJob };
+  return { submitJob, cancelJob, nextJob, nextBatch, ackJob, stageJob, requeueJob, renewJobOp, jobStatus, pendingCount, queueStats, jobIdOf, openList, nextOpen, landedJob };
 }
 
 // KV-backed wiring for the worker runtime. KV keys: cps:pending (id[]), cps:open (id[]), cps:job:<id> (job).

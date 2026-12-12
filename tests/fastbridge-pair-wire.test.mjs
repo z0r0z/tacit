@@ -15,6 +15,7 @@ import { tacit as T, fetched } from './lib/btc-sim.mjs';
 import { secp, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 import { signAd } from '../dapp/fastbridge-board.js';
 import { gatewayOf } from '../dapp/fastbridge-mailbox.js';
+import { forgetQuorum } from '../dapp/fastbridge-rate.js';
 
 const { discoverProviders, TAC_PAIR } = await import('../dapp/fast/discover.js');
 const { openPair, loadLists } = await import('../dapp/fast/pair-wire.js');
@@ -60,6 +61,34 @@ test('the same for a provider that serves HTTP, and an ad that names its assets 
   assert.equal((await discoverProviders({ providers: p, boards: [], fetchImpl: serve({ ...info(TAC, TAC), btcAsset: undefined, evmAsset: undefined }) })).length, 1, 'one that names no assets (an old one) is taken as TAC\'s');
 });
 
+test('a provider that serves HTTP and has an ad on a board under the same key and assets keeps its HTTP terms and mark, and is called through the board; one whose ad differs is not', async () => {
+  const pairAssets = { btcAsset: SATS_ASSET, evmAsset: ETH_ASSET };
+  const ads = [pairAd(6, { reverse }), ad(7)];
+  const infoOf = (claimPub, btcAsset, evmAsset) => ({ claimPub, btcAsset, evmAsset, minAmount: '60000', maxAmount: '7000000', available: '3000000', feeBps: 25, flatFee: '900', csvBlocks: 144, evmWindowSecs: 14400 });
+  const infos = { 'https://pair.example': infoOf(ads[0].claimPub, SATS_ASSET, ETH_ASSET), 'https://tac.example': infoOf(ads[1].claimPub, SATS_ASSET, ETH_ASSET) };
+  const asked = [];
+  const fetchImpl = async (url) => {
+    const u = String(url); asked.push(u);
+    if (u === 'https://board.example/ads') return json({ ads });
+    for (const [b, i] of Object.entries(infos)) {
+      if (u === b + '/info') return json(i);
+      if (u === b + '/reverse/info') return json({ direction: 'out', btcAsset: SATS_ASSET, evmAsset: ETH_ASSET, ...reverse, minAmount: '2000000' });
+    }
+    return json({ error: 'no' }, 404);
+  };
+  const providers = [{ name: 'Tacit', base: 'https://pair.example', claimPub: ads[0].claimPub }, { name: 'Other', base: 'https://tac.example', claimPub: ads[1].claimPub }];
+  const list = await discoverProviders({ providers, boards: ['https://board.example'], fetchImpl, assets: pairAssets });
+  assert.equal(list.length, 2);
+  const merged = list.find((p) => p.id === ads[0].claimPub);
+  assert.deepEqual(merged.ref, { kind: 'mailbox', boardBase: 'https://board.example', gateway: ads[0].gateway, claimPub: ads[0].claimPub });
+  assert.equal(merged.http, true); assert.equal(merged.name, 'Tacit');
+  assert.equal(merged.terms.feeBps, 25, 'the terms are the ones its /info gives');
+  assert.equal(merged.reverse.minAmount, 2000000n, 'and the other direction\'s from its /reverse/info');
+  const other = list.find((p) => p.id === ads[1].claimPub);
+  assert.equal(other.ref.kind, 'http', 'an ad of other assets is not taken as its twin');
+  assert.ok(asked.includes('https://pair.example/info'));
+});
+
 // the pool's RPC answers Chainlink's ETH / BTC aggregator with a real round (see tests/fastbridge-rate.test.mjs)
 const REAL_ROUND = '0x000000000000000000000000000000000000000000000002000000000000637e00000000000000000000000000000000000000000000000000000000002ad77e000000000000000000000000000000000000000000000000000000006b042d18000000000000000000000000000000000000000000000000000000006b042d2f000000000000000000000000000000000000000000000002000000000000637e';
 const uxFor = (rpc) => ({ cfg: { pool: POOL }, chainBindingHex: () => '0x' + '11'.repeat(32), rpc, pool: {}, balance: async () => ({ byAsset: {} }) });
@@ -94,12 +123,12 @@ test('openPair: the page\'s own price is Chainlink read at one block from severa
   assert.deepEqual(lists.boards, ['https://board.example']);
   const ref = await pair.reference();
   assert.ok(Math.abs(ref.ethPerBtc - 1 / 0.02807678) < 1e-9);
-  assert.equal(ref.source, '3 sources');
+  assert.equal(ref.source, '2 sources', 'two nodes are asked first (the page asks more only when they fail or disagree)');
   const calls = asked.filter(([, m, p]) => m === 'eth_call' && p[0].data === '0xfeaf968c');
-  assert.deepEqual([...new Set(calls.map(([u]) => u))].sort(), NODES, 'each node is asked');
+  assert.deepEqual([...new Set(calls.map(([u]) => u))].sort(), NODES.slice(0, 2).sort(), 'the first two nodes are asked');
   assert.ok(calls.every(([, , p]) => p[1] === '0x' + (0x1500000 - 2).toString(16)), 'all at one block a little behind the tip');
   const ps = await pair.providers();
-  assert.deepEqual(ps.map((p) => [p.id, p.dirs, p.minSats, p.maxSats]), [[pairAd(4).claimPub, ['b2e', 'e2b'], 50000n, 5000000n]], 'the TAC provider on the same board is not offered Bitcoin for ETH');
+  assert.deepEqual(ps.map((p) => [p.id, p.dirs, p.minSats, p.maxSats]), [[pairAd(4).claimPub, ['b2e'], 50000n, 5000000n]], 'the TAC provider on the same board is not offered Bitcoin for ETH (and ETH for Bitcoin is asked only of a provider the site names)');
   assert.deepEqual(await pair.records(), [], 'a key that has swapped nothing has nothing to show');
 });
 
@@ -168,7 +197,7 @@ test('the lists are the ones the fast page names, and a file that cannot be read
 
 let passed = 0;
 for (const [name, fn] of tests) {
-  try { await fn(); passed++; console.log(`  ok - ${name}`); } catch (e) { console.log(`  FAIL - ${name}\n${e.stack}`); process.exitCode = 1; }
+  try { forgetQuorum(); await fn(); passed++; console.log(`  ok - ${name}`); } catch (e) { console.log(`  FAIL - ${name}\n${e.stack}`); process.exitCode = 1; }
 }
 if (fetched.length) { console.log('network reads attempted:', [...new Set(fetched)]); process.exitCode = 1; }
 console.log(`\n${passed}/${tests.length} pair wiring checks passed`);

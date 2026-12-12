@@ -114,5 +114,19 @@ export function createKVNamespace(driver, ns) {
     async count({ prefix = '' } = {}) {
       return driver.count(ns, { prefix });
     },
+
+    // Another non-Workers extension: the one safe way to read-modify-write a JSON key more than one
+    // caller can post to. fn gets the key's current parsed value, or `init` if there is none, and its
+    // return becomes both the stored value and this call's result; the driver guarantees no other
+    // withLock call on this exact key runs at the same time, no matter which process or connection it
+    // comes from. get() + put() on such a key is a race: see worker/src/qday-board.js's history.
+    async withJsonLock(key, init, fn, { expirationTtl } = {}) {
+      const expiresAt = expirationTtl == null ? null : Date.now() + Number(expirationTtl) * 1000;
+      const out = await driver.withLock(ns, key, async (buf) => {
+        const cur = buf ? JSON.parse(decodeValue(buf, 'text')) : init;
+        return encodeValue(JSON.stringify(await fn(cur)));
+      }, { expiresAt });
+      return JSON.parse(decodeValue(out, 'text'));
+    },
   };
 }

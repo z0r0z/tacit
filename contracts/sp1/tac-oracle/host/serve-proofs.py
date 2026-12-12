@@ -9,7 +9,7 @@ Every POLL seconds it reads the chain head and the oracle's STEP; when an interv
 whoever records the proof (the keeper, a page) checks it on chain.
 
     GET /proof.json   the newest proof ({ vkey, publicValues, proof, proofBytes }), 503 until there is one
-    GET /status       { x, madeAt, provable, proving, lastError, lastSeconds }
+    GET /status       { x, madeAt, provable, proving, lastError, lastSeconds, pushedX, pushedAt, pushError, startedAt, made }
 
 With PUSH_URL (https://api.tacit.finance/oracle/proof) it also posts each new proof there, where the API checks it with the verifier contract
 and serves it over https to the keeper (PROOF_URL) and the vault page; a box that cannot be reached from outside needs nothing else. Environment: ORACLE (required), ELF, HOST (default
@@ -28,10 +28,11 @@ POLL = int(os.environ.get("POLL", "15"))
 BIND = os.environ.get("BIND", "0.0.0.0")
 RPCS = [u.strip() for u in os.environ.get("RPC", "https://ethereum-rpc.publicnode.com,https://eth.drpc.org").split(",") if u.strip()]
 PUSH_URL = os.environ.get("PUSH_URL", "").strip()
+INPUT_RPC = os.environ.get("INPUT_RPC", "").strip()  # the node the input is read through (rpc-cache.py on this box)
 STEP_SEL = "0x53d0f255"  # STEP()
 
 state = {"proof": None, "x": -1, "madeAt": None, "proving": False, "lastError": None, "lastSeconds": None, "provable": None,
-         "pushedX": -1, "pushError": None}
+         "pushedX": -1, "pushError": None, "startedAt": int(time.time()), "made": 0, "pushedAt": None}
 lock = threading.Lock()
 
 
@@ -80,14 +81,18 @@ def reap_gpu_servers():
                     os.kill(pid, 9)
         except (OSError, ValueError):
             pass
+    try:
+        os.remove("/tmp/sp1-cuda-0.sock")  # a killed server leaves its socket file, and the next prove then fails to connect
+    except OSError:
+        pass
     time.sleep(2)  # the memory is given back
 
 
-def make_proof():
+def make_proof(anchor=None):
     os.makedirs(DIR, exist_ok=True)
     env = dict(os.environ, SP1_PROVER=os.environ.get("SP1_PROVER", "cuda"))
     t0 = time.time()
-    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR], check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
+    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR] + (["--anchor", str(anchor)] if anchor else []) + (["--rpc", INPUT_RPC + ",https://ethereum-rpc.publicnode.com", "--proof-rpc", INPUT_RPC + ",https://rpc.mevblocker.io"] if INPUT_RPC else []), check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
     reap_gpu_servers()
     try:
         subprocess.run([HOST, "prove", "--elf", ELF, "--dir", DIR], check=True, env=env, stdout=subprocess.DEVNULL, timeout=3000)
@@ -116,7 +121,7 @@ def push():
         done, err = False, f"{type(e).__name__}: {e}"[:200]
     with lock:
         if done:
-            state.update(pushedX=x, pushError=None)
+            state.update(pushedX=x, pushError=None, pushedAt=int(time.time()))
         else:
             state["pushError"] = err
     log("pushed interval", x) if done else log("push failed:", err)
@@ -138,13 +143,13 @@ def worker():
                 with lock:
                     state["proving"] = True
                 log("proving interval", prov, "(holding", have, ")")
-                p, secs = make_proof()
+                p, secs = make_proof((prov + 1) * step)  # the anchor that makes X = prov, whatever head the host sees
                 x = proof_x(p)
                 with lock:
                     state["proving"] = False
                     state["lastSeconds"] = round(secs)
                     if x > state["x"]:
-                        state.update(proof=p, x=x, madeAt=int(time.time()), lastError=None)
+                        state.update(proof=p, x=x, madeAt=int(time.time()), lastError=None, made=state["made"] + 1)
                         log("proof for interval", x, "ready in", round(secs), "s")
                     else:
                         log("proof for interval", x, "is not newer than", state["x"])
@@ -188,6 +193,12 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not (ORACLE.startswith("0x") and len(ORACLE) == 42):
         sys.exit("set ORACLE to the TacProvenOracle address")
+    if PUSH_URL:  # start from what the API already holds, so a restart does not prove an interval that is already out
+        try:
+            held = int(json.load(urllib.request.urlopen(PUSH_URL, timeout=10))["x"])
+            state.update(x=held, pushedX=held)
+        except Exception:
+            pass
     threading.Thread(target=worker, daemon=True).start()
     log("serving", f"{BIND}:{PORT}", "for oracle", ORACLE)
     ThreadingHTTPServer((BIND, PORT), H).serve_forever()

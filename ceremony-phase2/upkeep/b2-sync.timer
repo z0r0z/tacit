@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the ceremony's B2 sync every ten minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+Unit=b2-sync.service
+
+[Install]
+WantedBy=timers.target

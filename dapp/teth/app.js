@@ -1,15 +1,15 @@
-import '/relay-route.js?cb=7a415964';
+import '/relay-route.js?cb=3071b487';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=41394526';
-import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=efcc4e71';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
+import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=b5ee5f9a';
 import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
-import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=ce5e16c2';
-import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=f9644c86';
-import { overlay } from '/trade/sheet.js?cb=d857446c';
+import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=d0380b08';
+import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=e8ad4a3c';
+import { overlay } from '/trade/sheet.js?cb=dc9667e1';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
-import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=7b013b52';
-import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=15c6868a';
+import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=337da1f0';
+import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=9f101281';
 import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=9c8b4133';
 
 const ETHBLUE = '#627eea', ORANGE = '#f7931a';
@@ -183,7 +183,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=f4f79584')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=41d379b9')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -818,10 +818,11 @@ function refreshCredit() {
 function pollCredit(before) {
   const until = Date.now() + 6 * 60e3, pub = O.pub;
   O.waiting = until; O.waitFrom = before; renderOwn();
+  // only the latest top-up's loop runs: a newer one replaces O.waiting and this loop stops
   const tick = async () => {
-    if (O.pub !== pub || !key.unlocked) return;
+    if (O.pub !== pub || !key.unlocked || O.waiting !== until) return;
     await refreshCredit();
-    if (!O.waiting) return;
+    if (O.waiting !== until) return;
     if (Date.now() < until) setTimeout(tick, 20e3); else { O.waiting = 0; renderOwn(); }
   };
   setTimeout(tick, 20e3);
@@ -860,7 +861,7 @@ function openProverSheet() {
   o.body.innerHTML = `<label class="ps-switch" style="margin-top:0"><input type="checkbox" id="ps-dev"><span>Prove on this computer</span></label>
     <p class="note" id="ps-dev-note"></p>
     <h3 class="ps-h">Or with your own credit</h3>
-    <p class="note">Your Tacit account can pay for its own proofs with PROVE credit on Succinct’s prover network. The deposit’s private details go to Succinct’s own prover as a private input, passing through Tacit’s API without being kept. While Succinct’s network is not taking private inputs, they go as a public input instead, which anyone can read, and the steps say so. Your wallet sends the settle and pays its network fee, and the deposit carries no relay tip.</p>
+    <p class="note">Your Tacit account can pay for its own proofs with PROVE credit on Succinct’s prover network. The deposit’s private details go to Succinct’s own prover as a private input, passing through Tacit’s API without being kept. While Succinct’s network is not taking private inputs, nothing is sent to it, and the relay can prove the deposit instead. Your wallet sends the settle and pays its network fee, and the deposit carries no relay tip.</p>
     <div id="ps-acct"></div>
     <label class="ps-switch"><input type="checkbox" id="ps-on"><span>Prove with your own credit</span></label>
     <h3 class="ps-h">Add PROVE</h3>
@@ -1040,6 +1041,7 @@ function useLinks() {
     ['/#private/bitcoin/out', 'Bridge it to Bitcoin', 'To your own Bitcoin address, and back when you like. 0.001 to 0.5 tETH a bridge, usually a few hours.', '', 'btc'],
     [`/#card=shield:eth:wallet${amt}`, 'Back to ETH', `One for one, to your wallet or any address. Relay fee: ${fee}.`, '', 'eth'],
     ['/#private/bitcoin/back', 'Bring tETH back from Bitcoin', 'Return what you bridged as private tETH.', '', 'teth'],
+    ['/swap/#pool', 'tETH / TAC pool on Bitcoin', 'Swap in it, or put tETH and TAC in and earn its fee. For tETH you hold on Bitcoin.', '', 'btc'],
   ];
 }
 // What the key last held on its Bitcoin address, as the front page kept it: public figures only (a total, a count), local to this browser.
@@ -1217,7 +1219,7 @@ Promise.allSettled([loadMarket().then(() => { renderBtc(); renderLanes(); render
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
   S.ready = true;
-  if (params.get('amount') && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
+  if (params.get('amount') && params.get('amount').length <= 64 && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
   paintAll();
 });
 // the minute's reads, painted once when they are all in

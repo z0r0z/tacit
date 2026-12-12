@@ -11,6 +11,7 @@ import { secp, sha256, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js
 import { signSchnorr, verifySchnorr } from './bulletproofs.js';
 
 export const BOARD_KIND = 30078;
+const FRAME_MAX = 256 * 1024;      // the most a relay's frame may be: posts are a few kilobytes
 export const BOARD_TAG = 'tacit-board-v1';
 export const POW_BITS = 12;
 export const MAX_CONTENT = 100_000;
@@ -87,7 +88,8 @@ export function makeNostrBoard({ pool, chainId = 1, relays = NOSTR_RELAYS, WS = 
     ws.onopen = () => { try { ws.send(JSON.stringify(first)); } catch { end(null); } };
     ws.onerror = () => end(null);
     ws.onclose = () => end(null);
-    ws.onmessage = (m) => { let x; try { x = JSON.parse(typeof m.data === 'string' ? m.data : ''); } catch { return; } const r = onMsg(x); if (r !== undefined) end(r); };
+    // A relay is somebody else's server: a frame larger than any post (a post is a few kilobytes) is not parsed.
+    ws.onmessage = (m) => { if (typeof m.data !== 'string' || m.data.length > FRAME_MAX) return; let x; try { x = JSON.parse(m.data); } catch { return; } const r = onMsg(x); if (r !== undefined) end(r); };
   });
 
   async function post(job) {
@@ -96,18 +98,30 @@ export function makeNostrBoard({ pool, chainId = 1, relays = NOSTR_RELAYS, WS = 
     return { id: ev.id, relays: took.filter(Boolean) };
   }
 
+  // Posts already verified, by event id, so a post that comes back from several relays or on the next read is checked once (only its expiry again).
+  const verified = new Map();
   async function read({ sinceSec = Math.floor(now() / 1000) - BOARD_TTL_SEC, limit = 200 } = {}) {
     const sub = 'tb' + Math.random().toString(36).slice(2, 10);
     const filter = { kinds: [BOARD_KIND], '#t': [BOARD_TAG], since: sinceSec, limit };
     const lists = await Promise.all(relays.map((u) => {
       const got = [];
-      return talk(u, ['REQ', sub, filter], (x) => { if (x[0] === 'EVENT' && x[1] === sub) got.push(x[2]); else if (x[0] === 'EOSE' && x[1] === sub) return got; return undefined; })
+      return talk(u, ['REQ', sub, filter], (x) => { if (x[0] === 'EVENT' && x[1] === sub) { if (got.length < limit) got.push(x[2]); } else if (x[0] === 'EOSE' && x[1] === sub) return got; return undefined; })
         .then((r) => r || got);
     }));
-    const by = new Map();
+    const by = new Map(), nowMs = now(), took = new Set();
+    for (const [id, v] of verified) if ((v.exp && v.exp * 1000 <= nowMs) || (v.j.expiresAt && v.j.expiresAt <= nowMs)) verified.delete(id);
+    if (verified.size > 5000) verified.clear();
     for (const ev of lists.flat()) {
-      const j = readPost(ev, { pool, chainId, nowMs: now(), minBits });
-      if (!j) continue;
+      const id = typeof ev?.id === 'string' ? ev.id : null;
+      if (!id || took.has(id)) continue;
+      let j = verified.get(id)?.j;
+      if (!j) {
+        j = readPost(ev, { pool, chainId, nowMs, minBits });
+        if (!j) continue;
+        verified.set(id, { j, exp: Number(ev.tags.find((t) => t[0] === 'expiration')?.[1]) || 0 });
+      }
+      took.add(id);
+      j = { ...j };
       const k = j.publicValues.toLowerCase(), had = by.get(k);
       if (!had || had.openSince > j.openSince) by.set(k, j);
     }

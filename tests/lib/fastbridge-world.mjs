@@ -18,10 +18,11 @@ export const memStore = () => {
   return { m, get: async (id) => (m.has(id) ? JSON.parse(m.get(id)) : null), put: async (r) => { m.set(r.id, JSON.stringify(r)); }, list: async () => [...m.values()].map((v) => JSON.parse(v)) };
 };
 
-export function world({ lpConfs = 1, lp: lpPolicyOver = {}, user: userPolicyOver = {}, funds = 1, lpNowSkew = 0, userCounter = null } = {}) {
+export function world({ lpConfs = 1, lp: lpPolicyOver = {}, user: userPolicyOver = {}, funds = 1, lpNowSkew = 0, userCounter = null, taproot = false, kitOf = null, claimToTaproot = false } = {}) {
   const clock = makeClock();
   const btc = makeBitcoinSim(clock), evm = makeEvmSim(clock);
-  const kit = tacitKit(tacit);
+  btc.boundNotes = !!kitOf;      // a bound kit's locks are bound notes: read them as notes, as a tETH provider does
+  const kit = kitOf ? kitOf(tacitKit(tacit)) : tacitKit(tacit);
   const wallet = (name) => makeBtcWallet({ priv: bigintToBytes32(scalar(name + '/btc-wallet')), hrp: 'tb', fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('offline'); }, fetchFeeRate: async () => 3 });
   const uW = wallet('user'), lW = wallet('lp');
   const uKeys = partyKeys('user'), lKeys = partyKeys('lp');
@@ -30,14 +31,15 @@ export function world({ lpConfs = 1, lp: lpPolicyOver = {}, user: userPolicyOver
 
   // the user's Bitcoin note
   const r0 = scalar('user/note');
-  const etch = etchNote({ ticker: 'TP', value: VALUE, r: r0, script: uW.prims.p2wpkhScript(uW.wallet.pub), signerD: scalar('etcher') });
+  // `taproot`: the user's note at its untweaked Taproot address, where a token bridged from the pool lands
+  const etch = etchNote({ ticker: 'TP', value: VALUE, r: r0, script: taproot ? uW.prims.p2trScript(uW.wallet.xonly()) : uW.prims.p2wpkhScript(uW.wallet.pub), signerD: scalar('etcher') });
   btc.addConfirmed(etch);
-  const note = { txid: etch.txid, vout: 0, value: 546, amount: VALUE, blinding: r0 };
+  const note = { txid: etch.txid, vout: 0, value: 546, amount: VALUE, blinding: r0, ...(taproot ? { taproot: true } : {}) };
   let coinN = 0;
   const sats = () => [{ txid: bytesToHex(sha256(te('coin/' + coinN++))), vout: 0, value: 200_000 }];
 
   const uBtc = btc.adapter({ prims: uW.prims, builder: makeAdaptorBtcTx({ prims: uW.prims, kit }), sats });
-  const lBtc = btc.adapter({ prims: lW.prims, builder: makeAdaptorBtcTx({ prims: lW.prims, kit }), sats });
+  const lBtc = btc.adapter({ prims: lW.prims, builder: makeAdaptorBtcTx({ prims: lW.prims, kit, ...(claimToTaproot ? { claimTo: lW.prims.p2trScript(lW.wallet.xonly()) } : {}) }), sats });
   const base = { now: evm.now, lockPosition: evm.lockPosition, jobStatus: evm.jobStatus, submit: evm.submit, lockSpent: evm.lockSpentFn, findClaim: evm.findClaim, lockNullifier: pool.nullifier };
   const uEvmCtx = { now: evm.now, lockPosition: evm.lockPosition, recipient: uEvm.recipient, claimOp: uEvm.claimOp, submit: evm.submit, claimStatus: evm.jobStatus, findClaim: evm.findClaim, lockNullifier: pool.nullifier };
   const lEvmCtx = { ...base, now: async () => clock.now() + lpNowSkew, lockOp: lEvm.lockOp, refundOp: lEvm.refundOp, refundKey: lEvm.refundKey, available: lEvm.available };
