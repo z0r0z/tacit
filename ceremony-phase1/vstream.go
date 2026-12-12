@@ -1,6 +1,6 @@
 package ceremony
 
-// The coordinator's check of an upload, streamed. gnark's Phase1.Verify loads both accumulators (two 5 GB files at 2^24, decoded on
+// The coordinator's check of an upload, streamed. gnark's Phase1.Verify loads both accumulators (two 10 GB files at 2^25, decoded on
 // one core) and then checks:
 //   - the upload carries the hash of the head as its challenge;
 //   - the three proofs of knowledge, against [τ]₁ (index 1), [α]₁ (ατ⁰) and [β]₁, [β]₂ of the head and of the upload;

@@ -404,14 +404,30 @@ func (c *Coordinator) AdminHandler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]any{"banned": body.Prefix, "dropped": n})
 	})
+	mux.HandleFunc("POST /admin/beacon-plan", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Height int64  `json:"bitcoin_height"`
+			Round  uint64 `json:"quicknet_round"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "bitcoin_height and quicknet_round"})
+			return
+		}
+		p, err := c.SetBeaconPlan(body.Height, body.Round)
+		if err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, p)
+	})
 	mux.HandleFunc("POST /admin/close", func(w http.ResponseWriter, r *http.Request) {
 		if err := c.Close(); err != nil {
 			c.logf("admin: close: %v", err)
-			writeErr(w, err)
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
 		c.logf("admin: the ceremony is closed")
-		writeJSON(w, 200, map[string]bool{"closed": true})
+		writeJSON(w, 200, c.State().Closing)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)

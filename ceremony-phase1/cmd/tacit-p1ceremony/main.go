@@ -69,7 +69,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) < 1 {
-		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|serve|queue|kick|ban|close|beacon|seal|trim|export-ptau ...")
+		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|serve|queue|kick|ban|beacon-plan|close|beacon|seal|rehearse-seal|trim|export-ptau ...")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -137,10 +137,14 @@ func run(args []string) error {
 		return serve(rest)
 	case "queue", "kick", "close", "ban":
 		return admin(cmd, rest)
+	case "beacon-plan":
+		return beaconPlan(rest)
 	case "beacon":
 		return beacon(rest)
 	case "seal":
 		return seal(rest)
+	case "rehearse-seal":
+		return rehearseSeal(rest)
 	case "trim", "export-ptau":
 		if len(rest) != 3 {
 			return usageErr(cmd + " <commons> <logM> <out>   (the sealed commons, from seal; logM: the circuit's domain, 2^logM)")
@@ -565,7 +569,8 @@ func admin(cmd string, args []string) error {
 		if err := c.Close(); err != nil {
 			return err
 		}
-		fmt.Println("closed")
+		b, _ := json.MarshalIndent(c.State().Closing, "", "  ")
+		fmt.Println("closed:", string(b))
 		return nil
 	}
 	var method, path string
@@ -591,12 +596,16 @@ func admin(cmd string, args []string) error {
 		}
 		method, path, body = "POST", "/admin/ban", map[string]string{"prefix": fs.Arg(0)}
 	}
+	return adminCall(*url, method, path, body)
+}
+
+func adminCall(url, method, path string, body any) error {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, strings.TrimRight(*url, "/")+path, rd)
+	req, _ := http.NewRequest(method, strings.TrimRight(url, "/")+path, rd)
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return fmt.Errorf("%w (is serve running with --admin on this machine?)", err)
@@ -649,18 +658,117 @@ func beacon(args []string) error {
 	return nil
 }
 
+// beaconPlan sets the seal's Bitcoin height and quicknet round while the chain is open (announce them at once); close refuses
+// without one.
+func beaconPlan(args []string) error {
+	fs := flag.NewFlagSet("beacon-plan", flag.ContinueOnError)
+	url := fs.String("admin", "http://127.0.0.1:8081", "the coordinator's admin address (on its machine)")
+	dir := fs.String("dir", "", "the chain directory, for a coordinator that is not running")
+	api := fs.String("bitcoin-api", ceremony.BitcoinAPIURL, "an Esplora API, to check the height is still ahead of the tip (\"\": skip)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return usageErr("beacon-plan [--admin <url> | --dir <chain>] [--bitcoin-api <url>] <bitcoin-height> <quicknet-round>")
+	}
+	height, err1 := strconv.ParseInt(fs.Arg(0), 10, 64)
+	round, err2 := strconv.ParseUint(fs.Arg(1), 10, 64)
+	if err1 != nil || err2 != nil || height <= 0 || round == 0 {
+		return usageErr("beacon-plan <bitcoin-height> <quicknet-round>")
+	}
+	if *api != "" {
+		tip, err := ceremony.BitcoinTip(*api)
+		if err != nil {
+			return fmt.Errorf("the Bitcoin tip (--bitcoin-api \"\" skips this check): %w", err)
+		}
+		if height <= tip {
+			return fmt.Errorf("Bitcoin block %d is already mined (the tip is %d): the planned block must come after the close", height, tip)
+		}
+		fmt.Printf("Bitcoin tip %d: block %d is %d blocks ahead (about %s)\n", tip, height, height-tip, (time.Duration(height-tip) * 10 * time.Minute).Round(time.Hour))
+	}
+	fmt.Printf("quicknet round %d is published at %s\n", round, ceremony.QuicknetRoundTime(round).Format(time.RFC3339))
+	if *dir != "" {
+		c, err := ceremony.Open(*dir)
+		if err != nil {
+			return err
+		}
+		p, err := c.SetBeaconPlan(height, round)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(p, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	return adminCall(*url, "POST", "/admin/beacon-plan", map[string]any{"bitcoin_height": height, "quicknet_round": round})
+}
+
+// seal takes a closed chain: its head and the beacon plan fixed at the close (state.json, signed by the coordinator). Anyone
+// with the published transcript runs the same command and compares the commons' SHA-256.
 func seal(args []string) error {
+	fs := flag.NewFlagSet("seal", flag.ContinueOnError)
+	gn := fs.Bool("gnark", false, "gnark's own Seal and check, the head in memory, as a second opinion")
+	sig := fs.String("signature", "", "the planned quicknet round's signature (hex), to seal offline; fetched from drand otherwise")
+	api := fs.String("bitcoin-api", ceremony.BitcoinAPIURL, "an Esplora API, to check the block hash is the planned height's, with 6 confirmations (\"\": skip; then check it against your own node)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 3 {
+		return usageErr("seal [--gnark] [--signature <hex>] [--bitcoin-api <url>] <chain-dir> <bitcoin-block-hash (display order)> <out>   (the chain is closed; the block is the beacon plan's)")
+	}
+	dir, out := fs.Arg(0), fs.Arg(2)
+	bh, err := ceremony.ParseBitcoinBlockHash(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	s, _, err := ceremony.ClosedChain(dir)
+	if err != nil {
+		return err
+	}
+	k := s.Closing
+	fmt.Printf("closed head phase1-%d %s (closed %s); beacon plan: Bitcoin block %d, quicknet round %d\n", k.HeadIndex, k.HeadSHA256, k.At, k.BitcoinHeight, k.QuicknetRound)
+	if *api != "" {
+		if err := ceremony.CheckBitcoinBlock(*api, k.BitcoinHeight, bh, 6); err != nil {
+			return err
+		}
+		fmt.Printf("Bitcoin block %d is %x on %s, with 6+ confirmations\n", k.BitcoinHeight, bh, *api)
+	} else {
+		fmt.Printf("NOT CHECKED: that %x is Bitcoin block %d. Check it against your own node: bitcoin-cli getblockhash %d\n", bh, k.BitcoinHeight, k.BitcoinHeight)
+	}
+	if *sig == "" {
+		if *sig, err = ceremony.FetchQuicknet(k.QuicknetRound); err != nil {
+			return err
+		}
+	}
+	start := time.Now()
+	r, err := ceremony.SealChain(dir, bh, *sig, out, 0, *gn)
+	if err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(r, "", "  ")
+	if err := os.WriteFile(out+".json", append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	fmt.Printf("%s sha256 %s (sealed and checked in %s); the record is in %s.json\n", out, r.CommonsSHA256, time.Since(start).Round(time.Second), out)
+	return nil
+}
+
+// rehearseSeal seals any head file with any beacon, for a rehearsal of the sizes and times: its output is not the ceremony's,
+// which only seal (a closed chain, its planned beacon) makes. The chain's base is refused here too.
+func rehearseSeal(args []string) error {
 	gn := len(args) == 4 && args[0] == "--gnark"
 	if gn {
 		args = args[1:]
 	}
 	if len(args) != 3 {
-		return usageErr("seal [--gnark] <head-file> <beacon-hex> <out>   (the beacon is from tacit-p1ceremony beacon; --gnark: gnark's own Seal and check, the head in memory, as a second opinion)")
+		return usageErr("rehearse-seal [--gnark] <head-file> <beacon-hex> <out>   (a rehearsal: NOT the ceremony's seal, which is seal <chain-dir>)")
 	}
 	b, err := hex.DecodeString(args[1])
 	if err != nil || len(b) != 32 {
-		return errors.New("the beacon is 32 bytes of hex (from tacit-p1ceremony beacon)")
+		return errors.New("the beacon is 32 bytes of hex")
 	}
+	fmt.Println("REHEARSAL: this output is not the ceremony's; the ceremony is sealed with seal <chain-dir> under its announced beacon plan")
 	start := time.Now()
 	var sum string
 	if gn {
@@ -668,8 +776,7 @@ func seal(args []string) error {
 		if err != nil {
 			return err
 		}
-		sum, err = ceremony.SealInMemory(head, b, args[2])
-		if err != nil {
+		if sum, err = ceremony.SealInMemory(head, b, args[2]); err != nil {
 			return err
 		}
 	} else if sum, err = ceremony.SealStream(args[0], b, args[2], 0); err != nil {

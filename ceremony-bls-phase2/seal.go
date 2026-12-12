@@ -1,10 +1,14 @@
 package ceremony
 
 import (
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	curve "github.com/consensys/gnark-crypto/ecc/bls12-381"
 	groth16Impl "github.com/consensys/gnark/backend/groth16/bls12-381"
@@ -50,6 +54,10 @@ func SealCommons(path string, m int64) (*mpcsetup.SrsCommons, error) {
 	return c, nil
 }
 
+// ErrBaseHead: the file to seal is the chain's base (the file Initialize writes), with no contribution on it: sealing it gives a
+// δ anyone computes from the beacon.
+var ErrBaseHead = errors.New("the file is the chain's base, with no contribution: there is nothing to seal")
+
 // Seal turns the head into the ceremony's output: gnark's Phase2.Seal (one last contribution derived from the hash of the head
 // and the beacon, public randomness announced after the chain closed, so no contributor could have chosen it) with the
 // evaluations written by Initialize. It writes the proving key (gnark's WriteDump, the raw form SP1's gnark-ffi loads, or
@@ -61,6 +69,9 @@ func Seal(headPath, evalsPath, commonsPath string, beacon []byte, pkOut, vkOut s
 	head, err := Read(headPath)
 	if err != nil {
 		return "", "", err
+	}
+	if len(head.Challenge) == 0 {
+		return "", "", ErrBaseHead
 	}
 	// the chain's domain is the head's (Z holds m-1 points); the commons give it, or a larger one that is cut to it
 	commons, err := SealCommons(commonsPath, int64(len(head.Parameters.G1.Z))+1)
@@ -96,4 +107,101 @@ func writeKeys(pk *groth16Impl.ProvingKey, vk *groth16Impl.VerifyingKey, pkOut, 
 	}
 	vkSHA, err = writeAtomic(vkOut, func(w io.Writer) error { _, err := vk.WriteTo(w); return err })
 	return pkSHA, vkSHA, err
+}
+
+// PinnedCommonsSHA256 is the SHA-256 of the sealed phase-1 commons this ceremony starts from: the file tacit-p1ceremony seal
+// writes from the closed phase-1 chain, which anyone re-derives from the published phase-1 transcript. Empty until phase 1 is
+// sealed: until then init, verify-chain and seal need --commons-sha256. Once set, they refuse any other commons.
+const PinnedCommonsSHA256 = ""
+
+// InitRecord is init.json: what the chain was initialized from and what Initialize wrote.
+type InitRecord struct {
+	CommonsSHA256 string `json:"commons_sha256"`
+	CircuitSHA256 string `json:"circuit_sha256"`
+	Phase20SHA256 string `json:"phase2_0_sha256"`
+	EvalsSHA256   string `json:"evals_sha256"`
+}
+
+// CheckCommons refuses a commons file whose SHA-256 is not want (the pinned phase-1 output).
+func CheckCommons(path, want string) error {
+	if want == "" {
+		return errors.New("the phase-1 commons' SHA-256 is needed (--commons-sha256: the sealed phase-1 output's, re-derived from the phase-1 transcript)")
+	}
+	got, err := FileSHA256(path)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("the commons %s is %s, not the phase-1 output %s", path, got, want)
+	}
+	return nil
+}
+
+// SealRecord: what a seal took and wrote. Anyone with the transcript re-runs the seal and compares the keys' SHA-256s.
+type SealRecord struct {
+	HeadIndex          int    `json:"head_index"`
+	HeadSHA256         string `json:"head_sha256"`
+	CommonsSHA256      string `json:"commons_sha256"`
+	EvalsSHA256        string `json:"evals_sha256"`
+	BitcoinHeight      int64  `json:"bitcoin_height"`
+	BitcoinBlockHash   string `json:"bitcoin_block_hash"`
+	QuicknetRound      uint64 `json:"quicknet_round"`
+	QuicknetSignature  string `json:"quicknet_signature"`
+	QuicknetRandomness string `json:"quicknet_randomness"`
+	Beacon             string `json:"beacon"`
+	PKSHA256           string `json:"pk_sha256"`
+	VKSHA256           string `json:"vk_sha256"`
+}
+
+// SealChain seals a closed chain's head (ClosedChain) with the planned beacon: the hash of the planned Bitcoin block, which the
+// caller gives and checks against a node (CheckBitcoinBlock), and the planned quicknet round's signature, checked here against
+// the pinned key. The commons must be the phase-1 output (commonsSHA, the pin) and the one the chain was initialized from
+// (init.json), and the chain's evals and start file the ones Initialize wrote.
+func SealChain(dir, commonsPath, commonsSHA string, blockHash []byte, quicknetSig, pkOut, vkOut string, compressedPK bool) (*SealRecord, error) {
+	s, head, err := ClosedChain(dir)
+	if err != nil {
+		return nil, err
+	}
+	k := s.Closing
+	b, err := os.ReadFile(filepath.Join(dir, "init.json"))
+	if err != nil {
+		return nil, err
+	}
+	var in InitRecord
+	if err := json.Unmarshal(b, &in); err != nil {
+		return nil, fmt.Errorf("init.json: %w", err)
+	}
+	if in.CommonsSHA256 != commonsSHA {
+		return nil, fmt.Errorf("the chain was initialized from the commons %s, not the phase-1 output %s", in.CommonsSHA256, commonsSHA)
+	}
+	if in.Phase20SHA256 != s.BaseSHA256 {
+		return nil, errors.New("init.json and state.json name different start files")
+	}
+	if err := CheckCommons(commonsPath, commonsSHA); err != nil {
+		return nil, err
+	}
+	evals := filepath.Join(dir, "evals")
+	if es, err := FileSHA256(evals); err != nil {
+		return nil, err
+	} else if es != in.EvalsSHA256 {
+		return nil, fmt.Errorf("the evals are %s, not the ones Initialize wrote (%s)", es, in.EvalsSHA256)
+	}
+	if hs, err := FileSHA256(head); err != nil {
+		return nil, err
+	} else if hs != k.HeadSHA256 {
+		return nil, fmt.Errorf("phase2-%d is %s, not the closed head %s", k.HeadIndex, hs, k.HeadSHA256)
+	}
+	rnd, err := VerifyQuicknet(k.QuicknetRound, quicknetSig)
+	if err != nil {
+		return nil, err
+	}
+	beacon := Beacon(blockHash, rnd)
+	pk, vk, err := Seal(head, evals, commonsPath, beacon, pkOut, vkOut, compressedPK)
+	if err != nil {
+		return nil, err
+	}
+	return &SealRecord{HeadIndex: k.HeadIndex, HeadSHA256: k.HeadSHA256, CommonsSHA256: commonsSHA, EvalsSHA256: in.EvalsSHA256,
+		BitcoinHeight: k.BitcoinHeight, BitcoinBlockHash: hex.EncodeToString(blockHash), QuicknetRound: k.QuicknetRound,
+		QuicknetSignature: strings.TrimPrefix(quicknetSig, "0x"), QuicknetRandomness: hex.EncodeToString(rnd), Beacon: hex.EncodeToString(beacon),
+		PKSHA256: pk, VKSHA256: vk}, nil
 }

@@ -26,8 +26,9 @@ func gnarkSeal(t *testing.T, head string, beacon []byte) []byte {
 	return b.Bytes()
 }
 
-// The streamed seal writes exactly gnark's Seal + WriteTo, on the start file (no challenge) and on a contributed head, for any
-// number of workers and blocks that split the vectors anywhere; the result reads back in gnark and passes both checks.
+// The streamed seal writes exactly gnark's Seal + WriteTo, on a head with one contribution and on one with two, for any number
+// of workers and blocks that split the vectors anywhere; the result reads back in gnark and passes both checks. (The start file,
+// with no contribution, is refused: TestSealRefusesTheBase.)
 func TestSealStreamMatchesGnark(t *testing.T) {
 	defer func(c int64) { streamChunk = c }(streamChunk)
 	beacon := []byte("tacit phase 1 seal test beacon")
@@ -45,7 +46,7 @@ func TestSealStreamMatchesGnark(t *testing.T) {
 		if _, err := ContributeInMemory(a, b); err != nil {
 			t.Fatal(err)
 		}
-		for _, head := range []string{g, a, b} {
+		for _, head := range []string{a, b} {
 			want := gnarkSeal(t, head, beacon)
 			if int64(len(want)) != CommonsSize(uint64(1)<<logN) {
 				t.Fatalf("2^%d: CommonsSize %d, gnark wrote %d", logN, CommonsSize(uint64(1)<<logN), len(want))

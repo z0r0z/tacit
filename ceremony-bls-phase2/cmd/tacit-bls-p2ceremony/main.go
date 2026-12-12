@@ -65,7 +65,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) < 1 {
-		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|serve|queue|kick|ban|close|beacon|seal ...")
+		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|serve|queue|kick|ban|beacon-plan|close|beacon|seal|rehearse-seal ...")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -110,10 +110,14 @@ func run(args []string) error {
 		return serve(rest)
 	case "queue", "kick", "close", "ban":
 		return admin(cmd, rest)
+	case "beacon-plan":
+		return beaconPlan(rest)
 	case "beacon":
 		return beacon(rest)
 	case "seal":
 		return seal(rest)
+	case "rehearse-seal":
+		return rehearseSeal(rest)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
 }
@@ -392,12 +396,13 @@ func verifyChain(args []string) error {
 	gn := fs.Bool("gnark", false, "gnark's own check, both files of each link in memory, as an independent second check")
 	commons := fs.String("commons", "", "the sealed phase-1 commons (with --circuit: re-run Initialize and compare phase2-0 and evals)")
 	circuit := fs.String("circuit", "", "the compiled circuit (R1CS)")
+	pin := fs.String("commons-sha256", ceremony.PinnedCommonsSHA256, "with --commons: the sealed phase-1 commons' SHA-256 (pinned once phase 1 is sealed)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	args = fs.Args()
 	if len(args) != 3 {
-		return usageErr("verify-chain [--gnark] [--commons <f> --circuit <f>] <dir> <from> <to>")
+		return usageErr("verify-chain [--gnark] [--commons <f> --circuit <f> [--commons-sha256 <hex>]] <dir> <from> <to>")
 	}
 	from, err1 := strconv.Atoi(args[1])
 	to, err2 := strconv.Atoi(args[2])
@@ -407,6 +412,9 @@ func verifyChain(args []string) error {
 	start := filepath.Join(args[0], fmt.Sprintf("phase2-%d", from))
 	checkedStart := false
 	if from == ceremony.BaseIndex && *commons != "" && *circuit != "" {
+		if err := ceremony.CheckCommons(*commons, *pin); err != nil {
+			return err
+		}
 		if err := checkInit(*commons, *circuit, start, filepath.Join(args[0], "evals")); err != nil {
 			return err
 		}
@@ -425,7 +433,7 @@ func verifyChain(args []string) error {
 		prev = next
 	}
 	if checkedStart {
-		fmt.Println("the chain verifies, from the start re-derived from the commons and the circuit")
+		fmt.Println("the chain verifies, from the start re-derived from the phase-1 output (sha256 " + *pin + ") and the circuit")
 	} else {
 		fmt.Println("the links verify")
 	}
@@ -469,12 +477,18 @@ func checkInit(commonsPath, circuitPath, p2, evals string) error {
 
 // initChain: Initialize from the sealed phase 1 and the circuit, then start the chain on the file it writes.
 func initChain(args []string) error {
-	gn := len(args) == 5 && args[0] == "--gnark"
-	if gn {
-		args = args[1:]
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	gnf := fs.Bool("gnark", false, "gnark's own Initialize, mostly on one core, as a second opinion")
+	pin := fs.String("commons-sha256", ceremony.PinnedCommonsSHA256, "the sealed phase-1 commons' SHA-256 (pinned once phase 1 is sealed)")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
+	gn, args := *gnf, fs.Args()
 	if len(args) != 4 {
-		return usageErr("init [--gnark] <dir> <commons> <circuit.r1cs> <label>   (--gnark: gnark's own Initialize, mostly on one core, as a second opinion)")
+		return usageErr("init [--gnark] [--commons-sha256 <hex>] <dir> <commons> <circuit.r1cs> <label>")
+	}
+	if err := ceremony.CheckCommons(args[1], *pin); err != nil {
+		return err
 	}
 	dir := args[0]
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -484,10 +498,7 @@ func initChain(args []string) error {
 	if _, err := os.Stat(g); err == nil {
 		return errors.New("a chain already lives in this directory")
 	}
-	commonsSHA, err := ceremony.FileSHA256(args[1])
-	if err != nil {
-		return err
-	}
+	commonsSHA := *pin // CheckCommons hashed the file above
 	circuitSHA, err := ceremony.FileSHA256(args[2])
 	if err != nil {
 		return err
@@ -513,7 +524,7 @@ func initChain(args []string) error {
 	}
 	commons, r1cs = nil, nil
 	fmt.Printf("initialized in %s\n", time.Since(start).Round(time.Second))
-	b, _ := json.MarshalIndent(map[string]string{"commons_sha256": commonsSHA, "circuit_sha256": circuitSHA, "phase2_0_sha256": p2, "evals_sha256": ev}, "", "  ")
+	b, _ := json.MarshalIndent(ceremony.InitRecord{CommonsSHA256: commonsSHA, CircuitSHA256: circuitSHA, Phase20SHA256: p2, EvalsSHA256: ev}, "", "  ")
 	if err := os.WriteFile(filepath.Join(dir, "init.json"), append(b, '\n'), 0o644); err != nil {
 		return err
 	}
@@ -616,7 +627,8 @@ func admin(cmd string, args []string) error {
 		if err := c.Close(); err != nil {
 			return err
 		}
-		fmt.Println("closed")
+		b, _ := json.MarshalIndent(c.State().Closing, "", "  ")
+		fmt.Println("closed:", string(b))
 		return nil
 	}
 	var method, path string
@@ -642,12 +654,16 @@ func admin(cmd string, args []string) error {
 		}
 		method, path, body = "POST", "/admin/ban", map[string]string{"prefix": fs.Arg(0)}
 	}
+	return adminCall(*url, method, path, body)
+}
+
+func adminCall(url, method, path string, body any) error {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, strings.TrimRight(*url, "/")+path, rd)
+	req, _ := http.NewRequest(method, strings.TrimRight(url, "/")+path, rd)
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return fmt.Errorf("%w (is serve running with --admin on this machine?)", err)
@@ -700,20 +716,122 @@ func beacon(args []string) error {
 	return nil
 }
 
+// beaconPlan sets the seal's Bitcoin height and quicknet round while the chain is open (announce them at once); close refuses
+// without one.
+func beaconPlan(args []string) error {
+	fs := flag.NewFlagSet("beacon-plan", flag.ContinueOnError)
+	url := fs.String("admin", "http://127.0.0.1:8081", "the coordinator's admin address (on its machine)")
+	dir := fs.String("dir", "", "the chain directory, for a coordinator that is not running")
+	api := fs.String("bitcoin-api", ceremony.BitcoinAPIURL, "an Esplora API, to check the height is still ahead of the tip (\"\": skip)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return usageErr("beacon-plan [--admin <url> | --dir <chain>] [--bitcoin-api <url>] <bitcoin-height> <quicknet-round>")
+	}
+	height, err1 := strconv.ParseInt(fs.Arg(0), 10, 64)
+	round, err2 := strconv.ParseUint(fs.Arg(1), 10, 64)
+	if err1 != nil || err2 != nil || height <= 0 || round == 0 {
+		return usageErr("beacon-plan <bitcoin-height> <quicknet-round>")
+	}
+	if *api != "" {
+		tip, err := ceremony.BitcoinTip(*api)
+		if err != nil {
+			return fmt.Errorf("the Bitcoin tip (--bitcoin-api \"\" skips this check): %w", err)
+		}
+		if height <= tip {
+			return fmt.Errorf("Bitcoin block %d is already mined (the tip is %d): the planned block must come after the close", height, tip)
+		}
+		fmt.Printf("Bitcoin tip %d: block %d is %d blocks ahead (about %s)\n", tip, height, height-tip, (time.Duration(height-tip) * 10 * time.Minute).Round(time.Hour))
+	}
+	fmt.Printf("quicknet round %d is published at %s\n", round, ceremony.QuicknetRoundTime(round).Format(time.RFC3339))
+	if *dir != "" {
+		c, err := ceremony.Open(*dir)
+		if err != nil {
+			return err
+		}
+		p, err := c.SetBeaconPlan(height, round)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(p, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	return adminCall(*url, "POST", "/admin/beacon-plan", map[string]any{"bitcoin_height": height, "quicknet_round": round})
+}
+
+// seal takes a closed chain: its head and the beacon plan fixed at the close (state.json, signed by the coordinator), the
+// evals Initialize wrote, and the phase-1 commons it was initialized from, which must be the pinned phase-1 output. Anyone with
+// the published transcript runs the same command and compares the keys' SHA-256s.
 func seal(args []string) error {
 	fs := flag.NewFlagSet("seal", flag.ContinueOnError)
 	compressed := fs.Bool("compressed-pk", false, "write the proving key with gnark's WriteTo (compressed) instead of WriteDump (raw, what SP1's gnark-ffi loads)")
+	pin := fs.String("commons-sha256", ceremony.PinnedCommonsSHA256, "the sealed phase-1 commons' SHA-256 (pinned once phase 1 is sealed)")
+	sig := fs.String("signature", "", "the planned quicknet round's signature (hex), to seal offline; fetched from drand otherwise")
+	api := fs.String("bitcoin-api", ceremony.BitcoinAPIURL, "an Esplora API, to check the block hash is the planned height's, with 6 confirmations (\"\": skip; then check it against your own node)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	args = fs.Args()
+	if len(args) != 5 {
+		return usageErr("seal [--compressed-pk] [--commons-sha256 <hex>] [--signature <hex>] [--bitcoin-api <url>] <chain-dir> <commons> <bitcoin-block-hash (display order)> <pk-out> <vk-out>   (the chain is closed; the block is the beacon plan's)")
+	}
+	dir, commons, pkOut, vkOut := args[0], args[1], args[3], args[4]
+	bh, err := ceremony.ParseBitcoinBlockHash(args[2])
+	if err != nil {
+		return err
+	}
+	s, _, err := ceremony.ClosedChain(dir)
+	if err != nil {
+		return err
+	}
+	k := s.Closing
+	fmt.Printf("closed head phase2-%d %s (closed %s); beacon plan: Bitcoin block %d, quicknet round %d\n", k.HeadIndex, k.HeadSHA256, k.At, k.BitcoinHeight, k.QuicknetRound)
+	if *api != "" {
+		if err := ceremony.CheckBitcoinBlock(*api, k.BitcoinHeight, bh, 6); err != nil {
+			return err
+		}
+		fmt.Printf("Bitcoin block %d is %x on %s, with 6+ confirmations\n", k.BitcoinHeight, bh, *api)
+	} else {
+		fmt.Printf("NOT CHECKED: that %x is Bitcoin block %d. Check it against your own node: bitcoin-cli getblockhash %d\n", bh, k.BitcoinHeight, k.BitcoinHeight)
+	}
+	if *sig == "" {
+		if *sig, err = ceremony.FetchQuicknet(k.QuicknetRound); err != nil {
+			return err
+		}
+	}
+	start := time.Now()
+	r, err := ceremony.SealChain(dir, commons, *pin, bh, *sig, pkOut, vkOut, *compressed)
+	if err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(r, "", "  ")
+	if err := os.WriteFile(vkOut+".seal.json", append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	fmt.Printf("sealed in %s\n%s sha256 %s\n%s sha256 %s\nthe record is in %s.seal.json\n", time.Since(start).Round(time.Second), pkOut, r.PKSHA256, vkOut, r.VKSHA256, vkOut)
+	return nil
+}
+
+// rehearseSeal seals any head with any beacon and commons, for a rehearsal of the sizes and times: its keys are not the
+// ceremony's, which only seal (a closed chain, its planned beacon, the pinned commons) makes. The chain's base is refused here too.
+func rehearseSeal(args []string) error {
+	fs := flag.NewFlagSet("rehearse-seal", flag.ContinueOnError)
+	compressed := fs.Bool("compressed-pk", false, "write the proving key with gnark's WriteTo (compressed) instead of WriteDump")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	args = fs.Args()
 	if len(args) != 6 {
-		return usageErr("seal [--compressed-pk] <head> <evals> <commons> <beacon-hex> <pk-out> <vk-out>   (the beacon is from tacit-bls-p2ceremony beacon)")
+		return usageErr("rehearse-seal [--compressed-pk] <head> <evals> <commons> <beacon-hex> <pk-out> <vk-out>   (a rehearsal: NOT the ceremony's seal, which is seal <chain-dir> ...)")
 	}
 	b, err := hex.DecodeString(args[3])
 	if err != nil || len(b) != 32 {
-		return errors.New("the beacon is 32 bytes of hex (from tacit-bls-p2ceremony beacon)")
+		return errors.New("the beacon is 32 bytes of hex")
 	}
+	fmt.Println("REHEARSAL: these keys are not the ceremony's; the ceremony is sealed with seal <chain-dir> under its announced beacon plan")
 	start := time.Now()
 	pk, vk, err := ceremony.Seal(args[0], args[1], args[2], b, args[4], args[5], *compressed)
 	if err != nil {

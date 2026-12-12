@@ -28,8 +28,9 @@ nproc 2>/dev/null || true
 free -g 2>/dev/null || true
 df -h "$W" || true
 
+CSHA=$(sha256sum "$COMMONS" | cut -d' ' -f1)
 step "init (gnark's Phase2.Initialize, in memory)"
-$T "$W/tool" init "$W/chain" "$COMMONS" "$R1CS" "full-size rehearsal"
+$T "$W/tool" init --commons-sha256 "$CSHA" "$W/chain" "$COMMONS" "$R1CS" "full-size rehearsal"
 ls -l "$W/chain"
 
 step "contribution 1 (streamed)"
@@ -45,10 +46,10 @@ step "check 2 (gnark's own, both files in memory)"
 $T "$W/tool" verify --gnark "$W/chain/phase2-1" "$W/chain/phase2-2"
 
 step "whole chain, from Initialize re-run"
-$T "$W/tool" verify-chain --commons "$COMMONS" --circuit "$R1CS" "$W/chain" 0 2
+$T "$W/tool" verify-chain --commons "$COMMONS" --commons-sha256 "$CSHA" --circuit "$R1CS" "$W/chain" 0 2
 
-step "seal (test beacon)"
+step "seal (test beacon: a rehearsal seal, not the ceremony's)"
 B=$(printf 'tacit full-size rehearsal beacon' | sha256sum | cut -d' ' -f1)
-$T "$W/tool" seal "$W/chain/phase2-2" "$W/chain/evals" "$COMMONS" "$B" "$W/groth16_pk.bin" "$W/groth16_vk.bin"
+$T "$W/tool" rehearse-seal "$W/chain/phase2-2" "$W/chain/evals" "$COMMONS" "$B" "$W/groth16_pk.bin" "$W/groth16_vk.bin"
 ls -l "$W"
 step done

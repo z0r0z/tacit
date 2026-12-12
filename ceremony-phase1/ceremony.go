@@ -1,6 +1,7 @@
 // Package ceremony runs Tacit's Phase-1 (powers of tau) ceremony on BLS12-381 for the Groth16 wrapper of the SP1 proofs that
 // Praxis locks encrypt to. Filecoin's 2^27 BLS12-381 phase 1 is no longer downloadable anywhere, so this chain starts from the
-// all-generators state at a domain of 2^24 (the wrapper circuit has 15,973,406 constraints) and every contribution is checked
+// all-generators state, at a domain of 2^25 at launch (the wrapper circuit has 15,973,406 constraints, 2^24, with room for it to
+// grow; every smaller circuit takes the prefix of its own domain: trim.go), and every contribution is checked
 // against the one before it with gnark's Phase1.Verify. Security needs one honest contributor anywhere in the chain.
 //
 // The files are gnark's Phase1 serialization (bls12-381/mpcsetup). The contribution hash is the SHA-256 of that serialization,

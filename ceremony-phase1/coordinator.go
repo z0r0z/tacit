@@ -50,13 +50,18 @@ type State struct {
 	CoordPubKey string    `json:"coordinator_pubkey"`
 	Receipts    []Receipt `json:"receipts"`
 	Closed      bool      `json:"closed"`
+	// the seal's beacon, set and announced while the chain is open, any plan it replaced, and the head fixed at the close
+	// (closing.go); all signed with the coordinator key
+	Beacon        *BeaconPlan  `json:"beacon_plan,omitempty"`
+	ReplacedPlans []BeaconPlan `json:"replaced_plans,omitempty"`
+	Closing       *Closing     `json:"closing,omitempty"`
 }
 
 // Config of the queue. Zero values take the defaults below.
 type Config struct {
 	Heartbeat   time.Duration // a place is dropped when its client has not polled for this long (60 s)
 	ClaimWindow time.Duration // at the head, the time to claim the slot (3 min)
-	SlotCap     time.Duration // from the claim, the time to download, contribute and upload (14 h at 2^24)
+	SlotCap     time.Duration // from the claim, the time to download, contribute and upload (14 h at 2^25)
 	QueueCap    int           // places in the queue (100)
 	PerIP       int           // places one client address may hold (1; negative: no limit)
 	// PerNet24 and PerNet16: places one network may hold at once, an IPv4 /24 or /16 (an IPv6 /40 or /32); 0: no limit. One person with many
@@ -1293,21 +1298,6 @@ func (c *Coordinator) State() State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.state
-}
-
-// Close the chain (no more contributions; the beacon comes next). The queue is emptied.
-func (c *Coordinator) Close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	ns := c.state
-	ns.Closed = true
-	if err := c.saveState(ns); err != nil {
-		return err
-	}
-	c.state = ns
-	c.queue = nil
-	c.saveQueueL()
-	return nil
 }
 
 // ── files ──

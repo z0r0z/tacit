@@ -1,7 +1,7 @@
 package ceremony
 
 // A contribution made by streaming the file instead of loading it. gnark's Phase1.Contribute holds the whole accumulator in
-// memory (about 33 GB at 2^24) and scales its points one after another on a single core. The update is only a scaling of
+// memory (about 66 GB at 2^25) and scales its points one after another on a single core. The update is only a scaling of
 // each point by a known scalar (a power of τ', times α' or β' for the α and β vectors), so it can be done a block of points at
 // a time, on every core, with a few MB in memory. The file it writes is the one gnark's Contribute would write for the same
 // secrets: the same layout, the same proofs of knowledge (made by gnark-crypto's UpdateValues on the hash of the input), and
@@ -292,6 +292,7 @@ func scaleSections(r io.Reader, w io.Writer, secs []section, tau *fr.Element, wo
 		if first == nil {
 			if _, err := w.Write(b.data); err != nil {
 				first = err
+				stop.Store(true)
 			}
 		}
 	}

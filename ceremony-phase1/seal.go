@@ -116,25 +116,43 @@ func CheckSRSFile(path string, workers int) error {
 // after the chain closed, so no contributor could have chosen it), applied a block of points at a time on every core as a
 // contribution is (scaleParameters), written as gnark's SrsCommons serialization, then checked by CheckSRSFile before it is
 // renamed to out. The bytes are those of gnark's Seal followed by SrsCommons.WriteTo. It returns their SHA-256.
+//
+// The head must carry a contribution: the chain's base (the all-generators start, with no challenge) is refused, since
+// sealing it alone gives a τ, α and β anyone can compute from the beacon. SealChain seals a closed chain's head.
 func SealStream(head string, beacon []byte, out string, workers int) (string, error) {
+	return sealStream(head, "", beacon, out, workers)
+}
+
+// ErrBaseHead: the file to seal is a chain's base, with no contribution on it.
+var ErrBaseHead = errors.New("the file is the chain's base, with no contribution: there is nothing to seal")
+
+// sealStream is SealStream; a non-empty want is the head's SHA-256, checked before anything is written.
+func sealStream(head, want string, beacon []byte, out string, workers int) (string, error) {
 	if len(beacon) == 0 {
 		return "", errors.New("a beacon is needed to seal")
 	}
 	if workers <= 0 {
 		workers = runtime.NumCPU()
 	}
-	if _, err := CheckShape(head); err != nil {
+	size, err := CheckShape(head)
+	if err != nil {
 		return "", err
 	}
 	n, err := Domain(head)
 	if err != nil {
 		return "", err
 	}
+	if size == ShapeSize(n, 0) {
+		return "", ErrBaseHead
+	}
 	// the hash gnark's Seal takes (p.hash(): its serialization of the head) is the file's: every point is checked to re-encode
 	// to its bytes below, so a file that is not in gnark's form is refused rather than sealed under another hash
 	hh, err := FileSHA256(head)
 	if err != nil {
 		return "", err
+	}
+	if want != "" && hh != want {
+		return "", fmt.Errorf("the head is %s, not the closed head %s", hh, want)
 	}
 	hash, _ := hex.DecodeString(hh)
 	c := cmpc.BeaconContributions(hash, []byte(sealDST), beacon, 3)
@@ -197,6 +215,9 @@ func SealStream(head string, beacon []byte, out string, workers int) (string, er
 func SealInMemory(head *mpcsetup.Phase1, beacon []byte, out string) (string, error) {
 	if len(beacon) == 0 {
 		return "", errors.New("a beacon is needed to seal")
+	}
+	if len(head.Challenge) == 0 {
+		return "", ErrBaseHead
 	}
 	c := head.Seal(beacon)
 	if err := CheckSRS(&c); err != nil {
