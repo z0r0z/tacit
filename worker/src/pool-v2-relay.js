@@ -12,8 +12,9 @@
 //
 // A submission's id is keccak256(data): the same calldata sent twice is one job. A spend is checked before it is kept: the contract and the
 // function it calls (the pool's `transact`, a router's `run`, the escrow's `lock`, the adapter's `redeem`), that it pays this relayer at least
-// the fee its gas costs now, and an eth_call from the relayer's address (a spend that would revert is refused, not queued). Its nullifiers are
-// held while it is open, so a second spend of the same note is refused until the first is settled either way.
+// the fee its gas costs now, that an ETH exit goes to an account without code, and an eth_call from the relayer's address at the fees it
+// signs with (a spend that would revert is refused, not queued). Its nullifiers are held while it is open, so a second spend of the same note
+// is refused until the first is settled; a note whose spend reverted on chain is refused for HELD_S after.
 //
 // Shared by the API and the sender, so both check a spend the same way.
 import { keccak_256, bytesToHex } from '../../dapp/vendor/tacit-deps.min.js';
@@ -24,12 +25,19 @@ export const jobPrefix = (chainId) => `pool-v2-relay:${chainId}:`;
 export const infoKey = (chainId) => `pool-v2-relay-info:${chainId}`;
 export const nfKey = (chainId, nf) => `pool-v2-relay-nf:${chainId}:${BigInt(nf).toString(16)}`;
 export const nonceKey = (chainId) => `pool-v2-relay-nonce:${chainId}`;
+// a note whose spend this relayer sent and the chain reverted: the relayer sends no other spend of it for HELD_S (each such spend costs the
+// relayer its gas and pays no fee, so a note may cost it that once)
+export const heldKey = (chainId, nf) => `pool-v2-relay-held:${chainId}:${BigInt(nf).toString(16)}`;
 
 // A job's states. `queued`: checked by the API; `signed`: signed and kept, being sent (a restart sends the same bytes, never another
-// transaction); `sent`: the chain has it; `landed`: mined and succeeded; `failed`: mined and reverted, or given up; `refused`: the sender
-// would not send it (it would revert now, or the fee no longer covers the gas): the wallet proves again with a new quote.
+// transaction); `sent`: the chain has it; `landed`: mined and succeeded; `failed`: mined and reverted (`reverted: true`), or given up;
+// `refused`: the sender would not send it (it would revert now, or the fee no longer covers the gas): the wallet proves again with a new quote.
 export const OPEN = new Set(['queued', 'signed', 'sent']);
 export const JOB_TTL_S = 7 * 86400;
+export const HELD_S = JOB_TTL_S;
+export const ETH_ASSET = '1';
+/** A job record's KV options: kept JOB_TTL_S, its state and time as metadata (so the sender lists open jobs without reading every record). */
+export const jobPutOpts = (rec, nowMs = Date.now()) => ({ expiration: Math.floor(nowMs / 1e3) + JOB_TTL_S, metadata: { state: rec.state, at: rec.at } });
 export const INFO_FRESH_MS = 2 * 60e3;
 export const MAX_DATA = 16_384; // bytes of calldata: a spend with two memos and a 352-byte exitData is about 3.6 KB
 
@@ -91,11 +99,43 @@ export function checkSubmit(info, body, { gas = null } = {}) {
   } else if (lower(tx.caller) !== to || lower(tx.recipient) !== to) {
     throw new RelayError(400, 'a spend through a router names it as recipient and caller');
   }
+  if (kind === 'swapRouter') {
+    // the router calls the venue the spend names, whose code could pass a simulation and revert on chain: only venues this relayer lists
+    const venue = venueOf(tx.exitData);
+    if (!venue) throw new RelayError(400, 'a swap names its venue in the canonical encoding');
+    if (!(info.venues || []).some((v) => lower(v) === venue)) throw new RelayError(400, 'this relayer sends swaps only to the venues it lists');
+  }
   const need = feeFor(info, tx.asset, gas ?? Number(info.gas?.[kind] ?? DEFAULT_GAS[kind]), info.acceptMarginBps ?? 10_000);
   if (need === null) throw new RelayError(400, 'this relayer takes no fee in that asset');
   if (tx.fee < need) throw new RelayError(402, 'the fee no longer covers the gas: quote again and prove again', { needFee: String(need) });
-  return { id: jobIdOf(data), kind, to, data: data.toLowerCase(), tx, nfs: tx.nf.filter((x) => x !== 0n).map(String), fee: String(tx.fee), asset: String(tx.asset) };
+  // an ETH exit from the pool to an account with code (a contract, or an account delegating to one) could take the payment in a simulation
+  // and refuse it on chain, so the relayer pays ETH out only to accounts without code, or to its own contracts; asked of the chain by the caller
+  const plain = kind === 'pool' && String(tx.asset) === ETH_ASSET && tx.exit > 0n && !kindOf(info, tx.recipient) ? [lower(tx.recipient)] : [];
+  return { id: jobIdOf(data), kind, to, data: data.toLowerCase(), tx, nfs: tx.nf.filter((x) => x !== 0n).map(String), fee: String(tx.fee), asset: String(tx.asset), plain };
 }
+
+/** A swap's venue (SwapShieldRouter exitData: abi.encode(uint8 kind, Swap(venue, venueCall, ...)), canonical), lowercase, or null. */
+export function venueOf(exitData) {
+  const b = exitData instanceof Uint8Array ? exitData : new Uint8Array();
+  if (b.length < 96) return null;
+  const word = (i) => BigInt('0x' + bytesToHex(b.subarray(32 * i, 32 * i + 32)));
+  if (word(1) !== 64n) return null;
+  const v = word(2);
+  return v >> 160n ? null : '0x' + v.toString(16).padStart(40, '0');
+}
+
+const q = (n) => '0x' + BigInt(n).toString(16);
+/** Gas a spend is simulated with before the relayer's own estimate exists: the table's gas for its kind, and half again. */
+export const simGas = (info, kind) => Math.ceil(Number(info.gas?.[kind] ?? DEFAULT_GAS[kind]) * 1.5);
+/**
+ * The call a spend is simulated with (eth_call, eth_estimateGas): from the relayer, at the fees it signs with, so the code sees the gas price
+ * it will see on chain (a call with no fee fields runs at a gas price of 0). `gas`: the gas limit (left out for an estimate).
+ */
+export const simCall = (info, { to, data }, gas = null, { maxFeePerGas = info.gasPriceWei, maxPriorityFeePerGas = info.tip } = {}) => ({
+  from: info.address, to, data, ...(gas != null ? { gas: q(gas) } : {}), maxFeePerGas: q(maxFeePerGas), maxPriorityFeePerGas: q(maxPriorityFeePerGas ?? 0),
+});
+/** Whether eth_getCode's answer is an account with code. */
+export const hasCode = (code) => !/^0x0*$/i.test(String(code ?? '0x'));
 
 /** What anyone may read of a job. */
 export const publicStatus = (rec) => ({
@@ -105,7 +145,7 @@ export const publicStatus = (rec) => ({
 
 /** The sender's terms as the API shows them. */
 export const publicInfo = (info, now = Date.now()) => info ? ({
-  chainId: info.chainId, relayer: info.address, contracts: info.contracts, assets: Object.keys(info.assets || {}),
+  chainId: info.chainId, relayer: info.address, contracts: info.contracts, assets: Object.keys(info.assets || {}), venues: info.venues || [],
   ready: !!info.ready && now - Number(info.at || 0) < INFO_FRESH_MS, lookedAt: info.at,
 }) : null;
 

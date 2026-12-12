@@ -114,7 +114,7 @@ if (RELAY_SK_HEX) {
 // "10000000000"}}: the assets it takes fees in, and what one unit is worth in wei; ETH only by default), POOL_V2_RELAY_ETH_RPCS (comma-separated).
 // POOL_V2_RELAY_RATES ({"5":{"sources":["chainlink","coinbase","kraken"],"minSources":2,"maxSpreadBps":100,"maxAgeSecs":180}}): assets priced
 // from the fast-bridge BTC/ETH feed, txBTC in sats (unset: none); POOL_V2_RELAY_PRICE_RPCS (Ethereum MAINNET nodes for Chainlink; default the
-// feed's PRICE_NODES).
+// feed's PRICE_NODES). POOL_V2_RELAY_VENUES (comma-separated addresses): the venues it sends swaps through the swap router to (unset: none).
 const POOL_V2_PRIV = (process.env.POOL_V2_RELAY_PRIV || '').toLowerCase().replace(/^0x/, '').trim();
 delete process.env.POOL_V2_RELAY_PRIV;
 let poolV2Relay = null, poolV2Last = null;
@@ -139,6 +139,7 @@ if (POOL_V2_PRIV) {
   poolV2Relay = makePoolV2Relay({
     kv, chainId, rates, contracts: Object.fromEntries(Object.entries(contracts).map(([k, v]) => [k, String(v).toLowerCase()])),
     assets: JSON.parse(process.env.POOL_V2_RELAY_ASSETS || '{"1":{"weiPerUnit":"10000000000"}}'),
+    venues: String(process.env.POOL_V2_RELAY_VENUES || '').split(',').map((v) => v.trim()).filter((v) => /^0x[0-9a-fA-F]{40}$/.test(v)),
     priv: POOL_V2_PRIV, rpc: makeEthRpc(rpcs), secp: deps.secp, keccak256: deps.keccak_256, log: (m) => log('info', m),
   });
   log('info', 'pool v2 relayer on', { address: poolV2Relay.address, chainId });

@@ -5,7 +5,9 @@
 // second transaction for one job. Nonces: the chain's pending count, or one past the last this relayer signed if that is higher.
 //
 // A spend that would revert now, or whose fee no longer covers its gas, is refused (the wallet proves again with a new quote); its
-// nullifiers are freed. A spend whose note another open job spends waits for that one.
+// nullifiers are freed. A spend whose note another open job spends waits for that one. Simulations run at the fees the relayer signs with,
+// the last one with the very gas limit it signs, right after an ETH exit's recipient is read again for code. A spend the chain reverts
+// costs the relayer its gas and pays no fee: its note is refused for HELD_S (worker/src/pool-v2-relay.js heldKey), so a note costs that once.
 //
 // Fees in txBTC: a fee is paid in the spent asset, and the wallet binds the quoted fee into its proof, so no price is needed on chain. The
 // sender prices a sat in wei from an off-chain BTC/ETH feed (`rates`: the fast-bridge provider's feed, dapp/fastbridge-rate.js, built by
@@ -15,7 +17,7 @@ import { makeEvmTx } from '../dapp/evm-tx.js';
 import { makeRateFeed, chainlinkEthBtc, coinbaseEthBtc, krakenEthBtc } from '../dapp/fastbridge-rate.js';
 import { hmac, sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import {
-  jobKey, jobPrefix, infoKey, nfKey, nonceKey, OPEN, JOB_TTL_S, DEFAULT_GAS, checkSubmit, revertReason, RelayError,
+  jobKey, jobPrefix, infoKey, nfKey, nonceKey, heldKey, OPEN, HELD_S, DEFAULT_GAS, checkSubmit, revertReason, RelayError, jobPutOpts, simCall, hasCode,
 } from '../worker/src/pool-v2-relay.js';
 
 const GAS_HEADROOM_BPS = 12_000n; // gas limit = estimate x 1.2
@@ -40,8 +42,11 @@ export function btcRateFeed({ config = {}, call, fetchImpl = (...a) => fetch(...
 }
 
 export function makePoolV2Relay({
-  kv, chainId, contracts, assets, rates = {}, rateRefreshMs = 30e3, priv, rpc, secp, keccak256,
+  kv, chainId, contracts, assets, rates = {}, rateRefreshMs = 30e3, priv, rpc, secp, keccak256, venues = [],
   gas = DEFAULT_GAS, quoteMarginBps = 12_500, acceptMarginBps = 10_000, quoteTtlMs = 10 * 60e3, tipWei = 1_000_000_000n, maxPerTick = 4,
+  // the tip is the node's suggestion up to maxTipWei (a wallet refuses a quote priced past 2 gwei of tip: dapp/pool-v2/wallet.js MAX_TIP_WEI);
+  // past maxGasPriceWei in all the relayer quotes nothing (not ready) until the base fee falls
+  maxTipWei = 2_000_000_000n, maxGasPriceWei = 500_000_000_000n,
   log = () => {}, now = () => Date.now(),
 }) {
   if (!kv || !chainId || !contracts?.pool || !priv || !rpc || !secp || !keccak256) throw new Error('pool-v2-relay: deps missing');
@@ -51,8 +56,7 @@ export function makePoolV2Relay({
   const pub = secp.getPublicKey(priv.replace(/^0x/, ''), false);
   const address = '0x' + hex(keccak256(pub.subarray(1)).subarray(12));
   const signer = makeEvmTx({ secp, keccak256 });
-  const ttl = () => ({ expiration: Math.floor(now() / 1e3) + JOB_TTL_S });
-  const put = async (rec) => { await kv.put(jobKey(chainId, rec.id), JSON.stringify(rec), ttl()); return rec; };
+  const put = async (rec) => { await kv.put(jobKey(chainId, rec.id), JSON.stringify(rec), jobPutOpts(rec, now())); return rec; };
   const big = (h) => BigInt(h);
 
   let info = null;
@@ -78,30 +82,40 @@ export function makePoolV2Relay({
   async function terms() {
     const [block, tip] = await Promise.all([rpc('eth_getBlockByNumber', ['latest', false]), rpc('eth_maxPriorityFeePerGas', []).catch(() => null)]);
     const baseFee = big(block.baseFeePerGas ?? '0x0');
-    const prio = tip ? big(tip) : tipWei;
+    let prio = tip ? big(tip) : tipWei;
+    if (prio > maxTipWei) prio = maxTipWei;
     const balance = big(await rpc('eth_getBalance', [address, 'latest']));
+    // what a quote prices gas at: the base fee doubled (room for six full blocks of rise) plus the tip
+    const gasPriceWei = 2n * baseFee + prio;
     info = {
-      chainId: String(chainId), address, contracts, assets: await pricedAssets(), gas, quoteMarginBps, acceptMarginBps, quoteTtlMs,
-      // what a quote prices gas at: the base fee doubled (room for six full blocks of rise) plus the tip
-      gasPriceWei: String(2n * baseFee + prio), baseFee: String(baseFee), tip: String(prio), balanceWei: String(balance),
-      ready: balance > 0n, at: now(),
+      chainId: String(chainId), address, contracts, venues: venues.map((v) => String(v).toLowerCase()), assets: await pricedAssets(), gas,
+      quoteMarginBps, acceptMarginBps, quoteTtlMs, gasPriceWei: String(gasPriceWei), baseFee: String(baseFee), tip: String(prio),
+      // ready while it can pay for a pool spend at that price (a simulation at those fees needs the balance too)
+      balanceWei: String(balance), ready: balance > 0n && balance >= BigInt(gas.pool ?? DEFAULT_GAS.pool) * gasPriceWei && gasPriceWei <= maxGasPriceWei, at: now(),
     };
     await kv.put(infoKey(chainId), JSON.stringify(info), { expiration: Math.floor(now() / 1e3) + 3600 });
     return info;
   }
 
+  // the open jobs, oldest first: a record's state is in its key's metadata, so a settled one is not read (one kept without it is)
   async function jobs() {
     const out = []; let cursor = null;
     do {
       const page = await kv.list({ prefix: jobPrefix(chainId), cursor });
       cursor = page.list_complete ? null : page.cursor;
-      for (const k of page.keys) { const r = await kv.get(k.name, 'json'); if (r && OPEN.has(r.state)) out.push(r); }
+      for (const k of page.keys) {
+        if (k.metadata?.state && !OPEN.has(k.metadata.state)) continue;
+        const r = await kv.get(k.name, 'json');
+        if (r && OPEN.has(r.state)) out.push(r);
+      }
     } while (cursor);
     return out.sort((a, b) => a.at - b.at);
   }
   const release = async (rec) => { for (const nf of rec.nfs || []) if ((await kv.get(nfKey(chainId, nf))) === rec.id) await kv.delete(nfKey(chainId, nf)); };
   async function settle(rec, state, extra = {}) {
     Object.assign(rec, { state, ...extra, settledAt: now() });
+    // reverted on chain: its note is refused from now for HELD_S (kept before the record, so a restart between the two settles it again)
+    if (rec.reverted) for (const nf of rec.nfs || []) await kv.put(heldKey(chainId, nf), rec.id, { expiration: Math.floor(now() / 1e3) + HELD_S });
     await put(rec);
     if (state !== 'landed') await release(rec); // a landed spend's nullifiers are spent on chain: holding them is harmless and they expire
     log(`pool-v2 relay: ${rec.id.slice(0, 12)} ${state}${extra.error ? `: ${extra.error}` : ''}`);
@@ -111,7 +125,7 @@ export function makePoolV2Relay({
   // a signed or sent spend: mined yet? else broadcast its bytes again when it has waited too long (or was never sent)
   async function follow(rec) {
     const r = await rpc('eth_getTransactionReceipt', [rec.txHash]);
-    if (r) return settle(rec, r.status === '0x1' ? 'landed' : 'failed', { block: Number(big(r.blockNumber)), gasUsed: String(big(r.gasUsed)), ...(r.status === '0x1' ? {} : { error: 'reverted on chain' }) });
+    if (r) return settle(rec, r.status === '0x1' ? 'landed' : 'failed', { block: Number(big(r.blockNumber)), gasUsed: String(big(r.gasUsed)), ...(r.status === '0x1' ? {} : { error: 'reverted on chain', reverted: true }) });
     if (rec.state === 'sent' && rec.nonce != null && big(await rpc('eth_getTransactionCount', [address, 'latest'])) > BigInt(rec.nonce)
       && !(await rpc('eth_getTransactionByHash', [rec.txHash]))) {
       // its nonce is used and the chain does not know it (had it been mined after the receipt read, the hash would be known): another
@@ -148,13 +162,19 @@ export function makePoolV2Relay({
 
   async function sendOne(rec, busyNfs) {
     if ((rec.nfs || []).some((nf) => busyNfs.has(nf))) return rec; // another open spend of the same note goes first
+    for (const nf of rec.nfs || []) {
+      if (await kv.get(heldKey(chainId, nf))) return settle(rec, 'refused', { error: 'a spend of this note failed on chain: this relayer does not send it again' });
+    }
     let job;
     try {
-      const sim = { from: address, to: rec.to, data: rec.data };
-      await rpc('eth_call', [sim, 'latest']);
-      const est = big(await rpc('eth_estimateGas', [sim]));
-      job = checkSubmit(info, { chainId: rec.chainId, to: rec.to, data: rec.data }, { gas: est });
+      const body = { chainId: rec.chainId, to: rec.to, data: rec.data };
+      checkSubmit(info, body); // the checks that need no chain read, before any is made
+      const est = big(await rpc('eth_estimateGas', [simCall(info, rec)]));
+      job = checkSubmit(info, body, { gas: est });
       job.gasLimit = (est * GAS_HEADROOM_BPS + 9_999n) / 10_000n;
+      // right before it is signed: an ETH exit's recipient still has no code, and the transaction as it will be signed (fees, gas limit) succeeds
+      for (const a of job.plain) if (hasCode(await rpc('eth_getCode', [a, 'latest']))) throw new RelayError(400, 'this relayer pays ETH out only to an account without code');
+      await rpc('eth_call', [simCall(info, rec, job.gasLimit), 'latest']);
     } catch (e) {
       if (e instanceof RelayError) return settle(rec, 'refused', { error: e.message, ...(e.needFee ? { needFee: e.needFee } : {}) });
       if (e?.revert || /revert/i.test(String(e?.message))) return settle(rec, 'refused', { error: `it would fail now: ${revertReason(e)}` });
@@ -180,8 +200,10 @@ export function makePoolV2Relay({
     const busyNfs = new Set();
     let unsent = false;
     for (const rec of open.filter((r) => r.state !== 'queued')) {
-      for (const nf of rec.nfs || []) busyNfs.add(nf);
-      try { if ((await follow(rec)).state === 'signed') unsent = true; } catch (e) { unsent = true; log(`pool-v2 relay: following ${rec.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }
+      // its note is busy while it is still open (one settled here frees it, or holds it as reverted, for the queued ones below)
+      let still = true;
+      try { const r = await follow(rec); still = OPEN.has(r.state); if (r.state === 'signed') unsent = true; } catch (e) { unsent = true; log(`pool-v2 relay: following ${rec.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }
+      if (still) for (const nf of rec.nfs || []) busyNfs.add(nf);
     }
     let sent = 0;
     // nothing new is signed while one the node has not taken waits: a later nonce would sit behind its gap
