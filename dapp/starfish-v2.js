@@ -295,7 +295,14 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
-    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(binding()?.balances?.()), Promise.resolve(binding()?.pending?.()), Promise.resolve(binding()?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
+    // Reconciliation removes landed rows. A missing row alone proves nothing.
+    const card = ui.progress, wallet = binding();
+    let landed;
+    const onStage = (stage, { id, receipt }) => {
+      if (stage === 'landed' && card?.stage === 'accepted' && id && id === card.id &&
+          receipt?.status === 'landed' && receipt.id === id) landed = receipt;
+    };
+    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
@@ -307,6 +314,9 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
           ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
           ui.status = ui.progress.stage === 'refused' ? 'error:The node refused this spend. Nothing has landed.' : `info:${ui.progress.stage === 'landed' ? 'Landed.' : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+        } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
+          ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
+          ui.status = 'info:Landed on Ethereum.';
         }
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
@@ -375,8 +385,8 @@ export function createV2Ui({ confirmSpend = async (i) => (typeof globalThis.conf
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
     ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
+    clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
-      clearTimeout(progressTimer);
       progressTimer = setTimeout(() => { progressTimer = null; render(); }, 60_000);
       progressTimer?.unref?.();
     }
