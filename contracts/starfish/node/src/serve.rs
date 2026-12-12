@@ -319,7 +319,7 @@ pub struct Leader<R> {
     mempool_file: Option<String>,
     /// Each as written: the spend's bytes in hex, or { payload, announce } for one that carried an announcement.
     saved: Vec<Value>,
-    written: Vec<String>,
+    written: Option<Vec<String>>,
 }
 
 impl<R: Relation> Leader<R> {
@@ -351,7 +351,7 @@ impl<R: Relation> Leader<R> {
             address_posts: BTreeMap::new(),
             mempool_file,
             saved,
-            written: vec![],
+            written: Some(vec![]),
         }
     }
 
@@ -368,15 +368,56 @@ impl<R: Relation> Leader<R> {
             return;
         }
         let ids: Vec<String> = self.pending.iter().map(|e| e.id.clone()).collect();
-        if ids == self.written {
+        if self.written.as_ref() == Some(&ids) {
             return;
         }
         let all: Vec<Value> = self.pending.iter().map(saved_form).collect();
         let tmp = format!("{f}.tmp");
         match std::fs::write(&tmp, serde_json::to_vec(&all).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &f)) {
-            Ok(()) => self.written = ids,
+            Ok(()) => self.written = Some(ids),
             Err(e) => eprintln!("tacit-node-v2: could not write {f}: {e}"),
         }
+    }
+
+    /// A peer or the queue may have landed the effects. Published lists are sorted
+    /// separately and do not commit a payload id. Never infer an exact id from them.
+    fn matched_effects(&self, e: &Entry) -> Option<Value> {
+        let pos = *self.node.nf.by_value.get(e.keys.first()?)?;
+        let height = self.node.blocks.partition_point(|b| b.first_nf <= pos);
+        let b = self.node.blocks.get(height.checked_sub(1)?)?;
+        if !e.keys.iter().all(|k| b.nullifiers.binary_search(k).is_ok()) {
+            return None;
+        }
+        let s = &e.s;
+        // Only older roots are listed as anchors. Reconstruct the recent distinct
+        // roots from the pre-block roots, skipping blocks that appended no notes.
+        if s.live_nullifiers().is_empty() {
+            if s.root != [0; 32] { return None; }
+        } else if !b.anchors.contains(&s.root) && b.out.prev_root != s.root &&
+            !self.node.blocks[..height-1].iter().rev().filter(|p| p.leaves > 0)
+                .take(blk::RECENT - 1).any(|p| p.out.prev_root == s.root) {
+            return None;
+        }
+        if e.deposit.is_some_and(|d| !b.deposits.contains(&d)) {
+            return None;
+        }
+        let range = b.first_leaf as usize..(b.first_leaf + b.leaves) as usize;
+        if !e.outputs.iter().all(|(leaf, memo)| range.clone().any(|j|
+            self.node.notes.leaves()[j] == *leaf && self.node.memos[j] == *memo)) {
+            return None;
+        }
+        let d = &e.spend.data;
+        let amount = d.amounts[1];
+        let matched = match &d.dest {
+            Dest::None => s.exit == 0 && amount == 0 && (!e.outputs.is_empty() || e.deposit.is_some()),
+            Dest::Address(to) => s.exit > 0 && amount > 0 && b.exits.contains(&blk::exit_record(&s.asset, amount, to)),
+            Dest::Move { to, note } => s.exit > 0 && amount > 0 && b.migrations.contains(&blk::migration_record(to, &s.asset, note, amount)),
+        };
+        if !matched || blk::body_hash(&blk::body_bytes(&self.node.state.chain, s, d)) != s.body {
+            return None;
+        }
+        self.verified(e).ok()?;
+        Some(json!({ "id": e.id, "status": "landed", "height": height, "matched": "effects" }))
     }
 
     fn restore(&mut self, now: u64) -> Value {
@@ -387,6 +428,7 @@ impl<R: Relation> Leader<R> {
                 _ => (&p, None),
             };
             match hexv(payload).and_then(|b| self.spend(&b, now, None, announce)) {
+                Ok(r) if r["status"] == "landed" => self.written = None,
                 Ok(_) => restored += 1,
                 Err(why) => refused.push(why),
             }
@@ -565,7 +607,7 @@ impl<R: Relation> Leader<R> {
     }
 
     /// Posted bytes read as a spend, with what can be checked of them cheaply and for good: a spend whose header says what it does, of
-    /// a root a block ended at, none of whose notes (nor its deposit) is spent. The proof is not checked here.
+    /// a root a block ended at. Callers check spent keys and the proof separately.
     fn parse(&self, payload: &[u8], now: u64, from: Option<IpAddr>) -> Result<Entry, String> {
         if payload.len() > MAX_FORCED_LEN {
             return Err("more bytes than the landing contract queues".into());
@@ -575,9 +617,6 @@ impl<R: Relation> Leader<R> {
             return Err("the spend names a note root no block ended at".into());
         }
         let keys = s.spent_keys();
-        if keys.iter().any(|k| self.node.spent(k)) {
-            return Err("a note it spends, or its deposit, is spent".into());
-        }
         let outputs = (0..2).filter(|&i| s.out[i] != [0u8; 32]).map(|i| (s.out[i], f.memos[i].to_vec())).collect();
         let deposit = (s.dep > 0).then(|| blk::deposit_record(&s.asset, s.dep, &s.body, f.data.amounts[0]));
         let spend = SpendIn { publics: f.publics, proof: payload[f.proof.0..f.proof.1].to_vec(), data: f.data.clone() };
@@ -615,6 +654,15 @@ impl<R: Relation> Leader<R> {
         // (refused as asked, not for good: the same spend may come again without it)
         if announce.is_some() && !matches!(e.spend.data.dest, Dest::Address(_)) {
             return Err("an announcement goes with an exit to an address".into());
+        }
+        if e.keys.iter().any(|k| self.node.spent(k)) {
+            if let Some(r) = self.matched_effects(&e) {
+                self.receipt(&id, r.clone());
+                return Ok(r);
+            }
+            let why = "a note it spends, or its deposit, is spent".to_string();
+            self.refuse(&id, why.clone());
+            return Err(why);
         }
         e.announce = announce;
         if self.pending.iter().any(|p| p.keys.iter().any(|k| e.keys.contains(k))) {
@@ -676,6 +724,9 @@ impl<R: Relation> Leader<R> {
     /// The bytes `force` takes for a spend, checked as a submitted spend is on its own.
     fn forced(&self, payload: &[u8], now: u64) -> Result<Value, String> {
         let e = self.parse(payload, now, None)?;
+        if e.keys.iter().any(|k| self.node.spent(k)) {
+            return Err("a note it spends, or its deposit, is spent".into());
+        }
         self.verified(&e)?;
         let deposit = (e.s.dep > 0).then(|| json!({ "shares": e.s.dep.to_string(), "amount": e.spend.data.amounts[0].to_string(), "body": hx(&e.s.body) }));
         Ok(json!({
@@ -686,9 +737,8 @@ impl<R: Relation> Leader<R> {
 
     /// Takes out of the mempool every spend no block could take at `time` (Ethereum's clock) on its own, every spend whose deposit may be
     /// reclaimed by then, and every spend that has waited past its time (`now`, this node's clock) for a deposit that was never made, each
-    /// refused with its reason; one whose new notes are among `landed` (it went in another way, through the queue) reads as landed at
-    /// `height`.
-    fn prune(&mut self, time: u64, now: u64, landed: &BTreeSet<[u8; 32]>, height: u64) {
+    /// refused with its reason unless the published effects match.
+    fn prune(&mut self, time: u64, now: u64) {
         let unfunded_secs = env_or("TACIT_NODE_UNFUNDED_SECS", UNFUNDED_SECS);
         // (receipts are set once every spend left is back in the mempool, so none of theirs is let go meanwhile)
         let (mut went, mut refused) = (vec![], vec![]);
@@ -702,12 +752,14 @@ impl<R: Relation> Leader<R> {
             };
             match why {
                 None => self.pending.push(e),
-                Some(_) if e.outputs.iter().any(|(l, _)| landed.contains(l)) => went.push(e.id),
-                Some(why) => refused.push((e.id, why)),
+                Some(why) => match self.matched_effects(&e) {
+                    Some(r) => went.push((e.id, r)),
+                    None => refused.push((e.id, why)),
+                },
             }
         }
-        for id in went {
-            self.receipt(&id, json!({ "id": id, "status": "landed", "height": height }));
+        for (id, r) in went {
+            self.receipt(&id, r);
         }
         for (id, why) in refused {
             self.refuse(&id, why);
@@ -787,7 +839,7 @@ impl<R: Relation> Leader<R> {
         if let Some(c) = b.get("caps").filter(|v| !v.is_null()) {
             self.set_caps(c)?;
         }
-        self.prune(time, now, &BTreeSet::new(), self.node.height());
+        self.prune(time, now);
         let first = self.node.state.queue_len;
         let known = |i: u64| self.queue.get(&i).cloned().ok_or(format!("queue entry {i} is not known"));
         let skipped: Vec<[u8; 32]> = (first..first + pass).map(|i| known(i).map(|(p, _)| blk::payload_hash(&p))).collect::<Result<_, _>>()?;
@@ -918,9 +970,8 @@ impl<R: Relation> Leader<R> {
         // (every deposit kept for a record taken in is one spend's, which no block takes again)
         self.deposits.retain(|(record, _), _| !published.deposits.contains(record));
         self.queue = self.queue.split_off(&self.node.state.queue_len);
-        let leaves: BTreeSet<[u8; 32]> = published.leaves.iter().copied().collect();
         let time = self.node.blocks.last().map_or(now, |b| b.out.time);
-        self.prune(time, now, &leaves, height);
+        self.prune(time, now);
         Ok(self.state())
     }
 
