@@ -1,9 +1,10 @@
 import { declinedWords } from '../wallet-prompts.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '../tab-key.js';
+import { addrView, addrFlat } from '../address-view.js';
 
 const TACIT_URL = '/tacit.js?cb=e3056418';
-const SECRET_URL = '/sats/secret.js?cb=745de626';
-const ETH_URL = '/sats/eth.js?cb=10eb1231';
+const SECRET_URL = '/sats/secret.js?cb=1d275a69';
+const ETH_URL = '/sats/eth.js?cb=c26890d7';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
 const SHARED_NET = 'tacit-network-v1';
@@ -638,13 +639,13 @@ function renderIdentity() {
   $('view-addr').href = `${T.NET.explorer}/address/${addr}`;
   const sp = silentAddress();
   const spEl = $('w-sp');
-  spEl.textContent = sp ? short(sp, 14) : 'unlock to show';
+  if (sp) spEl.innerHTML = addrView(sp, 14, 14); else spEl.textContent = 'unlock to show';
   spEl.title = sp || '';
   if (sp) spEl.dataset.full = sp; else delete spEl.dataset.full;
   show('copy-sp-wrap', !!sp);
   const st = stealthAddress();
   const stEl = $('w-st');
-  stEl.textContent = st ? short(st, 14) : '—';
+  if (st) stEl.innerHTML = addrView(st, 14, 14); else stEl.textContent = '—';
   stEl.title = st || '';
   if (st) stEl.dataset.full = st; else delete stEl.dataset.full;
   show('copy-st-wrap', !!st);
@@ -657,7 +658,7 @@ function renderIdentity() {
 function paintChip() {
   const pub = T?.wallet.pub;
   $('chip-dot').className = 'dot' + (pub ? ' on' : '');
-  $('chip-label').textContent = pub ? short(T.wallet.address(), 6) : knownWallet() ? 'Open wallet' : 'Sign in';
+  if (pub) $('chip-label').innerHTML = addrFlat(T.wallet.address(), 6, 6); else $('chip-label').textContent = knownWallet() ? 'Open wallet' : 'Sign in';
   $('chip').setAttribute('aria-label', pub ? `Wallet ${T.wallet.address()}` : $('chip-label').textContent);
 }
 function toWallet() {
@@ -1034,7 +1035,7 @@ function txLink(txid, n = 10) {
   const a = document.createElement('a');
   a.href = `${T.NET.explorer}/tx/${txid}`;
   a.target = '_blank'; a.rel = 'noopener noreferrer';
-  a.textContent = short(txid, n);
+  a.innerHTML = addrFlat(txid, n, n);
   return a;
 }
 
@@ -1092,7 +1093,8 @@ function renderFound() {
     const [txid, vout] = key.split(':');
     const li = document.createElement('li');
     const a = txLink(txid);
-    a.textContent = `${short(txid, 8)}:${vout}`;
+    a.innerHTML = addrFlat(txid, 8, 8);
+    a.append(`:${vout}`);
     const l = document.createElement('span'); l.append(a);
     const r = document.createElement('span'); r.textContent = amount;
     li.append(l, r);
@@ -1341,7 +1343,7 @@ async function poolStatus() {
     const s = await r.json();
     $('h').textContent = s.height ?? '—';
     $('n').textContent = s.leafCount ?? '—';
-    $('r').textContent = s.root ? s.root.slice(0, 10) + '…' + s.root.slice(-6) : '—';
+    if (s.root) $('r').innerHTML = addrView(String(s.root), 6, 10); else $('r').textContent = '—';
     $('st').textContent = s.halted ? 'paused' : 'replaying';
     $('dot').classList.toggle('on', !s.halted);
   } catch { $('st').textContent = 'offline'; $('dot').classList.remove('on'); }
@@ -1447,7 +1449,7 @@ function refreshCreateLabel() {
   show('btn-known', !!k);
   show('known-or', !!k);
   if (k) {
-    $('known-t').textContent = k.tacit ? `Continue as ${short(k.tacit, 7)}` : 'Continue with your Tacit wallet';
+    if (k.tacit) $('known-t').innerHTML = `Continue as ${addrFlat(k.tacit, 7, 7)}`; else $('known-t').textContent = 'Continue with your Tacit wallet';
     $('known-m').textContent = `Opens with ${viaKnown(k)}, the same key as on tacit.finance.`;
     b.classList.remove('primary');
     $('btn-create').classList.remove('primary');
