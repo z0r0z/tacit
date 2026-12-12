@@ -844,7 +844,12 @@ function paintNudge() {
 }
 function paintMode() {
   const k = kindOf(S.pay, S.get), slips = (k && k !== 'private' && !(k === 'pout' && isEth(S.get))) || (exiting() && S.pay !== S.get);
-  ROOT.classList.toggle('btc', S.btc); if ($('#btc')) $('#btc').hidden = !S.btc; $('.sw-foot').hidden = !slips;
+  ROOT.classList.toggle('btc', S.btc); if ($('#btc')) $('#btc').hidden = !S.btc;
+  const settings = $('.sw-settings');
+  if (settings) {
+    settings.hidden = !slips || S.btc || S.atomic || !!ATOM.waitP || !!FLOW || !!moveOf();
+    if (settings.hidden) settings.open = false;
+  } else $('.sw-foot').hidden = !slips;
   ROOT.classList.toggle('atom', S.atomic); if ($('#atomic')) $('#atomic').hidden = !S.atomic;
   ROOT.classList.toggle('lane-wait', !!ATOM.waitP);
   ROOT.querySelectorAll('.mode [data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === 'bitcoin' ? S.btc : b.dataset.mode === 'atomic' ? S.atomic : !S.btc && !S.atomic)));
@@ -859,9 +864,9 @@ function paintSides() {
   let pay = shownAt(S.pay, atOf('pay')), get = shownAt(S.get, atOf('get'));
   if (FLOW === 'shield' && get && pay) get = { ...get, sym: S.get === 'teth' ? 'ETH' : isEth(S.pay) ? get.sym : pay.sym };
   if (FLOW === 'withdraw' && get && pay) pay = { ...pay, sym: get.sym };
-  setHtml($('#pay-coin'), `${coin(pay)}${esc(pay.sym)}<span class="car" aria-hidden="true">▾</span>`);
+  setHtml($('#pay-coin'), `${coin(pay)}${esc(pay.sym)}<span class="car" aria-hidden="true"></span>`);
   $('#pay-coin').setAttribute('aria-label', `Pay with ${pay.sym}. Choose another`);
-  setHtml($('#get-coin'), `${coin(get)}${esc(get.sym)}<span class="car" aria-hidden="true">▾</span>`);
+  setHtml($('#get-coin'), `${coin(get)}${esc(get.sym)}<span class="car" aria-hidden="true"></span>`);
   $('#get-coin').setAttribute('aria-label', `Get ${get.sym}. Choose another`);
   const payPriv = S.inP, out = (!moveOf() && kindOf(S.pay, S.get) === 'pout') || exiting(), inPriv = S.outP;
   if (out && !S.toAsked && ((exiting() && !intoPool()) || (!S.to && !S.toBad && !W.account && !intoPool()))) { S.toOpen = true; S.toAsked = true; }
@@ -1008,6 +1013,10 @@ function quotePaint() {
     if (laterOn(kind)) { }
     else if (!r.priv || (r.pout && !isEth(S.get))) lines.push(['At least', `${tidy(amtFmt(one ? one.wrap : r.min ?? (r.out * BigInt(10000 - S.slip)) / 10000n, get.dec))} ${get.sym}`]);
     else if (r.priv && !r.pout) lines.push(['At least', `${tidy(amtFmt(poolFloor(r.out / scOf(S.get), S.slip, poolNet(q)) * scOf(S.get), get.dec))} ${get.sym}`]);
+    if (H.settings && (q.pools?.length || !$('.sw-settings').hidden)) {
+      const tolerance = r.priv && q.pools?.length ? Math.max(S.slip, poolSlipBps(poolNet(q))) : S.slip;
+      lines.push(['Slippage tolerance', slipLabel(tolerance)]);
+    }
     if (r.sell?.rest > 0n) lines.push(['Plus', `about ${tidy(amtFmt(r.sell.rest, 18))} WETH`]);
     if (one?.back > 0n) lines.push(['Back to wallet', `about ${tidy(amtFmt(one.back, get.dec))} ${get.sym}, public`, '', `Exactly the “At least” amount goes into the pool as your private note. What the swap pays above it comes back to your wallet in the same transaction, not private, and so does any ETH it does not spend.`]);
     const routed = r.agg || r.sv ? (q.rows || []).length < 2 : r.any?.hop || r.sell || r.buy || r.pin || r.zap || r.via || r.hop;
@@ -1716,7 +1725,40 @@ function readFee() {
 }
 const amountWord = (amt, dec) => (/^\s*\d*[.,]\d+\s*$/.test(String(amt || '')) && String(amt).split(/[.,]/)[1].trim().length > dec ? `At most ${dec} decimals` : 'Enter an amount');
 const eth2 = (wei) => { const n = Number(wei) / 1e18; return tidy(n >= 1 || !(n > 0) ? n.toFixed(2) : n.toFixed(Math.min(18, 1 - Math.floor(Math.log10(n))))); };
-const LATER_TIP = 'Deposit now into a private pool and swap out later, so nothing onchain links your wallet to where the tokens go.';
+function infoTip(id, label, text) {
+  return `<button type="button" class="sw-info" id="${id}-help" aria-label="${esc(label)}" aria-describedby="${id}-tip" aria-expanded="false" aria-controls="${id}-tip"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path stroke-linecap="round" d="M10 9v5M10 6v.2"/></svg></button>
+      <span class="sw-tip" id="${id}-tip" role="tooltip" hidden>${esc(text)}</span>`;
+}
+
+let activeInfo;
+function wireInfo(id) {
+  const help = $('#' + id + '-help'), tip = $('#' + id + '-tip');
+  let pinned = false;
+  const close = () => {
+    pinned = false;
+    tip.hidden = true;
+    help.setAttribute('aria-expanded', 'false');
+    if (activeInfo?.help === help) activeInfo = null;
+  };
+  const open = () => {
+    if (activeInfo?.help !== help) activeInfo?.close();
+    activeInfo = { help, close };
+    tip.hidden = false;
+    help.setAttribute('aria-expanded', 'true');
+  };
+  help.onpointerenter = e => { if (e.pointerType === 'mouse') open(); };
+  help.onpointerleave = e => { if (e.pointerType === 'mouse' && !pinned && !help.matches(':focus-visible')) close(); };
+  help.onfocus = () => { if (help.matches(':focus-visible')) open(); };
+  help.onblur = close;
+  help.onclick = () => {
+    if (pinned) return close();
+    help.focus({ preventScroll: true });
+    pinned = true;
+    open();
+  };
+}
+
+const LATER_TIP = 'Deposit into a private pool now and swap later. This makes it harder to link your wallet to the recipient. Timing and amounts can still give clues.';
 function paintLater(q, r, kind) {
   const pre = laterFits(kind) && !(Number(S.amt) > 0) && !q;
   const el = $('#later'), fits = laterFits(kind) && (!!r || !!q?.busy || (LATER.on && !!q?.lt) || pre);
@@ -1729,10 +1771,14 @@ function paintLater(q, r, kind) {
   if (el.dataset.k !== k) {
     el.dataset.k = k;
     el.classList.toggle('on', LATER.on);
-    el.innerHTML = `<button type="button" class="tgl" id="later-on" role="switch" aria-checked="${LATER.on}" title="${esc(LATER_TIP)}"><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><span class="tg-t"><b>Swap privately</b><small>${LATER.on ? 'your wallet and the address are not linked' : 'hides where it goes'}</small></span><span class="pill" aria-hidden="true"></span></button>`
+    el.innerHTML = `<div class="privacy-row">
+      <button type="button" class="tgl" id="later-on" role="switch" aria-checked="${LATER.on}" aria-describedby="privacy-tip"><svg class="tk sm" aria-hidden="true"><use href="#tk-peth"/></svg><b>Swap privately</b><span class="pill" aria-hidden="true"></span></button>
+      ${infoTip('privacy', 'How private swaps work', LATER_TIP)}
+    </div>`
       + (LATER.on && !pre ? (viaRow ? viaHtml(th) : '') + (gasRow ? gasHtml(dw) : '')
         + `<div class="buf" title="Deposit more than you swap, so the deposit and the swap do not match. What is not swapped stays yours, private in the pool."><span>Blur the amount<small> · the extra stays yours</small></span><input type="range" id="later-x" min="5" max="100" step="5" value="${LATER.pct}" aria-label="How much more to deposit than you swap, so the two do not match; the extra stays yours, private"><b id="later-xv"></b></div>`
         + `<ol class="st pre" aria-label="How it goes"><li><i class="mk" aria-hidden="true">1</i><span>Deposit <b id="later-dep"></b></span></li><li><i class="mk" aria-hidden="true">2</i><span>Wait</span></li><li><i class="mk" aria-hidden="true">3</i><span>Swap</span></li>${laterPool() && laterDest().kind !== 'address' ? '<li><i class="mk" aria-hidden="true">4</i><span>Private</span></li>' : ''}</ol><p class="later-note" id="later-note"></p>` : '');
+    wireInfo('privacy');
   }
   if (!LATER.on || pre) return;
   if (viaRow) viaPaint(th, hopOn);
@@ -2191,7 +2237,7 @@ function paintExit() {
   if (r) {
     const inAmt = Number(q.wei) / 10 ** pay.dec, outAmt = Number(r.out) / 10 ** get.dec, dest = exitDest();
     if (S.pay !== S.get && inAmt > 0 && outAmt > 0) lines.push(['Price', (outAmt >= inAmt) !== !!S.pxFlip ? `1 ${pay.sym} = ${sig(outAmt / inAmt)} ${get.sym}` : `1 ${get.sym} = ${sig(inAmt / outAmt)} ${pay.sym}`, '', '', null, 'px-flip']);
-    if (S.pay !== S.get) { lines.push(['At least', `${tidy(amtFmt(r.min, get.dec))} ${get.sym}`]); lines.push(['Route', routeCell(r.name, r)]); }
+    if (S.pay !== S.get) { lines.push(['At least', `${tidy(amtFmt(r.min, get.dec))} ${get.sym}`]); if (H.settings) lines.push(['Slippage tolerance', slipLabel(S.slip)]); lines.push(['Route', routeCell(r.name, r)]); }
     lines.push(['Chain sees', exitOf()?.wallet ? `your ${tidy(amtFmt(q.wei, pay.dec))} ${pay.sym} swapped into a pool deposit, not whose it is` : intoPool() ? `a swap into a pool deposit, not whose it is` : htmlVal(`${esc(get.sym)} to ${dest ? whoH(dest) : 'the address'}, not from whom`)]);
     if (q.arrives != null && q.arrives > 0n) lines.push(['Arrives', `about ${tidy(amtFmt(q.arrives, get.dec))} ${get.sym}, private`, '', 'A little under the least above, less the relay’s fee of that pool for completing the deposit']);
     const fu = q.fee != null ? usdOf(S.pay, q.fee) : null;
@@ -2728,7 +2774,12 @@ let PKKIND = null;
 function openPicker(side, again = false, trigger = null, animate = false) {
   const keptDrawer = again ? pkDrawer : null;
   pkClose?.({ keep: true, keepDrawer: !!keptDrawer });
-  if (!again) { PKKIND = null; pkOpener = trigger; }
+  if (!again) {
+    PKKIND = null;
+    pkOpener?.setAttribute('aria-expanded', 'false');
+    pkOpener = trigger;
+    pkOpener?.setAttribute('aria-expanded', 'true');
+  }
   if (!TL.at) loadList().then(() => {
     if ($('#pk').hidden || $('#pk').hasAttribute('data-picker-exiting') || pkSide !== side || !TL.rows.length) return;
     const a = document.activeElement, v = $('#pk-q')?.value || '', k = $('#pk').contains(a) ? (a.id === 'pk-q' ? 'q' : a.dataset?.k || (a.classList.contains('pk-x') ? 'x' : '')) : '';
@@ -2817,6 +2868,7 @@ function openPicker(side, again = false, trigger = null, animate = false) {
     pk.hidden = true;
     pk.innerHTML = '';
     const opener = drawer && pkOpener?.isConnected ? pkOpener : $(side === 'pay' ? '#pay-coin' : '#get-coin');
+    pkOpener?.setAttribute('aria-expanded', 'false');
     pkOpener = null;
     if (!quiet) opener.focus({ preventScroll: !!drawer });
   };
@@ -3066,13 +3118,24 @@ function setFlow(f) {
   S.amt = fitAmt(S.amt);
   S.q = null; S.mq = null; changed(); paint(); requote(true);
 }
-function slipPaint() { $('#slip').innerHTML = [10, 50, 100, 300].map((b) => `<button type="button" data-slip="${b}" aria-pressed="${S.slip === b}">${b / 100}%</button>`).join(''); }
+const slipLabel = bps => `${bps / 100}%`;
+function slipPaint() {
+  const slip = $('#slip');
+  if (!slip.childElementCount) slip.innerHTML = [10, 50, 100, 300].map(b => `<button type="button" data-slip="${b}">${slipLabel(b)}</button>`).join('');
+  for (const button of slip.children) button.setAttribute('aria-pressed', String(Number(button.dataset.slip) === S.slip));
+  const gear = $('.sw-settings summary');
+  if (gear) {
+    gear.toggleAttribute('data-custom', S.slip !== 50);
+    gear.title = `Swap settings · Slippage tolerance ${slipLabel(S.slip)}`;
+    gear.setAttribute('aria-label', gear.title);
+  }
+}
 const farmsSoon = () => { if (!S.farms) readFarms().then(() => { if ((S.inP || S.outP) && S.q?.pools) paintQuote(); }, () => {}); };
 let lane = null, laneP = null, POOLASK = false;
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=a4010f11').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=33e3fcd7').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, onView: changed, market: () => ({ perEth: S.px.perEth ?? null, ethUsd: S.px.ethUsd ?? null }), readMarket: () => readPrices(), from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (POOLASK) { POOLASK = false; lane.view('pool'); }
     if (S.btc) await lane.show();
@@ -3106,7 +3169,7 @@ function paintAtomic() {
 }
 async function openAtomic() {
   try {
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=7992c7c5'), import('/btc/add-eth.js?cb=f47cef4d'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=63bf7e00'), import('/btc/add-eth.js?cb=f47cef4d'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3182,7 +3245,16 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
   <div class="rows" id="rows" role="radiogroup" aria-label="Route" hidden></div>
   <dl class="rcpt" id="rcpt" hidden></dl>
   ${o.moves ? '<div class="hx-pts" id="hx-pts" hidden></div><div class="hx-have" id="hx-have" hidden></div>' : ''}
-  <div class="later" id="later" hidden></div>
+  ${o.settings ? '<div class="sw-controls">' : ''}<div class="later" id="later" hidden></div>${o.settings ? `<details class="sw-settings" hidden>
+    <summary aria-label="Swap settings"><span class="settings-icon" aria-hidden="true"></span></summary>
+    <div class="sw-options">
+      <strong>Swap settings</strong>
+      <div class="slip-help">Slippage tolerance
+        ${infoTip('slip', 'How slippage tolerance works', 'How far the price can move against you before the swap stops. Private pools can use a higher tolerance. Check the quote before confirming.')}
+      </div>
+      <div class="slip" id="slip" role="group" aria-label="Slippage tolerance"></div>
+    </div>
+  </details></div>` : ''}
   <div class="act">
     <div id="ackbox"></div>
     <button class="go" id="go" type="button" disabled>Enter an amount</button>
@@ -3190,12 +3262,34 @@ const markup = (o) => `<p class="sr" id="sw-live" role="status" aria-live="polit
     ${o.moves ? '<div class="mv-st" id="mv-st"></div><p class="flow-tip" id="flow-tip" hidden></p>' : ''}
     ${o.moves ? `<button class="cp" id="copy" type="button" title="Copy link" aria-label="Copy link" hidden>${CP_ICON}</button>` : ''}
   </div>
-  <div class="sw-foot"><span>Slippage</span><span class="slip" id="slip" role="group" aria-label="Slippage"></span></div>
+  ${o.settings ? '' : `<div class="sw-foot"><span>Slippage</span><span class="slip" id="slip" role="group" aria-label="Slippage"></span></div>`}
   <div class="steps" id="steps" hidden></div>
   ${o.recent === false ? '' : '<details class="recent" id="recent" hidden><summary>Recent swaps</summary><ol id="recent-l"></ol></details>'}
   <div class="pk" id="pk" hidden></div>`;
 
 function wire() {
+  document.addEventListener('pointerdown', e => {
+    if (activeInfo && !activeInfo.help.contains(e.target)) activeInfo.close();
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !activeInfo) return;
+    if (activeInfo.help.getClientRects().length) e.stopPropagation();
+    activeInfo.close();
+  }, true);
+  const settings = $('.sw-settings');
+  if (settings) {
+    wireInfo('slip');
+    const dismiss = e => { if (settings.open && !settings.contains(e.target)) settings.open = false; };
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('focusin', dismiss);
+    settings.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && settings.open) {
+        e.stopPropagation();
+        settings.open = false;
+        settings.querySelector('summary').focus();
+      }
+    });
+  }
   $('#later').addEventListener('click', (e) => {
     const via = e.target.closest('[data-via]');
     if (via && !via.disabled) { LATER.via = via.dataset.via; paint(); return; }

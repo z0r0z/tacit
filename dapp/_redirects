@@ -62,8 +62,12 @@
 /build    /build/    301
 /docs/chain    /docs/chain/    301
 /docs/btc    /docs/btc/    301
-/swap     /     301
-/swap/*   /     301
+/swap  /swap/index.html  200
+/send  /send/index.html  200
+/request  /request/index.html  200
+/link  /link/index.html  200
+/shield  /shield/index.html  200
+/cross  /cross/index.html  200
 /splitter  /splitter/  301
 /pq  /pq/  301
 /relay  /relay/  301

@@ -108,6 +108,14 @@ try {
     ok((await remembered(page)) === 'test.wallet' && c.asked('eth_requestAccounts') === 1, `the record names the wallet, not an account (${await remembered(page)})`);
     await page.close();
   }
+  for (const path of ['/swap', '/send', '/request', '/link', '/shield', '/cross']) {
+    c.calls.length = 0;
+    const { page, errors } = await open(c.ctx, path);
+    ok(await showing(page, 'front', SHORT_A) && c.asked('eth_requestAccounts') === 0 && c.asked('personal_sign') === 0,
+      `${path} restores the connected account without prompting or signing`);
+    ok(!errors.length, `${path} restores without errors`);
+    await page.close();
+  }
   for (const k of ['front', 'hub', 'eth', 'keeper']) {
     c.calls.length = 0;
     const { page, errors, blocked } = await open(c.ctx, PAGES[k].path);

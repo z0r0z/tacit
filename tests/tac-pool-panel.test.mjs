@@ -66,7 +66,7 @@ const tp = makeTacPool({
   mods: { secret: S, claim: C, sats: { mount: (box) => { box.textContent = 'sats panel'; } } },
 });
 const host = document.getElementById('host');
-const $ = (id) => host.querySelector('#' + id);
+const $ = (id) => document.getElementById(id);
 const st = (id) => ($(id) || document.getElementById(id))?.textContent || '';
 const click = async (id) => { ($(id) || document.getElementById(id)).click(); await settle(); };
 const type = (id, v) => { const i = $(id); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -89,7 +89,7 @@ assert.ok(calls.sync.length >= 1 && calls.sync.every((c) => c.w === pw && c.t ==
   assert.equal(calls.hist.length, 1);
   assert.equal(calls.hist[0].w, pw); assert.equal(calls.hist[0].n, notes.length, 'read from all of the wallet’s notes');
   assert.deepEqual(calls.hist[0].o, { relayFund: 'bc1qrelayfund' }, 'with the relay’s funding address, to tell its fee output apart');
-  const rows = [...$('tp-hist').querySelectorAll('.kv')].map((r) => r.textContent.replace(/\s+/g, ' ').trim());
+  const rows = [...$('tp-hist').querySelectorAll('.kv')].map((r) => r.textContent.replace(/tacitscan ↗$/, '').replace(/\s+/g, ' ').trim());
   assert.equal(rows.length, 4);
   assert.match(rows[0], /^Jan 15 · Taken out for sale, to bc1qzwnfncdg…ttg50z\s*−987\.07564851 TAC\s*1a1a1a1a1a…$/);
   assert.match(rows[1], /^Jan 14 · Shielded\s*\+987 TAC\s*6161616161…$/);
@@ -135,9 +135,18 @@ assert.equal(calls.pay[0].poolWallet, pw, 'paid from the key’s pool wallet');
 assert.equal(calls.pay[0].to, 'tacit1someone');
 assert.equal(calls.pay[0].amount, 10n * TAC);
 assert.equal(calls.pay[0].maxFee, (2n * TAC * 5n) / 4n, 'a fee up to a quarter over the one shown goes through');
-assert.match(st('tp-st-send'), /Sent 10 TAC in aaaaaaaaaa…\. The relay posted it/);
+assert.match(st('tp-st-send'), /Sent 10 TAC in aaaaaaaaaa…tacitscan ↗\. The relay posted it/);
 
 // A claim link: its secret is kept on this device before the payment, then listed with its link
+const form = document.createElement('div');
+for (const id of ['tp-claim-amt', 'tp-claim-pin', 'tp-claim-go', 'tp-st-claim-make', 'tp-links']) {
+  const slot = document.createElement('span');
+  slot.dataset.claimField = id;
+  form.append(slot);
+}
+tp.mountClaimForm(form);
+document.body.append(form);
+assert.ok(form.contains($('tp-claim-go')));
 type('tp-claim-amt', '5');
 await click('tp-claim-go');
 assert.equal(calls.create.length, 1);
@@ -202,14 +211,14 @@ assert.equal($('tp-wait').hidden, true, 'nothing to say while every shield is jo
 refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: '' }];
 await click('tp-refresh');
 assert.equal($('tp-wait').hidden, false);
-assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. It confirmed in Bitcoin in block 977900, and the pool has read that block and holds no note from it\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. It confirmed in Bitcoin in block 977900, and the pool has read that block and holds no note from it\. Transaction dddddddddd…tacitscan ↗ · ask in the Tacit Discord/);
 assert.ok($('tp-wait').querySelector(`a[href="https://mempool.space/tx/${'dd'.repeat(32)}"]`), 'it links the transaction');
 assert.equal(tp.totals().refused.length, 1);
 assert.doesNotMatch(st('tp-bal'), /joining/, 'and the refused amount is not counted as on its way');
 // with the pool's reason: it is said instead of the guess that the pool holds no note
 refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: 'The pool did not accept the TAC note it spent as a valid note of this asset.' }];
 await click('tp-refresh');
-assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. The pool did not accept the TAC note it spent as a valid note of this asset\. It confirmed in Bitcoin in block 977900\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. The pool did not accept the TAC note it spent as a valid note of this asset\. It confirmed in Bitcoin in block 977900\. Transaction dddddddddd…tacitscan ↗ · ask in the Tacit Discord/);
 assert.doesNotMatch(st('tp-wait'), /holds no note/);
 refusedNow = [];
 await click('tp-refresh');

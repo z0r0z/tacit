@@ -99,7 +99,8 @@ export function makeTacPool(ctx) {
   let relayFund = null, histOpen = false, hist = null;   // the relay's funding address; the wallet's pool history, read when asked for
   let feedKept = null, shieldedP = null;
 
-  const q = (id) => host?.querySelector(`#${id}`) || document.getElementById(id);
+  const claimFields = new Map();
+  const q = (id) => claimFields.get(id) || host?.querySelector(`#${id}`) || document.getElementById(id);
   const mods = ctx.mods || {};
   const loadSecret = () => (S ? Promise.resolve(S) : (mods.secret ? Promise.resolve(mods.secret) : import(SECRET_URL)).then((m) => (S = m)));
   const loadClaim = () => (C ? Promise.resolve(C) : (mods.claim ? Promise.resolve(mods.claim) : import(CLAIM_URL)).then((m) => (C = m)));
@@ -876,6 +877,14 @@ export function makeTacPool(ctx) {
 
   return {
     mount,
+    mountClaimForm(root) {
+      for (const slot of root.querySelectorAll('[data-claim-field]')) {
+        const id = slot.dataset.claimField, field = q(id);
+        claimFields.set(id, field);
+        for (const child of field.querySelectorAll('[id]')) claimFields.set(child.id, child);
+        slot.replaceWith(field);
+      }
+    },
     // opened by the page (not by mount, which runs for every visitor): a signed-in key's sale keys are read from here on, so the line
     // under the balance does not wait for the To sats tab
     show: (k, sub = null) => { opened = true; pick(k, sub); if (unlocked()) mountSats(); },

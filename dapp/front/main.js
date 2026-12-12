@@ -195,6 +195,24 @@ const NFC = new Map(), DTFC = new Map();
 const nfmt = (o) => { const k = JSON.stringify(o); let f = NFC.get(k); if (!f) NFC.set(k, f = new Intl.NumberFormat('en-US', o)); return f; };
 const dfmt = (d, o) => { if (Number.isNaN(d.getTime())) return 'Invalid Date'; const k = JSON.stringify(o); let f = DTFC.get(k); if (!f) DTFC.set(k, f = new Intl.DateTimeFormat('en-GB', o)); return f.format(d); };
 function runCount(el) {
+  if (el.dataset.num === 'tx') {
+    const slots = [...el.children];
+    const target = Number(el.textContent.replace(/,/g, ''));
+    if (!slots.length || !(target > 0)) return;
+    const start = performance.now();
+    const tick = t => {
+      if (!slots[0].isConnected) return;
+      const k = Math.max(0, Math.min(1, (t - start) / 900));
+      const digits = Math.round(target * (1 - (1 - k) ** 3)).toLocaleString('en-US').padStart(slots.length);
+      slots.forEach((slot, i) => {
+        slot.style.visibility = digits[i] === ' ' ? 'hidden' : '';
+        if (digits[i] !== ' ') slot.textContent = digits[i];
+      });
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    return;
+  }
   const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/\d/.test(n.nodeValue) && !n.parentElement.closest('small, .boost') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) }).nextNode();
   const m = node?.nodeValue.match(/^(\D*)(\d[\d,]*(?:\.\d+)?)([\s\S]*)$/), target = m ? Number(m[2].replace(/,/g, '')) : 0;
   if (!(target > 0)) return;
@@ -1874,7 +1892,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=1cc2c952').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=2fd0c400').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -2579,6 +2597,25 @@ const walletStatusStep = (step, info, name) => {
 const walletStatusStart = (method) => method === 'eth' ? walletStatusStep('account')
   : [method === 'passkey' ? 'Waiting for your passkey' : method === 'local' ? 'Opening your wallet' : 'Waiting for your wallet',
     SIGN_FIRST[method] || 'Open your wallet to respond to the request.'];
+function transitionHeight(el, from, clip = false) {
+  const running = el.getAnimations?.().find(a => a.id === 'surface-height');
+  if (running) {
+    if (from) from = el.getBoundingClientRect().height;
+    running.cancel();
+  }
+  const to = el.getBoundingClientRect().height;
+  if (from && to && Math.abs(to - from) >= 1 && el.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const style = getComputedStyle(el);
+    const time = style.getPropertyValue('--motion-resize-duration').trim();
+    const duration = parseFloat(time) * (time.endsWith('ms') ? 1 : 1000);
+    if (!(duration > 0)) return to;
+    const frame = height => ({ blockSize: `${height}px`, ...(clip ? { overflow: 'clip' } : {}) });
+    el.animate([frame(from), frame(to)], {
+      id: 'surface-height', duration, easing: style.getPropertyValue('--motion-resize-ease').trim(),
+    });
+  }
+  return to;
+}
 function animateWalletState(el, direction = 0) {
   if (!el?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   for (const animation of el.getAnimations()) if (animation.id === 'wallet-state') animation.cancel();
@@ -2635,9 +2672,7 @@ function wireSignIn(root, id, after) {
     };
     const setView = (view, focus, direction = 1) => {
       if (signing) return;
-      const resize = dialog.open && dialog.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const from = resize ? dialog.getBoundingClientRect().height : 0;
-      dialog.getAnimations?.().find((animation) => animation.id === 'wallet-height')?.cancel();
+      const from = dialog.open ? dialog.getBoundingClientRect().height : 0;
       for (const panel of views) panel.hidden = panel !== view;
       status.replaceChildren();
       clearProviderBadge();
@@ -2648,13 +2683,7 @@ function wireSignIn(root, id, after) {
         syncImport();
       }
       paintView();
-      if (from) {
-        const to = dialog.getBoundingClientRect().height;
-        if (Math.abs(to - from) >= 1) dialog.animate(
-          [{ blockSize: `${from}px` }, { blockSize: `${to}px` }],
-          { id: 'wallet-height', duration: 180, easing: getComputedStyle(dialog).getPropertyValue('--ease').trim() },
-        );
-      }
+      transitionHeight(dialog, from);
       focus.focus({ preventScroll: true });
       animateWalletState(view, direction);
     };
@@ -3135,8 +3164,8 @@ const SECV = { hash: '' };
 const PF_HUE = { private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
 const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isFinite(g.usd) && g.usd > 0);
 const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
-const PF_ACTS = { tac: [['Send', '/#/payments/send'], ['Bridge', '/#/chains/bridge'], ['Swap', '/#/defi/swap'], ['Stake', '/tac/?v=stake#private']], eth: [['Send', '/#/payments/send'], ['Make private', '/#card=shield'], ['Swap', '/#/defi/swap']],
-  btc: [['Send', '/#/payments/send'], ['Lock for cBTC', '/vault/#btc']], usd: [['Send', '/#/payments/send'], ['Move', '/#card=shield']] };
+const PF_ACTS = { tac: [['Send', '/send'], ['Bridge', '/#/chains/bridge'], ['Swap', '/swap'], ['Stake', '/tac/?v=stake#private']], eth: [['Send', '/send'], ['Make private', '/#card=shield'], ['Swap', '/swap']],
+  btc: [['Send', '/send'], ['Lock for cBTC', '/vault/#btc']], usd: [['Send', '/send'], ['Move', '/#card=shield']] };
 function pfPageView() {
   const groups = DASH.groups || [], w = DASH.worth, pf = byAsset(groups, { kind: dashKind });
   const isTac = (r) => r.key === 'tac' || r.key === 'tacpub', tacRows = groups.reduce((n, g) => n + g.rows.filter(isTac).length, 0);
@@ -3191,6 +3220,7 @@ function paintPfPage() {
 }
 const SEC_TITLE = { payments: 'payments', defi: 'defi', tac: '$TAC', chains: 'chains', menu: 'more' };
 function viewTitle() {
+  if (document.documentElement.dataset.page === 'swap' && !PFP.on) { document.title = 'tacit ' + paymentAction(); return; }
   const sec = (document.documentElement.dataset.sec || '').split('/')[0];
   document.title = `tacit ${SEC_TITLE[sec] || (PFP.on ? 'portfolio' : TACP.on ? 'TAC' : document.documentElement.dataset.page === 'spx' ? 'SPX' : 'defi')}`;
 }
@@ -3577,7 +3607,7 @@ if ('ResizeObserver' in window) {
   fit.observe(walletSheetContent);
 }
 walletSheetDialog.addEventListener('close', () => {
-  walletSheetDialog.getAnimations?.().find((animation) => animation.id === 'wallet-height')?.cancel();
+  walletSheetDialog.getAnimations?.().find((animation) => animation.id === 'surface-height')?.cancel();
   const key = $('#ws-entry #ws-hex');
   if (key) clearField(key);
 });
@@ -10783,7 +10813,18 @@ function paintNums(p) {
   const els = $$('[data-nums]');
   for (const el of els) el.hidden = !p?.v;
   if (!p?.v) return;
-  for (const b of $$('[data-num]')) { b.textContent = p.v[b.dataset.num] ?? '—'; countUp(b); }
+  for (const b of $$('[data-num]')) {
+    const value = p.v[b.dataset.num] ?? '—';
+    if (b.dataset.num === 'tx' && /^[\d,]+$/.test(value)) {
+      b.replaceChildren(...Array.from(String(value), char => {
+        const slot = document.createElement('span');
+        slot.textContent = char;
+        if (char !== ',') slot.className = 'digit';
+        return slot;
+      }));
+    } else b.textContent = value;
+    countUp(b);
+  }
   (window.requestIdleCallback || setTimeout)(() => { const asOf = `As of ${dfmt(new Date(p.at), { dateStyle: 'medium', timeStyle: 'short' })}`; for (const el of els) el.title = asOf; });
 }
 const LEADER = new Map();
@@ -10871,8 +10912,10 @@ const HX = { tab: 'swap', flow: DEPOSITS_PAUSED ? null : 'shield', mode: 'swap',
 const HX_SWQ0 = HX.swq;
 const HXM = { key: null, cb: null, amt: '', all: '' };
 const HX_TABS = [['swap', 'Swap'], ['bridge', 'Bridge'], ['send', 'Send'], ['earn', 'Earn'], ['borrow', 'Borrow']];
-const HX_HEAD = [['shield', 'Shield'], ['swap', 'Swap'], ['send', 'Send'], ['earn', 'Earn'], ['more', 'More']];
-const HX_HEAD_W = [110, 91, 87, 88, 88];
+const SWAP_PAGE = document.documentElement.dataset.page === 'swap';
+const ACTION_TABS = SWAP_PAGE || location.pathname === '/';
+const HX_HEAD = ACTION_TABS ? [['shield', 'Shield'], ['swap', 'Swap'], ['send', 'Send'], ['bridge', 'Bridge']] : [['shield', 'Shield'], ['swap', 'Swap'], ['send', 'Send'], ['earn', 'Earn'], ['more', 'More']];
+const HX_HEAD_W = ACTION_TABS ? HX_HEAD.map(() => 1) : [110, 91, 87, 88, 88];
 const hxHeadVars = (i) => {
   const all = HX_HEAD_W.reduce((a, b) => a + b, 0), w = HX_HEAD_W[i] ?? 0, before = HX_HEAD_W.slice(0, Math.max(i, 0)).reduce((a, b) => a + b, 0);
   return [['--i', i], ['--bl', i < 0 ? -.2 : ((before + w * .3) / all).toFixed(4)], ['--bw', i < 0 ? .08 : (w * .4 / all).toFixed(4)]];
@@ -10893,9 +10936,10 @@ const spxKey = (k) => String(k).includes(SPX_A);
 const spxPooled = () => xtOf(`xp${SPX_A}`)?.pooled === true;
 const hxViaKey = () => (hxBrTo(HX.br) === 'private' ? 'shield' : HX_SH[HX.br]?.priv ? 'withdraw' : null);
 const hxHeadKey = () => (HX.tab === 'swap' ? HX.flow || 'swap' : HX.tab === 'bridge' && HX.via && hxViaKey() ? hxViaKey() : HX.tab === 'bridge' || HX.tab === 'borrow' ? 'more' : HX.tab);
-const hxTabKey = () => (hxHeadKey() === 'withdraw' ? 'shield' : hxHeadKey());
+const hxTabKey = () => ACTION_TABS && HX.tab === 'bridge' && !HX.via ? 'bridge' : (hxHeadKey() === 'withdraw' ? 'shield' : hxHeadKey());
 const hxTabWord = (k, word) => (k === 'shield' && (DEPOSITS_PAUSED || hxHeadKey() === 'withdraw') ? 'Withdraw' : SPXP && k === 'more' ? 'Bridge' : word);
 function hxSetTab(k) {
+  if (k !== 'send') HX.claim = false;
   if (DEPOSITS_PAUSED && k === 'shield') k = 'withdraw';
   HX.via = false;
   if (k === 'shield' || k === 'withdraw' || k === 'swap') { HX.tab = 'swap'; HX.flow = k === 'swap' ? null : k; }
@@ -11742,6 +11786,7 @@ function hxRcptChanged() {
   hxQuoteSoon(true);
 }
 function hxSendGo() {
+  if (HX.tab === 'send' && HX.claim) return;
   if (HX.ask) return hxAskGo();
   if (hxIsLp()) {
     const p = hxLpPool();
@@ -12564,6 +12609,7 @@ function hxTyped(now) {
   hxSub(); hxBalPaint(); hxQuoteSoon(now);
 }
 async function hxQuote() {
+  if (HX.tab === 'send' && HX.claim) return;
   hxNorm();
   if (HX.tab === 'swap' && !HXM.key) return;
   const my = ++HX.seq, units = hxUnits(), m = HX.mode, ethN = units ? Number(units) / 1e8 : 0;
@@ -13107,11 +13153,11 @@ function tbpLine(pub, notes) {
   if (!tbpOpen()) return '';
   const me = tbpOf(pub), units = Number(TBP.v.account?.units || 0), mine = Math.floor(Number(notes.reduce((s, n) => s + BigInt(n.amount), 0n)) / 1e5), back = tbpBack();
   if (me && TBP.joining) return html`<span class="hx-hv">Registering your tETH on Bitcoin…</span>`;
-  if (!me) return html`<span class="hx-hv">tETH held on Bitcoin earns TAC${tbpUntil()}: ${tbpSays(tbpRate(TBP.v, mine))}.${back?.open ? ` What you held there before ${back.first} earns for those days too, if you join by ${back.by}.` : ''} Joining shows Tacit’s points service the amounts of this wallet’s tETH notes on Bitcoin, and points are public. tETH put in the <a href="/swap/#pool">tETH/TAC pool</a> earns too.</span><span class="hx-do"><button class="link" type="button" data-btchold>Earn on my tETH</button></span>`;
+  if (!me) return html`<span class="hx-hv">tETH held on Bitcoin earns TAC${tbpUntil()}: ${tbpSays(tbpRate(TBP.v, mine))}.${back?.open ? ` What you held there before ${back.first} earns for those days too, if you join by ${back.by}.` : ''} Joining shows Tacit’s points service the amounts of this wallet’s tETH notes on Bitcoin, and points are public. tETH put in the <a href="/swap#pool">tETH/TAC pool</a> earns too.</span><span class="hx-do"><button class="link" type="button" data-btchold>Earn on my tETH</button></span>`;
   const credited = TBP.v.account?.creditedWei ? Number(BigInt(TBP.v.account.creditedWei) / 10n ** 14n) / 1e4 : 0, pend = me.pending || [];
   const proving = Number(TBP.v.account?.pending || 0) > 0 || notes.some((n) => pend.includes(xbId(n)) && !me.sent.includes(xbId(n)));
   const unsent = !TBP.sending && notes.some((n) => n.live !== false && !me.sent.includes(xbId(n)) && !pend.includes(xbId(n)));
-  return html`<span class="hx-hv">${units ? `Earning TAC${tbpUntil()} on ${fmt(BigInt(units) * 100_000n, 8, 3)} tETH held here (counted in steps of 0.001): ${tbpSays(tbpRate())}.${proving ? ' More starts once Bitcoin’s proof reaches it.' : ''}` : proving ? `Joined. Nothing more to do: your tETH starts earning once Bitcoin’s proof reaches it, usually within hours${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.` : `Joined. Your tETH starts earning the day after it registers${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.`}${back ? ` Days you held tETH there before ${back.first} are paid after ${back.by}.` : ''}${credited ? ` ${credited} TAC credited so far.` : ''}${unsent ? ' Newer notes register the next time you open this.' : ''} tETH put in the <a href="/swap/#pool">tETH/TAC pool</a> earns too.</span>${credited ? html`<span class="hx-do"><a class="link" href="#points">Claim your TAC</a></span>` : ''}`;
+  return html`<span class="hx-hv">${units ? `Earning TAC${tbpUntil()} on ${fmt(BigInt(units) * 100_000n, 8, 3)} tETH held here (counted in steps of 0.001): ${tbpSays(tbpRate())}.${proving ? ' More starts once Bitcoin’s proof reaches it.' : ''}` : proving ? `Joined. Nothing more to do: your tETH starts earning once Bitcoin’s proof reaches it, usually within hours${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.` : `Joined. Your tETH starts earning the day after it registers${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.`}${back ? ` Days you held tETH there before ${back.first} are paid after ${back.by}.` : ''}${credited ? ` ${credited} TAC credited so far.` : ''}${unsent ? ' Newer notes register the next time you open this.' : ''} tETH put in the <a href="/swap#pool">tETH/TAC pool</a> earns too.</span>${credited ? html`<span class="hx-do"><a class="link" href="#points">Claim your TAC</a></span>` : ''}`;
 }
 function hxHaveTb(el, pub, a = XA.teth) {
   const XB = xbOf(a), b = XB.pub === pub ? XB : null, looked = XB.asked === pub || !!b?.notes || xoJournaled(pub, a) || xbJournaled(pub, a);
@@ -13419,7 +13465,8 @@ function hxPick(sel, opener, animate = false) {
     if (j != null) { e.preventDefault(); rows[(j + rows.length) % rows.length].focus(); }
   };
   const away = (e) => { if (!card.contains(e.target)) close(); };
-  const close = () => { drawer?.release(); box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
+  opener.setAttribute('aria-expanded', 'true');
+  const close = () => { opener.setAttribute('aria-expanded', 'false'); drawer?.release(); box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
   card.__pkClose = close;
   card.__pkBals = () => {
     if (sel.id === 'hx-to') return;
@@ -13465,8 +13512,8 @@ function hxShareLink() {
 }
 const hxShareSync = () => {
   const b = $('#hx-copy'), u = hxShareLink();
-  if (b) b.hidden = !u;
-  if (!history.replaceState || !HX.routed || HX.tab === 'swap' || linkNow()) return;
+  if (b) b.hidden = !u || (ACTION_TABS && HX.tab === 'send');
+  if ((SWAP_PAGE && HX.tab === 'send') || homePreview() || !history.replaceState || !HX.routed || HX.tab === 'swap' || linkNow()) return;
   const h = u ? new URL(u).hash : /^#card=(earn|send|shield):/.test(location.hash) ? '' : location.hash;
   if (location.hash !== h) history.replaceState(null, '', location.pathname + location.search + h);
 };
@@ -13487,6 +13534,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => { if (e.target.closest('#hx-copy')) { const u = hxShareLink(); if (u) copy(u, 'Link copied'); } });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-hxcopy]'); if (b) copy(b.dataset.hxcopy, 'Link copied'); });
 function paintHxQ() {
+  if (HX.tab === 'send' && HX.claim) return;
   if (HX.tab === 'swap') { if (HXM.key) { if (HX.q?.warn) HX.mz?.querySelector('[data-short]')?.remove(); HXM.cb?.(HX.q); if (!HX.q?.busy) hxPtsPaint(HX.q || {}); hxHave(); } return; }
   const q = HX.q || {}, out = $('#hx-out');
   if (!$('#hx-panel')) return;
@@ -15194,7 +15242,7 @@ const hxNb = (t) => String(t ?? '').replace(/ · /g, '\u00a0· ');
 const HX_MEM = 'tacit-hx-card-v1', HX_AMT = 'tacit-hx-amt-v1';
 const hxSig = () => `${HX.tab}|${hxAmtKind()}`;
 const HX_PROMO = 'from=BTC&to=ETH', HX_PROMO_OFF = 'tacit-hx-promo-off-v1';
-const hxPromoOk = () => !SPXP && !TACP.on && !SWC.url && HX.tab === 'swap' && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
+const hxPromoOk = () => !SPXP && !TACP.on && !SWC.url && !HX.flow && HX.tab === 'swap' && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
 function hxPromoStart() {
   if (!hxPromoOk()) { if (document.documentElement.dataset.hxFirst === 'lane') delete document.documentElement.dataset.hxFirst; return; }
   SWC.promo = 'shown'; SWC.promoWas = { tab: HX.tab, flow: HX.flow };
@@ -15218,8 +15266,7 @@ function hxPromoShrink() {
   const go = () => {
     if (!root.dataset.hxFirst) return;
     const held = hx.offsetHeight; delete root.dataset.hxFirst;
-    const own = hx.offsetHeight;
-    if (held > own && !matchMedia('(prefers-reduced-motion: reduce)').matches) hx.animate([{ minHeight: `${held}px` }, { minHeight: `${own}px` }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    transitionHeight(hx, held, true);
   };
   if (hx.getBoundingClientRect().bottom > 0 || !('IntersectionObserver' in window)) return go();
   new IntersectionObserver((es, io) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); } }).observe(hx);
@@ -15251,10 +15298,33 @@ function hxAskFromUrl() {
     const q = new URLSearchParams(p); q.delete('amt'); HX.swq = q.toString();
   } catch { }
 }
+const ACTION_PATH = { swap: '/swap', send: '/send', request: '/request', claim: '/link', bridge: '/cross', shield: '/shield' };
 function hxUrl() {
+  let path = location.pathname;
   if (!history.replaceState) return;
   const u = new URLSearchParams(location.search), amt = u.get('amt');
-  for (const k of HX_QK) u.delete(k);
+  const legacyAction = u.get('action');
+  if (SWAP_PAGE) {
+    const action = paymentAction();
+    path = ACTION_PATH[action] || '/swap';
+    const paying = HX.tab === 'send';
+    const active = paying ? '/send' : path === '/cross' ? '/#/chains' : path;
+    $('.sn-earn:not(.sn-pay) summary')?.classList.toggle('here', active === '/shield' || active === '/swap');
+    $('.sn-pay summary')?.classList.toggle('here', paying);
+    for (const link of $$('.sn-pay a, .sm-p a[href="/request"], .sm-p a[href="/link"]')) {
+      if (paying && link.getAttribute('href') === path) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    for (const link of $$(':is(.sn, .bn) a:is([href="/swap"], [href="/shield"], [href="/#/chains"]), .bn a[href="/send"], .bn a[href="/#/menu"]')) {
+      if (link.getAttribute('href') === (active === '/#/chains' && link.closest('.bn') ? '/#/menu' : active)) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    u.delete('action');
+    viewTitle();
+  }
+  if (!SWAP_PAGE || path === '/swap' || (path !== location.pathname && ACTION_PATH[legacyAction] !== path)) {
+    for (const k of HX_QK) u.delete(k);
+  }
   if (HX.tab === 'swap' && amt && (SWC.touched || SWC.url)) u.set('amt', amt);
   if (HX.tab === 'swap' && !HX.flow && HX.swq !== HX_SWQ0 && (SWC.touched || SWC.url)) {
     const c = new URLSearchParams(HX.swq);
@@ -15263,7 +15333,7 @@ function hxUrl() {
   }
   const qs = u.toString(), want = qs ? `?${qs}` : '';
   const hash = HX.routed && HX.tab === 'swap' && /^#card=(earn|send|shield):(?!ether:0x)/.test(location.hash) ? '' : location.hash;
-  if (location.search !== want || location.hash !== hash) history.replaceState(null, '', location.pathname + want + hash);
+  if (location.pathname !== path || location.search !== want || location.hash !== hash) history.replaceState(null, '', path + want + hash);
 }
 function hxRememberAmt() { try { sessionStorage.setItem(HX_AMT, JSON.stringify({ sig: hxSig(), amt: HX.amt })); } catch { } }
 function hxRecall() {
@@ -15347,7 +15417,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=6886ce7d').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=f823b9a9').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -15421,8 +15491,9 @@ function hxLeadPaint() {
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'ether' ? 'ETH into a farm, privately. TAC every day.' : 'Private tETH into a farm. TAC every day.';
   else t = HX.tab === 'borrow' ? 'Lock BTC or deposit TAC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
   const way = hk === 'swap' && SWC.card?.atomic && !/^chains/.test(document.documentElement.dataset.sec || '') && SWC.card.params().get('from-at') === 'btc' ? 'No BTC? Swap on Ethereum' : '';
-  if (el.textContent === (way ? `${t} ${way}` : t)) return;
-  el.textContent = way ? `${t} ` : t;
+  if (SWAP_PAGE || homePreview()) t = '';
+  if (el.textContent === [t, way].filter(Boolean).join(' ')) return;
+  el.textContent = way && t ? `${t} ` : t;
   if (way) el.append(Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: way, onclick: hxEthSwap }));
 }
 // the card's own Ethereum swap: the pair it remembers, or its usual one when what it remembers is itself the Bitcoin lane
@@ -15433,6 +15504,55 @@ function hxEthSwap() {
   SWC.card.load(btc ? new URLSearchParams(HX_SWQ0) : kept);
 }
 function swcAsk() { if (SWC.ask && SWC.card?.busy) SWC.ask = null; else if (SWC.ask && SWC.card?.load(SWC.ask)) SWC.ask = null; }
+function homePreview() {
+  return location.pathname === '/' && !document.documentElement.dataset.sec &&
+    !PFP.on && !TACP.on && !transactionDialog.contains($('#hx')) && HX_HEAD.some(([key]) => key === hxTabKey()) &&
+    !(HX.tab === 'send' && HX.ask);
+}
+const PREVIEW_KEY = 'tacit-preview-v1';
+function openPreviewApp(mode) {
+  if (!homePreview() || (HX.tab === 'swap' && !SWC.card)) return;
+  if (hxTabKey() !== 'swap') {
+    const action = typeof mode === 'string' ? mode : hxTabKey();
+    const draft = HX.tab === 'swap' ? { flow: HX.flow, pair: SWC.card.params().toString() }
+      : HX.tab === 'send' ? { send: HX.send, rcpt: HX.rcpt, chain: HX.chain, amt: HX.amt }
+      : { br: HX.br, amt: HX.amt, via: HX.via };
+    try {
+      sessionStorage.setItem(PREVIEW_KEY, JSON.stringify({ action, draft, at: Date.now() }));
+    } catch {
+      toast('Allow session storage to carry your inputs into the app.', true);
+      return;
+    }
+    location.assign(ACTION_PATH[action] || '/swap');
+    return;
+  }
+  const p = SWC.card.params();
+  if (!p.has('from')) p.set('from', 'ETH');
+  if (!p.has('to')) p.set('to', 'TAC');
+  location.assign('/swap?' + p);
+}
+function takePreview(action) {
+  let saved;
+  try {
+    const raw = sessionStorage.getItem(PREVIEW_KEY);
+    sessionStorage.removeItem(PREVIEW_KEY);
+    saved = JSON.parse(raw);
+  } catch { return; }
+  if (!saved?.draft || saved.action !== action || !Number.isFinite(saved.at) || Date.now() - saved.at > 60000) return;
+  const d = saved.draft;
+  if (action === 'shield' && d.pair) {
+    hxSetTab(d.flow === 'withdraw' ? 'withdraw' : 'shield');
+    SWC.ask = new URLSearchParams(d.pair);
+    return;
+  }
+  if (['send', 'request', 'claim'].includes(action) && hxSendList().some(([key]) => key === d.send)) {
+    HX.send = d.send; HX.sendPick = true; HX.rcpt = String(d.rcpt || '');
+    if (DEVICE_CHAINS.some(c => c.chainId === d.chain)) HX.chain = d.chain;
+  } else if ((action === 'bridge' || action === 'shield') && hxBrSources().includes(d.br)) {
+    hxSetTab('bridge'); HX.br = d.br; HX.placePick = true; HX.via = !!d.via;
+  } else return;
+  HX.amt = typeof d.amt === 'string' && /^[\d.,]{1,24}$/.test(d.amt) ? d.amt : '';
+}
 function hxSwap() {
   const put = () => { const s = $('#hx-swap'); if (s && s !== SWC.el) { s.replaceWith(SWC.el); SWC.card?.requote?.(); } swcFlow(); swcAsk(); hxLeadPaint(); };
   if (SWC.el) return put();
@@ -15441,7 +15561,14 @@ function hxSwap() {
     if (!SWC.el) {
       SWC.el = Object.assign(document.createElement('div'), { id: 'hx-swap', className: 'hx-swap' });
       for (const ev of ['pointerdown', 'keydown']) SWC.el.addEventListener(ev, () => { SWC.touched = true; }, { once: true });
+      SWC.el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || !e.target.matches('#amt, #a-amt') || !homePreview()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openPreviewApp();
+      }, true);
       SWC.card = m.mountSwapCard(SWC.el, {
+        settings: SWAP_PAGE,
         wallet: swcWallet, W: swcW, copy: (t, d) => copy(t, d), connect: (o) => (o?.key ? hxSignIn() : connect({ key: false }).catch((e) => { if (e?.code !== 4001 && !/cancel/i.test(e?.message || '')) toast(errText(e), true); })), getUx, recent: false, moves: hxMoves,
         points: (act, eth) => { hxWantPoints(); const p = hxPts(act, eth); return p ? { pts: p.pts, floor: !p.known, why: p.why } : null; },
         key: { session: { get unlocked() { return !!S.key; }, get key() { return S.key; }, priv: walletPriv }, openKey: swcKey, wait: swcWait,
@@ -15546,6 +15673,7 @@ function hxHomeTitle() {
   if (title.textContent !== label) title.textContent = label;
   homeTransactionBack.hidden = !homeLauncher.hidden || !transactionDialog.hasAttribute('data-home-more');
   const panel = $('#hx-panel');
+  panel?.classList.toggle('swap-preview', homePreview());
   if (transactionDialog.contains(panel)) {
     panel.removeAttribute('role');
     panel.removeAttribute('aria-labelledby');
@@ -15728,6 +15856,7 @@ function paintHomePrices(v = TPX.v) {
 function hxHomePaint() {
   if (!HMH.home) return;
   const depositRow = $('#mh-deposits');
+  $('#hx-panel')?.classList.toggle('swap-preview', homePreview());
   const on = hxHomeOn(), was = !HMH.home.hidden;
   const pub = S.key?.pubHex ?? null;
   if (pub !== HMH.balancePub) {
@@ -15847,13 +15976,94 @@ function hxHomeInit() {
   };
 }
 
+function paymentAction() {
+  if (HX.tab !== 'send') return hxTabKey();
+  return HX.claim ? 'claim' : HX.ask ? 'request' : 'send';
+}
+
+let claimForm;
+function mountPaymentClaim(slot) {
+  if (claimForm) { slot.replaceWith(claimForm); return; }
+  tacPool().then(api => {
+    if (!slot.isConnected) return;
+    const form = document.createElement('div');
+    form.className = 'payment-claim';
+    mount(form, html`
+      <div class="f priv">
+        <div class="fh">You send<span class="where">Bitcoin pool</span></div>
+        <div class="fm"><span data-claim-field="tp-claim-amt"></span><span class="coin one">${hxIco('tac', 'tk')}TAC</span></div>
+        <div class="ff"><span data-claim-field="tp-claim-sats"></span><span data-claim-field="tp-claim-max"></span></div>
+      </div>
+      <div class="mid"><span class="arr" aria-hidden="true">↓</span></div>
+      <div class="f"><div class="fh">Claim link<button type="button" class="delivery" id="hx-address">Send to address</button></div>
+        <div class="fm"><span data-claim-field="tp-claim-pin"></span></div>
+      </div>
+      <p class="claim-note">Uses shielded TAC in the Bitcoin pool. Anyone with the link can claim it. If you add a PIN, share it separately.</p>
+      <span data-claim-field="tp-claim-go"></span>
+      <span data-claim-field="tp-st-claim-make"></span>
+      <span data-claim-field="tp-links"></span>`);
+    api.mountClaimForm(form);
+    const amount = $('#tp-claim-amt', form), pin = $('#tp-claim-pin', form);
+    amount.className = 'amt';
+    amount.setAttribute('aria-label', 'Shielded TAC to send by link');
+    amount.value = HX.amt;
+    amount.dispatchEvent(new Event('input'));
+    pin.type = 'password';
+    pin.className = 'addr';
+    pin.placeholder = 'Optional PIN · 6+ digits';
+    pin.setAttribute('aria-label', 'Optional PIN of six or more digits');
+    $('#tp-claim-go', form).className = 'go';
+    $('#hx-address', form).onclick = () => changePayment('send');
+    claimForm = form;
+    slot.replaceWith(form);
+  }).catch(() => { slot.textContent = 'Could not load claim links. '; slot.append(Object.assign(document.createElement('a'), { href: '/tac/?v=links#pool/send', textContent: 'Open the Bitcoin pool' })); });
+}
+function changePayment(mode) {
+  if (homePreview()) return openPreviewApp(mode);
+  if (HX.claim && TPOOL.api?.busy()) return;
+  if (HX.claim && claimForm) {
+    HX.amt = $('#tp-claim-amt', claimForm).value;
+    hxRememberAmt();
+    $('#tp-claim-pin', claimForm).value = '';
+    claimForm = null;
+  }
+  HX.ask = mode === 'request';
+  HX.claim = mode === 'claim';
+  HX.sendPick = true;
+  HX.q = null;
+  HX.seq++;
+  paintHx();
+  $('#hx-amt')?.focus();
+}
+
 function hxPickTab(k, focusIt) {
+  if (HX.claim && k !== 'send') {
+    if (TPOOL.api?.busy()) return;
+    if (claimForm) $('#tp-claim-pin', claimForm).value = '';
+    claimForm = null;
+    HX.claim = false;
+  }
+  if (k === 'send' && ACTION_TABS && HX.tab !== 'send') HX.ask = false;
   if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
   if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
   if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
   if (hxTabKey() !== k) hxPromoLeave();
   if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
-  if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus();
+  if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return;
+  const slide = ACTION_TABS && !focusIt && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const start = slide ? $('#hx-body .hx-plate')?.getBoundingClientRect().left : undefined;
+  hxKeepAmt(() => { hxSetTab(k); HX.q = null; });
+  paintHx();
+  if (focusIt) $(`[data-hxm="${k}"]`)?.focus();
+  const plate = ACTION_TABS && $('#hx-body .hx-plate');
+  if (!plate?.animate) return;
+  for (const animation of plate.getAnimations()) animation.cancel();
+  if (start == null) return;
+  const dx = start - plate.getBoundingClientRect().left;
+  if (Math.abs(dx) < 1) return;
+  const easing = 'cubic-bezier(.23, 1, .32, 1)';
+  plate.animate([{ translate: `${dx}px` }, { translate: '0px' }], { duration: 210, easing });
+  $('#hx-panel')?.animate([{ opacity: .75 }, { opacity: 1 }], { duration: 140, easing });
 }
 
 function paintHx() {
@@ -15868,14 +16078,14 @@ function paintHx() {
   const dot = (k) => ((k === 'borrow' || k === 'more') && due ? html` data-due aria-description="A step of your lock waits for you"` : (k === 'bridge' || k === 'more') && brDue ? html` data-due aria-description="A bridge waits for you"` : '');
   const hk = hxHeadKey(), tk = hxTabKey();
   const tab = ([k, label]) => html`<button type="button" role="tab" id="hx-tab-${k}" aria-controls="hx-panel" data-hxm="${k}" aria-selected="${tk === k}" tabindex="${tk === k ? 0 : -1}"${dot(k)}${SPXP && k === 'swap' && !spxPooled() ? html` data-off aria-disabled="true" title="Opens once a tETH / SPX pool is live"` : ''}><span class="w">${hxTabWord(k, label)}</span></button>`;
-  const head = html`<div class="hx-h" role="tablist" aria-label="What to do" style="${hxHeadVars(HX_HEAD.findIndex(([k]) => k === tk)).map(([p, v]) => `${p}: ${v}`).join('; ')}; --n: ${HX_HEAD.length}; --cols: ${HX_HEAD_W.map((w) => `${w}fr`).join(' ')}">${HX_HEAD.map(tab)}</div>`;
-  const more = hk === 'more' && !SPXP ? html`<div class="hx-mode hx-more" role="tablist" aria-label="Bridge or borrow">${HX_MORE.map(([k, t]) => html`<button type="button" role="tab" id="hx-tab-${k}" aria-controls="hx-panel" data-hxm="${k}" aria-selected="${String(HX.tab === k)}" tabindex="${HX.tab === k ? 0 : -1}"${dot(k)}>${t}</button>`)}</div>` : '';
+  const head = html`<div class="hx-h" role="tablist" aria-label="What to do" style="${hxHeadVars(HX_HEAD.findIndex(([k]) => k === tk)).map(([p, v]) => `${p}: ${v}`).join('; ')}; --n: ${HX_HEAD.length}; --cols: ${HX_HEAD_W.map((w) => `${w}fr`).join(' ')}">${ACTION_TABS ? html`<span class="hx-plate" aria-hidden="true"></span>` : ''}${HX_HEAD.map(tab)}</div>`;
+  const more = hk === 'more' && !ACTION_TABS && !SPXP ? html`<div class="hx-mode hx-more" role="tablist" aria-label="Bridge or borrow">${HX_MORE.map(([k, t]) => html`<button type="button" role="tab" id="hx-tab-${k}" aria-controls="hx-panel" data-hxm="${k}" aria-selected="${String(HX.tab === k)}" tabindex="${HX.tab === k ? 0 : -1}"${dot(k)}>${t}</button>`)}</div>` : '';
   const coin = (id, label, groups, cur) => {
     const all = groups.flatMap(([, l]) => l), [k0, u, ic] = all.find(([x]) => x === cur) || all[0];
     const opt = ([x, u2, ic2, , n]) => html`<option value="${x}" data-u="${u2}" data-ic="${ic2}" data-sub="${hxSubOf(id, x)}"${x === cur ? ' selected' : ''}>${n || u2}</option>`;
     if (all.length < 2) return html`<span class="coin one">${hxIco(ic, hxIcoCls(k0))}${u}</span>`;
     const at = groups.length > 1 ? groups.find(([, l]) => l.some(([x]) => x === cur))?.[0] : null;
-    return html`<span class="coin" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${label}: ${u}${at ? `, ${at}` : ''}. Change" data-pk="${id}">${hxIco(ic, hxIcoCls(k0))}${u}<span class="car" aria-hidden="true">▾</span><select id="${id}" tabindex="-1" aria-hidden="true" inert>${groups.map(([g, l, p]) => html`<optgroup label="${g}" data-place="${p}">${l.map(opt)}</optgroup>`)}</select></span>`;
+    return html`<span class="coin" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${label}: ${u}${at ? `, ${at}` : ''}. Change" data-pk="${id}">${hxIco(ic, hxIcoCls(k0))}${u}<span class="car" aria-hidden="true"></span><select id="${id}" tabindex="-1" aria-hidden="true" inert>${groups.map(([g, l, p]) => html`<optgroup label="${g}" data-place="${p}">${l.map(opt)}</optgroup>`)}</select></span>`;
   };
   const heldAt = (place) => html`<span class="where${place === 'private' ? ' priv' : ''}">${place === 'wallet' ? html`<svg class="pl" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.2h9.6a1.4 1.4 0 0 1 1.4 1.4v6.6a1.4 1.4 0 0 1-1.4 1.4H3.9a1.4 1.4 0 0 1-1.4-1.4V3.6a1.4 1.4 0 0 1 1.4-1.4h7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10.6" cy="9" r=".95" fill="currentColor"/></svg>` : place === 'bitcoin' ? html`<svg class="tk xs" aria-hidden="true"><use href="#c-btc"/></svg>` : ''}${HX_PLACE[place]}</span>`;
   const field = (lbl, where, main, side = '', ff = true, priv = false, more = '') => html`<div class="f${priv ? ' priv' : ''}"><div class="fh"><span>${lbl}</span>${where}</div><div class="fm">${main}${side}</div>${ff ? html`<div class="ff"><span class="num"${ff === 'bal' ? '' : html` id="hx-sub"`}></span><span id="hx-bal"></span></div>` : ''}${more}</div>`;
@@ -15902,7 +16112,7 @@ function paintHx() {
     <p class="q" id="hx-alt" hidden></p>`;
   let body;
   if (m === 'swap') {
-    body = html`${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}<div class="hx-swap" id="hx-swap"></div>`;
+    body = html`${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}<div class="hx-swap" id="hx-swap"></div>`;
   } else if (m === 'bridge') {
     const viaK = HX.via && !SPXP ? hxViaKey() : null, all = hxGroups('bridge');
     const groups = viaK === 'shield' ? [...all.filter(([, , p]) => p === 'bitcoin'), ['Wallet', HX_VIA_WALLET.filter((k) => HX_SH[k]).map((k) => [k, HX_SH[k].u, HX_SH[k].ic, 6, HX_SH[k].name]), 'wallet']]
@@ -15958,8 +16168,9 @@ function paintHx() {
     const what = (lbl, label) => field(lbl, heldAt(place), hxIsLp() && lbl === 'You send' ? html`<span class="say">a quarter, half or all of it</span>` : amt(`${unit} ${lbl === 'You ask for' ? 'to ask for' : 'to send'}`), coin('hx-sa', label, groups, HX.send), true, place === 'private',
       hxIsLp() && lbl === 'You send' ? html`<div class="hx-mode" role="radiogroup" aria-label="How much">${[['q', 'A quarter'], ['h', 'Half'], ['all', 'All']].map(([k, t]) => html`<button type="button" role="radio" aria-checked="${String(hxLpPart() === k)}" data-hxlpp="${k}">${t}</button>`)}</div>` : '');
     HX.askFor = S.key?.tacit || '';
-    const sw = hxSendWallet() && !HX.ask ? '' : html`<div class="hx-mode hx-sr" role="radiogroup" aria-label="Send or request">${[['hx-pay', 'Send', !HX.ask], ['hx-ask', 'Request', !!HX.ask]].map(([i, t, on]) => html`<button type="button" role="radio" id="${i}" aria-checked="${String(on)}">${t}</button>`)}</div>`;
-    body = HX.ask ? html`${sw}${what('You ask for', 'Asset to ask for')}
+    const sw = ACTION_TABS || (hxSendWallet() && !HX.ask) ? '' : html`<div class="hx-mode hx-sr" role="radiogroup" aria-label="Send or request">${[['hx-pay', 'Send', !HX.ask], ['hx-ask', 'Request', !!HX.ask]].map(([i, t, on]) => html`<button type="button" role="radio" id="${i}" aria-checked="${String(on)}">${t}</button>`)}</div>`;
+    const linkEligible = (SWAP_PAGE || homePreview()) && ['tac', 'tacb'].includes(HX.send);
+    body = HX.claim ? html`<div id="claim-slot" role="status">Loading claim links…</div>` : HX.ask ? html`${sw}${what('You ask for', 'Asset to ask for')}
       ${mid()}
       ${field('Paid to', html`<span class="where">your tacit1 address</span>`, html`<span class="say">${HX.askFor ? viewAddr(HX.askFor, 12) : 'tacit1…'}</span>`, '', false)}
       ${chainRow}<dl class="rcpt" id="hx-receipt">${hxAskSays().map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
@@ -15968,20 +16179,23 @@ function paintHx() {
       ${button(HX.askFor ? (hxCanShare() ? 'Share payment link' : 'Copy payment link') : 'Sign in to make the link')}`
     : html`${sw}${what('You send', 'Asset to send')}
       ${mid()}
-      ${field('To', html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' && chainStealthExits() ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><p class="hx-rc" id="hx-stealth-note"${hxStealthOn() ? '' : html` hidden`}>${HX_STEALTH_NOTE} <a href="#private-receive">Private receive</a> is where a recipient finds and moves it.</p><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
+      ${field('To', linkEligible ? html`<button type="button" id="hx-claim" class="delivery">Send via link</button>` : html`<span class="where">${btcPay ? 'anyone with a Bitcoin address' : hxBtcX(HX.send) ? 'anyone with a tacit1 address' : 'anyone, on either chain'}</span>`, html`<input class="addr" id="hx-rcpt" placeholder="${btcPay ? 'tacit1…, sp1… or bc1…' : HX.send === 'tacb' || hxBtcX(HX.send) ? 'tacit1… or name.wei' : hxSendWallet() ? '0x…, tacit1… or a name' : 'tacit1…, name.wei or 0x…'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient" value="${HX.rcpt}">`, '', false, false, html`<label class="hx-stealth" id="hx-stealth-l"${HX.send === 'ctac' && chainStealthExits() ? '' : html` hidden`}><input type="checkbox" id="hx-stealth"${HX.stealth ? html` checked` : ''}> Withdraw to a one-time address (ERC-5564). The amount and time stay public.</label><label class="hx-stealth" id="hx-pq-l"${HX.send === 'ctac' && chainPqExits() ? '' : html` hidden`}><input type="checkbox" id="hx-pq"${HX.stealthPq ? html` checked` : ''}${chainPqExits() ? '' : html` disabled`}> Use a post-quantum one-time address (ERC-8441 scheme 3).</label><p class="hx-rc" id="hx-stealth-note"${hxStealthOn() ? '' : html` hidden`}>${HX_STEALTH_NOTE} <a href="#private-receive">Private receive</a> is where a recipient finds and moves it.</p><div class="hx-rc" id="hx-rc" aria-live="polite" hidden></div><div class="hx-recent" id="hx-recent" hidden></div><p class="hx-way" id="hx-way" hidden></p>`)}
       ${chainRow}<dl class="rcpt" id="hx-receipt" hidden></dl>
       <div class="hx-have" id="hx-have" hidden></div>
       ${button(hxSendLabel())}
       <p class="q" id="hx-ss-at" hidden></p>
       `;
   }
-  mount(el, html`${head}<div class="hx-b swc" id="hx-panel" role="tabpanel" aria-labelledby="hx-tab-${hk === 'more' ? HX.tab : tk}">${more}<p class="hx-lead" id="hx-lead"></p>${body}</div>`);
+  const paymentSwitch = m === 'send' && ACTION_TABS && (HX.ask || (!hxSendWallet() && !hxIsLp() && HX.send !== 'rtac'))
+    ? html`<button class="payment-switch" type="button" id="${HX.ask ? 'hx-pay' : 'hx-ask'}">${HX.ask ? 'Send payment' : 'Request payment'}</button>` : '';
+  mount(el, html`${head}<div class="hx-b swc" id="hx-panel" role="tabpanel" aria-labelledby="hx-tab-${hk === 'more' ? HX.tab : tk}">${more}<p class="hx-lead" id="hx-lead"></p>${body}<button type="button" class="go" id="swap-start">Get started</button>${paymentSwitch}</div>`);
   hxWhereSync(); hxLeadPaint();
   if (m === 'borrow' && HX.bsrc === 'btc') hxBwHold();
   for (const c of $$('.coin[data-pk]:not(.one)', el)) {
     c.onclick = (e) => { e.preventDefault(); hxPick($('#' + c.dataset.pk), c, e.detail > 0); };
     c.onkeydown = (e) => { if (['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); hxPick($('#' + c.dataset.pk), c); } };
   }
+  $('#swap-start', el)?.addEventListener('click', openPreviewApp);
   for (const b of $$('[data-hxm]', el)) b.onclick = () => hxPickTab(b.dataset.hxm);
   for (const b of $$('[data-hxm="send"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxWarm, { once: true });
   for (const b of $$('[data-hxm="swap"], [data-hxm="shield"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxActionWarm, { once: true });
@@ -15994,6 +16208,16 @@ function paintHx() {
     e.preventDefault(); hxPickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
   };
   if (focus) { const f = (focus.id && document.getElementById(focus.id)) || (focus.pk && $(`.coin[data-pk="${focus.pk}"]`, el)) || (focus.hxd && $(`[data-hxd="${focus.hxd}"]`, el)) || (focus.hxm && $(`[data-hxm="${focus.hxm}"]`, el)); if (f && f !== document.activeElement) f.focus(); }
+  if (m === 'send') {
+    $('#hx-ask', el)?.addEventListener('click', () => changePayment('request'));
+    $('#hx-pay', el)?.addEventListener('click', () => changePayment('send'));
+    $('#hx-claim', el)?.addEventListener('click', () => changePayment('claim'));
+    if (HX.claim) {
+      el.onclick = el.onpointerover = null;
+      mountPaymentClaim($('#claim-slot', el));
+      return;
+    }
+  }
   if (m === 'swap') { el.onclick = (e) => { const g = e.target.closest?.('[data-hxin]'); if (g) hxPreset(g.dataset.hxin, undefined, true); }; hxSwap(); return; }
   if (m === 'borrow') hxBwList();
   if (m === 'borrow' && HX.va) { hxVaPaint(); return; }
@@ -16004,7 +16228,10 @@ function paintHx() {
   if (HX.ss && $('#hx-ss-at')) { if (!HX.sending && HX.ss.dataset.k !== hxSsKey()) say(HX.ss, ''); $('#hx-ss-at').replaceWith(HX.ss); if (HX.ss.__bar) HX.ss.after(HX.ss.__bar); }
   if (HX.zapping || HX.sending) { const g = $('#hx-go'); if (g) { g.setAttribute('aria-busy', 'true'); g.disabled = true; } }
   $('#hx-bw-back')?.addEventListener('click', () => { HX.bwMore = false; paintHx(); });
-  const press = m === 'send' ? hxSendGo : hxGo;
+  const press = () => {
+    if (homePreview()) return openPreviewApp();
+    return m === 'send' ? hxSendGo() : hxGo();
+  };
   const enter = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); press(); } };
   $('#hx-amt')?.addEventListener('input', (e) => { HX.amt = e.target.value; HX.max = false; hxStatusIdle(); hxSelfOff(); hxTyped(); });
   $('#hx-amt')?.addEventListener('keydown', enter);
@@ -16034,8 +16261,6 @@ function paintHx() {
     { const pq = $('#hx-pq'); if (pq) pq.onchange = (e) => { HX.stealthPq = !!e.target.checked; if (HX.stealthPq && !HX.stealth) { HX.stealth = true; const sx = $('#hx-stealth'); if (sx) sx.checked = true; hxStealthNote(); } hxQuoteSoon(true); }; }
     chainPqWarm();
     if (r) { r.oninput = (e) => { HX.rcpt = e.target.value.trim(); if (e.isTrusted) hxSelfOff(); if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; } hxRcptChanged(); hxRcptCheck(); hxRecentPaint(); hxHave(); hxStealthNote(); }; r.onkeydown = enter; }
-    $('#hx-ask')?.addEventListener('click', () => { HX.ask = true; paintHx(); $('#hx-amt')?.focus(); });
-    $('#hx-pay')?.addEventListener('click', () => { HX.ask = false; paintHx(); $('#hx-amt')?.focus(); });
     $('#hx-chain-sel')?.addEventListener('change', (e) => { HX.chain = Number(e.target.value); HX.q = null; paintHx(); });
     netPicker($('#hx-chain-sel'));
     paintHxQ(); hxQuote(); hxSendRead(); hxRcptCheck(); hxRecentPaint(); hxAskQr();
@@ -16051,7 +16276,7 @@ function paintHx() {
       dest.classList.toggle('folded', !o);
       for (const b of $$('button[data-hxd]', dest)) b.hidden = !o && b.dataset.hxd !== HX.sd;
       moreW.setAttribute('aria-expanded', o);
-      moreW.textContent = o ? 'Fewer ways ▴' : `Other ways: ${others.join(', ')} ▾`;
+      moreW.textContent = o ? 'Fewer ways' : `Other ways: ${others.join(', ')}`;
     };
     moreW.onclick = () => { HX.waysOpen = HX.waysOpen === HX.sf ? '' : HX.sf; foldWays(); moreW.focus(); };
     foldWays();
@@ -16377,7 +16602,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=1b12119e')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=3bc3b814')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
@@ -16416,10 +16641,38 @@ function hxSync() {
   if (HX.tab === 'bridge' && (hxHeldBr() !== HX.heldBr || HX.qPub !== (S.key?.pubHex || ''))) hxQuoteSoon();
 }
 hxRecall();
-hxAskFromUrl();
+if (location.pathname === '/' && !location.hash) hxSetTab('shield');
+if (SWAP_PAGE) {
+  const action = Object.keys(ACTION_PATH).find(k => k !== 'swap' && ACTION_PATH[k] === location.pathname)
+    || new URLSearchParams(location.search).get('action');
+  if (action === 'request' || action === 'claim') {
+    hxSetTab('send');
+    HX.ask = action === 'request';
+    HX.claim = action === 'claim';
+    if (HX.claim || hxSendWallet() || hxIsLp() || HX.send === 'rtac') {
+      HX.send = HX.claim ? 'tac' : 'eth';
+      HX.amt = '';
+    }
+    HX.sendPick = true;
+  } else hxSetTab(HX_HEAD.some(([key]) => key === action) ? action : 'swap');
+  takePreview(paymentAction());
+}
+if (!SWAP_PAGE || hxTabKey() === 'swap') hxAskFromUrl();
 hxPromoStart();
 hxHomeInit();
 paintHx();
+if (ACTION_TABS && window.ResizeObserver && $('#hx-body')) {
+  const card = $('#hx');
+  let width, height, interacted = false;
+  const enable = () => { interacted = true; };
+  for (const event of ['pointerdown', 'keydown', 'click']) card.addEventListener(event, enable, { once: true, capture: true });
+  new ResizeObserver(([entry]) => {
+    const nextWidth = entry.contentRect.width;
+    const resize = interacted && nextWidth && nextWidth === width && !document.hidden;
+    height = transitionHeight(card, resize ? height : 0, true);
+    width = nextWidth;
+  }).observe($('#hx-body'));
+}
 paintHints();
 if (!TACP.on) refreshTape();
 loadTacPrice().catch(() => {});

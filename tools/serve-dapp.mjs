@@ -18,7 +18,7 @@ const server = createServer((req, res) => {
   let f = normalize(join(DAPP, decodeURIComponent(u.pathname)));
   if (!f.startsWith(DAPP)) { res.writeHead(403); return res.end('forbidden'); }
   if (existsSync(f) && statSync(f).isDirectory()) {
-    if (!u.pathname.endsWith('/')) { res.writeHead(301, { location: `${u.pathname}/${u.search}` }); return res.end(); }
+    if (!u.pathname.endsWith('/') && !/^\/(swap|send|request|link|shield|cross)$/.test(u.pathname)) { res.writeHead(301, { location: `${u.pathname}/${u.search}` }); return res.end(); }
     f = join(f, 'index.html');
   }
   if (!existsSync(f)) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not found'); }

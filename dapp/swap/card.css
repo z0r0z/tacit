@@ -15,7 +15,8 @@
 .swc .where.go-pick:hover, .swc .where.go-pick:focus-visible { color: var(--ink); }
 .swc .fh .where.go-pick { min-height: 24px; }
 /* the pill is the Private pick (Wallet, or a private balance): the caret says it can be pressed, as the coin's does */
-.swc .fh .where.go-pick::after { content: '▾'; margin-left: -2px; font-size: 10px; line-height: 1; opacity: .75; }
+.swc .fh .where.go-pick::after, .swc .coin .car { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; vertical-align: middle; background: currentColor; mask: url('/icons/lucide/chevron-down.svg') center / contain no-repeat; transition: transform .18s ease; }
+.swc .fh .where.go-pick::after { margin-left: -2px; }
 .swc .pk-d { margin: 4px 8px 8px; font-size: 11.5px; line-height: 1.45; color: var(--mute); opacity: .85; }
 .swc .pk-g .pl { display: inline-block; margin-right: 6px; vertical-align: -3px; }
 .swc .pk-kind button .tk, .swc .pk-kind button .pl { width: 14px; height: 14px; margin: 0; }
@@ -194,9 +195,9 @@
 .swc .rows.stale, .swc .rcpt.stale { opacity: .5; transition: opacity .15s; }
 .swc .coin { display: inline-flex; align-items: center; gap: 8px; flex: none; height: 44px; padding: 0 12px 0 6px; font-size: 15px; font-weight: 500; background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .15s, transform .15s; }
 .swc .coin .tk { width: 32px; height: 32px; transition: transform .4s var(--spring); }
-.swc .coin .car { position: relative; flex: none; width: 10px; height: 10px; font-size: 0; color: var(--mute); transition: transform .2s var(--ease), color .15s; }
-.swc .coin .car::before { content: ''; position: absolute; left: 1.5px; top: 0; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(1px) rotate(45deg); }
-@media (hover: hover) { .swc .coin:not(.one):hover .car { color: var(--ink); transform: translateY(1px); } }
+.swc .coin .car { width: 16px; height: 16px; }
+.swc .coin[aria-expanded="true"] .car, .swc .where.go-pick[aria-expanded="true"]::after { transform: rotate(180deg); }
+
 @media (hover: hover) { .swc .coin:hover { border-color: var(--ink); } .swc .coin:hover .tk { transform: rotate(-8deg); } }
 .swc .coin:active { transform: scale(.97); }
 .swc .ff button { display: inline-flex; align-items: center; min-height: 24px; padding: 0; font: 12px var(--mono); color: var(--mute); background: none; border: 0; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; cursor: pointer; transition: color .15s; }
@@ -280,10 +281,14 @@
 /* Swap privately: one row that switches it, the buffer and the three steps it takes while it is on; and the swaps in progress, as the same steps */
 .swc .later { margin: 10px 2px 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 16px; transition: border-color .15s; }
 .swc .later.on { border-color: color-mix(in srgb, var(--ink) 18%, transparent); }
-.swc .later .tgl { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 28px; padding: 0; text-align: left; color: inherit; background: none; border: 0; cursor: pointer; font-size: 13.5px; }
+.swc .privacy-row { position: relative; display: flex; align-items: center; padding-right: 42px; }
+.swc .later .tgl { display: flex; align-items: center; gap: 10px; width: auto; min-height: 28px; padding: 0; text-align: left; color: inherit; background: none; border: 0; cursor: pointer; font-size: 13.5px; }
 .swc .later .tgl b { flex: 1; font-weight: 500; }
-.swc .later .tgl .tg-t { flex: 1; display: grid; line-height: 1.25; }
-.swc .later .tgl small { font-size: 12px; color: var(--mute); }
+.swc .privacy-row .tgl::before { content: ''; position: absolute; inset: -8px 0; }
+.swc .privacy-row .tgl .pill { position: absolute; right: 0; }
+.swc .sw-info { position: relative; display: grid; place-items: center; width: 32px; height: 36px; margin-block: -4px; padding: 0; border: 0; background: none; color: var(--mute); cursor: help; }
+.swc .sw-info:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--ink); }
+.swc .sw-tip { position: absolute; z-index: 6; bottom: calc(100% + 8px); left: 0; width: min(100%, 280px); padding: 12px; border-radius: 12px; background: var(--ink); color: var(--card); font: 400 13px/1.45 var(--sans); text-align: left; }
 .swc .later .pill { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: var(--hair-2); transition: background .15s; }
 .swc .later .pill::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .2s var(--spring); }
 .swc .later .tgl[aria-checked="true"] .pill { background: color-mix(in srgb, var(--ink) 85%, var(--card)); }
@@ -379,7 +384,7 @@
 .swc .slip button[aria-pressed="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 12%, transparent); border-color: transparent; }
 @media (pointer: coarse) { .swc .slip { min-height: 34px; } .swc .slip button { min-height: 34px; padding: 1px 12px; } }
 /* the coin picker: a sheet that rises inside the card */
-.swc .pk { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; border-radius: 21px; background: color-mix(in srgb, var(--paper) 62%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.swc .pk { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; border-radius: 21px; background: color-mix(in srgb, var(--paper) 62%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 .swc .pk-s { display: flex; flex-direction: column; max-height: 92%; background: var(--card); border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); border-radius: 20px 20px 0 0; box-shadow: 0 -18px 40px -28px rgba(0,0,0,.45); animation: swc-up .3s var(--ease); }
 /* with the switch between the kinds, the sheet keeps its height, so choosing one does not resize it */
 .swc .pk-s:has(.pk-kind) { height: 94%; max-height: 94%; }
@@ -613,3 +618,31 @@ html:not([data-page="spx"]) {
   & .swc .act > .q { grid-column: 2; text-align: center; }
   & .swc .act > .cp, & .swc .act > #hx-copy.cp { grid-column: 3; justify-self: end; }
 }
+
+.swc .sw-settings { position: absolute; top: 74px; right: 18px; z-index: 8; margin: 0; padding: 0; border: 0; }
+.swc:has(.later[hidden] + .sw-settings:not([hidden])) #f-pay .fh { padding-right: 32px; }
+.swc .sw-controls:has(.later:not([hidden])) { position: relative; display: flow-root; }
+.swc .later:has(+ .sw-settings:not([hidden])) { margin-right: 60px; }
+.swc .later:not([hidden]) + .sw-settings { top: 10px; right: 2px; }
+.swc .later:not([hidden]) + .sw-settings > summary {
+  width: 50px; height: 50px; box-sizing: border-box; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  transition: border-color .15s;
+}
+.swc .later:not([hidden]) + .sw-settings[open] > summary,
+.swc .later:not([hidden]) + .sw-settings > summary:is(:hover, :focus-visible) {
+  border-color: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+.swc .later:not([hidden]) + .sw-settings .sw-options { top: auto; bottom: 58px; }
+.swc .sw-settings summary { list-style: none; cursor: pointer; color: var(--mute); }
+.swc .sw-settings summary::-webkit-details-marker { display: none; }
+.swc .sw-settings > summary { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; }
+.swc .settings-icon { width: 20px; height: 20px; background: currentColor; mask: url('/icons/lucide/settings.svg') center / contain no-repeat; }
+.swc .sw-settings > summary[data-custom]::after { content: ''; position: absolute; top: 6px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--orange); }
+.swc .sw-settings[open] > summary, .swc .sw-settings summary:hover { color: var(--ink); }
+.swc .sw-settings[open] > summary { background: var(--field); }
+.swc .sw-options { position: absolute; top: 46px; right: 0; width: min(276px, calc(100vw - 64px)); box-sizing: border-box; padding: 16px; border: 1px solid var(--hair-2); border-radius: 16px; background: var(--card); box-shadow: var(--float); text-align: left; color: var(--ink); font: 14px/1.4 var(--sans); }
+.swc .slip-help { position: relative; display: flex; align-items: center; margin: 8px 0; color: var(--mute); font-size: 13px; }
+.swc .slip-help .sw-tip { bottom: auto; top: calc(100% + 6px); }
+.swc .sw-options .slip { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--field); padding: 3px; border-radius: 12px; }
+.swc .sw-options .slip button { padding: 0; min-height: 36px; border-radius: 9px; }

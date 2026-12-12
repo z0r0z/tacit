@@ -14,9 +14,9 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=8e3d46fc"></script>
+<script src="/front-route.js?cb=68d65513"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
-<link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
+<link rel="preload" href="/swap/card.css?cb=d5728036" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=63293631">
+<link rel="modulepreload" href="/front/main.js?cb=6b7a4cd0">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -102,7 +102,7 @@
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/front/tac.js?cb=1cc2c952">
+<link rel="modulepreload" href="/front/tac.js?cb=2fd0c400">
 <link rel="modulepreload" href="/chain/live.js?cb=a3a0ff7f">
 <!-- preload:end -->
 <style>
@@ -143,6 +143,8 @@
   --tap: 44px;
   /* motion: --ease settles fast (the sheets' rise); --spring overshoots a little, for what answers a pointer */
   --ease: cubic-bezier(.2, .8, .2, 1);
+  --motion-resize-duration: 180ms;
+  --motion-resize-ease: var(--ease);
   --spring: cubic-bezier(.34, 1.56, .64, 1);
   color-scheme: light;
 }
@@ -466,6 +468,7 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .proof [data-nums] { display: grid; gap: 6px; font-size: 12px; }
 .proof [data-nums][hidden] { display: none; }
 .proof b { font: 400 44px/1 var(--serif); letter-spacing: -.01em; color: var(--ink); }
+.proof [data-num="tx"] .digit { display: inline-block; width: .41em; text-align: center; }
 .proof b small { margin-left: 6px; font: 12px var(--mono); letter-spacing: 0; color: var(--mute); }
 @media (hover: hover) { .proof:hover [data-nums] { color: var(--ink); } }
 .proof-f { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 22px; }
@@ -474,8 +477,6 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 
 /* ── the hero's console: a card that takes a verb, an amount and a way, and hands the rest to the sheet that does it ── */
 .hx { position: relative; width: 100%; max-width: 480px; min-width: 0; margin: 0 auto; background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 22px; box-shadow: var(--float), inset 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent); }
-/* The card is filled by script, so until it is, it holds the height its Swap tab settles at (measured at each width, with the way the card opens: ETH to private tETH, which
-   has the "Private in" block): what is below it does not move when it appears. tests/front-tile-height.mjs measures it again. */
 .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 571px; }
 @media (max-width: 640px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 562px; } }
 @media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 560px; } }
@@ -483,9 +484,11 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (max-width: 334px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 604px; } }
 :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
 @media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
-@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
+html:not([data-page]) { --preview-height: 432px; }
+@media (max-width: 640px) { html:not([data-page]) { --preview-height: 429px; } }
+html:not([data-page]) .hx:has(#hx-body:empty, #hx-body > .hx-sk, .swap-preview #hx-swap:empty) { min-height: var(--preview-height); }
+html:not([data-page]) .hx-sk .p { display: none; }
+.swap-preview .hx-swap:empty { min-height: 0; }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
@@ -631,16 +634,11 @@ html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom
 .hero .hx-q, .hx-q { min-height: 18px; max-width: none; margin: 10px 2px 0; font-size: 12px; line-height: 1.55; color: var(--mute); }
 /* the Swap tab: the swap page's card (swap/card.js, swap/card.css), its height kept while it loads */
 .hx-swap:empty { min-height: 466px; }
-/* the card opened on the Bitcoin and ETH swap (hxPromoStart): it is as tall as that swap ends up from the first paint, so the page under it does not move while the lane loads
-   and fills in. The mark is taken off <html> at the visitor's first press in the card. The heights are the lane's own with its three rows (Market, Limits, Providers) at
-   each width, signed out: measure them again when the lane changes (tests/front-promo.mjs holds them to it). */
-html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 696px; }
-@media (max-width: 640px) { html[data-hx-first="earn"] .hx:has(#hx-body) { min-height: min(900px, calc(100vh - 100px)); } }
-@media (max-width: 640px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 690px; } }
-@media (max-width: 483px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 708px; } }
-@media (max-width: 379px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 727px; } }
-@media (max-width: 364px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 745px; } }
-@media (max-width: 322px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 746px; } }
+html[data-hx-first="lane"] #hx:has(#hx-body) { min-height: 507px; }
+@media (max-width: 640px) {
+  html[data-hx-first="lane"] #hx:has(#hx-body) { min-height: 501px; }
+  html[data-hx-first="earn"] .hx:has(#hx-body) { min-height: min(900px, calc(100vh - 100px)); }
+}
 /* Earn's own positions: a row each, its pair (in a ring while farming), what it is worth and has earned, and its presses */
 .hx-pos { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--hair); }
 .hx-pos .rows-h { display: flex; justify-content: space-between; margin: 0 2px 6px; font-size: 12px; color: var(--mute); }
@@ -978,8 +976,9 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .tpx summary b { font-weight: 500; }
 .tpx summary .mute { font-size: 12px; }
 .tpx summary .more { margin-left: auto; font-size: 12px; color: var(--mute); }
-.tpx summary .more::after { content: ' ▾'; }
-.tpx[open] summary .more::after { content: ' ▴'; }
+.tpx summary .more::after, .w-acc summary::after, .farm > button::after, [data-hxmore="ways"]::after { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; vertical-align: middle; background: currentColor; mask: url('/icons/lucide/chevron-down.svg') center / contain no-repeat; transition: transform .18s ease; }
+.tpx summary .more::after, [data-hxmore="ways"]::after { margin-left: 4px; }
+.tpx[open] summary .more::after, .w-acc[open] summary::after, .farm.open > button::after, [data-hxmore="ways"][aria-expanded="true"]::after { transform: rotate(180deg); }
 @media (hover: hover) { .tpx summary:hover .more { color: var(--ink); } }
 .tpx table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tpx th, .tpx td { padding: 8px 12px; border-top: 1px solid var(--hair); vertical-align: top; }
@@ -1185,8 +1184,6 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .farm { border-bottom: 1px solid var(--hair); }
 .farm > button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 8px; align-items: center; gap: 14px; width: 100%; padding: 16px 0;
   background: none; border: 0; cursor: pointer; text-align: left; }
-.farm > button::after { content: ''; width: 7px; height: 7px; border: solid var(--mute); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
-.farm.open > button::after { transform: translateY(2px) rotate(-135deg); }
 .farm > button:disabled::after { visibility: hidden; }
 .farm .name { font: 400 22px/1.1 var(--serif); }
 .farm .kind { display: block; font-size: 12px; color: var(--mute); margin-top: 3px; }
@@ -1282,8 +1279,7 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .w-acc { border-top: 1px solid var(--hair); margin-top: 20px; }
 .w-acc summary { display: flex; justify-content: space-between; padding: 14px 0 6px; font-size: 12px; color: var(--mute); cursor: pointer; list-style: none; }
 .w-acc summary::-webkit-details-marker { display: none; }
-.w-acc summary::after { content: '▾'; }
-.w-acc[open] summary::after { content: '▴'; }
+
 .w-notes { margin-top: 8px; }
 .w-notes summary b { margin: 0 auto 0 8px; font-weight: 400; color: var(--ink); }
 .wnl { list-style: none; margin: 0; padding: 0 0 6px; }
@@ -1348,6 +1344,27 @@ html[data-page="tac"] :is(.hero, #dash, #how, #tac, .sx.pi), html:not([data-page
 /* ── the Portfolio as a page (/#portfolio): what is held, by asset, the landing's sections out of the way while it shows. Two columns: the total and
    the assets, then what waits on the holder, their positions and what they have earned. On a narrow window the columns fold into one, in that order. ── */
 html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .sx.pi, #sheet-tac), html:not([data-view="portfolio"]) #page-portfolio { display: none; }
+.hx .payment-switch, .hx .delivery, .payment-claim #tp-claim-max {
+  cursor: pointer; border: 0; background: none; font: 500 13px var(--sans); color: var(--mute); padding: 0;
+}
+.hx .payment-switch { display: block; min-height: 44px; margin: 6px auto -8px; }
+.hx .delivery, .payment-claim #tp-claim-max { margin: -8px 0; min-height: 36px; font-size: 12px; color: var(--ink); }
+.hx :is(.payment-switch, .delivery, #tp-claim-max):hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.payment-claim .claim-note, .payment-claim .status:not(:empty), .payment-claim #tp-links { margin: 12px 0 0; padding: 12px; background: var(--field); font-size: 13px; line-height: 1.5; border-radius: 12px; overflow-wrap: anywhere; }
+.payment-claim .kv { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.payment-claim .kv b { display: flex; flex-wrap: wrap; gap: 10px; }
+.payment-claim .coin { cursor: default; }
+.payment-claim .status .btn { margin-top: 8px; }
+#hx-panel.swap-preview:not(:has(.atom)) #hx-lead,
+#hx-panel.swap-preview:has(#hx-swap:empty) #swap-start,
+#hx-panel.swap-preview [data-hxconnect],
+#hx-panel:not(.swap-preview) #swap-start,
+#hx-panel.swap-preview > :is(.act, .hx-sr, .rcpt, .hx-ack, .hx-have, .hx-pts, .hx-pos, .q, #hx-routes),
+#hx-panel.swap-preview #hx-swap :is(.act, .sw-foot, .rcpt, .steps, .recent, .payto, #to, #later, #hx-pts, #hx-have, #rows, #a-sent, #a-more) { display: none !important; }
+
+html[data-page="swap"] :is(.hero > :not(#hx), #dash, #how, #tac, .sx.pi) { display: none !important; }
+html[data-page="swap"] .hero { padding-top: clamp(32px, 8vh, 96px); }
+
 /* ── a section's view of this page (chrome.js marks <html data-sec>): the card held to one thing, its own tabs and the landing around it out of the way;
    or TAC's page cut to the one part the view is, in one column; or the More page, with nothing of the landing ── */
 html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
@@ -2294,6 +2311,13 @@ html:not([data-page="spx"]) {
   & .hx-h::after { display: none; }
   & .hx-h button { padding: 10px 0; border-radius: 9px; font: 500 14px/1 var(--sans); letter-spacing: 0; transition: background-color .2s, color .2s; }
   & .hx-h button[aria-selected="true"] { background: var(--raise); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  & .hx-h .hx-plate {
+    position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px) / var(--n));
+    transform: translateX(calc(100% * var(--i))); pointer-events: none;
+    border-radius: 9px; background: var(--raise); box-shadow: 0 1px 2px rgba(0,0,0,.25);
+  }
+  & .hx-h .hx-plate ~ button { position: relative; transition: color .14s; }
+  & .hx-h .hx-plate ~ button[aria-selected="true"] { background: none; box-shadow: none; }
   & .hx-sk .t { height: 40px; margin: 0 -4px 6px; }
   & .hx-path { font-family: var(--sans); font-size: 12.5px; }
   /* a choice of two in the card (Send or Request, Farm or LP only, from the wallet or from Bitcoin): the tab strip's plate, smaller */
@@ -2632,7 +2656,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 </style>
 <link rel="stylesheet" href="/front/wallet.css?cb=d6c802b6">
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
-<link rel="stylesheet" href="/swap/card.css?cb=6be4f890" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=d5728036" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -2646,8 +2670,6 @@ header.top { padding-top: 22px; padding-bottom: 8px; }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
-/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
-   the sections are the bar at the foot of the window */
 header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
 .sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
 header.top .sn > .sm { margin-left: auto; }
@@ -2661,12 +2683,23 @@ header.top .sn > .sm { margin-left: auto; }
 .sn > a, .sn summary { font: 400 14px/1 var(--sans, var(--mono)); }
 .sn summary::-webkit-details-marker { display: none; }
 /* the menu is a <details>: a page's own rules for details and summary (a border, a "+", a margin) are not for it */
-header.top .sm { margin: 0; padding: 0; border: 0; font: inherit; }
-header.top .sm > summary { display: flex; min-height: 0; }
-header.top .sm > summary::before, header.top .sm > summary::after { content: none; }
+header.top :is(.sm, .sn-earn) { margin: 0; padding: 0; border: 0; font: inherit; }
+header.top :is(.sm, .sn-earn) > summary { display: flex; min-height: 0; }
+header.top :is(.sm, .sn-earn) > summary::before, header.top :is(.sm, .sn-earn) > summary::after { content: none; }
 .sn svg, .sf svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .sn svg.fill, .sf svg.fill { fill: currentColor; stroke: none; }
-.sn > a { display: none; }
+.sn > a, .sn-earn { display: none; }
+.sn-earn { position: relative; }
+.sn-earn summary span { display: none; }
+.sn-earn[open] summary { background: var(--hair); color: var(--ink); }
+.sn-earn .sn-earn-links { right: auto; left: 0; min-width: 144px; transform-origin: top left; }
+@container top (min-width: 540px) { .sn-earn { display: block; } }
+@container top (min-width: 900px) {
+  .sn-earn summary svg { display: none; }
+  .sn-earn summary span { display: flex; align-items: center; gap: 7px; }
+  .sn-earn summary span::after { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; vertical-align: middle; background: currentColor; mask: url('/icons/lucide/chevron-down.svg') center / contain no-repeat; transition: transform .18s ease; }
+  .sn-earn[open] summary span::after { transform: rotate(180deg); }
+}
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
 /* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
@@ -2692,6 +2725,17 @@ html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: 
   .sn > a span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
   .sn > a:not(.sa) > svg { display: none; }      /* named, the sections need no glyph (Activity is a glyph alone) */
   .sn[data-owed] > a[href="/rewards/"]::after, .sn > a > .bd { left: auto; right: 4px; top: 9px; }      /* a dot at the name's corner: the glyph's corner is where the name now is */
+}
+
+@container top (min-width: 540px) and (max-width: 659px) {
+  header.top .brand :is(b, i) { display: none; }
+  header.top .top-r { margin-left: 4px; gap: 2px; }
+  header.top .sn { gap: 0; }
+  header.top .chip:not(.act) { padding-inline: 9px; }
+}
+@container top (min-width: 900px) and (max-width: 999px) {
+  header.top .brand { min-width: 120px; }
+  .sn > a { padding-inline: 10px; }
 }
 
 /* a very narrow header keeps the mark and the name; the page's label, and the Activity and total chips' room, go first */
@@ -2733,7 +2777,7 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .bn { display: none; }
 @media (max-width: 539px) {
   header.top .sn > .sm { display: none; }
-  .bn { position: fixed; z-index: 29; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  .bn { position: fixed; z-index: 29; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -2767,6 +2811,7 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
 /* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
 .sh-t { position: relative; }
+@media (min-width: 641px) { .sh[data-of="defi"] .sh-t { display: none; } }
 /* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
    the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
 .sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
@@ -2840,7 +2885,7 @@ html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
 /* the menu: under the header's right edge, whatever the width */
-.sm-p {
+:is(.sm-p, .sn-earn-links) {
   position: absolute; z-index: 5; top: calc(100% + 8px); right: 0; display: grid; gap: 1px; box-sizing: border-box;
   width: max-content; min-width: 220px; max-width: calc(100vw - 32px); padding: 6px;
   background: var(--card); border: 1px solid var(--hair-2, var(--hair)); border-radius: 16px;
@@ -2848,17 +2893,17 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
   transform-origin: 100% 0; animation: sm-in .16s ease-out;
 }
 @keyframes sm-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
-.sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
-.sm-p a { font: 400 14px/1 var(--sans, var(--mono)); }
-.sm-p a svg { width: 18px; height: 18px; color: var(--mute); }
-.sm-p a[aria-current="page"] { background: var(--hair); }
-.sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+:is(.sm-p, .sn-earn-links) a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
+:is(.sm-p, .sn-earn-links) a { font: 400 14px/1 var(--sans, var(--mono)); }
+:is(.sm-p, .sn-earn-links) a svg { width: 18px; height: 18px; color: var(--mute); }
+:is(.sm-p, .sn-earn-links) a[aria-current="page"] { background: var(--hair); }
+:is(.sm-p, .sn-earn-links) a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 .sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
 .sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
 @container top (min-width: 540px) { .sm-p .pr { display: none; } }
-@media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
+@media (hover: hover) { :is(.sm-p, .sn-earn-links) a:hover { background: var(--hair); } }
 /* The glyph layer (glyphs.js). The field is fixed behind a page, so it is there wherever the page is scrolled to. It is behind everything, so a
    page's ground has to be on <html> for it to be seen: <body> keeps its own pattern and gives up only its colour. The menu's panel has Tacit's mark struck
    across its foot. Neither is there on a page the script leaves alone, or when the script does not load. */
@@ -2866,7 +2911,7 @@ canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%
 :root:has(> body > canvas.gx-field) { background-color: var(--paper, var(--bg)); }
 :root:has(> body > canvas.gx-field) > body { background-color: transparent; }
 .sm-p canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .24; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .sm-p { animation: none; } .sn > a, .sn summary, header.top .chip { transition: none; } }
+@media (prefers-reduced-motion: reduce) { :is(.sm-p, .sn-earn-links) { animation: none; } .sn > a, .sn summary, header.top .chip { transition: none; } }
 
 /* a page with little on it still reaches the bottom of the window, so its footer is not left floating under a few lines (a page that sets a height for its own <main> keeps it) */
 :where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
@@ -2937,7 +2982,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=8bc01e7b" defer></script>
+<script src="/chrome.js?cb=887a9d07" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -2994,14 +3039,32 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <nav class="sn" aria-label="Sections">
           <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
           <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
-          <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <details class="sn-earn">
+            <summary title="DeFi" aria-label="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/></svg><span>DeFi</span></summary>
+            <div class="sn-earn-links">
+              <a href="/shield">Shield</a>
+              <a href="/swap">Swap</a>
+              <a href="/farm/">Farm</a>
+              <a href="/tac/?v=stake#private">Stake</a>
+            </div>
+          </details>
+          <details class="sn-earn sn-pay">
+            <summary title="Pay" aria-label="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></summary>
+            <div class="sn-earn-links">
+              <a href="/send">Send</a>
+              <a href="/request">Request</a>
+              <a href="/link">Send via link</a>
+            </div>
+          </details>
           <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
           <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
           <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
           <details class="sm">
             <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
+            <a class="pr" href="/farm/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/></svg>Earn</a>
+            <a class="pr" href="/request"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg>Request</a>
+            <a class="pr" href="/link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg>Send via link</a>
             <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
             <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
@@ -3363,8 +3426,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <nav class="bn" aria-label="Sections">
     <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
     <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
-    <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+    <a href="/shield"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5c0 4.8 3.2 8.2 7.5 10 4.3-1.8 7.5-5.2 7.5-10V6z"/></svg><span>Shield</span></a>
+    <a href="/swap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>Swap</span></a>
+    <a href="/send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
     <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
@@ -3532,6 +3596,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=63293631"></script>
+<script type="module" src="/front/main.js?cb=6b7a4cd0"></script>
 </body>
 </html>

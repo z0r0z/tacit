@@ -1,11 +1,34 @@
 (() => {
-  const m = document.querySelector('.sm');
-  if (!m) return;
-  const shut = () => { m.open = false; };
-  document.addEventListener('click', (e) => { if (m.open && !m.contains(e.target)) shut(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.open) { shut(); m.querySelector('summary').focus(); } });
-  m.addEventListener('focusout', (e) => { if (e.relatedTarget && !m.contains(e.relatedTarget)) shut(); });
-  m.addEventListener('click', (e) => { if (e.target.closest('.sm-p a')) shut(); });
+  for (const m of document.querySelectorAll('.sm, .sn-earn')) {
+    let closeTimer;
+    const shut = () => { clearTimeout(closeTimer); m.open = false; };
+    if (m.classList.contains('sn-earn')) {
+      m.addEventListener('pointerenter', e => {
+        if (e.pointerType !== 'mouse') return;
+        clearTimeout(closeTimer);
+        for (const other of document.querySelectorAll('.sn-earn[open]')) {
+          if (other !== m) other.open = false;
+        }
+        m.open = true;
+      });
+      m.addEventListener('pointerleave', e => {
+        if (e.pointerType !== 'mouse') return;
+        closeTimer = setTimeout(() => {
+          if (!m.querySelector(':focus-visible')) shut();
+        }, 150);
+      });
+      m.querySelector('summary').addEventListener('click', e => {
+        if (e.pointerType === 'mouse' && m.open) {
+          e.preventDefault();
+          if (m.classList.contains('sn-pay')) m.querySelector('a').click();
+        }
+      });
+    }
+    document.addEventListener('click', (e) => { if (m.open && !m.contains(e.target)) shut(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.open) { shut(); m.querySelector('summary').focus(); } });
+    m.addEventListener('focusout', (e) => { if (e.relatedTarget && !m.contains(e.relatedTarget)) shut(); });
+    m.addEventListener('click', (e) => { if (e.target.closest('a')) shut(); });
+  }
 })();
 
 (() => {
@@ -215,14 +238,13 @@
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
       ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."],
       ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
-    "defi": ["DeFi", "Swap, farm and stake, privately when you want.", [
-      ["swap", "Swap", "/#/defi/swap", ""],
-      ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
-      ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."]]],
+    "defi": ["Earn", "", [
+      ["farm", "Farm", "/farm/", "Deposit ETH into a liquidity pool and earn TAC."],
+      ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC to earn a share of payment fees on the Tacit chain. Unstake anytime."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", ""],
       ["request", "Request", "/#/payments/request", ""],
-      ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
+      ["links", "Send via link", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
       ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
       ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC and tETH from Bitcoin can also go fast."],
@@ -236,18 +258,22 @@
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
   // the More page's line for each page of the menu
-  const ABOUT = { '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
+  const ABOUT = { '/request': 'Ask someone to pay you', '/link': 'Create a claim link for shielded TAC on Bitcoin', '/farm/': 'Farm or stake TAC', '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
     '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
     '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin', '/govern/': 'TAC holders signal on proposals, voting from Bitcoin or Ethereum', '/crowd/': 'everyone building and backing Tacit' };
   // the mock-up's addresses for what is a page, a sheet or another address here
-  const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
+  const ELSE = {
+    '#/defi': '/swap', '#/defi/swap': '/swap',
+    '#/payments': '/send', '#/payments/send': '/send',
+    '#/payments/request': '/request', '#/payments/links': '/link',
+    '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
   const TAC_VIEW = { links: 'payments', stake: 'defi', notes: 'chains' };
   // Staking, the fast bridge and the notes are each one page in two sections: DeFi's or Chains' as it always was, and TAC's when its address says so
   // (?in=tac, which TAC's own tabs carry), so the head over the page is the section the holder came through. Govern is the menu's page as it
   // always was, and TAC's Vote tab by the same mark: opened from the menu it has no section over it.
   const inTac = (view) => new URLSearchParams(location.search).get('in') === 'tac' && SEC.tac[2].some((v) => v[0] === view);
-  const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
+  const HREF = { portfolio: '/#portfolio', payments: '/send', defi: '/farm/', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
   const main = document.querySelector('main');
   if (!main || !document.querySelector('.sn')) return;
   const front = () => location.pathname === '/' || location.pathname === '/index.html';
@@ -268,8 +294,14 @@
     return null;
   };
   const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-  // the view's own address: false when it is another page's (that page is loading in this one's place), and the address made the view's own when
-  // it named a view the section lacks or none (/#/defi is /#/defi/swap), without a step in the history
+  const forward = target => {
+    const next = new URL(target, location.origin);
+    const fixed = new Set(next.searchParams.keys());
+    for (const [key, value] of new URLSearchParams(location.search)) {
+      if (!fixed.has(key)) next.searchParams.append(key, value);
+    }
+    location.replace(next.href);
+  };
   const home = (a, nav) => {
     // TAC's page cut to a view reads its form from the address's part after #: one that came without it (a bookmark of the address the page had
     // rewritten, back or forward to it) gets the view's own, before the page reads it. Only on arriving: the page's own changes of address are its own.
@@ -279,7 +311,7 @@
     }
     if (!a || a[0] === 'menu' || !front()) return true;
     const href = SEC[a[0]][2].find((v) => v[0] === a[1])[2], u = new URL(href, location.href), v = u.searchParams.get('v');
-    if (u.pathname !== '/' || (v && new URLSearchParams(location.search).get('v') !== v)) { location.replace(href); return false; }
+    if (u.pathname !== '/' || (v && new URLSearchParams(location.search).get('v') !== v)) { forward(href); return false; }
     if (u.hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + u.hash);
     return true;
   };
@@ -313,9 +345,18 @@
   document.addEventListener('click', (e) => { if (e.target.closest?.('#sec-head .sh-t a')) { pressed = true; setTimeout(() => { pressed = false; }, 400); } }, true);
   document.fonts?.ready.then(() => place(false));
   const sync = (nav = false) => {
-    if (front() && ELSE[location.hash]) { location.replace(ELSE[location.hash]); return; }
+    const alias = front() && ELSE[location.hash.replace(/\/$/, '')];
+    if (alias) return forward(alias);
     const a = at();
     if (!home(a, nav)) return;
+    if (!/^\/(shield|swap|cross|send|link|request)\/?$/.test(location.pathname)) {
+      const href = a?.[0] === 'defi' ? SEC.defi[2].find(([id]) => id === a[1])?.[2] : null;
+      document.querySelector('.sn-earn summary')?.classList.toggle('here', !!href);
+      for (const link of document.querySelectorAll('.sn-earn:not(.sn-pay) a')) {
+        if (link.getAttribute('href') === href) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
+    }
     const key = a ? a.join('/') : '';
     if (key === shown) return;
     shown = key;
@@ -354,7 +395,7 @@
       head.dataset.of = 'menu';
     } else {
       // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
-      const [name, line, views] = SEC[a[0]], note = views.find((v) => v[0] === a[1])?.[3] || '', lit = views.find((v) => v[0] === a[1])?.[4] || a[1], tabs = views.filter((v) => !v[4]);
+      const [name, line, views] = SEC[a[0]], active = views.find((v) => v[0] === a[1]), earn = a[0] === 'defi', note = earn ? '' : active?.[3] || '', lit = active?.[4] || a[1], tabs = views.filter((v) => !v[4]);
       if (head.dataset.of === a[0] && head.isConnected) {
         // another view of the same section, in the same document (or the head the build stamped): the head stays, so the tab pressed keeps focus
         // and nothing under it moves; only what differs changes
@@ -365,7 +406,7 @@
         if (n && n.textContent !== note) { n.textContent = note; if (!first && !calm()) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
       } else {
         // (the vault's two views are its two sides: a tab marked data-side is turned by the page's own switch, vault/app.js, with no reload)
-        head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
+        head.innerHTML = `<h1 tabindex="-1">${esc(earn ? active[1] : name)}</h1><p>${esc(earn ? active[3] : line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${!earn && views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
         head.dataset.of = a[0];
       }
     }

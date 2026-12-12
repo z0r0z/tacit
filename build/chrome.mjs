@@ -43,7 +43,8 @@ const G = {
   face: '<path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/>',
   portfolio: '<path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/>',
   payments: '<path d="M4 12h14"/><path d="M13 6l6 6-6 6"/>',
-  defi: '<path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/>',
+  shield: '<path d="M12 3 4.5 6v5c0 4.8 3.2 8.2 7.5 10 4.3-1.8 7.5-5.2 7.5-10V6z"/>',
+  swap: '<path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/>',
   chains: '<path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/>',
   tasks: '<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
   trade: '<path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/>',
@@ -66,30 +67,36 @@ const G = {
 const FILLED = new Set(['github', 'x', 'llama', 'discord', 'ethbeat']);
 const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : ''} aria-hidden="true">${G[k]}</svg>`;
 
-// The sections of the app, always in the header: what you hold, TAC, DeFi, paying, moving between chains, borrowing, and what there is to claim. A wide
-// header names them, a narrower one shows their glyphs, and on a phone they are the bar at the foot of the window (its fifth entry is the More page).
-// DeFi, Pay and Bridge are views of the front page (its card, TAC's page and its sheets, each cut to the one thing); TAC is everything that is
-// TAC's alone, each a page or a view that was already there: its price and markets (the trade page), shielding it, staking it, its bridges and its
-// notes on Bitcoin; Borrow and Rewards are pages of their own. The menu holds the pages no section is, in three named groups: the holder's own
-// (Assets, the Tacit chain's page, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
-// the ways to help build it (Prove is mining, Tasks pay for small jobs, the Praxis ceremony, Govern is where TAC holders signal on proposals). Build and Stats are in every page's footer. TAC's
-// entry opens the trade page, where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page
-// counts and nothing else.
-const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['defi', '/#/defi', 'DeFi'], ['payments', '/#/payments', 'Pay'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow'], ['rewards', '/rewards/', 'Rewards']];
-// the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
+const primary = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC']];
+const actions = [['shield', '/shield', 'Shield'], ['swap', '/swap', 'Swap']];
+const pay = ['payments', '/send', 'Pay'];
+const bridge = ['chains', '/#/chains', 'Bridge'];
+const borrow = ['borrow', '/vault/', 'Borrow'];
+const rewards = ['rewards', '/rewards/', 'Rewards'];
 const MORE = [
   ['Yours', [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['pay', '/pay/', 'Pay pool']]],
   ['Make', [['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['face', '/face/', 'FACE']]],
   ['Help build', [['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['praxis', '/praxis/', 'Praxis'], ['govern', '/govern/', 'Govern'], ['crowd', '/crowd/', 'Crowd']]],
 ];
 const MORE_ALL = MORE.flatMap(([, l]) => l);
-const BAR = 4;   // how many of the sections the phone's bar holds before More; the rest are first in the menu there
 
 const here = (key, k) => (key === k ? ' aria-current="page"' : '');
 
 export function navHtml(key) {
-  const main = MAIN.map(([k, href, name]) => `<a href="${href}" title="${name}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n    ');
-  const phone = MAIN.slice(BAR).map(([k, href, name]) => `<a class="pr" href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ');
+  const dropdown = (name, icon, links) => `<details class="sn-earn${icon === 'payments' ? ' sn-pay' : ''}">
+      <summary title="${name}" aria-label="${name}">${svg(icon)}<span>${name}</span></summary>
+      <div class="sn-earn-links">
+        ${links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('\n        ')}
+      </div>
+    </details>`;
+  const defi = [...actions.map(link => link.slice(1)), ['/farm/', 'Farm'], ['/tac/?v=stake#private', 'Stake']];
+  const payments = [['/request', 'Request'], ['/link', 'Send via link']];
+  const main = [...primary, ['defi'], pay, bridge, borrow, rewards].map(([k, href, name]) => {
+    if (k === 'defi') return dropdown('DeFi', 'trade', defi);
+    if (k === 'payments') return dropdown(name, k, [[href, 'Send'], ...payments]);
+    return `<a href="${href}" title="${name}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`;
+  }).join('\n    ');
+  const phone = [...payments.map(link => ['payments', ...link]), bridge, borrow, rewards].map(([k, href, name]) => `<a class="pr" href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ');
   const more = MORE.map(([g, l]) => `<p class="smg">${g}</p>\n      ${l.map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ')}`).join('\n      ');
   const inMenu = MORE_ALL.some(([k]) => k === key);
   return `<nav class="sn" aria-label="Sections">
@@ -97,6 +104,7 @@ export function navHtml(key) {
     <details class="sm">
       <summary aria-label="More pages" title="More"${inMenu ? ' class="here"' : ''}>${svg('more')}</summary>
       <div class="sm-p">
+      <a class="pr" href="/farm/"${here(key, 'defi')}>${svg('trade')}Earn</a>
       ${phone}
       <hr class="pr">
       ${more}
@@ -121,8 +129,8 @@ const OUT = [
   ['discord', 'Tacit Discord community', 'https://discord.gg/VxYx9XSBrM'],
 ];
 export function barHtml(key) {
-  const tabs = MAIN.slice(0, BAR).map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n  ');
-  const rest = MAIN.slice(BAR).some(([k]) => k === key) || MORE_ALL.some(([k]) => k === key);
+  const tabs = [...primary, ...actions, pay].map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n  ');
+  const rest = ['defi', 'chains', 'borrow', 'rewards'].includes(key) || MORE_ALL.some(([k]) => k === key);
   return `<nav class="bn" aria-label="Sections">
   ${tabs}
   <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('more')}<span>More</span></a>
@@ -163,9 +171,9 @@ const secTable = (dapp) => {
 const escHtml = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 // the head as chrome.js draws it (its sync())
 export function secHtml(dapp, key) {
-  const [sec, view] = key.split('/'), [name, line, views] = secTable(dapp)[sec], cur = view || views[0]?.[0], note = views.find((v) => v[0] === cur)?.[3] || '';
-  const lit = views.find((v) => v[0] === cur)?.[4] || cur, tabs = views.filter((v) => !v[4]);      // a view with a fifth entry has no tab: it lights the one it names
-  return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(name)}</h1><p>${escHtml(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${escHtml(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${escHtml(href)}" data-v="${k}"${sec === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${escHtml(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${escHtml(note)}</p>` : ''}</div>`;
+  const [sec, view] = key.split('/'), [name, line, views] = secTable(dapp)[sec], cur = view || views[0]?.[0], active = views.find((v) => v[0] === cur), earn = sec === 'defi', note = earn ? '' : active?.[3] || '';
+  const lit = active?.[4] || cur, tabs = views.filter((v) => !v[4]);
+  return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(earn ? active[1] : name)}</h1><p>${escHtml(earn ? active[3] : line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${escHtml(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${escHtml(href)}" data-v="${k}"${sec === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${escHtml(label)}</a>`).join('')}</nav>` : ''}${!earn && views.length ? `<p class="sh-n">${escHtml(note)}</p>` : ''}</div>`;
 }
 
 // a block is the begin marker's line, what is stamped (indented as the marker is) and the end marker's line
@@ -182,7 +190,7 @@ export function chromePage(text, rel, dapp) {
   out = out.replace(BLOCK('foot'), (m, ind, begin, params) => block('foot', ind, begin, `${footHtml(attr(params, 'label'), attr(params, 'id'))}\n${barHtml(key)}`));
   out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params))));
   out = out.replace(BLOCK('home-glyphs'), (m, ind, begin) => block('home-glyphs', ind, begin,
-    ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k]}</symbol>`).join('\n')));
+    ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k === 'defi' ? 'swap' : k]}</symbol>`).join('\n')));
   const sec = SEC_PAGES[rel], HTML = /<html lang="en"(?: data-sec="[^"]*")?>/;
   if (sec) {
     if (!BLOCK('sec').test(out) || !HTML.test(out)) throw new Error(`${rel} is a section's view: it should have chrome:sec markers first in <main>, and <html lang="en">`);

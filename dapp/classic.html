@@ -8676,8 +8676,8 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-opts > summary { cursor: pointer; color: var(--ink-mid); list-style: none; display: flex; align-items: center; gap: 6px; }
 .bm-opts > summary::-webkit-details-marker { display: none; }
 .bm-opts > summary::before { content: '⚙'; font-size: 12px; }
-.bm-opts > summary::after { content: '▾'; margin-left: auto; font-size: 10px; }
-.bm-opts[open] > summary::after { content: '▴'; }
+.bm-opts > summary::after { margin-left: auto; content: ''; display: inline-block; flex: none; width: 14px; height: 14px; vertical-align: middle; background: currentColor; mask: url('/icons/lucide/chevron-down.svg') center / contain no-repeat; transition: transform .18s ease; }
+.bm-opts[open] > summary::after { transform: rotate(180deg); }
 .bm-opts > summary b { color: var(--ink); font-weight: 600; }
 .bm-opt { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
 .bm-opt select { font: inherit; font-size: 11px; padding: 3px 6px; }
