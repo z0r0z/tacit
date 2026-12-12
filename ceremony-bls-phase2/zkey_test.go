@@ -2,16 +2,19 @@ package ceremony
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The zkey chain's tests. They need node and snarkjs (the repository's own node_modules, or ZKEY_SNARKJS_DIR with snarkjs 0.7.6)
@@ -229,5 +232,79 @@ func TestZkeyChain(t *testing.T) {
 	}
 	if _, err := ReadZkey(f.ptau); !errors.Is(err, ErrNotZkey) {
 		t.Fatalf("a ptau read as a zkey: %v", err)
+	}
+}
+
+// A zkey chain on the coordinator: the head says its format, a client contributes in Go through the API, a snarkjs contribution
+// comes in by the offline upload, each passes zkey.go's check and snarkjs's second check (ZkeyCheck), and an upload that is the
+// right size but does not follow the head is refused; the chain then verifies with snarkjs from the circuit.
+func TestZkeyCoordinator(t *testing.T) {
+	f := zkeyFixture(t)
+	dir := filepath.Join(f.dir, "chain")
+	c, err := InitFormat(dir, f.z0, BaseIndex, "zkey test", FormatZkey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile(f.ptau, filepath.Join(dir, "ptau")); err != nil {
+		t.Fatal(err)
+	}
+	c.MinFree = 1 // as in the other coordinator tests: the test machine's free space is not under test
+	var checks int
+	c.ZkeyCheck = func(first, ptau, upload string) error {
+		checks++
+		out, err := exec.Command("node", f.script, "verify-init", first, ptau, upload).CombinedOutput()
+		if err != nil {
+			return errors.New(string(out))
+		}
+		return nil
+	}
+	srv := httptest.NewServer(c.Handler())
+	defer srv.Close()
+	key := c.State().CoordPubKey
+	if r := call(t, srv, "GET", "/api/head", "", nil, -1); r.Body["format"] != FormatZkey {
+		t.Fatalf("head: %v", r.Body)
+	}
+
+	cl := NewClient(ClientOptions{Coordinator: srv.URL, CoordinatorKey: key, Name: "alice", Workdir: t.TempDir(), Poll: 10 * time.Millisecond})
+	rec, hash, err := cl.Contribute(context.Background())
+	cl.Cleanup()
+	if err != nil || rec.Index != 1 || rec.ContributionHash != hash {
+		t.Fatalf("contribute: %v %+v", err, rec)
+	}
+	if err := VerifyZkeyLink(c.path(0), c.path(1)); err != nil {
+		t.Fatal(err)
+	}
+
+	// offline: snarkjs contributes on the head, the client uploads it
+	in, out := filepath.Join(f.dir, "in.zkey"), filepath.Join(f.dir, "out.zkey")
+	if err := copyFile(c.path(1), in); err != nil {
+		t.Fatal(err)
+	}
+	node(t, f.script, "contribute", in, out)
+	cl = NewClient(ClientOptions{Coordinator: srv.URL, CoordinatorKey: key, Name: "bob", Poll: 10 * time.Millisecond})
+	rec, err = cl.UploadFile(context.Background(), in, out)
+	cl.Cleanup()
+	if err != nil || rec.Index != 2 {
+		t.Fatalf("offline upload: %v %+v", err, rec)
+	}
+	if checks != 2 {
+		t.Fatalf("snarkjs checked %d uploads, not 2", checks)
+	}
+
+	// right size, not a contribution on the head: refused by the coordinator (a contribution on phase2-1 replayed)
+	tok := joinHTTP(t, srv, "mallory")
+	call(t, srv, "POST", "/api/claim", tok, nil, -1)
+	stale, _ := os.ReadFile(out)
+	if r := call(t, srv, "PUT", "/api/upload", tok, bytes.NewReader(stale), int64(len(stale))); r.Code != 400 {
+		t.Fatalf("a replayed contribution: %d %v", r.Code, r.Body)
+	}
+	if c.State().HeadIndex != 2 {
+		t.Fatal("the head moved")
+	}
+	// the chain, from the circuit, by snarkjs
+	node(t, f.script, "verify", f.r1cs, f.ptau, c.path(2))
+	// a gnark Phase2 file is not a zkey chain's base
+	if _, err := InitFormat(filepath.Join(f.dir, "chain2"), f.ptau, BaseIndex, "x", FormatZkey); err == nil {
+		t.Fatal("a ptau started a zkey chain")
 	}
 }

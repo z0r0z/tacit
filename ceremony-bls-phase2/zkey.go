@@ -39,6 +39,18 @@ import (
 // ErrNotZkey: the file is not a groth16 zkey on BLS12-381 laid out as snarkjs writes it.
 var ErrNotZkey = errors.New("the file is not a BLS12-381 groth16 zkey")
 
+// IsZkey: the file starts with a zkey's magic (a quick sniff; ReadZkey checks the layout).
+func IsZkey(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var m [4]byte
+	_, err = io.ReadFull(f, m[:])
+	return err == nil && string(m[:]) == "zkey"
+}
+
 const (
 	zn8q, zn8r = 48, 32
 	zG1, zG2   = 2 * zn8q, 4 * zn8q // affine, little-endian Montgomery
@@ -327,11 +339,11 @@ func putG2LEM(b []byte, p *curve.G2Affine) {
 // that is not at infinity (the four points of a record never are)
 
 type zrecord struct {
-	raw                []byte // the record as it is in the file, parameters included
-	deltaAfter, s, sx  curve.G1Affine
-	spx                curve.G2Affine
-	transcript         []byte
-	typ                uint32
+	raw               []byte // the record as it is in the file, parameters included
+	deltaAfter, s, sx curve.G1Affine
+	spx               curve.G2Affine
+	transcript        []byte
+	typ               uint32
 }
 
 func parseRecord(raw []byte) (zrecord, error) {
@@ -649,7 +661,14 @@ func ContributeZkey(in, out string) (string, error) {
 	rec.deltaAfter = d1
 	putG1LEM(head[zDelta1At:], &d1)
 	putG2LEM(head[zDelta1At+zG1:], &d2)
-	defer func() { delta.SetZero(); di.SetZero(); db.SetInt64(0); dinv.SetInt64(0); k.SetZero(); kb.SetInt64(0) }()
+	defer func() {
+		delta.SetZero()
+		di.SetZero()
+		db.SetInt64(0)
+		dinv.SetInt64(0)
+		k.SetZero()
+		kb.SetInt64(0)
+	}()
 
 	raw := make([]byte, ZkeyContributionSize) // type 0, no parameters
 	putG1LEM(raw[0:], &rec.deltaAfter)
