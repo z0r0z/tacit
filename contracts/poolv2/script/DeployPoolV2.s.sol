@@ -23,7 +23,8 @@ interface ICreateX {
 ///
 ///         The verifier is the ceremony's, pinned by its init code hash (POOL_V2_VERIFIER_INITCODE_HASH; artifact POOL_V2_VERIFIER_ARTIFACT,
 ///         default TransactVerifier.sol:TransactVerifier), or on a test network the development key's (POOL_V2_DEV_VERIFIER=true:
-///         test/TransactVerifierDEV.sol, whose toxic waste is known, so its proofs prove nothing): refused on Ethereum mainnet.
+///         test/TransactVerifierDEV.sol, whose toxic waste is known, so its proofs prove nothing): only on the test chains TEST_CHAINS
+///         names (the suite lands at the same addresses on every chain, so any other chain is treated as one that holds value).
 ///
 ///         A dry run needs no key: it simulates from POOL_V2_DEPLOYER.
 ///           POOL_V2_DEPLOYER=0x… POOL_V2_DEV_VERIFIER=true forge script script/DeployPoolV2.s.sol --fork-url $SEPOLIA_RPC
@@ -33,9 +34,14 @@ interface ICreateX {
 ///         days after deploy). The pool keeps it for good; nothing can change it. A test network may take a flat cap instead.
 ///
 ///         Env, all optional but the deployer: POOL_V2_PRAXIS (a PraxisPool; Sepolia's by default, none elsewhere), POOL_V2_TACITBLOCKS
-///         (TacitBlocksV2; mainnet's by default), POOL_V2_ETH_CAP (a flat cap in units of 1e10 wei; default 10 ETH), POOL_V2_TXBTC_CAP
+///         (TacitBlocksV2; mainnet's by default), POOL_V2_ETH_CAP (a flat cap in units of 1e10 wei, at most 1e12 = 10,000 ETH; default 10
+///         ETH; on mainnet another value is taken only when POOL_V2_ETH_CAP_CONFIRM repeats it), POOL_V2_TXBTC_CAP
 ///         (a flat txBTC cap in sats instead of the ramp, test networks only; the Sepolia preview, tag dev1, was landed with 50000000, so
 ///         a rerun of it sets that), POOL_V2_SALT_TAG (a word in every salt, to land a second suite from the same deployer; default "v1").
+///
+///         A rerun after a partial deploy finds what an earlier run landed: every contract of the suite is then held to this build's code
+///         (sameCode: the runtime code with the compiler's immutables left out) and its wiring, so a contract changed between the two runs
+///         fails the run instead of standing at the address the wallet uses (the fix is a new tag). Every cap is printed.
 contract DeployPoolV2 is Script {
     ICreateX internal constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = 0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f;
@@ -46,6 +52,10 @@ contract DeployPoolV2 is Script {
     uint256 internal constant ETH = 1;
     uint256 internal constant TXBTC = 5;
     uint256 internal constant UNIT = 1e10;
+
+    // ETH's cap, in units of 1e10 wei: 10 ETH unless set, at most 10,000 ETH (a wei amount typed by mistake is far past it)
+    uint64 public constant ETH_CAP_DEFAULT = uint64(10 ether / UNIT);
+    uint256 public constant ETH_CAP_MOST = 1e12;
 
     // txBTC's cap in sats (one unit is one sat): cap0 at deploy, plus CAP_STEP every CAP_PERIOD, up to CAP_MAX (design 8.2)
     uint64 public constant TXBTC_CAP0 = 1e8;
@@ -109,7 +119,7 @@ contract DeployPoolV2 is Script {
         bytes memory verifierInit;
         bytes memory verifierRuntime;
         if (vm.envOr("POOL_V2_DEV_VERIFIER", false)) {
-            require(block.chainid != 1, "the development verifier is for test networks only");
+            require(isTestChain(block.chainid), "the development verifier is for test networks only");
             verifierInit = type(TransactVerifierDEV).creationCode;
             verifierRuntime = type(TransactVerifierDEV).runtimeCode;
         } else {
@@ -120,7 +130,7 @@ contract DeployPoolV2 is Script {
         }
 
         ShieldedPoolV2.AssetConfig[] memory assets = new ShieldedPoolV2.AssetConfig[](s.praxis == address(0) ? 1 : 2);
-        uint64 ethCap = uint64(vm.envOr("POOL_V2_ETH_CAP", uint256(10 ether / UNIT)));
+        uint64 ethCap = ethCapOf(vm.envOr("POOL_V2_ETH_CAP", uint256(ETH_CAP_DEFAULT)), vm.envOr("POOL_V2_ETH_CAP_CONFIRM", uint256(0)));
         assets[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, ethCap, 0, 0, ethCap);
         if (s.praxis != address(0)) {
             IPraxisPool p = IPraxisPool(s.praxis);
@@ -156,7 +166,20 @@ contract DeployPoolV2 is Script {
         vm.stopBroadcast();
 
         _check(s, verifierRuntime, assets);
-        _print(s);
+        _print(s, assets);
+    }
+
+    /// @notice The chains a development verifier or a flat txBTC cap may land on: Sepolia, Holesky, Hoodi and a local anvil.
+    function isTestChain(uint256 id) public pure returns (bool) {
+        return id == 11155111 || id == 17000 || id == 560048 || id == 31337;
+    }
+
+    /// @notice ETH's flat cap from the env value `raw` (units of 1e10 wei): above zero and at most ETH_CAP_MOST; on mainnet a value other
+    ///         than ETH_CAP_DEFAULT only when `confirm` repeats it.
+    function ethCapOf(uint256 raw, uint256 confirm) public view returns (uint64) {
+        require(raw != 0 && raw <= ETH_CAP_MOST, "POOL_V2_ETH_CAP is in units of 1e10 wei, at most 1e12 (10,000 ETH)");
+        if (block.chainid == 1 && raw != ETH_CAP_DEFAULT) require(confirm == raw, "on mainnet, POOL_V2_ETH_CAP_CONFIRM must repeat POOL_V2_ETH_CAP");
+        return uint64(raw);
     }
 
     /// @notice txBTC's asset: with `flatCap` 0, the fixed ramp TXBTC_CAP_*; a flat cap (in sats) instead, on a test network only.
@@ -164,7 +187,7 @@ contract DeployPoolV2 is Script {
         if (flatCap == 0) {
             return ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, TXBTC_CAP0, TXBTC_CAP_STEP, TXBTC_CAP_PERIOD, TXBTC_CAP_MAX);
         }
-        require(block.chainid != 1, "a flat txBTC cap is for test networks only");
+        require(isTestChain(block.chainid), "a flat txBTC cap is for test networks only");
         require(flatCap <= type(uint64).max, "POOL_V2_TXBTC_CAP is too large");
         return ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, uint64(flatCap), 0, 0, uint64(flatCap));
     }
@@ -212,11 +235,46 @@ contract DeployPoolV2 is Script {
         require(got == want, string.concat(name, ": landed at an address other than predicted"));
     }
 
+    struct ImmutableRef {
+        uint256 length;
+        uint256 start;
+    }
+
+    /// @notice Whether the code at `at` is this build's contract `name` of source `file` (as out/<file>/<name>.json has it), the bytes
+    ///         of its immutables (the compiler's immutableReferences) left out of the comparison.
+    function sameCode(address at, string memory file, string memory name) public view returns (bool) {
+        bytes memory want = vm.getDeployedCode(string.concat(file, ":", name));
+        bytes memory got = at.code;
+        if (got.length != want.length) return false;
+        string memory json = vm.readFile(string.concat(vm.projectRoot(), "/out/", file, "/", name, ".json"));
+        string memory refs = ".deployedBytecode.immutableReferences";
+        if (vm.keyExistsJson(json, refs)) {
+            string[] memory ids = vm.parseJsonKeys(json, refs);
+            for (uint256 i; i < ids.length; ++i) {
+                ImmutableRef[] memory r = abi.decode(vm.parseJson(json, string.concat(refs, ".", ids[i])), (ImmutableRef[]));
+                for (uint256 j; j < r.length; ++j) {
+                    for (uint256 k; k < r[j].length; ++k) {
+                        got[r[j].start + k] = 0;
+                        want[r[j].start + k] = 0;
+                    }
+                }
+            }
+        }
+        return keccak256(got) == keccak256(want);
+    }
+
     function _check(Suite memory s, bytes memory verifierRuntime, ShieldedPoolV2.AssetConfig[] memory assets) internal {
-        // the hasher and the verifier have no immutables: what is at their addresses is exactly this build's code (a rerun after a partial
-        // deploy finds what an earlier run landed, and this holds it to the suite)
+        // every contract of the suite is this build's code (a rerun after a partial deploy finds what an earlier run landed, and this
+        // holds it to the suite): the hasher and the verifier exactly (they have no immutables), the rest with their immutables left out
         require(keccak256(s.hasher.code) == keccak256(type(Poseidon2Hasher).runtimeCode), "hasher code");
         require(keccak256(s.verifier.code) == keccak256(verifierRuntime), "verifier code");
+        require(sameCode(s.pool, "ShieldedPoolV2.sol", "ShieldedPoolV2"), "pool code");
+        require(sameCode(s.escrow, "SwapEscrow.sol", "SwapEscrow"), "escrow code");
+        require(sameCode(s.swapRouter, "SwapShieldRouter.sol", "SwapShieldRouter"), "swap router code");
+        require(sameCode(s.boxes, "ShieldBox.sol", "ShieldBoxes"), "boxes code");
+        require(sameCode(ShieldBoxes(payable(s.boxes)).boxCode(), "ShieldBox.sol", "ShieldBox"), "box code");
+        if (s.adapter != address(0)) require(sameCode(s.adapter, "PraxisAdapter.sol", "PraxisAdapter"), "adapter code");
+        if (s.v2Router != address(0)) require(sameCode(s.v2Router, "V2DepositRouter.sol", "V2DepositRouter"), "v2 router code");
         ShieldedPoolV2 pool = ShieldedPoolV2(s.pool);
         require(address(pool.verifier()) == s.verifier && address(pool.hasher()) == s.hasher, "pool wiring");
         uint256[] memory ids = pool.assetIds();
@@ -238,7 +296,7 @@ contract DeployPoolV2 is Script {
         }
     }
 
-    function _print(Suite memory s) internal view {
+    function _print(Suite memory s, ShieldedPoolV2.AssetConfig[] memory assets) internal view {
         console2.log("chain", block.chainid);
         console2.log("deployer", s.deployer);
         console2.log("hasher", s.hasher);
@@ -249,6 +307,13 @@ contract DeployPoolV2 is Script {
         console2.log("boxes", s.boxes);
         console2.log("adapter", s.adapter);
         console2.log("v2Router", s.v2Router);
+        for (uint256 i; i < assets.length; ++i) {
+            ShieldedPoolV2.AssetConfig memory a = assets[i];
+            console2.log("asset", a.id, "token", a.token);
+            console2.log("  cap now (units)", ShieldedPoolV2(s.pool).capOf(a.id));
+            console2.log("  cap0, capStep (units)", a.cap0, a.capStep);
+            console2.log("  capPeriod (s), capMax (units)", a.capPeriod, a.capMax);
+        }
         console2.log("deployBlock (the block this ran against; the pool's first log is at or after it)", block.number);
     }
 }

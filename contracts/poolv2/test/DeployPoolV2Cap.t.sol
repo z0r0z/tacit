@@ -94,9 +94,54 @@ contract DeployPoolV2CapTest is Test {
         vm.expectRevert(bytes("POOL_V2_TXBTC_CAP is too large"));
         script.txbtcConfig(address(txbtc), uint256(type(uint64).max) + 1);
 
+        // only the listed test chains: mainnet, and any other chain the same addresses could land on, refuse it
+        uint256[3] memory live = [uint256(1), 8453, 42161];
+        for (uint256 i; i < live.length; ++i) {
+            vm.chainId(live[i]);
+            vm.expectRevert(bytes("a flat txBTC cap is for test networks only"));
+            script.txbtcConfig(address(txbtc), 50_000_000);
+        }
+        uint256[4] memory tests = [uint256(11155111), 17000, 560048, 31337];
+        for (uint256 i; i < tests.length; ++i) {
+            assertTrue(script.isTestChain(tests[i]));
+        }
+        assertFalse(script.isTestChain(1) || script.isTestChain(10) || script.isTestChain(8453));
+    }
+
+    /// ETH's cap: in units of 1e10 wei and at most 10,000 ETH (a wei amount typed by mistake is refused, not cut to 64 bits), and on
+    /// mainnet anything but the default only when it is typed twice.
+    function test_theEthCapIsBoundedAndInUnits() public {
+        vm.chainId(11155111);
+        assertEq(script.ethCapOf(10e8, 0), 10e8);
+        assertEq(script.ethCapOf(1e12, 0), 1e12);
+        vm.expectRevert(bytes("POOL_V2_ETH_CAP is in units of 1e10 wei, at most 1e12 (10,000 ETH)"));
+        script.ethCapOf(100 ether, 0); // 100 ETH in wei
+        vm.expectRevert(bytes("POOL_V2_ETH_CAP is in units of 1e10 wei, at most 1e12 (10,000 ETH)"));
+        script.ethCapOf(0, 0);
         vm.chainId(1);
-        vm.expectRevert(bytes("a flat txBTC cap is for test networks only"));
-        script.txbtcConfig(address(txbtc), 50_000_000);
+        assertEq(script.ethCapOf(script.ETH_CAP_DEFAULT(), 0), 10 ether / UNIT);
+        vm.expectRevert(bytes("on mainnet, POOL_V2_ETH_CAP_CONFIRM must repeat POOL_V2_ETH_CAP"));
+        script.ethCapOf(50e8, 0);
+        assertEq(script.ethCapOf(50e8, 50e8), 50e8);
+    }
+
+    /// The code check a rerun holds every landed contract to: this build's code, its immutables left out (so one pool's caps or
+    /// another deploy time pass), and any other code fails.
+    function test_sameCodeHoldsALandedContractToThisBuild() public {
+        ShieldedPoolV2 a = _pool(_ramp());
+        vm.warp(block.timestamp + 3 days);
+        vm.chainId(11155111);
+        ShieldedPoolV2 b = _pool(script.txbtcConfig(address(txbtc), 50_000_000));
+        assertTrue(script.sameCode(address(a), "ShieldedPoolV2.sol", "ShieldedPoolV2"));
+        assertTrue(script.sameCode(address(b), "ShieldedPoolV2.sol", "ShieldedPoolV2"));
+        assertTrue(script.sameCode(address(hasher), "Poseidon2Hasher.sol", "Poseidon2Hasher"));
+        assertFalse(script.sameCode(address(hasher), "ShieldedPoolV2.sol", "ShieldedPoolV2"));
+        assertFalse(script.sameCode(alice, "ShieldedPoolV2.sol", "ShieldedPoolV2"));
+        // one byte changed outside the immutables
+        bytes memory code = address(a).code;
+        code[1] = bytes1(uint8(code[1]) ^ 0x01);
+        vm.etch(address(a), code);
+        assertFalse(script.sameCode(address(a), "ShieldedPoolV2.sol", "ShieldedPoolV2"));
     }
 
     /// The script's check passes the schedule the pool landed with, on the deploy and on a rerun later, and puts the clock back.
