@@ -1,0 +1,22 @@
+# Pool v2 (BLS12-381, EIP-2537): its own Foundry project, built apart from contracts/ so its settings and size checks
+# are its own.  cd contracts/poolv2 && forge test
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib"]
+solc = "0.8.39"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+cbor_metadata = false
+fs_permissions = [{ access = "read", path = "../../tests/vectors" }, { access = "read", path = "./test/fixtures" }]
+remappings = ["forge-std/=lib/forge-std/src/", "solady/=lib/solady/src/"]
+
+[fuzz]
+runs = 256
+
+[invariant]
+runs = 64
+depth = 64

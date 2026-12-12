@@ -78,8 +78,9 @@ export const WATCH = {
   b2e: { built: 300, offering: 600, offered: 900, claiming: 600 },
   e2b: { accepted: 600, locking: 120, locked: 300, offered: 1200, taking: 2400, refunding: 900 },
 };
-// The confirmations the user wants on a provider's lock of sats before it locks pool ETH against it: more for a larger amount
-export const confsForSats = (value) => { const v = BigInt(value); return v >= 100_000_000n ? 6 : v >= 10_000_000n ? 3 : v >= 1_000_000n ? 2 : 1; };
+// The confirmations the user wants on a provider's lock of sats before it locks pool ETH against it: more for a larger amount (two from 250,000 sats). The page also
+// says these for the other way, as what a provider waits for (fastbridge-lp/lib/pair.mjs SATS_CONFS, the same schedule)
+export const confsForSats = (value) => { const v = BigInt(value); return v >= 100_000_000n ? 6 : v >= 10_000_000n ? 3 : v >= 250_000n ? 2 : 1; };
 
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));

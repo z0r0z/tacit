@@ -113,7 +113,7 @@ export async function findDeposit({ read, pool, commitment, tip, lookback = LOOK
   const hit = (logs) => (Array.isArray(logs) ? logs : []).find((l) => l?.topics?.[1]?.toLowerCase() === want && typeof l.data === 'string' && l.data.length >= 130);
   const ask = async (a, b) => {   // blocks a to b, both in; a refused piece is asked in halves, the newer first, and the older not at all once the newer has it
     try { return await r('eth_getLogs', [{ address: pool.address, topics: [DEPOSIT_TOPIC, want], fromBlock: '0x' + a.toString(16), toBlock: '0x' + b.toString(16) }]); } catch (e) {
-      if (b - a < 1000) throw e;
+      if (b - a < 1000 || e?.routeDown) throw e;   // a read the road would not carry is not asked again in halves
       const mid = a + Math.floor((b - a) / 2), up = await ask(mid + 1, b);
       return hit(up) ? up : [...(Array.isArray(up) ? up : []), ...await ask(a, mid)];
     }
@@ -463,11 +463,12 @@ export function attach(env) {
   async function loadNotes() {
     const account = env.account();
     st.notes = account ? readNotes(env.store, chainId, account) : [];
+    st.unchecked = false;
     paintNotes();
     for (const n of st.notes) {
       const pool = poolOf(n.pool);
       if (!pool || n.nh == null) continue;
-      reader.spent(pool, BigInt(n.nh)).then((v) => { st.spent.set(n.nh, v); if (v) SPENT.add(n.nh); if (notesHost.isConnected) paintNotes(); }, () => {});
+      reader.spent(pool, BigInt(n.nh)).then((v) => { st.spent.set(n.nh, v); if (v) SPENT.add(n.nh); if (notesHost.isConnected) paintNotes(); }, (e) => { if (e?.routeDown && !st.unchecked) { st.unchecked = true; if (notesHost.isConnected) paintNotes(); } });
     }
     fillSeen();
   }
@@ -519,7 +520,7 @@ export function attach(env) {
         <b><button class="link" type="button" data-move="${i}">Move into Tacit</button> <button class="link" type="button" data-out="${i}">Withdraw</button></b></div>${seenLine(n)}`).join('');
     const spentRows = done.length ? `<details class="lg-spent"${st.spentOpen ? ' open' : ''}><summary class="note mute" style="cursor:pointer;margin:8px 0 0">${done.length} spent ${done.length === 1 ? 'note' : 'notes'}</summary>
         ${done.map(({ n }) => `<div class="kv"><span>${sizeOf(n)} ETH <span class="mute">· note ${n.nonce}</span></span><b class="mute">spent</b></div>`).join('')}</details>` : '';
-    const list = !st.notes.length ? '<p class="note">None found in this browser. Find looks for notes made with this wallet; Paste adds one from anywhere.</p>' : `${rows || '<p class="note">No unspent notes.</p>'}${earlyNudge(live)}${spentRows}`;
+    const list = !st.notes.length ? '<p class="note">None found in this browser. Find looks for notes made with this wallet; Paste adds one from anywhere.</p>' : `${rows || '<p class="note">No unspent notes.</p>'}${st.unchecked ? '<p class="note">Could not check whether these notes are spent. Try again in a minute.</p>' : ''}${earlyNudge(live)}${spentRows}`;
     notesHost.innerHTML = `<div class="blk" style="margin-top:22px;padding-top:14px;border-top:1px solid var(--hair)">
       ${howItWorks(st.howOpen)}
       <div class="lbl"><span>Notes in the large pools</span><span><button class="link" type="button" id="lg-find">${account ? 'Find' : 'Connect wallet'}</button> · <button class="link" type="button" id="lg-paste">Paste a note</button></span></div>
@@ -670,7 +671,7 @@ export function attachWithdraw(env) {
   const provider = composeProvider({ read: env.read, wallet: env.walletProvider });
   const flowFor = flowMaker(env, chainId, provider);
   const reader = makeFlow({ provider, account: null, chainId, poll: 3000, history: env.history?.(chainId) });
-  const st = { list: [], gen: 0, gas: readGas(env.store, chainId) };
+  const st = { list: [], gen: 0, unchecked: false, gas: readGas(env.store, chainId) };
   const poolOf = (addr) => FIXED_POOLS[chainId]?.find((x) => x.address.toLowerCase() === addr.toLowerCase());
   const publish = () => env.onNotes?.(st.list);
   function paint() {
@@ -681,6 +682,7 @@ export function attachWithdraw(env) {
       ${POOLS_NOTE}
       ${st.list.length
         ? `<div class="kv"><span>${st.list.length} whole ${st.list.length === 1 ? 'note' : 'notes'}</span><b>${formatEther(total)} ETH</b></div>
+           ${st.unchecked ? '<p class="note">Could not check whether these notes are spent. Try again in a minute.</p>' : ''}
            ${(() => { const s = newestSeen(st.list); return s ? `<p class="note mute">${esc(s.text)}</p>` : ''; })()}
            <p class="note">Withdrawals use these first, then your private balance. ${st.gas === 'wallet' ? `Your wallet sends each note and pays its gas, so it shows as the sender. ${LINKS}` : `Gas comes out of the notes, at most ${MAX_FEE_PERCENT}% of each.`}</p>
            <div class="lbl"><span>Gas</span><span><label>Paid from <select id="lw-gas" aria-label="Where the notes' gas is paid from"><option value="note"${st.gas === 'note' ? ' selected' : ''}>the notes</option><option value="wallet"${st.gas === 'wallet' ? ' selected' : ''}>my wallet</option></select></label></span></div>`
@@ -693,6 +695,7 @@ export function attachWithdraw(env) {
   async function load() {
     const account = env.account(), gen = ++st.gen;
     const stored = account ? readNotes(env.store, chainId, account) : [];
+    st.unchecked = false;
     st.list = stored.map((meta) => ({ meta, den: poolOf(meta.pool)?.denomination ?? 0n })).filter((x) => x.den > 0n && !(x.meta.nh != null && SPENT.has(x.meta.nh)));
     paint(); publish();
     if (st.list.length) warmPools(env, reader, st.list.map((x) => x.meta.pool));   // the person is on Withdraw with notes: their pools' trees are built meanwhile
@@ -703,7 +706,7 @@ export function attachWithdraw(env) {
         if (!v || gen !== st.gen) return;
         SPENT.add(x.meta.nh);
         st.list = st.list.filter((y) => y !== x); paint(); publish();
-      }, () => {});
+      }, (e) => { if (e?.routeDown && gen === st.gen && !st.unchecked) { st.unchecked = true; paint(); } });   // (a spent-check the road could not carry: said so, not shown as unspent without a word)
     }
     fillSeen(gen);
   }

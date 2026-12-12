@@ -4,8 +4,8 @@ import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=b5ee5f9a';
-import { openBtcWallet } from '/trade/btc-session.js?cb=59740d65';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=62b8c1b9';
+import { openBtcWallet } from '/trade/btc-session.js?cb=54c7f1c0';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -14,7 +14,7 @@ import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=5c01b5fc';
-import '/relay-route.js?cb=123a45ea';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
+import '/relay-route.js?cb=e51cffc1';   // the relay API's private-route fetch (globalThis.__tacitRelayFetch), for the writes that carry a proof
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
@@ -26,7 +26,7 @@ watchWeiNames();  // and the .wei names of the proposer, voters and delegates (w
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 //   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=e3056418';
+const TACIT_URL = '/tacit.js?cb=5ae85146';
 const CHAIN_URL = '/govern/chain.js?cb=8df50630';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
@@ -130,13 +130,24 @@ async function readDelegation() {
 }
 // what delegation does on the open proposal, as the API reads it (a vote there reads it the same way): the TAC held now by those who delegate
 // to this wallet says nothing of that, since only what was signed before the proposal opened counts on it
+let carryTries = 0;     // how many times in a row a count still under way has been asked again
+let carryFor = null, carryTimer = 0;   // the read in flight (wallet and proposal), and the wait before the next one
 async function readCarry(again = false) {
   const who = W.account, p = S.p, got = S.dg.on;
   if (!who || !p || p.status !== 'active' || (!again && got?.id === p.id && got.who === who && !got.unread)) return;
+  const key = `${who}:${p.id}`;
+  if (carryFor === key) return;          // that read is already out: a second one would only double the pace of the asking again
+  clearTimeout(carryTimer); carryFor = key;
   try {
     const j = await getJson(`/delegation?address=${who.toLowerCase()}&proposal=${p.id}`);
-    if (who === W.account && S.p?.id === p.id && j.on_proposal) { S.dg.on = { ...j.on_proposal, who }; render(); }
+    if (who === W.account && S.p?.id === p.id && j.on_proposal) {
+      S.dg.on = { ...j.on_proposal, who }; render();
+      // each read moves the count on by one page: ask again until it is whole
+      if (j.on_proposal.counting && carryTries++ < 60) carryTimer = setTimeout(() => { if (W.account === who && S.p?.id === p.id) readCarry(true); }, 3000);
+      else carryTries = 0;
+    }
   } catch { /* the ballot says nothing of delegated TAC */ }
+  finally { if (carryFor === key) carryFor = null; }
 }
 // whether the API has delegation at all, asked once on load so the page offers it only where it works (a wallet is not needed for that)
 async function probeDelegation() {
@@ -179,6 +190,19 @@ async function chainOpen() {
   return CH.h;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The API counts the TAC delegated to an address a page of holders at a time and answers 503 `counting` until it has them all, recording nothing.
+// The same signed request is sent again after its `retry_after`, for up to two minutes; `wait` is told how many holders have been checked.
+async function whileCounting(send, wait) {
+  const t0 = Date.now();
+  for (;;) {
+    try { return await send(); }
+    catch (e) {
+      if (e.status !== 503 || !e.body?.counting || Date.now() - t0 > 120e3) throw e;
+      if (wait) wait(Number(e.body.progress?.read) || 0);
+      await sleep(Math.min(20, Math.max(1, Number(e.body.retry_after) || 3)) * 1000);
+    }
+  }
+}
 // The API reads the chain up to the proposal's snapshot before it answers; the first holder to ask may wait for it (503 with retry_after).
 async function chainSnapshot(p, seq) {
   const t0 = Date.now();
@@ -479,7 +503,8 @@ function sources(p) {
   const eth = { key: 'eth', ready: !!W.account && !noEth, mine: mine.eth };
   // what delegation does on this proposal. Nothing is said to be carried until the API has said what is.
   const dg = W.account && S.dg.on?.id === p.id && S.dg.on.who === W.account ? S.dg.on : null;
-  const mayCarry = dg && !dg.unread ? dg.count > 0 : !!S.dg.toYou?.count;
+  // (while the count is not whole, or when the plain list shows only a part of a long one, the vote is offered: the API waits for the full count)
+  const mayCarry = dg?.counting ? true : dg && !dg.unread ? dg.count > 0 : !!S.dg.toYou?.count || !!S.dg.toYou?.truncated;
   eth.line = !W.account ? 'Connect a wallet to vote with its TAC.'
     : noEth ? 'This proposal opened without an Ethereum snapshot.'
       : S.weight == null ? 'Counts the TAC held at the snapshot block.'
@@ -489,7 +514,8 @@ function sources(p) {
   if (dg?.count) eth.line += ` Also carries ${fmtTac(dg.weight)} TAC delegated to this wallet by ${holders(dg.count)}.`;
   if (dg?.voted) eth.line += ` ${holders(dg.voted)} delegating to this wallet voted directly, so that TAC is not added again.`;
   if (dg?.later) eth.line += ` ${holders(dg.later)} delegated to this wallet after this proposal opened: that TAC is not counted here. Vote it from the wallet that holds it.`;
-  if (dg?.unread) eth.line += ' TAC delegated to this wallet could not be checked just now.';
+  if (dg?.counting) eth.line += ` Still counting the TAC delegated to this wallet (${Number(dg.progress?.read) || 0} holders checked so far). A vote sent now waits for it.`;
+  else if (dg?.unread) eth.line += ' TAC delegated to this wallet could not be checked just now.';
   if (dg?.delegate) eth.line += ` You delegated to ${named(dg.delegate.to)} before this opened: they vote with your TAC here unless you vote yourself.`;
   else if (dg && S.dg.me && S.weight !== 0n) eth.line += ` You delegated to ${named(S.dg.me.to)} after this proposal opened: vote from this wallet to count your TAC here.`;
   if (S.weight === 0n && !mayCarry) eth.ready = false;
@@ -639,12 +665,16 @@ function detailView() {
 // (The API counts both at the snapshot.) null until the balance is read.
 function ethCounts(wei = S.bal) {
   if (wei == null) return null;
-  const handed = (S.dg.toYou?.delegators || []).filter((x) => x.rights === 'all').reduce((a, x) => a + big(x.weight), 0n);
+  const y = S.dg.toYou;
+  // the API gives what is handed over with the right to open proposals for the whole list it read; the rows it lists are only the first few
+  const handed = y?.open_weight != null ? big(y.open_weight) : (y?.delegators || []).filter((x) => x.rights === 'all').reduce((a, x) => a + big(x.weight), 0n);
   return wei / 10n ** 10n + handed;
 }
+// How much short of the floor the wallet is. Not short when the list of those who delegate here is only a part of a longer one: the API counts all
+// of it when the proposal is sent, and says if it is not enough.
 function ethShort() {
   const has = ethCounts();
-  return has == null ? null : has >= floorBtc ? 0n : floorBtc - has;
+  return has == null ? null : has >= floorBtc || S.dg.toYou?.truncated ? 0n : floorBtc - has;
 }
 // Under the floor: how Tacit chain TAC can make up the rest, and what that shows.
 function topUpNote(short) {
@@ -886,7 +916,8 @@ async function castVotes() {
         step('eth', 'Waiting for your wallet…');
         const sig = await conn.wallet.signMessage(voteMessage(p.id, c, p.choices[c]), W.account);
         step('eth', 'Counting your TAC…');
-        const j = await getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'public', choice: c, eth_sig: sig }) });
+        const j = await whileCounting(() => getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'public', choice: c, eth_sig: sig }) }),
+          (n) => step('eth', `Counting the TAC delegated to you… ${n} holders checked so far.`));
         step('eth', `Voted with ${fmtTac(j.weight)} TAC${big(j.delegated_weight) > 0n ? `, ${fmtTac(j.delegated_weight)} TAC of it delegated to you` : ''}${j.revote ? ' (changed)' : ''}.`, { ok: true });
       } else if (k === 'chain') {
         // the time is signed into every proof, so it is fixed once, before the first: the client refuses a ballot that took too long
@@ -951,7 +982,7 @@ const postProposal = (body) => getJson('/proposals', { method: 'POST', headers: 
 async function openFromEth(c) {
   const sig = await conn.wallet.signMessage(await proposeMessage(c), W.account);
   say('Opening your proposal…');
-  return postProposal({ ...c, kind: 'public', eth_sig: sig });
+  return whileCounting(() => postProposal({ ...c, kind: 'public', eth_sig: sig }), (n) => say(`Counting the TAC delegated to you… ${n} holders checked so far.`));
 }
 // the snapshot to prove chain TAC against; the first to ask may wait while the API reads the chain up to it
 async function proposeSnapshot() {
@@ -990,7 +1021,9 @@ async function openWithChain(c) {
   say1(1);
   const proofs = await h.openProve({ bindId, issued, snapshot: s.snapshot, maxTier: plan.maxTier, onProgress: (o) => { if (o.phase === 'start') say1(o.proof); } });
   say('Opening your proposal…');
-  return postProposal({ ...c, kind: 'public', eth_sig: sig, chain_weight: { snapshot_height: s.snapshot_height, eth_snapshot_block: s.eth_snapshot_block, issued, proofs } });
+  // the proofs are made and signed once: if the API is still counting the TAC delegated to this wallet, the same request is sent again, not proved again
+  return whileCounting(() => postProposal({ ...c, kind: 'public', eth_sig: sig, chain_weight: { snapshot_height: s.snapshot_height, eth_snapshot_block: s.eth_snapshot_block, issued, proofs } }),
+    (n) => say(`Counting the TAC delegated to you… ${n} holders checked so far.`));
 }
 async function finalize() {
   S.busy = true; render();
@@ -1010,6 +1043,7 @@ function plain(e, lane = '') {
   if (/wait \d+ more minute/.test(m)) return `${m.charAt(0).toUpperCase()}${m.slice(1)}.`;
   if (/less than 1 TAC, so there is nothing to delegate/.test(m)) return 'This wallet holds no TAC to delegate.';
   if (/newer delegation/.test(m)) return 'A newer delegation from this wallet is already recorded. Reload and check.';
+  if (/still counting the TAC delegated/.test(m)) return 'The TAC delegated to this wallet is still being counted. Nothing was recorded. Try again in a moment.';
   if (/delegator's TAC balance/.test(m)) return 'A balance could not be read just now. Try again in a minute.';
   if (/needs \d+ TAC held at the snapshot/.test(m)) return `Opening a proposal needs ${PROPOSE_FLOOR_TAC} TAC held a few blocks ago, or handed to you with the right to open proposals. TAC that just arrived counts after a few minutes.`;
   if (/held no TAC at the snapshot/.test(m)) return 'This account held no TAC when the proposal opened, so it has no vote here.';

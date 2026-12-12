@@ -3,7 +3,7 @@ import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES } from '/eth-nodes.js';
 import {
   makeEvmTradeVenues, zswapDeepLink, encErc20Approve, PRECISION_POOL, TAC_ERC20, TACIT_AMM, MULTICALL3, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, _internal,
-} from '/evm-trade-venues.js?cb=9aac0fac';
+} from '/evm-trade-venues.js?cb=e517972e';
 import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
@@ -832,7 +832,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=14b0f6f5').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=113def69').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1142,7 +1142,8 @@ async function readLots() {
     const unread = [...new Set(rows.map((a) => lots.op.get(a.id)).filter((o) => o && !lots.live.keys.has(o.key) && !lots.blocks.has(o.txid) && !(now() - lots.fresh.get(o.txid) < 600)).map((o) => o.txid))];      // nearest the market first, as the book is
     let got = 0;
     await Promise.all(unread.slice(0, LOT_READS).map(async (txid) => {
-      const st = await fetch(`https://mempool.space/api/tx/${txid}/status`, { signal: AbortSignal.timeout(10e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      // through the private route (dapp/esplora-route.js), and not asked of the explorer in the open when the road fails
+      const st = await import('/esplora-route.js').then((m) => m.esploraRead(`/tx/${txid}/status`, { signal: AbortSignal.timeout(10e3) }) || fetch(`https://mempool.space/api/tx/${txid}/status`, { signal: AbortSignal.timeout(10e3) })).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (!st) return;
       got++;
       if (st.confirmed && Number.isInteger(st.block_height)) { lots.blocks.set(txid, st.block_height); lots.fresh.delete(txid); } else lots.fresh.set(txid, now());
@@ -1358,7 +1359,7 @@ function renderBorrow() {
   if (BW.q && BW.key === key) setHtml(el, borrowHtml(BW.q, tac));
   if ((BW.key === key && now() - BW.at < 60) || BW.busy) return;
   BW.busy = true;
-  (BW.mod ||= import('/vault/quote.js?cb=347209ee').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
+  (BW.mod ||= import('/vault/quote.js?cb=81d2ae32').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
     .then((q) => { BW.q = q; }, (e) => { console.warn('borrow quote:', e?.message || e); BW.q = null; })
     .then(() => { BW.key = key; BW.at = now(); })
     .finally(() => { BW.busy = false; if (W.account && `${lc(W.account)}:${S.bal?.tac}` === key) setHtml(el, borrowHtml(BW.q, tac)); else renderBorrow(); });

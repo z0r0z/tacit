@@ -22,7 +22,7 @@ const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -38,12 +38,13 @@ const API_DIRECT = `http://127.0.0.1:${srv.address().port}`;
 // a forwarder in front of it, with the sender key
 const SECRET = 'c'.repeat(64);
 const fwd = makeForwarder({ gateways: { a: `${API_DIRECT}/sealed` }, senderSecret: SECRET, senderIds: ['a'], ratePerMin: 600 });
-let callerIp = '203.0.113.7', forwarderUp = true; const direct = [];
+let callerIp = '203.0.113.7', forwarderUp = true, forwarderDelay = 0; const direct = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u === 'https://f1.test/f/a') {
     if (!forwarderUp) throw new Error('connection refused');
+    if (forwarderDelay) await new Promise((r) => setTimeout(r, forwarderDelay));
     const bytes = Buffer.from(init.body);
     const req = Readable.from([bytes]); req.method = 'POST'; req.url = '/f/a'; req.headers = { 'content-length': String(bytes.length), 'x-forwarded-for': callerIp, origin: 'https://tacit.finance' }; req.socket = { remoteAddress: callerIp };
     return new Promise((resolve) => { const chunks = []; let status = 200; fwd(req, { headersSent: false, setHeader() {}, writeHead(c) { status = c; }, write(d) { chunks.push(Buffer.from(d)); }, end(d) { if (d) chunks.push(Buffer.from(d)); resolve(new Response(Buffer.concat(chunks), { status })); } }); });
@@ -159,9 +160,115 @@ await check('a proof-pool wrap request and its result polls, and a bridge\'s Bit
   assert.equal(direct.length, 2); assert.equal(worker.length, 6);
 });
 
+await check('a read of a Bitcoin script or transaction goes through the road, and fails when the road does: it is never sent to the API or an explorer in the open', async () => {
+  reset(); const h = 'ab'.repeat(32), t = 'cd'.repeat(32);
+  const g = (o = {}) => esploraFetch({ now: () => clock, ask: () => { throw new Error('asked'); }, ...o });
+  const r = await g()(`https://api.test/chain/main/scripthash/${h}/txs`);
+  assert.equal(r.status, 200); assert.equal(direct.length, 0, 'not asked in the open');
+  assert.equal(worker[0].path, `/chain/main/scripthash/${h}/txs`);
+  assert.ok(!JSON.stringify(worker).includes('203.0.113'), 'no address reached the API');
+  assert.equal(worker[0].ip, ipKey64(senderAddress(senderToken(SECRET, '203.0.113.7', day))), 'counted under the caller\'s token');
+  await g()(`https://api.test/chain/main/tx/${t}`); await g()(`https://api.test/chain/main/address/bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq/utxo`);
+  assert.equal(worker.length, 3); assert.equal(direct.length, 0);
+  // the road fails: the read fails, quietly, and nothing goes direct, within the minute the road rests as well
+  forwarderUp = false; reset(); const down = g();
+  await assert.rejects(down(`https://api.test/chain/main/scripthash/${h}/txs`), (e) => e.message === ESPLORA_DOWN);
+  await assert.rejects(down(`https://api.test/chain/main/tx/${t}`), (e) => e.message === ESPLORA_DOWN);
+  assert.equal(direct.length, 0, 'nothing went direct'); assert.equal(worker.length, 0);
+  // a caller that asked the person may allow it
+  const yes = await g({ allowDirect: true })(`https://api.test/chain/main/tx/${t}`);
+  assert.deepEqual(await yes.json(), { direct: true }); assert.equal(direct.length, 1);
+  forwarderUp = true; clock += 61_000;
+  assert.equal((await down(`https://api.test/chain/main/tx/${t}`)).status, 200, 'and tried again after the road rested');
+});
+
+await check('a Bitcoin read slower than the wait fails without resting the road for the other reads, and a plain apiFetch refuses these paths', async () => {
+  reset(); const h = 'ab'.repeat(32), t = 'cd'.repeat(32);
+  const g = esploraFetch({ now: () => clock, readWait: 150 });
+  await g(`https://api.test/chain/main/tx/${t}`);   // (the road's keys and modules are made by the first read)
+  forwarderDelay = 600;
+  await assert.rejects(g(`https://api.test/chain/main/tx/${t}`), (e) => e.message === ESPLORA_DOWN, 'the slow read fails');
+  forwarderDelay = 0; await new Promise((r) => setTimeout(r, 700));   // (the slow answer arrives and is dropped)
+  const r = await g(`https://api.test/chain/main/scripthash/${h}/txs`);   // the same clock: the road is not resting
+  assert.equal(r.status, 200); assert.equal(direct.length, 0, 'nothing went direct');
+  // an API read that is slow still rests the road, as before
+  reset(); const a = apiFetch({ now: () => clock, readWait: 150 }); forwarderDelay = 600;
+  await a('https://api.test/confidential/relay'); assert.equal(direct.length, 1, 'the slow API read went direct');
+  forwarderDelay = 0; await a('https://api.test/confidential/relay'); assert.equal(direct.length, 2, 'and the road rests');
+  reset();
+  await assert.rejects(f()(`https://api.test/chain/main/tx/${t}`), /esploraFetch/);
+  assert.equal(direct.length, 0); assert.equal(worker.length, 0);
+});
+
+await check('a batch of Bitcoin reads goes through the road as one POST, is a read (it fails, it does not ask, when the road does), and so do the wallet\'s reads of the Tacit index', async () => {
+  reset(); const t = 'cd'.repeat(32), u = 'ef'.repeat(32), A = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+  const g = (o = {}) => esploraFetch({ now: () => clock, ask: () => { throw new Error('asked'); }, ...o });
+  const batch = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ paths: [`/chain/main/tx/${t}`, `/chain/main/tx/${u}/hex`] }) };
+  const r = await g()('https://api.test/chain/main/batch', batch);
+  assert.equal(r.status, 200); assert.equal(direct.length, 0, 'not asked in the open');
+  assert.equal(worker.length, 1); assert.equal(worker[0].method, 'POST'); assert.equal(worker[0].path, '/chain/main/batch');
+  assert.deepEqual(JSON.parse(worker[0].body), JSON.parse(batch.body), 'the body reached the API as it was');
+  assert.equal(worker[0].ip, ipKey64(senderAddress(senderToken(SECRET, '203.0.113.7', day))), 'counted under the caller\'s token');
+  assert.ok(!JSON.stringify(worker).includes('203.0.113'), 'no address reached the API');
+  await g()('https://api.test/chain/tac/ancestry?network=mainnet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roots: [t] }) });
+  await g()(`https://api.test/chain/tac/notes?network=mainnet&address=${A}`);
+  assert.deepEqual(worker.slice(1).map((w) => `${w.method} ${w.path.split('?')[0]}`), ['POST /chain/tac/ancestry', 'GET /chain/tac/notes']);
+  assert.equal(direct.length, 0);
+  // the road fails: a batch is a read, so it fails ("not available right now"): it is not asked about, and it is not sent in the open
+  forwarderUp = false; reset(); const down = g();
+  for (const [url, init] of [['https://api.test/chain/main/batch', batch], ['https://api.test/chain/tac/ancestry?network=mainnet', { method: 'POST', body: '{"roots":[]}' }], [`https://api.test/chain/tac/notes?network=mainnet&address=${A}`, {}]]) {
+    await assert.rejects(down(url, init), (e) => e.message === ESPLORA_DOWN, url);
+  }
+  assert.equal(direct.length, 0, 'nothing went direct'); assert.equal(worker.length, 0);
+  forwarderUp = true; clock += 61_000;
+  assert.equal((await down('https://api.test/chain/main/batch', batch)).status, 200, 'and tried again after the road rested');
+  // a gateway that does not carry the batch yet is a road that failed
+  reset(); const saved = API_CARRIED.splice(API_CARRIED.findIndex(([m, re]) => m === 'POST' && re.test('/chain/main/batch')), 1);
+  try { await assert.rejects(g()('https://api.test/chain/main/batch', batch), (e) => e.message === ESPLORA_DOWN); assert.equal(direct.length, 0); assert.equal(worker.length, 0); } finally { API_CARRIED.push(...saved); clock += 61_000; }
+  // a batch is not a single read: the list a page asks "is this one carried" of does not have it
+  assert.ok(!esploraCarries('/batch') && !esploraCarries(`/chain/main/batch`));
+});
+
+await check('a broadcast goes through the road as a POST: it is a write, so when the road fails the person is asked first, a "no" sends nothing, and a "yes" sends it to the API (never to an explorer)', async () => {
+  reset(); const hex = 'ab'.repeat(70), url = 'https://api.test/chain/main/broadcast';
+  const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(hex) };
+  let asked = 0;
+  const g = (yes) => esploraFetch({ now: () => clock, ask: () => { asked++; return yes; } });
+  const r = await g(false)(url, init);
+  assert.equal(r.status, 200); assert.equal(direct.length, 0, 'not sent in the open'); assert.equal(asked, 0);
+  assert.equal(worker.length, 1); assert.equal(worker[0].method, 'POST'); assert.equal(worker[0].path, '/chain/main/broadcast');
+  assert.equal(JSON.parse(worker[0].body), hex, 'the hex reached the API as it was, and nothing else');
+  assert.ok(!JSON.stringify(worker).includes('203.0.113'), 'no address reached the API');
+  assert.equal(worker[0].ip, ipKey64(senderAddress(senderToken(SECRET, '203.0.113.7', day))), 'counted under the caller\'s token');
+  // the road fails: the person is asked once; a "no" sends nothing, to anyone, and is not asked again while the road rests
+  forwarderUp = false; reset(); asked = 0;
+  const no = g(false);
+  await assert.rejects(no(url, init), (e) => e.message === API_DIRECT_NO);
+  await assert.rejects(no(url, init), (e) => e.message === API_DIRECT_NO);
+  assert.equal(asked, 1); assert.equal(direct.length, 0, 'a "no" sent nothing'); assert.equal(worker.length, 0);
+  const yes = await g(true)(url, init);
+  assert.deepEqual(await yes.json(), { direct: true }); assert.equal(direct.length, 1, 'a "yes" sends it to the API'); assert.equal(direct[0], url);
+  forwarderUp = true; clock += 61_000;
+  // a gateway that does not carry it yet is a road that failed: asked, and a "no" sends nothing
+  reset(); asked = 0; const saved = API_CARRIED.splice(API_CARRIED.findIndex(([m, re]) => m === 'POST' && re.test('/chain/main/broadcast')), 1);
+  try { await assert.rejects(g(false)(url, init), (e) => e.message === API_DIRECT_NO); assert.equal(asked, 1); assert.equal(direct.length, 0); assert.equal(worker.length, 0); } finally { API_CARRIED.push(...saved); clock += 61_000; }
+  assert.ok(!esploraCarries('/broadcast'), 'a broadcast is not a read the page asks "is this carried" of');
+});
+
+await check('only the listed Bitcoin reads are the route\'s: a neighbour, a query form, and the chain tip are fetched as they were', async () => {
+  reset(); const h = 'ab'.repeat(32), t = 'cd'.repeat(32);
+  assert.ok(esploraCarries(`/tx/${t}/status`) && esploraCarries(`/scripthash/${h}/txs/chain/${t}`) && esploraCarries('/address/bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq/txs'));
+  assert.ok(!esploraCarries('/blocks/tip/height') && !esploraCarries('/v1/fees/recommended') && !esploraCarries(`/tx/${t.toUpperCase()}`) && !esploraCarries(`/tx/${t}/raw`) && !esploraCarries(`/scripthash/${h.slice(1)}/txs`));
+  await esploraFetch({ now: () => clock })('https://api.test/chain/main/blocks/tip/height');
+  await esploraFetch({ now: () => clock })(`https://api.test/chain/tx/${t}?network=mainnet`);
+  assert.equal(direct.length, 2); assert.equal(worker.length, 0);
+});
+
 await check('the page routes what the gateway carries, and the gateway carries what the page routes', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
-  const page = (0, eval)(`(${src.match(/const API_PATHS = (\[[\s\S]*?\]\]);/)[1]})`).map(([m, re]) => `${m} ${re.source}`).sort();
+  const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
+  const page = [...list('API_PATHS'), ...list('ESPLORA_PATHS')].map(([m, re]) => `${m} ${re.source}`).sort();
+  assert.ok(!list('API_PATHS').some(([, re]) => re.source.includes('chain')), 'the Bitcoin reads are not in the list a plain apiFetch uses');
   const gate = API_CARRIED.map(([m, re]) => `${m} ${re.source}`).sort();
   assert.deepEqual(page, gate);
 });

@@ -2,7 +2,7 @@
 for (const u of ["/weld/stats/read.js?cb=b98861d7","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
-const WARM_MODULES = ["/confidential-pool-ux.js?cb=545a3ad6","/confidential-deployments.js","/confidential-deployments.generated.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
+const WARM_MODULES = ["/confidential-pool-ux.js?cb=740782ad","/confidential-deployments.js","/confidential-deployments.generated.js","/json-rpc.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
 // preload-intent:end
 import '/storage-fallback.js';
 import * as OWNNODE from '/own-node.js?cb=ed1de110';
@@ -19,12 +19,12 @@ import { btcAddressOf, pubHexOf, elsewhere } from '/pub-address.js?cb=cb1da32d';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=18dd5b40';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
-import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=f5c85841';
+import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=cd64dca0';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID, WALLETCONNECT_APPS } from '/walletconnect.js?cb=ee561a77';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
 import { makeTacAirdrop, makeRpcCall } from '/tac-airdrop.js';
-import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVenues } from '/evm-trade-venues.js?cb=9aac0fac';
+import { encErc20Approve, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, makeEvmTradeVenues } from '/evm-trade-venues.js?cb=e517972e';
 import { parseRecipient } from '/confidential-payout.js?cb=6360255f';
 import { planMerge, planAll, planPick, countAll, opsCompared } from '/bridge-all.js?cb=45f85325';
 import { aprFrom, shieldedApr as shieldedAprOf, poolWorthEth } from '/trade/farm-read.js?cb=fb6ec72f';
@@ -43,7 +43,7 @@ import * as GR from '/gas-relay.js?cb=0dc734de';
 import { netPicker } from '/net-pick.js?cb=9229f173';
 import { UNBOND_DUST, HARVEST_WORTH, worthHarvesting, unharvested, exitSaid, bFor, aFor, farmManager, farmControllerOf, ladder as xoLadder, feeShort as xoFeeShort } from '/farm-ops.js?cb=c5192cc4';
 import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from '/relay-outcome.js?cb=ad7c898d';
-import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=25b844de';
+import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=4ae8331f';
 import { makeOutFee, limitText, proofWarn, fundingText, onTheWay, feeCap, feeRose } from '/bridge-out.js?cb=274456df';
 import { bridgeDp, bridgeRoute, bridgeLimitEntry, markColor, runtimeSymbol, saveRuntime, NO_LIMITS } from '/bridge/runtime.js?cb=643fbc26';
 import { ROUTES as BR_WAYS, LIMITS as BR_LIMITS, addBridgeAsset as brAddAsset, satsOut, satsBack, readBridges, nextOf as brNext, fmtAmount as brRowAmt, IN_PREFIX as BR_KEPT, OUT_PREFIX as XO_KEPT, PLAN_KEY as BR_PLAN, IN_SIGNED as BR_SIGNED, MINER_WAIT as BR_MINER_WAIT, OUT_AT as XO_AT, outCanRetry as xoCanRetry, inDue } from '/bridge/track.js?cb=ee849312';
@@ -55,10 +55,11 @@ import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, a
 import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
+import { esploraGet, esploraBtcRoute } from '/esplora-route.js';
 // background voucher requests use their own route fetch with no direct path: a request the route cannot carry fails and waits for the next tick
 let quietRelayFetch = null;
 const noDirect = () => Promise.reject(new Error('background voucher requests go only by the private route'));
-import('/private-route.js?cb=dc6a7e51').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
+import('/private-route.js?cb=b7fd5063').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
 
@@ -597,7 +598,10 @@ function esploraOrder() {
   return ESPLORA_ORDER;
 }
 const esploraDown = (base) => { ESPLORA_COOL.set(base, Date.now() + 60e3); esploraOrder(); };
-function esplora(path, text = false) {
+async function esplora(path, text = false) {
+  // a read that names the person's own address or transaction goes through the private route and fails when the road does; it is not asked of the explorers in the open (dapp/esplora-route.js)
+  const routed = await esploraGet(path, text ? 'text' : 'json').catch((e) => { throw new Error(`Bitcoin explorers are unreachable (${e.status || e.message})`); });
+  if (routed) return routed.value;
   const order = [...esploraOrder()];
   return new Promise((resolve, reject) => {
     let i = 0, open = 0, done = false, last = null;
@@ -1870,7 +1874,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=105d2e66').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=00c27cc3').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -1941,7 +1945,7 @@ else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(v
 if (document.readyState === 'complete') (window.requestIdleCallback || setTimeout)(sheetsWarm);
 else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(sheetsWarm), { once: true });
 
-const evm = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
 const walletConnect = announceWalletConnect({
   projectId: WC_PROJECT_ID,
   chains: DEVICE_CHAINS.map((c) => c.chainId),
@@ -1962,6 +1966,7 @@ document.addEventListener('click', (e) => {
   S.provider = null; rerender('wallet');
 });
 const S = { address: null, wallet: null, provider: null, key: null, acct: null, pay: null };
+const PV2 = { remount: null }; // the pool v2 card, mounted again when the sign-in changes
 const SWC = { el: null, card: null, p: null, ask: null, url: false, keyw: new Set() };
 const PQK = { pub: null, p: null, v: null };
 const pqReady = () => {
@@ -2047,7 +2052,7 @@ const loadUnified = lazy(async () => { const [u, l] = await Promise.all([import(
 const pqLaneOf = (privHex) => { const v = PQK.v; return v && v.pq.write !== false && PQK.pub === pubOf(privHex) ? v.pq.hash : null; };
 const addressFor = (privHex) => { try { if (UNI) return UNI.unifiedAddress(privHex, chainLaneOf(privHex), pqLaneOf(privHex)).address; } catch {} return tacitAddress(privHex); };
 const rememberKey = (key) => {
-  const { priv, tacit, ...pub } = key;
+  const { priv, tacit, v2Root, ...pub } = key;
   try { if (key.mode === 'key') localStorage.removeItem(LITE_ID); else localStorage.setItem(LITE_ID, JSON.stringify(tacit ? { ...pub, tacit } : pub)); } catch {}
   if (key.mode !== 'key' && tacit) { const m = store.get(ADDR_SEEN) || {}; delete m[key.pubHex]; store.set(ADDR_SEEN, Object.fromEntries([...Object.entries(m), [key.pubHex, tacit]].slice(-8))); }
 };
@@ -2058,10 +2063,12 @@ function setKey(k, { quiet = false } = {}) {
   if (pubOf(k.priv) !== pubHex) throw new Error('That wallet opened a different key than expected. Nothing was changed.');
   const key = S.key = { ...k, pubHex, tacit: UNI ? addressFor(k.priv) : null };
   rememberKey(key);
-  tabKeyWrite({ ...k, pubHex });
+  const { v2Root: _v2Root, ...tabKey } = k;
+  tabKeyWrite({ ...tabKey, pubHex });
   S.pay = store.get(PAY)?.[pubHex] || null;
   syncAccount(); resetPrivate(); paintWallet(); refreshAll();
   SWC.card?.walletChanged();
+  PV2.remount?.();
   setTimeout(() => { try { if (HX.chainWant) chainWantGo(); } catch { } }, 0);
   for (const w of [...SWC.keyw]) w.ok();
   setTimeout(() => brTick(true), 4000);
@@ -2338,12 +2345,18 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=e3056418';
+const TACIT_URL = '/tacit.js?cb=5ae85146';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
 const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new Error('Your Bitcoin wallet is on a test network. Switch it to mainnet.'); };
 
+// The v2 root, as starfish-spec takes it (one sign-in serves Starfish V2 and pool v2; dapp/pool-v2/root.js says where each sign-in's comes from).
+// A passkey gives it at the same touch as its sign-in (the second PRF output): it rides along only while pool v2 is on in this browser, so with
+// it off a sign-in keeps exactly the key it always had. An Ethereum wallet gives it only when the v2 wallet is opened (v2Resign), never at
+// sign-in. It is never saved: rememberKey and setKey keep it out of both stores.
+const poolV2Enabled = () => { try { return new URLSearchParams(location.search).get('poolv2') === '1' || localStorage.getItem('tacit-pool-v2') === '1'; } catch { return false; } }; // as /pool-v2/card.js
+const v2Of = (root) => (root && poolV2Enabled() ? { v2Root: root } : {});
 const stopped = (signal) => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, unlockCancelled: true }); };
 const open = {
   async eth(k, { wc = false, uuid, signal } = {}) {
@@ -2363,7 +2376,7 @@ const open = {
     m[label] = { credentialId: r.credentialId, pubkey: pubHex, createdAt: m[label]?.createdAt || Date.now(), lastUsed: Date.now() };
     savePrfMap(m);
     const priv = bytesToHex(r.priv); r.priv.fill(0);
-    setKey({ mode: 'passkey', priv, pubHex, label, credentialId: r.credentialId });
+    setKey({ mode: 'passkey', priv, ...v2Of(r.v2Root), pubHex, label, credentialId: r.credentialId });
     pqNudge(priv, pubHex);
   },
   async newPasskey({ signal } = {}) {
@@ -2376,7 +2389,7 @@ const open = {
     m[label] = { credentialId: r.credentialId, pubkey: r.pubHex, createdAt: Date.now(), lastUsed: Date.now() };
     savePrfMap(m);
     const priv = bytesToHex(r.priv); r.priv.fill(0);
-    setKey({ mode: 'passkey', priv, pubHex: r.pubHex, label, credentialId: r.credentialId });
+    setKey({ mode: 'passkey', priv, ...v2Of(r.v2Root), pubHex: r.pubHex, label, credentialId: r.credentialId });
     pqNudge(priv, r.pubHex);
   },
   async btc(k, { wallet, signal } = {}) {
@@ -2558,8 +2571,33 @@ function signIn(id, first = 'eth') {
   </div>`;
 }
 let signing = false, cancelSign = null, signStep = null, walletConnectApproval = null, walletConnectChoice = null;
-const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.' };
+const SIGN_SAY = { account: 'Reading your wallet…', connect: 'Connect in your wallet.', sign: 'Sign the message in your wallet.', confirm: 'Sign once more to confirm.', 'sign-v2': 'Sign the v2 wallet message in your wallet. It is a different message from the sign-in one.' };
 const signWords = (x, i) => (SIGN_SAY[x] ? `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}` : '');
+// The v2 key (starfish-spec's v2Resign, for pool v2): an Ethereum sign-in does not ask for it, so the page holds a sign-in without it until the
+// v2 wallet is opened. An Ethereum wallet then signs ONE message, the v2 one, and the page keeps its root in memory only; a passkey opens again
+// with its touch (the same one that signs in gives the v2 root).
+const V2_RESIGN = ['eth', 'passkey'];
+const v2CanResign = () => V2_RESIGN.includes(S.key?.mode);
+async function v2Resign({ onStep, signal } = {}) {
+  const k = S.key;
+  if (!k || !v2CanResign()) throw Object.assign(new Error('This sign-in gives no v2 key.'), { said: true });
+  if (signing) throw Object.assign(new Error('Another sign-in is open. Finish or cancel it first.'), { said: true });
+  signing = true;
+  const ac = new AbortController();
+  const stop = new Promise((_, no) => {
+    const off = () => { ac.abort(); no(Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 })); };
+    cancelSign = off;
+    if (signal?.aborted) off(); else signal?.addEventListener('abort', off, { once: true });
+  });
+  signStep = (x, i) => { const t = signWords(x, i); if (t) onStep?.(t); };
+  try {
+    if (k.mode === 'eth') {
+      const root = await Promise.race([evm.deriveV2Root({ pick: pickWallet, expect: k.address, signal: ac.signal, onStep: (x, i) => signStep?.(x, i) }), stop]);
+      if (S.key === k) k.v2Root = root;   // this tab's memory only: setKey and tabKeyWrite keep it out of both stores
+      else root?.fill?.(0);               // the sign-in changed meanwhile: the key is not this one's
+    } else await Promise.race([open[k.mode](k, { signal: ac.signal }), stop]);
+  } finally { signing = false; cancelSign = null; signStep = null; }
+}
 const SIGN_FIRST = { eth: 'Reading your wallet…', btc: 'Sign in your Bitcoin wallet. The first time, twice.', ext: 'Sign in your Bitcoin wallet.', passkey: 'Use your passkey when your browser asks.', local: 'Opening the key saved in this browser…' };
 const walletStatusStep = (step, info, name) => {
   if (step === 'account') return ['Checking your wallet', 'Getting your account ready to sign in.'];
@@ -3674,7 +3712,7 @@ function wireSub(el, name, set) { $$(`[data-${name}]`, el).forEach((b) => b.oncl
 const warmPool = (() => { let on = false; return () => { if (on) return; on = true; for (const u of WARM_MODULES) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u })); }; })();
 const getUx = lazy(async () => {
   warmPool();
-  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=545a3ad6'), import('/confidential-deployments.js')]);
+  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=740782ad'), import('/confidential-deployments.js')]);
   dep.setActiveNetwork('mainnet');
   setExternalTacHolders(() => (S.wallet ? [S.wallet] : []));
   const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet' });
@@ -6398,7 +6436,7 @@ function loadHeld(force = false) {
     for (const c of order) { if (S.key?.pubHex !== pub) return; await idle(); await one(c).catch(() => {}); }
   })()];
   const sats = (async () => {
-    const X = await import('/sats/secret.js?cb=ad9c1636');
+    const X = await import('/sats/secret.js?cb=d6aa5281');
     const pw = X.poolWalletFor(priv, 'mainnet'), [all] = await Promise.all([X.poolNotes(pw), Promise.race([withKey((t) => ({ looking: X.syncPendingShields(t, pw) }), pub).then((s) => s.looking).catch(() => {}), new Promise((r) => setTimeout(r, 2500))])]);
     const held = X.livePoolAssets().map((a) => { const v = X.pendingView(all, a.id, pw); return { ...a, value: v.live.filter((n) => strip(n.asset).toLowerCase() === a.id).reduce((t, n) => t + BigInt(n.value), 0n), joining: v.settling, joinLine: X.shieldLine(v.shields), refused: v.refused }; });
     if (S.key?.pubHex === pub) { HELD.sats = held; dashSoon(); }
@@ -7148,7 +7186,7 @@ async function openAddresses() {
     await sleep(100);
   }
 }
-const bswMod =lazy(() => import('/btcswap-page.js?cb=770133c4'));
+const bswMod =lazy(() => import('/btcswap-page.js?cb=d15f9549'));
 const BSW = { pub: null, s: null, say: null, recs: [] };
 const bswHas = (pub) => { try { return Object.keys(localStorage).some((k) => k.startsWith(`tacit-btcswap-v1:mainnet:${pub}:`)); } catch { return false; } };
 async function bswOpen() {
@@ -7218,7 +7256,7 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=75b701bb'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=d0d850fd'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
 const TF = { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, pin: null, say: '', open: new Set() };
 const TF_KEPT = (pub) => `tacit-fastbridge-teth-v1:mainnet:${pub}:`;
 function tfForget() { TF.stop?.(); Object.assign(TF, { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, pin: null, say: '' }); TF.open.clear(); }
@@ -9502,24 +9540,25 @@ function cdpLoans(t, priv, fresh = false) {
 const lockKey = () => `tacit-lite-cbtc-v1:${S.key.pubHex}`;
 const outpointOf = (t, rec) => t.pool.outpointKey('0x' + rec.lockTxid.match(/../g).reverse().join(''), rec.lockVout);
 const getLockMod = lazy(async () => {
-  const [lm, dep, rec] = await Promise.all([import('/cbtc-lock-mint.js?cb=10950636'), import('/confidential-deployments.js'), import('/cbtc-note-recovery.js')]);
+  const [lm, dep, rec] = await Promise.all([import('/cbtc-lock-mint.js?cb=5af095a8'), import('/confidential-deployments.js'), import('/cbtc-note-recovery.js')]);
   return { ...lm, ...dep, ...rec };
 });
 async function lockMint(skip = [], priv = walletPriv()) {
   const t = await getUx(), m = await getLockMod();
-  return m.makeCbtcLockMint({ priv, pool: t.pool, cbtcAsset: t.pool.CBTC_ZK_ASSET_ID, hrp: 'bc', excludeOutpoints: [...m.listProtectedOutpoints(), ...skip] });
+  return m.makeCbtcLockMint({ priv, pool: t.pool, cbtcAsset: t.pool.CBTC_ZK_ASSET_ID, hrp: 'bc', route: esploraBtcRoute, excludeOutpoints: [...m.listProtectedOutpoints(), ...skip] });
 }
 const lockId = (l) => `${l.lockTxid}:${l.lockVout}`;
 const btcHistory = lazy(async () => {
-  const { makeBtcHistoryProvider } = await import('/confidential-recovery-btc.js');
-  const seen = new Map();
+  const { makeBtcHistoryProvider, routedHistoryOptions } = await import('/confidential-recovery-btc.js');
+  const route = await routedHistoryOptions('bc');   // the key's own script history goes through the private route and is not read in the open
+  const send = route.fetchImpl || ((u, o) => fetch(u, o)), seen = new Map();
   const down = (url) => { const b = ESPLORA.find((x) => url.startsWith(x)); if (b) esploraDown(b); };
   const fetchImpl = (url, opts) => {
     for (const [u, x] of seen) if (Date.now() - x.at > 20e3) seen.delete(u);
-    if (!seen.has(url)) seen.set(url, { at: Date.now(), p: fetch(url, opts).then((r) => { if (!r.ok) { seen.delete(url); if (r.status === 429 || r.status >= 500) down(url); } return r; }, (e) => { seen.delete(url); down(url); throw e; }) });
+    if (!seen.has(url)) seen.set(url, { at: Date.now(), p: send(url, opts).then((r) => { if (!r.ok) { seen.delete(url); if (r.status === 429 || r.status >= 500) down(url); } return r; }, (e) => { seen.delete(url); down(url); throw e; }) });
     return seen.get(url).p.then((r) => r.clone());
   };
-  return { h: makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl, bases: esploraOrder(), timeoutMs: 6000 }), forget: () => seen.clear() };
+  return { h: makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl, bases: route.bases || esploraOrder(), timeoutMs: 6000 }), forget: () => seen.clear() };
 });
 async function findLocks(t, priv = walletPriv(), fresh = false) {
   const pub = S.key?.pubHex, f = LOCK.found;
@@ -9810,10 +9849,13 @@ async function readBorrow(fresh, current) {
   if (fresh || LOCK.swept !== pub) { LOCK.swept = pub; sweepLocks(t, pub, fresh); }
   let cached = store.get(key);
   if (back?.locked.length && !cached) { cached = back.locked[back.locked.length - 1]; store.set(key, cached); }
-  let locks = await findLocks(t, priv, fresh || !!back?.locked.length).catch(() => null);
+  let locksErr = null;
+  let locks = await findLocks(t, priv, fresh || !!back?.locked.length).catch((e) => { locksErr = e; return null; });
   if (!same()) return;
+  // a history that could not be read is not an empty one: with no lock kept for this key, the view is not available right now, and does not offer a first lock
+  if (locksErr && !cached) throw locksErr;
   if (cached && !(locks || []).some((l) => lockId(l) === lockId(cached)) && !(LOCK.found?.pub === pub && LOCK.found.gone.has(lockId(cached))) && !LOCK.gone?.has(lockId(cached))) {
-    const s = await t.cbtcLockState(cached.lockTxid, cached.lockVout).catch(() => null);
+    const s = await t.cbtcLockState(cached.lockTxid, cached.lockVout).catch((e) => { if (e?.routeDown) throw e; return null; });   // a state the private route could not read is not "not spent": the view is not available right now
     if (!(s?.spent || s?.redeemed)) locks = [...(locks || []), cached];
   }
   locks = locks || [];
@@ -9925,7 +9967,7 @@ function bondFunds() {
   }
   return BF.for === who ? BF : null;
 }
-const LN = makeLoans({ sha256, hmac, secp, bytesToHex, hexToBytes, pubHex: () => S.key?.pubHex });
+const LN = makeLoans({ sha256, hmac, secp, bytesToHex, hexToBytes, pubHex: () => S.key?.pubHex, route: esploraBtcRoute });
 async function freshPosition(t, priv, c, where) {
   say(where(), 'Finding your next position key…');
   return LN.fresh(t, priv, c);
@@ -12018,7 +12060,7 @@ const VE = { p: null, E: null, M: null, VS: null, at: 0, who: null, feedAt: 0, s
 class VaultStop extends Error { constructor() { super('Cancelled in your wallet. Nothing was sent.'); } }
 const veNo = (e) => (swcNo(e)?.userStopped ? new VaultStop() : e);
 const veEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => escMap[c]);
-const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=dc4b0b43'), import('/vault/deployments.js?cb=02c84743'), import('/vault/chain.js?cb=d6944a3e'), import('/vault/feed.js?cb=bd584ab8'), import('/vault/math.js?cb=57814eee')])
+const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=e67d8fd7'), import('/vault/deployments.js?cb=02c84743'), import('/vault/chain.js?cb=e51c515b'), import('/vault/feed.js?cb=9faa9631'), import('/vault/math.js?cb=57814eee')])
   .then(([eng, { DEPLOYMENTS }, C, Fd, M]) => {
     const A = /^0x[0-9a-fA-F]{40}$/, hint = (h) => (h && ['tac', 'synth', 'oracle', 'feed'].every((k) => A.test(h[k] || '')) ? Object.fromEntries(['tac', 'synth', 'oracle', 'feed'].map((k) => [k, h[k].toLowerCase()])) : null);
     VE.M = M;
@@ -15339,7 +15381,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=95bcb767').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=18b0b945').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -16369,7 +16411,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=14b0f6f5')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=113def69')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
@@ -16640,6 +16682,23 @@ const route = () => {
 window.addEventListener('hashchange', route);
 if (TACP.on) tacPageSet(true);
 viewTitle();
+// Pool v2 (preview, off unless ?poolv2=1 or localStorage "tacit-pool-v2" is "1"): its card after the balances, keyed by the sign-in's v2 root
+// (never the earlier Tacit key itself: dapp/pool-v2/root.js; a sign-in without one shows that, and one that can give it has a button that asks:
+// v2Resign), its chain reads on the private route and its spends through __tacitRelayFetch. Mounted again when the sign-in changes.
+if (poolV2Enabled()) {
+  Promise.all([import('/pool-v2/card.js'), import('/pool-v2/root.js'), import('/tacit-chain-root.js')]).then(([m, r, cr]) => {
+    const sec = document.createElement('section');
+    sec.id = 'pool-v2';
+    sec.setAttribute('aria-label', 'Private pool v2');
+    const at = $('#dash');
+    if (at) at.after(sec); else document.body.append(sec);
+    const host = { getRoot: () => r.v2RootOf(S.key, cr.keptRoot), getProvider: () => window.ethereum ?? null, resign: v2Resign, canResign: v2CanResign };
+    let shownFor;
+    // again only when the sign-in, or whether it gives a root, has changed
+    PV2.remount = () => { const k = `${S.key?.pubHex ?? ''}:${r.v2RootOf(S.key, cr.keptRoot) ? 1 : 0}`; if (k === shownFor) return; shownFor = k; m.mountPoolV2Card(sec, host); };
+    PV2.remount();
+  }).catch(() => {});
+}
 if (document.documentElement.dataset.page === 'spx') {
   const SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c';
   if (!(SWC.url && SWC.ask)) SWC.ask = xtShieldAsk(SPX);

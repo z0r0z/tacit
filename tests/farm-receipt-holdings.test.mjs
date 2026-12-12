@@ -3,6 +3,7 @@
 // harvest the worker never applied is not counted, even with an opening for it on file. Mocked chain; no network.
 //
 // Run (Node 22): node --no-experimental-global-navigator tests/farm-receipt-holdings.test.mjs
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import assert from 'node:assert/strict';
 import { JSDOM } from './_jsdom.mjs';
 import { randomBytes } from 'node:crypto';

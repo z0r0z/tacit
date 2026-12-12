@@ -259,6 +259,10 @@ export function loadKeeperConfig(env = process.env) {
     // and may send ten times the rate.
     gatewayKey: gatewayKeyOf(str(env, 'EVM_POOL_KEEPER_GATEWAY_KEY')),
     forwarders: list(str(env, 'EVM_POOL_KEEPER_FORWARDERS')),
+    // Pool v2 on this keeper's chain (EVM_POOL_POOLV2_ADDRS_<chainId>, addresses, comma-separated): a wallet's scan of one of them, its two events from
+    // its first block, may read EVM_POOL_POOLV2_LOG_RANGE blocks at a time through /rpc (evm-pool-keeper-rpc.js); every other log read keeps the usual range.
+    poolV2Pools: list(str(env, 'EVM_POOL_POOLV2_ADDRS')).filter((a) => isAddress(a)),
+    poolV2LogRange: int(env, 'EVM_POOL_POOLV2_LOG_RANGE', 100_000),
 
     wasm: str(env, 'EVM_POOL_WASM', BUILD + 'transact_js/transact.wasm'),
     zkey: str(env, 'EVM_POOL_ZKEY', BUILD + 'transact_dev_final.zkey'),

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com http://127.0.0.1:* http://localhost:* https://api.tacit.finance https://tacit-btc-pool-mainnet.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com http://127.0.0.1:* http://localhost:* https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-btc-pool-mainnet.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>tacit fast</title>
@@ -26,16 +26,16 @@
 <link rel="preconnect" href="https://tacit-fast-board.onrender.com" crossorigin>
 <!-- preload-roots: /fast/app.js | | /fast/wire.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/fast/app.js?cb=12e720a7">
-<link rel="modulepreload" href="/trade/btc-session.js?cb=59740d65">
+<link rel="modulepreload" href="/fast/app.js?cb=752a8eb5">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=54c7f1c0">
 <link rel="modulepreload" href="/evm-account.js">
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/tacit-chain-root.js">
-<link rel="modulepreload" href="/trade/key.js?cb=b5ee5f9a">
+<link rel="modulepreload" href="/trade/key.js?cb=62b8c1b9">
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
-<link rel="modulepreload" href="/evm-wallet.js?cb=f5c85841">
+<link rel="modulepreload" href="/evm-wallet.js?cb=cd64dca0">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
@@ -667,13 +667,17 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </main>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/fast/wire.js?cb=75b701bb">
+<link rel="modulepreload" href="/fast/wire.js?cb=d0d850fd">
 <link rel="modulepreload" href="/bitcoin-taproot-wallet.js">
 <link rel="modulepreload" href="/adaptor-btc-tx.js">
-<link rel="modulepreload" href="/fastbridge-btc.js?cb=a2ae8bc3">
+<link rel="modulepreload" href="/fastbridge-btc.js?cb=48dbdc90">
 <link rel="modulepreload" href="/btc-pool-zap.js">
 <link rel="modulepreload" href="/confidential-crosslane-guard.js">
-<link rel="modulepreload" href="/fastbridge-evm.js?cb=f4571cf4">
+<link rel="modulepreload" href="/esplora-route.js">
+<link rel="modulepreload" href="/private-route.js">
+<link rel="modulepreload" href="/evm-pool-relays.js">
+<link rel="modulepreload" href="/esplora-batch.js">
+<link rel="modulepreload" href="/fastbridge-evm.js?cb=d59ad786">
 <link rel="modulepreload" href="/confidential-adaptor.js">
 <link rel="modulepreload" href="/fastbridge-provider.js?cb=12f88c9e">
 <link rel="modulepreload" href="/fastbridge-watch.js">
@@ -720,6 +724,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/fast/app.js?cb=12e720a7"></script>
+<script type="module" src="/fast/app.js?cb=752a8eb5"></script>
 </body>
 </html>

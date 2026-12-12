@@ -1,6 +1,7 @@
 // The hosted watchtower loads the engine with __TACIT_CHAIN_VIA_WORKER__: it reads the chain through the API's proxy, and a 404 from the
 // proxy (a transaction not on chain yet) is a plain not-found answer, never a reason to drop the proxy for the public explorers that
 // throttle the server.
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import { JSDOM } from './_jsdom.mjs';
 let n = 0, failures = 0;
 const ok = (c, m) => { if (c) { console.log('  ok -', m); n++; } else { console.error('  FAIL -', m); failures++; } };

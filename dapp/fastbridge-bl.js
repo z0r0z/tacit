@@ -223,28 +223,68 @@ export function makeBitcoinLocker(ctx) {
     } catch (e) { await save(rec, { takeWhy: String((e && e.message) || e).slice(0, 200) }); }
   }
 
-  // The Bitcoin refund, once the lock is old enough and still unspent.
+  // A refund of sats as this key builds it at `feeRate`: its fee comes out of the lock, never more than a share of it (refundMaxFeeShare)
+  const satsRefundAt = (rec, feeRate) => {
+    const lockOut = { txid: rec.lock.txid, vout: rec.lock.vout, value: rec.lock.value ?? 546 };
+    return btc.tx.refundSats({ lockOut, lock: lockOf(rec), dLocker: btc.wallet.priv, feeRate, maxFee: Math.floor(Number(lockOut.value) * (policy.refundMaxFeeShare ?? 0.25)) });
+  };
+  const refundRecord = async (pair, feeRate, bumps) => ({
+    txid: pair.revealTxid, commitHex: pair.commitHex, revealHex: pair.revealHex, commitTxid: pair.commitTxid, at: ctx.now(),
+    feeRate, fee: pair.revealFee, vsize: btc.tx.vsizeOf ? btc.tx.vsizeOf(pair.revealTx) : null, bumps,
+    tip: btc.tip ? await Promise.resolve().then(() => btc.tip()).catch(() => null) : null,
+  });
+  // Every refund this record built (a replacement leaves the one it replaced behind it, and either may be the one a block takes)
+  const ownRefund = (rec, txid) => !!txid && (txid === (rec.refund && rec.refund.txid) || (rec.refunds || []).includes(txid));
+  // A refund of sats that waits unconfirmed is replaced by one that pays more (its input's nSequence, the timelock, signals replacement) when the
+  // explorers now ask more than it pays, or when `refundBumpBlocks` blocks went by without it, at most `refundMaxBumps` times and never past the
+  // share of the lock a refund may pay. No one races a refund (t is this side's until its claim lands), so it follows the market and does not run ahead
+  // of it as a take does; but one left at a rate the market has passed would sit in the mempool, or fall out of it, with the sats still in the lock.
+  async function bumpRefund(rec) {
+    const r = rec.refund;
+    if (!X.isSats(rec.asset) || policy.refundBump === false || !r || r.feeRate == null || !r.vsize || r.fee == null) return;
+    if ((r.bumps || 0) >= (policy.refundMaxBumps ?? 6) || ctx.now() - r.at < (policy.refundBumpSecs ?? 1800)) return;
+    const rate = Math.ceil(await btc.feeRate());
+    const tip = btc.tip && r.tip != null ? await btc.tip() : null;
+    const behind = rate > Number(r.feeRate), waited = tip != null && tip >= r.tip + (policy.refundBumpBlocks ?? 6);
+    if (!behind && !waited) return;
+    const feeRate = Math.max(rate, Math.ceil(Number(r.feeRate) * 1.25), Number(r.feeRate) + 1, Math.ceil((r.fee + r.vsize + 1) / r.vsize));
+    const pair = satsRefundAt(rec, feeRate);
+    // (the share a refund may pay holds the fee where it was: a replacement that pays no more is not one a node takes)
+    if (!(pair.revealFee >= r.fee + r.vsize)) { await save(rec, { refund: { ...r, bumps: policy.refundMaxBumps ?? 6 } }); return; }
+    await save(rec, { refund: await refundRecord(pair, feeRate, (r.bumps || 0) + 1), refunds: [...(rec.refunds || [r.txid]), pair.revealTxid] });
+  }
+
+  // The Bitcoin refund, once the lock is old enough and still unspent. Its own refund waiting in the mempool is not the end of it: it is
+  // tended (replaced when it falls behind the market, sent again when it falls out) until a block holds it, and only then handed back.
   async function maybeRefund(rec) {
     const st = await btc.status(rec.lock.txid);
     if (!st.confirmations) return null;
     const spent = await btc.outspend(rec.lock.txid, rec.lock.vout);
-    if (spent) return spent;
-    const tip = await btc.tip();
-    if (tip < st.height + rec.csvBlocks - 1) return null;
+    if (spent && !ownRefund(rec, spent)) return spent;
+    if (spent && (await btc.status(spent)).confirmations) return spent;
+    if (!spent) {
+      const tip = await btc.tip();
+      if (tip < st.height + rec.csvBlocks - 1) return null;
+    }
     if (!rec.refund) {
       const lock = lockOf(rec), sec = secrets(rec);
       const lockOut = { txid: rec.lock.txid, vout: rec.lock.vout, value: rec.lock.value ?? 546 };
       // A refund never pays more than a ceiling, whatever rate the explorers gave: a share of the lock for plain sats (the fee comes out of the lock),
       // a fixed amount for a note (it comes out of the fee coins). Over it, the refund waits for the next rate; the timelock does not run out.
+      const feeRate = await btc.feeRate();
       const pair = X.isSats(rec.asset)
-        ? btc.tx.refundSats({ lockOut, lock, dLocker: btc.wallet.priv, feeRate: await btc.feeRate(), maxFee: Math.floor(Number(lockOut.value) * (policy.refundMaxFeeShare ?? 0.25)) })
+        ? satsRefundAt(rec, feeRate)
         : btc.tx.refundTransfer({
           asset: hexToBytes(rec.asset), lockOut, lock, dLocker: btc.wallet.priv,
-          amount: BigInt(rec.amount), rLock: sec.rLock, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate(),
+          amount: BigInt(rec.amount), rLock: sec.rLock, satsUtxos: await btc.satsUtxos(), feeRate,
         });
       if (!X.isSats(rec.asset) && pair.commitFee + pair.revealFee > (policy.refundMaxFeeSats ?? 200000)) throw new Error(`the refund would cost ${pair.commitFee + pair.revealFee} sats at the current rate, more than this side pays; asked again with the next rate`);
-      await save(rec, { refund: { txid: pair.revealTxid, commitHex: pair.commitHex, revealHex: pair.revealHex, commitTxid: pair.commitTxid, at: ctx.now() } });
-    }
+      await save(rec, X.isSats(rec.asset)
+        ? { refund: await refundRecord(pair, Math.ceil(feeRate), 0) }
+        : { refund: { txid: pair.revealTxid, commitHex: pair.commitHex, revealHex: pair.revealHex, commitTxid: pair.commitTxid, at: ctx.now() } });
+    } else await bumpRefund(rec);
+    // (this side's refund already in the mempool is waited on; a replacement of it, or one that fell out of the mempool, is sent)
+    if (spent && spent === rec.refund.txid) { await refundTake(rec); return null; }
     try { await btc.broadcast(rec.refund, null); } catch (e) {
       // as the take: a pair whose funding coin was spent elsewhere is built again once it has had time to spread
       // (a sats refund has no commit, so no funding coin that could have been spent elsewhere)

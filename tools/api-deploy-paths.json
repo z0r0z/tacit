@@ -39,6 +39,7 @@
       "dapp/evm-confidential.js",
       "dapp/nostr-board.js",
       "dapp/pool-snapshot.js",
+      "dapp/pool-v2/abi.js",
       "dapp/pq/sim.js",
       "dapp/relay-gateway-doc.js",
       "dapp/route-nostr.js",
