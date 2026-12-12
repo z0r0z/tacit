@@ -156,3 +156,18 @@ test('the window picks the ceremony\'s pins with CEREMONY, and refuses one it do
   assert.equal(await off.ready, 'up');
   assert.ok(await off.said(/COORDINATOR_KEY is not the phase1 ceremony's pinned key/));
 });
+
+test('phase 2: the lock-key and pool-key windows have their own pins, empty until each chain starts, and an empty pin credits nobody', async () => {
+  const { CEREMONIES, dayTally } = await import('./credits.mjs');
+  const { WRAP_KEY, POOL_KEY } = await import('../../dapp/prove/phase1.js');
+  assert.equal(CEREMONIES.wrap.key, WRAP_KEY);
+  assert.equal(CEREMONIES.pool.key, POOL_KEY);
+  for (const id of ['wrap', 'pool']) {
+    const c = CEREMONIES[id];
+    assert.equal(c.base.index, 0);
+    assert.ok(c.base.sha256 === '' || /^[0-9a-f]{64}$/.test(c.base.sha256));
+    if (c.key && c.base.sha256) continue;   // pinned: the live chain's own test belongs here then
+    assert.deepEqual((await trustedFiles(P1, c.key, c.base)).files, [], `${id}: not pinned yet, no chain is trusted`);
+    assert.deepEqual(await dayTally(P1, 20799, { ...c, nowMs: Date.parse('2026-12-13T01:00:00Z') }), { day: 20799, over: true, miners: [] });
+  }
+});

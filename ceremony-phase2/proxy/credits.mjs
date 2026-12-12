@@ -8,7 +8,7 @@
 // way from the coordinator credits nobody. Addresses in `exclude` (Tacit's own machines) are never credited.
 import { trustedFiles } from './mirror.mjs';
 import { COORDINATOR_KEY, BASE_INDEX, BASE_SHA256 } from '../../dapp/praxis/receipt.js';
-import { PHASE1_KEY } from '../../dapp/prove/phase1.js';
+import { PHASE1_KEY, WRAP_KEY, POOL_KEY } from '../../dapp/prove/phase1.js';
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 export const DAY_MS = 86_400_000;
@@ -19,6 +19,11 @@ export const DAY_MS = 86_400_000;
 export const CEREMONIES = {
   praxis: { key: COORDINATOR_KEY, base: { index: BASE_INDEX, sha256: BASE_SHA256 } },
   phase1: { key: PHASE1_KEY, base: { index: 0, sha256: 'd38be0d2dd0fd23561fbd44c2e89e2a581f25e748250f0e3699ca7d47d5dae3f' } },
+  // the phase 2s on the sealed phase 1 (ceremony-bls-phase2/): wrap, the lock keys (init's phase2-0 from the commons and SP1's wrap circuit);
+  // pool, pool v2's keys (init-zkey's phase2-0, snarkjs's zkey new from the prepared ptau and transact.r1cs). Each base is the sha256 its
+  // init prints (anyone re-derives it: verify-chain from 0); empty until the chain is started, and an empty pin credits nobody.
+  wrap: { key: WRAP_KEY, base: { index: 0, sha256: '' } },
+  pool: { key: POOL_KEY, base: { index: 0, sha256: '' } },
 };
 
 export function addressOf(r) {
