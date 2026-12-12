@@ -249,7 +249,7 @@ try {
   ok(/3,000,000/.test(await text(p, '.bsheet .bm')), 'the balance is the sats at the key\'s address (3,000,000)');
 
   const who = (await text(p, '.bsheet .who')).replace(/\s+/g, ' ');
-  ok(/bc1q\w{4}…\w{6}Lock/.test(who) && /bridge it to Bitcoin first/.test(await text(p, '.bsheet')), `the sheet names the key's Bitcoin address with a Lock, and says Ethereum TAC is bridged first (${who})`);
+  ok(/bc1q\w{30,}Lock/.test(who) && /bridge it to Bitcoin first/.test(await text(p, '.bsheet')), `the sheet names the key's Bitcoin address with a Lock, and says Ethereum TAC is bridged first (${who})`);
 
   // review, then confirm: it reaches tacit.js's executor, which asks the API for the listing and finds none here
   await p.click('.bsheet .bm [data-k="go"]');

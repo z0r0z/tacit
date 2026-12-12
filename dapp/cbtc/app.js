@@ -7,7 +7,7 @@ import { sha256 } from '/vendor/tacit-deps.min.js';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
 import { makeConnect } from '/trade/connect.js?cb=62a73e79';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
-import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=b5ee5f9a';
+import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=88135d7a';
 import { btcWay, btcSeen } from '/trade/btc-way.js?cb=ad802575';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=3784b81d';

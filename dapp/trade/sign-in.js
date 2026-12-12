@@ -3,7 +3,7 @@
 // Tacit key opens it from here (trade/key.js for the pages with a key session, trade/btc.js for the Bitcoin market), so the sheet is the same on each.
 // What the sheet looks like is trade/sheet.js's; this file is what it says and does.
 import { overlay, esc, mark } from '/trade/sheet.js?cb=dc9667e1';
-import { short } from '/trade/util.js?cb=9c8b4133';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { waitLine, cancellable } from '/sign-wait.js?cb=ab42ced1';
 
 export class Cancelled extends Error { constructor(m = 'Cancelled.') { super(m); this.unlockCancelled = true; } }
@@ -14,9 +14,8 @@ const seenAddr = (w) => {
   if (typeof w?.tacit === 'string') return w.tacit;
   try { const a = JSON.parse(localStorage.getItem(ADDR_SEEN))?.[lc(w?.pubHex)]; return typeof a === 'string' ? a : null; } catch { return null; }
 };
-const tacitShort = (a) => `${a.slice(0, 16)}…${a.slice(-6)}`;
-const nw = (s) => `<span class="nw">${esc(s)}</span>`;
-const via = (k) => ({ eth: `Ethereum ${nw(short(k.address || ''))}`, btc: `Bitcoin ${nw(short(k.address || '', 6))}`, passkey: `passkey “${esc(k.label || 'Tacit')}”` })[k?.mode] || 'your wallet';
+const nw = (h) => `<span class="nw">${h}</span>`;
+const via = (k) => ({ eth: `Ethereum ${nw(addrFlat(k.address || '', 4))}`, btc: `Bitcoin ${nw(addrFlat(k.address || '', 6))}`, passkey: `passkey “${esc(k.label || 'Tacit')}”` })[k?.mode] || 'your wallet';
 const viaMark = (k) => mark(k?.mode === 'eth' ? 'eth' : k?.mode === 'btc' ? 'btc' : 'key');
 
 // what a wallet's refusal to take a second request says, in words a person can act on
@@ -56,7 +55,7 @@ export function signInSheet(session, { pick = pickWalletSheet, why = WHY, first 
     // a Tacit wallet this browser has opened: its address when it is known, and what opens it
     const mine = (k, w, main) => {
       const t = seenAddr(w);
-      return opt(k, `${mark('tac')}${t ? `<span class="num">${esc(tacitShort(t))}</span>` : '<b>Tacit wallet</b>'}`,
+      return opt(k, `${mark('tac')}${t ? `<span class="num">${addrFlat(t, 6, 16)}</span>` : '<b>Tacit wallet</b>'}`,
         `${viaMark(w)}<span>Opens with ${via(w)}</span>${connected(w) ? '<span class="wl-on">connected</span>' : ''}`, `mine${main ? ' main' : ''}`);
     };
     let rows;
@@ -70,7 +69,7 @@ export function signInSheet(session, { pick = pickWalletSheet, why = WHY, first 
         <div class="lbl"><span>Other ways in</span></div>
         <div class="ways">${tiles.join('')}${pk ? way('passkey', 'key', 'Passkey', 'Touch ID, Windows Hello or a security key') : ''}</div>`;
     } else {
-      const eth = opt('eth', `${mark('eth')}Ethereum wallet`, here ? `${esc(short(here.address))} is connected here. Sign to open its Tacit wallet.` : sole ? `Continue with ${sole.named ? esc(sole.name) : 'your browser wallet'}.` : 'MetaMask, Rabby, Rainbow, or WalletConnect.', here || (sole && first !== 'btc') ? 'main' : '');
+      const eth = opt('eth', `${mark('eth')}Ethereum wallet`, here ? `${addrFlat(here.address, 4)} is connected here. Sign to open its Tacit wallet.` : sole ? `Continue with ${sole.named ? esc(sole.name) : 'your browser wallet'}.` : 'MetaMask, Rabby, Rainbow, or WalletConnect.', here || (sole && first !== 'btc') ? 'main' : '');
       const btc = canBtc ? opt('btc', `${mark('btc')}Bitcoin wallet`, `Xverse, Leather or UniSat${session.btcSeen && !session.btcSeen() ? ', once one is added to this browser' : ''}.`, first === 'btc' ? 'main' : '') : '';
       rows = `${first === 'btc' ? btc + eth : eth + btc}
         ${pk ? opt('passkey', `${mark('key')}Passkey`, 'Already made one? Touch ID, Windows Hello or a security key.') : ''}

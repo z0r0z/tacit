@@ -1,6 +1,7 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=59740d65';
+import { makeBtcSession } from '/trade/btc-session.js?cb=59740d65';
+import { addrView } from '/address-view.js?cb=58dd4914';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=36c51eb5';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=4d3144ff';
 import { count } from '/metrics.js?cb=48a20c0d';
 import { notesAt } from '/trade/ext-notes.js?cb=4c76e786';
 
@@ -223,7 +224,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     if (!head) return;
     let who = head.querySelector('.who');
     if (!who) { who = document.createElement('span'); who.className = 'who'; head.insertBefore(who, head.querySelector('.x')); }
-    who.innerHTML = session.unlocked ? `<span class="mute" title="The Bitcoin address of your Tacit wallet">${esc(short(session.address, 6))}</span><button class="linkbtn" type="button" data-lock>Lock</button>` : '';
+    who.innerHTML = session.unlocked ? `<span class="mute" title="The Bitcoin address of your Tacit wallet">${addrView(session.address, 6)}</span><button class="linkbtn" type="button" data-lock>Lock</button>` : '';
     who.querySelector('[data-lock]')?.addEventListener('click', () => { session.lock(); meState = null; ctl?.refresh?.({ soft: true }); });
   }
   let cssP = null;

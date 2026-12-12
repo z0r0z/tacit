@@ -20,7 +20,7 @@ import { mountFarm } from '/trade/farm.js?cb=a9799094';
 import { mountLimit } from '/trade/limit.js?cb=3d1e1063';
 import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
-import { addrFlat } from '/address-view.js?cb=58dd4914';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { count as metric, SOURCES } from '/metrics.js?cb=48a20c0d';
 
 const API = 'https://api.tacit.finance';
@@ -832,7 +832,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=41d379b9').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=9d948bd4').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -928,7 +928,7 @@ function myOrders() {
 const showMine = () => !!(W.account || ME.pub);
 function mineHtml(orders) {
   const key = bitcoin?.session.unlocked ? bitcoin.session.key : null, me = key ? bitcoin.me : null, here = pageWallet();
-  const who = key ? (key.mode === 'eth' ? `Ethereum ${short(key.address)}` : key.mode === 'passkey' ? `passkey “${key.label || 'Tacit'}”` : `Bitcoin ${short(key.address || '')}`) : W.account ? `Ethereum ${short(W.account)}` : '';
+  const who = key ? (key.mode === 'eth' ? `Ethereum ${addrView(key.address, 4)}` : key.mode === 'passkey' ? `passkey “${esc(key.label || 'Tacit')}”` : `Bitcoin ${addrView(key.address || '', 4)}`) : W.account ? `Ethereum ${addrView(W.account, 4)}` : '';
   const btn = (act, t, cls = '') => `<button type="button" class="fillbtn ${cls}" data-mine="${act}">${esc(t)}</button>`;
   const openBtn = here ? btn('open', `Open with ${short(here.address)}`, 'primary') : btn('signin', 'Open your Tacit wallet', 'primary');
   const how = here ? ' One free signature, two the first time.' : '';
@@ -947,7 +947,7 @@ function mineHtml(orders) {
     return `<tr><td>${lane(e.lane)}${esc(ago(e.t))}</td><td>${esc(what)} <b>${esc(tacFmt(e.tac))}</b> TAC${esc(pay)}</td><td class="go">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="Open the transaction">↗</a>` : ''}</td></tr>`;
   }).join('')}</tbody></table>` : '';
   const eth = W.account && S.bal && S.bal.eth != null ? `<div class="mine-eth">${esc(fmtUnits(S.bal.eth, 18, 4))} ETH · ${esc(fmtUnits(S.bal.tac ?? 0n, 18, 2))} TAC on Ethereum</div>` : '';
-  return `<div class="mine-head"><div class="mine-who"><b>Your Tacit wallet</b> ${who ? `<span>${esc(who)}</span>` : ''}</div><div class="mine-bal">${bal}</div><div class="mine-acts">${acts}</div>${eth}</div>${ord}${LIM.mineHtml()}${recent}`;
+  return `<div class="mine-head"><div class="mine-who"><b>Your Tacit wallet</b> ${who ? `<span>${who}</span>` : ''}</div><div class="mine-bal">${bal}</div><div class="mine-acts">${acts}</div>${eth}</div>${ord}${LIM.mineHtml()}${recent}`;
 }
 async function mineAct(act, btn) {
   const b = btn ? { el: btn, text: btn.textContent } : null;
@@ -1292,7 +1292,7 @@ function renderAbout() {
   const pool = POOL_ADDR, vol24Usd = D.btc?.vol24 && D.btcUsd ? (D.btc.vol24 * D.btcUsd) / 1e8 : null;
   const main = [
     ['Ethereum', `ERC-20 ${link(TAC_ERC20)}${D.ethSupply != null ? ` · ${grp(Number(D.ethSupply) / 1e18, 0)} TAC minted there so far` : ''}`, CM_ETH],
-    ['Bitcoin', `Asset <code>${TAC_BTC_ID.slice(0, 8)}…${TAC_BTC_ID.slice(-6)}</code>${D.btc?.holders ? ` · ${grp(D.btc.holders, 0)} holders` : ''}${D.btc?.vol24 ? ` · ${grp(D.btc.vol24, 0)} sats${vol24Usd != null ? ` (${vol24Usd < 10 ? usd(vol24Usd) : `$${grp(vol24Usd, 0)}`})` : ''} traded in 24h` : ''}`, CM_BTC],
+    ['Bitcoin', `Asset <code>${addrView(TAC_BTC_ID, 6, 8)}</code>${D.btc?.holders ? ` · ${grp(D.btc.holders, 0)} holders` : ''}${D.btc?.vol24 ? ` · ${grp(D.btc.vol24, 0)} sats${vol24Usd != null ? ` (${vol24Usd < 10 ? usd(vol24Usd) : `$${grp(vol24Usd, 0)}`})` : ''} traded in 24h` : ''}`, CM_BTC],
     ['Bridging', `<a href="/#bridge">The bridge</a> takes TAC from Bitcoin to Ethereum, usually within a few hours and sometimes up to a day.`],
   ];
   const more = [
@@ -1319,7 +1319,7 @@ const { wallet, W } = connect, connectWallet = connect.connect;
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const plain = (v, dec = 18) => { const n = BigInt(v), b = 10n ** BigInt(dec), f = (n % b).toString().padStart(dec, '0').replace(/0+$/, ''); return `${n / b}${f ? `.${f}` : ''}`; };
 const say = (t) => { const s = $('#status'); s.innerHTML = t; s.dataset.kind = 'trade'; };
-const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
+const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${addrFlat(h, 0, 10)}↗</a>`;
 async function readBalances() {
   const who = W.account;
   if (!who) { S.bal = null; return; }
