@@ -316,7 +316,7 @@ function face(key, px = 28) {
   const src = faces.get(k);
   return src ? `<img class="inv" src="${src}"${isAddr(key) ? ` data-pfp="${k}"` : ''} width="${px}" height="${px}" alt="">` : '';
 }
-const keyLabel = (hex) => `key ${esc(String(hex || '').slice(0, 8))}…`;
+const keyLabel = (hex) => `key ${addrView(String(hex || ''), 0, 8)}`;
 const proposer = (p) => `<span class="who-f">${face(p.proposer_pubkey, 22)}${isAddr(p.proposer_pubkey) ? weiTag(p.proposer_pubkey, addrView(p.proposer_pubkey, 4), { both: true }) : `Bitcoin ${keyLabel(p.proposer_pubkey)}`}</span>`;
 // per choice, the TAC from each chain, from the proposal's vote list (a Bitcoin vote counts its proven tier)
 function lanes(p) {
@@ -339,7 +339,7 @@ function myChain(p) {
   if (!mine.size || CH.snapId !== p.id) return null;
   return (p.votes || []).find((v) => isChain(v) && (v.nfs || []).some((x) => mine.has(String(x).toLowerCase()))) || null;
 }
-const noteLabel = (voter) => `note ${esc(String(voter || '').replace(/^note-/, '').slice(0, 8))}…`;
+const noteLabel = (voter) => `note ${addrView(String(voter || '').replace(/^note-/, ''), 0, 8)}`;
 const noteFace = (voter) => face(`0x${(String(voter || '').replace(/^note-/, '') + '0'.repeat(40)).slice(0, 40)}`, 32);
 
 // ── views ──
