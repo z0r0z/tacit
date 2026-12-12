@@ -37,6 +37,21 @@ differ), with the files named `phase2-<n>`.
   written with `WriteDump` (raw, what SP1's gnark-ffi loads) or `WriteTo` with `--compressed-pk`; the verifying key with `WriteTo`;
   `<vk-out>.seal.json` records the inputs. The chain's base (no contribution) is never sealed; `rehearse-seal` seals any head with
   any beacon, for size rehearsals only.
+- **A circom circuit's chain (pool v2's transact circuit)** runs on the same queue with snarkjs zkey files instead (zkey.go): the
+  head says `"format": "zkey"`, and contribute, contribute-file, upload and verify take the files as they come. snarkjs itself
+  (`zkey/snarkjs.mjs`, node + the repo's snarkjs 0.7.6) makes the first file, checks each upload a second time, checks the chain from
+  the circuit and seals it:
+
+      tacit-bls-p2ceremony init-zkey --snarkjs zkey/snarkjs.mjs --ptau-sha256 <hex> <dir> <ptau> <circuit.r1cs> "<label>"
+      tacit-bls-p2ceremony serve --snarkjs zkey/snarkjs.mjs <dir> <addr>
+      tacit-bls-p2ceremony verify-chain --snarkjs zkey/snarkjs.mjs --ptau <f> --ptau-sha256 <hex> --circuit <f> <dir> [<from> <to>]
+      tacit-bls-p2ceremony seal --snarkjs zkey/snarkjs.mjs --ptau-sha256 <hex> <dir> <ptau> <bitcoin-block-hash> <final.zkey> <vk.json>
+
+  The ptau is `tacit-p1ceremony export-ptau <commons> <power>` then `snarkjs powersoftau prepare phase2` (both deterministic). A
+  contribution is a record with no name (552 bytes) and [δ] scaled by a fresh δ, made in Go (crypto/rand) or by snarkjs; zkey.go's
+  check is the record's proof of knowledge against snarkjs's hashToG2 of its transcript, [δ]₁/[δ]₂ against it, and one random linear
+  combination of the L and H sections (every point decoded and checked); the seal is snarkjs's beacon step (2^10 iterations) on the
+  closed head with the planned beacon, then snarkjs's full check from the circuit.
 - `verify-ceremony.sh` re-derives the keys from both published transcripts (phase-1 chain, phase-1 seal against the pin, phase-2
   chain from Initialize, phase-2 seal) and compares them with the published ones.
 
