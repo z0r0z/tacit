@@ -26,13 +26,42 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     for (const [nf, owner] of pending) if (owner === job) pending.delete(nf);
   }
   function observe(job, st) {
+    job.misses = 0;
     if (st.state === 'failed' || st.state === 'refused') release(job);
     // A receipt can arrive before the scanner sees the spend. Keep excluding the inputs until then.
     if (st.state === 'landed') job.landed = true;
     return st;
   }
-  async function sync(next = scanner) {
-    await next.sync(rpc, pool);
+  // Count only the relay's own missing-job reply, never a generic proxy error.
+  async function check(job) {
+    try { return observe(job, await relay.status(job.id)); }
+    catch (e) {
+      if (!e?.missingJob) { job.misses = 0; throw e; }
+      job.misses = (job.misses ?? 0) + 1;
+      return null;
+    }
+  }
+  const canRelease = job => !job.landed && (job.unknown || job.misses >= 2);
+  async function releaseHold(job) {
+    if (![...pending.values()].includes(job)) return false;
+    if (!canRelease(job)) throw new Error('Check the payment again before releasing its hold.');
+    if (job.id) {
+      const st = await check(job);
+      if (st) {
+        if (st.state === 'failed' || st.state === 'refused') return false;
+        throw new Error('The relayer has a record of this payment again. Its funds remain held.');
+      }
+    }
+    // A lagging log provider can return a partial scan without throwing.
+    const head = BigInt(await rpc('eth_blockNumber'));
+    await sync(scanner, head);
+    if (![...pending.values()].includes(job)) return false;
+    if (scanner.block !== head || !canRelease(job)) throw new Error('Could not confirm the current pool state. Hold kept.');
+    release(job);
+    return true;
+  }
+  async function sync(next = scanner, to = null) {
+    await next.sync(rpc, pool, to);
     if (next.block < scanner.block) throw new Error('The pool scan is behind. Try again shortly.');
     scanner = next;
     for (const nf of pending.keys()) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
@@ -74,8 +103,10 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       for (const job of new Set(pending.values())) {
         if (!job.id || job.landed) continue;
         try {
-          const st = observe(job, await relay.status(job.id));
-          if (st.state === 'failed' || st.state === 'refused') {
+          const st = await check(job);
+          if (!st) {
+            messages.push(`The relayer cannot find ${job.kind} #${job.number}. It may still land.`);
+          } else if (st.state === 'failed' || st.state === 'refused') {
             messages.push(`The relayer reported ${job.kind} #${job.number} as ${st.state}. Its hold was released.`);
           }
         } catch { messages.push(`Could not check ${job.kind} #${job.number}. Its funds remain held.`); }
@@ -90,13 +121,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       }
       return Array.from(sums, ([job, units]) => ({
         units, number: job.number, kind: job.kind, landed: job.landed,
-        // Only a lost acknowledgement has no status lookup. Recheck the chain before unlocking that one hold.
-        release: job.unknown ? async () => {
-          await sync();
-          if (![...pending.values()].includes(job)) return false;
-          release(job);
-          return true;
-        } : null,
+        missing: job.misses > 0,
+        release: canRelease(job) ? () => releaseHold(job) : null,
       }));
     },
     /**

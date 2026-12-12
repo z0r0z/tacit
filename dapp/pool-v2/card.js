@@ -155,6 +155,7 @@ export function mountPoolV2Card(el, host = {}) {
       const label = h.kind + ' #' + h.number;
       line.textContent = `${amount} is held for ${label}. ` + (h.landed
         ? 'The relayer reports it landed. Waiting for the pool scan.'
+        : h.missing ? 'The relayer cannot find this payment. It may still land.'
         : h.release ? 'No acknowledgement received. It may still land.' : 'Waiting for settlement.');
       if (h.release) {
         const button = document.createElement('button');
