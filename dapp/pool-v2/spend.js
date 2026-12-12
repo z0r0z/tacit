@@ -2,15 +2,18 @@
 // pool (or a router named as caller) takes. One spend: up to two notes of one asset in, up to two notes out, and an optional public
 // payout `exit` to `recipient` plus `fee` to `relayer`, all bound by the proof (extHash).
 //
-// Each output's memo entropy is prf(spend key, "tacit-pool-v2-memo" ‖ nf0 ‖ slot): the first input's nullifier is new for every spend, so
-// entropies never repeat, and the same spend rebuilt (a retry after a lost reply) is the same bytes.
-import { hexToBytes } from '../vendor/tacit-deps.min.js';
-import { innerOf, leafOf, nullifierOf, extHashOf, transactInput, MAX_UNITS } from './model.js';
+// Each output's memo entropy is prf(spend key, "tacit-pool-v2-memo" ‖ the whole spend: both inputs' nullifiers, the slot, the asset, the
+// output's value and a hash of its recipient's keys, the chain and pool, and every public field (exit, fee, recipient, relayer, caller, a hash
+// of exitData)). The same spend rebuilt (a retry after a lost reply) is the same bytes; a spend of the same notes that differs in anything
+// (a new fee after a refusal, another change value or payee) gets fresh randomness for every memo.
+import { hexToBytes, sha256, concatBytes } from '../vendor/tacit-deps.min.js';
+import { innerOf, leafOf, nullifierOf, extHashOf, transactInput, toBytes, MAX_UNITS } from './model.js';
 import { seal, rhoOf, prf } from './memo.js';
 import { encodeProof } from './groth16-bls.js';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 const word32 = (x) => hexToBytes(BigInt(x).toString(16).padStart(64, '0'));
+const addr20 = (a) => hexToBytes(String(a).replace(/^0x/, '').toLowerCase().padStart(40, '0'));
 
 /** The notes to spend for `need` units: the smallest one note that covers it, else the pair that covers it with the least left over. */
 export function pickInputs(notes, need) {
@@ -27,7 +30,12 @@ export function pickInputs(notes, need) {
   return best ? best.pair : null;
 }
 
-export const memoEntropy = (keys, nf0, slot) => prf(keys.spend, 'tacit-pool-v2-memo', word32(nf0), Uint8Array.of(slot));
+/** One output's memo entropy (see the top of this file). `to` is the output's recipient ({ npk, scan, ek }); `exitData` bytes. */
+export const memoEntropy = (keys, { nf, slot, asset, v, to, chainId, pool, exit, fee, recipient, relayer, caller, exitData }) => prf(
+  keys.spend, 'tacit-pool-v2-memo', word32(nf[0]), word32(nf[1]), Uint8Array.of(slot), word32(asset), word32(v),
+  sha256(concatBytes(word32(to.npk), to.scan, to.ek)), word32(chainId), addr20(pool),
+  word32(exit), word32(fee), addr20(recipient), addr20(relayer), addr20(caller), sha256(toBytes(exitData)),
+);
 
 /** The wallet's own address as a recipient (change). */
 export const selfOf = (keys) => ({ npk: keys.npk, scan: keys.scan, ek: keys.ek });
@@ -55,9 +63,10 @@ export async function buildSpend({ keys, scanner, chainId, pool, asset, pay = []
   if (outs.length > 2) throw new Error('A spend makes at most two notes');
   if (outs.some((o) => o.v > MAX_UNITS)) throw new Error('A note holds at most 2^64 - 1 units');
 
-  const nf0 = nullifierOf(keys.nk, inputs[0].leaf, inputs[0].index);
+  const nf = inputs.map((n) => nullifierOf(keys.nk, n.leaf, n.index)).concat(0n).slice(0, 2);
   const sealed = outs.map((o, slot) => {
-    const { memo, s } = seal(o.to, o.v, memoEntropy(keys, nf0, slot));
+    const entropy = memoEntropy(keys, { nf, slot, asset, v: o.v, to: o.to, chainId, pool, exit, fee, recipient, relayer, caller, exitData });
+    const { memo, s } = seal(o.to, o.v, entropy);
     const inner = innerOf(o.to.npk, rhoOf(s));
     return { ...o, memo, inner, leaf: leafOf(asset, o.v, inner) };
   });

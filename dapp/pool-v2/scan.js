@@ -9,6 +9,11 @@
 //     (out0, out1) unless both are 0. An output is the wallet's when its memo opens for its keys and h3(LEAF; asset, value, h2(INNER; npk, rho))
 //     is the output: a memo that opens to anything else is ignored.
 // Spent notes are found from Transacted events only, never by asking the pool's `spent(nf)`, which would name a note to whoever answers.
+//
+// A sync applies the logs it read whole or not at all: their insertion indices are checked against the tree before any is applied, and logs
+// that do not follow on (a chain reorganised under the scan, a node that skipped blocks) throw `diverged` and change nothing. A scanner that
+// failed part way through a batch for any other reason is marked broken and every later sync throws `diverged` too: the wallet then starts a
+// fresh scan (wallet.js also checks the rebuilt root against the pool's own at the block the scan reached).
 import { Tree, innerOf, leafOf, nullifierOf } from './model.js';
 import { open, rhoOf } from './memo.js';
 import { TOPIC, decodeLog } from './abi.js';
@@ -63,6 +68,8 @@ export async function readLogs(rpc, pool, from, to, step = LOG_STEP) {
   return Object.assign(out, { upTo });
 }
 
+const diverged = (why) => Object.assign(new Error(`pool-v2 scan: ${why}: scan again`), { diverged: true });
+
 /** A wallet's view of one pool: the whole tree, its own notes, the next deposit number. */
 export class Scanner {
   constructor(keys, { fromBlock = 0n, gap = GAP, logStep = LOG_STEP } = {}) {
@@ -75,6 +82,7 @@ export class Scanner {
     this.nextDeposit = 0; // highest deposit number found, plus one
     this.window = new Map(); // inner -> deposit number, for 0 .. nextDeposit + gap - 1
     this.block = BigInt(fromBlock) - 1n; // last block applied
+    this.broken = false;
     this.widen();
   }
   widen() { for (let k = this.window.size; k < this.nextDeposit + this.gap; k++) this.window.set(this.keys.depositInner(k), k); }
@@ -118,12 +126,31 @@ export class Scanner {
     }
   }
 
-  /** Reads and applies the pool's logs up to `to` (default: the latest block). */
+  /** Whether `logs` (in chain order) follow on from this tree: each insertion at the index the tree is at. Changes nothing. */
+  follows(logs) {
+    let next = this.tree.next;
+    for (const e of logs) {
+      if (e.kind === 'Transacted' && e.out[0] === 0n && e.out[1] === 0n) continue;
+      if (e.kind !== 'Shielded' && e.kind !== 'Transacted') continue;
+      if (e.index !== next) return false;
+      next += 2n;
+    }
+    return true;
+  }
+
+  /** Reads and applies the pool's logs up to `to` (default: the latest block): all of them, or none and a `diverged` error. */
   async sync(rpc, pool, to = null) {
+    if (this.broken) throw diverged('an earlier batch failed part way');
     const head = to ?? BigInt(await rpc('eth_blockNumber'));
     if (head <= this.block) return this;
     const logs = await readLogs(rpc, pool, this.block + 1n, head, this.logStep);
-    for (const e of logs) this.apply(e);
+    if (!this.follows(logs)) throw diverged(`the logs after block ${this.block} do not follow the tree (${this.tree.next} leaves)`);
+    try {
+      for (const e of logs) this.apply(e);
+    } catch (e) {
+      this.broken = true;
+      throw Object.assign(e, { diverged: true });
+    }
     this.block = logs.upTo;
     return this;
   }

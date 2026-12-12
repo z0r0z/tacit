@@ -7,14 +7,17 @@ import { ml_kem768 } from '../dapp/vendor/tacit-pq.min.js';
 import { seal, open, prf, prf64, scalar, rhoOf, MEMO_LEN } from '../dapp/pool-v2/memo.js';
 import { poolKeys, seedFromRoot, decodeAddress, matchesShort, ADDRESS_LEN } from '../dapp/pool-v2/keys.js';
 import { Scanner, GAP, WIDE_GAP, LOG_STEP, readLogs } from '../dapp/pool-v2/scan.js';
-import { pickInputs } from '../dapp/pool-v2/spend.js';
+import { pickInputs, memoEntropy } from '../dapp/pool-v2/spend.js';
 import {
   escrowLockExit, claimAllowed, pointAddress, MIN_CLAIM_SECS, CLAIM_SLACK_SECS, MIN_CSV, SLOW_BLOCK_SECS, LOCK_WITHIN_BLOCKS,
   ETH_FIRST_ANSWER_SECS, ETH_FIRST_MIN_SECS, ETH_FIRST_MAX_SECS, ethFirstLockExit, btcLockReasons, claimSignReasons, btcClaimReasons, btcClaimAllowed, btcRefundMinableBy,
 } from '../dapp/pool-v2/exits.js';
-import { encodeTx, exitData, TOPIC, decodeLog } from '../dapp/pool-v2/abi.js';
+import { encodeTx, exitData, TOPIC, decodeLog, SEL } from '../dapp/pool-v2/abi.js';
+const SEL_ROOT = SEL.root;
 import { innerOf, leafOf, R } from '../dapp/pool-v2/model.js';
 
+// rootA's deposit 0 in AT (Sepolia, pool 0x2222…22): a change to the derivation changes this
+const DEPOSIT0_VECTOR = '0x6928e785518a96bfcb700b8ccb5060e57550840e7677a86984ee1135c839b02d';
 let n = 0;
 const t = (name, f) => { f(); n++; };
 const G = secp.ProjectivePoint.BASE;
@@ -38,10 +41,11 @@ t('memo: V2 fixed vectors', () => {
 
 // ── keys and addresses ──
 const rootA = new Uint8Array(32).fill(0xa1), rootB = new Uint8Array(32).fill(0xb0);
-const A = poolKeys(rootA), B = poolKeys(rootB);
+const AT = { chainId: 11155111n, pool: '0x' + '22'.repeat(20) };
+const A = poolKeys(rootA, AT), B = poolKeys(rootB, AT);
 t('keys: one root, V2 seed, own labels', () => {
   assert.equal(bytesToHex(seedFromRoot(rootA)), bytesToHex(prf(rootA, 'tacit-v2-seed')));
-  const again = poolKeys(rootA);
+  const again = poolKeys(rootA, AT);
   assert.equal(again.address, A.address);
   assert.equal(again.nk, A.nk);
   assert.notEqual(A.nk, B.nk);
@@ -51,6 +55,27 @@ t('keys: one root, V2 seed, own labels', () => {
   assert.notEqual(bytesToHex(A.scan), bytesToHex(v2scan));
   assert.notEqual(A.depositInner(0), A.depositInner(1));
   assert.equal(A.depositInner(3), innerOf(A.npk, A.depositRho(3)));
+});
+t('keys: deposits are numbered in one pool; another chain or pool shares no inner', () => {
+  // the derivation, by hand: at = prf(prf(seed, deposit), at-label ‖ chain id (32 bytes) ‖ pool (20 bytes)); rho = prf64(at, rho-label ‖ BE32(k)) mod r
+  const at = prf(prf(seedFromRoot(rootA), 'tacit-pool-v2-deposit'), 'tacit-pool-v2-deposit-at',
+    new Uint8Array([...new Uint8Array(24), 0, 0, 0, 0, 0, 0xaa, 0x36, 0xa7]), new Uint8Array(20).fill(0x22));
+  const rho0 = BigInt('0x' + bytesToHex(prf64(at, 'tacit-pool-v2-deposit-rho', Uint8Array.of(0, 0, 0, 0)))) % R;
+  assert.equal(A.depositRho(0), rho0);
+  assert.equal('0x' + A.depositInner(0).toString(16).padStart(64, '0'), DEPOSIT0_VECTOR);
+  const others = [{ chainId: 1n, pool: AT.pool }, { chainId: AT.chainId, pool: '0x' + '23'.repeat(20) }, { chainId: AT.chainId, pool: AT.pool.toUpperCase().replace('0X', '0x') }];
+  const [main, nextPool, sameButCase] = others.map((at2) => poolKeys(rootA, at2));
+  for (const o of [main, nextPool]) {
+    assert.equal(o.address, A.address, 'one address everywhere');
+    assert.equal(o.nk, A.nk);
+    const mine = new Set(Array.from({ length: 50 }, (_, k) => A.depositInner(k)));
+    for (let k = 0; k < 50; k++) assert.ok(!mine.has(o.depositInner(k)), `deposit ${k} differs between pools`);
+  }
+  assert.equal(sameButCase.depositInner(7), A.depositInner(7), 'the pool address is read without its case');
+  assert.throws(() => poolKeys(rootA).depositInner(0), /numbered in one pool/);
+  assert.throws(() => poolKeys(rootA, { chainId: 0n, pool: AT.pool }), /deployment/);
+  assert.throws(() => poolKeys(rootA, { chainId: 1n, pool: '0x22' }), /deployment/);
+  assert.equal(poolKeys(rootA).address, A.address, 'the address needs no pool');
 });
 t('address: round trip, checksum, short form', () => {
   assert.ok(A.address.startsWith('tacitp2:'));
@@ -157,7 +182,7 @@ t('scan: a deposit past the gap is found only by the wider look', () => {
   const r = await readLogs(lagging, P0, 1n, 12_000n);
   assert.equal(r.upTo, 10_000n);
   assert.equal((await readLogs(lagging, P0, 1n, 9_000n)).upTo, 9_000n);
-  const s = new Scanner(poolKeys(seedFromRoot(new Uint8Array(32).fill(3))), { fromBlock: 1n });
+  const s = new Scanner(poolKeys(new Uint8Array(32).fill(3), AT), { fromBlock: 1n });
   await s.sync(lagging, P0, 12_000n);
   assert.equal(s.block, 10_000n);
   head = 12_000n;
@@ -166,6 +191,28 @@ t('scan: a deposit past the gap is found only by the wider look', () => {
   await assert.rejects(readLogs(async () => { throw new Error('rate limited'); }, P0, 1n, 10n), /rate limited/);
   n++;
 }
+
+t('memo entropy: the same spend gives the same bytes; any change to the spend gives fresh ones', () => {
+  const base = {
+    nf: [11n, 0n], slot: 0, asset: 1n, v: 500n, to: asTo(B), chainId: 11155111n, pool: AT.pool, exit: 0n, fee: 900n,
+    recipient: '0x' + '00'.repeat(20), relayer: '0x' + '33'.repeat(20), caller: '0x' + '00'.repeat(20), exitData: new Uint8Array(),
+  };
+  const e0 = bytesToHex(memoEntropy(A, base));
+  assert.equal(bytesToHex(memoEntropy(A, { ...base })), e0, 'a retry rebuilds the same memo');
+  assert.equal(bytesToHex(memoEntropy(A, { ...base, relayer: base.relayer.toUpperCase().replace('0X', '0x') })), e0, 'address case is not a change');
+  assert.equal(bytesToHex(memoEntropy(A, { ...base, exitData: '0x' })), e0, 'exitData as hex or bytes');
+  const changes = {
+    nf: [11n, 12n], slot: 1, asset: 5n, v: 501n, to: asTo(A), chainId: 1n, pool: '0x' + '23'.repeat(20), exit: 1n, fee: 901n,
+    recipient: '0x' + '44'.repeat(20), relayer: '0x' + '34'.repeat(20), caller: '0x' + '55'.repeat(20), exitData: Uint8Array.of(4),
+  };
+  const seen = new Set([e0]);
+  for (const [k, v] of Object.entries(changes)) {
+    const e = bytesToHex(memoEntropy(A, { ...base, [k]: v }));
+    assert.ok(!seen.has(e), `a change of ${k} gives fresh entropy`);
+    seen.add(e);
+  }
+  assert.notEqual(bytesToHex(memoEntropy(B, base)), e0, 'another wallet, other entropy');
+});
 
 t('inputs: one note if it covers, else the tightest pair', () => {
   const ns = [5n, 9n, 20n, 3n].map((v, i) => ({ v, nf: BigInt(i) }));
@@ -369,6 +416,64 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   await assert.rejects(w.withdraw({ recipient: R1, asset: 5n, units: 5_000n }), /maxFee/);
   assert.throws(() => w.withdraw({ recipient: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD', asset: 1n, units: 1n }), /checksum/);
   assert.equal(asked.length, 1); assert.equal(proved, 0); assert.equal(submitted, 0);
+  n++;
+}
+
+// a scan follows the pool, or starts over: a batch that does not follow the tree changes nothing; a chain reorganised under the scan, or a
+// node whose logs give another root than the pool's own, starts a fresh scan, and a second miss is an error before anything is spent
+{
+  const { createPoolV2Wallet } = await import('../dapp/pool-v2/wallet.js');
+  const { Tree } = await import('../dapp/pool-v2/model.js');
+  const P = '0x' + '77'.repeat(20), DEPLOY = 3n, root = new Uint8Array(32).fill(3);
+  const me = poolKeys(root, { chainId: 11155111n, pool: P });
+  const w32 = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const shieldLog = (block, index, units, inner, asset = 1n) => ({ block, index, leaf: leafOf(asset, units, inner),
+    raw: { topics: [TOPIC.Shielded, '0x' + w32(asset), '0x' + '0'.repeat(24) + '44'.repeat(20)], blockNumber: '0x' + block.toString(16), logIndex: '0x0', transactionHash: '0x00',
+      data: '0x' + [leafOf(asset, units, inner), index, units, inner, 160n, 0n].map(w32).join('') } });
+  // the chain: logs by block; root() at a block is the tree of the logs up to it (or what a lying node says)
+  let logs = [], head = 10n, lie = null, behind = false;
+  const rootAt = (b) => { const tr = new Tree(); for (const l of logs) if (l.block <= b) tr.insertPair(l.leaf, 0n); return tr.root(); };
+  const reads = [];
+  const rpc = async (m, p) => {
+    if (m === 'eth_blockNumber') return '0x' + head.toString(16);
+    if (m === 'eth_getLogs') { reads.push([BigInt(p[0].fromBlock), BigInt(p[0].toBlock)]); return logs.filter((l) => l.block >= BigInt(p[0].fromBlock) && l.block <= BigInt(p[0].toBlock)).map((l) => l.raw); }
+    if (m === 'eth_call') { assert.equal(p[0].data, '0x' + SEL_ROOT); if (behind) throw new Error('header not found'); return '0x' + w32(lie ?? rootAt(BigInt(p[1]))); }
+    throw new Error(m);
+  };
+  const w = createPoolV2Wallet({ root, chainId: 11155111n, pool: P, deployBlock: DEPLOY, rpc, relay: {}, prove: async () => { throw new Error('no'); } });
+  logs = [shieldLog(5n, 0n, 100n, me.depositInner(0)), shieldLog(7n, 2n, 40n, me.depositInner(1))];
+  await w.sync();
+  assert.equal(w.balance(1n), 140n); assert.equal(w.block, 10n);
+  // block 7 is reorganised away and its deposit mined again in block 11 at the same index, with a third in 12: the new logs do not follow the
+  // tree (index 2 again), so the scan starts over and finds both deposits once
+  logs = [logs[0], { ...shieldLog(11n, 2n, 40n, me.depositInner(1)) }, shieldLog(12n, 4n, 5n, me.depositInner(2))];
+  head = 12n; reads.length = 0;
+  await w.sync();
+  assert.equal(w.balance(1n), 145n);
+  assert.deepEqual(reads, [[11n, 12n], [DEPLOY, 12n]], 'the batch that did not follow, then a fresh scan from the deploy block');
+  // a reorganised block with as many insertions: block 12's deposit becomes someone else's. Nothing after it fails to follow, but the root
+  // at the next block is not the scan's: a fresh scan drops the note that is no longer there
+  logs = [logs[0], logs[1], shieldLog(12n, 4n, 5n, B.depositInner(0)), shieldLog(13n, 6n, 1n, me.depositInner(3))];
+  head = 13n; reads.length = 0;
+  await w.sync();
+  assert.equal(w.balance(1n), 141n);
+  assert.deepEqual(reads, [[13n, 13n], [DEPLOY, 13n]]);
+  // a node whose root is not the logs' twice over: an error, and a spend proves nothing
+  lie = 12345n;
+  await assert.rejects(w.sync(), /do not match the pool/);
+  await assert.rejects(w.withdraw({ recipient: '0x' + '55'.repeat(20), asset: 1n, units: 1n, maxFee: 1n }), /do not match the pool/);
+  // a node that cannot answer for the block leaves the check to the next sync
+  lie = null; behind = true; head = 14n; reads.length = 0;
+  await w.sync();
+  assert.equal(w.balance(1n), 141n); assert.equal(w.block, 14n);
+  assert.deepEqual(reads, [[14n, 14n]]);
+  behind = false;
+  await w.sync();
+  // the scanner itself: a batch whose second log does not follow applies nothing, and stays readable
+  const sc = new Scanner(me, { fromBlock: DEPLOY });
+  logs = [shieldLog(5n, 0n, 100n, me.depositInner(0)), shieldLog(6n, 4n, 9n, me.depositInner(1))];
+  await assert.rejects(sc.sync(rpc, P, 6n), (e) => e.diverged === true);
+  assert.equal(sc.tree.next, 0n); assert.equal(sc.balance(1n), 0n); assert.equal(sc.block, DEPLOY - 1n);
   n++;
 }
 

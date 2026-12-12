@@ -14,10 +14,15 @@
 // A quote is checked before anything is proven: the relayer it names (one of `relayers`, when the page pins them), its chain and time, and its
 // fee, which may not pass a ceiling the wallet works out from its own read of the chain (feeCeilingWei; for another asset, `maxFee` must be
 // given). Then `confirm({ fee, relayer, asset, amount, fn })`, when given, shows them to the person, and a "no" sends nothing.
+//
+// Every sync is checked: logs that do not follow the tree (scan.js `diverged`: a chain reorganised under the scan, a node that skipped blocks),
+// or a rebuilt root that is not the pool's own `root()` at the block the scan reached (the same with as many insertions, or a node that left
+// logs out), start the scan over from the deploy block, once; a second miss is an error and nothing is spent. The root read is one eth_call
+// that names nothing of the wallet's. A node that cannot answer it for that block (one a block behind) leaves the check to the next sync.
 import { poolKeys, decodeAddress } from './keys.js';
 import { Scanner } from './scan.js';
 import { buildSpend } from './spend.js';
-import { txCall, shieldCall } from './abi.js';
+import { txCall, shieldCall, SEL } from './abi.js';
 import { ASSET, ETH_UNIT } from './model.js';
 import { keccak_256, bytesToHex } from '../vendor/tacit-deps.min.js';
 
@@ -55,7 +60,7 @@ export function checkQuote(q, { chainId, relayers = null, maxFee = null, now = D
 }
 
 export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc, relay, prove, store = null, logStep = undefined, relayers = null, confirm = null }) {
-  const keys = poolKeys(root);
+  const keys = poolKeys(root, { chainId, pool });
   const fresh = (gap) => new Scanner(keys, { fromBlock: BigInt(deployBlock), gap, logStep });
   let scanner = fresh();
   const pending = new Set(); // nullifiers of notes in a spend that was sent and is not yet seen on chain
@@ -73,8 +78,33 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     return maxFee == null || BigInt(maxFee) > own ? own : BigInt(maxFee);
   }
 
+  // the pool's root at the block the scan reached is the scan's: true, false, or null when the node cannot say
+  async function rootMatches() {
+    if (scanner.block < BigInt(deployBlock)) return true;
+    let r;
+    try { r = await rpc('eth_call', [{ to: pool, data: '0x' + SEL.root }, '0x' + scanner.block.toString(16)]); } catch { return null; }
+    if (typeof r !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(r)) return null;
+    return BigInt(r) === scanner.tree.root();
+  }
+  async function synced() {
+    for (let attempt = 0; ; attempt++) {
+      let ok;
+      try {
+        await scanner.sync(rpc, pool);
+        ok = (await rootMatches()) !== false;
+      } catch (e) {
+        if (!e?.diverged) throw e;
+        ok = false;
+      }
+      if (ok) break;
+      if (attempt) throw new Error('This node\'s logs do not match the pool: nothing was spent. Try again in a minute.');
+      scanner = fresh(scanner.gap);
+    }
+    for (const nf of pending) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
+  }
+
   async function spend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null }) {
-    await scanner.sync(rpc, pool);
+    await synced();
     const q = await relay.quote({ to, asset });
     const fee = checkQuote(q, { chainId, relayers, maxFee: await ceiling(asset, fn, maxFee) });
     const amount = pay.reduce((a, p) => a + BigInt(p.v), 0n) + BigInt(exit);
@@ -104,11 +134,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     address: keys.address,
     short: keys.short,
     get block() { return scanner.block; },
-    async sync() {
-      await scanner.sync(rpc, pool);
-      for (const nf of pending) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
-      return this;
-    },
+    async sync() { await synced(); return this; },
     /**
      * Starts over from the pool's deploy block: what a recovery from keys alone does. `gap` tries that many deposit numbers past the highest
      * one found (scan.js GAP; WIDE_GAP for "Look further for deposits"); a wider scan stays wide until the next rescan.
