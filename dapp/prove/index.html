@@ -1128,7 +1128,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <section class="panel side" id="phase1" aria-labelledby="h-phase1" data-card="phase1" hidden>
         <p class="eyebrow"><span>Setup ceremony</span></p>
         <h3 id="h-phase1">Help set up the next lock keys</h3>
-        <p class="hint">A public setup that the next Praxis proving key will rest on. One honest contribution anywhere in the chain is enough, so each one adds safety. Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back. <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-phase1" target="_blank" rel="noopener noreferrer">How it works</a></p>
+        <p class="hint">A public setup that the next Praxis proving key will rest on. One honest contribution anywhere in the chain is enough, so each one adds safety. <span id="phase1-about">Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back.</span> <a id="phase1-how" href="https://github.com/z0r0z/tacit/tree/main/ceremony-phase1" target="_blank" rel="noopener noreferrer">How it works</a></p>
+        <div class="os" id="cer-pick" role="group" aria-label="Ceremony" hidden></div>
         <button class="btn" id="phase1-go" type="button" hidden></button>
         <p class="hint" id="phase1-say" aria-live="polite" hidden></p>
         <div id="phase1-get" hidden>
