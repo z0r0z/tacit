@@ -38,7 +38,32 @@ function prefixUpperBound(prefix) {
   return null;
 }
 
-export async function createPgDriver(databaseUrl, { max = 10 } = {}) {
+// The sweep finds expired rows through this partial index; without it every sweep (each cron tick) reads the whole table. It is built
+// CONCURRENTLY, so a live table keeps taking writes while it builds, and by one process at a time (a rolling deploy runs two): a build that
+// died part way leaves an invalid index, which is dropped and built again. Only rows that carry an expiry are in it.
+const EXPIRES_INDEX = 'kv_expires_idx';
+const INDEX_LOCK = 0x6b76_6578;   // pg_try_advisory_lock key held while building ('kvex')
+export async function ensureExpiresIndex(pool) {
+  const client = await pool.connect();
+  try {
+    const { rows: [lock] } = await client.query('SELECT pg_try_advisory_lock($1) AS got', [INDEX_LOCK]);
+    if (!lock.got) return 'busy';
+    try {
+      const { rows } = await client.query('SELECT i.indisvalid AS ok FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname = $1', [EXPIRES_INDEX]);
+      if (rows.length && rows[0].ok) return 'ok';
+      if (rows.length) await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${EXPIRES_INDEX}`);
+      await client.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${EXPIRES_INDEX} ON kv (expires_at) WHERE expires_at IS NOT NULL`);
+      return 'built';
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [INDEX_LOCK]).catch(() => {});
+    }
+  } finally {
+    client.release();
+  }
+}
+
+// `maintain`: the one process that also keeps the table's indexes (the API's main process, not its worker threads, whose pools are small).
+export async function createPgDriver(databaseUrl, { max = 10, maintain = false } = {}) {
   const { default: pg } = await import('pg');
   // Long idle timeout + TCP keepalive: with the default 10s reap, a traffic
   // lull empties the pool and the next request pays a fresh TLS+auth
@@ -49,6 +74,13 @@ export async function createPgDriver(databaseUrl, { max = 10 } = {}) {
   // process; log and swallow so the pool just reconnects on the next query.
   pool.on('error', (err) => console.error('[pg-pool] idle client error (recovering):', err.code || err.message));
   await pool.query(SCHEMA);
+  // in the background: a first build on a large table takes minutes, and the API serves meanwhile (the sweep reads the table as before until it is there)
+  if (maintain) {
+    ensureExpiresIndex(pool).then(
+      (r) => { if (r !== 'ok') console.log(`[pg] ${EXPIRES_INDEX}: ${r}`); },
+      (e) => console.error(`[pg] ${EXPIRES_INDEX} not built (the sweep reads the whole table until it is):`, e.code || e.message),
+    );
+  }
 
   const msOf = (ts) => (ts ? new Date(ts).getTime() : null);
   const rowOut = (r) => ({
