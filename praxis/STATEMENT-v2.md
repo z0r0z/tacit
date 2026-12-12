@@ -13,7 +13,7 @@ decryptor stack to pin) is as in version 1.
 | Groth16 key | BN254 ceremony key for SP1 v6.1.0's wrap circuit | a Groth16 key for SP1's wrap circuit on BLS12-381 (our port of SP1 v6.2.4, branch `bls12-port`) |
 | statement tag | `tacit-praxis-statement-v1` | `tacit-praxis-statement-v2` |
 | nonce tag | `tacit-praxis-nonce-v1` | `tacit-praxis-nonce-v2` |
-| encoder words (`TABLE4`) | n = 4608 | n = 4224, K = 65, c0 = 7 (n must divide q - 1 on BLS12-381) |
+| encoder words (`TABLE4`) | n = 4608 | n = 4864, K = 75, K1 = 152, K2 = 16, c0 = 7 (n must divide q - 1 on BLS12-381; `tests/params.rs` recomputes the paper's conditions) |
 
 `S = "tacit-praxis-statement-v2" ‖ u32 kind ‖ u32 len ‖ params`; the nonce is the first 16 bytes of
 `SHA-256("tacit-praxis-nonce-v2" ‖ ciphertext id)`. The public-values digest stays `sha256(S) & (2^253 - 1)` and the

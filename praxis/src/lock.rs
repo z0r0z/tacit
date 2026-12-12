@@ -31,9 +31,16 @@ pub struct Params {
 
 /// T^n - EXT_C0 is irreducible over BLS12-381's scalar field (7 generates its multiplicative group)
 pub const EXT_C0: u64 = 7;
-/// the paper's Table 4 moved to the nearest degree that divides q - 1 on BLS12-381 (4608 = 2^9 3^2 does not: q - 1 has one
-/// factor of 3), n = 4224 = 2^7 3 11 with K1 K2 = n/2, K1 kept and K = n/d_R - 1 = 65; the other values are the paper's and not re-derived
-pub const TABLE4: Params = Params { n: 4224, k1: 192, k2: 11, k: 65, d_r: 64, g: 1_736_375_024_658_487, jq: 11 };
+/// The paper's Table 4 on BLS12-381, re-derived (tests/params.rs recomputes (P1)-(P5) and (I1)-(I6)):
+/// - n must divide q - 1 (Section 5.1), and 4608 = 2^9 3^2 does not: q - 1 has one factor of 3. The nearest admissible
+///   degree of the form (K + 1) d_R with d_R = 64 that does not shrink the MSIS instance is n = 4864 = 2^8 19, K = 75
+///   (no admissible n lies between 4224 and 4864). The earlier 4224 (K = 65) put MSIS near 2^95, under the paper's 100 bits;
+///   K = 75 puts it near 2^110 (lattice estimate, the paper's methodology), above the 2^101 generic search that binds.
+/// - K1 K2 = n/2 = 2432: (152, 16), the fewest bytes on BLS12-381, whose G2 points are twice G1's (about 29.3 GiB a lock).
+/// - g and theta are the paper's (they depend only on lambda = 100); beta from Lemma B.7 at q = BLS12-381's r is about
+///   2^187.62 (b = 50), with about 0.58 bits of slack in (I5)'s Lambda_1 Gamma_1 < mu q. (I5) caps the unknowns near
+///   1.23 million: an encoder past that leaves the theorem.
+pub const TABLE4: Params = Params { n: 4864, k1: 152, k2: 16, k: 75, d_r: 64, g: 1_736_375_024_658_487, jq: 11 };
 /// small values for tests; they hide nothing
 pub const TOY: Params = Params { n: 128, k1: 8, k2: 8, k: 1, d_r: 64, g: 64, jq: 3 };
 

@@ -58,7 +58,7 @@ fn main() {
     let mid = args.iter().any(|a| a == "--mid");
     let toy = mid || args.iter().any(|a| a == "--toy");
     let mut b = Builder::<Fr>::new(p_big(), 8);
-    // the paper's Table 4, chosen for its own system size and not re-derived for this one
+    // the paper's Table 4 as re-derived for BLS12-381 (lock::TABLE4; tests/params.rs checks it)
     let p = if toy {
         let p = BigUint::from_bytes_le(&Fq::MODULUS.to_bytes_le());
         let x = Fq::from(987654321u64);
@@ -66,7 +66,7 @@ fn main() {
         let big = |v: Fq| BigUint::from_bytes_le(&v.into_bigint().to_bytes_le());
         let (xw, yw) = (b.alloc(&big(x)), b.alloc(&big(y)));
         b.enforce(&[(Lin::word(xw), Lin::word(yw))], &Lin::constant(&p - 12345u32));
-        if mid { let e = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(d); Params { n: e("N", 4224) as usize, k1: e("K1", 192) as usize, k2: e("K2", 11) as usize, k: e("K", 65) as usize, d_r: e("DR", 64) as usize, g: e("G", 1_736_375_024_658_487), jq: e("JQ", 11) as usize, jr: 1 } } else { Params { n: 128, k1: 8, k2: 8, k: 1, d_r: 64, g: 64, jq: 3, jr: 1 } }
+        if mid { let e = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(d); Params { n: e("N", 4864) as usize, k1: e("K1", 152) as usize, k2: e("K2", 16) as usize, k: e("K", 75) as usize, d_r: e("DR", 64) as usize, g: e("G", 1_736_375_024_658_487), jq: e("JQ", 11) as usize, jr: 1 } } else { Params { n: 128, k1: 8, k2: 8, k: 1, d_r: 64, g: 64, jq: 3, jr: 1 } }
     } else {
         // no gnark BLS12-381 file reader yet: a key and a proof with known exponents, the same shape as a real one
         let (vk, public, proof) = if args.len() == 2 && !args[0].starts_with("--") {
@@ -77,7 +77,7 @@ fn main() {
         };
         assert!(vk.verify(&public, &proof), "the proof does not verify");
         stage("encode", || encode(&mut b, &vk, &public, Some(&proof)));
-        Params { n: tacit_praxis::lock::TABLE4.n, k1: 192, k2: 11, k: 65, d_r: 64, g: 1_736_375_024_658_487, jq: 11, jr: 1 }
+        { let t = tacit_praxis::lock::TABLE4; Params { n: t.n, k1: t.k1, k2: t.k2, k: t.k, d_r: t.d_r, g: t.g, jq: t.jq, jr: 1 } }
     };
     let (system, values) = b.finish();
     let witness: Vec<bool> = values.iter().map(|v| *v == Fr::ONE).collect();
