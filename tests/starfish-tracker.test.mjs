@@ -339,7 +339,7 @@ test('deposit yield: how far a share has risen from 1, from the pool and share c
 
 test('the proof notes keep each claim to its own proof: hash-based core, SP1 as the second, both required, notes that can move on', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
-  const pillars = html.match(/<section class="pillars"[\s\S]*?<\/section>/)[0];
+  const pillars = html.match(/<section class="how"[\s\S]*?<\/section>/)[0];      // the cards: one claim each, beside its glyph clip
   assert.ok(/Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack/.test(pillars));
   assert.ok(/Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both/.test(pillars));
   assert.ok(/SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands/.test(pillars));
@@ -350,7 +350,7 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/exit in and walk out/.test(html));
   assert.ok(!/hash functions alone/.test(html));
   // the notes are static markup, drawn with the first paint, not by the tracker script
-  assert.equal((pillars.match(/<article>/g) || []).length, 4);
+  assert.equal((pillars.match(/<article /g) || []).length, 7);
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
@@ -370,9 +370,10 @@ test('the docs page names the deployed chain and keeps to what the contracts do'
 
 test('the hero copy is short and says only what the contracts do', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
-  const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
-  assert.equal(h1, 'Tacit Starfish is private, yield-bearing DeFi on Ethereum.');
-  assert.equal(root, 'Hash-based STARK proofs, batched to be affordable on mainnet. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
+  const h1 = html.match(/<h1[^>]*aria-label="([^"]*)"/)[1], root = html.match(/<p class="root">(.*?)<\/p>/)[1];
+  assert.equal(h1, 'Tacit Starfish');
+  assert.equal(html.match(/<p class="tag">(.*?)<\/p>/)[1].replace(/<[^>]+>/g, ''), 'Your money, private. And never idle.');
+  assert.equal(root, 'Deposit ETH, TAC, DAI or wstETH. Every spend on the chain pays the pool, and every block is proved on Ethereum with hash-based STARKs.');
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
   assert.equal(desc, og);
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
