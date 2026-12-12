@@ -17,6 +17,14 @@ import { clientIpFrom } from './harness.mjs';
 
 // the explorer reads: many by nature (a history is walked a page at a time), so they have an allowance of their own (see `bulk` below) and do not use the one the relay's writes need
 const CHAIN_MAIN_READ_ENTRY = ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/];
+// a transaction as two different explorers show it (worker/src/index.js handleChainMainLock): what a page reads before it locks funds on another chain against a Bitcoin lock. It asks two explorers, so it is counted as two reads.
+const CHAIN_MAIN_LOCK_ENTRY = ['GET', /^\/chain\/main\/lock\/[0-9a-f]{64}$/];
+// many of those reads in one request ({ paths: [...] }, at most 40: worker/src/index.js handleChainMainBatch): the wallet's own reads of a scan, which would otherwise be hundreds of requests
+const CHAIN_MAIN_BATCH_ENTRY = ['POST', /^\/chain\/main\/batch$/];
+// a signed Bitcoin transaction to broadcast (worker/src/index.js handleChainMainBroadcast): the transaction hex and nothing else. A write, so it is counted with the writes' allowance (not the explorer reads').
+const CHAIN_MAIN_BROADCAST_ENTRY = ['POST', /^\/chain\/main\/broadcast$/];
+// the API's own index of Tacit transactions, read for a wallet's coins: a note's history in one answer (POST), and the notes an address holds (GET)
+const CHAIN_TAC_ENTRIES = [['POST', /^\/chain\/tac\/ancestry$/], ['GET', /^\/chain\/tac\/notes$/]];
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
   ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/],
@@ -32,13 +40,17 @@ export const API_CARRIED = [
   ['GET', /^\/reflection\/eth-state\/covers$/],   // read with the block of that bridge's burn
   // a script's or an address's history and a transaction, read from the explorers (dapp/esplora-route.js): the explorer sees this service, not the person asking
   CHAIN_MAIN_READ_ENTRY,
+  CHAIN_MAIN_LOCK_ENTRY,
+  CHAIN_MAIN_BATCH_ENTRY,
+  CHAIN_MAIN_BROADCAST_ENTRY,
+  ...CHAIN_TAC_ENTRIES,
 ];
 const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 
 export { senderAddress, ROAD_WRITERS };   // (worker-relay/src/lib/sealed-sender.js: how a token and the Nostr road are counted)
 
 // → (nodeReq, nodeRes, handle) => true when the request was for the gateway. `forwarders`: the addresses of the forwarders whose tokens are believed.
-export function makeApiSealed({ env = {}, secret, forwarders = [], ratePerMin = 20, log = () => {} }) {
+export function makeApiSealed({ env = {}, secret, forwarders = [], ratePerMin = 20, log = () => {}, bulkClock = null }) {
   if (!secret) return null;
   // What the API compares to before it believes a forwarded address (server/harness.mjs): a key no one outside knows, since these requests are made here.
   process.env.PROXY_TRUST_KEY ||= randomBytes(24).toString('hex');
@@ -69,10 +81,13 @@ export function makeApiSealed({ env = {}, secret, forwarders = [], ratePerMin = 
   };
   // Walking a script's history is many reads (a page of 25 transactions each), against the few a write or a quote needs. They are counted apart, so a handful of walks cannot use up the
   // envelopes a forwarder may send and leave a submission, a landing or an arming refused: each sender has its own allowance for them, and all senders together one more.
-  const bulk = { carried: [CHAIN_MAIN_READ_ENTRY], perMin: ratePerMin * 30, burst: ratePerMin * 15, allPerMin: ratePerMin * 60, allBurst: ratePerMin * 30, sender: bulkSender };
+  // A batch is counted for each read it holds (its paths), not as one request.
+  // A two-explorer read of one transaction (the lock path) is counted as two.
+  const batchCost = (r) => (r?.method === 'POST' && Array.isArray(r.body?.paths) ? r.body.paths.length : r?.method === 'GET' && CHAIN_MAIN_LOCK_ENTRY[1].test(String(r.path || '').split('?')[0]) ? 2 : 1);
+  const bulk = { carried: [CHAIN_MAIN_READ_ENTRY, CHAIN_MAIN_LOCK_ENTRY, CHAIN_MAIN_BATCH_ENTRY, ...CHAIN_TAC_ENTRIES], cost: batchCost, perMin: ratePerMin * 30, burst: ratePerMin * 15, allPerMin: ratePerMin * 60, allBurst: ratePerMin * 30, sender: bulkSender };
   let take = null;
   return (nodeReq, nodeRes, handle) => {
-    take ||= makeServiceGateway({ secret, serve: serveVia(handle), json, forwarders: [...listed], ratePerMin, log, idPrefixed: false, carried: API_CARRIED, innerHeaders, bulk });
+    take ||= makeServiceGateway({ secret, serve: serveVia(handle), json, forwarders: [...listed], ratePerMin, log, idPrefixed: false, carried: API_CARRIED, innerHeaders, bulk, ...(bulkClock ? { bulkClock } : {}) });
     return take(nodeReq, nodeRes);
   };
 }

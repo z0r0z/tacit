@@ -141,12 +141,29 @@ console.log('\na 404 with no second explorer to ask is not told as "not found":'
   custom = null;
 }
 
+console.log('\nan address\'s coins are kept for a moment only (a page that has just broadcast a spend reads them again):');
+{
+  const A3 = 'bc1q' + 'x'.repeat(38);
+  const asked = (p) => seen.filter((s) => s.path === p).length;
+  seen.length = 0;
+  await call(`/address/${A3}/utxo`); await call(`/address/${A3}/utxo`); await call(`/address/${A3}/txs`); await call(`/address/${A3}/txs`);
+  ok('two reads close together cost the explorers one read each', asked(`/address/${A3}/utxo`) === 1 && asked(`/address/${A3}/txs`) === 1, JSON.stringify(seen.map((s) => s.path)));
+  skew += 4_000;
+  await call(`/address/${A3}/utxo`); await call(`/address/${A3}/txs`);
+  ok('four seconds later the coins are read again, and the history still is not', asked(`/address/${A3}/utxo`) === 2 && asked(`/address/${A3}/txs`) === 1, JSON.stringify(seen.map((s) => s.path)));
+}
+
 console.log('\nthe worker\'s list and the gateway\'s are one list:');
 {
   const { API_CARRIED } = await import('../server/sealed-api.mjs');
   const src = (await import('node:fs')).readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').match(/const CHAIN_MAIN_READ = \/(.*)\/;\n/)[1];
   const gate = API_CARRIED.find(([, re]) => re.source.startsWith('^\\/chain\\/main\\/'));
   ok('same pattern, GET only', gate && gate[0] === 'GET' && gate[1].source === src, src);
+  const lockSrc = (await import('node:fs')).readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').match(/const CHAIN_MAIN_LOCK = \/(.*)\/;\n/)[1];
+  const lockGate = API_CARRIED.find(([, re]) => re.source.startsWith('^\\/chain\\/main\\/lock'));
+  const page = (await import('node:fs')).readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8').match(/\['GET', \/(\^\\\/chain\\\/main\\\/lock[^/]*(?:\\\/[^/]*)*?)\/\]/);
+  ok('the lock read: the same pattern in the worker and the gateway, GET only', lockGate && lockGate[0] === 'GET' && lockGate[1].source === lockSrc, lockSrc);
+  ok('  and the page lists it', !!page && page[1] === lockSrc, String(page && page[1]));
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

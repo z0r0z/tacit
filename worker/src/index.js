@@ -14558,11 +14558,13 @@ function _chainStaleGet(key) {
 // The /chain/main/ front door answers a page's own reads (its history, its coins, whether a transaction has confirmed), so a replay of an old answer is allowed only for what cannot have
 // changed (a confirmed transaction, a spend that is confirmed); anything else is replayed for at most CHAIN_DOOR_STALE_MS. Those answers are also kept for CHAIN_DOOR_STATE_TTL_MS,
 // so one wallet's repeated reads of a script or an address (and another's) cost the explorers one call.
-const CHAIN_DOOR_STALE_MS = 60_000, CHAIN_DOOR_STATE_TTL_MS = 12_000;
+const CHAIN_DOOR_STALE_MS = 60_000, CHAIN_DOOR_STATE_TTL_MS = 12_000, CHAIN_DOOR_UTXO_TTL_MS = 3_000;
 function _chainDoorStaleOk(path, e) { return Date.now() - e.at <= CHAIN_DOOR_STALE_MS || _chainCacheTtlMs(path, e.body) > 0; }
 function _chainDoorTtlMs(path, body) {
   const ttl = _chainCacheTtlMs(path, body);
   if (ttl > 0) return ttl;
+  // an address's coins are kept only briefly: a page that has just broadcast a spend reads them again to see what is left
+  if (/^\/address\/[^/?]+\/utxo$/.test(path)) return CHAIN_DOOR_UTXO_TTL_MS;
   return /^\/(?:scripthash|address)\//.test(path) ? CHAIN_DOOR_STATE_TTL_MS : 0;
 }
 const _chainCacheStats = { hit: 0, miss: 0, coalesced: 0, stored: 0 };
@@ -14688,6 +14690,240 @@ async function handleChainProxy(req, env, network, cors, door = false) {
   _chainInflight.set(key, job);
   _chainCacheStats.miss++;
   try { const o = await job; return o.limited ? o.limited : mk(o, o.stale ? 'stale' : 'miss'); } finally { _chainInflight.delete(key); }
+}
+// POST /chain/main/batch { paths: ["/chain/main/tx/<txid>", ...] } -> [{ status, body }, ...] in the order asked: many of the reads above in one request, for a wallet that reads hundreds of
+// transactions in a pass (dapp/esplora-batch.js). Each path must be one CHAIN_MAIN_READ lists, with no query; each is answered as that read would be alone (the same cache, 404 agreement, limits and
+// explorers: a read nobody has made yet is paid for from the asker's own bucket), a few at a time. `body` is the JSON the explorer sent, or its text when it was not JSON. A read whose answer
+// does not fit beside the others comes back { status: 413, alone: true } and is asked again by itself; one the batch ran out of time for comes back 504.
+const CHAIN_BATCH_MAX_PATHS = 40, CHAIN_BATCH_MAX_BODY = 16 * 1024, CHAIN_BATCH_PARALLEL = 6, CHAIN_BATCH_REPLY_MAX = 4 * 1024 * 1024, CHAIN_BATCH_DEADLINE_MS = 40_000;
+async function handleChainMainBatch(req, env, url, cors) {
+  const refuse = (status, error) => jsonResponse({ error }, status, cors);
+  if (req.method !== 'POST' || url.search) return refuse(400, 'not a read this path carries');
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers.get('content-type') || '')) return refuse(400, 'expected a JSON body');
+  const text = await _readCapped(req, CHAIN_BATCH_MAX_BODY);
+  if (text === null) return refuse(413, `the body is at most ${CHAIN_BATCH_MAX_BODY} bytes`);
+  let body;
+  try { body = JSON.parse(text); } catch { return refuse(400, 'expected a JSON body'); }
+  const paths = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1 ? body.paths : null;
+  if (!Array.isArray(paths) || !paths.length || paths.length > CHAIN_BATCH_MAX_PATHS) return refuse(400, `paths: 1 to ${CHAIN_BATCH_MAX_PATHS} reads`);
+  if (!paths.every((p) => typeof p === 'string' && CHAIN_MAIN_READ.test(p))) return refuse(400, 'a path in the batch is not a read this path carries');
+  // the asker's own headers go on (they name who is asking, for the limits), less the ones that describe this body
+  const headers = new Headers(req.headers);
+  for (const h of ['content-type', 'content-length', 'transfer-encoding']) headers.delete(h);
+  const started = Date.now();
+  let size = 0;
+  const answer = async (path) => {
+    const left = CHAIN_BATCH_DEADLINE_MS - (Date.now() - started);
+    if (left <= 0) return { status: 504, body: { error: 'the batch ran out of time' } };
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 504, body: { error: 'the batch ran out of time' } }), left); });
+    const read = (async () => {
+      try {
+        const r = await handleChainProxy(new Request(`${url.origin}/chain${path.slice('/chain/main'.length)}`, { method: 'GET', headers }), env, 'mainnet', cors, true);
+        const t = await r.text();
+        let b = t;
+        if (/json/i.test(r.headers.get('Content-Type') || '')) { try { b = JSON.parse(t); } catch {} }
+        const o = { status: r.status, body: b };
+        const ra = Number(r.headers.get('Retry-After'));
+        if (Number.isFinite(ra) && ra > 0) o.retry = ra;
+        if (size + t.length > CHAIN_BATCH_REPLY_MAX) return { status: 413, body: { error: 'too large to share a batch' }, alone: true };
+        size += t.length;
+        return o;
+      } catch { return { status: 502, body: { error: 'the read failed' } }; }
+    })();
+    try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
+  };
+  const out = new Array(paths.length);
+  let next = 0;
+  const lane = async () => { for (;;) { const i = next++; if (i >= paths.length) return; out[i] = await answer(paths[i]); } };
+  await Promise.all(Array.from({ length: Math.min(CHAIN_BATCH_PARALLEL, paths.length) }, lane));
+  return jsonResponse(out, 200, { ...cors, 'Cache-Control': 'no-store' });
+}
+// GET /chain/main/lock/<txid>: a transaction as two different explorers show it, for a page that is about to lock funds on another chain against it (dapp/fastbridge-btc.js lockAgreed). The same read as
+// /chain/main/tx/<txid> in what it gives (the explorer's own JSON), but asked of two sources that are not one operator's (our own node counts as one; two hosts of the same operator count as one): 200 when both
+// give the same txid, the same confirmed flag and block hash, and the same inputs (outpoints) and outputs (scripts and values); 404 when both say they do not have it; 409 when what they show differs (one
+// says it is not there, or the two views differ); 202 with the one view when only one of them could be asked (the page waits for a second); 502 when none could be. A source that fails is replaced by the
+// next one, up to four asks in all. The answer is never kept (a lock's confirmation is what is being waited on), and it costs two reads of the asker's allowance, as it asks two explorers.
+const CHAIN_MAIN_LOCK = /^\/chain\/main\/lock\/[0-9a-f]{64}$/;
+const CHAIN_LOCK_ASKS = 4, CHAIN_LOCK_EXPLORER_MS = 8_000;
+const _operatorOf = (base) => { try { return new URL(base).hostname.split('.').slice(-2).join('.'); } catch { return base; } };
+async function handleChainMainLock(req, env, url, cors) {
+  const noStore = { ...cors, 'Cache-Control': 'no-store' };
+  const said = (status, o, extra = {}) => jsonResponse(o, status, { ...noStore, ...extra });
+  if (req.method !== 'GET' || url.search || !CHAIN_MAIN_LOCK.test(url.pathname)) return said(400, { error: 'not a read this path carries' });
+  const txid = url.pathname.slice(-64), path = `/tx/${txid}`;
+  for (let i = 0; i < 2; i++) {
+    const limited = await meterWork(req, env, cors, 'chainget', 300, 250) || await globalMeter(env, cors, 'chainget-all', 600, 100);
+    if (limited) return limited;
+  }
+  // The sources, our own node first, then the explorers as the reads order them, one host of each operator.
+  const sources = [];
+  const seen = new Set();
+  if (ownEsploraServes(env, 'mainnet', path)) { sources.push({ own: true }); seen.add('own'); }
+  for (const base of _orderedUpstreams(proxyBases(env, 'mainnet'), path)) {
+    const op = _operatorOf(base);
+    if (seen.has(op)) continue;
+    seen.add(op); sources.push({ base });
+  }
+  // one source's view: { found: true, key, text }, { found: false } (it says it does not have it), or null (it could not be asked)
+  const view = async (src) => {
+    let text, status;
+    if (src.own) {
+      const o = await _ownEsplora(env, path, 'mainnet');
+      if (!o) return null;
+      text = o.body; status = 200;
+    } else {
+      try {
+        const r = await _fetchUpstreamWithAbortRetry(`${src.base}${path}`, { method: 'GET', timeoutMs: CHAIN_LOCK_EXPLORER_MS, abortRetry: false });
+        status = r.status;
+        if (status === 404) { try { await r.body?.cancel(); } catch {} return { found: false }; }
+        if (status === 429) { _markUpstreamCooling(src.base, _retryAfterMs(r.headers, 30_000), 'rate-limited'); return null; }
+        if (status >= 500) { _markUpstreamCooling(src.base, 15_000, String(status)); return null; }
+        if (status !== 200) return null;
+        text = await _readCapped(r, CHAIN_BODY_MAX);
+        if (text === null) return null;
+      } catch (e) { _markUpstreamCooling(src.base, 10_000, e?.cause?.code || e?.cause?.name || e?.name || 'network'); return null; }
+    }
+    let tx;
+    try { tx = JSON.parse(text); } catch { return null; }
+    if (!tx || typeof tx !== 'object' || String(tx.txid).toLowerCase() !== txid || !tx.status || typeof tx.status.confirmed !== 'boolean' || !Array.isArray(tx.vin) || !Array.isArray(tx.vout)) return null;
+    const key = JSON.stringify([txid, tx.status.confirmed, tx.status.confirmed ? tx.status.block_hash ?? null : null, tx.vin.map((i) => `${i.txid}:${i.vout}`), tx.vout.map((o) => `${o.value}:${o.scriptpubkey}`)]);
+    return { found: true, key, text };
+  };
+  const got = [];
+  let next = 0, asks = 0, flying = 0;
+  // two asks go together; another is made only when what has answered and what is still out do not already make two (a source that failed is replaced, one that answered is not asked twice)
+  const lane = async () => {
+    while (got.length + flying < 2 && next < sources.length && asks < CHAIN_LOCK_ASKS) {
+      const src = sources[next++]; asks++; flying++;
+      let v = null;
+      try { v = await view(src); } finally { flying--; }
+      if (v) got.push(v);
+    }
+  };
+  await Promise.all([lane(), lane()]);
+  if (got.length >= 2) {
+    const [a, b] = got;
+    if (!a.found && !b.found) return said(404, { error: 'not found' });
+    if (a.found && b.found && a.key === b.key) return new Response(a.text, { status: 200, headers: { ...noStore, 'Content-Type': 'application/json', 'X-Chain-Agree': '2' } });
+    return said(409, { error: 'the explorers do not show it alike' });
+  }
+  if (got.length === 1 && got[0].found) return new Response(got[0].text, { status: 202, headers: { ...noStore, 'Content-Type': 'application/json', 'X-Chain-Agree': '1' } });
+  return said(502, { error: got.length ? 'only one explorer could be asked, and it does not have it' : 'no explorer could be asked' });
+}
+// POST /chain/main/broadcast <the signed transaction as hex>: a page's broadcast through the private route (dapp/esplora-route.js esploraBroadcast), so the explorer sees this service and not the person.
+// The body is the transaction hex and nothing else: either as text, or as one JSON string (what the sealed route carries). No query; 120 to 400000 hex characters, an even count, and it must read as one
+// serialized transaction (version, optional witness marker, inputs, outputs, witnesses, lock time, with no byte left over): anything else is refused before it is counted against any allowance or sent anywhere.
+// The explorers that are not cooling are sent it together, each with a short time of its own; if none of them takes it the ones that are cooling are sent it too. The transaction's id is worked out here
+// (_parseRawTx), and an explorer's 200 counts as taking it only when its answer is that id. The answer is 200 and that id; an explorer's refusal is passed on with its own status and words (an "already known"
+// as it came, for the caller to read); 502 when none answered. Each sender has an allowance of its own, and all senders together one more.
+const CHAIN_BROADCAST_MIN_HEX = 120, CHAIN_BROADCAST_MAX_HEX = 400_000, CHAIN_BROADCAST_EXPLORER_MS = 9_000;
+const CHAIN_BROADCAST_KNOWN = /already[- ](?:in|known)|txn-already|already exists|duplicate/i;
+const CHAIN_BROADCAST_FEE = /min relay fee|mempool min fee|fee not met|insufficient fee|too low|below minimum/i;
+// A serialized Bitcoin transaction as { txid } (display order, lowercase hex), or null when `hex` is not exactly one: version, an optional witness marker and flag, the inputs (outpoint, script, sequence),
+// the outputs (value, script), a witness stack for each input when marked, the lock time, and nothing after it.
+function _parseRawTx(hex) {
+  let b;
+  try { b = hexToBytes(hex); } catch { return null; }
+  let p = 0;
+  const bad = () => { throw new Error('tx'); };
+  const take = (n) => { if (!(n >= 0) || p + n > b.length) bad(); const at = p; p += n; return at; };
+  const varint = () => {
+    const f = b[take(1)];
+    if (f < 0xfd) return f;
+    if (f === 0xff) bad();   // (no transaction of at most 200 kB has a count or a length that wide)
+    const n = f === 0xfd ? 2 : 4, at = take(n);
+    let v = 0;
+    for (let i = n - 1; i >= 0; i--) v = v * 256 + b[at + i];
+    return v;
+  };
+  try {
+    take(4);
+    let segwit = false;
+    if (b[4] === 0) { if (b[5] !== 1) return null; segwit = true; take(2); }
+    const bodyStart = p;
+    const nIn = varint();
+    if (nIn < 1 || nIn * 41 > b.length) return null;
+    for (let i = 0; i < nIn; i++) { take(36); take(varint()); take(4); }
+    const nOut = varint();
+    if (nOut < 1 || nOut * 9 > b.length) return null;
+    for (let i = 0; i < nOut; i++) { take(8); take(varint()); }
+    const bodyEnd = p;
+    if (segwit) {
+      let any = false;
+      for (let i = 0; i < nIn; i++) { const items = varint(); if (items * 1 > b.length) return null; if (items) any = true; for (let j = 0; j < items; j++) take(varint()); }
+      if (!any) return null;   // a witness marker with every stack empty is not a valid serialization
+    }
+    take(4);
+    if (p !== b.length) return null;
+    const stripped = segwit ? concatBytes(b.subarray(0, 4), b.subarray(bodyStart, bodyEnd), b.subarray(b.length - 4)) : b;
+    return { txid: bytesToHex(sha256(sha256(stripped)).reverse()) };
+  } catch { return null; }
+}
+async function handleChainMainBroadcast(req, env, url, cors) {
+  const noStore = { ...cors, 'Cache-Control': 'no-store' };
+  const refuse = (status, error) => jsonResponse({ error }, status, noStore);
+  if (req.method !== 'POST' || url.search) return refuse(400, 'not a request this path carries');
+  const type = String(req.headers.get('content-type') || '');
+  const asJson = /^application\/json(?:\s*;|$)/i.test(type);
+  if (!asJson && !/^text\/plain(?:\s*;|$)/i.test(type)) return refuse(400, 'expected the transaction as hex');
+  const text = await _readCapped(req, CHAIN_BROADCAST_MAX_HEX + 16);
+  if (text === null) return refuse(413, `a transaction is at most ${CHAIN_BROADCAST_MAX_HEX / 2} bytes`);
+  let hex = text.trim();
+  if (asJson) { try { hex = JSON.parse(text); } catch { return refuse(400, 'expected the transaction as hex'); } }
+  if (typeof hex !== 'string' || hex.length < CHAIN_BROADCAST_MIN_HEX || hex.length > CHAIN_BROADCAST_MAX_HEX || hex.length % 2 || !/^[0-9a-fA-F]+$/.test(hex)) return refuse(400, 'expected the transaction as hex');
+  hex = hex.toLowerCase();
+  const parsed = _parseRawTx(hex);
+  if (!parsed) return refuse(400, 'that is not a serialized transaction');
+  const { txid } = parsed;
+  // (only a request that reads as a transaction is counted: the shared allowance is for what reaches the explorers)
+  const limited = await meterWork(req, env, cors, 'chainbcast', 20, 5000) || await globalMeter(env, cors, 'chainbcast-all', 600, 250);
+  if (limited) return limited;
+  const bases = networkApis(env, 'mainnet');
+  const healthy = bases.filter((b) => _upstreamCooldownMs(b) <= 0), cooling = bases.filter((b) => _upstreamCooldownMs(b) > 0);
+  const reply = (status, t) => new Response(t, { status, headers: { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' } });
+  // one explorer's answer: { kind: 'taken' } (its 200 gave this transaction's id), { kind: 'known', status, said }, { kind: 'refused', status, said } (the explorer looked at it and said no), or { kind: 'none' }
+  const tryBase = async (base) => {
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ kind: 'none' }), CHAIN_BROADCAST_EXPLORER_MS + 1000); });
+    const run = (async () => {
+      try {
+        const r = await _fetchUpstreamWithAbortRetry(`${base}/tx`, { method: 'POST', body: hex, timeoutMs: CHAIN_BROADCAST_EXPLORER_MS, abortRetry: false });
+        const said = ((await _readCapped(r, 4096)) ?? '').trim().slice(0, 300);
+        if (r.ok && said.toLowerCase() === txid) return { kind: 'taken' };
+        if (CHAIN_BROADCAST_KNOWN.test(said)) return { kind: 'known', status: r.status < 500 && !r.ok ? r.status : 400, said };
+        if (r.ok) return { kind: 'none' };   // (a 200 that is not this transaction's id: that explorer did not say it took it)
+        if (r.status === 429 || r.status >= 500) { _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status)); return { kind: 'none' }; }
+        if (r.status === 401 || r.status === 402 || r.status === 403) { _markUpstreamCooling(base, 10 * 60_000, 'auth'); return { kind: 'none' }; }
+        return { kind: 'refused', status: r.status, said };
+      } catch (e) {
+        _markUpstreamCooling(base, 10_000, e?.cause?.code || e?.cause?.name || e?.name || 'network');
+        return { kind: 'none' };
+      }
+    })();
+    try { return await Promise.race([run, late]); } finally { clearTimeout(timer); }
+  };
+  // a wave asks its explorers together and ends at the first that took it (or knew it), or when all have answered: the refusal to give is the first one, unless it was for the fee and another is not
+  const wave = (list) => new Promise((resolve) => {
+    let left = list.length, refusal = null;
+    if (!left) return resolve(null);
+    for (const base of list) tryBase(base).then((o) => {
+      if (o.kind === 'taken' || o.kind === 'known') return resolve(o);
+      if (o.kind === 'refused' && (!refusal || (CHAIN_BROADCAST_FEE.test(refusal.said) && !CHAIN_BROADCAST_FEE.test(o.said)))) refusal = o;
+      if (--left === 0) resolve(refusal);
+    });
+  });
+  let out = await wave(healthy);
+  if (!out || out.kind === 'refused') {
+    const more = await wave(cooling);
+    if (more && (more.kind !== 'refused' || !out || (CHAIN_BROADCAST_FEE.test(out.said) && !CHAIN_BROADCAST_FEE.test(more.said)))) out = more;
+  } else if (cooling.length) {
+    // an explorer that is cooling is sent the same bytes too, without waiting on it (a mirror that took it can drop it from its mempool)
+    for (const b of cooling) { try { fetch(`${b}/tx`, { method: 'POST', body: hex }).catch(() => {}); } catch {} }
+  }
+  if (out && out.kind === 'taken') return reply(200, txid);
+  if (out) return reply(out.status, out.said);
+  return refuse(502, 'no explorer answered');
 }
 async function _handleChainProxyUncached(req, env, network, cors, door = false) {
   const u = new URL(req.url);
@@ -31043,6 +31279,9 @@ async function _routeFetch(req, env, ctx) {
     // Whitelisted prefixes only — this is NOT a generic open proxy.
     // The same reads with the network in the path (/chain/main/<esplora path>), for a page that reads them through the private route (dapp/esplora-route.js): nothing in the request but the path,
     // a query is refused, and only mainnet. An explorer's answer for a script's or an address's history and a transaction goes through the same whitelist, cache, limits and failover as above.
+    if (url.pathname === '/chain/main/batch') return handleChainMainBatch(req, env, url, cors);
+    if (url.pathname === '/chain/main/broadcast') return handleChainMainBroadcast(req, env, url, cors);
+    if (url.pathname.startsWith('/chain/main/lock/')) return handleChainMainLock(req, env, url, cors);
     if (url.pathname.startsWith('/chain/main/')) {
       if (req.method !== 'GET' || url.search || !CHAIN_MAIN_READ.test(url.pathname)) return jsonResponse({ error: 'not a read this path carries' }, 400, cors);
       return handleChainProxy(new Request(`${url.origin}/chain${url.pathname.slice('/chain/main'.length)}`, { method: 'GET', headers: req.headers }), env, 'mainnet', cors, true);
