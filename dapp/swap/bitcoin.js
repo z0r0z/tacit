@@ -1,9 +1,10 @@
 // The swap page's Bitcoin lane: tETH and TAC swapped in the Bitcoin pool, signed by a Tacit key. The page loads this when the lane is first opened. tacit.js
 // comes with it through the trade page's Bitcoin module, which also holds the key's sign-in. Nothing here builds or signs a transaction: tacit.js does.
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
-import { makePoolView } from '/swap/bitcoin-pool.js?cb=587be29d';
+import { makePoolView } from '/swap/bitcoin-pool.js?cb=5ad41525';
 import { esploraRead } from '/esplora-route.js';
 
 const BTC_MODULE = '/trade/btc.js?cb=41d379b9';
@@ -367,7 +368,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   function paintSent() {
     const box = $('b-sent'); box.hidden = !L.sent.length;
     box.innerHTML = L.sent.map((s, i) => {
-      const link = `<a href="${MEMPOOL}/tx/${esc(s.txid)}" target="_blank" rel="noopener noreferrer">${esc(s.txid.slice(0, 10))}…↗</a>`;
+      const link = `<a href="${MEMPOOL}/tx/${esc(s.txid)}" target="_blank" rel="noopener noreferrer">${addrFlat(s.txid, 0, 10)}↗</a>`;
       const waiting = s.state === 'waiting', gone = waiting && s.gone && Date.now() - s.at > 10 * 60e3;
       const head = s.state === 'filled' ? 'Filled' : s.state === 'refunded' ? 'Returned' : gone ? 'Not showing on mempool.space' : s.block ? `In block ${s.block}` : 'Waiting for a Bitcoin block';
       const what = s.state === 'refunded' ? `${s.refund == null ? 'about ' : ''}${tidy(fmt(s.refund ?? s.din, s.from))} ${sym(s.from)} back`

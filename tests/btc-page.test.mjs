@@ -814,7 +814,7 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.click('input[name="a-pt"][value="tacit"]');
   await page.waitForFunction(() => /arrives at 0x/.test(document.querySelector('#a-pt-say').textContent), null, { timeout: 15000 });
   const say = await text(page, '#a-pt-say'), own = await page.getAttribute('#a-pt-own', 'title');
-  ok(/Fee ≈ 0\.0003 ETH\. About 0\.0605 ETH arrives at 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}\./.test(say) && /public from that address on/.test(say) && /easy to match/.test(say), `sent to the key's own Ethereum address: the fee and what arrives, and what it shows (${say})`);
+  ok(/Fee ≈ 0\.0003 ETH\. About 0\.0605 ETH arrives at 0x[0-9a-fA-F]{40}\./.test(say) && /public from that address on/.test(say) && /easy to match/.test(say), `sent to the key's own Ethereum address: the fee and what arrives, and what it shows (${say})`);
   await page.click('input[name="a-pt"][value="other"]');
   ok(/^Enter an Ethereum address$/.test(await text(page, '#a-go')) && await page.$eval('#a-go', (e) => e.disabled), 'another address: none yet, so nothing can be pressed');
   await page.fill('#a-pt-addr', '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD');
@@ -828,7 +828,7 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   ok(JSON.stringify(sent) === '[201800]', `one payment from the Bitcoin wallet: the amount and the lock's fee with half of it again in hand (${sent})`);
   ok(coins && coins.length === 1 && coins[0].txid === 'f0'.repeat(32) && coins[0].value === 201800, 'the lock is made from that payment as soon as it shows, not after its block');
   const card = await text(page, '#mine-list [data-rec="swB"]');
-  ok(/Then sent to 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}, once the ETH has arrived\./.test(card) && /1\d⁠–⁠\d\d min/.test(card), `the card says where the ETH goes, and the time as a range (${card.slice(0, 220)})`);
+  ok(/Then sent to 0x[0-9a-fA-F]{40}, once the ETH has arrived\./.test(card) && /1\d⁠–⁠\d\d min/.test(card), `the card says where the ETH goes, and the time as a range (${card.slice(0, 220)})`);
   const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('tacit-btc-payout-v1:02' + 'ab'.repeat(32)) || '{}'));
   ok(kept.swB && kept.swB.to === own && kept.swB.state === 'waiting', 'the choice is kept by key and swap, so a page opened again carries it out');
   await SHOT(page, 'btc-press-started');
@@ -837,7 +837,7 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.waitForFunction(() => /Sent to 0x/.test(document.querySelector('#mine-list [data-rec="swB"]')?.textContent || ''), null, { timeout: 20000 });
   const un = await page.evaluate(() => window.__ux.unwraps);
   ok(un.length === 1 && un[0].recipient === own && un[0].value === '6080000', `once claimed, the swap's ETH is withdrawn to the address chosen, by the relay (${JSON.stringify(un)})`);
-  ok(/Sent to 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}: 0\.0605 ETH\. Etherscan ↗/.test(await text(page, '#mine-list [data-rec="swB"]')) && (await page.$$('#mine-list [data-rec="swB"] a[href^="https://etherscan.io/tx/0xefef"]')).length === 1 && !(await page.$('#mine-list [data-rec="swB"] [data-next="withdraw"]')), 'the card says it was sent, with what arrived and the Etherscan link; no second send is offered');
+  ok(/Sent to 0x[0-9a-fA-F]{40}: 0\.0605 ETH\. Etherscan ↗/.test(await text(page, '#mine-list [data-rec="swB"]')) && (await page.$$('#mine-list [data-rec="swB"] a[href^="https://etherscan.io/tx/0xefef"]')).length === 1 && !(await page.$('#mine-list [data-rec="swB"] [data-next="withdraw"]')), 'the card says it was sent, with what arrived and the Etherscan link; no second send is offered');
   await SHOT(page, 'btc-press-sent');
   ok(errs.length === 0 && csp.length === 0, `no page errors or CSP violations (${errs.concat(csp).join(' | ')})`);
   await page.close();
@@ -925,11 +925,11 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   const { page, errs } = await fresh({ init: `window.__atom.recs = [{ id: 'swR', dir: 'b2e', state: 'done', title: 'Done', detail: 'The ETH is in your private balance.', pay: 130000n, get: 4632297n, steps: ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'].map((title, i) => ({ key: ['lock', 'match', 'claim', 'take'][i], title, state: 'done' })), etaSecs: 0, at: Math.floor(Date.now() / 1000) - 1200, refundAt: null, backBy: null }];
     localStorage.setItem('tacit-btc-payout-v1:${pub}', JSON.stringify({ swR: { at: Date.now() - 1200e3, to: '${to}', state: 'waiting', tries: 1 } }));` });
   await page.click('#a-go');
-  await page.waitForFunction(() => /Couldn’t send to 0x15fb…f9c7 yet: The swap’s ETH is not in your private balance yet\. Trying again by itself\./.test(document.querySelector('#mine-list [data-rec="swR"]')?.textContent || ''), null, { timeout: 20000 });
+  await page.waitForFunction(() => /Couldn’t send to 0x15fbf9f529190bbb0d35e0e9a59bc437cbb1f9c7 yet: The swap’s ETH is not in your private balance yet\. Trying again by itself\./.test(document.querySelector('#mine-list [data-rec="swR"]')?.textContent || ''), null, { timeout: 20000 });
   ok(true, 'opened again with the swap done: the send is tried at once, and a note not there yet is said plainly on the card, with Try again now');
   await page.evaluate(() => { window.__ux.notes = [{ value: 4632297n }]; });
   await page.click('#mine-list [data-rec="swR"] [data-pay-retry]');
-  await page.waitForFunction(() => /Sent to 0x15fb…f9c7: 0\.04602297 ETH\. Etherscan/.test(document.querySelector('#mine-list [data-rec="swR"]')?.textContent || ''), null, { timeout: 20000 });
+  await page.waitForFunction(() => /Sent to 0x15fbf9f529190bbb0d35e0e9a59bc437cbb1f9c7: 0\.04602297 ETH\. Etherscan/.test(document.querySelector('#mine-list [data-rec="swR"]')?.textContent || ''), null, { timeout: 20000 });
   const un = await page.evaluate(() => window.__ux.unwraps);
   ok(un.length === 1 && un[0].value === '4632297' && un[0].recipient.toLowerCase() === to, `the note of the swap's amount, found under the pool's 0x name, withdrawn to the address chosen (${JSON.stringify(un)})`);
   ok(errs.length === 0, `no page errors (${errs.join(' | ')})`);
@@ -999,7 +999,7 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.fill('.bsheet [data-addr]', '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed');
   await SHOT(page, 'btc-withdraw-dialog-390-dark', false);
   await page.click('.bsheet [data-go]');
-  await page.waitForFunction(() => window.__ux.unwraps.length === 1 && /Sent to 0x5aAe…eAed/.test(document.querySelector('#mine-list [data-rec="swP"]').textContent), null, { timeout: 20000 });
+  await page.waitForFunction(() => window.__ux.unwraps.length === 1 && /Sent to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed/.test(document.querySelector('#mine-list [data-rec="swP"]').textContent), null, { timeout: 20000 });
   ok((await page.evaluate(() => window.__ux.unwraps[0].recipient)) === '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', 'sent to the address typed, in its checksummed form');
   ok(errs.length === 0 && csp.length === 0, `no page errors or CSP violations (${errs.concat(csp).join(' | ')})`);
   await page.close();

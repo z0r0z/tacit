@@ -1,5 +1,6 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const BTC_MODULE = '/trade/btc.js?cb=41d379b9';
 const PAIR_WIRE = '/fast/pair-wire.js?cb=6bf944c4';
@@ -647,7 +648,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   }
 
   let ptShown = '', ptFee = { units: null, fee: null, net: null, at: 0 };
-  const ptShort = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
   function paintPayTo() {
     const box = $('a-payto');
     const k = payout && D.unlocked && D.key ? D.key() : null, q = L.q;
@@ -665,7 +665,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         <p class="pt-say" id="a-pt-say" role="status"></p></fieldset>`;
       L.payTo = { mode: 'private', address: null };
     }
-    $('a-pt-own').textContent = ptShort(own);
+    $('a-pt-own').innerHTML = addrFlat(own, 4);
     $('a-pt-own').title = own;
     const mode = L.payTo.mode;
     $('a-pt-addr').hidden = mode !== 'other';
@@ -683,7 +683,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     }
     const fee = ptFee.units === units ? ptFee : null;
     ptSay.className = 'pt-say';
-    ptSay.textContent = `${fee && fee.fee != null ? `Fee ≈ ${fmt(fee.fee)} ETH. About ${fmt(fee.net)} ETH arrives at ${ptShort(L.payTo.address)}.` : 'Reading the fee…'} `
+    ptSay.innerHTML = `${fee && fee.fee != null ? `Fee ≈ ${esc(fmt(fee.fee))} ETH. About ${esc(fmt(fee.net))} ETH arrives at ${addrView(L.payTo.address, 4)}.` : 'Reading the fee…'} `
       + 'It is public from that address on. Sending it all right after the swap makes the two easy to match; kept private, they are not.';
   }
   const early = () => { D.load?.()?.catch?.(() => {}); };
@@ -750,7 +750,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     finally { if (g === gen) { L.busy = false; paint(); } }
     if (g === gen) readMe(true);
   }
-  const ethLink = (h) => (h ? ` <a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(String(h).slice(0, 10))}…↗</a>` : '');
+  const ethLink = (h) => (h ? ` <a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${addrFlat(String(h), 0, 10)}↗</a>` : '');
   const ethOf = (wei) => tidy(fmtUnits(wei, 18, 8));
   let slowTimer = 0;
   function addStep(k, d) {
@@ -758,7 +758,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (k === 'wallet') say('Finding your Ethereum wallet…');
     else if (k === 'quote') say('Getting the fee…');
     else if (k === 'prepare') say('Preparing the deposit…');
-    else if (k === 'confirm') say(`Confirm in your wallet: ${esc(ethOf(d.wei))} ETH plus a ${esc(ethOf(d.tip))} ETH fee, from ${esc(String(d.from).slice(0, 6))}…${esc(String(d.from).slice(-4))}. Your wallet adds its network fee.`);
+    else if (k === 'confirm') say(`Confirm in your wallet: ${esc(ethOf(d.wei))} ETH plus a ${esc(ethOf(d.tip))} ETH fee, from ${addrView(String(d.from), 4)}. Your wallet adds its network fee.`);
     else if (k === 'sent') {
       say(`Adding ETH… Deposit sent${ethLink(d)}, waiting for Ethereum.`);
       slowTimer = setTimeout(() => { if (L.adding) say(`Adding ETH… The deposit${ethLink(d)} is slow: Ethereum is busy. Nothing to resend; this page keeps checking.`); }, 3 * 60e3);
@@ -794,7 +794,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (k === 'wallet') pressSay(C, 'Finding your Ethereum wallet…');
     else if (k === 'quote') pressSay(C, 'Getting the fee…');
     else if (k === 'prepare') pressSay(C, 'Preparing the deposit…');
-    else if (k === 'confirm') pressSay(C, `Confirm in your wallet: ${esc(ethOf(d.wei))} ETH plus a ${esc(ethOf(d.tip))} ETH fee, from ${esc(String(d.from).slice(0, 6))}…${esc(String(d.from).slice(-4))}. Your wallet adds its network fee.`);
+    else if (k === 'confirm') pressSay(C, `Confirm in your wallet: ${esc(ethOf(d.wei))} ETH plus a ${esc(ethOf(d.tip))} ETH fee, from ${addrView(String(d.from), 4)}. Your wallet adds its network fee.`);
     else if (k === 'sent') {
       pressSay(C, `Deposit sent${ethLink(d)}. The swap starts once it confirms.`);
       slowTimer = setTimeout(() => { if (L.chain === C && !C.mined) pressSay(C, `The deposit${ethLink(d)} is slow: Ethereum is busy. Nothing to resend.`); }, 3 * 60e3);
@@ -943,7 +943,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     }
     if (g !== gen || L.chain !== C) return;
     C.sent = true; C.txid = sent.txid;
-    const link = /^[0-9a-f]{64}$/.test(C.txid || '') ? ` <a href="https://mempool.space/tx/${esc(C.txid)}" target="_blank" rel="noopener noreferrer">${esc(C.txid.slice(0, 10))}…↗</a>` : '';
+    const link = /^[0-9a-f]{64}$/.test(C.txid || '') ? ` <a href="https://mempool.space/tx/${esc(C.txid)}" target="_blank" rel="noopener noreferrer">${addrFlat(C.txid, 0, 10)}↗</a>` : '';
     pressSay(C, `Payment sent${link}. The swap starts once Bitcoin shows it, in a few seconds.`);
     for (let i = 0; i < ARRIVE_TRIES && g === gen && L.chain === C && !C.cancelled; i++) {
       const cs = /^[0-9a-f]{64}$/.test(C.txid || '') ? await p.arriving(C.txid).catch(() => []) : [];
@@ -1006,11 +1006,11 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (!payout || !k || r.dir !== 'b2e') return '';
     const w = payout.want(k.pubHex, r.id);
     if (!w) return '';
-    const to = `${w.to.slice(0, 6)}…${w.to.slice(-4)}`;
-    if (w.state === 'sent') return `<small class="paid">Sent to ${esc(to)}${w.net && w.net !== '0' ? `: ${esc(fmt(BigInt(w.net)))} ETH` : ''}.${/^0x[0-9a-f]{64}$/i.test(w.tx || '') ? ` <a href="https://etherscan.io/tx/${esc(w.tx)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ''}</small>`;
-    if (w.state === 'failed') return `<small class="paid err">Couldn’t send to ${esc(to)}: ${esc(w.why || 'try again.')} <button class="link" type="button" data-pay-retry="${esc(r.id)}">Try again</button></small>`;
-    if (w.state === 'waiting' && w.why && Number(w.tries || 0) >= 2) return `<small class="paid err">Couldn’t send to ${esc(to)} yet: ${esc(w.why)} Trying again by itself. <button class="link" type="button" data-pay-retry="${esc(r.id)}">Try again now</button></small>`;
-    return `<small class="paid">${w.state === 'sending' ? `Sending the ETH to ${esc(to)}…` : `Then sent to ${esc(to)}, once the ETH has arrived.`}</small>`;
+    const to = addrView(w.to, 4);
+    if (w.state === 'sent') return `<small class="paid">Sent to ${to}${w.net && w.net !== '0' ? `: ${esc(fmt(BigInt(w.net)))} ETH` : ''}.${/^0x[0-9a-f]{64}$/i.test(w.tx || '') ? ` <a href="https://etherscan.io/tx/${esc(w.tx)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ''}</small>`;
+    if (w.state === 'failed') return `<small class="paid err">Couldn’t send to ${to}: ${esc(w.why || 'try again.')} <button class="link" type="button" data-pay-retry="${esc(r.id)}">Try again</button></small>`;
+    if (w.state === 'waiting' && w.why && Number(w.tries || 0) >= 2) return `<small class="paid err">Couldn’t send to ${to} yet: ${esc(w.why)} Trying again by itself. <button class="link" type="button" data-pay-retry="${esc(r.id)}">Try again now</button></small>`;
+    return `<small class="paid">${w.state === 'sending' ? `Sending the ETH to ${to}…` : `Then sent to ${to}, once the ETH has arrived.`}</small>`;
   }
   function payRetry(id) {
     const k = D.key ? D.key() : null;
