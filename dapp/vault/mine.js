@@ -10,7 +10,8 @@ import { readLocks, readLoans, readHeld, readEngine, sizeBond, lockStep, ENGINE,
 import { makeLoans, exactNotes, bondGap, bondCall, bondShareCall, bondBackCall, outpointOf, lockPad, lockRate, loanHealth, liqPhrase, healthLine, loanTag, borrowAt, SAFE_RATIOS } from '/btc-borrow.js?cb=184bb133';
 import { makeRunner } from '/activity.js';
 import { relayRefused, relayWords } from '/relay-outcome.js?cb=ad7c898d';
-import { esc, short, grp, plain, parseUnits, word, wordAt } from '/trade/util.js?cb=9c8b4133';
+import { esc, grp, plain, parseUnits, word, wordAt } from '/trade/util.js?cb=9c8b4133';
+import { addrView } from '/address-view.js?cb=58dd4914';
 
 const API = 'https://api.tacit.finance';
 // Bitcoin's explorers, in order: a read that fails at one is asked of the next
@@ -413,7 +414,7 @@ export function mountMine(root, { ticket = null, pick, wallet = null, W = null, 
         const back = step === 'post its bond' && !(l.bond > 0n) ? ` · <button class="linkbtn" type="button" data-mine="unlock" data-i="${i}"${off()}>${D.busy === `unlock:${i}` ? 'Taking it back…' : D.form.unlock === lockIdOf(l) ? 'Take it back' : 'Take BTC back'}</button>` : '';
         // a bond on a lock nothing is minted on can come back to the wallet that posted it
         const bondOut = !l.minted && (l.bonded || l.bond > 0n || D.form.bondFor === lockIdOf(l)) ? ` · <button class="linkbtn" type="button" data-mine="bondback" data-i="${i}"${off()}>${D.busy === `bondback:${i}` ? 'Taking the bond back…' : 'Bond back'}</button>` : '';
-        rows.push(`<div class="kv"><span>${mk('btc')}Lock ${esc(short(l.lockTxid, 4))}:${l.lockVout}</span><b class="num">${esc(btcTxt(l.sats))} BTC<small class="${l.minted ? 'ok' : ''}">${a ? `<button class="linkbtn" type="button" data-mine="${what}" data-i="${i}"${off()}>${busy ? `${a}…` : a}</button>${back}${bondOut}` : `${esc(step === 'waiting for its proof' ? waitText(l) : step)}${bondOut}`}</small></b></div>`);
+        rows.push(`<div class="kv"><span>${mk('btc')}Lock ${addrView(l.lockTxid, 4)}:${l.lockVout}</span><b class="num">${esc(btcTxt(l.sats))} BTC<small class="${l.minted ? 'ok' : ''}">${a ? `<button class="linkbtn" type="button" data-mine="${what}" data-i="${i}"${off()}>${busy ? `${a}…` : a}</button>${back}${bondOut}` : `${esc(step === 'waiting for its proof' ? waitText(l) : step)}${bondOut}`}</small></b></div>`);
       });
       else rows.push(`<p class="hint err">Could not read your locks: ${esc(errs.locks)}</p>`);
       if (locks && loans && !locks.length && !loans.length && !held?.cbtc.list.length) rows.push('<p class="empty">No locks or loans yet.</p>');

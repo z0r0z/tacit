@@ -1,5 +1,5 @@
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
-import { addrView } from '/address-view.js?cb=58dd4914';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import * as M from '/vault/math.js?cb=57814eee';
 import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=d6944a3e';
 import { makeFeed } from '/vault/feed.js?cb=bd584ab8';
@@ -68,7 +68,7 @@ const sameAddr = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).t
 const who = () => S.view || W.account || null;
 const canAct = () => !!W.account && sameAddr(W.account, who());
 const onDay = (t) => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }).replace(',', '') + ' UTC';
-const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…↗</a>`;
+const txLink = (h) => `<a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${addrFlat(h, 0, 10)}↗</a>`;
 const say = (t, kind = 'trade') => { const s = $('#status'); s.innerHTML = t; s.dataset.kind = kind; };
 
 const POOLS = (() => {
@@ -479,7 +479,7 @@ let mineP = null;
 function openMine(press, btn = null) {
   if (mineP) return;
   if (btn) { btn.textContent = 'Opening…'; btn.disabled = true; }
-  mineP = import('/vault/mine.js?cb=3f655cc6').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
+  mineP = import('/vault/mine.js?cb=a33f80a8').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
     .catch((err) => { mineP = null; if (btn) { btn.textContent = 'Could not load. Try again'; btn.disabled = false; } console.warn('your position:', err?.message || err); });
 }
 $('#btc').addEventListener('click', (e) => {
