@@ -87,7 +87,7 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
       if (rate == null) takeUnjudged = true;
       else { const fair = fairTakeAt(rate); highTake = takeSats > TAKE_FLAG * fair; takeAbove = takeSats > TAKE_FAIR * fair; }
     }
-    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}) };
+    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}), ...(opts.stuckClass && q.stuckClass === opts.stuckClass ? { lineage: true, stuckClass: q.stuckClass } : {}) };
   }
 
   const outpointsOf = (ns) => new Set(ns.map((n) => `${n.txid}:${n.vout}`));
@@ -418,6 +418,9 @@ export const termsOf = (i) => ({
   available: i.available == null ? null : BigInt(i.available),
   anyTac: i.anyTac === true,
   lineageBps: i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 && i.lineageBps <= 10000 ? i.lineageBps : null,
+  stuckBps: i.anyTac !== true && i.stuckBps && typeof i.stuckBps === 'object'
+    ? Object.fromEntries(['long', 'pool-exit', 'other'].filter((cls) => Number.isInteger(i.stuckBps[cls]) && i.stuckBps[cls] > 0 && i.stuckBps[cls] <= 10000).map((cls) => [cls, i.stuckBps[cls]]))
+    : null,
 });
 
 export function makeLocalStore(prefix, storage = globalThis.localStorage) {

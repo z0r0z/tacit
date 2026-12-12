@@ -50,6 +50,8 @@ export function classOfVerdict(v) {
 //                most 90%, fastbridge-client.js), and a provider may set its own ceiling lower.
 //   refuse       classes refused at any price. A provider that wants today's screen for one class and
 //                pricing for the rest names the one here.
+//   holdingsCap  the most face value of a class held at once, in base units (capLeft below). Optional
+//                and per class: a class with none named is uncapped, as today.
 export const DEFAULT_STUCK_POLICY = {
   haircutBps: { clean: 0, long: 500, 'pool-exit': 1000, other: 1500 },
   maxAddBps: 2000,
@@ -104,21 +106,110 @@ export function termsForClass(terms, policy, cls) {
 // lock, null to go on, as lineageScreen in fast/wire.js builds it) — from verdicts alone, so the page's
 // provider, the daemon and a test all judge a lock the same way. An unread note is a retry, as in the
 // screen today; a class the policy will not price is a refusal that says which class and why.
-export function screenVerdicts(verdicts, policy = DEFAULT_STUCK_POLICY) {
-  const cls = classOfLock(verdicts, policy);
-  if (cls === 'unread') return { why: 'the history of a note could not be read just now', retry: true };
-  if (addBpsForClass(policy, cls) === null) {
-    return { why: `this provider does not take ${cls} TAC at a fee that covers its expected loss` };
-  }
-  return null;
+export function screenVerdicts(verdicts, policy = DEFAULT_STUCK_POLICY, opts = {}) {
+  return screenPricedLock(verdicts, policy, opts);
 }
 
 // The price of a lock, whole: its class, the add-on, and the terms it is quoted at. One result for the
 // three questions a provider asks of a lock — what is it, what does it cost, and is it taken at all — so
 // the quote, the screen and the panel cannot disagree. { ok: false, why, retry? } when it is not taken.
-export function priceLock(verdicts, policy, terms) {
-  const refused = screenVerdicts(verdicts, policy);
+export function priceLock(verdicts, policy, terms, opts = {}) {
+  const refused = screenVerdicts(verdicts, policy, opts);
   if (refused) return { ok: false, ...refused };
   const cls = classOfLock(verdicts, policy);
   return { ok: true, cls, addBps: addBpsForClass(policy, cls), terms: termsForClass(terms, policy, cls) };
+}
+
+// ── the holdings cap: pricing bounds the loss on one lock, the cap bounds how much of a class is held ──
+//
+// `policy.holdingsCap` names, per class, the most face value (base units, BigInt or a decimal string)
+// the provider will hold of that class at once. A class with no cap named is uncapped (today's
+// behaviour); a cap of 0 takes none of the class, however it is priced. The cap is checked where a
+// quote is given and again where the lock is screened, against the provider's own holdings
+// (holdingsOf below): a quote given while there was room does not oblige the provider past its cap,
+// and the refusal says so plainly, with `retry` set because holdings fall as stuck TAC is sold on.
+const units = (v) => { try { const b = BigInt(v); return b >= 0n ? b : null; } catch { return null; } };
+
+export function capOf(policy, cls) {
+  if (!policy || !policy.holdingsCap || !(cls in policy.holdingsCap)) return null;   // no cap named: uncapped
+  return units(policy.holdingsCap[cls]);                                              // an unreadable cap is no cap to trust: null here, refused in capLeft
+}
+
+// How much more of a class may be taken: cap less what is held, never below zero; null when uncapped.
+// A cap that cannot be read leaves no room (0n): a provider that meant to bound a class is not left
+// unbounded by a typo in its own config.
+export function capLeft(policy, cls, holdings = {}) {
+  if (!policy || !policy.holdingsCap || !(cls in policy.holdingsCap)) return null;
+  const cap = capOf(policy, cls), held = units((holdings && holdings[cls]) ?? 0) ?? 0n;
+  if (cap === null) return 0n;
+  return cap > held ? cap - held : 0n;
+}
+
+export function overCap(policy, cls, amount, holdings = {}) {
+  const left = capLeft(policy, cls, holdings);
+  if (left === null) return false;
+  const a = units(amount);
+  return a === null || a > left;
+}
+
+// What a provider holds of each stuck class, from its own swap records: a swap it took (done) or has
+// committed to answer (accepted/offered) and that was quoted for a stuck class (the record carries
+// `stuckClass`, fastbridge-el.js) counts its lock's face value. Refunded/rejected/aborted swaps hold
+// nothing, and a record with no class (every record from before this) counts for no class.
+export function holdingsOf(records) {
+  const held = {};
+  for (const r of records || []) {
+    if (!r || !STUCK_CLASSES.includes(r.stuckClass) || r.stuckClass === 'clean') continue;
+    if (!['accepted', 'offered', 'done'].includes(r.phase)) continue;
+    const v = units(r.offer && r.offer.btc && r.offer.btc.value);
+    if (v !== null) held[r.stuckClass] = (held[r.stuckClass] ?? 0n) + v;
+  }
+  return held;
+}
+
+// ── wiring helpers: the quote, the screen and the terms a page reads, all from the one policy ──
+
+// The add-on a quote for a class carries, or null when the class is not taken (addBpsForClass). This is
+// what fastbridge-provider.js `price` adds for a `stuckClass` quote, in place of the single
+// `lineageBps` a `lineage` quote carries today; a provider with no stuck policy prices no class.
+export const quoteBpsFor = (policy, cls) => addBpsForClass(policy, cls);
+
+// The terms a provider with a stuck policy advertises (its /info and its ad, beside `lineageBps`): the
+// add-on of each class it takes, and nothing for a class it refuses or names no haircut for. A provider
+// with no policy advertises nothing, and a page that does not know the word reads its terms as before.
+export function stuckTerms(policy) {
+  if (!policy) return null;
+  const stuckBps = {};
+  for (const cls of STUCK_CLASSES) { const add = addBpsForClass(policy, cls); if (cls !== 'clean' && add !== null) stuckBps[cls] = add; }
+  return Object.keys(stuckBps).length ? { stuckBps } : null;
+}
+
+// A sealed quote id carries its terms in its version (fastbridge-provider.js SEALED_QUOTE: 01 plain,
+// 02 priced for a history the proof cannot follow). A quote priced for one stuck class takes the next
+// versions, so the class the price was for is read back from the id alone, MAC-sealed like the rest:
+// the lock that comes for it is screened against the class it was priced for, not the class it claims.
+export const STUCK_QUOTE_VERSION = { long: '03', 'pool-exit': '04', other: '05' };
+export const classOfQuoteVersion = (ver) => Object.keys(STUCK_QUOTE_VERSION).find((cls) => STUCK_QUOTE_VERSION[cls] === ver) || null;
+
+// The screen of a lock that was quoted for a class (`pricedClass`): the lock's own class must be one
+// the price covers — its add-on no more than the quoted class's — and within the holdings cap for the
+// amount locked. A lock cleaner than it was priced for goes through (the holder paid for the worse
+// class; nothing is owed back by the screen), a lock worse than its price is refused before anything
+// is locked against it, and an unread note is a retry, as everywhere. Without `pricedClass` this is
+// screenVerdicts with the cap.
+export function screenPricedLock(verdicts, policy, { pricedClass = null, amount = null, holdings = {} } = {}) {
+  const cls = classOfLock(verdicts, policy);
+  if (cls === 'unread') return { why: 'the history of a note could not be read just now', retry: true };
+  const add = addBpsForClass(policy, cls);
+  if (add === null) return { why: `this provider does not take ${cls} TAC at a fee that covers its expected loss` };
+  if (pricedClass !== null) {
+    const priced = addBpsForClass(policy, pricedClass);
+    if (priced === null || add > priced) {
+      return { why: `this lock was priced for ${pricedClass} TAC but spends ${cls} TAC, which that price does not cover` };
+    }
+  }
+  if (amount !== null && overCap(policy, cls, amount, holdings)) {
+    return { why: `this provider already holds as much ${cls} TAC as it takes`, retry: true };
+  }
+  return null;
 }
