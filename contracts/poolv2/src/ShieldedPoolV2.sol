@@ -45,9 +45,9 @@ contract ShieldedPoolV2 {
     uint256 internal constant MAX_ASSETS = 8;
 
     struct AssetConfig {
-        uint256 id; // shared with Starfish V2: ETH = 1, txBTC = 5 (2-4 are V2's TAC, DAI, wstETH)
+        uint256 id; // shared with Starfish V2: ETH = 1, txBTC = 5 (2-4 are V2's TAC, DAI, wstETH); below 2^32
         address token; // address(0) = ETH
-        uint256 unit; // base units (wei) per note unit; ETH and txBTC: 1e10
+        uint256 unit; // base units (wei) per note unit; ETH and txBTC: 1e10; below 2^64
         uint64 cap0; // cap in units at deploy
         uint64 capStep; // added every capPeriod seconds ...
         uint64 capPeriod;
@@ -60,7 +60,7 @@ contract ShieldedPoolV2 {
         uint64 capStep;
         uint64 capPeriod;
         uint64 capMax;
-        uint256 unit; // 0 = not an asset of this pool
+        uint256 unit;
     }
 
     struct Transaction {
@@ -83,9 +83,25 @@ contract ShieldedPoolV2 {
     IPoolV2Hasher public immutable hasher;
     uint256 public immutable deployedAt;
 
-    mapping(uint256 => Asset) internal _assets;
-    uint256[] internal _ids;
-    address[] internal _tokens;
+    // The assets, fixed at deploy, in code rather than storage (no cold storage read on a shield or a spend): asset i is two words,
+    // _idUnitToken (id << 224 | unit << 160 | token) and _caps (cap0 << 192 | capStep << 128 | capPeriod << 64 | capMax).
+    uint256 internal immutable _count;
+    uint256 internal immutable _a0;
+    uint256 internal immutable _a1;
+    uint256 internal immutable _a2;
+    uint256 internal immutable _a3;
+    uint256 internal immutable _a4;
+    uint256 internal immutable _a5;
+    uint256 internal immutable _a6;
+    uint256 internal immutable _a7;
+    uint256 internal immutable _c0;
+    uint256 internal immutable _c1;
+    uint256 internal immutable _c2;
+    uint256 internal immutable _c3;
+    uint256 internal immutable _c4;
+    uint256 internal immutable _c5;
+    uint256 internal immutable _c6;
+    uint256 internal immutable _c7;
 
     /// Units of each asset the pool holds for its notes: shields in, exits and fees out.
     mapping(uint256 => uint256) public held;
@@ -142,28 +158,35 @@ contract ShieldedPoolV2 {
         verifier = verifier_;
         hasher = hasher_;
         deployedAt = block.timestamp;
+        uint256[MAX_ASSETS] memory w;
+        uint256[MAX_ASSETS] memory c;
         for (uint256 i; i < assets.length; ++i) {
             AssetConfig memory a = assets[i];
-            if (a.id == 0 || a.id >= R || a.unit == 0 || _assets[a.id].unit != 0) revert BadConfig();
+            if (a.id == 0 || a.id >= 2 ** 32 || a.unit == 0 || a.unit >= 2 ** 64) revert BadConfig();
             if (a.cap0 > a.capMax || (a.capStep == 0) != (a.cap0 == a.capMax) || (a.capStep != 0 && a.capPeriod == 0)) {
                 revert BadConfig();
             }
             if (a.token != address(0) && a.token.code.length == 0) revert BadConfig();
             for (uint256 j; j < i; ++j) {
-                if (assets[j].token == a.token) revert BadConfig();
+                if (assets[j].id == a.id || assets[j].token == a.token) revert BadConfig();
             }
-            _assets[a.id] = Asset(a.token, a.cap0, a.capStep, a.capPeriod, a.capMax, a.unit);
-            _ids.push(a.id);
-            if (a.token != address(0)) _tokens.push(a.token);
+            w[i] = (a.id << 224) | (a.unit << 160) | uint256(uint160(a.token));
+            c[i] = (uint256(a.cap0) << 192) | (uint256(a.capStep) << 128) | (uint256(a.capPeriod) << 64) | a.capMax;
         }
+        _count = assets.length;
+        (_a0, _a1, _a2, _a3, _a4, _a5, _a6, _a7) = (w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+        (_c0, _c1, _c2, _c3, _c4, _c5, _c6, _c7) = (c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
         root = z[DEPTH];
         knownRoot[root] = true;
     }
 
     // ─────────────────────────── views ───────────────────────────
 
-    function assetIds() external view returns (uint256[] memory) {
-        return _ids;
+    function assetIds() external view returns (uint256[] memory ids) {
+        ids = new uint256[](_count);
+        for (uint256 i; i < ids.length; ++i) {
+            ids[i] = _word(i) >> 224;
+        }
     }
 
     function unitOf(uint256 asset) public view returns (uint256) {
@@ -176,7 +199,10 @@ contract ShieldedPoolV2 {
 
     /// @notice The deposit cap in units now: cap0, plus capStep for every whole capPeriod since deploy, up to capMax.
     function capOf(uint256 asset) public view returns (uint256) {
-        Asset storage a = _asset(asset);
+        return _capOf(_asset(asset));
+    }
+
+    function _capOf(Asset memory a) internal view returns (uint256) {
         if (a.capStep == 0) return a.capMax;
         uint256 steps = (block.timestamp - deployedAt) / a.capPeriod;
         if (steps > (a.capMax - a.cap0) / a.capStep) return a.capMax;
@@ -219,12 +245,12 @@ contract ShieldedPoolV2 {
         locked
         returns (uint256 index)
     {
-        Asset storage a = _asset(asset);
+        Asset memory a = _asset(asset);
         if (units == 0) revert ZeroUnits();
         if (inner >= R) revert NotField();
         if (memo.length != 0 && memo.length != MEMO_BYTES) revert BadMemo();
         uint256 h = held[asset] + units;
-        if (h > capOf(asset)) revert OverCap();
+        if (h > _capOf(a)) revert OverCap();
         held[asset] = h;
 
         uint256 amount = uint256(units) * a.unit;
@@ -246,7 +272,7 @@ contract ShieldedPoolV2 {
     // ─────────────────────────── transact ───────────────────────────
 
     function transact(Transaction calldata t) external locked {
-        Asset storage a = _asset(t.asset);
+        Asset memory a = _asset(t.asset);
         if (t.caller != address(0) && msg.sender != t.caller) revert NotCaller();
         if (!knownRoot[t.root]) revert UnknownRoot();
 
@@ -289,16 +315,43 @@ contract ShieldedPoolV2 {
 
     // ─────────────────────────── internals ───────────────────────────
 
-    function _asset(uint256 asset) internal view returns (Asset storage a) {
-        a = _assets[asset];
-        if (a.unit == 0) revert UnknownAsset();
+    /// Asset i's first word: id << 224 | unit << 160 | token.
+    function _word(uint256 i) internal view returns (uint256) {
+        if (i < 4) {
+            if (i < 2) return i == 0 ? _a0 : _a1;
+            return i == 2 ? _a2 : _a3;
+        }
+        if (i < 6) return i == 4 ? _a4 : _a5;
+        return i == 6 ? _a6 : _a7;
+    }
+
+    /// Asset i's caps: cap0 << 192 | capStep << 128 | capPeriod << 64 | capMax.
+    function _caps(uint256 i) internal view returns (uint256) {
+        if (i < 4) {
+            if (i < 2) return i == 0 ? _c0 : _c1;
+            return i == 2 ? _c2 : _c3;
+        }
+        if (i < 6) return i == 4 ? _c4 : _c5;
+        return i == 6 ? _c6 : _c7;
+    }
+
+    function _asset(uint256 asset) internal view returns (Asset memory a) {
+        for (uint256 i; i < _count; ++i) {
+            uint256 w = _word(i);
+            if (w >> 224 == asset) {
+                uint256 c = _caps(i);
+                return Asset(address(uint160(w)), uint64(c >> 192), uint64(c >> 128), uint64(c >> 64), uint64(c), uint64(w >> 160));
+            }
+        }
+        revert UnknownAsset();
     }
 
     /// Where a payout could never move again: this pool and the tokens it holds.
     function _deadEnd(address to) internal view returns (bool) {
         if (to == address(this)) return true;
-        for (uint256 i; i < _tokens.length; ++i) {
-            if (to == _tokens[i]) return true;
+        for (uint256 i; i < _count; ++i) {
+            address token = address(uint160(_word(i)));
+            if (token != address(0) && to == token) return true;
         }
         return false;
     }
