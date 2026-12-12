@@ -13,6 +13,7 @@ interface Vm {
     function computeCreateAddress(address, uint256) external pure returns (address);
     function createWallet(uint256) external returns (Wallet memory);
     function load(address, bytes32) external view returns (bytes32);
+    function warp(uint256) external;
 }
 
 struct Wallet {
@@ -95,12 +96,21 @@ contract StandInFactory {
     }
 }
 
-/// stands in for the header chain: it vouches for whatever block the test last set
+/// stands in for the header chain: it vouches for whatever block the test last set, at the tip the test last set
 contract AnyBlock is ISignetRelay {
     bytes32 public root;
+    uint256 public tipHeight;
 
     function set(bytes32 root_) external {
         root = root_;
+    }
+
+    function setTip(uint256 height) external {
+        tipHeight = height;
+    }
+
+    function blockTarget(bytes32) external pure returns (uint256) {
+        return 1;
     }
 
     function advanceTip(bytes calldata) external {}
@@ -124,6 +134,10 @@ contract PraxisPoolTest {
     uint256 constant N = Secp256k1.N;
     uint256 constant GATE = 0x00aa5d8bcd46ce0ea2d0a1b3ba1c4b1e16d6a3f2e3c7d0c2d0b1a3e1f2c3d4e5;
     uint256 constant MAKERS = 3;
+    /// the pool's dates and daily cap, as deployed here
+    uint256 constant LIST_CLOSE = 1_861_920_000; // 2029-01-01
+    uint256 constant HORIZON = 1_893_456_000; // 2030-01-01
+    uint256 constant PER_DAY = 2;
     bytes32 constant SEED_ONE = keccak256("seed one");
     bytes32 constant SEED_TWO = keccak256("seed two");
     /// the output keys the shares of SEED_ONE and SEED_TWO add up to
@@ -140,9 +154,9 @@ contract PraxisPoolTest {
 
     function setUp() public {
         relay = new AnyBlock();
-        locks = new PraxisLocks(relay);
         factory = ICanonicalAssetFactory(FACTORY.code.length != 0 ? FACTORY : address(new StandInFactory()));
         pool = deployPool(makerList());
+        locks = pool.locks();
         token = IToken(address(pool.token()));
         ONE = outputKey(SEED_ONE);
         TWO = outputKey(SEED_TWO);
@@ -170,8 +184,18 @@ contract PraxisPoolTest {
         return [uint64(100), 128, 8, 8, 3, 1, 1, 64, 64];
     }
 
+    /// a locks contract on which only the next contract this test makes may reserve: one confirmation, no wait
+    function locksForNext() internal returns (PraxisLocks) {
+        address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
+        return new PraxisLocks(relay, 1, 0, next);
+    }
+
+    function poolOn(PraxisLocks l, address[] memory m) internal returns (PraxisPool) {
+        return new PraxisPool(factory, l, SIZE, m, GATE, words(), LIST_CLOSE, HORIZON, PER_DAY);
+    }
+
     function deployPool(address[] memory m) internal returns (PraxisPool) {
-        return new PraxisPool(factory, locks, SIZE, m, GATE, words());
+        return poolOn(locksForNext(), m);
     }
 
     function scalar(bytes32 seed, uint256 i) internal pure returns (uint256) {
@@ -258,7 +282,12 @@ contract PraxisPoolTest {
     }
 
     function send(bytes32 key, bytes memory raw) internal {
-        pool.deposit(key, "", "", 1, raw, new bytes32[](0), 0, 0);
+        sendAt(key, raw, relay.tipHeight() + 1);
+    }
+
+    /// show `raw` mined at `height`
+    function sendAt(bytes32 key, bytes memory raw, uint256 height) internal {
+        pool.deposit(key, "", "", height, raw, new bytes32[](0), 0, 0);
     }
 
     function deposit(bytes32 key, bytes memory raw) internal {
@@ -268,8 +297,9 @@ contract PraxisPoolTest {
 
     function refused(bytes32 key, bytes memory raw, bytes4 why) internal {
         show(raw);
+        uint256 height = relay.tipHeight() + 1;
         vm.expectRevert(why);
-        send(key, raw);
+        sendAt(key, raw, height);
     }
 
     /// book and pay in one step
@@ -406,17 +436,155 @@ contract PraxisPoolTest {
 
     function test_a_claim_sent_to_the_pool_is_not_backing() public {
         fill(ALICE, ONE);
-        // a claim the pool did not make, handed to it
+        // a claim the pool did not make, on a locks contract anyone reserves on, handed to the pool
+        PraxisLocks open = new PraxisLocks(relay, 1, 0, address(0));
         bytes32 stray = keccak256("stray");
-        locks.reserve(stray);
+        open.reserve(stray);
         bytes memory raw = pays(stray, SIZE, "coin");
         show(raw);
-        locks.claim(stray, "", "", 1, raw, new bytes32[](0), 0, 0);
-        locks.transfer(stray, address(pool));
+        open.claim(stray, "", "", 1, raw, new bytes32[](0), 0, 0);
+        open.transfer(stray, address(pool));
         vm.prank(ALICE);
         vm.expectRevert(PraxisPool.NotListed.selector);
         pool.redeem(stray, NEW_KEY);
         require(token.balanceOf(ALICE) == LOCKFUL && token.totalSupply() == LOCKFUL, "untouched");
+    }
+
+    function test_only_the_pool_reserves_on_its_locks() public {
+        // nobody can take a key on the pool's locks contract ahead of the pool, so a listing is never front-run
+        bytes32 seed = keccak256("three");
+        bytes32 key = outputKey(seed);
+        vm.prank(BOB);
+        vm.expectRevert(PraxisLocks.NotReserver.selector);
+        locks.reserve(key);
+        vm.expectRevert(PraxisLocks.NotReserver.selector);
+        locks.reserve(key);
+        shareAll(seed, key);
+        require(pool.outputKeyOf(seed) == key, "listed");
+    }
+
+    function test_a_pool_takes_only_locks_that_name_it() public {
+        // the setUp pool's locks name that pool, an open locks contract names nobody
+        vm.expectRevert(PraxisPool.BadLocks.selector);
+        poolOn(locks, makerList());
+        PraxisLocks open = new PraxisLocks(relay, 1, 0, address(0));
+        vm.expectRevert(PraxisPool.BadLocks.selector);
+        poolOn(open, makerList());
+    }
+
+    // ---- bookings that lapse, dates, the daily cap ----
+
+    function test_only_a_payment_mined_in_the_booking_s_window_mints() public {
+        relay.setTip(1000);
+        book(ALICE, ONE);
+        require(pool.bookedAt(ONE) == 1000, "the relay's tip");
+        bytes memory raw = pays(ONE, SIZE, "coin");
+        show(raw);
+        // mined at or before the booking: a payment made for someone else's earlier booking
+        vm.expectRevert(PraxisPool.NotInWindow.selector);
+        sendAt(ONE, raw, 1000);
+        // mined after the window
+        vm.expectRevert(PraxisPool.NotInWindow.selector);
+        sendAt(ONE, raw, 1000 + 144 + 1);
+        sendAt(ONE, raw, 1000 + 144);
+        require(token.balanceOf(ALICE) == LOCKFUL, "the last block of the window");
+    }
+
+    function test_an_unused_booking_lapses_after_its_grace() public {
+        relay.setTip(1000);
+        book(ALICE, ONE);
+        // still hers through the window and the grace after it
+        relay.setTip(1000 + 144 + 432);
+        vm.prank(BOB);
+        vm.expectRevert(PraxisPool.Taken.selector);
+        pool.book(ONE);
+        // her payment, mined in her window, still mints for her until somebody books again
+        bytes memory hers = pays(ONE, SIZE, "her coin");
+        show(hers);
+        relay.setTip(1000 + 144 + 432 + 1);
+        book(BOB, ONE);
+        require(pool.bookedBy(ONE) == BOB && pool.bookedAt(ONE) == 1000 + 144 + 433, "his now");
+        // and after that, it mints for nobody: it was mined before his booking
+        vm.expectRevert(PraxisPool.NotInWindow.selector);
+        sendAt(ONE, hers, 1001);
+        // his own payment mints for him
+        bytes memory his = pays(ONE, SIZE, "his coin");
+        show(his);
+        sendAt(ONE, his, 1000 + 144 + 434);
+        require(token.balanceOf(BOB) == LOCKFUL && token.balanceOf(ALICE) == 0, "his");
+    }
+
+    function test_a_deposited_lock_is_never_booked_again() public {
+        fill(ALICE, ONE);
+        relay.setTip(1_000_000);
+        vm.prank(BOB);
+        vm.expectRevert(PraxisPool.Taken.selector);
+        pool.book(ONE);
+        require(pool.bookedBy(ONE) == ALICE, "hers for good");
+    }
+
+    function test_the_daily_cap() public {
+        bytes32 seed = keccak256("three");
+        bytes32 key = outputKey(seed);
+        shareAll(seed, key);
+        fill(ALICE, ONE);
+        fill(ALICE, TWO);
+        book(BOB, key);
+        bytes memory raw = pays(key, SIZE, "coin");
+        refused(key, raw, PraxisPool.Capped.selector);
+        // the next UTC day takes it
+        uint256 today = block.timestamp / 1 days;
+        require(pool.depositsOn(today) == 2, "two today");
+        vm.warp((today + 1) * 1 days);
+        send(key, raw);
+        require(token.balanceOf(BOB) == LOCKFUL && pool.depositsOn(today + 1) == 1, "next day");
+    }
+
+    function test_the_dates() public {
+        book(ALICE, ONE);
+        bytes32 seed = keccak256("three");
+        bytes32 key = outputKey(seed);
+        shareAll(seed, 0);
+        vm.warp(LIST_CLOSE);
+        // listing and booking end at listClose
+        vm.expectRevert(PraxisPool.Closed.selector);
+        pool.list(seed, key);
+        vm.prank(BOB);
+        vm.expectRevert(PraxisPool.Closed.selector);
+        pool.book(TWO);
+        // a booking made before can still be deposited into for DEPOSIT_GRACE
+        vm.warp(LIST_CLOSE + 7 days - 1);
+        deposit(ONE, pays(ONE, SIZE, "coin"));
+        require(token.balanceOf(ALICE) == LOCKFUL, "in the grace");
+        // and redeemed until REDEEM_MARGIN before the horizon
+        require(pool.redeemClose() == HORIZON - 30 days, "redeem close");
+        vm.warp(HORIZON - 30 days);
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisPool.Closed.selector);
+        pool.redeem(ONE, NEW_KEY);
+        vm.warp(HORIZON - 30 days - 1);
+        vm.prank(ALICE);
+        pool.redeem(ONE, NEW_KEY);
+    }
+
+    function test_deposits_end_after_their_grace() public {
+        book(ALICE, ONE);
+        vm.warp(LIST_CLOSE + 7 days);
+        refused(ONE, pays(ONE, SIZE, "coin"), PraxisPool.Closed.selector);
+    }
+
+    function test_the_dates_and_cap_are_checked() public {
+        PraxisLocks l = locksForNext();
+        vm.expectRevert(PraxisPool.BadDates.selector);
+        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), block.timestamp, HORIZON, PER_DAY);
+        l = locksForNext();
+        vm.expectRevert(PraxisPool.BadDates.selector);
+        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, LIST_CLOSE + 36 days, PER_DAY);
+        l = locksForNext();
+        vm.expectRevert(PraxisPool.Zero.selector);
+        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, HORIZON, 0);
+        l = locksForNext();
+        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, LIST_CLOSE + 37 days, PER_DAY);
     }
 
     // ---- listing ----
@@ -519,36 +687,32 @@ contract PraxisPoolTest {
         require(pool.shareCount(seed) == 2, "undone");
     }
 
-    function test_a_seed_lists_once_and_a_taken_key_stays_out() public {
+    function test_a_seed_lists_once() public {
         vm.expectRevert(PraxisPool.SeedListed.selector);
         pool.list(SEED_ONE, ONE);
         (bytes memory point, bytes memory proof) = shareOf(SEED_ONE, 0);
         vm.prank(maker(0));
         vm.expectRevert(PraxisPool.SeedListed.selector);
         pool.share(SEED_ONE, point, proof, "", 0);
-        // a key someone reserved first
-        bytes32 seed = keccak256("three");
-        bytes32 key = outputKey(seed);
-        vm.prank(BOB);
-        locks.reserve(key);
-        shareAll(seed, 0);
-        vm.expectRevert(PraxisLocks.Taken.selector);
-        pool.list(seed, key);
     }
 
     function test_the_maker_set_is_checked() public {
+        PraxisLocks l = locksForNext();
         vm.expectRevert(PraxisPool.BadMakers.selector);
-        deployPool(new address[](0));
+        poolOn(l, new address[](0));
         address[] memory twice = makerList();
         twice[2] = twice[0];
+        l = locksForNext();
         vm.expectRevert(PraxisPool.BadMakers.selector);
-        deployPool(twice);
+        poolOn(l, twice);
         address[] memory zero = makerList();
         zero[1] = address(0);
+        l = locksForNext();
         vm.expectRevert(PraxisPool.BadMakers.selector);
-        deployPool(zero);
+        poolOn(l, zero);
+        l = locksForNext();
         vm.expectRevert(PraxisPool.Zero.selector);
-        new PraxisPool(factory, locks, SIZE, makerList(), 0, words());
+        new PraxisPool(factory, l, SIZE, makerList(), 0, words(), LIST_CLOSE, HORIZON, PER_DAY);
     }
 
     /// the gate program reads mapping slot 7 at keccak256(seed ‖ 7); moving it changes every gate built for it
@@ -639,7 +803,10 @@ contract PraxisPoolTest {
     }
 
     function test_a_token_etched_first_is_taken_up() public {
-        address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        // deployPool makes the pool's locks contract first, then the pool. Someone else etches, so that this
+        // contract's own nonce stays where the address was computed from
+        address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
+        vm.prank(BOB);
         (, address early) = factory.etchCanonical(next, bytes32(0), next, "txBTC2", 18, bytes32(0));
         PraxisPool second = deployPool(makerList());
         require(address(second) == next && address(second.token()) == early, "taken up");

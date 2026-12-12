@@ -19,6 +19,14 @@ contract WshBlock is ISignetRelay {
 
     function advanceTip(bytes calldata) external {}
 
+    function tipHeight() external pure returns (uint256) {
+        return 334878;
+    }
+
+    function blockTarget(bytes32) external pure returns (uint256) {
+        return 1;
+    }
+
     function verifyBlock(bytes calldata, uint256 height, uint256 confirmations) external view returns (bytes32) {
         require(height == 334878 && confirmations == 1, "relay");
         return root;
@@ -44,7 +52,7 @@ contract PraxisWshLocksTest {
 
     function setUp() public {
         relay = new WshBlock(ROOT);
-        locks = new PraxisWshLocks(relay);
+        locks = new PraxisWshLocks(relay, 1, 0, address(0));
     }
 
     function path() internal pure returns (bytes32[] memory p) {
@@ -83,7 +91,7 @@ contract PraxisWshLocksTest {
     }
 
     function test_taproot_locks_refuse_it() public {
-        PraxisLocks v1 = new PraxisLocks(relay);
+        PraxisLocks v1 = new PraxisLocks(relay, 1, 0, address(0));
         vm.prank(ALICE);
         v1.reserve(WSH);
         vm.expectRevert(PraxisLocks.NotPaid.selector);

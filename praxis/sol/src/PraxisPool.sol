@@ -49,11 +49,20 @@ interface ICanonicalToken {
 /// - the seed was never listed, and the key was never reserved.
 ///
 /// Rules for depositors:
-/// - Book first, and pay only once a finalized block shows the booking is yours. A booking never lapses.
+/// - Bring the relay to Bitcoin's tip, then book, and pay only once a finalized block shows the booking is yours. The
+///   booking takes the relay's tip height, `bookedAt`; only a payment mined in the `PAY_WITHIN` blocks after it mints.
 /// - Pay `size` satoshis in one output. A lock mints once: everything else paid to it goes to whoever redeems it.
-/// - Send the deposit as soon as the payment has a block on it. It carries every header from the payment's block to the
-///   relay's tip, and past some 1,500 headers that no longer fits one transaction: the payment then mints nothing.
-/// - Anyone may book any open lock.
+/// - Send the deposit as soon as the payment is deep enough (`PraxisLocks.CONFIRMATIONS`, noted for its `DELAY`). It
+///   carries every header from the payment's block to the relay's tip, and past some 1,500 headers that no longer fits
+///   one transaction: the payment then mints nothing.
+/// - A booking whose lock was not deposited into lapses once the relay's tip passes `bookedAt + PAY_WITHIN +
+///   CLAIM_GRACE`, and anyone may then book the lock again. A payment made in time has those `CLAIM_GRACE` blocks to
+///   be deposited; after a new booking it no longer mints for anyone, and goes to whoever redeems the lock.
+/// - Anyone may book any open lock. At most `perDay` deposits mint in one UTC day; a deposit past that waits a day.
+///
+/// Dates, fixed at deploy: `listClose` ends listing and booking, deposits end `DEPOSIT_GRACE` later, and redeeming ends
+/// `REDEEM_MARGIN` before `horizon`, the date by which the gate program may no longer follow Ethereum (a fork it does
+/// not know). Redeem before then: a lock not redeemed by then stays shut.
 ///
 /// Redeeming records a key and does no more until the gate program exists. Before redeeming a lock, check on Bitcoin
 /// that its payment is there and nothing was spent from it.
@@ -63,7 +72,9 @@ interface ICanonicalToken {
 ///   maker's ciphertext must also open: one that does not leaves the lock's coins stuck. Neither can be checked here.
 /// - The gate program named by `gateVkey`: it must open a lock only for the key its burn named, and only to a proof
 ///   signed by that key.
-/// - The header relay, with one block on top of the payment's. Signet's relay checks proof of work and not signet's
+/// - The header relay, with `locks.CONFIRMATIONS()` blocks on top of the payment's, the last of them on the relay for
+///   `locks.DELAY()` Ethereum blocks, and somebody keeping the relay on Bitcoin's heaviest chain. A deposit cap,
+///   `perDay`, bounds what a made-up branch mints before that. Signet's relay checks proof of work and not signet's
 ///   block signature. It is for testing.
 /// - The encryption, which is new, and the Groth16 key behind its statement: a single-party DEV key on BLS12-381 until
 ///   the BLS12-381 ceremony seals (praxis/STATEMENT-v2.md). Whoever made a dev key can open every lock made for it.
@@ -83,6 +94,14 @@ contract PraxisPool {
     /// the statement kind "an Ethereum pool's burn" (praxis/DESIGN-gate.md); provisional until `praxis-gate` is
     /// published with its kinds
     uint32 public constant KIND_ETH_BURN = 1;
+    /// Bitcoin blocks after a booking in which its payment must be mined
+    uint256 public constant PAY_WITHIN = 144;
+    /// Bitcoin blocks after that, on the relay, before an unused booking lapses
+    uint256 public constant CLAIM_GRACE = 432;
+    /// how long after `listClose` a booked payment can still be deposited
+    uint256 public constant DEPOSIT_GRACE = 7 days;
+    /// how long before `horizon` redeeming ends, for the burn to be proven while the gate can still follow Ethereum
+    uint256 public constant REDEEM_MARGIN = 30 days;
 
     PraxisLocks public immutable locks;
     /// satoshis a payment to a lock must carry, and is minted for
@@ -90,6 +109,12 @@ contract PraxisPool {
     ICanonicalToken public immutable token;
     /// the SP1 program that opens a lock for a burn; the first public input of every lock's statement
     uint256 public immutable gateVkey;
+    /// when listing and booking end
+    uint256 public immutable listClose;
+    /// when redeeming ends: `REDEEM_MARGIN` before the horizon named at deploy
+    uint256 public immutable redeemClose;
+    /// the most deposits that mint in one UTC day
+    uint256 public immutable perDay;
 
     /// "PXLOCK01" and the encoder's nine words, little-endian, as `file::write_header` writes them
     bytes public headerPrefix;
@@ -112,6 +137,10 @@ contract PraxisPool {
     mapping(bytes32 seed => bytes32) public redeemKeyOf;
     /// the account a listed lock mints to, once booked
     mapping(bytes32 outputKey => address) public bookedBy;
+    /// the relay's tip height when the lock was last booked (slot 9: the slots above stay where the gate reads them)
+    mapping(bytes32 outputKey => uint256) public bookedAt;
+    /// deposits minted, by UTC day (`block.timestamp / 1 days`)
+    mapping(uint256 day => uint256) public depositsOn;
 
     event Shared(bytes32 indexed seed, address indexed maker, bytes32 x, uint8 prefix, string uri);
     event Listed(bytes32 indexed outputKey, bytes32 indexed seed);
@@ -131,6 +160,11 @@ contract PraxisPool {
     error TooSmall();
     error Zero();
     error BadMakers();
+    error BadLocks();
+    error BadDates();
+    error Closed();
+    error NotInWindow();
+    error Capped();
 
     constructor(
         ICanonicalAssetFactory factory,
@@ -138,9 +172,15 @@ contract PraxisPool {
         uint64 size_,
         address[] memory makers_,
         uint256 gateVkey_,
-        uint64[9] memory words
+        uint64[9] memory words,
+        uint256 listClose_,
+        uint256 horizon_,
+        uint256 perDay_
     ) {
-        if (size_ == 0 || gateVkey_ == 0) revert Zero();
+        if (size_ == 0 || gateVkey_ == 0 || perDay_ == 0) revert Zero();
+        // only this pool reserves on its locks contract, so nobody takes a key there before the pool lists it
+        if (locks_.RESERVER() != address(this)) revert BadLocks();
+        if (listClose_ <= block.timestamp || listClose_ + DEPOSIT_GRACE + REDEEM_MARGIN > horizon_) revert BadDates();
         if (makers_.length == 0 || makers_.length > MAX_MAKERS) revert BadMakers();
         for (uint256 i; i < makers_.length; ++i) {
             if (makers_[i] == address(0) || makerSlot[makers_[i]] != 0) revert BadMakers();
@@ -150,6 +190,9 @@ contract PraxisPool {
         locks = locks_;
         size = size_;
         gateVkey = gateVkey_;
+        listClose = listClose_;
+        redeemClose = horizon_ - REDEEM_MARGIN;
+        perDay = perDay_;
         bytes memory prefix = "PXLOCK01";
         for (uint256 i; i < 9; ++i) {
             prefix = abi.encodePacked(prefix, _le64(words[i]));
@@ -244,6 +287,7 @@ contract PraxisPool {
     }
 
     function _list(bytes32 seed, bytes32 outputKey) private {
+        if (block.timestamp >= listClose) revert Closed();
         if (outputKeyOf[seed] != 0) revert SeedListed();
         uint256 n = makers.length;
         if (shareCount[seed] != n) revert Incomplete();
@@ -258,16 +302,24 @@ contract PraxisPool {
         if (!Secp256k1.isTweak(x, uint256(outputKey))) revert NotTheKey();
         outputKeyOf[seed] = outputKey;
         seedOf[outputKey] = seed;
-        // reverts if anyone reserved the key before
+        // reverts if the key was reserved before; only this pool can reserve on its locks contract
         locks.reserve(outputKey);
         emit Listed(outputKey, seed);
     }
 
-    /// Take a listed lock to deposit into, once and for good. Do this before paying it.
+    /// Take a listed lock to deposit into. Do this before paying it, with the relay at Bitcoin's tip: the payment must
+    /// be mined in the `PAY_WITHIN` blocks after the relay's tip now. A lock can be booked again only once it lapsed
+    /// unused: deposited into never, and the relay `PAY_WITHIN + CLAIM_GRACE` blocks past this booking.
     function book(bytes32 outputKey) external {
+        if (block.timestamp >= listClose) revert Closed();
         if (!_listed(outputKey)) revert NotListed();
-        if (bookedBy[outputKey] != address(0)) revert Taken();
+        uint256 tip = locks.relay().tipHeight();
+        if (bookedBy[outputKey] != address(0)) {
+            (,,, bytes32 paid,) = locks.locks(outputKey);
+            if (paid != 0 || tip <= bookedAt[outputKey] + PAY_WITHIN + CLAIM_GRACE) revert Taken();
+        }
         bookedBy[outputKey] = msg.sender;
+        bookedAt[outputKey] = tip;
         emit Booked(outputKey, msg.sender);
     }
 
@@ -283,8 +335,13 @@ contract PraxisPool {
         uint256 index,
         uint256 vout
     ) external {
+        if (block.timestamp >= listClose + DEPOSIT_GRACE) revert Closed();
         address to = bookedBy[outputKey];
         if (to == address(0)) revert NotBooked();
+        // only a payment mined after this booking and in its window: never one made for an earlier booking
+        uint256 at = bookedAt[outputKey];
+        if (height <= at || height > at + PAY_WITHIN) revert NotInWindow();
+        if (++depositsOn[block.timestamp / 1 days] > perDay) revert Capped();
         // reverts if the lock was claimed before or the payment is not on the relay's chain
         locks.claim(outputKey, newHeaders, headers, height, rawTx, proof, index, vout);
         (, uint64 sats,,,) = locks.locks(outputKey);
@@ -300,6 +357,7 @@ contract PraxisPool {
     /// it to be a BIP-340 key (an x-coordinate on the curve), and that is checked here, so a mistyped key reverts instead
     /// of leaving a lock nobody can open.
     function redeem(bytes32 outputKey, bytes32 redeemKey) external {
+        if (block.timestamp >= redeemClose) revert Closed();
         // only a lock the pool listed backs the token
         if (!_listed(outputKey)) revert NotListed();
         // reverts with NotOnCurve unless some point has this x; zero has none

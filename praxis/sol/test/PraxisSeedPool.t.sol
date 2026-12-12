@@ -11,6 +11,8 @@ interface Vm {
     function prank(address) external;
     function expectRevert(bytes4) external;
     function load(address, bytes32) external view returns (bytes32);
+    function getNonce(address) external view returns (uint64);
+    function computeCreateAddress(address, uint256) external pure returns (address);
 }
 
 /// The seed pool over P2WSH locks. Payments are built by hand, each alone in its block.
@@ -38,7 +40,7 @@ contract PraxisSeedPoolTest {
 
     function setUp() public {
         relay = new AnyBlock();
-        locks = new PraxisWshLocks(relay);
+        locks = new PraxisWshLocks(relay, 1, 0, address(0));
         factory = ICanonicalAssetFactory(address(new StandInFactory()));
         pool = new PraxisSeedPool(factory, locks, SIZE, MAKER, GATE, words());
         token = IToken(address(pool.token()));
@@ -124,7 +126,7 @@ contract PraxisSeedPoolTest {
     }
 
     function test_taproot_locks_still_take_only_taproot_payments() public {
-        PraxisLocks v1 = new PraxisLocks(relay);
+        PraxisLocks v1 = new PraxisLocks(relay, 1, 0, address(0));
         bytes32 key = keccak256("output key");
         v1.reserve(key);
         bytes memory raw = pays(0x0020, key, SIZE);
@@ -152,11 +154,18 @@ contract PraxisSeedPoolTest {
         require(holder == address(0) && redeemKey == NEW_KEY, "lock burned");
     }
 
+    function test_the_token_has_a_symbol_of_its_own() public view {
+        // neither the v1 pools' "txBTC" nor PraxisPool's "txBTC2"
+        require(keccak256(bytes(token.symbol())) == keccak256("txBTCq"), "symbol");
+        require(token.MINTER() == address(pool), "the pool's");
+    }
+
     function test_the_header_is_praxis_pool_s() public {
         // the same words give the same prefix; the statement differs only by the pool's address
         address[] memory m = new address[](1);
         m[0] = MAKER;
-        PraxisPool v1 = new PraxisPool(factory, new PraxisLocks(relay), SIZE, m, GATE, words());
+        PraxisLocks own = new PraxisLocks(relay, 1, 0, vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1));
+        PraxisPool v1 = new PraxisPool(factory, own, SIZE, m, GATE, words(), 1_861_920_000, 1_893_456_000, 1);
         require(keccak256(v1.headerPrefix()) == keccak256(pool.headerPrefix()), "prefix");
         require(v1.ciphertextId(SEED) == pool.ciphertextId(SEED), "id");
         require(v1.proofNonce(SEED) == pool.proofNonce(SEED), "nonce");

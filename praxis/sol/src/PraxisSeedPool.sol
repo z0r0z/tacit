@@ -20,7 +20,9 @@ import {Secp256k1} from "./Secp256k1.sol";
 /// statement, header, nonce and gate program are PraxisPool's, and `redeemKeyOf` is at the same storage slot (7), so the
 /// same gate program opens these locks.
 contract PraxisSeedPool {
-    string private constant SYMBOL = "txBTC";
+    /// a symbol of its own: one maker backs these locks, so the token is never taken for PraxisPool's "txBTC2" nor
+    /// for the v1 pools' "txBTC". The canonical factory names every token "Tacit Token"; the symbol is its identity.
+    string private constant SYMBOL = "txBTCq";
     uint256 public constant UNIT_SCALE = 1e10;
     uint256 public constant VK_ROOT = 0x002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352;
     bytes32 private constant DIGEST_MASK = bytes32((uint256(1) << 253) - 1);

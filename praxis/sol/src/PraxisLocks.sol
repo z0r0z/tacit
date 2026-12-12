@@ -5,6 +5,10 @@ pragma solidity 0.8.37;
 interface ISignetRelay {
     function advanceTip(bytes calldata headers) external;
     function verifyBlock(bytes calldata headers, uint256 height, uint256 confirmations) external view returns (bytes32);
+    /// the height of the relay's tip
+    function tipHeight() external view returns (uint256);
+    /// the target a stored block was mined at; zero for a block the relay does not hold
+    function blockTarget(bytes32 blockHash) external view returns (uint256);
 }
 
 /// @title PraxisLocks
@@ -20,6 +24,15 @@ interface ISignetRelay {
 /// - `sats` and `deposit` say what was shown to the relay, once. Before relying on a claim, and before a lock is
 ///   opened for one, check on Bitcoin itself that the payment is there and unspent.
 ///
+/// How deep a payment must be, and for how long that depth must have been on the relay, are fixed at deploy:
+/// - `CONFIRMATIONS` blocks must sit on top of the payment's block.
+/// - The `CONFIRMATIONS`-th of them must have been noted here (`note` or `advance`) at least `DELAY` Ethereum blocks
+///   before the claim. Headers a claim brings along count only once they have waited that long, so a claim cannot
+///   bring a payment's block and its confirmations at once, and a branch made up for one claim has `DELAY` blocks in
+///   which anyone can move the relay back onto Bitcoin's heavier chain. A `DELAY` of zero skips this wait.
+/// - `RESERVER`, if not zero, is the one account that may reserve: a pool names itself, so that nobody can take a
+///   lock's key on this contract before the pool lists it.
+///
 /// @dev The relay used on signet checks proof of work and not signet's block signature, and signet's work is small:
 /// the account that reserved a lock can make up a payment to it, and anyone can push the relay onto a made-up branch
 /// and stall claims. Claim soon after paying: a claim carries every header from its block to the relay's tip.
@@ -32,20 +45,30 @@ contract PraxisLocks {
         bytes32 redeemKey; // x-only key named by the burn; written once
     }
 
+    /// the least depth a deploy on Ethereum takes
+    uint256 public constant MAINNET_CONFIRMATIONS = 6;
+
     /// blocks on top of the payment's block
-    uint256 public constant CONFIRMATIONS = 1;
+    uint256 public immutable CONFIRMATIONS;
+    /// Ethereum blocks that the `CONFIRMATIONS`-th block on top of a payment must have been noted here before its claim
+    uint256 public immutable DELAY;
+    /// the one account that may reserve, or zero for any
+    address public immutable RESERVER;
 
     ISignetRelay public immutable relay;
 
     /// Slot 0. For a storage proof: a lock's record starts at keccak256(abi.encode(outputKey, uint256(0))), and
     /// `redeemKey` is the word at that start plus 3.
     mapping(bytes32 outputKey => Lock) public locks;
+    /// the Ethereum block in which a header on the relay was first noted here, by its hash in internal byte order
+    mapping(bytes32 blockHash => uint256) public seenAt;
 
     event Published(bytes32 indexed outputKey, address indexed maker, bytes header, bytes shares, string uri);
     event Reserved(bytes32 indexed outputKey, address indexed by);
     event Claimed(bytes32 indexed outputKey, address indexed holder, uint64 sats, bytes32 txid, uint256 height);
     event Transferred(bytes32 indexed outputKey, address indexed from, address indexed to);
     event Burned(bytes32 indexed outputKey, address indexed holder, bytes32 redeemKey, uint64 sats);
+    event Seen(bytes32 indexed blockHash);
 
     error Taken();
     error NotReserver();
@@ -55,9 +78,37 @@ contract PraxisLocks {
     error NotPaid();
     error BadTx();
     error Zero();
+    error Shallow();
+    error Unknown();
+    error TooSoon();
 
-    constructor(ISignetRelay relay_) {
+    constructor(ISignetRelay relay_, uint256 confirmations_, uint256 delay_, address reserver_) {
+        if (confirmations_ == 0) revert Zero();
+        if (block.chainid == 1 && (confirmations_ < MAINNET_CONFIRMATIONS || delay_ == 0)) revert Shallow();
         relay = relay_;
+        CONFIRMATIONS = confirmations_;
+        DELAY = delay_;
+        RESERVER = reserver_;
+    }
+
+    /// Note headers the relay holds, so that their wait starts. Anyone may, at any time; a header noted before keeps
+    /// its first block.
+    function note(bytes calldata headers) public {
+        if (headers.length % 80 != 0) revert Unknown();
+        for (uint256 i; i < headers.length; i += 80) {
+            bytes32 h = _hash(headers[i:i + 80]);
+            if (relay.blockTarget(h) == 0) revert Unknown();
+            if (seenAt[h] == 0) {
+                seenAt[h] = block.number;
+                emit Seen(h);
+            }
+        }
+    }
+
+    /// Extend the relay with `headers` and note them.
+    function advance(bytes calldata headers) external {
+        relay.advanceTip(headers);
+        note(headers);
     }
 
     /// What a maker puts out about a lock: the encrypted share's header, the share's point and proof of possession, and
@@ -69,6 +120,7 @@ contract PraxisLocks {
 
     /// Take the lock, once and for good. Do this before paying it.
     function reserve(bytes32 outputKey) external {
+        if (RESERVER != address(0) && msg.sender != RESERVER) revert NotReserver();
         Lock storage l = locks[outputKey];
         if (l.reserver != address(0)) revert Taken();
         l.reserver = msg.sender;
@@ -78,7 +130,8 @@ contract PraxisLocks {
     /// Show your payment to a lock you reserved, and hold its claim.
     /// @param outputKey of the lock
     /// @param newHeaders headers to extend the relay with first, or empty
-    /// @param headers the payment's block and the blocks on it, up to within six of the relay's tip
+    /// @param headers the payment's block and the blocks on it, up to within six of the relay's tip. The
+    /// `CONFIRMATIONS`-th block on the payment's must have been noted at least `DELAY` Ethereum blocks ago.
     /// @param height of the payment's block
     /// @param rawTx the payment without witness data
     /// @param proof merkle path from the txid, internal byte order
@@ -99,6 +152,10 @@ contract PraxisLocks {
         if (l.deposit != 0) revert AlreadyClaimed();
         if (newHeaders.length != 0) relay.advanceTip(newHeaders);
         bytes32 root = relay.verifyBlock(headers, height, CONFIRMATIONS);
+        if (DELAY != 0) {
+            uint256 seen = seenAt[_hash(headers[CONFIRMATIONS * 80:(CONFIRMATIONS + 1) * 80])];
+            if (seen == 0 || block.number < seen + DELAY) revert TooSoon();
+        }
 
         // an inner node of the tree is 64 bytes and must not pass for a transaction
         if (rawTx.length <= 64) revert BadTx();

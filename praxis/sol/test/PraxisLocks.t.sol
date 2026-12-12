@@ -5,21 +5,28 @@ import {PraxisLocks, ISignetRelay} from "../src/PraxisLocks.sol";
 
 interface Vm {
     function warp(uint256) external;
+    function roll(uint256) external;
+    function chainId(uint256) external;
     function prank(address) external;
     function expectRevert(bytes4) external;
 }
 
-/// stands in for the header chain: it vouches for one block
+/// stands in for the header chain: it vouches for one block, and holds the headers it was advanced with
 contract OneBlock is ISignetRelay {
     bytes32 public root;
     uint256 public advanced;
+    uint256 public tipHeight;
+    mapping(bytes32 => uint256) public blockTarget;
 
     constructor(bytes32 root_) {
         root = root_;
     }
 
-    function advanceTip(bytes calldata) external {
+    function advanceTip(bytes calldata headers) external {
         advanced++;
+        for (uint256 i; i + 80 <= headers.length; i += 80) {
+            blockTarget[sha256(abi.encodePacked(sha256(headers[i:i + 80])))] = 1;
+        }
     }
 
     function verifyBlock(bytes calldata, uint256 height, uint256 confirmations) external view returns (bytes32) {
@@ -52,7 +59,7 @@ contract PraxisLocksTest {
 
     function setUp() public {
         relay = new OneBlock(ROOT);
-        locks = new PraxisLocks(relay);
+        locks = new PraxisLocks(relay, 1, 0, address(0));
     }
 
     function path() internal pure returns (bytes32[] memory p) {
@@ -108,6 +115,83 @@ contract PraxisLocksTest {
         vm.prank(ALICE);
         locks.claim(KEY, hex"00", "", HEIGHT, TX, p, INDEX, VOUT);
         require(relay.advanced() == 1, "advance");
+    }
+
+    // ---- depth and wait, fixed at deploy ----
+
+    /// two made-up headers: the payment's block and one on it
+    function twoHeaders() internal pure returns (bytes memory) {
+        return abi.encodePacked(keccak256("a"), keccak256("b"), bytes16(0), keccak256("c"), keccak256("d"), bytes16(0));
+    }
+
+    function hashOf(bytes memory h) internal pure returns (bytes32) {
+        return sha256(abi.encodePacked(sha256(h)));
+    }
+
+    function test_the_confirming_block_must_have_waited() public {
+        PraxisLocks slow = new PraxisLocks(relay, 1, 10, address(0));
+        bytes memory headers = twoHeaders();
+        vm.prank(ALICE);
+        slow.reserve(KEY);
+        bytes32[] memory p = path();
+        // headers the relay does not hold are not noted
+        vm.expectRevert(PraxisLocks.Unknown.selector);
+        slow.note(headers);
+        // headers brought by the claim itself do not count yet
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.TooSoon.selector);
+        slow.claim(KEY, headers, headers, HEIGHT, TX, p, INDEX, VOUT);
+        // advancing through the locks contract notes them
+        vm.roll(100);
+        slow.advance(headers);
+        bytes memory confirming = new bytes(80);
+        for (uint256 i; i < 80; ++i) {
+            confirming[i] = headers[80 + i];
+        }
+        require(slow.seenAt(hashOf(confirming)) == 100, "noted at 100");
+        vm.roll(109);
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.TooSoon.selector);
+        slow.claim(KEY, "", headers, HEIGHT, TX, p, INDEX, VOUT);
+        // noting again keeps the first block
+        slow.note(headers);
+        require(slow.seenAt(hashOf(confirming)) == 100, "first block kept");
+        vm.roll(110);
+        vm.prank(ALICE);
+        slow.claim(KEY, "", headers, HEIGHT, TX, p, INDEX, VOUT);
+        (address holder,,,) = stateOn(slow, KEY);
+        require(holder == ALICE, "claimed after the wait");
+    }
+
+    function test_a_mainnet_deploy_is_deep_and_waits() public {
+        vm.expectRevert(PraxisLocks.Zero.selector);
+        new PraxisLocks(relay, 0, 0, address(0));
+        vm.chainId(1);
+        vm.expectRevert(PraxisLocks.Shallow.selector);
+        new PraxisLocks(relay, 5, 300, address(0));
+        vm.expectRevert(PraxisLocks.Shallow.selector);
+        new PraxisLocks(relay, 6, 0, address(0));
+        PraxisLocks deep = new PraxisLocks(relay, 6, 300, address(0));
+        require(deep.CONFIRMATIONS() == 6 && deep.DELAY() == 300, "deep");
+    }
+
+    function test_a_named_reserver_is_the_only_one() public {
+        PraxisLocks own = new PraxisLocks(relay, 1, 0, BOB);
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.NotReserver.selector);
+        own.reserve(KEY);
+        vm.prank(BOB);
+        own.reserve(KEY);
+        (,, address reserver,,) = own.locks(KEY);
+        require(reserver == BOB, "his");
+    }
+
+    function stateOn(PraxisLocks l, bytes32 key)
+        internal
+        view
+        returns (address holder, uint64 sats, bytes32 deposit, bytes32 redeem)
+    {
+        (holder, sats,, deposit, redeem) = l.locks(key);
     }
 
     function test_unreserved_lock_takes_no_claim() public {
