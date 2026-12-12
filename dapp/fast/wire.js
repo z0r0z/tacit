@@ -30,6 +30,7 @@ import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
+import { screenPricedLock, holdingsOf } from '/fastbridge-stuck.js';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 
@@ -98,10 +99,16 @@ export async function followed(tiers, pick, vet) {
 // A provider that does not take TAC the bridge's proof cannot follow (a pool or farm trade, an exit from the shielded pool, TAC that came over
 // from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
 // `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
-export function lineageScreen(vet) {
+// With a stuck policy (and `holdings`, what the provider already holds by class), a lock quoted for a
+// class is held to that class and to the holdings cap (fastbridge-stuck.js screenPricedLock); without
+// one, the screen is exactly as it was.
+export function lineageScreen(vet, stuckPolicy = null, holdings = null) {
   // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
-  return async (inputs, { lineage = false } = {}) => {
+  return async (inputs, { lineage = false, stuckClass = null, amount = null } = {}) => {
     const verdicts = await vet(inputs);
+    if (stuckPolicy && stuckClass) {
+      return screenPricedLock(verdicts, stuckPolicy, { pricedClass: stuckClass, amount, holdings: holdings ? await holdings() : {} });
+    }
     const at = (n) => verdicts.get(noteId(n));
     if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
     if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
@@ -599,13 +606,13 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   async function inventory() {
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
-  const screen = lineageScreen(vet);
+  const screenOf = (s) => lineageScreen(vet, s && s.stuck ? s.stuck : null, async () => holdingsOf(await swaps.list()));
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}), ...(s.anyTac === false && s.stuck ? { stuck: s.stuck } : {}) },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
-      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
+      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen: screenOf(s) } : {}),
     },
   });
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
