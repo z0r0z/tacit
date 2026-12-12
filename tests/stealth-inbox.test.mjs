@@ -234,7 +234,12 @@ await t('while one button of a card works only that button shows it: the other s
   globalThis.navigator ??= w.dom.window.navigator;
   const cp = root.querySelector('[data-copy]'); cp.click();
   assert.equal(cp.textContent, 'Copied');
-  assert.ok(root.querySelector('.st-addr-v').textContent.length < keys.st.length, 'the address is shown short, the full one sits under it');
+  // shown short through the address view: its middle is folded by CSS, every character still in the page (find, copy)
+  const shown = root.querySelector('.st-addr-v .tv');
+  assert.ok(shown, 'the address is shown short, the full one sits under it');
+  assert.equal(root.querySelector('.st-addr-v').textContent, keys.st);
+  assert.equal(shown.children[0].textContent, keys.st.slice(0, 16));
+  assert.equal(shown.children[2].textContent, keys.st.slice(-6));
   assert.equal(root.querySelector('#st-meta').textContent, keys.st);
 });
 
