@@ -9,6 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
+import { PHASE1_API, cleanHead, phase1View } from '/prove/phase1.js?cb=67c997c1';
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -686,6 +687,19 @@ async function readReview() {
 $('#review-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(FETCH_CMD); $('#review-copy').textContent = 'Copied'; setTimeout(() => { $('#review-copy').textContent = 'Copy'; }, 1500); } catch {}
 });
+// The phase-1 setup card (phase1.js): the ceremony's head, and the line that contributes. Out of sight until PHASE1_API names a coordinator.
+let phase1Head = null, phase1Cmd = '';
+function paintPhase1() {
+  const v = phase1View({ api: PHASE1_API, head: phase1Head });
+  $('#phase1').hidden = !v;
+  if (!v) return;
+  $('#phase1-state').textContent = v.state; $('#phase1-queue').textContent = v.queue;
+  phase1Cmd = v.cmd; $('#phase1-get').hidden = !v.cmd; $('#phase1-cmd').textContent = v.cmd;
+}
+async function readPhase1() { phase1Head = cleanHead(await get(`${PHASE1_API}/api/head`, 8000)); paintPhase1(); }
+$('#phase1-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(phase1Cmd); $('#phase1-copy').textContent = 'Copied'; setTimeout(() => { $('#phase1-copy').textContent = 'Copy'; }, 1500); } catch {}
+});
 $('#review-go').addEventListener('click', toggleReview);
 // A copy button with no address to put in its line takes the reader to the field.
 function askAddress() {
@@ -1053,6 +1067,7 @@ loop(readSalts, 30000, 120000, () => tab.state().on);              // a miner in
     io.observe($('#review'));
   } else start();
 }
+if (PHASE1_API) loop(readPhase1, 60000, 300000);   // the setup card's head: a minute, five when the page is in the background
 // The day's checkpoint (worker/src/pool-snapshot-job.js): the tacit block, Bitcoin's height as the pool sees it, and the manifest on IPFS
 // that holds them, named on Ethereum by snapshot.tacit.wei. Anyone can rebuild every part of it from Ethereum.
 const HEX32 = /^0x[0-9a-f]{64}$/i, CID = /^b[a-z2-7]{58}$/;
