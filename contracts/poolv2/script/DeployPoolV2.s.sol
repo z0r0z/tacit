@@ -29,9 +29,13 @@ interface ICreateX {
 ///           POOL_V2_DEPLOYER=0x… POOL_V2_DEV_VERIFIER=true forge script script/DeployPoolV2.s.sol --fork-url $SEPOLIA_RPC
 ///         The deploy adds --broadcast and the deployer's key (--private-key, or --account for a keystore).
 ///
+///         txBTC's cap is a fixed ramp (TXBTC_CAP_*, z 12-12): 1 BTC at deploy, 1 BTC more every 30 days, 25 BTC at most (reached 720
+///         days after deploy). The pool keeps it for good; nothing can change it. A test network may take a flat cap instead.
+///
 ///         Env, all optional but the deployer: POOL_V2_PRAXIS (a PraxisPool; Sepolia's by default, none elsewhere), POOL_V2_TACITBLOCKS
-///         (TacitBlocksV2; mainnet's by default), POOL_V2_ETH_CAP / POOL_V2_TXBTC_CAP (flat caps in units of 1e10 base units; default 10
-///         ETH and 0.5 txBTC), POOL_V2_SALT_TAG (a word in every salt, to land a second suite from the same deployer; default "v1").
+///         (TacitBlocksV2; mainnet's by default), POOL_V2_ETH_CAP (a flat cap in units of 1e10 wei; default 10 ETH), POOL_V2_TXBTC_CAP
+///         (a flat txBTC cap in sats instead of the ramp, test networks only; the Sepolia preview, tag dev1, was landed with 50000000, so
+///         a rerun of it sets that), POOL_V2_SALT_TAG (a word in every salt, to land a second suite from the same deployer; default "v1").
 contract DeployPoolV2 is Script {
     ICreateX internal constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = 0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f;
@@ -42,6 +46,12 @@ contract DeployPoolV2 is Script {
     uint256 internal constant ETH = 1;
     uint256 internal constant TXBTC = 5;
     uint256 internal constant UNIT = 1e10;
+
+    // txBTC's cap in sats (one unit is one sat): cap0 at deploy, plus CAP_STEP every CAP_PERIOD, up to CAP_MAX (design 8.2)
+    uint64 public constant TXBTC_CAP0 = 1e8;
+    uint64 public constant TXBTC_CAP_STEP = 1e8;
+    uint64 public constant TXBTC_CAP_PERIOD = 30 days;
+    uint64 public constant TXBTC_CAP_MAX = 25e8;
 
     struct Suite {
         address deployer;
@@ -115,8 +125,7 @@ contract DeployPoolV2 is Script {
         if (s.praxis != address(0)) {
             IPraxisPool p = IPraxisPool(s.praxis);
             require(p.UNIT_SCALE() == UNIT, "the PraxisPool's unit is not 1e10");
-            uint64 btcCap = uint64(vm.envOr("POOL_V2_TXBTC_CAP", uint256(50_000_000))); // 0.5 txBTC in sats
-            assets[1] = ShieldedPoolV2.AssetConfig(TXBTC, p.token(), UNIT, btcCap, 0, 0, btcCap);
+            assets[1] = txbtcConfig(p.token(), vm.envOr("POOL_V2_TXBTC_CAP", uint256(0)));
         }
 
         vm.startBroadcast(deployer);
@@ -150,6 +159,49 @@ contract DeployPoolV2 is Script {
         _print(s);
     }
 
+    /// @notice txBTC's asset: with `flatCap` 0, the fixed ramp TXBTC_CAP_*; a flat cap (in sats) instead, on a test network only.
+    function txbtcConfig(address token, uint256 flatCap) public view returns (ShieldedPoolV2.AssetConfig memory) {
+        if (flatCap == 0) {
+            return ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, TXBTC_CAP0, TXBTC_CAP_STEP, TXBTC_CAP_PERIOD, TXBTC_CAP_MAX);
+        }
+        require(block.chainid != 1, "a flat txBTC cap is for test networks only");
+        require(flatCap <= type(uint64).max, "POOL_V2_TXBTC_CAP is too large");
+        return ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, uint64(flatCap), 0, 0, uint64(flatCap));
+    }
+
+    /// @notice The cap `a` gives `elapsed` seconds after deploy: cap0 plus capStep per whole capPeriod, at most capMax.
+    function capAt(ShieldedPoolV2.AssetConfig memory a, uint256 elapsed) public pure returns (uint256) {
+        if (a.capStep == 0) return a.capMax;
+        uint256 c = uint256(a.cap0) + (elapsed / a.capPeriod) * a.capStep;
+        return c < a.capMax ? c : a.capMax;
+    }
+
+    /// @notice Holds the pool's cap for `a.id` to `a`'s whole schedule. The pool shows only `capOf` now, so the local clock is moved to
+    ///         the points that pin each number (deploy, either side of the first and second steps, either side of the step that reaches
+    ///         capMax, and well past it), then put back. Local only: nothing here is broadcast.
+    function checkCap(ShieldedPoolV2 pool, ShieldedPoolV2.AssetConfig memory a) public {
+        require(a.capStep == 0 ? a.cap0 == a.capMax : a.cap0 < a.capMax && a.capPeriod != 0, "cap schedule");
+        uint256 t0 = pool.deployedAt();
+        uint256 back = block.timestamp;
+        uint256[] memory at;
+        if (a.capStep == 0) {
+            at = new uint256[](3);
+            (at[0], at[1], at[2]) = (0, 1, 3650 days);
+        } else {
+            uint256 p = a.capPeriod;
+            uint256 n = (uint256(a.capMax) - a.cap0 + a.capStep - 1) / a.capStep; // steps until the cap is capMax
+            at = new uint256[](8);
+            (at[0], at[1], at[2], at[3], at[4]) = (0, p - 1, p, 2 * p - 1, 2 * p);
+            (at[5], at[6], at[7]) = (n * p - 1, n * p, (n + 10) * p);
+        }
+        for (uint256 i; i < at.length; ++i) {
+            vm.warp(t0 + at[i]);
+            require(pool.capOf(a.id) == capAt(a, at[i]), "pool cap");
+        }
+        vm.warp(back);
+        require(pool.capOf(a.id) == capAt(a, back - t0), "pool cap");
+    }
+
     /// Lands `init` at `want` unless something is there already (a rerun after a partial deploy), which _check then holds to the suite.
     function _land(address want, address deployer, string memory tag, string memory name, bytes memory init) internal {
         if (want.code.length != 0) {
@@ -160,7 +212,7 @@ contract DeployPoolV2 is Script {
         require(got == want, string.concat(name, ": landed at an address other than predicted"));
     }
 
-    function _check(Suite memory s, bytes memory verifierRuntime, ShieldedPoolV2.AssetConfig[] memory assets) internal view {
+    function _check(Suite memory s, bytes memory verifierRuntime, ShieldedPoolV2.AssetConfig[] memory assets) internal {
         // the hasher and the verifier have no immutables: what is at their addresses is exactly this build's code (a rerun after a partial
         // deploy finds what an earlier run landed, and this holds it to the suite)
         require(keccak256(s.hasher.code) == keccak256(type(Poseidon2Hasher).runtimeCode), "hasher code");
@@ -171,7 +223,7 @@ contract DeployPoolV2 is Script {
         require(ids.length == assets.length, "pool assets");
         for (uint256 i; i < assets.length; ++i) {
             require(ids[i] == assets[i].id && pool.tokenOf(ids[i]) == assets[i].token && pool.unitOf(ids[i]) == assets[i].unit, "pool asset");
-            require(pool.capOf(ids[i]) == assets[i].capMax, "pool cap");
+            checkCap(pool, assets[i]);
         }
         require(address(SwapEscrow(payable(s.escrow)).pool()) == s.pool, "escrow wiring");
         require(address(SwapShieldRouter(payable(s.swapRouter)).pool()) == s.pool, "swap router wiring");
