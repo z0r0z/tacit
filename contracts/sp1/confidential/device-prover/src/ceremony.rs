@@ -1,13 +1,14 @@
 // ceremony.rs: once, this machine adds a contribution to the Tacit Praxis phase-1 ceremony (ceremony-phase1/README.md: the
-// BLS12-381 powers of tau at 2^24 behind Praxis's next proving key), for the ceremony's points to the mining address.
+// BLS12-381 powers of tau at 2^25 behind Praxis's next proving keys), for the ceremony's points to the mining address.
 //
 // While mining is on and the ceremony is open, the prover takes one turn away from the proof pool: it finishes the pool job it has,
 // leases no other, and runs the ceremony's own tool (tacit-p1ceremony contribute, in the pool lane, so it waits behind every person
-// in the ceremony's queue), with the mining address as its handle. The tool streams the head down (about 5 GB), adds fresh randomness
-// that is dropped when it exits (a block of points at a time on every core: about 100 MB of memory, roughly 9 core-hours), uploads the
+// in the ceremony's queue), with the mining address as its handle. The tool streams the head down (about 10 GB), adds fresh randomness
+// that is dropped when it exits (a block of points at a time on every core: about 400 MB of memory, roughly 24 core-hours: 3 hours on
+// 8 cores), uploads the
 // result and checks the coordinator's signed receipt; then mining carries on as before. A proof of the owner's own comes first: one that
 // starts or waits stops the contribution (the tool gives up its place cleanly), and it is tried again later. It needs about 4 GB of
-// memory and 12 GB of free disk, and is skipped on battery.
+// memory and 22 GB of free disk, and is skipped on battery.
 //
 // The tool is fetched from the ceremony's release and checked against the SHA-256 pinned here; the coordinator's key is pinned too
 // (the tool checks the receipt against it). Only the coordinator's address is read at run time, from the ceremony's HTTPS window
@@ -32,7 +33,7 @@ const RELEASE: &str = "https://github.com/z0r0z/tacit/releases/download/ceremony
 // SHA256SUMS of the release (built reproducibly by ceremony-phase1/release.sh); empty until it is released
 const TOOLS: &[(&str, &str, &str)] = &[];
 const MIN_RAM: u64 = (4 << 30) - (512 << 20); // a 4 GB machine reports a little under 4 GiB
-const MIN_DISK: u64 = 12 << 30; // the head and the new file, about 5 GB each, and room to spare
+const MIN_DISK: u64 = 22 << 30; // the head and the new file, about 9.7 GB each at 2^25, and room to spare
 const RETRY: Duration = Duration::from_secs(3600);
 
 pub struct Ctx {
@@ -85,7 +86,7 @@ pub fn blocked(enabled: bool, done: bool, miner: bool, ram: Option<u64>, disk: O
     if done { return Some("already contributed") }
     if !miner { return Some("mining is off") }
     if ram.map_or(true, |r| r < MIN_RAM) { return Some("needs about 4 GB of memory") }
-    if disk.map_or(true, |d| d < MIN_DISK) { return Some("needs about 12 GB of free disk") }
+    if disk.map_or(true, |d| d < MIN_DISK) { return Some("needs about 22 GB of free disk") }
     if battery { return Some("on battery") }
     None
 }
@@ -133,17 +134,25 @@ fn terminate(pid: u32) {
 fn contribute(ctx: &Ctx, miner: &str, coordinator: &str) -> Result<Value, String> {
     let dir = ctx.dir.join("ceremony1");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // a run that tacit-prover could not finish (a crash, a kill) leaves the tool's work directory with up to two 5 GB files:
+    // a run that tacit-prover could not finish (a crash, a kill) leaves the tool's work directory with up to two 10 GB files:
     // cleared before each run, or the disk check would fail for good
     for e in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
         if e.file_name().to_string_lossy().starts_with("tacit-p1ceremony-") && e.path().is_dir() { let _ = std::fs::remove_dir_all(e.path()); }
     }
     set_state("fetching", None);
     let exe = tool(&dir)?;
+    run_tool(ctx, &exe, KEY, miner, coordinator)
+}
+
+// The tool's turn, from a fetched and checked tool: it runs in ctx.dir/ceremony1 (its work files, its log, the receipt it saves)
+// and the receipt for this miner becomes done.json.
+fn run_tool(ctx: &Ctx, exe: &Path, key: &str, miner: &str, coordinator: &str) -> Result<Value, String> {
+    let dir = ctx.dir.join("ceremony1");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let log = std::fs::File::create(dir.join("log")).map_err(|e| e.to_string())?;
     set_state("contributing", None);
-    let mut child = Command::new(&exe)
-        .args(["contribute", "--coordinator", coordinator, "--coordinator-key", KEY, "--name", "tacit-prover", "--handle", miner, "--lane", "pool"])
+    let mut child = Command::new(exe)
+        .args(["contribute", "--coordinator", coordinator, "--coordinator-key", key, "--name", "tacit-prover", "--handle", miner, "--lane", "pool"])
         .arg("--workdir").arg(&dir).arg("--receipt-dir").arg(&dir)
         .stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log)
         .spawn().map_err(|e| e.to_string())?;
@@ -212,20 +221,64 @@ mod tests {
     #[test]
     fn eligibility() {
         let gb = |n: u64| Some(n << 30);
-        assert_eq!(blocked(true, false, true, gb(8), gb(20), false), None);
-        assert_eq!(blocked(false, false, true, gb(8), gb(20), false), Some("switched off"));
-        assert_eq!(blocked(true, true, true, gb(8), gb(20), false), Some("already contributed"));
-        assert_eq!(blocked(true, false, false, gb(8), gb(20), false), Some("mining is off"));
-        assert_eq!(blocked(true, false, true, gb(2), gb(20), false), Some("needs about 4 GB of memory"));
-        assert_eq!(blocked(true, false, true, Some((4 << 30) - (300 << 20)), gb(20), false), None, "a 4 GB machine qualifies");
-        assert_eq!(blocked(true, false, true, gb(8), gb(10), false), Some("needs about 12 GB of free disk"));
-        assert_eq!(blocked(true, false, true, gb(8), gb(20), true), Some("on battery"));
-        assert_eq!(blocked(true, false, true, None, gb(20), false), Some("needs about 4 GB of memory"));
+        assert_eq!(blocked(true, false, true, gb(8), gb(30), false), None);
+        assert_eq!(blocked(false, false, true, gb(8), gb(30), false), Some("switched off"));
+        assert_eq!(blocked(true, true, true, gb(8), gb(30), false), Some("already contributed"));
+        assert_eq!(blocked(true, false, false, gb(8), gb(30), false), Some("mining is off"));
+        assert_eq!(blocked(true, false, true, gb(2), gb(30), false), Some("needs about 4 GB of memory"));
+        assert_eq!(blocked(true, false, true, Some((4 << 30) - (300 << 20)), gb(30), false), None, "a 4 GB machine qualifies");
+        assert_eq!(blocked(true, false, true, gb(8), gb(20), false), Some("needs about 22 GB of free disk"));
+        assert_eq!(blocked(true, false, true, gb(8), gb(30), true), Some("on battery"));
+        assert_eq!(blocked(true, false, true, None, gb(30), false), Some("needs about 4 GB of memory"));
     }
     #[test]
     fn closed_until_configured() {
         // with no window, key or release pinned yet the job never reaches a network
         if INFO.is_empty() || KEY.is_empty() || TOOLS.is_empty() { assert_eq!(info().unwrap_err(), "the ceremony is not open"); }
+    }
+    // The job's own run of the real tool against a real coordinator (a cross-check with the Go side, not a unit test):
+    //   TACIT_CEREMONY_XTOOL=<tacit-p1ceremony> TACIT_CEREMONY_XCOORD=http://127.0.0.1:<port> TACIT_CEREMONY_XKEY=<hex> \
+    //     cargo test --release xtool -- --ignored --test-threads 1
+    // It contributes once in the pool lane with a miner address as the handle (done.json is that receipt), then starts a second turn
+    // and stops it once the tool is contributing, as a proof of the owner's would (the tool gives up its place and its files go); a
+    // coordinator domain of 2^16 or more gives the stop time to land. The coordinator's chain is then
+    // checked with the Go tool (tacit-p1ceremony verify-chain): see ceremony-phase1/README.md.
+    #[test]
+    #[ignore]
+    fn xtool_contributes_and_stops() {
+        let (Ok(exe), Ok(coord), Ok(key)) = (std::env::var("TACIT_CEREMONY_XTOOL"), std::env::var("TACIT_CEREMONY_XCOORD"), std::env::var("TACIT_CEREMONY_XKEY")) else {
+            panic!("set TACIT_CEREMONY_XTOOL, TACIT_CEREMONY_XCOORD and TACIT_CEREMONY_XKEY");
+        };
+        let d = std::env::temp_dir().join(format!("p1-xtool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let busy = Arc::new(AtomicBool::new(false));
+        let b2 = busy.clone();
+        let ctx = Ctx { dir: d.clone(), miner: Box::new(|| None), owner_busy: Arc::new(move || b2.load(Ordering::Relaxed)), pool_busy: Arc::new(|| false), ram: None };
+        let miner = "0x00000000000000000000000000000000000000a1";
+        let r = run_tool(&ctx, Path::new(&exe), &key, miner, &coord).unwrap_or_else(|e| panic!("{e}: {}", std::fs::read_to_string(d.join("ceremony1/log")).unwrap_or_default()));
+        assert_eq!(r["handle"], miner);
+        assert!(r["index"].as_u64().unwrap() >= 1 && r["signature"].as_str().unwrap().len() == 128);
+        assert_eq!(done(&d).unwrap(), r, "the receipt is kept as done.json");
+        eprintln!("xtool: accepted as phase1-{} ({})", r["index"], r["contribution_hash"]);
+        // a second turn, stopped once it has started working: the owner's proof comes first
+        let _ = std::fs::remove_file(d.join("ceremony1").join("done.json"));
+        let log = d.join("ceremony1").join("log");
+        let _ = std::fs::remove_file(&log); // the first turn's log says "contributing:" too
+        let t = std::thread::spawn(move || {
+            // once the tool is working on its turn (a domain of 2^16 or more gives it seconds of work)
+            for _ in 0..1200 {
+                if std::fs::read_to_string(&log).unwrap_or_default().contains("contributing:") { break; }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            busy.store(true, Ordering::Relaxed);
+        });
+        let e = run_tool(&ctx, Path::new(&exe), &key, "0x00000000000000000000000000000000000000a2", &coord).unwrap_err();
+        t.join().unwrap();
+        assert_eq!(e, "stopped");
+        let left: Vec<_> = std::fs::read_dir(d.join("ceremony1")).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("tacit-p1ceremony-")).collect();
+        assert!(left.is_empty(), "the stopped tool left its work directory: {:?}", left.iter().map(|e| e.path()).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn tools_pinned_per_platform() {
