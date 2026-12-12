@@ -155,6 +155,8 @@ impl Published {
 #[derive(Clone, Debug)]
 pub struct Landed {
     pub out: BlockOut,
+    // Position in the append-only nullifier tree, including its initial sentinel.
+    pub(crate) first_nf: u64,
     pub first_leaf: u64,
     pub leaves: u64,
     pub nullifiers: Vec<[u8; 32]>,
@@ -299,7 +301,7 @@ impl<R: Relation> Node<R> {
         assert_eq!(self.notes.root(), next.notes.root, "the full note tree and the state's frontier agree");
         self.memos.extend(b.memos.iter().cloned());
         self.roots.insert(next.notes.root);
-        self.blocks.push(Landed { out, first_leaf, leaves: b.leaves.len() as u64, nullifiers: b.nullifiers.clone(), anchors: b.anchors.clone(), deposits: b.deposits.clone(), exits: b.exits.clone(), migrations: b.migrations.clone(), migration_totals: b.migration_totals.clone() });
+        self.blocks.push(Landed { out, first_nf: self.state.nf_size, first_leaf, leaves: b.leaves.len() as u64, nullifiers: b.nullifiers.clone(), anchors: b.anchors.clone(), deposits: b.deposits.clone(), exits: b.exits.clone(), migrations: b.migrations.clone(), migration_totals: b.migration_totals.clone() });
         self.nf = nf;
         self.state = next;
         self.caps = caps;
