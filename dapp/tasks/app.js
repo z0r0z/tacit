@@ -292,7 +292,7 @@ function card(job) {
   if (st === 'done') {
     fig = res.count ? `${tacR(res.total)}<small>TAC</small>` : '—';
     const waiting = pendingFor(job).length;
-    cap = res.count ? `paid to ${res.senders.map((a) => short(a)).join(', ')}` : waiting ? 'waiting for twelve confirmations' : S.api?.enabled && job.opensAt && Date.now() / 1000 >= job.opensAt ? 'no reward claimed yet' : 'deployed outside the rewards';
+    cap = res.count ? `paid to ${res.senders.map((a) => addrFlat(a)).join(', ')}` : waiting ? 'waiting for twelve confirmations' : S.api?.enabled && job.opensAt && Date.now() / 1000 >= job.opensAt ? 'no reward claimed yet' : 'deployed outside the rewards';
     foot = res.last ? `Done ${day(res.last)}` : 'Done';
   } else if (reviewed) {
     fig = `${tac(job.steps.reduce((x, s) => x + BigInt(s.minWei), 0n), 0)}<small>TAC</small>`;
@@ -574,7 +574,7 @@ async function go(job, only = null) {
       if (checkStep(job, s, tx).length) throw new Error('A transaction no longer matches the plan.');
       say(`Step ${i + 1} of ${job.steps.length}: ${esc(s.label)}${id === job.chainId ? '' : ` ${mark(id)}`}. Confirm in your wallet…`);
       const hash = await conn.wallet.sendTx({ to: tx.to, data: tx.data, value: 0n, from: W.account, chain: id === 1 ? null : asWallet(id) });
-      say(`Step ${i + 1} sent: ${link(`${CHAINS[id].explorer}/tx/${hash}`, esc(short(hash, 6)))}. Waiting for it to land…`);
+      say(`Step ${i + 1} sent: ${link(`${CHAINS[id].explorer}/tx/${hash}`, addrFlat(hash, 6))}. Waiting for it to land…`);
       const rc = await conn.wallet.receipt(hash, { read: (m, p) => readOn(id, m, p), where: `the ${CHAINS[id].name} explorer` });
       if (rc.status !== '0x1') throw new Error(`Step ${i + 1} failed (${short(hash, 6)}). Nothing more was sent.`);
       track(hash, id, job.id);
@@ -600,7 +600,7 @@ async function sendReview(form) {
     say('Confirm in your wallet…', false, job.id);
     const hash = await conn.wallet.sendTx({ to: W.account, data, value: 0n, from: W.account, chain: null });
     const via = job.reviewVia ?? { label: 'Discord', href: DISCORD };
-    say(`Sent: ${link(`${ETHERSCAN}/tx/${hash}`, esc(short(hash, 6)))}. Post this link in ${link(via.href, esc(via.label))} for review.`, false, job.id);
+    say(`Sent: ${link(`${ETHERSCAN}/tx/${hash}`, addrFlat(hash, 6))}. Post this link in ${link(via.href, esc(via.label))} for review.`, false, job.id);
   } catch (e) { say(esc(e instanceof UserStopped ? declinedWords(e) : (e.message || 'The wallet did not send it.')), !(e instanceof UserStopped), job.id); }
   finally { S.running = null; renderAll(); }
 }
