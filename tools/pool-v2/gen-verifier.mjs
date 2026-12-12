@@ -23,7 +23,8 @@ if (vk.IC.length !== n + 1) throw new Error('IC length');
 // a bad proof then costs the caller that much, not 63/64 of the transaction.
 const G1MSM_DISCOUNT = [1000, 949, 848, 797, 764, 750, 738, 728, 719, 712, 705, 698, 692, 687, 682, 677]; // k = 1..16
 if (n < 1 || n > G1MSM_DISCOUNT.length) throw new Error(`${n} public inputs: discount table covers 1..16`);
-const MSM_GAS = Math.floor((n * 12000 * G1MSM_DISCOUNT[n - 1]) / 1000);
+const msmGas = (k) => Math.floor((k * 12000 * G1MSM_DISCOUNT[k - 1]) / 1000);
+const MSM_GAS = msmGas(n);
 const ADD_GAS = 375;
 const PAIRING_GAS = 32600 * 4 + 37700;
 
@@ -58,13 +59,29 @@ lines.push(...store(g2(vk.vk_gamma_2), P, 896));
 lines.push(`// slot 3: C, delta`);
 lines.push(`calldatacopy(add(${P}, 1152), add(proof.offset, 384), 128)`);
 lines.push(...store(g2(vk.vk_delta_2), P, 1280));
-lines.push(`// vk_x = IC[0] + sum pub[i] IC[i + 1]: one G1MSM over ${n} points, then G1ADD`);
+lines.push(`// vk_x = IC[0] + sum pub[i] IC[i + 1]: one G1MSM over the points whose input is not 0 (0 IC[i + 1] adds nothing, and the`);
+lines.push(`// precompile is priced by its number of pairs), then G1ADD. With every input 0 the sum is the point at infinity (all zero bytes).`);
 lines.push(`let s := ${S}`);
+lines.push(`let q := s`);
 for (let i = 0; i < n; i++) {
-  lines.push(...store(g1(vk.IC[i + 1]), 's', 160 * i));
-  lines.push(`mstore(add(s, ${160 * i + 128}), calldataload(add(pub, ${32 * i})))`);
+  lines.push(`{`);
+  lines.push(`    let x := calldataload(add(pub, ${32 * i}))`);
+  lines.push(`    if x {`);
+  lines.push(...store(g1(vk.IC[i + 1]), 'q', 0).map((l) => `        ${l}`));
+  lines.push(`        mstore(add(q, 128), x)`);
+  lines.push(`        q := add(q, 160)`);
+  lines.push(`    }`);
+  lines.push(`}`);
 }
-lines.push(`let ok := staticcall(${MSM_GAS}, 0x0c, s, ${160 * n}, s, 128)`);
+lines.push(`let ok := 1`);
+lines.push(`switch div(sub(q, s), 160)`);
+lines.push(`case 0 {`);
+lines.push(`    mstore(s, 0)`);
+lines.push(`    mstore(add(s, 32), 0)`);
+lines.push(`    mstore(add(s, 64), 0)`);
+lines.push(`    mstore(add(s, 96), 0)`);
+lines.push(`}`);
+for (let k = 1; k <= n; k++) lines.push(`case ${k} { ok := staticcall(${msmGas(k)}, 0x0c, s, ${160 * k}, s, 128) }`);
 lines.push(...store(g1(vk.IC[0]), 's', 128));
 lines.push(`ok := and(ok, staticcall(${ADD_GAS}, 0x0b, s, 256, add(${P}, 768), 128))`);
 lines.push(`ok := and(ok, staticcall(${PAIRING_GAS}, 0x0f, ${P}, 1536, s, 32))`);
@@ -83,8 +100,8 @@ pragma solidity 0.8.39;
 ///         - a public input >= R (the G1MSM precompile takes any 32-byte scalar, so x and x + R would both verify);
 ///         - a point off the curve, outside its prime-order subgroup or not canonically encoded (the MSM and pairing
 ///           precompiles check every point; a failed precompile call is a false result).
-///         Each precompile call is given exactly its EIP-2537 price (MSM ${MSM_GAS}, G1ADD ${ADD_GAS}, pairing ${PAIRING_GAS}),
-///         because a failed call burns all the gas it was given.
+///         Each precompile call is given exactly its EIP-2537 price (MSM by its number of pairs, the inputs that are not 0: at
+///         most ${MSM_GAS}; G1ADD ${ADD_GAS}, pairing ${PAIRING_GAS}), because a failed call burns all the gas it was given.
 contract ${name} {
     /// The BLS12-381 scalar field.
     uint256 internal constant R = ${h(R)};
