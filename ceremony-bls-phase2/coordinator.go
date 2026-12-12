@@ -213,6 +213,15 @@ const FormatZkey = "zkey"
 
 func (c *Coordinator) zkey() bool { return c.state.Format == FormatZkey }
 
+// diskFloor is the free disk an upload must leave behind: Config.MinFree when set, else 12 GiB, or 1 GiB on a zkey chain (its files
+// are megabytes). Called with mu held.
+func (c *Coordinator) diskFloor() int64 {
+	if c.MinFree <= 0 && c.zkey() {
+		return 1 << 30
+	}
+	return c.minFree()
+}
+
 var nameRe = regexp.MustCompile(`^[\x20-\x7e]{1,64}$`)
 
 func (c *Coordinator) path(i int) string { return filepath.Join(c.Dir, fmt.Sprintf("phase2-%d", i)) }
@@ -1153,7 +1162,7 @@ func (c *Coordinator) beginUpload(tok string, length int64) (*ticket, time.Time,
 	if length != c.upSize() {
 		return nil, time.Time{}, refuse(400, fmt.Sprintf("the upload must be exactly %d bytes (the size of a contribution)", c.upSize()), nil)
 	}
-	if free, err := diskFree(c.Dir); err == nil && int64(free) < c.upSize()+c.minFree() {
+	if free, err := diskFree(c.Dir); err == nil && int64(free) < c.upSize()+c.diskFloor() {
 		c.logf("upload: refused, the disk has %d bytes free", free)
 		return nil, time.Time{}, refuse(503, "the coordinator is short of disk space; the operator has been told, try again later", nil)
 	}

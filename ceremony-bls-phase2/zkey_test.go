@@ -308,3 +308,20 @@ func TestZkeyCoordinator(t *testing.T) {
 		t.Fatal("a ptau started a zkey chain")
 	}
 }
+
+// A zkey chain's disk floor is 1 GiB unless the operator sets one; a gnark chain's stays 12 GiB.
+func TestZkeyDiskFloor(t *testing.T) {
+	c := &Coordinator{}
+	c.state.Format = FormatZkey
+	if c.diskFloor() != 1<<30 {
+		t.Fatal(c.diskFloor())
+	}
+	c.MinFree = 5
+	if c.diskFloor() != 5 {
+		t.Fatal("the operator's floor")
+	}
+	g := &Coordinator{}
+	if g.diskFloor() != 12<<30 {
+		t.Fatal(g.diskFloor())
+	}
+}
