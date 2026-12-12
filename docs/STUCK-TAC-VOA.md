@@ -9,50 +9,61 @@ Status: design with tests, no deploy. Entry for [`docs/STUCK-TAC-BOUNTY.md`](STU
 - Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs` (`--inventory` for one provider's notes, §9.6); break-even: [`tools/voa-breakeven.mjs`](../tools/voa-breakeven.mjs)
 - SP1 execution bench (research only): [`contracts/sp1/confidential/provenance-voa/bench/`](../contracts/sp1/confidential/provenance-voa/bench), results in §11
 - V2 moving-frontier successor (Phase 7 research): [`contracts/sp1/confidential/successor-migration-research/src/`](../contracts/sp1/confidential/successor-migration-research/src) (`v2.rs`, `ancestry.rs`, `transition.rs`, `recovery.rs`), Appendix B
-- Nothing else changes: `cxfer-core`, `reflect.rs`, the reflection digest, every verifying key and every contract are untouched.
+- Scope: isolated research crates, tests and tooling; no production guest, deployed contract, legacy reflection digest or verifying key changes.
 
 ## 0. One page
 
-**Proposal.** A successor reflection rule addressing both
-long transfer histories and shielded-pool exits, without
-changing the live protocol or requiring private note openings.
+**Proposal: verify provenance once, commit it, reuse it.**
+A verified-outpoint accumulator (VOA) binds each eligible
+note's outpoint, asset and commitment. One shared consumed-
+outpoint state prevents conflicting use across the reflection
+and pool lanes. The proposal addresses both long transfer
+histories and shielded-pool exits without requiring private
+note openings.
 
-**Long histories.** A verified-outpoint accumulator (VOA)
-commits each verified note's outpoint, asset and commitment.
-Permissionless provenance checkpoints verify up to 256
-transfers per chunk, allowing subsequent burns to stop at
-authenticated anchors rather than repeat the entire history.
-The existing burn-deposit cryptographic verifier is reused.
+**Long histories.** Bounded provenance checkpoints reuse
+the existing burn-deposit verifier, checking at most 256
+transfers per chunk. Later burns can terminate at verified
+anchors rather than repeat the full history back to the etch.
 
-**Pool exits.** A value-blind pool fold verifies shields,
-spends, nullifiers and exit commitments. A complete-block
-scan derives canonical envelope order rather than allowing
-the prover to select carriers. Historical acceptance and
-reflection backing are tracked separately. From a coordinated
-successor activation height, shields require eligible notes
-fresh in the consumed set shared with the fast lane.
-An isolated migration harness preserves the legacy predecessor
-digest and authenticates the successor's versioned state.
+**Pool exits.** A value-blind pool fold checks shields,
+spends, nullifiers, exit commitments and the existing
+pinned Halo2 proofs. Complete-block scanning derives
+canonical envelope order. Historical acceptance and
+reflection backing remain separate conditions.
 
-**V2 successor (Phase 7).** A moving-frontier research successor keeps live reflection advancing while the pool
-scan catches up beneath it, authenticated by one bounded header chain per cycle. It halts on anything it cannot
-decide, keeps successor activation and recovery disabled, and assumes the live reflection, the Ethereum view and the
-relay tip (Appendix B).
+**V2 successor.** Appendix B defines the current migration
+research model: a pinned pool start, a moving live reflection
+frontier and a historical catch-up frontier over shared
+Bitcoin ancestry and consumed-outpoint state.
+
+The historical scan cannot advance past an undecidable
+event. Live reflection can continue under the modeled
+authentication assumptions. Successor activation and
+recovery authorization remain disabled.
+
+Earlier migration sketches are retained as research history;
+Appendix B supersedes their migration-specific assumptions.
 
 **Historical evidence.** The December 3 index identified
-129 over-limit candidates among 3,922 unspent notes.
-Checkpointing projects a reduction from 368 to 239 stranded
-notes (35.1%), excluding pool-exit recovery. A separate
-structural pool survey at height 978,728 found no backing
-boundary under its assumptions: 198 shield inputs were
-structurally provable, nine required checkpoints, and all
-158 observed exits preceded any identified boundary.
-Neither survey cryptographically verifies the full history
-or measures recoverable TAC value.
+129 structural long-history candidates among 368 stranded
+notes. Checkpointing projects a reduction to 239 stranded
+notes (35.1%), excluding pool-exit recovery.
+
+A separate structural survey at height 978728 identified
+207 shield inputs and 158 historical exits. Of those shield
+inputs, 198 were structurally provable and nine required
+checkpoints. No backing boundary was identified under the
+survey assumptions.
+
+Targeted checks matched 389 cached transaction witnesses
+across 287 selected Bitcoin blocks. These observations
+are not exhaustive cryptographic replay or proof of
+recoverable TAC value. See Appendix B.4.
 
 **Provider outcome.** With 50,000 TAC initially on Ethereum,
-100 TAC per bridge, representative equal-value receipts,
-no fees or screening, and immediate successful rebalancing:
+100 TAC per bridge, equal-value receipts, zero fees or
+screening, and immediate eligible rebalancing:
 
 | Bridges | BTC today | ETH today | BTC successor | ETH successor |
 | ---: | ---: | ---: | ---: | ---: |
@@ -60,41 +71,61 @@ no fees or screening, and immediate successful rebalancing:
 | 100 | 938.30 | 49,061.70 | 609.38 | 49,390.62 |
 | 500 | 4,691.48 | 45,308.52 | 3,046.91 | 46,953.09 |
 
-The model restores 1,644.57 TAC of usable liquidity after
-500 bridges. With only 200 TAC initial liquidity, modeled
-settlement capacity increases from 11 to 17 bridges.
-These are hypothetical expected-value outcomes, not observed
-provider balances or guaranteed returns. See section 9.4.
+The modeled Ethereum-side liquidity improvement after
+500 bridges is 1,644.57 TAC, excluding pool-exit recovery.
+With 200 TAC initial liquidity, modeled settlement capacity
+increases from 11 to 17 bridges.
 
-**Execution costs.** The isolated provenance benchmark
-reports a 31.4-fold execution-cycle reduction for a
-two-transfer anchored burn versus a 256-transfer walk,
-excluding initial checkpoint costs. The over-limit population
-catch-up projects to 9.313 billion execution cycles.
-Measured aggregate guest execution at n=16 uses 46.66 million
-cycles, 82.3% fewer than sixteen separate single-proof runs.
-These are execution measurements and derived projections,
-not proving prices or end-to-end reflection costs.
+These are hypothetical outcomes, not observed provider
+balances or guaranteed recoveries. See section 9.4.
 
-**Validation.** The authentic 258-transfer fixture exercises
-checkpoint recovery and corrupted witnesses. The research
-suites hold 130 passing regression tests after the Phase 6
-remediation (A.4). The Phase 5 mutation campaign (76 of 78
-detected) applies to the previous revision and has not been
-rerun on the Phase 6 changes.
+**Execution measurements.** The isolated SP1 benchmark
+reports 31.4-fold fewer execution cycles for a two-transfer
+anchored burn than a 256-transfer walk, excluding the
+initial checkpoint cost.
 
-**Limitations.** This is a design with tests, not a deployed
-recovery mechanism. A2 is Track B's pool transition in native
-research code; neither is linked into the reflection guest.
-Wrapped aggregate verification inside the successor is
-unimplemented, so a well-formed historical aggregate and an
-unknown shield input halt the scan. The successor shield and
-aggregate rules require synchronized pool adoption. The pool
-start height is supplied at migration, and the fast lane's
-own block scan is not modelled. Production resource bounds,
-full historical cryptographic replay, proof generation,
-settlement costs and actual recoverable TAC amounts remain
-unverified.
+Aggregate guest execution at n=16 uses 46.66 million
+cycles, 82.3% fewer than sixteen separate executions.
+The projected population catch-up cost is 9.313 billion
+execution cycles. None is a measurement of proving prices
+or end-to-end settlement costs.
+
+**Validation evidence.**
+
+- The authentic 258-transfer fixture exercises checkpoint
+  verification and corrupted-witness rejection.
+- Phase 6 independently reproduced 194 regression tests.
+- Phase 7 reports 258 total tests and a subsequent focused
+  84-check validation. These counts overlap and are not
+  additive. See Appendix B.5.
+- [Phase 8 portability](../contracts/sp1/confidential/provenance-voa/bench/portability/README.md):
+  SP1 and Ziren execution produced identical public values
+  and rejected corrupted witnesses. Native Ziren proof
+  generation was not completed.
+- [Phase 10 mainnet regression](../contracts/sp1/confidential/btc-pool-fold/tests/fixtures/phase10-historical-exit/README.md):
+  the original issue #92 Halo2 proof verifies against a
+  replay-derived historical root. Bitcoin transaction and
+  witness inclusion, exit binding and a subsequent spend
+  of the exact exit are verified against an externally
+  anchored header chain. The offline native regression
+  passed in an operator-reported 41.15 seconds.
+
+Phase 10 is negative recovery evidence: valid historical
+pool-exit proof evidence alone cannot authorize recovery.
+
+**Limitations.** This is a tested design, not a deployed
+recovery mechanism. Independent historical pool backing,
+nullifier freshness, positive exit eligibility, wrapped
+aggregate verification, and production reflection,
+Ethereum, relay and settlement authentication remain open.
+
+The consumed-outpoint state is not a Bitcoin UTXO set.
+Recovery requires additional authenticated evidence.
+
+Resource bounds, actual recovery amounts and end-to-end
+proving and settlement costs remain unverified. No deployed
+contract, production guest, verifying key or provider
+message changes.
 
 ## 1. Why the walk stops
 
@@ -229,6 +260,8 @@ as one provenance blob. In one batch, checkpoint 1 ingests transfers 1–200 fro
 walks 2 transfers from an anchor at transfer 256.
 
 ## 6. Wiring for a successor generation
+
+> Earlier successor wiring sketch. Appendix B defines the later V2 migration model and supersedes conflicting migration assumptions in this section.
 
 ### 6.0 What the crate trusts
 
