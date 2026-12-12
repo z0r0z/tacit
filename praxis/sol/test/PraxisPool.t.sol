@@ -37,12 +37,13 @@ interface IToken {
 contract StandInToken {
     address public immutable MINTER;
     uint8 public constant decimals = 18;
-    string public constant symbol = "txBTC";
+    string public symbol;
     uint256 public totalSupply;
     mapping(address => uint256) public balanceOf;
 
-    constructor(address minter) {
+    constructor(address minter, string memory symbol_) {
         MINTER = minter;
+        symbol = symbol_;
     }
 
     function mint(address to, uint256 amount) external {
@@ -90,7 +91,7 @@ contract StandInFactory {
         id = deriveAssetId(etcher, salt, symbol, decimals, cid);
         bytes32 slot = keccak256(abi.encode(id, minter));
         require(made[slot] == address(0));
-        made[slot] = token = address(new StandInToken(minter));
+        made[slot] = token = address(new StandInToken(minter, symbol));
     }
 }
 
@@ -622,7 +623,7 @@ contract PraxisPoolTest {
 
     function test_the_token_is_canonical_and_the_pool_s_alone() public {
         require(token.MINTER() == address(pool) && token.decimals() == 18, "the pool's, 18 decimals");
-        require(keccak256(bytes(token.symbol())) == keccak256("txBTC"), "symbol");
+        require(keccak256(bytes(token.symbol())) == keccak256("txBTC2"), "symbol");
         require(SIZE * pool.UNIT_SCALE() == LOCKFUL, "1e10 to a sat");
         fill(ALICE, ONE);
         vm.expectRevert();
@@ -639,7 +640,7 @@ contract PraxisPoolTest {
 
     function test_a_token_etched_first_is_taken_up() public {
         address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
-        (, address early) = factory.etchCanonical(next, bytes32(0), next, "txBTC", 18, bytes32(0));
+        (, address early) = factory.etchCanonical(next, bytes32(0), next, "txBTC2", 18, bytes32(0));
         PraxisPool second = deployPool(makerList());
         require(address(second) == next && address(second.token()) == early, "taken up");
     }

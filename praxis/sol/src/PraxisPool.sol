@@ -68,7 +68,9 @@ interface ICanonicalToken {
 /// - The encryption, which is new, and the Groth16 key behind its statement: a single-party DEV key on BLS12-381 until
 ///   the BLS12-381 ceremony seals (praxis/STATEMENT-v2.md). Whoever made a dev key can open every lock made for it.
 contract PraxisPool {
-    string private constant SYMBOL = "txBTC";
+    /// the token of v2 locks (BLS12-381, praxis/STATEMENT-v2.md): a symbol of its own, so it is never taken for the
+    /// v1 pools' "txBTC". The canonical factory names every token "Tacit Token"; the symbol is the asset's identity.
+    string private constant SYMBOL = "txBTC2";
     /// token units to a satoshi: 8 decimals on Bitcoin, 18 here
     uint256 public constant UNIT_SCALE = 1e10;
     /// the most makers a pool takes; listing adds one point per maker
