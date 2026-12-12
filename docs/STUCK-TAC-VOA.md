@@ -1320,3 +1320,31 @@ soundness.
 
 See [the reproducible experiment](../contracts/sp1/confidential/provenance-voa/bench/portability/README.md)
 for dependency pins, measurements, fixtures and limitations.
+
+## Appendix D — Historical mainnet pool-exit evidence
+
+The historical withdrawal referenced in issue #92 was
+verified using the native pinned Halo2 verifier against
+a reconstructed replay-service root of 580 leaves at
+Bitcoin height 977243.
+
+The regression verifies the original carrier's TXID,
+BIP141 witness commitment, exit script, commitment
+binding, and original 2080-byte Halo2 proof.
+
+A subsequent transaction in block 977279 spends the
+exact exit outpoint from block 977247. Both transactions
+are bound to a linked 33-header chain terminating at
+an externally supplied Bitcoin block anchor.
+
+Corrupted proofs, substituted roots, corrupted witness
+paths and invalid spending inclusion paths are rejected.
+
+The offline regression demonstrates why a valid historical
+withdrawal must not automatically authorize recovery.
+
+Historical pool-wide backing, nullifier freshness and
+positive recovery eligibility remain unproven.
+Recovery authorization remains disabled.
+
+See [fixture documentation](../contracts/sp1/confidential/btc-pool-fold/tests/fixtures/phase10-historical-exit/README.md).
