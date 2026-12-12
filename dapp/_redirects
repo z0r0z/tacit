@@ -36,6 +36,8 @@
 /crowd    /crowd/    301
 /quantum    /quantum/    301
 /starfish    /starfish/    301
+/starfish/docs    /starfish/docs/    301
+/zombi    /zombi/    301
 /gov    /gov/    301
 /nodes    /nodes/    301
 /sats    /sats/    301

@@ -366,6 +366,14 @@ async function claim(kind, address, btn, to = '') {
     if (to !== '') {
       btn.textContent = 'Looking it up…'; dest = (await identify(to)).address;
       if (NO_SEND.includes(dest)) throw new Error('TAC sent to that address could not be recovered. Use another address.');
+      // a name is sent to only on a second press, once the address it points at has been shown and is still the same
+      const seen = `${to.trim().toLowerCase()}>${dest}`;
+      if (!/^0x[0-9a-fA-F]{40}$/.test(to.trim()) && btn.dataset.confirmed !== seen) {
+        const before = btn.dataset.confirmed?.startsWith(`${to.trim().toLowerCase()}>`);
+        btn.dataset.confirmed = seen; btn.textContent = label;
+        say(`<p class="note-claim st ${before ? 'warn' : 'mute'}">${esc(to.trim())} ${before ? 'now points at' : 'is'} <b>${esc(dest)}</b>. Check it, then press again.</p>`);
+        return;
+      }
     }
     await signedIn(address);
     btn.textContent = 'Confirm in your wallet…'; react('think');
@@ -753,6 +761,7 @@ input.addEventListener('keydown', (e) => { if (e.key === 'Escape' && input.value
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/^(input|textarea|select)$/i.test(document.activeElement?.tagName || '') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); input.focus(); input.select(); } });
 $('#f').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(pause); run(input.value); });
 document.addEventListener('submit', (e) => { if (e.target.id === 'to-f') e.preventDefault(); });
+document.addEventListener('input', (e) => { if (e.target.id === 'to-q') { const b = $('#to-f [data-claim]'); if (b) delete b.dataset.confirmed; } });
 
 document.addEventListener('click', async (e) => {
   const chip = e.target.closest('[data-q]'), cp = e.target.closest('[data-copy]'), cl = e.target.closest('[data-claim]');

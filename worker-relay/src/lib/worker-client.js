@@ -214,13 +214,14 @@ export async function confidentialWake(secs) {
 }
 // The open board as anyone reads it: [{ jobId, type, status, posted, publicValues, proof, memos, openSince, expiresAt,
 // feeUsd, feeAsset }], oldest first. An older API without the board answers nothing.
-// TacitGasRelay's order board (worker/src/gas-relay-queue.js): the open orders, and clearing one the contract reports used.
-export async function gasOrders(limit = 20) {
+// TacitGasRelay's order board (worker/src/gas-relay-queue.js): the open orders, and clearing one the contract reports used. Both boards answer at most
+// 50 orders a read (worker/src/index.js) and take no offset, so the relay asks for that many.
+export async function gasOrders(limit = 50) {
   const r = await getJson(`/gas/orders?limit=${limit}`);
   return Array.isArray(r.orders) ? r.orders : [];
 }
 export const gasClear = (x) => postJson('/gas/done', { id: x.id, payer: x.order.payer, nonce: x.order.nonce });
-export async function shopOrders(limit = 20) {
+export async function shopOrders(limit = 50) {
   const r = await getJson(`/shop/orders?limit=${limit}`);
   return Array.isArray(r.orders) ? r.orders : [];
 }

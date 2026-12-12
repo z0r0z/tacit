@@ -52,3 +52,16 @@ test('the relay sends its own open jobs first, oldest first, then a posted proof
   assert.equal(pickOpen([job({ jobId: 'z', type: 'wraptransfer' })], opts), null);
   assert.equal(pickOpen([], opts), null);
 });
+
+test('a posted proof\'s fee is checked against its estimated gas, with the limit\'s fifth and the margin', async () => {
+  const { feeCoversSettle } = await import('../src/lib/open-board.js');
+  const gwei = 10n ** 9n;
+  // 600k gas at 1 gwei = 6e14; with a 20% margin, 7.2e14
+  assert.equal(feeCoversSettle({ feeWei: 600_000n * gwei, gas: 600_000n, gasPrice: gwei }), true);
+  assert.equal(feeCoversSettle({ feeWei: 600_000n * gwei - 1n, gas: 600_000n, gasPrice: gwei }), false);
+  assert.equal(feeCoversSettle({ feeWei: 720_000n * gwei - 1n, gas: 600_000n, gasPrice: gwei, marginBps: 2000n }), false);
+  // the same fee does not cover a proof padded to 3M gas
+  assert.equal(feeCoversSettle({ feeWei: 864_000n * gwei, gas: 3_000_000n, gasPrice: gwei }), false);
+  // a floor on the total tip is added to the cost
+  assert.equal(feeCoversSettle({ feeWei: 600_000n * gwei, gas: 600_000n, gasPrice: gwei, tipTotalWei: 10n ** 12n }), false);
+});

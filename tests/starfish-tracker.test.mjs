@@ -48,7 +48,7 @@ test('Published and Landed decode into a row with counts and forced deltas', asy
   assert.equal(rows.length, 2);
   assert.equal(rows[0].height, 1); assert.equal(rows[0].forced, 0);
   assert.equal(rows[1].spends, 5); assert.equal(rows[1].exits, 2); assert.equal(rows[1].forced, 3); assert.equal(rows[1].skipped, 2); assert.equal(rows[1].time, 5600);
-  assert.deepEqual(C.totals(rows), { blocks: 2, spends: 8, notes: 10, deposits: 2, exits: 3, forced: 3, unread: 0 });
+  assert.deepEqual(C.totals(rows), { blocks: 2, spends: 8, notes: 10, deposits: 2, exits: 3, fees: 0, forced: 3, unread: 0 });
 });
 
 test('a log\'s blockNumber, a hex string from a node, is a number in the decoded landing and block', () => {
@@ -148,6 +148,24 @@ test('a decoded block carries its volume into the row, and a landing shares no g
   assert.deepEqual(rows.map((r) => r.gas), [null, null]);
 });
 
+test('an exit record paid to the block\'s own lander is its tip, not a user exit (as every pilot block shows)', async () => {
+  // block 3 of the pilot: one tip to the leader (Landed.by) and one user exit to another address
+  const by = '0x' + w(0xabc).slice(24), other = (asset, amount) => w(asset) + w(amount) + w(0xf24a);
+  const pv = pubWords({ 12: 1000n }), L = { ...lists(1, 0, 2), exits: exitRec(1, 19700) + other(1, 134000) };
+  const p = C.decodePublished(pubLog(1, pv, L));
+  assert.deepEqual(p.outs.map((o) => [o.asset, o.amount, o.to]), [[0, 19700n, by], [0, 134000n, '0x' + w(0xf24a).slice(24)]]);
+  const [r] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, C.compact(p)]]), new Map(), sha);
+  assert.equal(r.exits, 1); assert.equal(r.fees, 1);
+  assert.deepEqual(r.vol.out, [134000n, 0n, 0n, 0n]); assert.deepEqual(r.vol.fee, [19700n, 0n, 0n, 0n]);
+  const s = C.statsOf([r]);
+  assert.equal(s.exits, 1); assert.equal(s.fees, 1); assert.deepEqual(s.volume.fee, [19700n, 0n, 0n, 0n]);
+  assert.deepEqual(C.flowRows(s.volume, null).map((x) => [x.out, x.fee]), [['0.0013', '0.0001'], ['0', '0'], ['0', '0'], ['0', '0']]);
+  // a block kept from before this split (no recipients) still reads as it did
+  const old = { ...C.compact(p) }; delete old.outs; old.outs = null;
+  const [r0] = await C.foldBlocks([C.decodeLanded(landLog(1, pv))], new Map([[1, old]]), new Map(), sha);
+  assert.equal(r0.exits, 2); assert.equal(r0.fees, 0);
+});
+
 test('median: odd, even, one, none, and numbers only', () => {
   assert.equal(C.median([5, 1, 3]), 3);
   assert.equal(C.median([4, 1, 3, 10]), 3.5);
@@ -162,7 +180,7 @@ test('statsOf with no blocks gives zero counts and null for everything that need
     assert.equal(s.blocks, 0); assert.equal(s.spends, 0); assert.equal(s.unread, 0);
     for (const k of ['spendsAvg', 'spendsMax', 'depositsAvg', 'exitsAvg', 'gapMedian', 'gapAvg', 'gasAvg', 'gasMax', 'gasPerSpend', 'lastTime']) assert.equal(s[k], null, k);
     assert.equal(s.gaps, 0); assert.equal(s.gasBlocks, 0);
-    assert.deepEqual(s.volume, { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] });
+    assert.deepEqual(s.volume, { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n], fee: [0n, 0n, 0n, 0n] });
   }
 });
 
@@ -227,19 +245,19 @@ test('statTiles: 0 blocks shows dashes, 1 block shows the proof legs where a gap
   const one = C.statsOf([row(1, 5000, { spends: 3, gas: 1_500_000 })]), t1 = C.statTiles(one, { height: 1, queued: 0, queueDone: 0, lastLanded: 5000 }), o = by(t1);
   assert.ok(clean(t1));
   assert.equal(o.blocks.value, '1'); assert.equal(o.blocks.since, 5000); assert.equal(o.blocks.sub, 'last block ');
-  assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, 'avg 3, max 3 per block');
-  assert.equal(o.legs.value, '2 of 2'); assert.equal(o.proofs.value, '2'); assert.equal(o.proofs.sub, 'two on Ethereum per block'); assert.ok(!o.legs.dim);
-  assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, 'max 1,500,000'); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, 'over 1 landing');
+  assert.equal(o.spends.value, '3'); assert.equal(o.spends.sub, '');
+  assert.equal(o.legs.value, '2 of 2'); assert.equal(o.proofs.value, '2'); assert.equal(o.proofs.sub, ''); assert.ok(!o.legs.dim);
+  assert.equal(o.gas.value, '1,500,000'); assert.equal(o.gas.sub, ''); assert.equal(o.gasSpend.value, '500,000'); assert.equal(o.gasSpend.sub, '');
   const noGas = by(C.statTiles(C.statsOf([row(1, 5000, { gas: null })]), {}));
   assert.equal(noGas.gas.value, 'n/a'); assert.equal(noGas.gasSpend.value, 'n/a'); assert.ok(clean(Object.values(noGas)));
 
   const many = C.statsOf([row(1, 1000, { spends: 1 }), row(2, 1900, { spends: 5, deposits: 2 }), row(3, 3100, { spends: 3, exits: 1 })]);
   const t3 = C.statTiles(many, { height: 3, queued: 9, queueDone: 4, lastLanded: 3100 }), m = by(t3);
   assert.ok(clean(t3));
-  assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, 'avg 3, max 5 per block');
-  assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, 'avg 1.3 per block'); assert.equal(m.exits.sub, 'avg 0.3 per block');
-  assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, 'avg 17m 30s');                 // gaps 900 and 1200
-  assert.equal(m.proofs.value, '6'); assert.equal(m.proofs.sub, 'two on Ethereum per block');       // two verifiers per landed block
+  assert.equal(m.blocks.value, '3'); assert.equal(m.spends.value, '9'); assert.equal(m.spends.sub, '');
+  assert.equal(m.deposits.value, '4'); assert.equal(m.deposits.sub, ''); assert.equal(m.exits.sub, '');
+  assert.equal(m.gap.value, '17m 30s'); assert.equal(m.gap.sub, ''); assert.equal(m.gap.label, 'median time between blocks');                 // gaps 900 and 1200
+  assert.equal(m.proofs.value, '6'); assert.equal(m.proofs.sub, '');       // two verifiers per landed block
   assert.equal(by(C.statTiles(many, { height: 40 })).blocks.value, '40');                              // the chain's own count when more blocks landed than were read
 });
 
@@ -327,8 +345,8 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(/SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands/.test(pillars));
   assert.ok(/A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one/.test(pillars));
   assert.ok(/<h2>Regenerative by design<\/h2>/.test(pillars));
-  assert.ok(/A chain can retire to a successor with new cryptography, the way a starfish regrows an arm\. Notes move across in one spend that shows only each asset's total/.test(pillars));
-  assert.ok(/Post an exit straight to Ethereum and every block must take it in order\. If a chain ever stops serving its users, anyone can open the exodus and each note withdraws on its own/.test(pillars));
+  assert.ok(/A chain can retire to a successor with new cryptography, the way a starfish regrows an arm\. Notes move across in one private spend, exits stay open, and history stays on Ethereum/.test(pillars));
+  assert.ok(/Post an exit straight to Ethereum and every block must take it in order\. If a chain ever stops, anyone can open the exodus and each note withdraws on its own/.test(pillars));
   assert.ok(!/exit in and walk out/.test(html));
   assert.ok(!/hash functions alone/.test(html));
   // the notes are static markup, drawn with the first paint, not by the tracker script
@@ -344,17 +362,32 @@ test('the docs page names the deployed chain and keeps to what the contracts do'
   // every page of the product speaks as the live chain it is: no waiting words, no pre-launch tag
   const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   for (const [name, text] of [['tracker page', page], ['docs page', docs]]) assert.ok(!/stalled|\bslow\b|pre-launch|not finished|Do not treat/i.test(text), name);
-  // the links the docs page offers all point at the public repository or back into the app
-  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/)/.test(m[1]), m[1]);
+  // the links the docs page offers point at the public repository, back into the app, or at a deployed contract on Etherscan or Sourcify
+  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(m[1]), m[1]);
+  // every deployed contract in the docs is the one the tracker names, with both links
+  for (const c of TRACKER.contracts) { assert.ok(docs.includes(`https://etherscan.io/address/${c.addr}#code`), c.name); assert.ok(docs.includes(`https://repo.sourcify.dev/1/${c.addr}`), c.name); }
 });
 
 test('the hero copy is short and says only what the contracts do', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
   assert.equal(h1, 'Tacit Starfish is private, yield-bearing DeFi on Ethereum.');
-  assert.equal(root, 'Quantum-resistant hash-based STARKs, batched to be affordable on mainnet today. Deposit ETH, TAC, DAI or wstETH and earn on every spend. Regenerative by design: when cryptography moves on, notes move to a successor chain privately.');
+  assert.equal(root, 'Hash-based STARK proofs, batched to be affordable on mainnet. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
   assert.equal(desc, og);
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
   assert.ok(!/separate chains/.test(html));
+});
+
+test('the median time between blocks follows the most recent landings, so one long wait ages out (and says so in its label)', () => {
+  const at = (h, t) => ({ height: h, time: t, spends: 1, deposits: 0, exits: 0, forced: 0 });
+  // gaps (minutes): 40, 40, 546, 35, 36, 34, 35 -> the last five are 546, 35, 36, 34, 35
+  const gapsMin = [40, 40, 546, 35, 36, 34, 35]; let t = 0; const rows = [at(1, 0)];
+  gapsMin.forEach((g, i) => { t += g * 60; rows.push(at(i + 2, t)); });
+  const s = C.statsOf(rows);
+  assert.equal(s.gaps, 7); assert.equal(s.gapWindow, C.GAP_WINDOW); assert.equal(s.gapMedian, 35 * 60);          // median of 546, 35, 36, 34, 35 (sorted 34, 35, 35, 36, 546)
+  const g = C.statTiles(s, { height: 8 }).find((x) => x.key === 'gap');
+  assert.equal(g.label, `median time between blocks, last ${C.GAP_WINDOW}`); assert.equal(g.sub, '');
+  const few = C.statTiles(C.statsOf(rows.slice(0, 4)), { height: 4 }).find((x) => x.key === 'gap');       // 3 gaps: all of them are read, so no window is named
+  assert.equal(few.label, 'median time between blocks');
 });

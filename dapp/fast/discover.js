@@ -15,7 +15,7 @@ export const reverseTermsOf = (r) => ({
 });
 
 // Every provider there is to bridge with: the ones that serve HTTP (checked against the key the page pins for each) and the ones on the
-// boards (their ads, checked). One entry for each provider key, the one that serves HTTP first.
+// boards (their ads, checked). One entry for each provider key, the one that serves HTTP first (reached through its board ad when it has one).
 // What a provider swaps is named by its ad (or its /info): the asset it takes on Bitcoin and the one it pays in the pool. The bridge page lists only providers of TAC for TAC
 // (the default `assets`), so a provider of another pair on the same board (Bitcoin for ETH, dapp/fastbridge-pair.js) is never taken for one that bridges TAC, with its
 // amounts read in the wrong unit; a page of another pair names its own. A provider that names no asset (an ad from before they were named) is taken as TAC's.
@@ -57,6 +57,14 @@ export async function discoverProviders({ providers = [], boards = [], fetchImpl
       }
     } catch { /* a board that does not answer has no providers here */ }
   }));
+  // A provider that serves HTTP and also has a checked ad on a board under the same key and assets keeps its HTTP terms and its `http` mark,
+  // and is called through the board's mailbox (the request sealed to its gateway), so a swap's calls do not go from the browser to its host.
+  for (const h of out) {
+    if (!h.http) continue;
+    const twin = out.find((m) => m.ref.kind === 'mailbox' && bare(m.ref.claimPub) === bare(h.ref.claimPub) && m.ref.gateway
+      && m.assets.btcAsset === h.assets.btcAsset && m.assets.evmAsset === h.assets.evmAsset);
+    if (twin) h.ref = { ...twin.ref };
+  }
   const seen = new Set();
   const list = out.sort((a, b) => (b.http ? 1 : 0) - (a.http ? 1 : 0)).filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)));
   // (list.reached: false when there was something to ask and nothing answered; not enumerable, so the list reads as before everywhere else)

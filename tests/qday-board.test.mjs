@@ -135,7 +135,7 @@ const ok = (name) => { n++; console.log('ok', name); };
   assert.ok(!('addr' in j.top.find((e) => e.n === 'anon')), 'no address is fine: it is optional');
   ok('an address is shown only when it is a real one, and is never required');
 }
-{ // a later post under the same name updates who it is posting as now, without ever moving the kept best score
+{ // a later post under the same name moves the shown address only with a run that beats or ties the kept best, and never moves the kept best score
   const env = { REGISTRY_KV: kv() };
   const best = play(SEED, { sweep: 50 });
   const addrA = '0x' + '2'.repeat(40), addrB = '0x' + '3'.repeat(40);
@@ -149,8 +149,13 @@ const ok = (name) => { n++; console.log('ok', name); };
   j = await (await post(env, { seed: SEED, name: 'returning', addr: addrB, log: worse.log })).json(); // worse again, from a different address
   e = j.top.find((x) => x.n === 'returning');
   assert.equal(e.s, best.S.score, 'a worse run still does not move the kept score');
-  assert.equal(e.addr, addrB, 'the address shown moves to wherever the name is posting from now');
-  ok('a repost refreshes the shown address without ever lowering the kept score');
+  assert.equal(e.addr, addrA, 'a weaker run does not move the address shown next to the name');
+  j = await (await post(env, { seed: SEED, name: 'returning', addr: addrB, log: best.log })).json(); // the kept best again (a tie), from a different address
+  e = j.top.find((x) => x.n === 'returning');
+  assert.equal(e.s, best.S.score);
+  assert.equal(e.addr, addrB, 'a run that ties the kept best moves the address shown');
+  assert.equal(j.allTop.find((x) => x.n === 'returning').addr, addrB);
+  ok('a repost moves the shown address only with a run at least as good, and never lowers the kept score');
 }
 { // several posts landing at once all make it onto both boards: none is lost to another's read-then-write
   const env = { REGISTRY_KV: kv() };

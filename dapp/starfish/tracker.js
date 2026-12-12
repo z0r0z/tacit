@@ -5,11 +5,11 @@
 import { TRACKER } from '/starfish/tracker-config.js?cb=b5fb8233';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
-  fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, stageOf, pipsOf, statsOf, statTiles, flowRows, pendingText,
-  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles,
-} from '/starfish/tracker-core.js?cb=d3f44e59';
+  fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
+  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt,
+} from '/starfish/tracker-core.js?cb=06a3e37b';
 // preload-later:begin
-for (const u of ["/private-route.js?cb=9a20546c","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=381c7733","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=d03048d8","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const root = document.getElementById('sf-tracker');
@@ -29,19 +29,34 @@ function mark(size) {          // the punk starfish, inline
   const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', 16); c.setAttribute('cy', 16); c.setAttribute('r', 2.2); c.setAttribute('fill', '#39ff9c');
   s.append(p, c); return s;
 }
-const STAGES = ['submitted', 'batched', 'proved on two legs', 'landed on Ethereum'];
 
-function meters(assets, held) {
-  const tv = el('div', 'sft-tvl');
-  const head = el('div', 'sft-asset-head'); head.setAttribute('aria-hidden', 'true'); head.append(el('span', null, 'asset'), el('span', null, 'balance'), el('span', null, 'cap')); tv.append(head);
-  assets.forEach((a) => {
-    const row = el('div', 'sft-asset'), pct = held ? capPct(a.inChain, a.cap) : 0;
-    const cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
-    const bar = el('span', 'bar'); bar.style.setProperty('--w', pct + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${a.name} ${pct.toFixed(1)} percent of cap`);
-    row.append(el('b', null, a.name), el('span', 'amt', held ? fmtUnits(a.inChain, 4) : '0'), el('span', 'cap', 'cap ' + cap), bar);
-    tv.append(row);
+// One row per asset: what the pool holds against its cap, what blocks have taken in and paid out (user exits apart from the tips paid to the leader that
+// landed each block), what waits to land, and what a share has earned. Every figure is read from the chain (the pool and caps at the pinned block, the flows
+// from the blocks read, the share price from the pool and share counts the last block left).
+function assetTable(d, wait) {
+  const s = statsOf(wait ? [] : d.rows), assets = d.assets;
+  const flows = flowRows(wait ? null : s.volume, !wait && assets.some((a) => a.pending != null) ? assets.map((a) => a.pending) : null), earn = yieldTiles(wait ? null : assets);
+  const t = el('div', 'sft-assets'); t.setAttribute('role', 'table'); t.setAttribute('aria-label', 'assets in the pool');
+  const cols = ['asset', 'in the pool', 'deposited', 'exited', 'leader tips', 'waiting', 'earned'];
+  const head = el('div', 'sft-arow sft-ahead'); head.setAttribute('role', 'row');
+  for (const h of cols) { const c = el('span', null, h); c.setAttribute('role', 'columnheader'); head.append(c); }
+  t.append(head);
+  assets.forEach((a, i) => {
+    const row = el('div', 'sft-arow'); row.setAttribute('role', 'row'); row.dataset.asset = a.name;
+    const name = el('b', 'sft-aname', a.name); name.setAttribute('role', 'rowheader');
+    const pct = wait ? 0 : capPct(a.inChain, a.cap), cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
+    const pool = el('span', 'sft-apool'); pool.setAttribute('role', 'cell');
+    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${a.name} ${pct.toFixed(1)} percent of its cap`);
+    pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)), el('span', 'cap', 'of ' + cap), bar);
+    row.append(name, pool);
+    const f = flows[i], e = earn[i];
+    [['deposited', f.dep], ['exited', f.out], ['leader tips', f.fee], ['waiting', f.wait]].forEach(([k, v]) => { const c = el('span', 'num' + (v === '0' || v === '--' ? ' zero' : ''), v); c.dataset.k = k; c.setAttribute('role', 'cell'); row.append(c); });
+    const g = el('span', 'num earn' + (e.dim ? ' zero' : '')); g.dataset.k = 'earned'; g.setAttribute('role', 'cell'); g.append(el('span', null, e.value));
+    if (!e.dim) g.append(el('small', null, e.sub.replace(' ' + a.name, '')));     // the row already names the asset
+    row.append(g);
+    t.append(row);
   });
-  return tv;
+  return t;
 }
 
 function stripOf(d, rows, ghost) {
@@ -53,7 +68,11 @@ function stripOf(d, rows, ghost) {
     b.append(el('b', null, '#' + r.height));
     if (bad) b.append(el('span', 'dim', r.mismatch ? 'log does not match the landing' : 'lists not read'));
     else {
-      b.append(el('span', null, `${r.spends} spend${r.spends === 1 ? '' : 's'}`));
+      const parts = el('span', 'parts');
+      parts.append(el('span', null, plural(r.spends, 'spend', 'spends')));
+      if (r.deposits) parts.append(el('span', 'in', '+' + r.deposits + ' in'));
+      if (r.exits) parts.append(el('span', 'out', r.exits + ' out'));
+      b.append(parts);
       const pips = el('span', 'pips'); pips.setAttribute('aria-label', 'accepted by ' + d.legs.map((l) => l.name).join(' and '));
       for (const p of pipsOf(d.legs)) { const x = el('i', 'pip' + (p.lit ? ' lit' : '')); x.title = p.name; pips.append(x, el('em', null, p.name === 'Ziren' ? 'hash' : p.name)); }
       b.append(pips);
@@ -71,23 +90,9 @@ function ageSpan(since, now) { const a = el('span', null, ageText(now - since) +
 const chainLinks = () => {
   const ln = el('span', 'sft-links');
   const a = el('a', 'tx', short(TRACKER.chain)); a.href = `${TRACKER.explorer}/address/${TRACKER.chain}#code`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = TRACKER.chain;
-  const v = el('a', 'tx', 'source'); v.href = `${TRACKER.sourcify}/${TRACKER.chain}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
+  const v = el('a', 'tx', 'Sourcify'); v.href = `${TRACKER.sourcify}/${TRACKER.chain}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
   ln.append('chain contract ', a, ' / ', v); return ln;
 };
-function flowTable(s, assets) {
-  const t = el('div', 'sft-flow'); t.setAttribute('role', 'table'); t.setAttribute('aria-label', 'deposited, exited and waiting, by asset');
-  const head = el('div', 'sft-flow-row sft-flow-head'); head.setAttribute('role', 'row');
-  for (const h of ['asset', 'deposited', 'exited', 'waiting']) { const c = el('span', null, h); c.setAttribute('role', 'columnheader'); head.append(c); }
-  t.append(head);
-  for (const r of flowRows(s.volume, (assets || []).some((a) => a.pending != null) ? assets.map((a) => a.pending) : null)) {
-    const row = el('div', 'sft-flow-row'); row.setAttribute('role', 'row');
-    const name = el('b', null, r.name); name.setAttribute('role', 'rowheader');
-    row.append(name);
-    for (const v of [r.dep, r.out, r.wait]) { const c = el('span', 'amt' + (v === '0' || v === '--' ? ' zero' : ''), v); c.setAttribute('role', 'cell'); row.append(c); }
-    t.append(row);
-  }
-  return t;
-}
 function statsPanel(d, wait) {
   const s = statsOf(wait ? [] : d.rows), none = s.blocks === 0, sec = el('div', 'sft-sec sft-statsec');
   sec.append(el('h3', null, 'block stats'));
@@ -97,8 +102,12 @@ function statsPanel(d, wait) {
     sec.append(lede);
     if (!wait) { const ln = el('p', 'sft-statlinks'); ln.append(chainLinks()); sec.append(ln); }
   }
-  const grid = el('div', 'sft-stats' + (none ? ' idle' : ''));
-  for (const t of statTiles(s, wait ? {} : { height: d.height, queued: d.queued, queueDone: d.queueDone, lastLanded: d.lastLanded })) {
+  const grid = el('div', 'sft-stats sft-stats6' + (none ? ' idle' : ''));
+  // the blocks and median tiles are in the headline row; the land gas counts only the landing transaction, so it says what settles before it
+  const tiles = statTiles(s, wait ? {} : { height: d.height, queued: d.queued, queueDone: d.queueDone, lastLanded: d.lastLanded }).filter((x) => !['blocks', 'gap', 'legs', 'gasSpend'].includes(x.key));
+  tiles.splice(3, 0, { key: 'forced', label: 'forced in', value: String(s.forced), dim: none });
+  for (const t of tiles) {
+    if (t.key === 'gas') { t.label = 'avg gas to land'; t.sub = none ? '' : 'after ~20M to settle the Ziren proof'; }
     const c = el('div', 'sft-stat' + (t.dim ? ' dim' : '')); c.dataset.stat = t.key;
     c.append(el('b', null, t.value), el('i', null, t.label));
     if (t.sub || t.since != null) { const sub = el('small', null, t.sub); if (t.since != null) sub.append(ageSpan(t.since, d.now)); c.append(sub); }
@@ -106,73 +115,66 @@ function statsPanel(d, wait) {
   }
   sec.append(grid);
   if (!none) {
-    sec.append(flowTable(s, d.assets));
     const scope = [d.height > s.blocks ? `${s.blocks} of ${d.height} blocks read so far` : '', s.unread ? `${plural(s.unread, 'flagged block', 'flagged blocks')} left out` : ''].filter(Boolean);
     if (scope.length) sec.append(el('p', 'sft-statnote', 'Figures cover ' + scope.join('; ') + '.'));
   }
   return sec;
 }
 
-// Deposit yield: one tile per asset, from the pool and share counts the last landed block left (no estimate, no projection).
-function yieldPanel(d) {
-  const sec = el('div', 'sft-sec sft-yieldsec');
-  sec.append(el('h3', null, 'deposit yield'));
-  sec.append(el('p', 'sft-yieldnote', 'Every spend\'s fee and every exit fee stays in the pool, so each share is worth more after every block.'));
-  const grid = el('div', 'sft-stats');
-  for (const t of yieldTiles(d.assets)) {
-    const c = el('div', 'sft-stat' + (t.dim ? ' dim' : '')); c.dataset.stat = t.key;
-    c.append(el('b', null, t.value), el('i', null, t.label), el('small', null, t.sub));
-    grid.append(c);
-  }
-  sec.append(grid);
-  return sec;
-}
-
-function timeline(stage) {
-  const t = el('ol', 'sft-steps'); t.setAttribute('aria-label', 'block flow');
-  STAGES.forEach((s, i) => t.append(el('li', i === stage ? 'now' : i < stage ? 'done' : '', s)));
-  return t;
-}
-
 function hero(d, wait) {
   const h = el('div', 'sft-hero'), lv = d.live;
   const shown = lv ? shownState(lv.state) : null;       // a slow-but-landing chain is just LIVE; a long gap reads as waiting, in a calm colour
-  const label = wait ? (d.reconnect ? 'RECONNECTING' : 'PILOT OPENS SOON') : lv ? BADGE_TEXT[shown] : 'RECONNECTING';
+  const label = wait ? (d.reconnect ? 'RECONNECTING' : 'PILOT OPENS SOON') : d.syncing ? 'UPDATING' : lv ? BADGE_TEXT[shown] : 'RECONNECTING';
   const head = el('div', 'sft-head');
-  head.append(mark(28), el('span', 'sft-title', 'TRACKER'), el('span', 'sft-badge ' + (wait || !lv || shown !== 'ok' ? 'idle' : 'ok'), label));
+  head.append(mark(28), el('span', 'sft-title', 'TRACKER'), el('span', 'sft-badge ' + (wait || d.syncing || !lv || shown !== 'ok' ? 'idle' : 'ok'), label));
   if (d.demo) head.append(el('span', 'sft-demo', 'DEMO DATA'));
+  if (!wait && d.legs) {
+    const ch = el('span', 'sft-headchips');
+    for (const l of d.legs) ch.append(el('span', 'chip ' + (l.enabled ? 'on' : 'mg'), `${l.name === 'Ziren' ? 'Ziren (hash)' : l.name} ${l.enabled ? 'on' : 'off'}`));
+    ch.append(el('span', 'chip ' + (d.frozen ? 'mg' : 'on'), d.frozen ? 'exodus open' : 'exits open'));
+    head.append(ch);
+  }
   h.append(head);
   const big = el('div', 'sft-big');
   const cell = (k, v, live, since) => { const c = el('div', 'sft-cell'); const b = el('b', null, v); if (live) b.setAttribute('aria-live', 'polite'); else if (since != null) { b.dataset.since = since; b.setAttribute('aria-live', 'off'); } c.append(b, el('i', null, k)); return c; };
-  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes in the pool', '0'), cell('spends so far', '0'));
-  else big.append(cell('latest block', d.height ? '#' + d.height : '--', true), cell('since last landing', lv && lv.age != null ? ageText(lv.age) + ' ago' : '--', false, lv && lv.age != null ? d.lastLanded : null), cell('notes in the pool', String(d.totals.notes)), cell('spends so far', String(d.totals.spends)));
+  if (wait) big.append(cell('latest block', '--'), cell('since last landing', '--'), cell('notes in the pool', '0'), cell('median time between blocks', '--'));
+  else big.append(cell('latest block', d.height ? '#' + d.height : '--', true), cell('since last landing', lv && lv.age != null ? ageText(lv.age) + ' ago' : '--', false, lv && lv.age != null ? d.lastLanded : null), cell('notes in the pool', String(d.totals.notes)), (() => { const g = statTiles(statsOf(d.rows), {}).find((x) => x.key === 'gap'); return g ? cell(g.label, g.value) : cell('spends so far', String(d.totals.spends)); })());
   h.append(big);
   return h;
 }
 
-function badges(d) {
-  const b = el('div', 'sft-chips');
-  const chip = (t, cls) => b.append(el('span', 'chip ' + (cls || ''), t));
-  if (TRACKER.bounty && TRACKER.bounty.pot) chip('bounty open', 'on');
-  chip(d && d.frozen ? 'exodus open' : 'exits open', d && d.frozen ? 'mg' : 'on');
-  chip(d && d.frozen ? 'chain frozen' : 'chain live', d && d.frozen ? 'mg' : 'on');
-  return b;
+// One row per landed block, newest first: when, what it carried, the gas of its landing and the landing transaction itself.
+function blockLog(d, wait) {
+  const t = el('div', 'sft-log'); t.setAttribute('role', 'table'); t.setAttribute('aria-label', 'landed blocks, newest first');
+  const head = el('div', 'sft-lrow sft-lhead'); head.setAttribute('role', 'row');
+  for (const h of ['block', 'carried', 'gas to land', 'landed', 'tx']) { const c = el('span', null, h); c.setAttribute('role', 'columnheader'); head.append(c); }
+  t.append(head);
+  const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse().filter((r) => !r.missing && !r.mismatch);
+  if (!rows.length) { t.append(el('p', 'sft-none', 'Nothing has landed yet.')); return t; }
+  for (const r of rows) {
+    const what = [plural(r.spends, 'spend', 'spends'), r.deposits ? plural(r.deposits, 'deposit', 'deposits') : '', r.exits ? plural(r.exits, 'exit', 'exits') : '', r.forced ? r.forced + ' forced in' : ''].filter(Boolean).join(', ');
+    const row = el('div', 'sft-lrow'); row.setAttribute('role', 'row');
+    const cells = [el('b', null, '#' + r.height), el('span', 'what', what), el('span', 'num', r.gas ? r.gas.toLocaleString('en-US') : '--'), r.time ? ageSpan(r.time, d.now) : el('span', null, ''), r.demo ? el('span', 'dim', 'tx') : txLink(r.tx)];
+    cells[3].classList.add('when');
+    for (const c of cells) { c.setAttribute('role', 'cell'); row.append(c); }
+    t.append(row);
+  }
+  return t;
 }
 
-function feed(d, wait) {
-  const f = el('ul', 'sft-feed'); f.setAttribute('aria-label', 'recent activity');
-  const head = el('li', 'sft-feed-head'); head.setAttribute('aria-hidden', 'true'); head.append(el('span', null, 'block'), el('span', null, 'activity'), el('span', null, 'time')); f.append(head);
-  const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse().filter((r) => !r.missing && !r.mismatch);
-  if (!rows.length) {     // nothing has landed: a quiet placeholder that holds the column's shape
-    f.append(el('li', 'none', 'Nothing has landed yet.'));
-    for (let i = 0; i < 7; i++) { const g = el('li', 'gh'); g.setAttribute('aria-hidden', 'true'); f.append(g); }
-    return f;
-  }
-  for (const r of rows) {
-    const li = el('li', 'sft-feed-row'); li.append(el('b', null, '#' + r.height), el('span', null, `${r.spends} spend${r.spends === 1 ? '' : 's'}, ${r.deposits} deposit${r.deposits === 1 ? '' : 's'}, ${r.exits} exit${r.exits === 1 ? '' : 's'}${r.forced ? ', ' + r.forced + ' forced in' : ''}`), el('i', null, r.time ? ageText(d.now - r.time) + ' ago' : ''));
-    f.append(li);
-  }
-  return f;
+// The chain's own state beside the log: each proof leg, what waits in the forced queue, who may land and who landed last.
+function health(d, wait) {
+  const dl = el('dl', 'sft-health');
+  const item = (k, v, cls) => { const w = el('div', cls || ''); const dd = el('dd'); if (typeof v === 'string') dd.textContent = v; else dd.append(v); w.append(el('dt', null, k), dd); dl.append(w); };
+  if (wait) { item('chain', 'opens soon', 'dim'); return dl; }
+  for (const l of d.legs) item(l.name === 'Ziren' ? 'Ziren leg (hash-based)' : `${l.name} leg`, l.enabled ? 'accepting every block' : 'dropped', l.enabled ? 'on' : 'mg');
+  const waiting = Math.max(0, (d.queued || 0) - (d.queueDone || 0));
+  item('forced queue', waiting ? plural(waiting, 'entry waiting', 'entries waiting') : 'empty', waiting ? '' : 'on');
+  item('exits', d.frozen ? 'exodus open' : 'open in every block', d.frozen ? 'mg' : 'on');
+  if (d.window) item('who may land', `leader in turn for ${Math.round(d.window / 60)} min after each block, then anyone`);
+  const lastRow = (d.rows || []).filter((r) => !r.missing && r.by).slice(-1)[0];
+  if (lastRow) { const a = el('a', 'tx', short(lastRow.by)); a.href = `${TRACKER.explorer}/address/${lastRow.by}`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = lastRow.by; item('last landed by', a); }
+  return dl;
 }
 
 // the hero's status word follows the chain: "Soon" until a block lands, then the live state
@@ -196,16 +198,12 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
   if (wait && !d.reconnect) root.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
-  root.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length), el('h3', 'sft-sub', 'block flow'), timeline(wait ? -1 : stageOf({ waiting: d.queued - d.queueDone, live: d.live }))));
+  root.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
+  const assetsSec = wrap('sft-sec', el('h3', null, 'assets'), assetTable(d, wait));
+  assetsSec.append(el('p', 'sft-yieldnote', 'Every spend\'s base fee and every exit fee stay in the pool, so each share is worth more after every block. Leader tips are paid to the leader that landed each block.'));
+  root.append(assetsSec);
   root.append(statsPanel(d, wait));
-  root.append(yieldPanel(d));
-  const left = wrap('sft-col', el('h3', null, 'asset balances'), meters(d.assets, !wait));
-  if (!wait) {
-    const lg = el('div', 'sft-chips'); for (const l of d.legs) lg.append(el('span', 'chip ' + (l.enabled ? 'on' : 'mg'), `${l.name} leg: ${l.enabled ? 'on' : 'disabled'}`));
-    left.append(el('h3', null, 'proof legs'), lg);
-  } else left.append(el('h3', null, 'network status'));
-  left.append(badges(wait ? null : d));
-  root.append(wrap('sft-cols', left, wrap('sft-col', el('h3', null, 'recent activity'), feed(d, wait))));
+  root.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));
   if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
   root.append(wrap('sft-sec', ...[bountyBox(d)].filter(Boolean)));
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
@@ -217,10 +215,12 @@ function contractsList() {
   const ul = el('ul', 'sft-contracts'); ul.setAttribute('aria-label', 'live contracts');
   for (const c of TRACKER.contracts || []) {
     const li = el('li'); li.append(el('b', null, c.name), el('span', 'dim', c.note));
+    // the address itself, then where to read it: its verified code on Etherscan and its source on Sourcify
+    const ad = el('span', 'sft-addr', short(c.addr)); ad.title = c.addr;
     const ln = el('span', 'sft-links');
-    const a = el('a', 'tx', short(c.addr)); a.href = `${TRACKER.explorer}/address/${c.addr}#code`; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = c.addr;
-    const v = el('a', 'tx', 'source'); v.href = `${TRACKER.sourcify}/${c.addr}`; v.rel = 'noopener noreferrer'; v.target = '_blank';
-    ln.append(a, ' ', v); li.append(ln); ul.append(li);
+    const link = (text, href, label) => { const x = el('a', 'tx', text); x.href = href; x.rel = 'noopener noreferrer'; x.target = '_blank'; x.setAttribute('aria-label', label); return x; };
+    ln.append(link('Etherscan', `${TRACKER.explorer}/address/${c.addr}#code`, `${c.name} on Etherscan`), link('Sourcify', `${TRACKER.sourcify}/${c.addr}`, `${c.name} source on Sourcify`));
+    li.append(ad, ln); ul.append(li);
   }
   return ul;
 }
@@ -238,15 +238,42 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=9a20546c'), import('/json-rpc.js?cb=03f17406')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=d03048d8'), import('/json-rpc.js?cb=03f17406')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
 
-async function logs(r, topics, from, to) {
-  const out = [];
-  for (let a = from; a <= to; a += 20000) out.push(...await r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(Math.min(to, a + 19999)) }]));
-  return out;
+// ---- what this browser has read before. A landed block deeper than SAFE Ethereum blocks cannot change, so its landing, its checked lists, its time and its
+// gas are kept here and not asked for again; the next visit reads only what landed since, and draws the last picture at once while it does. Every kept block is
+// checked again against its committed hash when the rows are folded, so a kept entry can never show a block the chain did not land.
+const SAFE = 64, KEEP = 600, STORE = 'sft:v2:' + TRACKER.chain;
+const toJson = (x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? { $b: v.toString() } : v));
+const fromJson = (t) => JSON.parse(t, (_, v) => (v && typeof v === 'object' && typeof v.$b === 'string' && Object.keys(v).length === 1 ? BigInt(v.$b) : v));
+function restore() {
+  try {
+    const k = fromJson(localStorage.getItem(STORE) || 'null');
+    if (!k || k.start !== TRACKER.startBlock || !Number.isInteger(k.safe)) return null;
+    for (const l of k.landed) S.landed.set(l.height, l);
+    for (const p of k.published) if (S.landed.has(p.height)) S.published.set(p.height, p);
+    for (const [b, t] of k.times) S.times.set(b, t);
+    for (const [tx, g] of k.gas) S.gas.set(tx, g);
+    S.scanned = Math.max(S.scanned, k.safe);
+    return k.state || null;
+  } catch { return null; }
+}
+function keep(B, state) {
+  try {
+    const safe = B - SAFE, landed = [...S.landed.values()].filter((l) => l.block <= safe), ok = new Set(landed.map((l) => l.height));
+    const published = [...S.published.values()].filter((p) => ok.has(p.height)).sort((a, b) => b.height - a.height).slice(0, KEEP);
+    const blocks = new Set(landed.map((l) => l.block)), txs = new Set(landed.map((l) => l.tx));
+    localStorage.setItem(STORE, toJson({ start: TRACKER.startBlock, safe: Math.max(TRACKER.startBlock - 1, safe), landed, published, times: [...S.times].filter(([b]) => blocks.has(b)), gas: [...S.gas].filter(([tx]) => txs.has(tx)), state }));
+  } catch {}
+}
+
+async function logs(r, topics, from, to) {     // the ranges side by side, so a long history is one wait and not one per range
+  const parts = [];
+  for (let a = from; a <= to; a += 20000) parts.push(r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(Math.min(to, a + 19999)) }]));
+  return (await Promise.all(parts)).flat();
 }
 
 // landings since the last scan, then the lists of the newest blocks, then history a chunk a round; resolves to the rows read so far
@@ -261,14 +288,18 @@ async function history(r, B) {
     const pl = await r('eth_getLogs', [{ address: TRACKER.chain, topics: [TOPIC.Published, take.map((h) => '0x' + word(h))], fromBlock: hex(Math.min(...blocks)), toBlock: hex(Math.max(...blocks)) }]);
     for (const l of pl) { const p = decodePublished(l); S.published.set(p.height, compact(p)); }
   }
-  // each read block's time (its Ethereum block) and gas (its landing transaction's receipt); a receipt that cannot be had is tried three times, then left
-  for (const l of S.landed.values()) if (S.published.has(l.height) && (!S.times.has(l.block) || (!S.gas.has(l.tx) && (S.gasTries.get(l.tx) || 0) < 3))) {
-    const needGas = !S.gas.has(l.tx) && (S.gasTries.get(l.tx) || 0) < 3;
-    if (needGas) S.gasTries.set(l.tx, (S.gasTries.get(l.tx) || 0) + 1);
-    const [b, rc] = await Promise.all([S.times.has(l.block) ? null : r('eth_getBlockByNumber', [hex(l.block), false]), needGas ? r('eth_getTransactionReceipt', [l.tx], { found: true }).catch(() => null) : null]);
-    if (b) S.times.set(l.block, asNumber(BigInt(b.timestamp)));
-    if (rc && rc.gasUsed) S.gas.set(l.tx, asNumber(BigInt(rc.gasUsed)));
+  // each read block's time (its Ethereum block) and gas (its landing transaction's receipt), all asked at once so the route carries them in a few envelopes;
+  // a receipt that cannot be had is tried three times, then left
+  const asks = [];
+  for (const l of S.landed.values()) {
+    if (!S.published.has(l.height)) continue;
+    if (!S.times.has(l.block)) asks.push(r('eth_getBlockByNumber', [hex(l.block), false]).then((b) => { if (b) S.times.set(l.block, asNumber(BigInt(b.timestamp))); }));
+    if (!S.gas.has(l.tx) && (S.gasTries.get(l.tx) || 0) < 3) {
+      S.gasTries.set(l.tx, (S.gasTries.get(l.tx) || 0) + 1);
+      asks.push(r('eth_getTransactionReceipt', [l.tx], { found: true }).then((rc) => { if (rc && rc.gasUsed) S.gas.set(l.tx, asNumber(BigInt(rc.gasUsed))); }, () => {}));
+    }
   }
+  await Promise.all(asks);
   return foldBlocks([...S.landed.values()], S.published, S.times, sha256hex, S.gas);
 }
 
@@ -281,7 +312,11 @@ async function round() {
   // the pinned block is all a read needs, so the chain's code, state, pools and history are read side by side: a round trip, not one after another
   const codeP = r('eth_getCode', [ctx, tag]);
   const stateP = Promise.all([w(SIG.height), w(SIG.lastLanded), w(SIG.queued), w(SIG.queueDone), w(SIG.disabled), w(SIG.frozen), w(SIG.successor), w(SIG.caps), w(SIG.WINDOW), w(SIG.VERIFIER_COUNT), w(SIG.tacToken)]);
-  const addrsP = stateP.then((st) => Promise.all(Array.from({ length: n(st[9]) }, (_, i) => w(SIG.verifierAt, i).then((x) => '0x' + x.slice(26)))));
+  // the verifier set is asked for beside the count (the legs the config names), and only a count that differs costs a second round trip
+  const guess = Object.keys(TRACKER.legs || {}).length, legAt = (i) => w(SIG.verifierAt, i).then((x) => '0x' + x.slice(26));
+  const early = Array.from({ length: guess }, (_, i) => legAt(i));
+  for (const p of early) p.catch(() => {});
+  const addrsP = stateP.then((st) => { const c = n(st[9]); return Promise.all(Array.from({ length: c }, (_, i) => (i < guess ? early[i] : legAt(i)))); });
   const poolsP = Promise.all(ASSETS.map(async (name, i) => {
     const [held, pw, pend] = await Promise.all([w(SIG.inChain, i + 1), w(SIG.pools, i + 1), w(SIG.pendingIn, i + 1).catch(() => null)]);   // pendingIn: deposits not yet taken into a block (a read that fails leaves it unknown)
     return { name, held, pw, pend };
@@ -299,11 +334,18 @@ async function round() {
   // rows older than the lists read so far are not yet known: totals say so
   const known = rows.filter((x) => !x.missing);
   const t = totals(known), missingOlder = S.landed.size - known.length;
-  return {
-    now, atBlock: B, chainAddr: TRACKER.chain, height: H, lastLanded: n(lastLanded), queued: n(queued), queueDone: n(queueDone), disabled: n(disabled), frozen: BigInt(frozen) !== 0n,
-    successor: '0x' + successor.slice(26), dropping: false, legs: legsStatus(n(disabled), addrs, TRACKER.legs), assets, tacPot, rows: known, totals: t,
-    indexing: missingOlder > 0 || S.landed.size < H ? `${known.length} of ${H} blocks read` : '', live: liveness({ now, lastLanded: n(lastLanded), window: n(win), height: H }),
-  };
+  const state = { atBlock: B, chainAddr: TRACKER.chain, height: H, lastLanded: n(lastLanded), window: n(win), queued: n(queued), queueDone: n(queueDone), disabled: n(disabled), frozen: BigInt(frozen) !== 0n,
+    successor: '0x' + successor.slice(26), dropping: false, legs: legsStatus(n(disabled), addrs, TRACKER.legs), assets, tacPot };
+  keep(B, state);
+  return { ...state, now, rows: known, totals: t, indexing: missingOlder > 0 || S.landed.size < H ? `${known.length} of ${H} blocks read` : '', live: liveness({ now, lastLanded: n(lastLanded), window: n(win), height: H }) };
+}
+
+// The last picture this browser drew, at once, from what it kept (the rows are folded and checked again here); the first read replaces it within seconds.
+async function fromKept(state) {
+  if (!state || !Number.isInteger(state.height) || !state.height) return null;
+  const now = Math.floor(Date.now() / 1000), rows = (await foldBlocks([...S.landed.values()], S.published, S.times, sha256hex, S.gas)).filter((x) => !x.missing);
+  if (!rows.length) return null;
+  return { ...state, now, rows, totals: totals(rows), syncing: true, live: liveness({ now, lastLanded: state.lastLanded, window: state.window || 3600, height: state.height }) };
 }
 
 let timer = null, last = null;
@@ -327,5 +369,9 @@ setInterval(tick, 1000);
 if (root) {
   if (qs.get('demo') === '1') { const nb = /^\d{1,3}$/.test(qs.get('blocks') || '') ? Number(qs.get('blocks')) : undefined; const d = demoData(undefined, nb); d.live = liveness({ now: d.now, lastLanded: d.lastLanded, window: d.window, height: d.height }); d.totals = totals(d.rows); d.dropping = false; view(d); }
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
-  else go();
+  else {
+    reader().catch(() => {});      // the route's modules load while the kept picture is drawn
+    const kept = restore();
+    fromKept(kept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+  }
 }

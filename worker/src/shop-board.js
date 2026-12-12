@@ -8,7 +8,7 @@
 // newest last, capped). <key> is keccak256(abi.encode(order)), the salt of the order's box. The list is served in turns, one order per client per turn.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
-import { takeTurns } from './gas-relay-queue.js';
+import { takeTurns, recoverSigner, updateList } from './gas-relay-queue.js';
 
 export const SHOP_BOARD = { maxOrders: 300, minTtlSecs: 300, maxTtlSecs: 7 * 86400, keepSecs: 7 * 86400, perClientPerHour: 20, livePerClient: 6 };
 const H = /^0x[0-9a-fA-F]{64}$/, A = /^0x[0-9a-fA-F]{40}$/, NUM = /^\d{1,78}$/, SIG = /^0x([0-9a-fA-F]{2}){65,2048}$/;
@@ -58,22 +58,33 @@ export function checkShopEntry(x, { shop, chainId = 1, now = Math.floor(Date.now
   return null;
 }
 
-export function makeShopBoard({ kv, shop, chainId = 1, cfg = SHOP_BOARD, now = () => Math.floor(Date.now() / 1000) } = {}) {
+// Whether `sig` is the seller's for the listing id `id`, as the shop's _sigOk reads it: a 65-byte r, s, v signature (v 27 or 28) that recovers to the
+// seller, else, through `contractSig(seller, id, sig)` when given, the seller contract's ERC-1271 answer. true, false, or null when that answer could not be read.
+export async function sellerSigned(seller, id, sig, contractSig = null) {
+  const h = String(sig).replace(/^0x/, '');
+  if (h.length === 130 && /^(1b|1c)$/i.test(h.slice(128))) {
+    try { if (lc(recoverSigner(hexToBytes(id.slice(2)), h)) === lc(seller)) return true; } catch { /* not a key's signature */ }
+  }
+  return contractSig ? contractSig(lc(seller), lc(id), lc(sig)) : false;
+}
+
+// `contractSig(seller, id, sig)`, when given, reads a seller contract's ERC-1271 answer (true, false, or null when the chain could not be read).
+export function makeShopBoard({ kv, shop, chainId = 1, cfg = SHOP_BOARD, now = () => Math.floor(Date.now() / 1000), contractSig = null } = {}) {
   const readIndex = async () => { const s = await kv.get('shop:index'); try { return JSON.parse(s || '[]') || []; } catch { return []; } };
   // the posting client's tag is kept only while its order can still fill (it limits how many live orders one client has); after the deadline it is dropped, so
   // what the board keeps for a refund cannot group one client's orders together
-  const writeIndex = (list) => kv.put('shop:index', JSON.stringify(list.slice(-cfg.maxOrders).map((e) => (e.c && e.until <= now() ? { ...e, c: null } : e))));
+  const kept = (list) => list.slice(-cfg.maxOrders).map((e) => (e.c && e.until <= now() ? { ...e, c: null } : e));
   const live = (idx) => idx.filter((e) => e.until + cfg.keepSecs > now());
   return {
     // `client` is the posting client's keyed tag (never an address)
     async post(x, { client = null } = {}) {
       const why = checkShopEntry(x, { shop, chainId, now: now(), cfg });
       if (why) return { ok: false, error: why };
+      const signed = await sellerSigned(x.listing.seller, lc(x.order.listing), x.sig, contractSig);
+      if (signed === null) return { ok: false, error: 'the seller\'s signature could not be checked, try again' };
+      if (!signed) return { ok: false, error: 'the listing is not signed by its seller' };
       const id = orderKey(x.order), until = Number(x.order.deadline);
       if (await kv.get(`shop:order:${id}`)) return { ok: true, id, existing: true };
-      const idx = live(await readIndex());
-      if (idx.length >= cfg.maxOrders) return { ok: false, error: 'the board is full, try again shortly' };
-      if (client && idx.filter((e) => e.c === client && e.until > now()).length >= cfg.livePerClient) return { ok: false, error: 'you have as many orders waiting as the board holds for one client, try again shortly' };
       // only the entry's own fields are kept, every number as a decimal string
       const L = x.listing, O = x.order, s = (v) => BigInt(v).toString();
       const stored = JSON.stringify({
@@ -81,10 +92,17 @@ export function makeShopBoard({ kv, shop, chainId = 1, cfg = SHOP_BOARD, now = (
         sig: lc(x.sig),
         order: { listing: lc(O.listing), recipient: lc(O.recipient), eth: O.eth, pay: s(O.pay), refundCommit: lc(O.refundCommit), refundTo: lc(O.refundTo), deadline: s(O.deadline) },
       });
-      await kv.put(`shop:order:${id}`, stored, { expirationTtl: Math.max(60, until - now() + cfg.keepSecs) });
-      idx.push({ id, at: now(), until, c: client || null });
-      await writeIndex(idx);
-      return { ok: true, id };
+      let res = null;
+      await updateList(kv, 'shop:index', (list) => {
+        const idx = live(list);
+        if (idx.some((e) => e.id === id)) res = { ok: true, id, existing: true };
+        else if (idx.length >= cfg.maxOrders) res = { ok: false, error: 'the board is full, try again shortly' };
+        else if (client && idx.filter((e) => e.c === client && e.until > now()).length >= cfg.livePerClient) res = { ok: false, error: 'you have as many orders waiting as the board holds for one client, try again shortly' };
+        else { idx.push({ id, at: now(), until, c: client || null }); res = { ok: true, id }; }
+        return kept(idx);
+      });
+      if (res.ok && !res.existing) await kv.put(`shop:order:${id}`, stored, { expirationTtl: Math.max(60, until - now() + cfg.keepSecs) });
+      return res;
     },
     async list(limit = 20) {
       const idx = takeTurns(live(await readIndex()), limit), out = [];
@@ -95,7 +113,7 @@ export function makeShopBoard({ kv, shop, chainId = 1, cfg = SHOP_BOARD, now = (
     async remove(id) {
       id = lc(id);
       await kv.delete(`shop:order:${id}`);
-      await writeIndex((await readIndex()).filter((e) => e.id !== id));
+      await updateList(kv, 'shop:index', (list) => kept(list.filter((e) => e.id !== id)));
       return { ok: true };
     },
   };

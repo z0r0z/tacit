@@ -813,7 +813,7 @@ await test('Withdraw: a relay that will not quote the gas of a note sends the no
   assert.equal(await page.locator('#li-via').inputValue(), 'wallet');
   await ctx.close();
 });
-await test('Withdraw: with the wallet as the notes\' sender the receipt says so, shows the whole amount, and the choice is kept', async () => {
+await test('Withdraw: with the wallet as the notes\' sender the receipt says so, shows the whole amount, and the choice is not kept across visits', async () => {
   const { ctx, page } = await open(WD);
   await toWithdraw(page, '2.3');
   await receiptText(page, /From whole notes/);
@@ -821,7 +821,7 @@ await test('Withdraw: with the wallet as the notes\' sender the receipt says so,
   const text = await receiptText(page, /one transaction for each note/);
   assert.match(text, /from your wallet, one transaction for each note: it shows as the sender/);
   assert.match(text, /Arrives\s+2\.3 ETH on/); assert.doesNotMatch(text, /at least 2\.24/);
-  assert.equal(await page.evaluate(() => localStorage.getItem('tacit-fixed-gas:1')), 'wallet');
+  assert.equal(await page.evaluate(() => localStorage.getItem('tacit-fixed-gas:1')), null);
   await page.selectOption('#lw-gas', 'note');
   assert.match(await receiptText(page, /paid from the notes, at most 3% of each/), /at least 2\.24 ETH/);
   await ctx.close();

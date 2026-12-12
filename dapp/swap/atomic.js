@@ -1,13 +1,13 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
-const BTC_MODULE = '/trade/btc.js?cb=455b2515';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=9f01dc46';
+const BTC_MODULE = '/trade/btc.js?cb=41d379b9';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=b2529a41';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
 const RENEW_SECS = 150, START_SECS = 125;
-const MARKET_MODULE = '/swap/atomic-market.js?cb=23805e8b';
+const MARKET_MODULE = '/swap/atomic-market.js?cb=245e4bbc';
 const COINS = { btc: { sym: 'BTC', mark: 'tk-btc', at: 'c-btc', where: 'Bitcoin' }, eth: { sym: 'ETH', mark: 'tk-teth', at: 'c-eth', where: 'Ethereum, private' } };
 const SIDES = { b2e: ['btc', 'eth'], e2b: ['eth', 'btc'] };
 const SPLIT_LEGS = 4;

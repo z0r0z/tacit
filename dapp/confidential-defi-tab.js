@@ -8,7 +8,7 @@ import { makeConfidentialDefiActions } from './confidential-defi-actions.js';
 import { signSchnorr, G } from './bulletproofs.js';
 import { makeCbtcLockMint } from './cbtc-lock-mint.js';
 import { makeCbtcNoteRecovery } from './cbtc-note-recovery.js';
-import { makeBtcHistoryProvider } from './confidential-recovery-btc.js';
+import { makeBtcHistoryProvider, routedHistoryOptions } from './confidential-recovery-btc.js';
 import { makeCdpPositionStore } from './confidential-secret-store.js';
 import { scanHealth, scanHealthHtml, inboundBadgeHtml, inboundSummaryHtml } from './confidential-scan-health.js';
 import { parseUnits, formatUnits } from './confidential-payout.js';
@@ -279,10 +279,11 @@ async function cbtcLockProgress(ux, rec) {
   const uint = (r) => BigInt(r && r !== '0x' ? r : '0x0');
   const outpoint = cbtcOutpoint(ux.pool, rec.lockTxid, rec.lockVout);
   const op = word(outpoint);
+  const ownCall = ux.ownEthCall || ux.ethCall;   // the reads that name the key's own outpoint go through the private route, not to a node in the open
   const [lock, minted, have, need] = await Promise.all([
     ux.cbtcLockState(rec.lockTxid, rec.lockVout),
-    ux.ethCall(pool, '0xe2c2a40c' + op).then(uint),
-    ux.ethCall(collateralEngine, '0xe06e89c9' + op).then(uint),
+    ownCall(pool, '0xe2c2a40c' + op).then(uint),
+    ownCall(collateralEngine, '0xe06e89c9' + op).then(uint),
     ux.ethCall(collateralEngine, '0x034448ed' + word(rec.vBtc)).then(uint).catch(() => null),
   ]);
   return {
@@ -375,7 +376,8 @@ function wireCbtc(wallet, ux, helpers = {}) {
   }
 
   async function recoverLocks() {
-    const found = await makeBtcHistoryProvider({ sha256, hrp: Number(ux.cfg.chainId) === 1 ? 'bc' : 'tb' }).locks(wallet.priv);
+    const hrp = Number(ux.cfg.chainId) === 1 ? 'bc' : 'tb';
+    const found = await makeBtcHistoryProvider({ sha256, hrp, ...(await routedHistoryOptions(hrp)) }).locks(wallet.priv);
     const have = new Set(loadPendingCbtcLocks().map((r) => `${r.lockTxid}:${r.lockVout}`));
     const rec = makeCbtcNoteRecovery({ hmac, sha256, curveOrder: secp.CURVE.n });
     let added = 0;

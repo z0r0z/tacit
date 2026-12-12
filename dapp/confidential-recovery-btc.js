@@ -49,6 +49,12 @@ export function defaultEsploraBases(hrp = 'bc', g = globalThis) {
 }
 // a base may carry a query (the proxy's network), kept after the path
 const joinUrl = (base, path) => { const [b, q] = String(base).split('?'); return q ? `${b}${path}${path.includes('?') ? '&' : '?'}${q}` : b + path; };
+// The options a page gives makeBtcHistoryProvider so a person's script history is read through the private route (dapp/esplora-route.js): { bases, fetchImpl }, or {} for a page the route
+// does not reach and for any network but mainnet. A page that cannot load the route does not read the history at all (this throws): it never reads it in the open instead.
+export async function routedHistoryOptions(hrp = 'bc') {
+  if (hrp !== 'bc') return {};
+  return (await import('./esplora-route.js')).esploraRoute(hrp) || {};
+}
 export function makeBtcHistoryProvider({ fetchImpl, sha256, bases: basesIn = null, hrp = 'bc', timeoutMs = 8000, maxPages = 40, store = null } = {}) {
   const f = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
   if (!f) throw new Error('btc history: no fetch implementation');

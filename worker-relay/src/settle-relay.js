@@ -30,7 +30,7 @@ import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
 import { makeGasSolver } from './lib/gas-solver.js';
-import { makeShopSolver, SHOP_ABI, fillCall, refundCall } from './lib/shop-solver.js';
+import { makeShopSolver, SHOP_ABI, SHOP_READ_ABI, SHOP_TOKEN_ABI, fillCall, refundCall, orderArg } from './lib/shop-solver.js';
 import { abi as GAS_ABI, executeCall } from './lib/gas-calls.js';
 import { notExecuted } from './lib/stdin-prover.js';
 import { assertMemosMatchProof } from './lib/memo-root.js';
@@ -50,7 +50,7 @@ import { ROUTER_EXIT_ABI, recipeArgs, exitCheck, activationCover } from './lib/e
 import { makeAbandonedSettles } from './lib/abandoned-settles.js';
 import { quoteRelayFee, provePriceUsd, replenishOnce, drainToSink, feeAssets, depositArrivedProve, lastProverCredit, readProverCredit, creditForEager } from './replenish.js';
 import { proveFloorWei } from './lib/prove-floor.js';
-import { openable, pickOpen, ethFeeWei, STALE_PROOF_SELECTORS, pvFees } from './lib/open-board.js';
+import { openable, pickOpen, ethFeeWei, feeCoversSettle, STALE_PROOF_SELECTORS, pvFees } from './lib/open-board.js';
 import { boardProving, standingNote, creditShort, makeProvePause } from './lib/prove-pause.js';
 import { replenishDue } from './lib/replenish-schedule.js';
 import { tipFor, makeTipFloor, TIP_HISTORY_BLOCKS, TIP_PERCENTILE } from './lib/gas-tip.js';
@@ -1057,6 +1057,9 @@ async function beating(detail, fn) {
 // is read at most every OPEN_BOARD_POLL_SECS (straight away again after a send, there may be more), and the claim makes
 // sure two relays never send the same job.
 let openReadAt = 0;
+// posted jobs whose fee did not cover their estimated settle: jobId -> until when they are not taken again here
+const openSkipped = new Map();
+const OPEN_SKIP_MS = 10 * 60_000;
 // TacitGasRelay (lib/gas-solver.js): an order is simulated, and sent only when its fee (TAC or the token spent, valued by a KyberSwap quote into
 // ETH) covers the gas with the margin; the contract pays the fee only if the whole swap lands. Only fees in CFG.gasRelayFeeTokens are valued,
 // and the gas sent in a UTC day stops at CFG.gasRelayDailyWei.
@@ -1098,6 +1101,10 @@ async function gasCycle() {
 // TacitShop (lib/shop-solver.js): a private buyer's paid order is filled, a dead one refunded, both simulated first; the relay pays the gas as the
 // shop's service to its buyers. Off until SHOP_ADDR is set.
 let shopReadAt = 0;
+// The shop's TAC and chain addresses, read once (both immutable there).
+let shopTokens = null;
+const shopTokensOf = async () => shopTokens || (shopTokens = await Promise.all(['TAC', 'CHAIN'].map((functionName) => publicClient.readContract({ address: CFG.shopAddr, abi: SHOP_READ_ABI, functionName }))));
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 const shopSolver = CFG.shopAddr ? makeShopSolver({
   listOrders: () => shopOrders(),
   simulateFill: async (x) => {
@@ -1113,7 +1120,17 @@ const shopSolver = CFG.shopAddr ? makeShopSolver({
   gasPrice: () => publicClient.getGasPrice(),
   send: (x, kind, gas) => submitCall({ address: CFG.shopAddr, abi: SHOP_ABI, ...(kind === 'fill' ? fillCall(x) : refundCall(x)) }, `shop ${kind} ${x.id.slice(0, 10)}`, { gasLimit: gas }),
   clear: (x) => shopClear(x),
+  // what the order's box holds of the order's own asset: ETH, or TAC with what the chain owes the box (a refund takes that in first)
+  boxHolds: async (x) => {
+    const box = await publicClient.readContract({ address: CFG.shopAddr, abi: SHOP_READ_ABI, functionName: 'boxOf', args: [orderArg(x.order)] });
+    if (x.order.eth) return publicClient.getBalance({ address: box });
+    const [tac, chain] = await shopTokensOf();
+    const held = await publicClient.readContract({ address: tac, abi: SHOP_TOKEN_ABI, functionName: 'balanceOf', args: [box] });
+    const owed = chain && chain.toLowerCase() !== ZERO_ADDR ? await publicClient.readContract({ address: chain, abi: SHOP_TOKEN_ABI, functionName: 'owed', args: [box] }).catch(() => 0n) : 0n;
+    return held + owed;
+  },
   maxGasWei: CFG.shopMaxGasWei,
+  dailyWei: CFG.shopDailyWei,
   log,
 }) : null;
 async function shopCycle() {
@@ -1127,7 +1144,8 @@ async function shopCycle() {
 async function openCycle() {
   if (!CFG.openBoard || Date.now() - openReadAt < CFG.openBoardPollSecs * 1000) return false;
   openReadAt = Date.now();
-  const jobs = await confidentialOpenList().catch(() => []);
+  for (const [id, until] of openSkipped) if (until <= Date.now()) openSkipped.delete(id);
+  const jobs = (await confidentialOpenList().catch(() => [])).filter((j) => !openSkipped.has(j?.jobId));
   if (!jobs.length) return false;
   const gasPrice = await publicClient.getGasPrice().catch(() => null);
   const pick = pickOpen(jobs, {
@@ -1138,6 +1156,19 @@ async function openCycle() {
   if (!job?.jobId) return false;
   openReadAt = 0;
   const { jobId, type } = job;
+  // A posted proof that is not one of the day's free settles is sent only when its fee covers the gas it is estimated to take, not just an ordinary
+  // settle's: one that falls short goes back on the board for another sender and is not taken here again for a while. A call the node cannot estimate
+  // goes on to the send below, which refuses one that would revert.
+  if (job.posted && !job.free && !pick.free && gasPrice != null) {
+    const est = await publicClient.estimateContractGas({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [job.publicValues, job.proof, job.memos || []], account: settleWallet.account }).catch(() => null);
+    const feeWei = ethFeeWei(job.publicValues, { ethAssetId: CFG.ethAssetId, ethUnitScale: CFG.ethUnitScale });
+    if (est != null && !feeCoversSettle({ feeWei, gas: est, gasPrice })) {
+      log(`job ${jobId} type=${type} left on the open board: its fee (${feeWei} wei) does not cover the ${est} gas it would take at ${gasPrice} wei a gas`);
+      openSkipped.set(jobId, Date.now() + OPEN_SKIP_MS);
+      await confidentialAck({ jobId, release: true });
+      return true;
+    }
+  }
   // how long it sat on the board before this loop took it (what a send waits on: the loop's board poll and whatever else it was doing), so a slow pickup shows in the log
   const onBoard = pick.openSince ? Math.max(0, Math.round((Date.now() - Number(pick.openSince)) / 1000)) : null;
   log(`job ${jobId} type=${type} — sending its proof from the open board${job.posted ? ' (posted by its holder)' : ''}${onBoard != null ? `, ${onBoard} s on the board` : ''}`);
