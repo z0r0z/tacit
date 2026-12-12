@@ -5,7 +5,7 @@
 //	tacit-p1ceremony contribute --coordinator <url> --name <name> [--handle @x] [--community-address 0x..]   join, contribute, check and save your receipt
 //	tacit-p1ceremony contribute-file <in> <out>                                    contribute offline (prints the contribution hash)
 //	tacit-p1ceremony upload --coordinator <url> --name <name> [--handle @x] <in> <out>   upload an offline contribution
-//	tacit-p1ceremony verify <prev> <next>                                          check one contribution
+//	tacit-p1ceremony verify [--gnark] <prev> <next>                                        check one contribution
 //	tacit-p1ceremony verify-chain <dir> <from> <to>                                check phase1-<from> .. phase1-<to> link by link
 //	tacit-p1ceremony version                                                       the tool's commit and Go version
 //
@@ -85,21 +85,17 @@ func run(args []string) error {
 		fmt.Println("next: tacit-p1ceremony upload --coordinator <url> --name \"<your name>\"", rest[0], rest[1])
 		return nil
 	case "verify":
+		gn := len(rest) == 3 && rest[0] == "--gnark"
+		if gn {
+			rest = rest[1:]
+		}
 		if len(rest) != 2 {
-			return usageErr("verify <prev> <next>")
+			return usageErr("verify [--gnark] <prev> <next>   (--gnark: gnark's own check, both files in memory, as an independent second check)")
 		}
-		p, err := ceremony.Read(rest[0])
-		if err != nil {
-			return err
-		}
-		n, err := ceremony.Read(rest[1])
-		if err != nil {
-			return err
-		}
-		if err := ceremony.Verify(p, n); err != nil {
+		if err := verifyLink(rest[0], rest[1], gn); err != nil {
 			return fmt.Errorf("does not verify: %w", err)
 		}
-		h, _ := ceremony.Hash(n)
+		h, _ := ceremony.FileSHA256(rest[1])
 		fmt.Println("ok, contribution hash", h)
 		return nil
 	case "verify-chain":
@@ -397,9 +393,29 @@ func upload(args []string) error {
 	})
 }
 
+// verifyLink checks next on prev: streamed (the coordinator's check), or with gnark's own Read and Verify.
+func verifyLink(prev, next string, gn bool) error {
+	if !gn {
+		return ceremony.VerifyStream(prev, next, 0)
+	}
+	p, err := ceremony.Read(prev)
+	if err != nil {
+		return err
+	}
+	n, err := ceremony.Read(next)
+	if err != nil {
+		return err
+	}
+	return ceremony.Verify(p, n)
+}
+
 func verifyChain(args []string) error {
+	gn := len(args) == 4 && args[0] == "--gnark"
+	if gn {
+		args = args[1:]
+	}
 	if len(args) != 3 {
-		return usageErr("verify-chain <dir> <from> <to>")
+		return usageErr("verify-chain [--gnark] <dir> <from> <to>")
 	}
 	from, err1 := strconv.Atoi(args[1])
 	to, err2 := strconv.Atoi(args[2])
@@ -416,19 +432,13 @@ func verifyChain(args []string) error {
 	} else {
 		fmt.Printf("partial range: phase1-%d is not checked to be the start; only the links from it are\n", from)
 	}
-	prev, err := ceremony.Read(start)
-	if err != nil {
-		return err
-	}
+	prev := start
 	for i := from + 1; i <= to; i++ {
-		next, err := ceremony.Read(filepath.Join(args[0], fmt.Sprintf("phase1-%d", i)))
-		if err != nil {
-			return err
-		}
-		if err := ceremony.Verify(prev, next); err != nil {
+		next := filepath.Join(args[0], fmt.Sprintf("phase1-%d", i))
+		if err := verifyLink(prev, next, gn); err != nil {
 			return fmt.Errorf("phase1-%d does not verify: %w", i, err)
 		}
-		h, _ := ceremony.Hash(next)
+		h, _ := ceremony.FileSHA256(next)
 		fmt.Printf("ok phase1-%d %s\n", i, h)
 		prev = next
 	}

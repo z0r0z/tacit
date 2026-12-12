@@ -1201,29 +1201,17 @@ func (c *Coordinator) accept(upload, name, handle string, owner *ticket) (*Recei
 	}
 	c.verifyMu.Lock()
 	defer c.verifyMu.Unlock()
-	prev, err := Read(c.path(headIdx))
-	if err != nil {
-		return nil, refuse(500, "the coordinator could not read its head", err)
-	}
-	next, err := Read(upload)
-	if err != nil {
-		return nil, refuse(400, "the upload is not a phase-1 accumulator of this domain", err)
-	}
-	if err := Verify(prev, next); err != nil {
+	// streamed (vstream.go): the checks of gnark's Phase1.Verify, a block of points at a time on every core; every point must be in
+	// its canonical encoding, so the file's SHA-256 is the contribution hash gnark would compute
+	if err := VerifyStream(c.path(headIdx), upload, 0); err != nil {
+		if errors.Is(err, ErrNotAccumulator) {
+			return nil, refuse(400, "the upload is not a phase-1 accumulator of this domain", err)
+		}
 		return nil, refuse(400, fmt.Sprintf("the contribution does not verify against the head, phase1-%d", headIdx), err)
 	}
-	prev = nil
-	hash, err := Hash(next)
-	if err != nil {
-		return nil, refuse(500, "the coordinator could not hash the contribution", err)
-	}
-	next = nil
-	sum, err := FileSHA256(upload)
+	hash, err := FileSHA256(upload)
 	if err != nil {
 		return nil, refuse(500, "the coordinator could not hash the upload", err)
-	}
-	if sum != hash {
-		return nil, refuse(400, "the upload is not in the canonical encoding (its SHA-256 is not its contribution hash)", nil)
 	}
 	if c.beforeCommit != nil {
 		c.beforeCommit()
@@ -1243,14 +1231,14 @@ func (c *Coordinator) accept(upload, name, handle string, owner *ticket) (*Recei
 		return nil, refuse(500, "the coordinator could not store the contribution", err)
 	}
 	syncDir(c.Dir)
-	r := Receipt{Index: idx, Name: name, Handle: handle, ContributionHash: hash, FileSHA256: sum, PrevFileSHA256: headSHA, At: c.clock().UTC().Format(time.RFC3339)}
+	r := Receipt{Index: idx, Name: name, Handle: handle, ContributionHash: hash, FileSHA256: hash, PrevFileSHA256: headSHA, At: c.clock().UTC().Format(time.RFC3339)}
 	if owner != nil {
 		r.Support = append([]string(nil), owner.Signals...)
 	}
 	r.Signature = hex.EncodeToString(ed25519.Sign(c.key, r.signedBytes()))
 	ns := c.state
 	ns.Receipts = append(append([]Receipt(nil), c.state.Receipts...), r)
-	ns.HeadIndex, ns.HeadSHA256 = idx, sum
+	ns.HeadIndex, ns.HeadSHA256 = idx, hash
 	if err := c.saveState(ns); err != nil {
 		_ = os.Rename(dst, upload) // memory and disk stay at the old head
 		return nil, refuse(500, "the coordinator could not store the contribution", err)
