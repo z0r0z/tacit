@@ -16,8 +16,13 @@ async function post(path, token, body) {
   return j;
 }
 
+// The one text this lane asks for. A wallet signs it as given, so anything else is refused before the wallet is asked.
+const MESSAGE = /^Tacit Praxis community lane\nThis signature proves community participation only\. It cannot move funds\.\nQueue: [^\n]{1,200}\nNonce: [^\n]{1,200}\nExpires: [^\n]{1,200}$/;
+export const communityMessageOk = (m) => typeof m === 'string' && m.length < 700 && MESSAGE.test(m);
+
 export async function proveCommunity(token, address) {
   const { message } = await post('/challenge', token);
+  if (!communityMessageOk(message)) throw new Error('The queue answered with something this page does not recognise, so nothing was signed.');
   let signature;
   try { signature = await ethereum.request({ method: 'personal_sign', params: [message, address] }); }
   catch (e) {

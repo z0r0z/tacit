@@ -25,6 +25,19 @@ export function makeConfidentialDefiActions({ pool, cdp, farm, relay, id, chainB
     return settleVia({ type: 'cdpmint', op, leaves, outputs, ephRand }, selfSettle, waitOpts);
   }
 
+  // The settle's own record of what it does: its one new leaf is this debt note, and the deposits it consumes are exactly these.
+  // PublicValues is one ABI tuple: word 0 is its offset, word 5 the leaves array, word 6 the consumed deposit ids.
+  function wrapCdpProofFits(publicValues, leaf, depositIds) {
+    try {
+      const h = String(publicValues).replace(/^0x/, '').toLowerCase(), w = (i) => BigInt('0x' + h.slice(i * 64, i * 64 + 64));
+      if (w(0) !== 32n) return false;
+      const list = (head) => { const at = 1 + Number(w(head) / 32n), len = Number(w(at)); return Array.from({ length: len }, (_, k) => '0x' + h.slice((at + 1 + k) * 64, (at + 2 + k) * 64)); };
+      const leaves = list(5), deposits = list(6), lc = (x) => String(x).toLowerCase();
+      const want = (depositIds || []).map(lc).sort();
+      return leaves.length === 1 && leaves[0] === lc(leaf) && want.length > 0 && deposits.length === want.length && deposits.map(lc).sort().every((d, i) => d === want[i]);
+    } catch { return false; }
+  }
+
   async function proveWrapCdpMint({ controller, debtValue, rateSnapshot, deposits, debtBlinding, positionOwner, debtNk, waitOpts }) {
     if (!positionOwner) throw new Error('wrapCdpMint: positionOwner (fresh per-position owner) is required');
     if (!debtNk) throw new Error('wrapCdpMint: debtNk (fresh secret for the minted debt note) is required');
@@ -36,6 +49,7 @@ export function makeConfidentialDefiActions({ pool, cdp, farm, relay, id, chainB
     const outputs = [owned({ value: BigInt(debtValue), blinding: debtBlinding, asset: debtAsset, cx: op.debt.cx, cy: op.debt.cy, owner: debtOwner, secret: debtNk })];
     const proven = await relay.prove({ type: 'wrapcdpmint', op, leaves, outputs, ephRand }, waitOpts);
     if (proven.status !== 'proven' || !proven.publicValues || !proven.proof) throw new Error(`The proof did not come back (${proven.status || 'no answer'}). Nothing was sent.`);
+    if (!wrapCdpProofFits(proven.publicValues, leaves[0], op.depositIds)) throw new Error('The proof that came back is not for this loan. Nothing was sent.');
     return { ...proven, op, commits };
   }
 

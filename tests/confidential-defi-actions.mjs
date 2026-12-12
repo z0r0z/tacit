@@ -282,13 +282,17 @@ const freshPositionOwner = () => freshPositionKey().owner;
 // proveWrapCdpMint — prove-only: the debt note is the only minted leaf and is recoverable from its memo, the router's deposit commit comes
 // back with the proof, and a proof that did not come back is an error, not a loan.
 {
-  let seen = null, answer = 'proven';
+  let seen = null, answer = 'proven', pvLeaf = null, pvDeposits = null;
+  // Just enough PublicValues: the tuple offset, the six head words, an empty nullifier list, then the leaves and the consumed deposit ids.
+  const word = (x) => BigInt(x).toString(16).padStart(64, '0'), strip = (x) => String(x).replace(/^0x/, '');
+  const pvOf = (leaves, deps) => '0x' + word(32) + word(0) + word(0) + word(0) + word(6 * 32) + word(7 * 32) + word((8 + leaves.length) * 32) + word(0)
+    + word(leaves.length) + leaves.map(strip).join('') + word(deps.length) + deps.map(strip).join('');
   const proveRelay = { ...relay, settle: async () => { throw new Error('a wrap-and-borrow is proved only: the router settles it'); },
     prove: async (spec) => {
       seen = spec;
       const memos = guard.sealMemosForOutputs({ outputs: spec.outputs, ephRand: spec.ephRand });
       guard.assertOutputsRecoverable({ leaves: spec.leaves, outputs: spec.outputs, memos });   // ← the lost-funds tripwire
-      return { status: answer, jobId: 'p1', publicValues: '0x01', proof: '0x02', memos };
+      return { status: answer, jobId: 'p1', publicValues: pvOf([pvLeaf || spec.leaves[0]], pvDeposits || spec.op.depositIds), proof: '0x02', memos };
     } };
   const act = makeConfidentialDefiActions({ pool, cdp, farm, relay: proveRelay, id, chainBindingHex, secp });
   const pk = freshPositionKey(), args = { controller, debtValue: 1000n, rateSnapshot, deposits: [{ asset: assetA, value: 2000n }], debtBlinding: randomScalar(), positionOwner: pk.owner, debtNk: randomScalar() };
@@ -298,11 +302,16 @@ const freshPositionOwner = () => freshPositionKey().owner;
   assert.equal(seen.op.legs.length, 1); assert.equal(seen.op.legs[0].value, '2000');
   assert.equal(r.commits.length, 1);
   assert.equal(r.commits[0], pool.depositCommit(seen.op.legs[0].cx, seen.op.legs[0].cy, pk.owner), 'the commit the router wraps under is owner-pinned to the position owner');
-  assert.equal(r.memos.length, 1); assert.equal(r.publicValues, '0x01'); assert.equal(r.proof, '0x02');
+  assert.equal(r.memos.length, 1); assert.equal(r.publicValues, pvOf([seen.leaves[0]], seen.op.depositIds)); assert.equal(r.proof, '0x02');
   const again = await act.proveWrapCdpMint({ ...args, positionOwner: freshPositionOwner(), debtBlinding: randomScalar() });
   assert.notEqual(again.commits[0], r.commits[0], 'each deposit has a blinding of its own: no two commits repeat');
   await assert.rejects(() => act.proveWrapCdpMint({ ...args, positionOwner: null }), /positionOwner/, 'a fresh position owner is required');
   await assert.rejects(() => act.proveWrapCdpMint({ ...args, debtNk: null }), /debtNk/, 'the debt note needs its own fresh nk');
+  pvLeaf = '0x' + 'ab'.repeat(32);
+  await assert.rejects(() => act.proveWrapCdpMint(args), /not for this loan/, 'a proof whose new leaf is not this debt note is refused');
+  pvLeaf = null; pvDeposits = ['0x' + 'cd'.repeat(32)];
+  await assert.rejects(() => act.proveWrapCdpMint(args), /not for this loan/, 'a proof that consumes some other deposit is refused');
+  pvDeposits = null;
   answer = 'failed';
   await assert.rejects(() => act.proveWrapCdpMint(args), /Nothing was sent/, 'a proof that did not come back is refused before anything is sent');
   ok('proveWrapCdpMint: prove-only, one recoverable debt note, an owner-pinned commit back for the router, and no loan without a proof');
