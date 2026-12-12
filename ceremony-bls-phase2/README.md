@@ -1,0 +1,73 @@
+# Phase 2 ceremony (BLS12-381, SP1's wrap circuit)
+
+The second half of the setup behind Praxis's next proving key: the circuit-specific Groth16 phase 2 for SP1 v6.2.4's wrap circuit
+ported to BLS12-381 (15,973,406 constraints, domain 2^24), on top of the sealed output of Tacit's BLS12-381 phase 1
+(`ceremony-phase1`). **One honest contributor in this chain (and one in phase 1) is enough.**
+
+The files are gnark's `Phase2` serialization (`backend/groth16/bls12-381/mpcsetup`, gnark v0.16.5). Each contribution carries the
+SHA-256 of the file before it as its challenge and is checked against that file with the checks of gnark's `Phase2.Verify`.
+The queue, the HTTP coordinator, the receipts and the beacon are `ceremony-phase1`'s (copied, not shared: the file-format parts
+differ), with the files named `phase2-<n>`.
+
+## The steps
+
+    tacit-bls-p2ceremony init <dir> <commons> <circuit.r1cs> "<label>"     gnark's Phase2.Initialize: phase2-0, evals, init.json, coordinator key
+    tacit-bls-p2ceremony serve <dir> <addr>                                the queue and API (behind HTTPS)
+    tacit-bls-p2ceremony contribute --coordinator <url> --coordinator-key <key> --name '<name>'
+    tacit-bls-p2ceremony verify [--gnark] <prev> <next>                    one link
+    tacit-bls-p2ceremony verify-chain [--gnark] [--commons <f> --circuit <f>] <dir> <from> <to>
+    tacit-bls-p2ceremony beacon <bitcoin-block-hash> <quicknet-round>      SHA-256("tacit-praxis-bls12-381-phase2-beacon-v1" || block || drand)
+    tacit-bls-p2ceremony seal [--compressed-pk] <head> <evals> <commons> <beacon-hex> <pk-out> <vk-out>
+
+- `<commons>` is the file `tacit-p1ceremony seal` writes (gnark's `SrsCommons`); `<circuit.r1cs>` is gnark's R1CS serialization
+  (`ConstraintSystem.WriteTo`, the `groth16_circuit.bin` of SP1's gnark-ffi build).
+- `init` runs no randomness: anyone re-runs it from the same two files and gets the same `phase2-0` and `evals` byte for byte.
+  `verify-chain --commons --circuit <dir> 0 <n>` does that and then checks every link.
+- `evals` (Phase2Evaluations: the A, B and public-input parts of the keys, which no contribution touches) has no gnark
+  serialization; it is gnark-crypto's encoder over its fields (`ceremony.go`).
+- `seal` is gnark's `Phase2.Seal` (the beacon-derived last update, then the keys). It reads only [α]₁, [β]₁, [β]₂ and the domain
+  from the commons. The proving key is written with `WriteDump` (raw, what SP1's gnark-ffi loads) or `WriteTo` with
+  `--compressed-pk`; the verifying key with `WriteTo`.
+
+## Streaming
+
+gnark's in-memory `Contribute` and `Verify` hold whole files as affine points, and `Verify` builds copies of every vector for its
+linear combinations. Measured here (synthetic files of the wrap circuit's shape, no commitment, PKK = N), the peak memory grows
+by about 190 bytes a point for gnark's `Contribute` and about 1 KB a point for gnark's `Verify` (2^16 to 2^18). At 2^24 a file
+holds about 33 million points (N-1 Z points and the private-wire keys, assumed about 16 million), so gnark's in-memory contribution
+would need about 6 GB and its check about 32 GB.
+
+So both run streamed, a block of points at a time on every core:
+
+- `stream.go`: a contribution is a scaling of each part by one scalar (δ for [δ]₁ and [δ]₂, δ⁻¹ for PKK and Z, σᵢ for the
+  commitment parts), with gnark-crypto's `UpdateValues` proofs over the input's SHA-256. Every point is decoded with gnark's
+  checks (curve and subgroup) and must re-encode to its bytes. The output is byte-identical to gnark's update for the same
+  secrets (`TestStreamContributionMatchesGnark`, any worker count and block split).
+- `vstream.go`: the coordinator's check sums the same random linear combinations gnark-crypto's `UpdateProof.Verify` makes,
+  both files side by side, and hands the two sums to that same `UpdateProof.Verify` (one point each), so the pairing and the
+  proof-of-knowledge checks are gnark-crypto's own.
+
+Peak resident memory measured (whole test process, Apple M2, 8 cores): streamed contribution 63 MB at 2^16 and 74 MB at 2^18;
+streamed check 88 MB and 122 MB; gnark's in-memory contribution 47 MB and 122 MB; gnark's check 140 MB and 523 MB.
+Expect about 100 MB for a streamed contribution at 2^24, and about 3.2 GB of disk (the head and the new file, about 1.6 GB each).
+
+**Time.** The work is about 330 µs of CPU per point for both the streamed and gnark's contribution, measured at 2^16 and 2^18 on
+an M2 that was heavily loaded (load average 15 to 35 from other jobs; a single G1 decompress-and-check took 140 µs and a scalar
+multiplication 185 µs then, which is 2 to 3 times what an idle core does). At 2^24 that is about 3 core-hours: about 25 minutes on
+8 free cores, and probably well under that on an idle machine. Not run at 2^24. The streamed check costs the same per point.
+
+**Initialize and seal** run once, on the coordinator, in memory (gnark's own code): Initialize holds the commons (about 9.7 GB as
+affine points at 2^24), its Lagrange forms (about 8 GB), six per-wire vectors (about 11 GB at 16 million wires), Z and PKK, and the
+circuit: plan on 64 GB. Its main loop is single-threaded: 2.7 ms a constraint on a Poseidon-like test circuit on the loaded M2,
+about 12 hours for 16 million constraints at that rate (less on a quiet server core). The seal holds the head, the evaluations
+and gnark's copies of them for the key (about 20 GB).
+
+## Status
+
+Built and tested at small sizes only (`go test ./...`: synthetic circuits with and without a gnark commitment; three contributors
+through the HTTP coordinator; gnark's `VerifyPhase2` over the transcript gives byte-identical keys to `seal`, and a proof made
+with them verifies; tampered links refused by both checks). `fullsize.sh` is the full-size rehearsal for a large box; it has
+not been run.
+
+Benchmarks: `P2_BENCH=gen,<logN>,<pkk>,<dir>` then `P2_BENCH=<stream|gnark|vstream|gverify>,<logN>,<pkk>,<dir> go test -run TestBench`,
+each mode in its own process; `P2_INIT_BENCH=<rounds> go test -run TestInitBench`.
