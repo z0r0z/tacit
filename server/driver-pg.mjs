@@ -73,13 +73,23 @@ export async function createPgDriver(databaseUrl, { max = 10, maintain = false }
   // connection, a network blip) re-emits as an unhandled error and crashes the
   // process; log and swallow so the pool just reconnects on the next query.
   pool.on('error', (err) => console.error('[pg-pool] idle client error (recovering):', err.code || err.message));
-  await pool.query(SCHEMA);
-  // in the background: a first build on a large table takes minutes, and the API serves meanwhile (the sweep reads the table as before until it is there)
+  // The schema's statements only when something is missing. CREATE INDEX IF NOT EXISTS takes a SHARE lock on the table before it sees the index is
+  // there, and every worker thread opens a driver: on the live table each start held writes up for a moment, and one that came during the index build
+  // below deadlocked it (40P01, 12-13). to_regclass looks the names up without locking anything.
+  const { rows: [have] } = await pool.query("SELECT to_regclass('kv') IS NOT NULL AS t, to_regclass('kv_list_idx') IS NOT NULL AS i");
+  if (!have.t || !have.i) await pool.query(SCHEMA);
+  // in the background: a first build on a large table takes minutes, and the API serves meanwhile (the sweep reads the table as before until it is there).
+  // A build another session's lock broke (a deadlock, a lock wait cut short) is tried again a minute later, a few times.
   if (maintain) {
-    ensureExpiresIndex(pool).then(
+    const build = (left) => ensureExpiresIndex(pool).then(
       (r) => { if (r !== 'ok') console.log(`[pg] ${EXPIRES_INDEX}: ${r}`); },
-      (e) => console.error(`[pg] ${EXPIRES_INDEX} not built (the sweep reads the whole table until it is):`, e.code || e.message),
+      (e) => {
+        const again = left > 0 && ['40P01', '55P03', '57014', '40001'].includes(e.code);
+        console.error(`[pg] ${EXPIRES_INDEX} not built${again ? ', trying again in a minute' : ''} (the sweep reads the whole table until it is):`, e.code || e.message);
+        if (again) setTimeout(() => build(left - 1), 60_000).unref?.();
+      },
     );
+    build(5);
   }
 
   const msOf = (ts) => (ts ? new Date(ts).getTime() : null);
