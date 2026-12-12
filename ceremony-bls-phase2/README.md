@@ -11,7 +11,7 @@ differ), with the files named `phase2-<n>`.
 
 ## The steps
 
-    tacit-bls-p2ceremony init <dir> <commons> <circuit.r1cs> "<label>"     gnark's Phase2.Initialize: phase2-0, evals, init.json, coordinator key
+    tacit-bls-p2ceremony init [--gnark] <dir> <commons> <circuit.r1cs> "<label>"   Phase2.Initialize (on every core): phase2-0, evals, init.json, key
     tacit-bls-p2ceremony serve <dir> <addr>                                the queue and API (behind HTTPS)
     tacit-bls-p2ceremony contribute --coordinator <url> --coordinator-key <key> --name '<name>'
     tacit-bls-p2ceremony verify [--gnark] <prev> <next>                    one link
@@ -56,11 +56,28 @@ an M2 that was heavily loaded (load average 15 to 35 from other jobs; a single G
 multiplication 185 µs then, which is 2 to 3 times what an idle core does). At 2^24 that is about 3 core-hours: about 25 minutes on
 8 free cores, and probably well under that on an idle machine. Not run at 2^24. The streamed check costs the same per point.
 
-**Initialize and seal** run once, on the coordinator, in memory (gnark's own code): Initialize holds the commons (about 9.7 GB as
-affine points at 2^24), its Lagrange forms (about 8 GB), six per-wire vectors (about 11 GB at 16 million wires), Z and PKK, and the
-circuit: plan on 64 GB. Its main loop is single-threaded: 2.7 ms a constraint on a Poseidon-like test circuit on the loaded M2,
-about 12 hours for 16 million constraints at that rate (less on a quiet server core). The seal holds the head, the evaluations
-and gnark's copies of them for the key (about 20 GB).
+**Initialize and seal** run once, on the coordinator, in memory. Initialize holds the commons (about 9.7 GB as affine points at
+2^24), its Lagrange forms (about 8 GB), six per-wire vectors (about 11 GB at 16 million wires), Z and PKK, and the circuit: plan on
+64 GB. `init` runs it on every core (initialize.go, lagrange.go) and writes byte for byte what gnark's own Phase2.Initialize writes
+(`TestInitializeParallelMatchesGnark`: 1 to 64 workers, with and without a commitment, with a split wire); `init --gnark` runs
+gnark's as a second opinion. What changed:
+
+- the main loop (every term of every constraint, scaled by its coefficient, into six per-wire sums) is one goroutine in gnark; here
+  each worker sums the wires it owns, in gnark's order, and wires in very many constraints (the constant wire) are split by
+  constraint range and the partial sums added at the end;
+- the Lagrange FFTs (four of them: [τⁱ]₁, [τⁱ]₂, [ατⁱ]₁, [βτⁱ]₁; (N/2)·log N scalar multiplications each) run their first stages on
+  one, two, four... goroutines in gnark; here every stage keeps about every core busy;
+- Z and the per-wire keys (affine additions over N and over the wires) are spread too.
+
+On a Poseidon-like test circuit on the loaded 8-core M2 (`TestInitBench`): 16,201 constraints (domain 2^14) in 22.5 s against
+gnark's 43.0 s; 64,801 constraints (domain 2^16) in 108.6 s against gnark's 286.3 s (gnark's run met a heavier load, 25 to 47
+against 8 to 30). The time is now nearly all the FFTs (at 2^14: 21.6 s of 23; the main loop 1.4 s, Z and the keys under 0.1 s). The FFTs are the floor: about
+0.8 billion scalar multiplications at 2^24 (three G1 FFTs and one G2, which costs about 2.3 times a G1 one), roughly 80 core-hours at
+the loaded M2's rate, so about 1.5 to 2.5 hours on 36 cores (the rehearsal box's cores ran a phase-1 contribution at about the
+loaded M2's rate per point); gnark's FFTs keep fewer cores busy in their first stages (about 3.7 times
+the ideal at 2^24 on 36 cores) and its main loop on one core would add hours more. Not run at 2^24.
+
+The seal (gnark's) holds the head, the evaluations and gnark's copies of them for the key (about 20 GB).
 
 ## Status
 
