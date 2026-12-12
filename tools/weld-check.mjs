@@ -13699,19 +13699,15 @@ await step('selfprove', async () => {
     await until(r.page, () => /Done\./.test(document.querySelector('#v1-status')?.textContent || '') || /class="err"/.test(document.querySelector('#v1-status')?.innerHTML || ''), null, 300000).catch(() => {});
     ok(/Done\./.test(await said()) && submits.length === s1 && settles(w1).length === 1, `selfprove: a swap is proved on the credit and settled from the wallet, nothing to the relay (${await said()})`);
 
-    // (b2) Succinct's network refusing private inputs: a withdrawal goes with a public input, the sheet says so as it goes, Activity marks
-    // it, and it still settles from the wallet with nothing sent to the relay.
+    // (b2) Succinct's network refusing private inputs: nothing goes to it with a public input; the sheet says so, nothing is settled and
+    // nothing is sent to the relay unless the holder picks it.
     await r.page.evaluate(() => { window.__spn.privateOff = true; });
     const sP = submits.length, wP = walletTxs.length, qP = (await spn()).requests.length;
-    const sawPublic = r.page.waitForFunction(() => /goes with a public input, which anyone can read/.test(document.querySelector('#v1-status')?.textContent || ''), null, { timeout: 120000, polling: 100 }).then(() => true, () => false);
     await withdraw('0.2');
-    await until(r.page, () => /Done\./.test(document.querySelector('#v1-status')?.textContent || '') || /class="err"/.test(document.querySelector('#v1-status')?.innerHTML || ''), null, 300000).catch(() => {});
+    await until(r.page, () => /isn’t taking private inputs right now, so nothing was sent to it/.test(document.querySelector('#v1-status')?.textContent || '') || /Done\./.test(document.querySelector('#v1-status')?.textContent || ''), null, 120000).catch(() => {});
     const pubReqs = (await spn()).requests.slice(qP);
-    ok(await sawPublic && /Done\./.test(await said()) && submits.length === sP && settles(wP).length === 1 && pubReqs.length === 1 && pubReqs[0].private === false && pubReqs[0].input === 'auto',
-      `selfprove: with private inputs refused, a withdrawal goes with a public input, says so, and still settles from the wallet (${await said()}; ${JSON.stringify(pubReqs.map((x) => ({ private: x.private, input: x.input })))})`);
-    await openActivity(r.page);
-    const pubRow = (await actRows(r.page)).find((x) => x.id.startsWith('op:') && /Withdraw 0\.2 ETH/.test(x.text)) || { text: '' };
-    ok(/proved with your own credit \(public input\)/.test(pubRow.text), `selfprove: Activity marks it as proved with a public input (${pubRow.text.slice(0, 160)})`);
+    ok(/nothing was sent to it/.test(await said()) && submits.length === sP && settles(wP).length === 0 && pubReqs.length === 0,
+      `selfprove: with private inputs refused, nothing is sent with a public input and nothing settles (${await said()}; ${pubReqs.length} requests)`);
     await r.page.evaluate(() => { window.__spn.privateOff = false; document.querySelectorAll('dialog[open]').forEach((d) => d.close()); });
     await go(r.page, '#private');
     await r.page.waitForSelector('[data-v1="swap"]', { timeout: 60000 });

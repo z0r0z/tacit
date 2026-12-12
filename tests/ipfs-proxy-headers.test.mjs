@@ -58,10 +58,14 @@ const check = (res, label) => {
   const kv = { m: new Map(), async get(k) { return this.m.get(k) ?? null; }, async put(k, v) { this.m.set(k, v); } };
   const pin = async (svg) => {
     const bytes = Buffer.from(svg);
-    globalThis.fetch = async () => new Response(JSON.stringify({ IpfsHash: rawCid(bytes), PinSize: bytes.length }), { status: 200, headers: { 'content-type': 'application/json' } });
+    // Filebase stub: a CAR import of a single raw block answers with that block's raw CIDv1.
+    globalThis.fetch = async (url) => {
+      if (!String(url?.url || url).startsWith('https://s3.filebase.com/')) throw new Error(`unexpected fetch: ${url}`);
+      return new Response(null, { status: 200, headers: { 'x-amz-meta-cid': rawCid(bytes) } });
+    };
     const fd = new FormData();
     fd.append('file', new File([bytes], 'a.svg', { type: 'image/svg+xml' }));
-    try { return await worker.fetch(new Request('https://api.test/pin', { method: 'POST', body: fd }), { PINATA_JWT: 'test', UPLOAD_KV: kv }, { waitUntil() {} }); }
+    try { return await worker.fetch(new Request('https://api.test/pin', { method: 'POST', body: fd }), { FILEBASE_KEY: 'k'.repeat(20), FILEBASE_SECRET: 's'.repeat(40), FILEBASE_BUCKET: 'bucket', UPLOAD_KV: kv }, { waitUntil() {} }); }
     finally { globalThis.fetch = realFetch; }
   };
   const plain = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="#123"/></svg>';

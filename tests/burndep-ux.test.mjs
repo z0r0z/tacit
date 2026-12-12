@@ -68,6 +68,7 @@ function makeWorld() {
   const registered = [];
   let migrateConfirmed = false, burnSubmitted = null, burnConfirmed = false, burnFolded = false, burnRegistered = false;
   let submitStatus = 'success';
+  let maraRate = 1;
   let registerConflict = false;
   // The reflection's attested state as /reflection/dump serves it: the live set (outpoint keys) and the burns it
   // recorded (destination leaves). A burn checked through /reflection/burndep/check is recorded once folded, unless
@@ -95,7 +96,7 @@ function makeWorld() {
 
     if (u.hostname === 'slipstream.mara.com') {
       if (u.pathname === '/api/transactions') { broadcasts.push({ mara: body.tx_hex }); return json({ status: submitStatus, message: submitStatus }); }
-      if (u.pathname === '/api/rates') return json({ market_rate: 1, effective_rate: 1, submit_fee_rate: 1, multiplier: 1, discounted_multiplier: 1, multiplier_discount_percent: 0, slipstream_rate: 1 });
+      if (u.pathname === '/api/rates') return json({ market_rate: maraRate, effective_rate: maraRate, submit_fee_rate: maraRate, multiplier: 1, discounted_multiplier: 1, multiplier_discount_percent: 0, slipstream_rate: maraRate });
       throw new Error('world: unstubbed MARA path ' + u.pathname);
     }
 
@@ -224,6 +225,7 @@ function makeWorld() {
     setBurnFolded: (v) => { burnFolded = v; },
     setBurnHomeOnChain: (txid, spkHex) => chainTxs.set(stripHex(txid), { confirmed: true, vout: [{ scriptpubkey: stripHex(spkHex) }] }),
     setSubmitStatus: (s) => { submitStatus = s; },
+    setMaraRate: (v) => { maraRate = v; },
     setRegisterConflict: (v) => { registerConflict = v; },
     setBound: (txid, vout) => boundKeys.add(String(pool.outpointKey(withHex(stripHex(txid).match(/../g).reverse().join('')), vout)).toLowerCase()),
     setLive: (txid, vout) => liveKeys.add(String(pool.outpointKey(withHex(stripHex(txid).match(/../g).reverse().join('')), vout)).toLowerCase()),
@@ -2206,6 +2208,71 @@ function storageContainsPrivkey(storage, priv) {
   ok(r.stage === 'traced' && !r.burn && r.feeWait && r.feeWait.max === 0.5 && r.feeWait.rate > 0.5 && !r.lastError, `a miner rate over the limit signs nothing and says so on the record without an error (${JSON.stringify(r.feeWait)})`);
   r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, maxFeeRate: 10 });
   ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex, 'a rate under the limit signs the burn and clears the note');
+}
+// ==== with no limit named, the burn is held to the return ceiling: a quoted spike signs nothing; a caller that names a higher limit goes ====
+{
+  const world = makeWorld();
+  const ux = makeUx(world, makeMemStorage());
+  let r = await ux.start({
+    note: { txid: NOTE_TXID, vout: NOTE_VOUT, sats: NOTE_SATS, amount: NOTE_AMOUNT, blinding: NOTE_BLINDING },
+    walletPriv: WALLET_PRIV, fundingUtxo: { txid: FUND_TXID_1, vout: 0, value: 30_000 }, feeRate: BASE_RATE,
+  });
+  r = await ux.advance(r.walletPub, r.id);
+  world.setMigrateConfirmed(true);
+  r = await ux.advance(r.walletPub, r.id);
+  r = await ux.advance(r.walletPub, r.id);
+  ok(r.stage === 'traced', 'sanity: the move is confirmed and traced');
+  world.setBurnHomeOnChain(r.burnHome.txid, r.burnHome.spk);
+  world.setMaraRate(2000);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV });
+  ok(r.stage === 'traced' && !r.burn && r.feeWait && r.feeWait.max === ux.RETURN_FEE_CEILING && r.feeWait.rate > ux.RETURN_FEE_CEILING && !r.lastError, `a 2,000 sat/vB quote with no limit named signs nothing (${JSON.stringify(r.feeWait)})`);
+  world.setMaraRate(1);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV });
+  ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex, 'back under the ceiling, the burn is signed');
+}
+// ==== an explicit press ('Burn it': go with no limit named) sends at today's rate past the ceiling; a limit named with it still holds ====
+{
+  const world = makeWorld();
+  const BIG = { txid: '73'.repeat(32), vout: 0, value: 200_000 };
+  const chain = { ...world.chain, getUtxos: async () => [BIG] };
+  const fetchImpl = async (url, opts) => (new URL(url).pathname === `/chain/tx/${BIG.txid}/outspend/${BIG.vout}` ? { ok: true, status: 200, json: async () => ({ spent: false }) } : world.fetchImpl(url, opts));
+  const ux = makeUx({ ...world, chain, fetchImpl }, makeMemStorage());
+  let r = await ux.start({
+    note: { txid: NOTE_TXID, vout: NOTE_VOUT, sats: NOTE_SATS, amount: NOTE_AMOUNT, blinding: NOTE_BLINDING },
+    walletPriv: WALLET_PRIV, fundingUtxo: { txid: FUND_TXID_1, vout: 0, value: 30_000 }, feeRate: BASE_RATE,
+  });
+  r = await ux.advance(r.walletPub, r.id);
+  world.setMigrateConfirmed(true);
+  r = await ux.advance(r.walletPub, r.id);
+  r = await ux.advance(r.walletPub, r.id);
+  ok(r.stage === 'traced', 'sanity: the move is confirmed and traced');
+  world.setBurnHomeOnChain(r.burnHome.txid, r.burnHome.spk);
+  world.setMaraRate(105);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, go: true, maxFeeRate: 50 });
+  ok(r.stage === 'traced' && !r.burn && r.feeWait && r.feeWait.max === 50, `a press that names a limit under the rate is still held (${JSON.stringify(r.feeWait)})`);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV });
+  ok(r.stage === 'traced' && !r.burn && r.feeWait && r.feeWait.max === ux.RETURN_FEE_CEILING && r.feeWait.rate > ux.RETURN_FEE_CEILING, `the background step with no limit is held to the ceiling (${JSON.stringify(r.feeWait)})`);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, go: true });
+  ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex && r.burn.feeRate > ux.RETURN_FEE_CEILING, `'Burn it' with no limit named signs the burn at today's rate past the ceiling (${r.burn && r.burn.feeRate})`);
+}
+{
+  const world = makeWorld();
+  const BIG = { txid: '73'.repeat(32), vout: 0, value: 200_000 };
+  const chain = { ...world.chain, getUtxos: async () => [BIG] };
+  const fetchImpl = async (url, opts) => (new URL(url).pathname === `/chain/tx/${BIG.txid}/outspend/${BIG.vout}` ? { ok: true, status: 200, json: async () => ({ spent: false }) } : world.fetchImpl(url, opts));
+  const ux = makeUx({ ...world, chain, fetchImpl }, makeMemStorage());
+  let r = await ux.start({
+    note: { txid: NOTE_TXID, vout: NOTE_VOUT, sats: NOTE_SATS, amount: NOTE_AMOUNT, blinding: NOTE_BLINDING },
+    walletPriv: WALLET_PRIV, fundingUtxo: { txid: FUND_TXID_1, vout: 0, value: 30_000 }, feeRate: BASE_RATE,
+  });
+  r = await ux.advance(r.walletPub, r.id);
+  world.setMigrateConfirmed(true);
+  r = await ux.advance(r.walletPub, r.id);
+  r = await ux.advance(r.walletPub, r.id);
+  world.setBurnHomeOnChain(r.burnHome.txid, r.burnHome.spk);
+  world.setMaraRate(105);
+  r = await ux.advance(r.walletPub, r.id, { walletPriv: WALLET_PRIV, go: true, maxFeeRate: 200 });
+  ok(r.stage === 'burn-signed' && r.feeWait == null && r.burn && r.burn.hex && r.burn.feeRate > ux.RETURN_FEE_CEILING, `a press with a named limit over the ceiling signs (${r.burn && r.burn.feeRate})`);
 }
 // ==== a rate-limited trace is waited out once, and is never reported as a TAC with too many transfers ====
 {

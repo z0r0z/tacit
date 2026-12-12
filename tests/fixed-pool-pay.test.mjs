@@ -11,7 +11,7 @@ export async function resolve(spec, ctx, next) {
   return next(spec, ctx);
 }`));
 
-const { checksumOk, composeProvider, readNotes, writeNotes, metaOf, planExit, poolSize, sizeWords, findDeposit, noteSeen, seenInfo, ageWords, newestSeen, exitWarning, LOW_SINCE, LOOKBACK_BLOCKS, splitForwarder, SPLIT_DEPOSITORS } = await import('../dapp/fixed-pool-pay.js');
+const { checksumOk, composeProvider, readNotes, writeNotes, metaOf, planExit, poolSize, sizeWords, findDeposit, noteSeen, seenInfo, ageWords, newestSeen, exitWarning, LOW_SINCE, LOOKBACK_BLOCKS, splitForwarder, SPLIT_DEPOSITORS, attachWithdraw } = await import('../dapp/fixed-pool-pay.js');
 const { keccak_256 } = await import('../dapp/vendor/tacit-deps.min.js');
 const { FIXED_POOLS } = await import('../dapp/fixed-pool-notes.js');
 
@@ -185,6 +185,14 @@ await test('a node that refuses even a piece is asked in halves; one that refuse
   let err = null; try { await findDeposit({ read: logNode({ maxRange: 10 }), pool: P, commitment: C1, tip: 20_000_000 }); } catch (e) { err = e; }
   if (!err) throw new Error('a refusing node must not read as "not there"');
 });
+await test('a read the private route would not carry fails at once (not asked again in halves) and is never kept as "not found"', async () => {
+  const store = memStore(); let asked = 0;
+  const down = async () => async (method) => { if (method === 'eth_blockNumber') return '0x1312d00'; asked++; throw Object.assign(new Error('The private route is not answering, so this was not checked. Try again in a minute.'), { routeDown: true }); };
+  let err = null; try { await noteSeen({ read: down, store, chainId: 1, pool: P, commitment: C1 }); } catch (e) { err = e; }
+  if (!err || err.routeDown !== true) throw new Error('should fail with the route\'s own error');
+  eq(asked, 1, 'one query, no halving');
+  eq(store.get('tacit-fixed-seen:1'), null, 'no miss was written down');
+});
 await test('the pool\'s own deploy block bounds the search', async () => {
   const calls = [];
   await findDeposit({ read: logNode({ calls }), pool: { ...P, deployBlock: 19_990_000 }, commitment: C1, tip: 20_000_000 });
@@ -309,22 +317,47 @@ await test('Ethereum ships the deployed forwarder, used when it answers as the c
   eq(await splitForwarder({ read: fwdNode(), store: kv(), chainId: 8453, tacitPool: TP, pools: NOTE_POOLS }), null, 'no address shipped for Base');
   eq(await splitForwarder({ read: fwdNode({ code: '0x' }), store: kv(), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'the shipped one with no code answering is passed over');
 });
-await test('one named in the browser\'s storage is used when it holds code and answers as the contract does', async () => {
-  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:1': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), FWD);
+await test('off mainnet, one named in the browser\'s storage is used when it holds code and answers as the contract does; on mainnet storage names nothing', async () => {
+  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:11155111': FWD }), chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), FWD);
+  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:1': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), SPLIT_DEPOSITORS[1], 'mainnet: the shipped one, whatever storage says');
 });
 await test('it is passed over when it has no code, sends to another Tacit pool, or gives another size for a pool: the deposit then goes the old way', async () => {
-  const store = kv({ 'tacit-split-depositor:1': FWD });
-  eq(await splitForwarder({ read: fwdNode({ code: '0x' }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'no code');
-  eq(await splitForwarder({ read: fwdNode({ tacit: '0x' + '11'.repeat(20) }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'another Tacit pool');
-  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[1].address.toLowerCase()]: E } }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'another size');
-  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[0].address.toLowerCase()]: 0n } }), store, chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), null, 'a pool it does not know (size 0)');
+  const store = kv({ 'tacit-split-depositor:11155111': FWD });
+  eq(await splitForwarder({ read: fwdNode({ code: '0x' }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'no code');
+  eq(await splitForwarder({ read: fwdNode({ tacit: '0x' + '11'.repeat(20) }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'another Tacit pool');
+  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[1].address.toLowerCase()]: E } }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'another size');
+  eq(await splitForwarder({ read: fwdNode({ sizes: { [NOTE_POOLS[0].address.toLowerCase()]: 0n } }), store, chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'a pool it does not know (size 0)');
 });
 await test('a stored value that is not an address, or another chain\'s, is not used (the shipped one stands), and a node that fails is an error the caller turns into the old way', async () => {
-  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:1': 'not an address' }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), SPLIT_DEPOSITORS[1], 'junk is ignored');
+  eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:11155111': 'not an address' }), chainId: 11155111, tacitPool: TP, pools: NOTE_POOLS }), null, 'junk is ignored');
   eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:8453': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }), SPLIT_DEPOSITORS[1], 'another chain\'s is not this chain\'s');
   eq(await splitForwarder({ read: fwdNode(), store: kv({ 'tacit-split-depositor:8453': FWD }), chainId: 8453, tacitPool: TP, pools: NOTE_POOLS }), FWD, 'but it is that chain\'s own');
   let err = null; try { await splitForwarder({ read: async () => async () => { throw new Error('rpc down'); }, store: kv({ 'tacit-split-depositor:1': FWD }), chainId: 1, tacitPool: TP, pools: NOTE_POOLS }); } catch (e) { err = e; }
   if (!err) throw new Error('should have thrown');
+});
+
+console.log('the Withdraw form\'s notes');
+await test('a spent-check the private route could not carry is said so on the form, and cleared when the notes are read again', async () => {
+  const P1 = FIXED_POOLS[1][0], acct = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
+  const store = memStore();
+  writeNotes(store, 1, acct, [{ nonce: 0, pool: P1.address, c: '0x' + '11'.repeat(32), nh: '0x' + '22'.repeat(32) }]);
+  let down = true;
+  const read = async () => async (method) => {
+    if (method === 'eth_blockNumber') return '0x1312d00';
+    if (down) throw Object.assign(new Error('The private route is not answering, so this was not checked. Try again in a minute.'), { routeDown: true });
+    return '0x' + '0'.repeat(64);   // not spent
+  };
+  const host = { isConnected: true, innerHTML: '', querySelector: () => ({}) };
+  const env = { host, chain: { chainId: 1 }, read, walletProvider: () => null, store, account: () => acct, onNotes() {}, toast() {}, errText: String, connect: async () => {} };
+  const w = attachWithdraw(env);
+  const wait = () => new Promise((r) => setTimeout(r, 50));
+  await wait();
+  await wait();
+  const msg = 'Could not check whether these notes are spent. Try again in a minute.';
+  if (!host.innerHTML.includes(msg)) throw new Error('the form does not say the spent-check failed: ' + host.innerHTML.slice(0, 300));
+  if (!/1 whole note/.test(host.innerHTML)) throw new Error('the note is still listed');
+  down = false; w.repaint(); await wait();
+  if (host.innerHTML.includes(msg)) throw new Error('the message stayed after a good read');
 });
 
 console.log('whole notes from the private balance');

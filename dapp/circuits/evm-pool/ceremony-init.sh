@@ -106,7 +106,7 @@ cap, so all three artifacts go in by CID. Pin them first and confirm each pinned
   ptau   $PTAU  ->  ${PTAU_CID:-<ipfs add --only-hash --cid-version 1>}
   r1cs   $R1CS  ->  ${r1cs_cid:-<ipfs add --only-hash --cid-version 1>}
   zkey0  $Z0  ->  ${z0_cid:-<ipfs add --only-hash --cid-version 1>}
-  (bash $CIRCUITS_DIR/pin-bundle.sh $GENESIS pins the genesis files; the ptau is pinned once, separately)
+  (ipfs add -r --cid-version=1 $GENESIS, then pin the CID on Filebase; the ptau is pinned once, separately)
 $( [ "$PTAU_POWER" = 16 ] && [ -z "$PTAU16_PINNED_CID" ] && echo "  then record the ptau CID as PTAU16_PINNED_CID in $EVM_POOL_DIR/ceremony-env.sh" )
 
 Open the chain:

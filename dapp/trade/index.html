@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-FL4dB9M4+5KDgUe5btjtfiM5nySXLlGqzsukzoFxvz4=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://api.tacit.finance wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://www.tacitscan.io https://ipfs.filebase.io https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-FL4dB9M4+5KDgUe5btjtfiM5nySXLlGqzsukzoFxvz4=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://www.tacitscan.io https://ipfs.filebase.io https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit trade · TAC</title>
 <meta name="description" content="Trade TAC for ETH or sats at the best price across the Precision pool, the Tacit pool, the Bitcoin order book and other pools. See TAC’s price history on Ethereum and Bitcoin.">
@@ -56,7 +56,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=a7d64471">
+<link rel="modulepreload" href="/trade/app.js?cb=64514c53">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -88,7 +88,7 @@
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/farm.js?cb=a9799094">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/limit.js?cb=a4f079fd">
+<link rel="modulepreload" href="/trade/limit.js?cb=3d1e1063">
 <link rel="modulepreload" href="/evm-limit-orders.js">
 <link rel="modulepreload" href="/points-note.js?cb=40738db7">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
@@ -295,10 +295,25 @@ code { font-size: 12px; overflow-wrap: anywhere; }
 @media (pointer: coarse) { .view .tg { min-height: var(--tap); } .seg.sm button { min-height: calc(var(--tap) - 4px); } }
 .hero .sub.tac { gap: 4px 24px; }
 .hero .stats { display: flex; flex-wrap: wrap; gap: 2px 22px; } .hero .stats i { font-style: normal; }
-@media (min-width: 761px) and (max-width: 920px) { .hero .sub.tac { min-height: 3.6em; } }
-@media (max-width: 760px) { .hero .sub.tac { min-height: 5.3em; } .hero .stats { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; gap: 2px 22px; width: 100%; } .hero .stats .st { white-space: nowrap; } }
-@media (max-width: 374px) { .hero .sub.tac { min-height: 9.2em; } .hero .stats { grid-template-columns: auto; } }
+@media (min-width: 761px) { .hero .sub.tac { min-height: 72px; } }
+@media (max-width: 760px) { .hero .sub.tac { min-height: 119px; } .hero .stats { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; gap: 2px 22px; width: 100%; } .hero .stats .st { white-space: nowrap; } }
 .hero .chgs { display: inline-flex; flex-wrap: wrap; gap: 2px 14px; } .hero .chg i { font-style: normal; color: var(--mute); margin-right: 3px; } .hero .chg.mute { color: var(--mute); }
+/* the figures beside the price: the moves as quiet pills, the rest in aligned columns, each a small label over its value */
+.hero .sub.tac { display: grid; justify-items: start; align-content: end; gap: 12px; }
+.hero .chgs { display: flex; flex-wrap: wrap; gap: 6px; }
+.hero .chg { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 10px 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 5.5%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
+.hero .chg.up { background: color-mix(in srgb, var(--up) 12%, transparent); } .hero .chg.down { background: color-mix(in srgb, var(--down) 11%, transparent); }
+.hero .chg i { margin: 0; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.hero .stats { display: flex; flex-wrap: wrap; gap: 10px 0; }
+.hero .st { display: grid; gap: 2px; padding: 0 24px; border-left: 1px solid var(--hair); }
+.hero .st:first-child { padding-left: 0; border-left: 0; }
+.hero .st i { font: 400 10.5px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
+.hero .st b { font-size: 15px; line-height: 1.3; }
+@media (max-width: 760px) {
+  .hero .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 0; width: 100%; }
+  .hero .st { padding: 0 0 0 18px; } .hero .st:nth-child(odd) { padding-left: 0; border-left: 0; }
+}
+@media (max-width: 374px) { .hero .chgs { gap: 4px; } .hero .chg { gap: 4px; padding: 3px 7px 3px 6px; font-size: 11.5px; } }
 .trades td small { display: inline; margin-left: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; } .trades .up { color: var(--up); } .trades .down { color: var(--down); }
 .trades td { padding: 8px 8px; } .trades td.go { text-align: right; width: 1%; } .trades td.go a { color: var(--mute); text-decoration: none; } .trades td.go a:hover { color: var(--ink); }
 .chart:focus-visible, .chart-svg:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; } .chart-svg:focus:not(:focus-visible) { outline: none; }
@@ -1058,6 +1073,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=a7d64471"></script>
+<script type="module" src="/trade/app.js?cb=64514c53"></script>
 </body>
 </html>

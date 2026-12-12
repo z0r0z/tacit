@@ -59,6 +59,8 @@ const ETH_COVERED = 26_225_800;
 
 async function mock(ctx) {
   if (LIVE) return;
+  // a bridge's own transaction is read through the private route when the page names a gateway (dapp/esplora-route.js); no forwarder is reachable here, so the page names none and reads the explorer this test answers
+  await ctx.route(/\/private-route\.js/, async (route) => { const r = await route.fetch(); route.fulfill({ response: r, body: (await r.text()).replace(/(api: \{ url: 'https:\/\/api\.tacit\.finance', id: 'a', gateway: ')[0-9a-f]+'/, "$1'") }); });
   await ctx.route('https://api.tacit.finance/**', (route) => {
     const u = new URL(route.request().url());
     const json = (b, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(b) });

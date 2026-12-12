@@ -1,4 +1,4 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=ca1d5b6a';
+import { openBtcWallet } from '/trade/btc-session.js?cb=59740d65';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=b5ee5f9a';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
@@ -8,7 +8,7 @@ import { mountFast } from '/fast/ui.js?cb=73054c3b';
 import { mountProvide } from '/fast/provide.js?cb=f61834e1';
 import { mountBound } from '/fast/bound.js?cb=646fbfb0';
 import { mountReverse } from '/fast/reverse.js?cb=68f3fe67';
-import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 import { makeWants } from '/fast/want.js?cb=41285a3e';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { invaderSvg } from '/prove/invader.js';
@@ -19,11 +19,11 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 // (docs/FAST-BRIDGE.md). The providers are the ones /fast/lp.json names, each with the key it signs for, and the ones that post
 // their ads on the boards it names. A provider run on this machine can be named in the address
 // (?lp=<url>&claimPub=<hex>&board=<url>) when the page is open from localhost.
-const TACIT_URL = '/tacit.js?cb=0f02bbff';
+const TACIT_URL = '/tacit.js?cb=e3056418';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
-const wire = () => { warm(); return import('/fast/wire.js?cb=ae905463'); };
+const wire = () => { warm(); return import('/fast/wire.js?cb=75b701bb'); };
 for (const ev of ['pointerdown', 'focusin']) document.querySelector('main')?.addEventListener(ev, warm, { once: true });
 
 async function lists() {
@@ -111,7 +111,7 @@ const face = (id) => {
 ui = mountFast({
   face,
   // what the Bitcoin market pays now for the TAC a refusal names: its module is loaded when the card first asks
-  sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=8c0d99db')).sellEstimate({ units }),
+  sellEstimate: async (units) => (await import('/fast/via-estimate.js?cb=cf6cc03e')).sellEstimate({ units }),
   root: document.getElementById('gate'), keyS, wants, notify, pinned: () => PIN, signIn,
   discover: async () => discoverProviders(await LISTS),
   open: async () => {

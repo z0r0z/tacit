@@ -214,6 +214,8 @@ export function buildGovernance(deps) {
   const GOV_DELEG_SKEW_S = 600;                 // how far a signed issue time may be from now
   const GOV_DELEG_MIN_BASE = TAC;               // TAC held now to point at someone (1 TAC)
   const GOV_DELEG_SCAN = 250;                   // delegators looked at for one delegate on one proposal
+  const GOV_DELEG_VIEW_TTL_MS = 60_000;         // how long GET /governance/delegation keeps one address's delegators
+  const GOV_DELEG_VIEW_MAX = 500;               // addresses kept in that cache
   const GOV_MAX_DELEGATORS = 100;               // the largest of those that one vote counts
   const _SEL_NEXT_LEAF_INDEX = keccak256 ? bytesToHex(keccak256(enc('nextLeafIndex()'))).slice(0, 8) : null;
 
@@ -410,6 +412,7 @@ export function buildGovernance(deps) {
     const scopeId = bytes.slice(off, off += 32);
     const assetId = bytes.slice(off, off += 32);
     const holderPubkey = bytes.slice(off, off += 33);
+    if (holderPubkey[0] !== 0x02 && holderPubkey[0] !== 0x03) return { ok: false, reason: 'holder_pubkey must be a compressed key (0x02/0x03)' };
     const poolRoot = bytes.slice(off, off += 32);
     const count = bytes[off]; off += 1;
     if (count < 1 || count > GOV_MAX_EVM_NOTES) return { ok: false, reason: `note_count out of range [1,${GOV_MAX_EVM_NOTES}]` };
@@ -467,6 +470,7 @@ export function buildGovernance(deps) {
     const assetHex = '0x' + bytesToHex(dec.assetId);
     let sumC = PEDERSEN_ZERO;
     const seen = new Set();
+    const nuls = [];
     for (const n of dec.notes) {
       const cxHex = '0x' + bytesToHex(n.cx), cyHex = '0x' + bytesToHex(n.cy), ownerHex = '0x' + bytesToHex(n.owner);
       const key = cxHex + cyHex;
@@ -480,7 +484,8 @@ export function buildGovernance(deps) {
       if (!evmPool.verifyPath(leafHex, n.leafIndex, n.path, poolRootHex)) {
         return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} not in pool tree` };
       }
-      const nul = evmPool.nullifier(cxHex, cyHex).replace(/^0x/, '').padStart(64, '0');
+      const nul = evmPool.nullifier(cxHex, cyHex).replace(/^0x/, '').padStart(64, '0').toLowerCase();
+      nuls.push(nul);
       const spentRes = await ethGetStorageAt(network, poolAddr, _nullifierSpentSlot(nul));
       if (spentRes === null) return { ok: false, status: 502, reason: `evm_weight: nullifierSpent read failed for note ${n.leafIndex}` };
       let spent = false; try { spent = BigInt(spentRes) === 1n; } catch {}
@@ -514,7 +519,7 @@ export function buildGovernance(deps) {
     catch (e) { return { ok: false, status: 500, reason: `evm_weight: bulletproof threw: ${e.message || 'unknown'}` }; }
     if (!verified) return { ok: false, status: 403, reason: 'evm_weight: bulletproof verify failed' };
 
-    return { ok: true, tier: X, holderPubkeyHex: bytesToHex(dec.holderPubkey).toLowerCase() };
+    return { ok: true, tier: X, holderPubkeyHex: bytesToHex(dec.holderPubkey).toLowerCase(), holderXonlyHex: holderXonlyHex.toLowerCase(), nuls };
   }
 
   // ---- PUBLIC path: EIP-191 recover + ERC20 balanceOf -----------------------
@@ -644,8 +649,23 @@ export function buildGovernance(deps) {
     }
     return drop.size ? records.filter((r) => !drop.has(r)) : records;
   }
+  // Shielded-TAC (private-eth) votes: one per x-only holder key and one per note, the newest kept.
+  function dedupeEth(records) {
+    const mine = records.filter((r) => r.kind === 'private-eth').sort((a, b) => (b.voted_at || 0) - (a.voted_at || 0));
+    if (mine.length < 2) return records;
+    const holders = new Set(), taken = new Set(), drop = new Set();
+    for (const r of mine) {
+      const v = String(r.voter || '').toLowerCase();
+      const holder = v.length === 66 ? v.slice(2) : v;
+      const nuls = r.nuls || [];
+      if (holders.has(holder) || nuls.some((x) => taken.has(x))) { drop.add(r); continue; }
+      holders.add(holder);
+      for (const x of nuls) taken.add(x);
+    }
+    return drop.size ? records.filter((r) => !drop.has(r)) : records;
+  }
   function effectiveVotes(records) {
-    records = dedupeChain(records);
+    records = dedupeEth(dedupeChain(records));
     const voted = new Set(records.filter((r) => r.kind === 'public').map((r) => String(r.voter || '').toLowerCase()));
     return records.map((r) => {
       if (!r.delegators || !r.delegators.length) return r;
@@ -783,7 +803,7 @@ export function buildGovernance(deps) {
   }
 
   async function createProposal(req, env, network, cors) {
-    if (!env.PINATA_JWT && !filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
+    if (!filebaseConfigured(env)) return jsonResponse({ error: 'no pin provider configured' }, 500, cors);
     // per-IP daily cap (reuses the pin counter shape)
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const day = new Date().toISOString().slice(0, 10);
@@ -949,7 +969,7 @@ export function buildGovernance(deps) {
     const kind = body.kind === 'public' ? 'public' : (body.kind === 'private-eth' ? 'private-eth' : (body.kind === 'private-chain' ? 'private-chain' : 'private'));
 
     let leafFix = null;
-    let voterKey, voterId, weight, tier = null, outpoints = null, delegators = null, ballot = null;
+    let voterKey, voterId, weight, tier = null, outpoints = null, delegators = null, ballot = null, legacyKey = null, ethNuls = null;
 
     if (kind === 'private-chain') {
       if (!chain) return jsonResponse({ error: 'chain voting is not enabled here' }, 501, cors);
@@ -983,7 +1003,10 @@ export function buildGovernance(deps) {
         Number.isInteger(p.eth_snapshot_block) ? p.eth_snapshot_block : null);
       if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
       voterId = v.holderPubkeyHex;
-      voterKey = 'ceth-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
+      // keyed on the x-only key: the prefix byte is not covered by the signature or the note owner
+      voterKey = 'ceth-' + bytesToHex(sha256(enc(v.holderXonlyHex))).slice(0, 32);
+      legacyKey = 'ceth-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
+      ethNuls = v.nuls;
       weight = v.tier; tier = v.tier;
     } else if (kind === 'private') {
       const envelopeHex = String(body.weight_envelope || '').toLowerCase();
@@ -1024,6 +1047,9 @@ export function buildGovernance(deps) {
     // The weight checks above can run past the deadline; a vote is stored only while the window is open.
     if (nowS() >= p.voting_ends_at) return jsonResponse({ error: 'voting window has ended' }, 409, cors);
     let existing = await env.REGISTRY_KV.get(vKey(network, idHex, voterKey), 'json');
+    // a vote stored under the earlier key (the full 33-byte key) is replaced by this one
+    const legacy = legacyKey && legacyKey !== voterKey ? await env.REGISTRY_KV.get(vKey(network, idHex, legacyKey), 'json') : null;
+    if (legacy) existing = existing || legacy;
     const replaced = [];
     if (ballot) {
       // a ballot replaces the earlier ones it shares a note with, and only when its signed time is newer: an old one posted again cannot undo it
@@ -1044,11 +1070,13 @@ export function buildGovernance(deps) {
       voted_at: nowS(), revote: !!existing,
     };
     if (delegators && delegators.length) record.delegators = delegators;
+    if (ethNuls) record.nuls = ethNuls;
     if (ballot) {
       Object.assign(record, { nfs: ballot.nfs, issued: body.issued, proofs: ballot.proofs });
       for (const k of replaced) if (k !== vKey(network, idHex, voterKey)) await env.REGISTRY_KV.delete(k);
     }
     await env.REGISTRY_KV.put(vKey(network, idHex, voterKey), JSON.stringify(record));
+    if (legacy) await env.REGISTRY_KV.delete(vKey(network, idHex, legacyKey));
 
     // running tally — recompute from the live vote set (authoritative, immune
     // to lost read-modify-write races; bounded by GOV_MAX_VOTES_SNAPSHOT).
@@ -1130,7 +1158,7 @@ export function buildGovernance(deps) {
     };
 
     let resultCid = null;
-    if (env.PINATA_JWT || filebaseConfigured(env)) {
+    if (filebaseConfigured(env)) {
       const snapshot = {
         schema: 'tacit-governance-result-v1', id: idHex, network,
         title: p.title, choices: p.choices, category: p.category, cid: p.cid || null,
@@ -1268,6 +1296,8 @@ export function buildGovernance(deps) {
     if (rec.history.length > GOV_DELEG_MAX_HISTORY) rec.history.splice(0, rec.history.length - GOV_DELEG_MAX_HISTORY);
     if (!revoke) await env.REGISTRY_KV.put(drPrefix(network, delegate) + addr, '1');
     await env.REGISTRY_KV.put(dKey(network, addr), JSON.stringify(rec));
+    // dropped after the writes, so a read running alongside cannot keep the earlier list
+    forgetDelegView(network, last && last.to); forgetDelegView(network, revoke ? null : delegate);
     return jsonResponse({ ok: true, delegation: revoke ? null : { to: delegate, rights, at: now } }, 200, cors);
   }
 
@@ -1290,6 +1320,8 @@ export function buildGovernance(deps) {
 
   // GET /governance/delegation?address=0x…[&proposal=<id>]  who this address points at now, and who points at it (with what they hold now);
   // with an open proposal's id, also what delegation does there (`on_proposal`)
+  const delegView = new Map();   // `${network}:${address}` -> { at, found, truncated }
+  const forgetDelegView = (network, a) => { if (a) delegView.delete(`${network}:${a}`); };
   async function getDelegation(env, network, url, cors) {
     const address = String(url.searchParams.get('address') || '').toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(address)) return jsonResponse({ error: 'address must be an Ethereum address' }, 400, cors);
@@ -1297,31 +1329,48 @@ export function buildGovernance(deps) {
     const last = mine && mine.history[mine.history.length - 1];
     const out = { address, delegate: last && last.to ? { to: last.to, rights: last.rights, at: last.at } : null, delegated_to_you: { count: 0, weight: '0', delegators: [], truncated: false } };
     const token = govTacErc20(env, network);
-    const found = [];
+    const id = String(url.searchParams.get('proposal') || '').toLowerCase();
+    const p = /^[0-9a-f]{64}$/.test(id) ? await env.REGISTRY_KV.get(pKey(network, id), 'json') : null;
+    const onProposal = !!(p && statusOf(p) === 'active');
+    let found = [];
     if (token) {
-      const pre = drPrefix(network, address);
-      const keys = await listAllKeys(env.REGISTRY_KV, pre, GOV_DELEG_SCAN + 1);
-      const cands = keys.slice(0, GOV_DELEG_SCAN).map((k) => k.name.slice(pre.length));
-      for (let i = 0; i < cands.length; i += 8) {
-        const got = await Promise.all(cands.slice(i, i + 8).map(async (a) => {
-          const rec = await env.REGISTRY_KV.get(dKey(network, a), 'json');
-          const cur = rec && rec.history[rec.history.length - 1];
-          if (!cur || cur.to !== address) return null;
-          const bal = await readErc20Balance(env, network, token, a);
-          const w = bal === null ? 0n : bal / GOV_ERC20_TO_BASE;
-          return w > 0n ? { address: a, rights: cur.rights, weight: w, rec } : null;
-        }));
-        for (const g of got) if (g) found.push(g);
+      // The plain view of an address is kept for a minute in this isolate (compact rows only). A read with an open proposal
+      // needs each delegator's record, so it always scans; the scan is the same bounded one as before.
+      const ck = `${network}:${address}`;
+      const hit = onProposal ? null : delegView.get(ck);
+      let truncated;
+      if (hit && Date.now() - hit.at < GOV_DELEG_VIEW_TTL_MS) { found = hit.found; truncated = hit.truncated; }
+      else {
+        const pre = drPrefix(network, address);
+        const keys = await listAllKeys(env.REGISTRY_KV, pre, GOV_DELEG_SCAN + 1);
+        const cands = keys.slice(0, GOV_DELEG_SCAN).map((k) => k.name.slice(pre.length));
+        truncated = keys.length > GOV_DELEG_SCAN;
+        let unread = false;
+        for (let i = 0; i < cands.length; i += 8) {
+          const got = await Promise.all(cands.slice(i, i + 8).map(async (a) => {
+            const rec = await env.REGISTRY_KV.get(dKey(network, a), 'json');
+            const cur = rec && rec.history[rec.history.length - 1];
+            if (!cur || cur.to !== address) return null;
+            const bal = await readErc20Balance(env, network, token, a);
+            if (bal === null) unread = true;
+            const w = bal === null ? 0n : bal / GOV_ERC20_TO_BASE;
+            return w > 0n ? { address: a, rights: cur.rights, weight: w, rec } : null;
+          }));
+          for (const g of got) if (g) found.push(g);
+        }
+        found.sort((x, y) => (y.weight > x.weight ? 1 : y.weight < x.weight ? -1 : 0));
+        delegView.delete(ck);
+        if (!unread) {
+          if (delegView.size >= GOV_DELEG_VIEW_MAX) delegView.delete(delegView.keys().next().value);
+          delegView.set(ck, { at: Date.now(), found: found.map((d) => ({ address: d.address, rights: d.rights, weight: d.weight })), truncated });
+        }
       }
-      found.sort((x, y) => (y.weight > x.weight ? 1 : y.weight < x.weight ? -1 : 0));
       out.delegated_to_you = {
-        count: found.length, weight: found.reduce((a, d) => a + d.weight, 0n).toString(), truncated: keys.length > GOV_DELEG_SCAN,
+        count: found.length, weight: found.reduce((a, d) => a + d.weight, 0n).toString(), truncated,
         delegators: found.slice(0, 25).map((d) => ({ address: d.address, rights: d.rights, weight: d.weight.toString() })),
       };
     }
-    const id = String(url.searchParams.get('proposal') || '').toLowerCase();
-    const p = /^[0-9a-f]{64}$/.test(id) ? await env.REGISTRY_KV.get(pKey(network, id), 'json') : null;
-    if (p && statusOf(p) === 'active') out.on_proposal = await delegationOn(env, network, p, address, mine, found);
+    if (onProposal) out.on_proposal = await delegationOn(env, network, p, address, mine, found);
     return jsonResponse(out, 200, cors);
   }
 

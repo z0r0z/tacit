@@ -62,3 +62,10 @@ export function pickOpen(jobs, { settleCostWei, ethAssetId, ethUnitScale, margin
   // a posted step the API took on the day's free settles (j.free: a stealth send's lock) is sent as the same step relayed would be
   return live.filter((j) => j.posted && (j.free || ethFeeWei(j.publicValues, { ethAssetId, ethUnitScale }) >= need)).sort(byAge)[0] || null;
 }
+
+// Whether a posted proof's tETH fee covers its settle at the gas it was estimated to take, at `gasPrice` (base fee and tip, per gas),
+// plus `tipTotalWei` (a floor on the total tip a send may add over the per-gas tip), with `marginBps` to spare.
+export function feeCoversSettle({ feeWei, gas, gasPrice, tipTotalWei = 0n, marginBps = 0n }) {
+  const cost = BigInt(gas) * BigInt(gasPrice) + BigInt(tipTotalWei);
+  return BigInt(feeWei) >= (cost * (10000n + BigInt(marginBps))) / 10000n;
+}

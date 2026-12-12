@@ -232,11 +232,13 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       return r.hash;
     },
   };
-  // The chain address a key's own record names, checked against the key, or null. A key's record is its latest chain address (its PQ ID's, once it
+  // The chain address a key's own record names, checked against the key, or null when the leader has none for it (or one that does not check out).
+  // A record that could not be read throws, so it is never taken for none. A key's record is its latest chain address (its PQ ID's, once it
   // has one), so a Tacit address stays the same while the keys behind it change. A dated record's date is checked too.
   async function keyRecord(k) {
-    const r = await api('GET', `/address/key/${strip(k)}`).catch(() => null);
-    if (!r?.ok || !r.address || !r.sig) return null;
+    const r = await api('GET', `/address/key/${strip(k)}`);
+    if (!r.ok && r.status !== 404) throw new Error(`The Tacit chain did not say which address this wallet is paid at (${r.status}). Try again in a moment.`);
+    if (!r.ok || !r.address || !r.sig) return null;
     let good = false;
     try {
       const kb = hexBytes(k), ab = hexBytes(r.address);
@@ -250,7 +252,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     await ready();
     const keys = [lanes?.evm?.ownerPub, lanes?.btc?.spendPub].filter(Boolean).map(hx);
     for (const k of [...new Set(keys)]) {
-      const a = await keyRecord(k);
+      const a = await keyRecord(k).catch(() => null);
       if (a) { try { return w.decodeAddress(a); } catch { } }
     }
     if (lanes?.chain?.hash) return w.resolve(lanes.chain.hash, leader);
@@ -258,8 +260,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   }
   let w = null, prover = null, assetHex = null, chainHex = null, rootNow = root;
   // me: the keys new notes go to. old: the keys from before the PQ ID (made from the Tacit key), still read and spent; null with no PQ ID.
-  // Each is { k, lane, st: { next, notes } }. elsewhere: the key's record names a PQ ID this device does not hold.
-  let me = null, old = null, elsewhere = false;
+  // Each is { k, lane, st: { next, notes } }. elsewhere: the key's record names a PQ ID this device does not hold. conflict: this device holds a
+  // PQ ID and the key's record names another one.
+  let me = null, old = null, elsewhere = false, conflict = false;
   const sets = () => (old ? [me, old] : [me]);
   const allNotes = () => sets().flatMap((K) => K.st.notes);
   const keyset = (k) => ({ k, lane: hx(w.chainAddressHash(w.address(k))).slice(2, 18), st: { next: 0, notes: [], spent: [], hist: false } });
@@ -338,12 +341,14 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     return balance();
   }
   const myKey = () => hx(secp.getPublicKey(priv, true));
-  // The key's record names the PQ ID's address once it has one; keys without it (a device that does not hold the root) must not replace it.
+  // The key's record names the PQ ID's address once it has one; keys without it (a device that does not hold the root) must not replace it, and a
+  // device holding another root does not replace it either. Published only once the record is read (a read that fails throws, to be tried again).
   async function publishMine() {
     await ready();
-    if (!old) {
-      const a = await keyRecord(myKey()).catch(() => null);
-      if (a && a !== w.encodeAddress(w.address(me.k))) { elsewhere = true; return null; }
+    const a = await keyRecord(myKey()), mine = w.encodeAddress(w.address(me.k));
+    if (a && a !== mine && !(old && a === w.encodeAddress(w.address(old.k)))) {
+      if (old) conflict = true; else elsewhere = true;
+      return null;
     }
     return w.publish(me.k, leader);
   }
@@ -739,9 +744,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     // before it), olderUnits (what they are worth), credentialId }
     async pqState() {
       await ready();
-      if (!old && !elsewhere) { const a = await keyRecord(myKey()).catch(() => null); elsewhere = !!a && a !== w.encodeAddress(w.address(me.k)); }
+      if (!old && !elsewhere) { const a = await keyRecord(myKey()).catch(() => undefined); if (a !== undefined) elsewhere = !!a && a !== w.encodeAddress(w.address(me.k)); }
       const older = olderHeld();
-      return { on: !!old, elsewhere: !old && elsewhere, older, olderUnits: older > 0n ? worthOf(older, await rate()) : 0n, credentialId: old ? keptRoot(priv, storage)?.credentialId ?? null : null };
+      return { on: !!old, elsewhere: !old && elsewhere, conflict: !!old && conflict, older, olderUnits: older > 0n ? worthOf(older, await rate()) : 0n, credentialId: old ? keptRoot(priv, storage)?.credentialId ?? null : null };
     },
     // Takes a PQ ID's root: kept on this device (sealed under the Tacit key), its keys made the ones new notes go to, and its address named in the
     // key's record so payers of the same Tacit address reach it. A root that does not make the PQ ID the key's record names is refused.
@@ -753,7 +758,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
         if (next.lane === me.lane) return w.address(me.k);
         throw new Error('This wallet already has a PQ ID, made with another passkey.');
       }
-      const a = await keyRecord(myKey()).catch(() => null);
+      const a = await keyRecord(myKey());
       if (a && a !== w.encodeAddress(w.address(me.k)) && a !== w.encodeAddress(w.address(next.k))) throw new Error('That is not the passkey this wallet’s PQ ID was made with. Choose the other one.');
       keepRoot(priv, r, credentialId, storage);
       rootNow = Uint8Array.from(r); old = me; me = next; elsewhere = false;

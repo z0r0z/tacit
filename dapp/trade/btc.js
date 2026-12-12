@@ -1,8 +1,8 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=ca1d5b6a';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=59740d65';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
 import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=36c51eb5';
 import { count } from '/metrics.js?cb=48a20c0d';
-import { notesAt } from '/trade/ext-notes.js?cb=ce8ef699';
+import { notesAt } from '/trade/ext-notes.js?cb=4c76e786';
 
 const MARKET_URL = '/btc-market.js', CSS_URL = '/trade/btc-market.css?cb=ddc90e20';
 const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';

@@ -24,8 +24,8 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <!-- preload-roots: /providers/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/providers/app.js?cb=4a709aab">
-<link rel="modulepreload" href="/fast/discover.js?cb=6873210f">
+<link rel="modulepreload" href="/providers/app.js?cb=24ca900b">
+<link rel="modulepreload" href="/fast/discover.js?cb=c5f9d05e">
 <link rel="modulepreload" href="/fastbridge-http.js">
 <link rel="modulepreload" href="/fastbridge-client.js?cb=50dcff07">
 <link rel="modulepreload" href="/fastbridge-bl.js">
@@ -40,13 +40,14 @@
 <link rel="modulepreload" href="/sealed-request.js">
 <link rel="modulepreload" href="/fastbridge-board.js">
 <link rel="modulepreload" href="/fastbridge-board-client.js?cb=b3c3ac03">
-<link rel="modulepreload" href="/swap/atomic-market.js?cb=23805e8b">
+<link rel="modulepreload" href="/swap/atomic-market.js?cb=5b0150ce">
 <link rel="modulepreload" href="/fastbridge-rate.js?cb=b392f6cc">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/swap/atomic-probe.js?cb=2251820e">
+<link rel="modulepreload" href="/prove/invader.js">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -99,7 +100,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; flex: none; }
 .brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
-.bx { max-width: 560px; margin: 0 auto; }
+.bx { max-width: 760px; margin: 0 auto; }
 .hero { padding: clamp(8px, 2vh, 20px) 0 0; text-align: center; }
 .hero .sub { margin: 0 auto 18px; max-width: 32em; font-size: 13px; color: var(--mute); }
 /* the sections under it: a heading, a line, then the list */
@@ -123,21 +124,47 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @media (max-width: 540px) { .dd > summary { min-height: 56px; } .dd .sum { flex-basis: 100%; } }
 @media (prefers-reduced-motion: reduce) { .dd::details-content, .dd .chev { transition: none; } }
 .dd-b > p { margin: 0 0 12px; color: var(--mute); font-size: 13px; }
-/* providers: one row each, the two directions side by side */
+/* three figures over the lists, then each pair as a table: a head naming each direction, a row for each provider, cheapest first */
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 6px 0 26px; border-top: 1px solid var(--hair); }
+.stats > div { display: grid; align-content: start; gap: 3px; padding: 16px 0 15px; min-width: 0; }
+.stats > div + div { padding-left: 20px; border-left: 1px solid var(--hair); }
+.stats .k { font: 400 11px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
+.stats b { font: 400 32px/1.1 var(--serif); letter-spacing: -.012em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stats small { font-size: 11.5px; color: var(--mute); }
 #cap { margin: 0 0 10px; font-size: 13px; }
 #cap b { font-weight: 500; }
-.pv { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.pv li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; padding: 12px 14px; background: var(--card); border: 1px solid var(--hair); border-radius: 14px; }
-.pv .nm { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
-.pv .nm b { font: 400 19px/1.2 var(--serif); }
-.pv .nm span { font-size: 11.5px; color: var(--mute); }
-.pv .d { display: grid; gap: 1px; font-size: 12px; color: var(--mute); }
-.pv .d b { display: flex; align-items: center; gap: 5px; font-weight: 500; color: var(--ink); }
-.pv .d b .tk { width: 14px; height: 14px; }
-.pv .d .off { color: var(--mute); }
-.pv .d .nw { white-space: nowrap; }
-.pv .none { display: block; padding: 14px; color: var(--mute); font-size: 13px; }
-@media (max-width: 420px) { .pv li { grid-template-columns: 1fr; } .pv .d + .d { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--hair); } }
+.pv { display: block; margin: 0; padding: 0; list-style: none; }
+.pv li { display: grid; grid-template-columns: minmax(0, 1.05fr) repeat(2, minmax(0, 1fr)); gap: 6px 28px; align-items: start; padding: 15px 2px 16px; border-top: 1px solid var(--hair); }
+.pv.c1 li { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+.pv li.hd { align-items: center; padding: 6px 2px 9px; border-top: 0; }
+.pv li.hd > span { display: flex; align-items: center; gap: 6px; font: 400 11px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
+.pv li.hd .tk { width: 14px; height: 14px; }
+.pv .nm { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.pv .inv { flex: none; width: 30px; height: 30px; border-radius: 7px; image-rendering: pixelated; }
+.pv .who { display: grid; min-width: 0; }
+.pv .who b { font: 400 21px/1.2 var(--serif); letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv .who .num { font-size: 11.5px; color: var(--mute); }
+.pv .d { display: grid; gap: 5px; font-size: 12px; color: var(--mute); min-width: 0; }
+.pv .d .dir { display: none; align-items: center; gap: 6px; font-weight: 500; color: var(--ink); }
+.pv .d .dir .tk { width: 14px; height: 14px; }
+.pv .d .fee { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; font-size: 14px; color: var(--ink); }
+.pv .d.off .fee, .pv .d.full .fee { color: var(--mute); }
+.pv .best { padding: 3px 7px 2px; border-radius: 999px; font: 500 10px/1.2 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.pv .gauge { display: block; height: 2px; margin: 3px 0 2px; border-radius: 2px; overflow: hidden; background: var(--hair); }
+.pv .gauge i { display: block; height: 100%; border-radius: 2px; background: color-mix(in srgb, var(--ink) 52%, transparent); }
+.pv .room { color: var(--ink); }
+.pv .room.off, .pv .d.full .gauge + .room { color: var(--mute); }
+.pv li.idle .nm, .pv li.idle .d { opacity: .62; }
+.pv .none { display: block; padding: 16px 2px; color: var(--mute); font-size: 13px; }
+@media (max-width: 719px) {
+  .pv li.hd { display: none; }
+  .pv li, .pv.c1 li { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 2px 17px; }
+  .pv .d { padding-top: 12px; border-top: 1px dashed var(--hair); }
+  .pv .d .dir { display: flex; }
+  .stats b { font-size: 25px; }
+  .stats > div + div { padding-left: 14px; }
+  .stats .k { font-size: 10px; letter-spacing: .1em; }
+}
 .run { margin: 0; padding-left: 1.2em; font-size: 13px; }
 .run li { margin: 0 0 8px; }
 </style>
@@ -506,6 +533,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="sh" id="sec-head" data-of="chains"><h1 tabindex="-1">Bridge</h1><p>Move money between Bitcoin and Ethereum.</p><nav class="sh-t" aria-label="Bridge"><i class="sh-i" aria-hidden="true"></i><a href="/#/chains/overview" data-v="overview">Overview</a><a href="/#/chains/bridge" data-v="bridge">Bitcoin ⇄ Ethereum</a><a href="/btc/" data-v="btc">BTC ⇄ ETH swap</a><a href="/tac/?v=notes#bridge" data-v="notes">Bitcoin notes</a><a href="/providers/" data-v="providers" aria-current="page">Providers</a></nav><p class="sh-n">Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one.</p></div>
     <!-- chrome:sec:end -->
     <h1 class="sr">Providers</h1>
+    <div class="stats" aria-label="Providers now">
+      <div><span class="k">Online now</span><b id="st-n">–</b><small>providers, every pair</small></div>
+      <div><span class="k">Cheapest bridge</span><b class="num" id="st-fee">–</b><small>to move 100 TAC</small></div>
+      <div><span class="k">Room now</span><b class="num" id="st-room">–</b><small>TAC the providers can take</small></div>
+    </div>
     <details class="sec dd" id="tac" data-dd open><summary><h2>TAC</h2><span class="sum" id="tac-at">reading…</span><i class="chev" aria-hidden="true"></i></summary><div class="dd-b">
       <p>Bitcoin ⇄ Ethereum in minutes. <a href="/#/chains/bridge">Bridge TAC</a></p>
       <ul class="pv" id="tac-list"></ul>
@@ -554,6 +586,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/providers/app.js?cb=4a709aab"></script>
+<script type="module" src="/providers/app.js?cb=24ca900b"></script>
 </body>
 </html>

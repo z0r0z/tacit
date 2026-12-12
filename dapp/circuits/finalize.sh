@@ -14,7 +14,7 @@
 #   5. Applies snarkjs's beacon (10 iterations of MiMC)
 #   6. POSTs the beacon-applied zkey to /ceremony/<hash>/finalize
 #   7. Exports the finalized verifying key
-#   8. Stages the ceremony bundle for IPFS pinning (you pin via Pinata / w3up
+#   8. Stages the ceremony bundle for IPFS pinning (you pin via Filebase / w3up
 #      / ipfs add -r — see printed instructions at the end)
 #
 # The whole thing takes ~30 seconds + the time it takes to pin the bundle.
@@ -574,7 +574,7 @@ fi
 # contribute lands during the IPFS pin window, the worker rejects this
 # finalize POST instead of silently overwriting. The script then exits
 # cleanly so the user can re-run (which picks up the new head). Uses
-# --max-time 600 because the worker pins to Pinata which can be slow on
+# --max-time 600 because the worker's IPFS pin can be slow on
 # congested days.
 HTTP_CODE=$(curl -s -o build/finalize_response.json -w "%{http_code}" \
   --max-time 600 \
@@ -989,7 +989,7 @@ echo "  Next steps (~5 min):"
 echo
 echo "  1. Pin the bundle to IPFS as a directory and grab its CID:"
 echo "       w3 up ceremony-bundle/                     # web3.storage"
-echo "       # OR drag the folder into Pinata's web UI"
+echo "       # OR upload the folder to the Filebase bucket"
 echo "       # OR ipfs add -r ceremony-bundle/"
 echo
 echo "  2. Open https://tacit.finance/  → Mixer tab → 'Initialize a new pool':"

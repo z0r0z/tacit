@@ -589,12 +589,13 @@ await test('Gas from my wallet: the note is sent by the wallet as the proved cal
   await page.evaluate(() => { window.__spentAll = false; window.__order = null; window.__wsent = 0; });
   await page.selectOption('#lg-gas', 'wallet');
   assert.match(await page.locator('#notes').innerText(), /Your wallet sends the withdrawal and pays its gas/);
-  assert.equal(await page.evaluate(() => localStorage.getItem('tacit-fixed-gas:1')), 'wallet', 'the choice is kept');
+  assert.match(await page.locator('#notes').innerText(), /links the withdrawal to the deposit on chain/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('tacit-fixed-gas:1')), null, 'the choice is not kept across visits');
   const before = sent.length;
   await pasteNote(text, dead2);
   await page.waitForSelector('#lg-ask:not([hidden]) #lg-send', { timeout: 240000 });
   const ask = await page.locator('#lg-ask').innerText();
-  assert.match(ask, /Your wallet sends this and pays the gas, so it shows as the sender/); assert.match(ask, /whole 1 ETH/);
+  assert.match(ask, /Your wallet sends this and pays the gas, so it shows as the sender/); assert.match(ask, /links the withdrawal to the deposit/); assert.match(ask, /whole 1 ETH/);
   assert.equal(await page.evaluate(() => window.__wsent), 0, 'the wallet is not asked before the press');
   await page.click('#lg-send');
   await page.waitForFunction(() => /1 ETH is on its way to 0x0000…ead2/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
@@ -604,7 +605,6 @@ await test('Gas from my wallet: the note is sent by the wallet as the proved cal
   assert.ok(tx.data.toLowerCase().includes(dead2.slice(2)), 'the proved call names the address');
   assert.equal(sent.length, before, 'no operation went to the bundler');
   await page.selectOption('#lg-gas', 'note');
-  assert.equal(await page.evaluate(() => localStorage.getItem('tacit-fixed-gas:1')), 'note');
 });
 await test('the same choice in the Withdraw block: a stored note goes out from the wallet, the whole note, with no bundler operation', async () => {
   await page.evaluate(() => { window.__spentAll = false; window.__order = null; });   // the wallet-sent exit before this one left every note reading as spent

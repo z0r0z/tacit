@@ -377,7 +377,7 @@ function createMarket(host, ctx) {
 
   function foldRowHtml(f) {
     const open = S.showFarAsks, s = f.count === 1 ? '' : 's', tip = `${f.count} ask${s} priced more than ${FAR_ASK_RATIO} times the cheapest, from ${fmtUnit(f.from)} sats/${asset0.ticker || 'token'}: ${fmtAmount(f.amount, dec, 0)} ${asset0.ticker || 'token'} in all. Click to ${open ? 'fold' : 'show'} ${f.count === 1 ? 'it' : 'them'}.`;
-    return `<button type="button" class="bm-row ask bm-fold" data-act="far" aria-expanded="${open}" title="${esc(tip)}"><span class="p">${fmtUnit(f.from)}+</span><span class="a"><i class="bm-tag">${open ? 'fold' : 'far'}</i>${fmtAmount(f.amount, dec, 0)}</span><span class="t">${f.count} ask${s}</span></button>`;
+    return `<button type="button" class="bm-row ask bm-fold" data-act="far" aria-expanded="${open}" title="${esc(tip)}"><span class="p">${fmtUnit(f.from)}+</span><span class="a tagged"><span class="mk"><i class="bm-tag">${open ? 'fold' : 'far'}</i></span>${fmtAmount(f.amount, dec, 0)}</span><span class="t">${f.count} ask${s}</span></button>`;
   }
 
   function paintBook() {

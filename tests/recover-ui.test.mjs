@@ -6,7 +6,11 @@ createRecoveryUI({root,storage,inspect:()=>({slots:[],identities:[]}),decrypt:as
 assert.match(root.textContent,/No saved wallet was found/); assert.match(root.textContent,/cannot be recovered/);
 assert.match(root.textContent,/Can’t find the address you remember/); assert.match(root.textContent,/Local Storage\\leveldb/); assert.match(root.textContent,/Do not upload or send/);
 const secret=new Uint8Array(32);secret[31]=1; storage.length=1;storage.key=()=> 'slot';storage.getItem=()=> 'blob';
-createRecoveryUI({root,storage,inspect:()=>({slots:[{key:'slot',network:'mainnet',binding:null,shape:'encrypted',address:'bc1qtest'}],identities:[]}),decrypt:async()=>secret,activity:async()=>({sats:12,txs:1}),signAttempt:async()=>{}});
+let asked=0, fail=true;
+createRecoveryUI({root,storage,inspect:()=>({slots:[{key:'slot',network:'mainnet',binding:null,shape:'encrypted',address:'bc1qtest'}],identities:[]}),decrypt:async()=>secret,activity:async()=>{asked++; if(fail){fail=false;throw Error('down');} return {sats:12,txs:1};},signAttempt:async()=>{}});
+await new Promise(r=>setTimeout(r)); assert.equal(asked,0,'opening the page asks no explorer'); assert.match(root.querySelector('.balance').textContent,/Check activity/);
+root.querySelector('.balance .check').click(); await new Promise(r=>setTimeout(r)); assert.equal(asked,1); assert.match(root.querySelector('.balance').textContent,/unavailable/);
+root.querySelector('.balance .check').click(); await new Promise(r=>setTimeout(r)); assert.equal(asked,2); assert.equal(root.querySelector('.balance').textContent,'12 sats · 1 transaction');
 assert.match(root.textContent,/A saved wallet was found/); assert.equal(root.querySelector('.advanced').open,false); assert.equal(root.querySelectorAll('.provider').length,2);
 root.querySelector('input').value='passphrase';root.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r));
 assert.equal(root.querySelector('.secret code').textContent,'00'.repeat(31)+'01');root.querySelectorAll('.secret button')[1].click();assert.equal(root.querySelector('.secret'),null);

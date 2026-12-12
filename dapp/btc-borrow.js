@@ -262,7 +262,7 @@ export function makeLoans({ sha256, hmac, secp, bytesToHex, hexToBytes, pubHex, 
     const { lm, dep } = await lockMaker(t, priv);
     const unasked = () => { throw new Error('Bitcoin could not be asked whether this lock is still unspent, so nothing was sent. Try again in a moment.'); };
     const [minted, escrow, lockState, spentBy, known] = await Promise.all([
-      t.ethCall(t.cfg.pool, '0x' + CBTC_MINTED + op).then(word, () => null), t.ethCall(t.cfg.collateralEngine, '0x' + ESCROW_TOTAL + op).then(word, () => null),
+      (t.ownEthCall || t.ethCall)(t.cfg.pool, '0x' + CBTC_MINTED + op).then(word, () => null), (t.ownEthCall || t.ethCall)(t.cfg.collateralEngine, '0x' + ESCROW_TOTAL + op).then(word, () => null),
       t.cbtcLockState(lock.lockTxid, lock.lockVout).catch(() => null),
       lm.spentBy(lock.lockTxid, lock.lockVout).catch(unasked), lm.txKnown(lock.lockTxid).catch(unasked),
     ]);

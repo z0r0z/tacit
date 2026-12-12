@@ -1,6 +1,7 @@
-// What the first-generation association-set pool's client reads and calls outside the chain's own RPC: the approval
-// service's published lists and review status, the pool's events (through an explorer's log API, filtered by the
-// depositor where it can be), and a withdrawal relayer. Every answer is data the caller checks against the chain
+// What the first-generation association-set pool's client reads and calls: the approval service's published lists
+// (the same public list for everyone, nothing of the account sent), the pool's events (eth_getLogs through the page's
+// own JSON-RPC reader, filtered by the depositor where it can be), and a withdrawal relayer (only when asked to quote or
+// send one). Every answer is data the caller checks against the chain
 // (assoc-pool.js: the lists must fold to the pool's roots; an event must reproduce its commitment), so nothing here is
 // trusted for what it says, only for what it hands over.
 //
@@ -9,7 +10,6 @@
 import { ETH_POOL, NATIVE, SEL, TOPIC } from './assoc-pool.js';
 
 export const ASP_URL = 'https://api.0xbow.io';
-export const SCAN_URL = 'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
 // A page can call this relayer (it answers any origin). The other relayer the pool's own app lists does not answer pages.
 export const RELAYERS = ['https://fastrelay.xyz'];
 export const MAX_RELAY_BPS = 1000;   // the entrypoint refuses a relay fee above 10% of the amount
@@ -19,13 +19,25 @@ const wordsOf = (data) => { const h = String(data).replace(/^0x/, ''); return Ar
 const pad32 = (a) => '0x' + String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const byPlace = (a, b) => a.block - b.block || a.logIndex - b.logIndex;
 
-export function makeAssocNet({ fetchImpl = globalThis.fetch?.bind(globalThis), rpc, aspUrl = ASP_URL, scanUrl = SCAN_URL, relayers = RELAYERS, target = ETH_POOL, gapMs = 250 }) {
+const hexN = (n) => '0x' + Number(n).toString(16);
+// How a refused log range is answered: a smaller range the node names (or a quarter of it), a wait on a rate limit, else nothing.
+function logFailure(e, step) {
+  const each = (e?.all || [e]).map((x) => `${x?.message || x} ${JSON.stringify(x?.rpc?.data ?? x?.data ?? '')}`);
+  const below = each.flatMap((t) => [...t.matchAll(/(\d[\d,]*)\s*(?:blocks?|range)\b/gi)].map((x) => Number(x[1].replace(/,/g, '')))).filter((n) => n > 0 && n < step);
+  if (below.length) return { step: Math.max(...below) };
+  if (each.some((t) => /rate.?limit|too many requests|\b429\b|over rate|capacity/i.test(t))) return { busy: true };
+  if (step > 1 && each.some((t) => /range|limit|too many|too large|exceed|response size|10000/i.test(t))) return { step: Math.max(1, Math.floor(step / 4)) };
+  return null;
+}
+
+// The keeper's /rpc carries a log range of at most 5000 blocks; a wider one is sent by the page's reader to a public node
+// directly, with the depositor in it.
+export const LOG_STEP = 5000;
+const SETTLED = 64;   // blocks behind the head after which a range read is kept and not read again
+
+export function makeAssocNet({ fetchImpl = globalThis.fetch?.bind(globalThis), rpc, aspUrl = ASP_URL, relayers = RELAYERS, target = ETH_POOL, logStep = LOG_STEP }) {
   if (!fetchImpl) throw new Error('assoc-pool-net: fetch is required');
   const scope = String(target.scope);
-  let last = 0;
-  // One explorer call at a time with a gap, and a retry on a rate limit: these APIs ban bursts.
-  let chain = Promise.resolve();
-  const polite = (fn) => { const run = chain.then(async () => { const wait = last + gapMs - Date.now(); if (wait > 0) await sleep(wait); try { return await fn(); } finally { last = Date.now(); } }); chain = run.catch(() => {}); return run; };
   async function json(url, init, { tries = 3 } = {}) {
     for (let t = 0; ; t++) {
       const r = await fetchImpl(url, init);
@@ -47,13 +59,12 @@ export function makeAssocNet({ fetchImpl = globalThis.fetch?.bind(globalThis), r
     const d = await json(`${aspUrl}/${target.chainId}/public/mt-leaves`, { headers: aspHeaders });
     return { aspLeaves: decimals(d?.aspLeaves, 'approval list'), stateLeaves: decimals(d?.stateTreeLeaves, 'commitment list') };
   }
-  // Review status per label: pending, approved, declined, … (what its own app shows). A label it has not seen is absent.
+  // Review status per label, read from the public approval list: a label on it is approved, any other is still pending.
+  // No label is sent; the list is the same for every caller.
   async function reviews(labels) {
     if (!labels.length) return new Map();
-    const d = await json(`${aspUrl}/${target.chainId}/public/deposits-by-label`, { headers: { ...aspHeaders, 'X-Labels': labels.map(String).join(',') } });
-    const out = new Map();
-    if (Array.isArray(d)) for (const x of d) if (x?.label != null) out.set(BigInt(x.label), String(x.reviewStatus || 'pending'));
-    return out;
+    const approved = new Set((await leaves()).aspLeaves);
+    return new Map(labels.map((l) => [BigInt(l), approved.has(BigInt(l)) ? 'approved' : 'pending']));
   }
 
   // ──────────────────── the chain ────────────────────
@@ -87,28 +98,41 @@ export function makeAssocNet({ fetchImpl = globalThis.fetch?.bind(globalThis), r
 
   // ──────────────────── events ────────────────────
 
-  // The explorer's log API, paged: a depositor (or any indexed address) as topic1 narrows it to one account's events.
-  async function logs({ topic0, topic1, from = target.entryBlock, to = 'latest', address = target.pool, pageSize = 1000, maxPages = 60 }) {
-    const out = [];
-    for (let page = 1; page <= maxPages; page++) {
-      const q = new URLSearchParams({ module: 'logs', action: 'getLogs', address, topic0, fromBlock: String(from), toBlock: String(to), page: String(page), offset: String(pageSize) });
-      if (topic1) { q.set('topic1', pad32(topic1)); q.set('topic0_1_opr', 'and'); }
-      const d = await polite(() => json(`${scanUrl}?${q}`));
-      if (!Array.isArray(d?.result)) { if (/no records/i.test(String(d?.message || d?.result || ''))) break; throw new Error('the explorer did not answer the log query'); }
-      out.push(...d.result);
-      if (d.result.length < pageSize) return out;
+  // eth_getLogs through the page's RPC reader, in block ranges that shrink when a node refuses one as too large: a
+  // depositor (or any indexed address) as topic1 narrows it to one account's events. A read to the head keeps what it
+  // found up to SETTLED blocks behind it, and the same read later starts from there.
+  const kept = new Map();
+  async function logs({ topic0, topic1, from = target.entryBlock, to, address = target.pool }) {
+    const toHead = to == null || to === 'latest';
+    const end = toHead ? Number(BigInt(await rpc('eth_blockNumber', []))) : Number(to);
+    const topics = topic1 ? [topic0, pad32(topic1)] : [topic0];
+    const start = Number(from ?? target.entryBlock);
+    const key = toHead ? `${address}|${topics.join(',')}|${start}`.toLowerCase() : null;
+    const hit = key ? kept.get(key) : null;
+    const out = hit ? [...hit.logs] : [];
+    let step = logStep, busy = 0;
+    for (let a = hit ? hit.through + 1 : start; a <= end;) {
+      const b = Math.min(end, a + step - 1);
+      try {
+        const got = await rpc('eth_getLogs', [{ address, topics, fromBlock: hexN(a), toBlock: hexN(b) }]);
+        if (!Array.isArray(got)) throw new Error('the node did not answer the log query');
+        for (const l of got) if (!l?.removed) out.push(l);
+        a = b + 1; busy = 0;
+      } catch (e) {
+        const f = logFailure(e, step);
+        if (f?.step) { step = f.step; continue; }
+        if (f?.busy && (busy += 1) <= 6) { await sleep(1500 * busy); continue; }
+        throw e;
+      }
     }
-    throw new Error('more events than the page limit: narrow the range');
+    if (key) {
+      const through = Math.max(hit ? hit.through : start - 1, end - SETTLED);
+      kept.set(key, { through, logs: out.filter((l) => l?.blockNumber == null || Number(BigInt(l.blockNumber)) <= through) });
+    }
+    return out;
   }
-  // The explorer sometimes lists a log with its data missing (five of the pool's deposits and five of its withdrawals).
   // A log of the wrong shape is read again from its transaction's receipt, and the result is one entry per log.
-  // A receipt from the RPC, else from the explorer (public RPCs forget old transactions).
-  async function receiptOf(hash) {
-    const r = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
-    if (r?.logs) return r;
-    const d = await polite(() => json(`${scanUrl}?module=proxy&action=eth_getTransactionReceipt&txhash=${hash}`)).catch(() => null);
-    return d?.result?.logs ? d.result : null;
-  }
+  const receiptOf = async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null); return r?.logs ? r : null; };
   const SHAPE = new Map([[TOPIC.deposited, 4], [TOPIC.withdrawn, 3], [TOPIC.ragequit, 3]]);
   const wellFormed = (l) => Array.isArray(l?.topics) && l.topics.length === 2 && wordsOf(l.data || '').length === SHAPE.get(l.topics[0]);
   const logKey = (l) => `${l.transactionHash}:${BigInt(l.logIndex || 0)}`;

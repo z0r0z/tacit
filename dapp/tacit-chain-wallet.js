@@ -378,7 +378,10 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     }
     const notes = [];
     const spent = [];
+    // A leader's spends are read as its whole list: a note's own nullifier is never asked about on its own, which would tell the leader every note
+    // a wallet holds. A list that could not be read leaves the scan to be tried again. (A caller's own leader with no `state` answers `spent` itself.)
     const spentSet = record ? await syncNullifiers(leader).catch(() => null) : null;
+    if (record && !spentSet) throw new Error('tacit-chain-wallet: the chain\'s spent list could not be read just now');
     for (const n of mine) {
       const own = Z.ownedKeys(k.zk, n.s);
       const nf = Z.nullifier(own.nk, n.leaf, n.index), nfHex = hx(be(nf, 32));
