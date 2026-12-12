@@ -59,7 +59,8 @@ import { esploraGet, esploraBtcRoute } from '/esplora-route.js';
 // background voucher requests use their own route fetch with no direct path: a request the route cannot carry fails and waits for the next tick
 let quietRelayFetch = null;
 const noDirect = () => Promise.reject(new Error('background voucher requests go only by the private route'));
-import('/private-route.js?cb=b7fd5063').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
+// the plain URL, the one esplora-route.js (imported above) and the wallet's modules use, so the page runs one copy of the route and fetches it once
+import('/private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
 
@@ -8497,9 +8498,16 @@ async function chainYieldLoad() {
     const r = await fetch(`${API}/prover/rollup?${before != null ? `before=${before}&` : ''}limit=100`, { signal: AbortSignal.timeout(15e3) });
     if (!r.ok) throw new Error(`rollup ${r.status}`);
     const j = await r.json();
-    return { blocks: Array.isArray(j?.rollup) ? j.rollup : [], first: Number.isInteger(j?.first) ? j.first : 1 };
+    return { blocks: Array.isArray(j?.rollup) ? j.rollup : [], first: Number.isInteger(j?.first) ? j.first : 1, y: j && typeof j === 'object' && 'yield' in j ? j.yield : undefined };
   };
   const top = await page(null), have = new Map(top.blocks.map((b) => [b.height, b]));
+  // the API works the week's figure out from the blocks it keeps and sends it with the newest page: one read, not a week of pages and a head read
+  if (top.y !== undefined) {
+    if (!top.y || !Number.isFinite(top.y.apy)) return null;
+    const v = { apy: top.y.apy, per: top.y.per, at: Date.now() };
+    try { localStorage.setItem(CHY.key, JSON.stringify(v)); } catch { }
+    return v;
+  }
   if (!top.blocks.length) return null;
   const headEth = Number(BigInt(await rpc('eth_blockNumber').catch(() => '0x0'))) || top.blocks[0].ethBlock;
   let got = 1, y = null;
