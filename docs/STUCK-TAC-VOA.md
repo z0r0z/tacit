@@ -98,10 +98,6 @@ or end-to-end settlement costs.
 - Phase 7 reports 258 total tests and a subsequent focused
   84-check validation. These counts overlap and are not
   additive. See Appendix B.5.
-- [Phase 8 portability](../contracts/sp1/confidential/provenance-voa/bench/portability/README.md):
-  SP1 and Ziren execution produced identical public values
-  and rejected corrupted witnesses. Native Ziren proof
-  generation was not completed.
 - [Phase 10 mainnet regression](../contracts/sp1/confidential/btc-pool-fold/tests/fixtures/phase10-historical-exit/README.md):
   the original issue #92 Halo2 proof verifies against a
   replay-derived historical root. Bitcoin transaction and
@@ -1336,25 +1332,7 @@ node --test tests/burn-deposit-voa.test.mjs tests/voa-coverage-inventory.test.mj
   tests/voa-pool-backing.test.mjs tests/voa-provider-economics.test.mjs   # 62 tests
 ```
 
-## Appendix C — Cross-zkVM portability
-
-The same VOA verification logic was executed under SP1
-and Ziren, using the Ziren revision pinned by Starfish.
-Identical checkpoint and anchored-burn witnesses
-produced byte-identical public values (144 and 128
-bytes respectively). Both executors rejected an
-identical corrupted checkpoint witness.
-
-This demonstrates execution portability without changing
-the underlying accumulator or provenance verification.
-It does not demonstrate proof generation, production
-bridge integration, or historical BN254 pool-exit
-soundness.
-
-See [the reproducible experiment](../contracts/sp1/confidential/provenance-voa/bench/portability/README.md)
-for dependency pins, measurements, fixtures and limitations.
-
-## Appendix D — Historical mainnet pool-exit evidence
+## Appendix C — Historical mainnet pool-exit evidence
 
 The historical withdrawal referenced in issue #92 was
 verified using the native pinned Halo2 verifier against
