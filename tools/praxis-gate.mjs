@@ -25,6 +25,7 @@
 //                without --seed: the curator's list on a pool from before open listing
 //   pool-book    --pool 0x.. --output-key <32 bytes>                     (the depositor, before paying)
 //   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account that booked)
+//                (claim, pool-deposit, pool-list and pool-redeem take --wsh for a P2WSH lock: PraxisSeedPool)
 //   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>
 //   pool-state   --pool 0x.. [--of 0x..] [--output-key <32 bytes>]
 //
@@ -37,7 +38,7 @@ import { makeEvmTx } from '../dapp/evm-tx.js';
 import {
   SELECTOR, encodeCall, reverseHex, reserveData, burnData, advanceData, publishData, claimData, claimPlan, parseLock, esplora,
   sharedHeight, headerBatches, depositData, listData, bookData, redeemData, relayView as relayViewOf,
-  shareData, listSeedData, headerData, returnedBytes,
+  shareData, listSeedData, headerData, returnedBytes, witnessAddress,
 } from '../dapp/praxis/signet/gate.js';
 import { taprootAddress, verifyShare } from './praxis-signet.mjs';
 
@@ -171,7 +172,7 @@ async function deploy() {
 /** bring the relay far enough, then show the payment to `to` with the call data `data` makes */
 async function show(label, to, data, gate) {
   const relay = await relayOf(gate);
-  const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key'), prefix: has('wsh') ? '0020' : '5120' });
+  const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key'), prefix: PREFIX });
   if (plan.wait) { console.log(`the payment needs ${plan.wait} more block(s)`); process.exitCode = 2; return; }
   for (const headers of plan.advances) await send('headers', relay, advanceData(headers));
   await send(label, to, data(plan.claim));
@@ -241,7 +242,9 @@ async function poolDeploy() {
 
 const lockOf = async (gate, key) => parseLock(await call(gate, encodeCall(SELECTOR.locks, [['bytes32', key]])));
 const keyArg = () => arg('output-key').replace(/^0x/, '').toLowerCase();
-const history = async (key) => chain.address(taprootAddress('tb', hexToBytes(key)));
+// --wsh: a P2WSH lock (PraxisWshLocks), named by its witness script's hash, not a taproot key
+const PREFIX = has('wsh') ? '0020' : '5120';
+const history = async (key) => chain.address(witnessAddress('tb', has('wsh') ? 0 : 1, hexToBytes(key)));
 
 const seedArg = () => {
   const s = arg('seed').replace(/^0x/, '').toLowerCase();
@@ -283,7 +286,7 @@ async function poolDeposit() {
   if ((await lockOf(gate, key)).claimed) throw new Error('this lock has already minted');
   const size = BigInt(await call(pool, '0x' + SELECTOR.size));
   const tx = await chain.tx(arg('txid'));
-  if (!tx.vout.some((o) => o.scriptpubkey === '5120' + key && BigInt(o.value) >= size)) throw new Error(`that payment has no output of ${size} sats to the lock`);
+  if (!tx.vout.some((o) => o.scriptpubkey === PREFIX + key && BigInt(o.value) >= size)) throw new Error(`that payment has no output of ${size} sats to the lock`);
   await show('deposit', pool, depositData, gate);
 }
 
