@@ -212,13 +212,14 @@ export async function headerBatches({ chain, above, to }) {
  * What it takes to claim `outputKey` with the payment `txid`.
  * relay: { tipHeight(): Promise<number>, knows(hashInternal): Promise<boolean> }
  * Returns { wait } while the payment lacks blocks, else { advances: [headers], claim } where each of `advances`
- * is sent first with advanceTip and `claim` is the argument of claimData.
+ * is sent first with advanceTip and `claim` is the argument of claimData. `prefix` is the two script bytes before the
+ * lock's name: '5120' for a taproot lock, '0020' for a P2WSH one (PraxisWshLocks).
  */
-export async function claimPlan({ chain, relay, txid, outputKey, confirmations = CONFIRMATIONS }) {
+export async function claimPlan({ chain, relay, txid, outputKey, confirmations = CONFIRMATIONS, prefix = '5120' }) {
   const key = fixed(outputKey);
   const tx = await chain.tx(txid);
   // the largest output to the lock: a pool deposit needs one of its size
-  const vout = tx.vout.reduce((best, o, i) => (o.scriptpubkey === '5120' + key && (best < 0 || o.value > tx.vout[best].value) ? i : best), -1);
+  const vout = tx.vout.reduce((best, o, i) => (o.scriptpubkey === prefix + key && (best < 0 || o.value > tx.vout[best].value) ? i : best), -1);
   if (vout < 0) throw new Error('this transaction does not pay the lock');
   if (!tx.status.confirmed) return { wait: confirmations + 1 };
   const height = tx.status.block_height;

@@ -9,7 +9,7 @@
 //   advance --gate 0x..   bring the relay up to signet's tip (anyone may)
 //   publish --gate 0x.. --output-key <32 bytes> --header <hex> --shares <hex> --uri <text>
 //   reserve --gate 0x.. --output-key <32 bytes>
-//   claim   --gate 0x.. --output-key <32 bytes> --txid <signet txid>
+//   claim   --gate 0x.. --output-key <32 bytes> --txid <signet txid> [--wsh: a P2WSH lock, the key its script's hash]
 //   burn    --gate 0x.. --output-key <32 bytes> --redeem <32 bytes>
 //   state   --gate 0x.. --output-key <32 bytes>
 //
@@ -171,7 +171,7 @@ async function deploy() {
 /** bring the relay far enough, then show the payment to `to` with the call data `data` makes */
 async function show(label, to, data, gate) {
   const relay = await relayOf(gate);
-  const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key') });
+  const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key'), prefix: has('wsh') ? '0020' : '5120' });
   if (plan.wait) { console.log(`the payment needs ${plan.wait} more block(s)`); process.exitCode = 2; return; }
   for (const headers of plan.advances) await send('headers', relay, advanceData(headers));
   await send(label, to, data(plan.claim));
