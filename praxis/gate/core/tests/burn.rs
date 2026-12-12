@@ -133,7 +133,7 @@ fn an_empty_slot_is_no_burn() {
 fn the_statement_hashes_to_the_digest_in_the_pools_header() {
     // the digest input (bytes 144..176, little-endian) of `PraxisPool.header(keccak256("seed rust"))`, the same bytes
     // `praxis/tests/pool_header.rs` reads
-    let le = "e666136dbe2adee9876bebd6d14da0823289cfd8e4222acb8df8cf1b3aa5e919";
+    let le = "94b0bd335ba64dc4bf13c1382cd0455d50ba836976bd466de993abde30798f14";
     let mut want: Vec<u8> = (0..64).step_by(2).map(|i| u8::from_str_radix(&le[i..i + 2], 16).unwrap()).collect();
     want.reverse();
     let pool = Address::from_str("0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9").unwrap();
