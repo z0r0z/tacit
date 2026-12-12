@@ -5,6 +5,7 @@
 // sign-in with the deposits. The borrow markets' pools are joined on the vault page: their tiles lead there.
 // Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js, trade/lp-campaign.js), so a farm's APR is the same on each.
 import { makeConnect } from '/trade/connect.js?cb=62a73e79';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
@@ -29,7 +30,7 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 const health = nodeHealth({ store: { getItem: store.get, setItem: store.set } });
 const call = batchReads(({ to, data, from }) => rpc('eth_call', [{ to: to.toLowerCase(), data, ...(from ? { from: from.toLowerCase() } : {}) }, 'latest'], undefined, { health })
   .catch((e) => { throw e?.revert ? Object.assign(e, { code: 3 }) : e; }));
-const txLink = (h) => `<a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">${h.slice(0, 10)}…${h.slice(-6)} ↗</a>`;
+const txLink = (h) => `<a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">${addrFlat(h, 6, 10)} ↗</a>`;
 const LOGOS = { spx: '/swap/logos/0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c.webp' };
 const tk = (k) => (LOGOS[k] ? `<img class="tk" src="${LOGOS[k]}" alt="" aria-hidden="true" width="16" height="16" decoding="async">` : `<svg class="tk" aria-hidden="true"><use href="#tk-${k}"/></svg>`);
 const pairIcons = (icons) => `<span class="pairtk">${icons.map(tk).join('')}</span>`;
