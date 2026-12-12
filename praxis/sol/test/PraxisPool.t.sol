@@ -657,7 +657,7 @@ contract PraxisPoolTest {
     /// that crate read from this pool
     function test_a_share_made_in_rust() public {
         bytes memory point = hex"02e04639fbdefe87aa4fae9da6a3dfc3d902c1b14f63c1f0ea604b5ae7f2f8d8e9";
-        bytes memory proof = hex"a6070e5b22512aab1283f39971698e185ac4e9c7dae6cb9d960c45b49fdeaf588f99369e6fc0c11fac9b455e224d8aa9e4675cd4d3d41ebe3a90b9019cb8c9ee";
+        bytes memory proof = hex"cd582492c2976f9eab94469f29acc2edd5a815318dc0acb962b2d0c72bac148190ea6eb1e835d6d246adca53f41bede1cd9c4e7f6bf3f3483a634e69672fd567";
         vm.prank(maker(0));
         pool.share(SEED_RUST, point, proof, "ipfs://ciphertext", 0);
         require(pool.shareCount(SEED_RUST) == 1, "taken");

@@ -125,7 +125,8 @@ fn centered_sampler_and_center() {
 #[test]
 fn table4_extension_is_a_field() {
     use ark_bls12_381::Fr;
-    let _ = tacit_praxis::ext::Ext::new(4608, Fr::from(5u64));
+    use tacit_praxis::lock::{EXT_C0, TABLE4};
+    let _ = tacit_praxis::ext::Ext::new(TABLE4.n, Fr::from(EXT_C0));
     let r = std::panic::catch_unwind(|| tacit_praxis::ext::Ext::new(4, Fr::from(25u64)));
     assert!(r.is_err(), "25 is a square: T^4 - 25 is reducible");
 }
