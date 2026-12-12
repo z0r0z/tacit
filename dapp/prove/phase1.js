@@ -1,6 +1,6 @@
 // The phase-1 setup card on /prove/: where the BLS12-381 powers-of-tau ceremony's coordinator is (PHASE1_API; empty until one is running, and the
 // card stays out of sight), and what its head says, turned into what the card shows. Nothing here reaches a network; app.js reads and paints.
-// The ceremony: ceremony-phase1/. A contribution is made by tacit-prover or the command-line tool: it streams a 5 GB file down and back up and
+// The ceremony: ceremony-phase1/ (2^25). A contribution is made by tacit-prover or the command-line tool: it streams about 10 GB down and back up and
 // takes hours of CPU, which a browser tab cannot hold; this page says where the ceremony stands and gives the line to run.
 
 export const PHASE1_API = '';   // the coordinator's https:// address, no trailing slash
