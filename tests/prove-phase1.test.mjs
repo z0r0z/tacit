@@ -15,7 +15,7 @@ check('an odd hash is dropped, not shown', head({ sha256: 'zz' }).sha256 === nul
   const v = phase1View({ api: API, key: KEY, head: head() });
   check('an open ceremony says so, counts contributions, shows the queue and the line to run', v.state === 'Open · 3 contributions' && v.queue === '2' && v.cmd === contributeCmd(API, KEY));
   check('one contribution is singular', phase1View({ api: API, key: KEY, head: head({ index: 1 }) }).state === 'Open · 1 contribution');
-  check('the line to run contributes to this coordinator, pins its key, from a checkout of the repo', v.cmd.includes(`--coordinator-key ${KEY}`) && v.cmd.includes(`--coordinator ${API}`) && v.cmd.includes('go run ./cmd/tacit-p1ceremony contribute') && v.cmd.startsWith('git clone https://github.com/src-company/tacit'));
+  check('the line to run contributes to this coordinator, pins its key, from a checkout of the repo', v.cmd.includes(`--coordinator-key ${KEY}`) && v.cmd.includes(`--coordinator ${API}`) && v.cmd.includes('go run ./cmd/tacit-p1ceremony contribute') && v.cmd.startsWith('git clone https://github.com/z0r0z/tacit'));
 }
 {
   const v = phase1View({ api: API, key: KEY, head: head({ closed: true }) });

@@ -5,7 +5,7 @@
 
 export const PHASE1_API = '';   // the coordinator's https:// address, no trailing slash
 export const PHASE1_KEY = '';   // its ed25519 public key (64 hex digits): the tool checks the receipt against it
-export const SOURCE = 'https://github.com/src-company/tacit/tree/main/ceremony-phase1';
+export const SOURCE = 'https://github.com/z0r0z/tacit/tree/main/ceremony-phase1';
 export const MIN_RAM_GB = 2;
 
 const count = (x) => (Number.isSafeInteger(Number(x)) && Number(x) >= 0 ? Number(x) : null);
@@ -19,7 +19,7 @@ export function cleanHead(h) {
 }
 
 // the line a contributor runs: from a checkout of the repo, so the tool is the one in the repo and not a download
-export const contributeCmd = (api, key) => `git clone https://github.com/src-company/tacit && cd tacit/ceremony-phase1 && go run ./cmd/tacit-p1ceremony contribute --coordinator ${api} --coordinator-key ${key} --name '<your name>'`;
+export const contributeCmd = (api, key) => `git clone https://github.com/z0r0z/tacit && cd tacit/ceremony-phase1 && go run ./cmd/tacit-p1ceremony contribute --coordinator ${api} --coordinator-key ${key} --name '<your name>'`;
 
 // -> null (no coordinator yet: the card is not shown), or { state, queue, cmd (the line to run, '' when the ceremony is closed), head }
 export function phase1View({ api, key = PHASE1_KEY, head }) {
