@@ -14,6 +14,7 @@ import { ETH_UNIT } from './model.js';
 import { SEL } from './abi.js';
 import { WIDE_GAP } from './scan.js';
 import { deploymentConfig } from './deployments.js';
+import { pinnedLoader } from './artifacts.js';
 
 export const FLAG = 'tacit-pool-v2';
 const ETH = 1n;
@@ -110,19 +111,12 @@ export function mountPoolV2Card(el, host = {}) {
   const fetchRpc = host.fetchRpc ?? (async (u, i) => (routed ||= await import('../private-route.js').then((m) => m.rpcFetch(config.keeper ?? null, { sensitive: namesOwn })))(u, i));
   const rpc = makeRpc(config.rpc, fetchRpc);
   const snark = host.snarkjs ? Promise.resolve(host.snarkjs) : import('../vendor/tacit-mixer.min.js').then((m) => m.snarkjs);
-  // the circuit and proving key: with a sha256 in the config (wasmSha256, zkeySha256: what dapp/pool-v2/deployments.js pins) the bytes are
-  // fetched once and checked before any proof is made with them; without one, snarkjs reads the URL itself (the local test setups)
-  const pinned = (url, sha) => {
-    if (!sha) return url;
-    let got = null;
-    return () => (got ||= (async () => {
-      const b = new Uint8Array(await (await fetch(url, { cache: 'force-cache' })).arrayBuffer());
-      const h = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
-      if (h !== String(sha).toLowerCase().replace(/^0x/, '')) throw new Error(`${url} is not the pinned file (sha256 ${h.slice(0, 12)}…)`);
-      return b;
-    })().catch((e) => { got = null; throw e; }));
-  };
+  // the circuit and proving key: with a sha256 in the config (wasmSha256, zkeySha256: what dapp/pool-v2/deployments.js pins) the bytes come
+  // from this device's cache or the first gateway that sends them whole (artifacts.js), checked before any proof is made with them, and are
+  // asked for now, so a first spend does not wait for them; without one, snarkjs reads the URL itself (the local test setups)
+  const pinned = (url, sha) => (sha ? pinnedLoader(url, sha) : url);
   const wasm = pinned(config.wasm, config.wasmSha256), zkey = pinned(config.zkey, config.zkeySha256);
+  for (const f of [wasm, zkey]) if (typeof f === 'function') setTimeout(() => f().catch(() => {}), 1500); // again at the spend, on a failure
   const prove = async (input) => makeProver({
     snarkjs: await snark, wasm: typeof wasm === 'function' ? await wasm() : wasm, zkey: typeof zkey === 'function' ? await zkey() : zkey, singleThread: !!config.singleThread,
   })(input);
