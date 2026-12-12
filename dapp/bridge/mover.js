@@ -2,7 +2,7 @@
 // and the two presses that need only the relay (the burn of a moved bridge, the mint of a recorded one). Nothing is loaded until the holder asks:
 // this module, the key sheet and tacit.js (four megabytes) all come in on that press. Starting a bridge is the front page's Bridge tab. Merging, bridging all, minting to another address,
 // paying the mint from a wallet and proving it oneself stay on the front page, which these rows link to.
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=b5ee5f9a';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=61751040';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_BURN_SENT as BURN_SENT } from '/bridge-tick.js?cb=8f677598';
 import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=ee849312';
@@ -10,10 +10,10 @@ import { parseUnits } from '/trade/util.js?cb=9c8b4133';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=ad802575';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=0f41849e';
 
 import { esploraGet } from '/esplora-route.js';
-const TACIT_URL = '/tacit.js?cb=e3056418';
+const TACIT_URL = '/tacit.js?cb=e39d4fa2';
 const SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };

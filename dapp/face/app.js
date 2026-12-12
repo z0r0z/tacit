@@ -143,7 +143,7 @@ async function catchUp() {
   if (!W.account) { await conn.connect(); return; }
   S.busy = true; render();
   try {
-    const { makeCatchUp } = await import('/face/catchup.js?cb=4d6df0ba');
+    const { makeCatchUp } = await import('/face/catchup.js?cb=001eb3cc');
     await makeCatchUp({ rpc, sale: SALE, wallet: conn.wallet, account: () => W.account, say }).run();
   } catch (e) {
     say(e?.userStopped ? e.message : String(e?.message || e).slice(0, 140), true);

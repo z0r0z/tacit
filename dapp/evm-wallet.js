@@ -323,7 +323,9 @@ export function makeEvmWallet({ secp, sha256, keccak256, bytesToHex, hexToBytes,
     if (!provider) throw new Error('no Ethereum wallet connected');
     const params = { from: '0x' + String(from).replace(/^0x/, ''), to, data };
     if (valueWei && BigInt(valueWei) > 0n) params.value = '0x' + BigInt(valueWei).toString(16);
-    return provider.request({ method: 'eth_sendTransaction', params: [params] });
+    const h = await provider.request({ method: 'eth_sendTransaction', params: [params] });
+    if (!/^0x[0-9a-fA-F]{64}$/.test(String(h))) throw new Error('the wallet returned something that is not a transaction hash');
+    return h;
   }
 
   async function chainId() { const p = currentProvider(); if (!p) return null; try { return Number(await p.request({ method: 'eth_chainId' })); } catch { return null; } }

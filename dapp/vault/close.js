@@ -5,8 +5,8 @@
 // repayment that does not leave the account holding the synth, so pressing the button again simply repays: nothing is lost between the steps.
 import { swapOf } from '/vault/reopen.js?cb=40aab9d5';
 import * as M from '/vault/math.js?cb=57814eee';
-import { word, addrWord, wordAt, SEL, encApprove, encMulticall, encPermit, encRepay, encWithdraw, refusal } from '/vault/chain.js?cb=d6944a3e';
-import { simulateBundle } from '/vault/batch.js?cb=4beda57b';
+import { word, addrWord, wordAt, SEL, encApprove, encMulticall, encPermit, encRepay, encWithdraw, refusal } from '/vault/chain.js?cb=e51c515b';
+import { simulateBundle } from '/vault/batch.js?cb=94e2ba99';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 // A price that moves a little before the purchase lands still pays what is needed: the amount sent is this much over the exact one (the rest of what it buys stays in the wallet).

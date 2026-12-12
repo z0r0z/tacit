@@ -796,8 +796,13 @@ const wallet = {
         ? `Set a passphrase to encrypt the in-browser tacit signing key linked to ${shorten(boundExtAddr, 8)}. Your connected wallet funds this key but does not sign envelopes.`
         : 'Set a passphrase to encrypt your in-browser tacit signing key. This key signs every confidential envelope you create.';
       const passphrase = await _promptNewPassphrase(reason, boundExtAddr ? await _emptySlotNotice(boundExtAddr) : null);
-      this.priv = secp.utils.randomPrivateKey();
-      localStorage.setItem(key, await encryptPrivkey(this.priv, passphrase));
+      const fresh = secp.utils.randomPrivateKey();
+      const blob = await encryptPrivkey(fresh, passphrase);
+      // The prompt can sit open for minutes. If another tab created a wallet meanwhile (it may already hold funds), writing here would
+      // destroy it, so look again immediately before the write and stop if the slot is taken.
+      if (_storageShape(localStorage.getItem(key)) !== 'empty') throw new Error('Another tab just created a wallet in this browser. Reload this tab to use it.');
+      this.priv = fresh;
+      localStorage.setItem(key, blob);
     } else if (shape === 'plaintext') {
       const candidate = hexToBytes(raw);
       secp.getPublicKey(candidate, true);
@@ -3533,6 +3538,8 @@ async function _networkMinRate(net) {
   return v;
 }
 
+// Ceiling on a fee rate taken from a remote source, sat/vB.
+const MAX_SANE_FEE_RATE = 1000;
 async function getFeeRate(tier = null, opts = {}) {
   const net = NET.name;
   const resolvedTier = tier && FEE_TIERS.includes(tier) ? tier : getFeeTierPref();
@@ -3603,6 +3610,7 @@ async function getFeeRate(tier = null, opts = {}) {
   let floorNow = 1;
   try {
     let rate = await Promise.any(attempts).catch(() => Promise.any(fractional));
+    rate = Math.min(rate, MAX_SANE_FEE_RATE);
     // mempool.space's recommended fees stop at 1 sat/vB: when that is what came back, an explorer with fractional estimates may say less (a backlog of 0.12 sat/vB transactions)
     if (net === 'mainnet' && rate <= 1 && fractional.length) {
       const frac = await Promise.race([Promise.any(fractional).catch(() => null), new Promise((r) => setTimeout(() => r(null), 1200))]);

@@ -325,7 +325,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     let lastErr;
     for (let pass = 0; pass < retryPasses; pass++) {
       if (pass > 0) await new Promise((res) => setTimeout(res, 800 * pass));
-      try { return await hedgedRpc([...cfg.rpcs, _wallet], method, params, { health: _health, fetchImpl: _fetch, hedgeMs: 1500, timeoutMs: 30e3, lastTimeoutMs: 60e3 }); } catch (e) {
+      try {
+        const out = await hedgedRpc([...cfg.rpcs, _wallet], method, params, { health: _health, fetchImpl: _fetch, hedgeMs: 1500, timeoutMs: 30e3, lastTimeoutMs: 60e3 });
+        // The hash is shown and linked in the UI, so a reply that is not a 32-byte hash is an error.
+        if (method === 'eth_sendRawTransaction' && !/^0x[0-9a-fA-F]{64}$/.test(String(out))) throw new Error('the RPC endpoint returned something that is not a transaction hash');
+        return out;
+      } catch (e) {
         if (e.revert) throw Object.assign(e, { kind: 'rpc' });
         lastErr = e;
       }
@@ -2734,7 +2739,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
       fee: fee.toString(),
       ...(feeUsd != null ? { feeUsd } : {}),
     };
-    try { if (typeof window !== 'undefined') window.__lastTransferOp = JSON.parse(JSON.stringify(op)); } catch { }
+    // Kept only when the debug flag is set: localStorage.setItem('tacit-debug-op', '1').
+    try { if (typeof window !== 'undefined' && window.localStorage?.getItem('tacit-debug-op') === '1') window.__lastTransferOp = JSON.parse(JSON.stringify(op)); } catch { }
 
     const leaves = outMeta.map((m) => pool.leaf(asset, m.cx, m.cy, m.owner));
     const outputs = [{ value: amount.toString(), blinding: beHex(rRecv), secret: recvNk, asset, owner: recipientOwner, cx: outMeta[0].cx, cy: outMeta[0].cy, ownerPub: recipientPubHex }];

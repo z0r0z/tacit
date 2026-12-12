@@ -6,7 +6,7 @@ import { readSpot, readPrecision } from '/trade/farm-read.js?cb=fb6ec72f';
 import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
   forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
-import { mountCards } from '/shop/cards-app.js?cb=98bd5e29';
+import { mountCards } from '/shop/cards-app.js?cb=15ed3edc';
 let vanityOn = false, vanityTab = null;               // whether the Addresses tab has been shown, and which tab is showing
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
@@ -214,7 +214,7 @@ function loadVenues() {
   return (venuesP ||= (async () => {
     const t = $('#warm');
     if (t) document.head.append(t.content.cloneNode(true));
-    const m = await import('/evm-trade-venues.js?cb=9aac0fac');
+    const m = await import('/evm-trade-venues.js?cb=e517972e');
     return { ZROUTER: m.ZROUTER, venues: m.makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) }) };
   })().catch((e) => { venuesP = null; throw e; }));
 }
