@@ -126,6 +126,51 @@ await check('the carried list is a page\'s side of the relay, and nothing with a
   for (const bad of ['ack', 'job', 'queue', 'refresh', 'requeue', 'wake', 'ledger', 'stage']) assert.ok(!new RegExp(`confidential\\\\/[^ ]*\\b${bad}\\b`).test(text.replace(/\(status\|quote\|relay\|open\|index\|armed\)/, '')), `${bad} is not carried`);
 });
 
+// The explorer reads (a history walked a page at a time) have an allowance of their own, so a few walks cannot leave the relay's writes refused. A small ratePerMin makes the limits reachable.
+{
+  const sealed2 = makeApiSealed({ env, secret, forwarders: ['198.51.100.7'], ratePerMin: 1 });
+  const srv2 = createTacitServer({ workerModule, env, driver, ctxFactory, sealed: sealed2 });
+  await new Promise((r) => srv2.listen(0, '127.0.0.1', r));
+  const port2 = srv2.address().port;
+  const raw = async (req, token) => {
+    const sl = await sealRequest(PUB, req);
+    const body = Buffer.from(sl.bytes);
+    const r = await new Promise((resolve, reject) => {
+      const q = http.request({ host: '127.0.0.1', port: port2, path: '/sealed', method: 'POST', headers: { 'content-length': body.length, 'true-client-ip': '198.51.100.7', 'cf-connecting-ip': '198.51.100.7', 'x-tacit-sender': token } }, (res) => { const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(c) })); });
+      q.on('error', reject); q.end(body);
+    });
+    if (r.status !== 200) return { http: r.status };
+    const out = await sl.open(new Uint8Array(r.body));
+    return { http: 200, status: out.status };
+  };
+  const hist = (i) => ({ method: 'GET', path: `/chain/main/scripthash/${i.toString(16).padStart(64, '0')}/txs` });
+  const write = { method: 'POST', path: '/confidential/landed', body: {} };
+
+  await check('a sender who walks histories runs out of the explorer allowance, and the relay\'s writes through the same forwarder still go', async () => {
+    const codes = [];
+    for (let i = 0; i < 40; i++) codes.push((await raw(hist(i), 'aaaaaaaaaaaa')).http);
+    assert.ok(codes.slice(0, 10).every((c) => c === 200), 'the first reads pass: ' + codes.join());
+    assert.ok(codes.includes(429), 'then the sender is limited: ' + codes.join());
+    for (let i = 0; i < 5; i++) assert.equal((await raw(write, 'bbbbbbbbbbbb')).http, 200, 'a write from the same forwarder is not refused');
+  });
+
+  await check('the allowance is per sender: another sender\'s walk is not held up by the first', async () => {
+    assert.equal((await raw(hist(900), 'cccccccccccc')).http, 200);
+    assert.equal((await raw(hist(901), 'aaaaaaaaaaaa')).http, 429, 'the first is still limited');
+  });
+
+  await check('an envelope with a write in it is counted as before, whatever else it holds', async () => {
+    const sl = await sealRequest(PUB, [hist(1), write]);
+    const body = Buffer.from(sl.bytes);
+    const r = await new Promise((resolve, reject) => {
+      const q = http.request({ host: '127.0.0.1', port: port2, path: '/sealed', method: 'POST', headers: { 'content-length': body.length, 'true-client-ip': '198.51.100.7', 'cf-connecting-ip': '198.51.100.7', 'x-tacit-sender': 'aaaaaaaaaaaa' } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+      q.on('error', reject); q.end(body);
+    });
+    assert.equal(r, 200);
+  });
+  srv2.close();
+}
+
 srv.close();
 console.log(`\n${n} checks passed`);
 process.exit(0);

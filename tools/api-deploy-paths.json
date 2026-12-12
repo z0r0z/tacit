@@ -64,6 +64,7 @@
       "worker-relay/src/lib/pool-activity.js",
       "worker-relay/src/lib/pool-history.js",
       "worker-relay/src/lib/safe-err.js",
+      "worker-relay/src/lib/sealed-sender.js",
       "worker-relay/src/lib/token-bucket.js"
     ],
     "ignoredPaths": []

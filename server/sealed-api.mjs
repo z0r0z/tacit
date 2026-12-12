@@ -7,7 +7,7 @@
 // senderToken), and the API counts the envelope under an address made from that token: the same network is one sender for a day, nothing in it is an address, and a caller cannot
 // be followed from one day to the next. A token is believed only from a listed forwarder; anyone else is counted under the address they came from.
 //
-// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission, landing and cancelling, a bridge mint's arming, a governance vote or proposal. What the relay's own services call
+// Only what a page asks of the relay is carried: its quote, its status and its list of open jobs, a job's submission, landing and cancelling, a bridge mint's arming, a governance vote or proposal, and a read of a Bitcoin script's, address's or transaction's history. What the relay's own services call
 // (the job queue, acknowledgements, refresh) is not reachable this way.
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
@@ -15,6 +15,8 @@ import { makeServiceGateway } from '../worker-relay/src/lib/evm-pool-keeper-seal
 import { TOKEN, NOSTR_ROAD, senderAddress, ROAD_WRITERS, makeRoadSender } from '../worker-relay/src/lib/sealed-sender.js';
 import { clientIpFrom } from './harness.mjs';
 
+// the explorer reads: many by nature (a history is walked a page at a time), so they have an allowance of their own (see `bulk` below) and do not use the one the relay's writes need
+const CHAIN_MAIN_READ_ENTRY = ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/];
 export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
   ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/],
@@ -28,6 +30,8 @@ export const API_CARRIED = [
   ['GET', /^\/crossout\/(relay|minted)$/],   // a bridge's Bitcoin step (its claim id, the Bitcoin key it pays) and the reads that follow it
   ['POST', /^\/crossout\/relay$/],
   ['GET', /^\/reflection\/eth-state\/covers$/],   // read with the block of that bridge's burn
+  // a script's or an address's history and a transaction, read from the explorers (dapp/esplora-route.js): the explorer sees this service, not the person asking
+  CHAIN_MAIN_READ_ENTRY,
 ];
 const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 
@@ -57,9 +61,18 @@ export function makeApiSealed({ env = {}, secret, forwarders = [], ratePerMin = 
     out.setHeader = () => out;
     return handle(inner, out);
   };
+  // The one asking, for the explorer reads' own allowance: the forwarder's token when it is believed, else the address it came from; the Nostr road (which has no sender) shares one.
+  const bulkSender = (outer) => {
+    if (outer.socket?.remoteAddress === NOSTR_ROAD) return 'road';
+    const token = String(outer.headers['x-tacit-sender'] || '');
+    return fromListed(outer) && TOKEN.test(token) ? senderAddress(token) : clientIpFrom(outer, env);
+  };
+  // Walking a script's history is many reads (a page of 25 transactions each), against the few a write or a quote needs. They are counted apart, so a handful of walks cannot use up the
+  // envelopes a forwarder may send and leave a submission, a landing or an arming refused: each sender has its own allowance for them, and all senders together one more.
+  const bulk = { carried: [CHAIN_MAIN_READ_ENTRY], perMin: ratePerMin * 30, burst: ratePerMin * 15, allPerMin: ratePerMin * 60, allBurst: ratePerMin * 30, sender: bulkSender };
   let take = null;
   return (nodeReq, nodeRes, handle) => {
-    take ||= makeServiceGateway({ secret, serve: serveVia(handle), json, forwarders: [...listed], ratePerMin, log, idPrefixed: false, carried: API_CARRIED, innerHeaders });
+    take ||= makeServiceGateway({ secret, serve: serveVia(handle), json, forwarders: [...listed], ratePerMin, log, idPrefixed: false, carried: API_CARRIED, innerHeaders, bulk });
     return take(nodeReq, nodeRes);
   };
 }

@@ -5813,7 +5813,7 @@ function _hedgedUpstreamFetch(bases, pathQuery, mkInit, hedgeMs, timeoutMs) {
           retry(); return;
         }
         _recordUpstream(base, true, Date.now() - t0);
-        st.r = r; a.ended = true; finish(a);
+        st.r = r; st.base = base; a.ended = true; finish(a);
       }, (e) => {
         clearTimeout(a.timer);
         if (done || a.ended) return;
@@ -14555,6 +14555,16 @@ function _chainStaleGet(key) {
   if (Date.now() - e.at > CHAIN_STALE_MAX_AGE_MS) { _chainStale.delete(key); return null; }
   return e;
 }
+// The /chain/main/ front door answers a page's own reads (its history, its coins, whether a transaction has confirmed), so a replay of an old answer is allowed only for what cannot have
+// changed (a confirmed transaction, a spend that is confirmed); anything else is replayed for at most CHAIN_DOOR_STALE_MS. Those answers are also kept for CHAIN_DOOR_STATE_TTL_MS,
+// so one wallet's repeated reads of a script or an address (and another's) cost the explorers one call.
+const CHAIN_DOOR_STALE_MS = 60_000, CHAIN_DOOR_STATE_TTL_MS = 12_000;
+function _chainDoorStaleOk(path, e) { return Date.now() - e.at <= CHAIN_DOOR_STALE_MS || _chainCacheTtlMs(path, e.body) > 0; }
+function _chainDoorTtlMs(path, body) {
+  const ttl = _chainCacheTtlMs(path, body);
+  if (ttl > 0) return ttl;
+  return /^\/(?:scripthash|address)\//.test(path) ? CHAIN_DOOR_STATE_TTL_MS : 0;
+}
 const _chainCacheStats = { hit: 0, miss: 0, coalesced: 0, stored: 0 };
 function _chainCacheGet(key) {
   const e = _chainCache.get(key);
@@ -14617,15 +14627,37 @@ async function handleTacNotes(req, env, url, network, cors) {
   return jsonResponse({ height: hit.height, notes }, 200, { ...cors, 'Cache-Control': 'public, max-age=15' });
 }
 
-async function handleChainProxy(req, env, network, cors) {
+// The reads /chain/main/<path> answers (the same list the private route's gateway carries, server/sealed-api.mjs API_CARRIED): a script's history by hash, a transaction, an address's coins and history. Hex is lowercase.
+const CHAIN_MAIN_READ = /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/;
+// the most one explorer read may return (a page of 25 transactions is far below it); a larger answer is refused, so a read cannot hold a response of any size
+const CHAIN_BODY_MAX = 6 * 1024 * 1024;
+// The text of an upstream answer, read while it comes: null (and the rest left unread) once it passes `max`.
+async function _readCapped(r, max) {
+  const declared = Number(r.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) { try { await r.body?.cancel(); } catch {} return null; }
+  if (!r.body || typeof r.body.getReader !== 'function') { const t = await r.text(); return t.length > max ? null : t; }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let text = '', size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) { try { await reader.cancel(); } catch {} return null; }
+    text += dec.decode(value, { stream: true });
+  }
+  return text + dec.decode();
+}
+// `door`: the request came in by /chain/main/ (a page's reads through the private route): its answers are kept apart from the plain /chain ones, a 404 needs a second explorer to agree,
+// and an old answer is not replayed for a read that can change (see _chainDoorStaleOk).
+async function handleChainProxy(req, env, network, cors, door = false) {
   const u = new URL(req.url);
-  const key = `${network}:${u.pathname}${u.search}`;
+  const key = `${door ? 'door:' : ''}${network}:${u.pathname}${u.search}`;
   const mk = (e, how) => {
     const h = new Headers(cors);
     h.set('Content-Type', e.contentType || 'application/json');
     h.set('X-Chain-Cache', how);
     if (e.retryAfter) h.set('Retry-After', e.retryAfter);
-    if (e.status === 200 && e.ttl > 0) h.set('Cache-Control', 'public, max-age=60');
+    if (e.status === 200 && e.ttl > 0) h.set('Cache-Control', `public, max-age=${Math.min(60, Math.ceil(e.ttl / 1000))}`);
     return new Response(e.body, { status: e.status, headers: h });
   };
   const hit = _chainCacheGet(key);
@@ -14639,16 +14671,16 @@ async function handleChainProxy(req, env, network, cors) {
   const job = (async () => {
     const limited = await meterWork(req, env, cors, 'chainget', 300, 250) || await globalMeter(env, cors, 'chainget-all', 600, 100);
     if (limited) return { limited };
-    const r = await _handleChainProxyUncached(req, env, network, cors);
+    const r = await _handleChainProxyUncached(req, env, network, cors, door);
     const body = await r.text();
     const out = { body, status: r.status, contentType: r.headers.get('Content-Type'), retryAfter: r.headers.get('Retry-After'), ttl: 0 };
     if (r.status === 200) _chainStalePut(key, out);
     if (r.status === 429 || r.status >= 500) {
       const old = _chainStaleGet(key);
-      if (old) { _chainCacheStats.stale = (_chainCacheStats.stale || 0) + 1; return { ...old, ttl: 0, stale: true }; }
+      if (old && (!door || _chainDoorStaleOk(u.pathname.slice('/chain'.length), old))) { _chainCacheStats.stale = (_chainCacheStats.stale || 0) + 1; return { ...old, ttl: 0, stale: true }; }
     }
     if (r.status === 200) {
-      const ttl = _chainCacheTtlMs(u.pathname.slice('/chain'.length), body);
+      const ttl = (door ? _chainDoorTtlMs : _chainCacheTtlMs)(u.pathname.slice('/chain'.length), body);
       if (ttl > 0) { out.ttl = ttl; _chainCachePut(key, { ...out, exp: Date.now() + ttl, size: body.length }); }
     }
     return out;
@@ -14657,7 +14689,7 @@ async function handleChainProxy(req, env, network, cors) {
   _chainCacheStats.miss++;
   try { const o = await job; return o.limited ? o.limited : mk(o, o.stale ? 'stale' : 'miss'); } finally { _chainInflight.delete(key); }
 }
-async function _handleChainProxyUncached(req, env, network, cors) {
+async function _handleChainProxyUncached(req, env, network, cors, door = false) {
   const u = new URL(req.url);
   const rawPath = u.pathname.slice('/chain'.length);   // strip leading "/chain"
   const path = rawPath || '/';
@@ -14742,8 +14774,22 @@ async function _handleChainProxyUncached(req, env, network, cors) {
   const { sawRateLimit: sawUpstream429, retryAfter: lastRetryAfter, lastErr, lastStatus } = res;
   if (res.r) {
     // Pass-through (2xx or non-retryable 4xx).
-    const r = res.r;
-    const body = await r.text();
+    let r = res.r;
+    // One explorer behind on the chain answers 404 for a transaction or a history the others hold, and a page reads that as "not there": on the front door a 404 stands only when a second
+    // explorer says it too (a 200 from any of the next two is the answer; none that can be reached means nothing is told).
+    if (door && r.status === 404) {
+      let agreed = 0, again = null;
+      for (const b of upstreams.filter((x) => x !== res.base).slice(0, 2)) {
+        const q = await _hedgedUpstreamFetch([b], `${path}${u.search}`, (signal) => _buildUpstreamInit({ cacheTtl, timeoutMs: 0, signal }), 0, 8_000);
+        if (!q.r) continue;
+        if (q.r.status === 404) { agreed++; try { await q.r.text(); } catch {} break; }
+        again = q.r; break;
+      }
+      if (again) r = again;
+      else if (!agreed) return new Response(JSON.stringify({ error: 'not found on the one explorer that could be asked', path, tried: res.tried }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json' } });
+    }
+    const body = await _readCapped(r, CHAIN_BODY_MAX);
+    if (body === null) return new Response(JSON.stringify({ error: 'answer too large' }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json' } });
     const respHeaders = new Headers(cors);
     respHeaders.set('Content-Type', r.headers.get('Content-Type') || 'application/json');
     if (cacheTtl > 0 && r.ok) respHeaders.set('Cache-Control', 'public, max-age=60');
@@ -30995,6 +31041,12 @@ async function _routeFetch(req, env, ctx) {
     // all colos hit the cache.
     //
     // Whitelisted prefixes only — this is NOT a generic open proxy.
+    // The same reads with the network in the path (/chain/main/<esplora path>), for a page that reads them through the private route (dapp/esplora-route.js): nothing in the request but the path,
+    // a query is refused, and only mainnet. An explorer's answer for a script's or an address's history and a transaction goes through the same whitelist, cache, limits and failover as above.
+    if (url.pathname.startsWith('/chain/main/')) {
+      if (req.method !== 'GET' || url.search || !CHAIN_MAIN_READ.test(url.pathname)) return jsonResponse({ error: 'not a read this path carries' }, 400, cors);
+      return handleChainProxy(new Request(`${url.origin}/chain${url.pathname.slice('/chain/main'.length)}`, { method: 'GET', headers: req.headers }), env, 'mainnet', cors, true);
+    }
     if (url.pathname === '/chain/tac/notes' && req.method === 'GET') return handleTacNotes(req, env, url, network, cors);
     if (url.pathname.startsWith('/chain/') && req.method === 'GET') {
       return handleChainProxy(req, env, network, cors);
