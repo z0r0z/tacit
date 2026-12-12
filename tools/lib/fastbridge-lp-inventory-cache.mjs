@@ -18,7 +18,7 @@ export function readInventoryCache(path, warn = () => {}) {
   }
 }
 
-export function reconcileInventoryCache(notes, cached, { refresh = false } = {}) {
+export function reconcileInventoryCache(notes, cached, { refresh = false, canReuse = () => true } = {}) {
   const byKey = new Map(), duplicates = new Set();
   for (const row of cached) {
     if (!valid(row)) continue;
@@ -29,7 +29,7 @@ export function reconcileInventoryCache(notes, cached, { refresh = false } = {})
   const done = new Set();
   const results = notes.map((n) => {
     const key = keyOf(n), amount = n.amount.toString(), old = byKey.get(key);
-    if (!refresh && !duplicates.has(key) && old?.amount === amount) {
+    if (!refresh && !duplicates.has(key) && old?.amount === amount && canReuse(old, n)) {
       done.add(key);
       return { ...old, txid: n.txid, vout: n.vout, amount };
     }
