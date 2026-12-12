@@ -2,7 +2,7 @@
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
-import { TRACKER } from '/starfish/tracker-config.js?cb=b5fb8233';
+import { TRACKER } from '/starfish/tracker-config.js?cb=b365e299';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
@@ -98,7 +98,7 @@ function statsPanel(d, wait) {
   sec.append(el('h3', null, 'block stats'));
   if (none) {
     const pend = wait ? null : pendingText((d.assets || []).map((a) => a.pending));
-    const lede = el('p', 'sft-lede', wait ? 'Block statistics appear once the first block lands.' : 'Waiting for the first block.' + (pend ? ` Deposits waiting to land: ${pend}.` : ''));
+    const lede = el('p', 'sft-lede', wait ? 'Block statistics appear once the first block lands.' : (d.height ? 'Reading the block history.' : 'Waiting for the first block.') + (pend ? ` Deposits waiting to land: ${pend}.` : ''));
     sec.append(lede);
     if (!wait) { const ln = el('p', 'sft-statlinks'); ln.append(chainLinks()); sec.append(ln); }
   }
@@ -238,8 +238,9 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=d03048d8'), import('/json-rpc.js?cb=03f17406')]);
-  return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
+  // the nodes are the site's shared list (eth-nodes.js ETH_NODES): our own node first, the public ones behind it, the same list every page reads Ethereum through
+  const [{ walletRpcFetch }, { jsonRpc }, { ETH_NODES }] = await Promise.all([import('/private-route.js?cb=d03048d8'), import('/json-rpc.js?cb=03f17406'), import('/eth-nodes.js')]);
+  return (rpc = jsonRpc(ETH_NODES, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
 
@@ -270,9 +271,11 @@ function keep(B, state) {
   } catch {}
 }
 
+// blocks in one eth_getLogs: the span our own node answers fast (eth-nodes.js LIMITS: a fresh browser's first read took 4.6 s in 15,000-block chunks and 15-180 s in 45,000-block ones)
+const LOG_SPAN = 15000;
 async function logs(r, topics, from, to) {     // the ranges side by side, so a long history is one wait and not one per range
   const parts = [];
-  for (let a = from; a <= to; a += 20000) parts.push(r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(Math.min(to, a + 19999)) }]));
+  for (let a = from; a <= to; a += LOG_SPAN) parts.push(r('eth_getLogs', [{ address: TRACKER.chain, topics, fromBlock: hex(a), toBlock: hex(Math.min(to, a + LOG_SPAN - 1)) }]));
   return (await Promise.all(parts)).flat();
 }
 
@@ -325,7 +328,9 @@ async function round() {
   for (const p of [codeP, stateP, addrsP, poolsP, historyP]) p.catch(() => {});      // each is looked at below, once the chain's code is known to be there
   const code = await codeP;
   if (!code || code === '0x') return { notLive: 'x', now };
-  const [[height, lastLanded, queued, queueDone, disabled, frozen, successor, capsW, win, , tacTok], addrs, pools, rows] = await Promise.all([stateP, addrsP, poolsP, historyP]);
+  // the block list is the one read that can fail while the chain's own state reads fine (a node that will not take a wide log range): it then falls to the blocks this browser already holds,
+  // and the page shows the state with "reading history", not a blank "reconnecting"
+  const [[height, lastLanded, queued, queueDone, disabled, frozen, successor, capsW, win, , tacTok], addrs, pools, rows] = await Promise.all([stateP, addrsP, poolsP, historyP.catch(() => foldBlocks([...S.landed.values()], S.published, S.times, sha256hex, S.gas))]);
   const caps = capsFrom(capsW);
   const assets = pools.map(({ name, held, pw, pend }, i) => ({ name, inChain: BigInt(held), cap: caps[i], pool: BigInt('0x' + pw.slice(2, 66)), shares: BigInt('0x' + pw.slice(66, 130)), pending: pend == null ? null : BigInt(pend) }));
   const tok = TRACKER.bounty.token || '0x' + tacTok.slice(26), pot = TRACKER.bounty.pot;      // an explicit address only: the chain's own TAC balance is depositors' money, never a bounty
@@ -345,15 +350,18 @@ async function fromKept(state) {
   if (!state || !Number.isInteger(state.height) || !state.height) return null;
   const now = Math.floor(Date.now() / 1000), rows = (await foldBlocks([...S.landed.values()], S.published, S.times, sha256hex, S.gas)).filter((x) => !x.missing);
   if (!rows.length) return null;
-  return { ...state, now, rows, totals: totals(rows), syncing: true, live: liveness({ now, lastLanded: state.lastLanded, window: state.window || 3600, height: state.height }) };
+  // what the chain did since this picture was kept is not known yet, so it claims no age: "since last landing" is blank until the first read of the chain answers
+  return { ...state, now, rows, totals: totals(rows), syncing: true, live: { state: 'ok', age: null } };
 }
 
-let timer = null, last = null;
+let timer = null, last = null, keptView = null;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(go, document.hidden ? Math.max(ms * 5, 60000) : ms); }
 async function go() {
   try { last = await round(); if (last.notLive) { last = { notLive: last.notLive, now: last.now, live: null }; } view(last); schedule(TRACKER.pollMs); }
   catch {
-    if (last && !last.notLive) { last.error = true; view(last); } else view({ notLive: 'x', reconnect: true, now: Math.floor(Date.now() / 1000), live: null });
+    // a read that fails leaves the last picture on the page (the one this browser kept, if no read has answered yet) with a note, and not a blank screen of dashes
+    const shown = last && !last.notLive ? last : keptView;
+    if (shown) { shown.error = true; view(shown); } else view({ notLive: 'x', reconnect: true, now: Math.floor(Date.now() / 1000), live: null });
     schedule(TRACKER.pollMs * 2);
   }
 }
@@ -372,6 +380,6 @@ if (root) {
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
     const kept = restore();
-    fromKept(kept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+    fromKept(kept).then((d) => { if (d && !last) { keptView = d; view(d); } }, () => {}).finally(go);
   }
 }

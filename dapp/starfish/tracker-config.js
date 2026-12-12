@@ -6,7 +6,7 @@ export const TRACKER = {
   chainId: 1,
   chain: '0x0000000000000c9e1d42cbd694a1dd3715e22d83',   // TacitBlocksV2 (create3.json)
   startBlock: 26599069,             // the block TacitBlocksV2 was deployed in (log scans start here)
-  rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'],   // read through the private route first (walletRpcFetch)
+  // no node list here: the page reads Ethereum through the site's shared list (eth-nodes.js ETH_NODES, our own node first), by the private route first (walletRpcFetch)
   legs: {                           // the verifier legs by address (create3.json), to name the chain's verifier set
     '0x000000000001a487b4bf52ac31f5f678f6375644': 'Ziren',
     '0x0000000000014948b52365a4bf3456aa6cd4a5a1': 'SP1',

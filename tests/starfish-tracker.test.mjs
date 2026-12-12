@@ -354,6 +354,29 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
+test('the tracker reads Ethereum through the site\'s shared node list, our own node first, and names no public node of its own', async () => {
+  const { ETH_NODES, logSpan } = await import('../dapp/eth-nodes.js');
+  const js = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8');
+  const cfg = readFileSync(new URL('../dapp/starfish/tracker-config.js', import.meta.url), 'utf8');
+  assert.equal(ETH_NODES[0], 'https://tacit-node-gw.onrender.com/eth', 'the shared list asks our own node first');
+  assert.ok(/import\('\/eth-nodes\.js'\)/.test(js) && /jsonRpc\(ETH_NODES,/.test(js), 'the reader is built on the shared list');
+  assert.ok(!/TRACKER\.rpc/.test(js) && !/\brpc:\s*\[/.test(cfg), 'no node list of its own');
+  for (const host of ['ethereum-rpc.publicnode.com', 'eth.drpc.org', '1rpc.io']) assert.ok(!js.includes(host) && !cfg.includes(host), host + ' is not named by the tracker');
+  // a log read is cut into spans our own node answers fast, so a history that grows never asks one node for more than it takes
+  const span = Number(js.match(/const LOG_SPAN = (\d+);/)?.[1]);
+  assert.ok(span > 0 && span <= logSpan(ETH_NODES[0]), `LOG_SPAN ${span} is within the ${logSpan(ETH_NODES[0])} blocks our own node takes`);
+});
+
+test('a picture this browser kept claims no age, and a failed read leaves the picture on the page', () => {
+  const js = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8');
+  const kept = js.match(/async function fromKept[\s\S]*?\n}\n/)[0];
+  assert.ok(/live: \{ state: 'ok', age: null \}/.test(kept) && !/liveness\(/.test(kept), 'no "since last landing" from a saved copy');
+  const go = js.match(/async function go\(\)[\s\S]*?\n}\n/)[0];
+  assert.ok(/keptView/.test(go) && /shown\.error = true; view\(shown\)/.test(go), 'the last picture stays, with a note');
+  // the block list failing does not fail the chain\'s state: it falls to the blocks already held
+  assert.ok(/historyP\.catch\(\(\) => foldBlocks\(/.test(js));
+});
+
 test('the docs page names the deployed chain and keeps to what the contracts do', async () => {
   const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
   const docs = readFileSync(new URL('../dapp/starfish/docs/index.html', import.meta.url), 'utf8');
