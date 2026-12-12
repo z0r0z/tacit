@@ -40,7 +40,7 @@ await test('the voucher route fetch has a direct path that always fails', async 
   try { await lib.noDirect('https://x/prover/pool/result?ids=1', {}); } catch (e) { err = e; }
   ok(err, 'a direct request is refused');
   const route = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
-  ok(/const direct = \(\) => fetchImpl\(url, init\);/.test(between(route, 'export function apiFetch(', '\n}\n')), 'apiFetch goes direct only through fetchImpl');
+  ok(/const direct = \(\) => fetchImpl\(url, init\);/.test(between(route, 'function routedFetch(', '\n}\n')) && /export const apiFetch = \(opts\) => \{\s*const f = routedFetch\('api', API_PATHS, opts\);/.test(route), 'apiFetch goes direct only through fetchImpl (routedFetch)');
 });
 
 await test('poolPost sends nothing while the route fetch is not loaded', async () => {

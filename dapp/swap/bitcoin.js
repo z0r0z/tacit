@@ -4,8 +4,9 @@ import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
 import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
 import { makePoolView } from '/swap/bitcoin-pool.js?cb=587be29d';
+import { esploraRead } from '/esplora-route.js';
 
-const BTC_MODULE = '/trade/btc.js?cb=14b0f6f5';
+const BTC_MODULE = '/trade/btc.js?cb=41d379b9';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];
@@ -37,7 +38,8 @@ function loadSent() {
 // Why the pool returned a swap, from the reason it gave: a price past the floor is the usual one
 const refundWhy = (r) => (!r || /slippage|floor/i.test(r) ? 'The pool had moved past your floor.' : r === 'expired' ? 'The swap expired before the pool settled it.' : `The pool passed on it (${r}).`);
 // Where the explorer has a transaction: { block } (null while it is in the mempool), { gone } when it does not know it, undefined when it did not answer.
-const whereIs = (txid) => fetch(`${MEMPOOL}/api/tx/${txid}`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.status === 404 ? { gone: true } : r.ok ? r.json().then((j) => ({ block: j.status?.confirmed ? j.status.block_height ?? null : null })) : undefined)).catch(() => undefined);
+// The read goes through the private route (dapp/esplora-route.js) and is not sent to the explorer in the open when the road fails: it then did not answer, and the swap stays as it was.
+const whereIs = (txid) => Promise.resolve().then(() => esploraRead(`/tx/${txid}`, { signal: AbortSignal.timeout(8000) }) || fetch(`${MEMPOOL}/api/tx/${txid}`, { signal: AbortSignal.timeout(8000) })).then((r) => (r.status === 404 ? { gone: true } : r.ok ? r.json().then((j) => ({ block: j.status?.confirmed ? j.status.block_height ?? null : null })) : undefined)).catch(() => undefined);
 
 // The market against the pool. tETH is one ETH (it redeems one for one), so the market's TAC per tETH is TAC per ETH, which the card reads on Ethereum.
 // `perEth` TAC per ETH, `ethUsd` dollars per ETH.

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-zdCIubPkJGxiHovTeJNKfgu9Cwn0YV9XR/r6Re2xU0A=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-WRjWx85JPOPD0ARXpvVApLrst5z1T0L9HZGBKrlAnBk=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit pay</title>
 <meta name="description" content="Pay BTC, TAC and ETH privately from one key and one tacit1 address. Every payment is made on your device.">
@@ -945,6 +945,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { waitLine, cancellable } from '/sign-wait.js?cb=ab42ced1';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=18dd5b40';
+import { esploraGet } from '/esplora-route.js';
 const forwardOld = (h) => {
   if (/^#(btc|tac)([&/]|$)/.test(h)) return false;
   const eth = /^#eth(?:\/(.*))?$/.exec(h);
@@ -1139,6 +1140,9 @@ window.addEventListener('beforeunload', (e) => { if (S.paying > 0) { e.preventDe
 const MEMPOOL = 'https://mempool.space';
 const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.emzy.de/api'];
 async function esplora(path) {
+  // a read that names this key's own address or transaction goes through the private route and fails when the road does; it is not asked of the explorers in the open (dapp/esplora-route.js)
+  const routed = await esploraGet(path).catch((e) => { throw new Error(`Bitcoin explorers are unreachable (${e.status || e.message})`); });
+  if (routed) return routed.value;
   let last;
   for (const base of ESPLORA) {
     try { const r = await fetch(base + path, { signal: within(20e3) }); if (r.ok) return await r.json(); last = new Error(`${r.status}`); } catch (e) { last = e; }
@@ -1607,7 +1611,7 @@ const btcRoute = memoRoute(async (raw) => {
   throw new Error('Enter a tacit1…, sp1… or bc1… address, or a name.');
 });
 const getUx = lazy(async () => {
-  const [{ makeConfidentialPoolUx }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=545a3ad6'), import('/confidential-deployments.js')]);
+  const [{ makeConfidentialPoolUx }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=93b1c8c7'), import('/confidential-deployments.js')]);
   dep.setActiveNetwork('mainnet');
   return makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet' });
 });
@@ -2148,7 +2152,7 @@ async function hintsLook(t, pub, r) {
   hintsKeep(pub, r);
 }
 const hintsKeep = (pub, r) => { if (S.key?.pubHex === pub) writeJson(r.k, { after: r.after, retry: r.keep.filter((x) => !x.done) }); };
-const getSecret = lazy(() => import('/sats/secret.js?cb=ad9c1636'));
+const getSecret = lazy(() => import('/sats/secret.js?cb=745de626'));
 function loadTac(force = false) {
   if (!S.key) return Promise.resolve();
   if (TAC.loading) return force ? (TAC.next ||= TAC.loading.finally(() => { TAC.next = null; }).then(() => loadTac(true))) : TAC.loading;
@@ -2643,12 +2647,14 @@ async function checkFound() {
   const pub = S.key.pubHex;
   try {
     const { sats, tokens, plain, gone } = await withKey(async (t) => {
-      let sats = 0n, tokens = [], gone = 0n;
+      let sats = 0n, tokens = [], gone = 0n, unchecked = 0;
       if (f.kind !== 'st') {
         try {
           for (const x of await t.discoverSilentPaymentFromTxid(f.txid)) {
+            // an output whose spend could not be read is not counted as unspent: it is left out, and said so when nothing else was found
             const out = await esplora(`/tx/${f.txid}/outspend/${x.vout}`).catch(() => null);
-            if (out?.spent) gone += BigInt(x.sats || 0); else sats += BigInt(x.sats || 0);
+            if (!out) unchecked++;
+            else if (out.spent) gone += BigInt(x.sats || 0); else sats += BigInt(x.sats || 0);
           }
         }
         catch (e) {
@@ -2656,6 +2662,7 @@ async function checkFound() {
           if (/not fully indexed/.test(e?.message || '')) throw Object.assign(new Error('That transaction is not indexed yet. Try again in a minute.'), { again: true });
           if (f.kind === 'sp') throw e;
         }
+        if (unchecked && !sats && !gone) throw Object.assign(new Error('Could not check whether this payment is spent. Try again in a minute.'), { again: true, said: true });
       }
       if (!sats && f.kind !== 'sp') tokens = await t.discoverStealthFromTxid(f.txid, { merge: true }).catch(async (e) => {
         if (!/missing or malformed/.test(e?.message || '')) throw e;

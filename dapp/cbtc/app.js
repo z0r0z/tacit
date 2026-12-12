@@ -165,7 +165,7 @@ const { wallet, W } = connect;
 function pickProvider(list) { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : pickWalletSheet(list); }
 const signIn = () => signInSheet(key, { pick: pickProvider, first: btcSeen() ? 'btc' : 'eth', why: 'Sign in to see your locks, cBTC and loans. Nothing is stored or sent.' });
 let mineSeq = 0, histP = null, mineP = null, mineFor = null;
-const btcHistory = () => (histP ||= import('/confidential-recovery-btc.js').then(({ makeBtcHistoryProvider }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o) })).catch((e) => { histP = null; throw e; }));
+const btcHistory = () => (histP ||= import('/confidential-recovery-btc.js').then(async ({ makeBtcHistoryProvider, routedHistoryOptions }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o), ...(await routedHistoryOptions('bc')) })).catch((e) => { histP = null; throw e; }));
 function loadMine(force = false) {
   if (!key.unlocked) return Promise.resolve();
   if (!force && mineP && mineFor === key.key.pubHex) return mineP;                                   // a read for this key is under way: ask once, not twice

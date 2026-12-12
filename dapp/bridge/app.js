@@ -1,6 +1,7 @@
 import { bridgeRoute, bridgeLimitEntry, readRuntime, runtimeIcon, runtimeSymbol, NO_LIMITS } from '/bridge/runtime.js?cb=643fbc26';
 import { ROUTES, addBridgeAsset, readBridges, liveLine, nextOf, fmtAmount, limitLine, limitsSaid, ethSpan, costLine } from '/bridge/track.js?cb=ee849312';
 import { bodyType } from '/rpc-body.js';
+import { esploraGet } from '/esplora-route.js';
 import { isAddr, norm, shortAddr, tokenHash, parseTokenHash, readToken, tokenRoute, safeSymbol } from '/bridge/token-pick.js?cb=72a4ae9a';
 import { floorFromBlocks, priorityRate } from '/fee-floor.js?cb=5d6104ed';
 { const fq = document.getElementById('fq-lim'); if (fq) fq.textContent = limitsSaid(); }
@@ -39,7 +40,10 @@ async function getJson(url, ms = 15e3) {
   if (!r.ok) throw new Error(String(r.status));
   return r.json();
 }
-function esplora(path, ms = 15e3) {
+async function esplora(path, ms = 15e3) {
+  // a bridge's own transaction goes through the private route and fails when the road does; it is not asked of the explorers in the open (dapp/esplora-route.js)
+  const routed = await esploraGet(path, 'json', { signal: within(ms) }).catch((e) => { throw new Error(`no Bitcoin explorer answered (${e.status || e.message})`); });
+  if (routed) return routed.value;
   // our node serves the recommended fee but not the block list
   const bases = EXPLORERS.filter((b) => !(path.startsWith('/v1/') && b.includes('blockstream')) && !(path === '/v1/blocks' && b.includes('tacit-node-gw')));
   return new Promise((resolve, reject) => {
@@ -435,7 +439,7 @@ function mineSay(text, front = false) {
   el.hidden = !text;
   el.innerHTML = text ? `${esc(text)}${front ? ` <a href="${esc(typeof front === 'string' ? front : '/#bridge')}">Do it on the front page →</a>` : ''}` : '';
 }
-const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=2128317e').then((m) => {
+const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=ea96acc3').then((m) => {
   const b = $('#mine-mv');
   MV = m.mountMover({ repaint: () => { readMine.sig = null; readMine(); }, say: mineSay,
     onState: (on) => { if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Moving them on here' : 'Move them on here'; } } });

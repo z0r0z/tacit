@@ -5,6 +5,8 @@ import { hedgedRpc, nodeHealth, QUOTA } from './trade/rpc.js';
 import { walletNode, connectedInjected, logSpan, refuses, isShared } from './eth-nodes.js';
 import * as ethNodes from './eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token, and a browser may hold an older one without batchSize)
 import { pace, once } from './rpc-pace.js';
+import { jsonRpc } from './json-rpc.js';
+import { walletRpcFetch } from './private-route.js';
 import { makeEvmAccount } from './evm-account.js';
 import { makeConfidentialIndexer } from './confidential-indexer.js';
 import { makeMemoWorkers } from './confidential-memo-workers.js';
@@ -40,7 +42,7 @@ import * as poolSnap from './pool-snapshot.js';
 import { sharedTreeWorkers as treeWorkers } from './confidential-tree-workers-shared.js';
 import { makeConfidentialRecovery, privBytes, deriveOutputKeys } from './confidential-recovery.js';
 import { makeImportedFarmStore } from './confidential-secret-store.js';
-import { makeBtcHistoryProvider } from './confidential-recovery-btc.js';
+import { makeBtcHistoryProvider, routedHistoryOptions } from './confidential-recovery-btc.js';
 import { makeCbtcNoteRecovery } from './cbtc-note-recovery.js';
 
 let _externalTacHolders = () => [];
@@ -85,7 +87,7 @@ export function forgetKeys() {
   for (const forget of _keyForgetters) { try { forget(); } catch { } }
 }
 
-export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, network, logStore, snapshotOpts = {} } = {}) {
+export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, ownFetch, network, logStore, snapshotOpts = {} } = {}) {
   const cfg = getConfidentialDeployment(network);
   if (!cfg || !cfg.pool) throw new Error(`confidential pool not deployed on "${network || activeNetwork()}"`);
   // A page may name a fetch for the relay's API (tacit.js sets one that goes through the private route); with none, the plain fetch.
@@ -131,7 +133,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     let receipt = null;
     for (let attempt = 0; attempt < 3 && !receipt; attempt++) {
       if (attempt) await new Promise((r) => setTimeout(r, 400 * attempt));
-      try { receipt = await rpc('eth_getTransactionReceipt', [txHash]); } catch { }
+      try { receipt = await ownRpc('eth_getTransactionReceipt', [txHash]); } catch { }
     }
     if (!receipt || !Array.isArray(receipt.logs)) return { ok: null, mismatched: [], reason: 'receipt unavailable' };
     const emitted = new Map();
@@ -331,6 +333,20 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (lastErr?.rpc) throw Object.assign(lastErr, { kind: 'rpc' });
     throw Object.assign(new Error(`Ethereum's public nodes did not answer (${String(lastErr?.message || 'no answer').slice(0, 80)})`), { kind: 'transport', unreachable: true, cause: lastErr });
   }
+
+  // The reads that name the key's own: the receipt of a settle it sent, the spent flag of its own lock or position nullifiers, the state of its own Bitcoin outpoints, its own deposits. A node that
+  // answered one would learn which transaction, nullifier or outpoint is the key's, so these go to the wallet-read gateway of the private route (private-route.js walletRpcFetch) and never to
+  // the connected wallet's node. When the road cannot carry one it fails (`routeDown`): it is never answered as "not found" or "zero", and never asked of a public node in the open.
+  // A page that names its own fetch (a test's: `ownFetch`, or `fetchImpl` for all) reads with that.
+  let _ownReader = null;
+  const _ownRead = () => (_ownReader ||= jsonRpc((cfg.rpcs || []).slice(0, 2), ownFetch || fetchImpl || walletRpcFetch(cfg.chainId, { sensitive: () => true })));
+  async function ownRpc(method, params) {
+    try { return await _ownRead()(method, params); } catch (e) {
+      if (e && e.routeDown) throw Object.assign(e, { kind: 'transport', unreachable: true });
+      throw Object.assign(e || new Error('rpc error'), { kind: e && e.rpc ? 'rpc' : 'transport' });
+    }
+  }
+  const ownCall = (to, data) => ownRpc('eth_call', [{ to: String(to).toLowerCase(), data }, 'latest']);
 
   // Transactions by hash, many at once → Map(lowercase hash → { hash, input, to } | null). They go as JSON-RPC batches to the nodes that take them (eth-nodes.js
   // batchSize), a few batches at a time, each to the first such node in health order that answers it; a transaction is taken only when the node names it by the
@@ -707,8 +723,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const key = _hex(sha256(secp.getPublicKey(privBytes(priv), true)));
     const hit = _btcHistoryCache.get(key);
     if (hit && Date.now() - hit.at < BTC_HISTORY_TTL_MS) return hit.promise;
-    const provider = makeBtcHistoryProvider({ fetchImpl: _fetch, sha256, hrp: Number(cfg.chainId) === 1 ? 'bc' : 'tb', store: _kept });
-    const promise = provider.history(priv);
+    const hrp = Number(cfg.chainId) === 1 ? 'bc' : 'tb';
+    // the key's own script history is read through the private route (a page that names its own fetch, a test's, reads with that); a road that fails fails the read, and it is not read in the open
+    const promise = (fetchImpl ? Promise.resolve({}) : routedHistoryOptions(hrp)).then((route) => makeBtcHistoryProvider({ fetchImpl: _fetch, sha256, hrp, store: _kept, ...route }).history(priv));
     const entry = { at: Date.now(), promise };
     _btcHistoryCache.set(key, entry);
     promise.catch(() => { entry.at = Date.now() - BTC_HISTORY_TTL_MS + 60000; });
@@ -724,9 +741,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const ask = [...new Set(rows.map((r) => r.outpoint).filter((op) => !_lockVBtcCache.has(op)))];
     for (let i = 0; i < ask.length; i += 200) {
       const part = ask.slice(i, i + 200);
-      const got = await _multicall(part.map((op) => ({ to: cfg.pool, data: sel + _word(op) }))).catch(() => null);
+      const got = await _multicall(part.map((op) => ({ to: cfg.pool, data: sel + _word(op) })), ownCall).catch(() => null);
       for (let j = 0; j < part.length; j++) {
-        const r = got && got[j] != null ? got[j] : await ethCall(cfg.pool, sel + _word(part[j]));
+        const r = got && got[j] != null ? got[j] : await ownCall(cfg.pool, sel + _word(part[j]));
         const vBtc = BigInt(r && r !== '0x' ? r : '0x0');
         if (vBtc > 0n) _lockVBtcCache.set(part[j], vBtc);
       }
@@ -741,10 +758,10 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const out = [];
     for (let i = 0; i < ops.length; i += 200) {
       const part = ops.slice(i, i + 200);
-      const got = await _multicall(part.flatMap((op) => sels.map((sel) => ({ to: cfg.pool, data: sel + _word(op) })))).catch(() => null);
+      const got = await _multicall(part.flatMap((op) => sels.map((sel) => ({ to: cfg.pool, data: sel + _word(op) }))), ownCall).catch(() => null);
       for (let j = 0; j < part.length; j++) {
         const outpoint = part[j];
-        const v = await Promise.all(sels.map((sel, k) => (got && got[3 * j + k] != null ? got[3 * j + k] : ethCall(cfg.pool, sel + _word(outpoint)))));
+        const v = await Promise.all(sels.map((sel, k) => (got && got[3 * j + k] != null ? got[3 * j + k] : ownCall(cfg.pool, sel + _word(outpoint)))));
         const vBtc = BigInt(v[0] && v[0] !== '0x' ? v[0] : '0x0');
         if (vBtc > 0n) _lockVBtcCache.set(outpoint, vBtc);
         out.push(vBtc > 0n ? { outpoint, vBtc, spent: flag(v[1]), redeemed: flag(v[2]) } : { outpoint, vBtc, spent: false, redeemed: false });
@@ -766,15 +783,36 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   }
 
   const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
-  async function _multicall(calls) {
+  // A read through the wallet-read gateway (`call` is not the shared reader) is carried in bodies of at most 32 KB, so it goes in groups of about 40 calls (<= ~18 KB of hex), one request each, a few at a
+  // time, and the results are put end to end in the order asked. A group that fails fails the whole read: nothing is filled in for it as "zero" or "not found".
+  const MULTICALL_GROUP = 40, MULTICALL_GROUP_HEX = 18_000, MULTICALL_PARALLEL = 4;
+  async function _multicall(calls, call = ethCall) {
     if (!calls.length) return [];
+    if (call !== ethCall) {
+      const groups = [];
+      let cur = [], size = 0;
+      for (const c of calls) {
+        const w = String(c.data).length + 450;   // (the hex one entry takes: its address, its flag, its offset and length words, its padded data)
+        if (cur.length && (cur.length >= MULTICALL_GROUP || size + w > MULTICALL_GROUP_HEX)) { groups.push(cur); cur = []; size = 0; }
+        cur.push(c); size += w;
+      }
+      if (cur.length) groups.push(cur);
+      if (groups.length > 1) {
+        const res = [];
+        for (let i = 0; i < groups.length; i += MULTICALL_PARALLEL) res.push(...await Promise.all(groups.slice(i, i + MULTICALL_PARALLEL).map((g) => _multicallOne(g, call))));
+        return res.flat();
+      }
+    }
+    return _multicallOne(calls, call);
+  }
+  async function _multicallOne(calls, call) {
     const bodies = calls.map(({ to, data }) => {
       const d = String(data).replace(/^0x/, '');
       return _word(to) + _word(1n) + _word(0x60n) + _word(BigInt(d.length / 2)) + d.padEnd(Math.ceil(d.length / 64) * 64, '0');
     });
     let off = calls.length * 32;
     const heads = bodies.map((b) => { const o = _word(BigInt(off)); off += b.length / 2; return o; });
-    const out = String(await ethCall(MULTICALL3, '0x82ad56cb' + _word(0x20n) + _word(BigInt(calls.length)) + heads.join('') + bodies.join(''))).replace(/^0x/, '');
+    const out = String(await call(MULTICALL3, '0x82ad56cb' + _word(0x20n) + _word(BigInt(calls.length)) + heads.join('') + bodies.join(''))).replace(/^0x/, '');
     const at = (i) => BigInt('0x' + (out.slice(i * 64, i * 64 + 64) || '0'));
     const arr = Number(at(0)) / 32;
     return calls.map((_, i) => {
@@ -818,7 +856,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
         ...own.map(([to, sig]) => ({ to, data: '0x' + _selector(sig) + _word(op) })),
         ...shares.map((s) => ({ to: s.contract, data: '0x' + _selector(s.sig) + _word(op) + _word(s.acct) })),
       ]),
-    ]);
+    ], ownCall);   // (it names the key's own outpoints and accounts)
     const n = (x) => (x && x !== '0x' ? BigInt(x.slice(0, 66)) : 0n);
     const maintenanceBps = n(r[0]);
     const locks = [];
@@ -868,11 +906,11 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   async function _stillWaiting(deposits) {
     const ask = deposits.filter((d) => !_spentDeposits.has(lc(d.depositId)));
     const sel = '0x' + _selector('depositStatus(bytes32)');
-    const got = await _multicall(ask.map((d) => ({ to: cfg.pool, data: sel + _word(d.depositId) }))).catch(() => null);
+    const got = await _multicall(ask.map((d) => ({ to: cfg.pool, data: sel + _word(d.depositId) })), ownCall).catch(() => null);
     const waiting = [];
     for (let i = 0; i < ask.length; i++) {
       let r = got && got[i] != null ? got[i] : null;
-      if (r == null) { try { r = await ethCall(cfg.pool, sel + _word(ask[i].depositId)); } catch { r = null; } }
+      if (r == null) { try { r = await ownCall(cfg.pool, sel + _word(ask[i].depositId)); } catch { r = null; } }
       if (r && r !== '0x' && BigInt(r) === 2n) _spentDeposits.add(lc(ask[i].depositId)); else waiting.push(ask[i]);
     }
     return waiting;
@@ -1090,8 +1128,10 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       diag.derived.attempted = true;
       try {
         const getTxInput = async (h) => { const t = await rpc('eth_getTransactionByHash', [h]); return t && t.input; };
+        // the search for the transaction of the key's own deposit reads at most 64 transactions, so it goes to the wallet-read gateway (a read that fails there leaves the deposit not located, never located wrongly)
+        const getOwnTxInput = async (h) => { const t = await ownRpc('eth_getTransactionByHash', [h]); return t && t.input; };
         const pendingDeposits = diag.wrap.unsettled.map((d) => ({ depositId: d.depositId, asset: d.asset, value: d.value }));
-        const at = pendingDeposits.length ? await R.locateDepositTx({ deposits: pendingDeposits, events, getTxInput }) : new Map();
+        const at = pendingDeposits.length ? await R.locateDepositTx({ deposits: pendingDeposits, events, getTxInput: getOwnTxInput }) : new Map();
         const deposits = pendingDeposits.map((d) => ({ ...d, txHash: at.get(lc(d.depositId)) || null })).filter((d) => d.txHash);
         diag.derived.depositsLocated = deposits.length;
         const d = await R.walkDerivedOutputs({
@@ -1132,12 +1172,14 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
         try {
           let ext = [];
           try { ext = _externalTacHolders() || []; } catch {}
-          const addrs = [...new Set([account(scanPriv).address, ...ext]
-            .map((a) => String(a || '').toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a)))];
-          const calls = addrs.map((a) => ({ to: ctac.underlying, data: '0x70a08231' + a.slice(2).padStart(64, '0') }));
-          const got = calls.length > 1 ? await _multicall(calls).catch(() => null) : null;
+          // the key's own account and the connected wallet are asked in separate reads (one call naming both would tie the two): the account through the private route, the wallet's own balance
+          // through the reader that already knows the wallet; each one alone, never in one multicall
+          const bal = (a) => '0x70a08231' + a.slice(2).padStart(64, '0');
+          const mine = String(account(scanPriv).address || '').toLowerCase();
+          const wallets = [...new Set(ext.map((a) => String(a || '').toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a) && a !== mine))];
           let sum = 0n;
-          for (let i = 0; i < calls.length; i++) sum += BigInt((got && got[i] != null ? got[i] : await ethCall(calls[i].to, calls[i].data)) || '0x0');
+          if (/^0x[0-9a-f]{40}$/.test(mine)) sum += BigInt((await ownCall(ctac.underlying, bal(mine))) || '0x0');
+          for (const a of wallets) sum += BigInt((await ethCall(ctac.underlying, bal(a))) || '0x0');
           _accountTacWei = sum;
         } catch { }
       }
@@ -1587,9 +1629,10 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   async function _waitReceipt(txHash, tries = 60) {
     // a read that fails (nodes busy for a moment) says nothing of a sent transaction: it is read again, within a minute of the time the polls take
     const end = Date.now() + tries * 3000 + 60000;
+    let routeDown = false;
     for (let i = 0; i < tries && Date.now() < end; i++) {
       let r = null;
-      try { r = await rpc('eth_getTransactionReceipt', [txHash]); } catch { }
+      try { r = await ownRpc('eth_getTransactionReceipt', [txHash]); routeDown = false; } catch (e) { routeDown = !!(e && e.routeDown); }
       if (r && r.blockNumber) {
         if (r.status === '0x0') {
           const err = new Error(`transaction ${txHash} reverted on chain, so it changed nothing`);
@@ -1600,7 +1643,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       }
       await new Promise((res) => setTimeout(res, 3000));
     }
-    throw new Error(`receipt timeout ${txHash}`);
+    // a receipt that could not be read through the private route is not a receipt that is not there: it is said as not checked, to be tried again
+    throw Object.assign(new Error(routeDown ? `receipt not checked ${txHash}: the private route is not answering, try again in a minute` : `receipt timeout ${txHash}`), routeDown ? { routeDown: true } : {});
   }
 
   async function routerWrap({ walletPriv, amountWei, ticker = 'cETH', index, gasLimit = 300000n, broadcast = true } = {}) {
@@ -2864,7 +2908,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   async function checkEmittedLockMemos({ txHash, lockLeaves, memos }) {
     if (!txHash) return { ok: null, mismatched: [], reason: 'no settle tx hash — the lock memo was never checked' };
     let input = null;
-    try { const t = await rpc('eth_getTransactionByHash', [txHash]); input = t && t.input; } catch { }
+    try { const t = await ownRpc('eth_getTransactionByHash', [txHash]); input = t && t.input; } catch { }   // (the key's own relayed settle: the gateway, never the shared reader)
     if (!input) return { ok: null, mismatched: [], reason: 'settle calldata unavailable — the lock memo was not checked' };
     const decoded = _lockScan.decodeSettleCalls(input);
     const norm = (m) => '0x' + String(m ?? '').replace(/^0x/, '').toLowerCase();
@@ -3038,7 +3082,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const LOCK_SPENT_SLOT = 119n;
   async function _mappingFlag(slot, key) {
     const k = _hex(keccak256(Uint8Array.from([..._b32b(key), ..._b32b('0x' + slot.toString(16))])));
-    const v = await rpc('eth_getStorageAt', [cfg.pool, '0x' + k, 'latest']);
+    const v = await ownRpc('eth_getStorageAt', [cfg.pool, '0x' + k, 'latest']);
     return BigInt(v || '0x0') !== 0n;
   }
   async function _openSentLocks(walletPriv, { tree, lockLeaves, lockMemos, lockMemoCandidates }) {
@@ -3166,7 +3210,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     let claimIdNote = 'not checked (no settle tx hash)';
     if (r.txHash) {
       try {
-        const receipt = await rpc('eth_getTransactionReceipt', [r.txHash]);
+        const receipt = await ownRpc('eth_getTransactionReceipt', [r.txHash]);
         const blockNumber = receipt?.blockNumber ? Number(BigInt(receipt.blockNumber)) : null;
         const real = (receipt?.logs || [])
           .filter((l) => !cfg.pool || String(l.address || '').toLowerCase() === String(cfg.pool).toLowerCase())
@@ -4170,7 +4214,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     ux: { cfg, assetByTicker, buildWrap, nextWrapIndex, submitWrapSettle },
   });
 
-  return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, rpc, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
+  return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, rpc, ownRpc, ownEthCall: ownCall, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
     deriveOutput, receiveCode, parseReceiveCode, buildWrap, buildShareWrap, nextShareIndex, releaseShareIndex, shareDeposits, nextWrapIndex, warmWrapLogs, releaseWrapIndex, wrap, submitWrapSettle, buildRouterWrap, routerWrap, routerConfigured, buildWrapTransferOp, wrapAndSend, wrapAndMintCusdCall, resumeWrapAndSend, proveWrap, wrapProofFits, wrapSettleCall, sendPreparedTx, buildTransferOp, transfer, stealthSend, scanStealthLocks, scanLockSet, lockReaders, readTxs, stealthClaim, stealthRefund, stealthLockPosition, forgetLockSet, crossOut, payInvoice, quoteUnwrapFee, ladderFee: _ladderFee, poolLeafCount, refreshFarmPending, holderFeeBps, setPublicTacHeld, quoteTransferFee, quoteOpFee: gasAwareMinFee, feeUsdFor, relayFeeEligible, buildUnwrap, unwrap, sendUnwrap, sendUnwrapExitOp: _sendUnwrapExit, exitAhead, exitAheadSend, exitForAnyone, watchSpent, cutForAnyone, lockForAnyone, addBridgeAmountHint, buildAttestMeta, chainBindingHex,
     settleFromAccount, erc2612Nonce: _erc2612Nonce, waitReceipt: _waitReceipt, poolReserves, poolFeeApr, poolCurrentRoot, sameRoot, routePoolId, quoteRoute, route, routeMoved, swapRetry, routeAhead, routeAheadSend, transferAhead, transferAheadSend, stealthSendAhead, stealthSendAheadSend, swapBatched, swapBatchPending, swapBatchFlush, lpBondPosition, buildLpBondOp, lpBond, farmProgram, farmBond, farmPositions, importFarmPosition, lpBondRecord, keepFarmPosition, recoverSoloFarmPositions, decodeCdpMints: (pv) => recovery().decodeCdpFields(pv).mints, recover, recoverCdpPositions, scanSentLocks, farmHarvest, farmUnbond, farmRedeem, buildFastlaneExitOp, fastlaneExit, lpAdd, lpRemove, quoteLpAdd, wrapLp, wrapSwap, buildWrapSwap, submitWrapSwap, proveWrapSwap, ensureExactNote, mintCbtc, defiActions, cdp: _cdp, cdpPositionTree, submitSettle, settleCalldata,
     cbtcLockState, syncCbtcLockReservations, cbtcBonds, forgetKeys: forget,

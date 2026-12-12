@@ -118,7 +118,7 @@ const page = readFileSync(new URL('../dapp/pay/eth/index.html', import.meta.url)
 await check('the pay page sends every request to a relay through keeperFetch, and its wallets ask it whether they are on the route', () => {
   const direct = page.split('\n').map((line, i) => [i + 1, line]).filter(([, line]) => /(^|[^\w.])fetch\(/.test(line) && /chainKeeper\(|\.keeper\b|POOL_KEEPERS|onrender\.com\/\$\{|evm-pool\/keeper/.test(line));
   assert.deepEqual(direct, [], `a relay request that does not go through keeperFetch: ${direct.map(([i]) => i)}`);
-  assert.match(page, /import \{ keeperFetch(?:, rpcFetch)?(?:, walletRpcFetch)?(?:, bundlerFetch)?(?:, poolHistory)?, available as routeAvailable, enabled as routeOn(?:, listRelays)?(?:, setRouteEndpoints)? \} from '\/private-route\.js\?cb=[A-Za-z0-9_-]+';/);
+  assert.match(page, /import \{ keeperFetch(?:, rpcFetch)?(?:, walletRpcFetch)?(?:, bundlerFetch)?(?:, poolHistory)?, available as routeAvailable, enabled as routeOn(?:, listRelays)?(?:, setRouteEndpoints)?(?:, namesNote)?(?:, namesNoteOrTx)? \} from '\/private-route\.js\?cb=[A-Za-z0-9_-]+';/);
   assert.match(page, /const timedFetch = \(url, init = \{\}\) => keeperFetch\(url,/);
   assert.match(page, /Object\.defineProperty\(timedFetch, 'sealed', \{ get: routeOn \}\)/);
   const wallets = [...page.matchAll(/makeEvmPoolWallet\(/g)].map((m) => {
@@ -169,7 +169,10 @@ await check('the prove page reads each forwarder\'s health, so its CSP names the
 
 await check('the pay page reads the wallet\'s side through the wallet-read gateway and the relay registry straight from a node', () => {
   const page2 = readFileSync(new URL('../dapp/pay/eth/index.html', import.meta.url), 'utf8');
-  assert.match(page2, /const rpcApart = async \(c\) => \{[^}]*jsonRpc\(\[\.\.\.c\.rpc\]\.reverse\(\), walletRpcFetch\(c\.chainId\)\)/, 'rpcApart goes to the wallet-read gateway');
+  assert.match(page2, /const rpcApart = async \(c\) => \{[^}]*jsonRpc\(\[\.\.\.c\.rpc\]\.reverse\(\), walletRpcFetch\(c\.chainId(?:, \{ sensitive: namesNote \})?\)\)/, 'rpcApart goes to the wallet-read gateway, and a read of a note is held when it cannot');
+  assert.match(page2, /const rpcNotes = async \(c\) => \{[^}]*jsonRpc\(\[\.\.\.c\.rpc\]\.reverse\(\), walletRpcFetch\(c\.chainId, \{ sensitive: namesNoteOrTx \}\)\)/, 'the fixed pools\' notes are read the same way, and a receipt too');
+  assert.equal([...page2.matchAll(/read: \(\) => rpcNotes\(c\)/g)].length, 3, 'the three large-pool cards read through it');
+  assert.ok(!/read: \(\) => rpcApart\(c\), history: poolHistory/.test(page2), 'none of them through the plain wallet reader');
   assert.match(page2, /const rpcRegistry = async \(c\) => \{[^}]*jsonRpc\(\[\.\.\.c\.rpc\]\.reverse\(\)\)/, 'the registry reader has no route');
   assert.match(page2, /openRelays\(\{[\s\S]{0,80}rpc = await rpcRegistry\(CHAINS\[0\]\)|rpc = await rpcRegistry\(CHAINS\[0\]\)/, 'the registry is read by rpcRegistry');
   assert.ok(!/rpc = await rpcApart\(CHAINS\[0\]\);\s*\n\s*const real/.test(page2), 'and not by the wallet reader');

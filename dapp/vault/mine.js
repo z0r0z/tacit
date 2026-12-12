@@ -7,7 +7,7 @@ import { makeKeySession, signInSheet } from '/trade/key.js?cb=b5ee5f9a';
 import { btcWay, btcSeen } from '/trade/btc-way.js?cb=ad802575';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { readLocks, readLoans, readHeld, readEngine, sizeBond, lockStep, ENGINE, WSTETH } from '/cbtc/read.js?cb=d08d9f88';
-import { makeLoans, exactNotes, bondGap, bondCall, bondShareCall, bondBackCall, outpointOf, lockPad, lockRate, loanHealth, liqPhrase, healthLine, loanTag, borrowAt, SAFE_RATIOS } from '/btc-borrow.js?cb=25b844de';
+import { makeLoans, exactNotes, bondGap, bondCall, bondShareCall, bondBackCall, outpointOf, lockPad, lockRate, loanHealth, liqPhrase, healthLine, loanTag, borrowAt, SAFE_RATIOS } from '/btc-borrow.js?cb=184bb133';
 import { makeRunner } from '/activity.js';
 import { relayRefused, relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { esc, short, grp, plain, parseUnits, word, wordAt } from '/trade/util.js?cb=9c8b4133';
@@ -16,6 +16,10 @@ const API = 'https://api.tacit.finance';
 // Bitcoin's explorers, in order: a read that fails at one is asked of the next
 const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 async function esplora(path, as = 'json') {
+  // a read that names this key's own address or transaction goes through the private route (esplora-route.js), and fails when the road does: it is not asked of the explorers in the open
+  const { esploraGet } = await import('/esplora-route.js');
+  const routed = await esploraGet(path, as);
+  if (routed) return routed.value;
   let last;
   for (const b of ESPLORA) {
     try { const r = await fetch(b + path, { cache: 'no-store', signal: AbortSignal.timeout(8000) }); if (r.ok) return await (as === 'json' ? r.json() : r.text()); last = new Error(`${b.split('/')[2]} ${r.status}`); }
@@ -50,7 +54,7 @@ export function mountMine(root, { ticket = null, pick, wallet = null, W = null, 
   const key = makeKeySession({ moved: (why) => { lockedWhy = why || ''; forget(); }, busy: () => !!D?.busy, ways: { btc: btcWay(), btcSeen } });
   const LN = makeLoans({ sha256, hmac, secp, bytesToHex, hexToBytes, pubHex: () => key.key?.pubHex });
   const run = () => (runner ||= makeRunner({ api: API, base: async () => (await import('/confidential-deployments.js')).getConfidentialDeployment('mainnet')?.relayBase || API, pub: () => key.key?.pubHex || null, btcConfirmed: async (txid) => !!(await esplora(`/tx/${txid}/status`))?.confirmed }));
-  const history = () => (histP ||= import('/confidential-recovery-btc.js').then(({ makeBtcHistoryProvider }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o) })));
+  const history = () => (histP ||= import('/confidential-recovery-btc.js').then(async ({ makeBtcHistoryProvider, routedHistoryOptions }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o), ...(await routedHistoryOptions('bc')) })).catch((e) => { histP = null; throw e; }));
   function forget() { key.lock(); forgetUx(); seq++; D = null; paint(); }
   // a call that came back went through: its job is settled in the journal, whatever a slower read of the relay says
   const settled = (r) => { if (r?.jobId) run().journal.put('job:' + r.jobId, { status: 'settled', hash: r.txHash || undefined }); };

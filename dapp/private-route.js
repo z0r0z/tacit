@@ -97,14 +97,38 @@ Object.defineProperty(keeperFetch, 'sealed', { get: enabled });
 // A fetch for a JSON-RPC reader's nodes (dapp/json-rpc.js): each read goes to the keeper's /rpc through the route, so the node that answers sees the keeper's
 // request and the keeper sees a forwarder, not the wallet; and only a read the route cannot carry goes to the node the reader named. That is the one place a request
 // may go direct: a chain read is public data, and a page that stopped reading the chain whenever the route did would be of no use. A route that fails is left alone for
-// a minute, so the page does not wait on it for every read. A refusal of a particular call (403: not a carried method, too wide a range) falls back for that call only.
+// a minute, so the page does not wait on it for every read. A refusal of a particular call (403: not a carried method, too wide a range) falls back for that call only, except a read that names the person's own (below).
 const RPC_PAUSE_MS = 60_000, RPC_WAIT_MS = 6000;
 const isLocal = (u) => { try { const h = new URL(u).hostname; return h === 'localhost' || h === '[::1]' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h); } catch { return true; } };
-export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true } = {}) {
+
+// A chain read that names something of the person's own: a fixed-pool note's commitment or nullifier hash, or a transaction they made. A node that answered it would learn which note or
+// transaction is theirs, next to the address it was asked from, so a read like that is never asked of a node in the open: when the route cannot carry it, it fails (`RPC_OWN_DOWN`, `routeDown`) and the
+// page shows the view as not checked, to be tried again. It is never answered as "not found" or "zero". `sensitive` of rpcFetch takes the request body and says whether to hold it so.
+export const RPC_OWN_DOWN = 'The private route is not answering, so this was not checked. Try again in a minute.';
+const ownDown = () => Object.assign(new Error(RPC_OWN_DOWN), { routeDown: true });
+// fixed pools (dapp/fixed-pool-flow.js SEL, dapp/fixed-pool-pay.js DEPOSIT_TOPIC): commitments(bytes32), isSpent(bytes32), and the Deposit(bytes32,uint32,uint256) event, whose first argument is the commitment
+const NOTE_SELECTORS = ['0x839df945', '0xe5285dcc'];
+const DEPOSIT_TOPIC = '0xa945e51eec50ab98c161376f0db4cf2aeba3ec92755fe2fcd388bdbbb80ff196';
+const callsOf = (body) => { try { const j = JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)); return (Array.isArray(j) ? j : [j]).filter((c) => c && typeof c === 'object'); } catch { return []; } };
+// a read that carries a note commitment or a nullifier hash: an eth_call of a pool's `commitments`/`isSpent`, or a Deposit log filter that names a commitment
+export const namesNote = (body) => callsOf(body).some((c) => {
+  const p = Array.isArray(c.params) ? c.params : [];
+  if (c.method === 'eth_call') return NOTE_SELECTORS.some((sel) => String(p[0]?.data ?? p[0]?.input ?? '').toLowerCase().startsWith(sel));
+  if (c.method === 'eth_getLogs') { const t = p[0]?.topics; return Array.isArray(t) && String(t[0] ?? '').toLowerCase() === DEPOSIT_TOPIC && t.slice(1).some((x) => x != null); }
+  return false;
+});
+// the same, and a transaction's receipt or body (the person's own deposit or withdrawal, named by its hash)
+export const namesNoteOrTx = (body) => namesNote(body) || callsOf(body).some((c) => c.method === 'eth_getTransactionReceipt' || c.method === 'eth_getTransactionByHash');
+
+export function rpcFetch(keeperBase, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), send = (u, i) => keeperFetch(u, i), ready = () => true, sensitive = null } = {}) {
   let rpcSkipUntil = 0;   // a route that fails is left alone for a minute, for this reader only
   return async (url, init = {}) => {
-    const direct = () => fetchImpl(url, init);
-    if (!keeperBase || !enabled() || !ready() || String(init.method || 'GET').toUpperCase() !== 'POST' || isLocal(url) || now() < rpcSkipUntil) return direct();
+    const post = String(init.method || 'GET').toUpperCase() === 'POST', local = isLocal(url);
+    // a read that names the person's own (see `namesNote`) is not given to a node when the road fails: it fails, and nothing is sent in the open
+    const hold = !!sensitive && post && !local && !!sensitive(init.body);
+    const direct = () => (hold ? Promise.reject(ownDown()) : fetchImpl(url, init));
+    if (!keeperBase || !enabled() || !ready() || !post || local) return direct();
+    if (now() < rpcSkipUntil) return direct();
     try {
       let timer;
       const r = await Promise.race([
@@ -201,7 +225,10 @@ const routedSealed = (name) => (routedMade[name] ||= Promise.all([
 ]).then(([m, rn]) => m.makeSealedFetch({ keeper: ROUTE[name].url, chainId: ROUTE[name].id, gateway: ROUTE[name].gateway, forwarders: ROUTE.forwarders, nostr: rn ? rn.makeNostrCarrier({ relays: ROUTE.nostr }) : null }))
   .catch((e) => { delete routedMade[name]; throw e; }));
 // fetch for a service's carried paths (`paths`: [method, anchored path pattern]) through its gateway, ROUTE[name]. A request to another host or path is fetched as it was.
-function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk } = {}) {
+// `readDirect: false`: a read the road cannot carry fails ("not available right now") instead of going straight, for a read that names the person's own script or address.
+// `readWait`: how long a read is waited on before it counts as the road not answering. `restOnSlow: false`: a read slower than that fails without leaving the road alone for a minute (a slow explorer
+// behind the road is not a road that failed), so one slow read does not switch off every other.
+function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () => Date.now(), ask = browserAsk, readDirect = true, readWait = RPC_WAIT_MS * 2, restOnSlow = true } = {}) {
   let skipUntil = 0, agreed = false, declinedUntil = 0;
   return async (url, init = {}) => {
     const direct = () => fetchImpl(url, init);
@@ -216,21 +243,39 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
         const go = routedSealed(name).then((f) => f(u, init));
         // a read is not waited on for long; a write is, by the caller's own deadline
         const r = read
-          ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the route did not answer a read of the relay')), RPC_WAIT_MS * 2); })]).finally(() => clearTimeout(timer))
+          ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('the route did not answer a read of the relay'), { slow: true })), readWait); })]).finally(() => clearTimeout(timer))
           : await go;
         if (await notCarried(r)) throw new Error('the route does not carry this request');
         return r;
       } catch (e) {
         if (init.signal?.aborted) throw e;
-        skipUntil = now() + RPC_PAUSE_MS;
+        if (!(e?.slow && !restOnSlow)) skipUntil = now() + RPC_PAUSE_MS;
       }
     }
-    if (read) return direct();
+    if (read) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
     if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw new Error(API_DIRECT_NO); }
     return direct();
   };
 }
-export const apiFetch = (opts) => routedFetch('api', API_PATHS, opts);
+// A Bitcoin read (/chain/main/...) is esploraFetch's, never this one's: it is refused here, so it cannot be sent straight to the API when the road fails.
+export const apiFetch = (opts) => {
+  const f = routedFetch('api', API_PATHS, opts);
+  return (url, init) => (ROUTE.api?.url && String(url).startsWith(`${ROUTE.api.url}/chain/main/`) ? Promise.reject(new Error('A Bitcoin read goes through esploraFetch.')) : f(url, init));
+};
+
+// A read of the person's own Bitcoin script, address or transaction (dapp/esplora-route.js): the relay's /chain reads, carried by the same gateway, so the explorer behind them sees the relay and the relay
+// sees a forwarder. These never go straight when the road fails (a read names no one here, but this one does): they fail, and the page shows the view as not available right now.
+// `allowDirect: true` is for a caller that has asked the person.
+export const ESPLORA_DOWN = 'Bitcoin history is not available right now. Try again in a minute.';
+// Kept out of API_PATHS, so a plain apiFetch can never fall back direct for these (the same pattern as server/sealed-api.mjs API_CARRIED; tests/route-api.test.mjs checks the two lists together).
+const ESPLORA_PATHS = [
+  ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/]];
+// whether an esplora path (/tx/<txid>, /address/<addr>/utxo, /scripthash/<hash>/txs ...) is one the road carries: a path that names the person's own script, address or transaction
+export const esploraCarries = (path) => ESPLORA_PATHS.some(([, re]) => re.test(`/chain/main${String(path).split('?')[0]}`));
+// An explorer read may be slow (the relay asks several): it is waited on past the page's own 20 s read limit (dapp/esplora-route.js), and a read that runs long does not leave the road alone, so one slow
+// explorer does not switch off every other read.
+const ESPLORA_WAIT_MS = 25_000;
+export const esploraFetch = ({ allowDirect = false, ...opts } = {}) => routedFetch('api', ESPLORA_PATHS, { readWait: ESPLORA_WAIT_MS, restOnSlow: false, ...opts, readDirect: allowDirect });
 
 // What a page asks of the Bitcoin shielded pool's relayer, through the route: the same paths worker-relay/src/lib/btc-pool-relay-sealed.js carries, under the same policy as apiFetch. A
 // quote or a submission holds the exit script and the spend, so a write is asked about before it is ever sent straight. A payload submitted twice is one (its id is a hash of what it holds).
