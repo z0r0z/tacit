@@ -296,4 +296,37 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   assert.equal(bytesToHex(e.memo), bytesToHex(memo));
 });
 
+// the card's shield puts the wallet on the pool's chain first: the pool's address on any other chain is empty, so ETH sent there is lost
+{
+  const { onPoolChain, chainName } = await import('../dapp/pool-v2/card.js');
+  const wallet = (chain, { switches = true } = {}) => {
+    const asked = [];
+    return { asked, chain: () => chain, request: async ({ method, params }) => {
+      asked.push(method);
+      if (method === 'eth_chainId') return '0x' + chain.toString(16);
+      if (method === 'wallet_switchEthereumChain') {
+        if (!switches) throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
+        chain = Number(BigInt(params[0].chainId));
+        return null;
+      }
+      throw new Error(`unexpected ${method}`);
+    } };
+  };
+  const on = wallet(11155111);
+  await onPoolChain(on, '11155111');
+  assert.deepEqual(on.asked, ['eth_chainId'], 'on the right chain: nothing asked');
+  const mainnet = wallet(1);
+  await onPoolChain(mainnet, '11155111');
+  assert.deepEqual(mainnet.asked, ['eth_chainId', 'wallet_switchEthereumChain', 'eth_chainId']);
+  assert.equal(mainnet.chain(), 11155111, 'switched to Sepolia');
+  await assert.rejects(onPoolChain(wallet(1, { switches: false }), '11155111'), /Switch your wallet to Sepolia: pool v2 is on Sepolia/);
+  await assert.rejects(onPoolChain(wallet(8453, { switches: false }), 11155111n), /Sepolia/);
+  // a wallet that says it switched and did not is still refused
+  const liar = { request: async ({ method }) => (method === 'eth_chainId' ? '0x1' : null) };
+  await assert.rejects(onPoolChain(liar, '11155111'), /Switch your wallet to Sepolia/);
+  assert.equal(chainName(1), 'Ethereum');
+  assert.equal(chainName(31337), 'chain 31337');
+  n++;
+}
+
 console.log(`pool-v2 wallet: ${n} checks passed`);
