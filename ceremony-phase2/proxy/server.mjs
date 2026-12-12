@@ -8,7 +8,10 @@
 // transcript to that bucket (mirror.mjs); GET /api/mirror lists what is copied, with IPFS CIDs where the store gives them.
 //
 // GET /api/credits?day=<n> is the ceremony's points feed (credits.mjs): one credit per 0x address, from signed receipts only;
-// CEREMONY_POINTS (100) points a credit, CEREMONY_EXCLUDE a comma-separated list of addresses never credited.
+// CEREMONY_POINTS (100) points a credit, CEREMONY_EXCLUDE a comma-separated list of addresses never credited. CEREMONY says which
+// ceremony's pins (key and base) the receipts are checked against: praxis (the default) or phase1 (ceremony-phase1/, the BLS12-381
+// powers of tau); a window onto the phase-1 coordinator credits nobody without CEREMONY=phase1. The mirror and the closed record
+// (below) are the Praxis ceremony's only.
 //
 // GET /api/coordinator tells a prover-pool machine where to contribute: { open, coordinator, key, queue } (COORDINATOR_PUBLIC_URL,
 // default COORDINATOR_URL); browser: true (BROWSER_CONTRIBUTE=1) tells the page to offer the in-browser path. The machine pins the key and the tool's hashes itself; only the address comes from here, so the
@@ -20,7 +23,7 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { startMirror } from './mirror.mjs';
-import { dayTally, DAY_MS } from './credits.mjs';
+import { dayTally, DAY_MS, CEREMONIES } from './credits.mjs';
 import { handleWrite, isWrite, WRITE_METHODS, WRITE_HEADERS } from './write.mjs';
 import { COMMUNITY_PATHS, handleCommunity } from './community.mjs';
 
@@ -30,6 +33,11 @@ const ORIGINS = String(process.env.ALLOWED_ORIGINS || 'https://tacit.finance,htt
 const TTL_MS = Number(process.env.CACHE_MS || 10_000);
 const FINAL = UPSTREAM === 'final';
 if (!FINAL && !/^https?:\/\//.test(UPSTREAM)) { console.error('COORDINATOR_URL is required'); process.exit(1); }
+const CEREMONY = String(process.env.CEREMONY || 'praxis');
+const PIN = Object.hasOwn(CEREMONIES, CEREMONY) ? CEREMONIES[CEREMONY] : null;
+if (!PIN) { console.error(`CEREMONY must be one of: ${Object.keys(CEREMONIES).join(', ')}`); process.exit(1); }
+if (FINAL && CEREMONY !== 'praxis') { console.error('COORDINATOR_URL=final serves the Praxis ceremony\'s record only'); process.exit(1); }
+if (process.env.COORDINATOR_KEY && process.env.COORDINATOR_KEY !== PIN.key) console.error(`warning: COORDINATOR_KEY is not the ${CEREMONY} ceremony's pinned key: its receipts credit nobody`);
 
 const record = FINAL ? finalRecord() : null;
 function finalRecord() {
@@ -44,7 +52,8 @@ function finalRecord() {
   };
 }
 
-const mirror = !FINAL && process.env.MIRROR_BUCKET
+if (process.env.MIRROR_BUCKET && CEREMONY !== 'praxis') console.error(`MIRROR_BUCKET is ignored: the mirror copies the Praxis ceremony's files only`);
+const mirror = !FINAL && process.env.MIRROR_BUCKET && CEREMONY === 'praxis'
   ? startMirror({ upstream: UPSTREAM, bucket: process.env.MIRROR_BUCKET, endpoint: process.env.MIRROR_ENDPOINT || 'https://s3.filebase.com',
       key: process.env.MIRROR_KEY, secret: process.env.MIRROR_SECRET })
   : null;
@@ -103,10 +112,10 @@ createServer(async (req, res) => {
     if (!Number.isSafeInteger(day) || day < 0 || day > today) return send(400, { error: 'day must be a UTC day number, today or before' });
     const v = record ? { status: 200, body: record['/api/transcript'] } : await upstream('/api/transcript');
     if (v.status !== 200 || v.stale) return send(502, { error: 'the coordinator did not answer' });
-    return send(200, await dayTally(JSON.parse(v.body), day, { points: CREDIT_POINTS, exclude: EXCLUDE }));
+    return send(200, await dayTally(JSON.parse(v.body), day, { points: CREDIT_POINTS, exclude: EXCLUDE, key: PIN.key, base: PIN.base }));
   }
   if (req.method !== 'GET' || !['/api/head', '/api/transcript'].includes(path)) { res.writeHead(404, { 'Content-Type': 'application/json', ...cors }); return res.end('{"error":"not found"}'); }
   const v = await upstream(path);
   res.writeHead(v.status, { 'Content-Type': 'application/json', 'Cache-Control': v.status === 200 ? 'public, max-age=10' : 'no-store', ...(v.stale ? { 'X-Stale': '1' } : {}), ...cors });
   res.end(v.body);
-}).listen(PORT, () => console.log(`praxis ceremony proxy on ${PORT} -> ${UPSTREAM}`));
+}).listen(PORT, () => console.log(`${CEREMONY} ceremony proxy on ${PORT} -> ${UPSTREAM}`));
