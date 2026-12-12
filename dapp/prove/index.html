@@ -33,7 +33,7 @@
 <link rel="modulepreload" href="/prove/tabmine.js?cb=0a6eb274">
 <link rel="modulepreload" href="/prove/saltcore.js?cb=4167306b">
 <link rel="modulepreload" href="/prove/review.js?cb=23bfbd4a">
-<link rel="modulepreload" href="/prove/phase1.js?cb=cb4103df">
+<link rel="modulepreload" href="/prove/phase1.js?cb=ae2e5af7">
 <link rel="modulepreload" href="/prove/chain.js?cb=57b315d8">
 <!-- preload:end -->
 <style>
@@ -1127,8 +1127,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="eyebrow"><span>Setup ceremony</span></p>
         <h3 id="h-phase1">Help set up the next lock keys</h3>
         <p class="hint">A public setup that the next Praxis proving key will rest on. One honest contribution anywhere in the chain is enough, so each one adds safety. Your computer streams a 5 GB file down, works on it for a couple of hours in the background, and sends it back. <a href="https://github.com/src-company/tacit/tree/main/ceremony-phase1" target="_blank" rel="noopener noreferrer">How it works</a></p>
+        <button class="btn" id="phase1-go" type="button" hidden></button>
+        <p class="hint" id="phase1-say" aria-live="polite" hidden></p>
         <div class="pair" id="phase1-get" hidden><pre class="cmd"><code id="phase1-cmd"></code></pre><button class="btn ghost" id="phase1-copy" type="button">Copy</button></div>
         <div class="rows num">
+          <div class="kv"><span>This computer</span><b id="phase1-me">—</b></div>
           <div class="kv"><span>Ceremony</span><b id="phase1-state">—</b></div>
           <div class="kv"><span>Waiting</span><b id="phase1-queue">—</b></div>
         </div>

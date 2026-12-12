@@ -28,3 +28,22 @@ export function phase1View({ api, head }) {
   if (head.closed) return { state: `Closed · ${n}`, queue: '—', cmd: '', head: head.sha256 };
   return { state: `Open · ${n}`, queue: String(head.queue), cmd: contributeCmd(api), head: head.sha256 };
 }
+
+// tacit-prover's GET /ceremony (device-prover/src/ceremony.rs), reduced to what the card uses: an older prover answers nothing (null)
+export function cleanLocal(c) {
+  if (!c || typeof c !== 'object' || typeof c.on !== 'boolean') return null;
+  const text = (x) => (typeof x === 'string' && x.trim() ? x.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : null);
+  const index = c.receipt && typeof c.receipt === 'object' && Number.isSafeInteger(c.receipt.index) && c.receipt.index > 0 ? c.receipt.index : null;
+  return { on: c.on, state: text(c.state) || 'idle', why: text(c.error), index };
+}
+
+// -> { state, button (null: none) } for this computer's row: proverUp says tacit-prover answered at all
+export function localView({ proverUp, local }) {
+  if (!proverUp) return { state: 'Needs tacit-prover, above', button: null };
+  if (!local) return { state: 'Update tacit-prover to take part', button: null };
+  if (local.index) return { state: `Contributed · phase1-${local.index}`, button: null };
+  if (!local.on) return { state: 'Off', button: 'Turn on' };
+  if (local.state === 'contributing') return { state: 'Contributing now', button: 'Turn off' };
+  if (local.state !== 'idle') return { state: local.state[0].toUpperCase() + local.state.slice(1), button: 'Turn off' };
+  return { state: local.why ? `On · ${local.why}` : 'On · takes a turn while mining', button: 'Turn off' };
+}

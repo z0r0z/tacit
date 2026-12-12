@@ -1,5 +1,5 @@
 // node tests/prove-phase1.test.mjs -- the phase-1 setup card on /prove/: the coordinator's head turned into what the card shows
-import { cleanHead, phase1View, contributeCmd, PHASE1_API, MIN_RAM_GB } from '../dapp/prove/phase1.js';
+import { cleanHead, phase1View, contributeCmd, PHASE1_API, MIN_RAM_GB, cleanLocal, localView } from '../dapp/prove/phase1.js';
 let fails = 0; const check = (n, c) => { console.log((c ? 'ok   ' : 'FAIL ') + n); if (!c) fails++; };
 
 const API = 'https://p1.example.org', SHA = 'a'.repeat(64);
@@ -25,4 +25,21 @@ check('an odd hash is dropped, not shown', head({ sha256: 'zz' }).sha256 === nul
   check('a coordinator that does not answer is said to be unreachable, with no line to run', v.state === 'Not reachable right now' && v.cmd === '');
 }
 check('the memory the page names is the one the tool enforces (2 GB)', MIN_RAM_GB === 2);
+// --- this computer (tacit-prover's /ceremony)
+check('an older prover, or none, is read as nothing', cleanLocal(null) === null && cleanLocal({ state: 'idle' }) === null && cleanLocal('x') === null);
+check('no prover: the row points up to it, no button', localView({ proverUp: false, local: null }).button === null && localView({ proverUp: false, local: null }).state === 'Needs tacit-prover, above');
+check('a prover without the job asks for an update', localView({ proverUp: true, local: null }).state === 'Update tacit-prover to take part');
+{
+  const off = localView({ proverUp: true, local: cleanLocal({ on: false, state: 'idle', error: 'switched off' }) });
+  check('off: says so, button turns it on', off.state === 'Off' && off.button === 'Turn on');
+  const idle = localView({ proverUp: true, local: cleanLocal({ on: true, state: 'idle', error: 'the ceremony is not open' }) });
+  check('on but waiting: says why, button turns it off', idle.state === 'On · the ceremony is not open' && idle.button === 'Turn off');
+  const run = localView({ proverUp: true, local: cleanLocal({ on: true, state: 'contributing' }) });
+  check('contributing: says so', run.state === 'Contributing now' && run.button === 'Turn off');
+  const wait = localView({ proverUp: true, local: cleanLocal({ on: true, state: 'waiting for the pool job to finish' }) });
+  check('other states are shown as the prover says them', wait.state === 'Waiting for the pool job to finish');
+  const done = localView({ proverUp: true, local: cleanLocal({ on: true, state: 'done', receipt: { index: 7, name: 'tacit-prover' } }) });
+  check('done: names its place in the chain, no button', done.state === 'Contributed · phase1-7' && done.button === null);
+  check('control characters in the prover\'s words are dropped', cleanLocal({ on: true, state: 'idle', error: 'a\u0007b\nc' }).why === 'a b c');
+}
 process.exit(fails ? 1 : 0);
