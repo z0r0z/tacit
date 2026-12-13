@@ -1492,3 +1492,68 @@ positive recovery eligibility remain unproven.
 Recovery authorization remains disabled.
 
 See [fixture documentation](../contracts/sp1/confidential/btc-pool-fold/tests/fixtures/phase10-historical-exit/README.md).
+
+---
+
+## Authentic mainnet checkpoint regression
+
+The bounded VOA checkpoint design has been validated against
+an authentic historical TAC provenance graph.
+
+Candidate outpoint:
+
+`c80e3645d7630e2ef3e51a6ca60d31b83d59d3eb4e33c38464fb0763c1dc74ab:1`
+
+The graph requires 258 distinct transfers, exceeding the existing
+provenance limit. Its longest causal path is 107 transfers.
+
+| Validation item | Result |
+| --- | ---: |
+| Authentic producer transactions, including etch | 259 |
+| Producer blocks | 185 |
+| Contiguous Bitcoin headers | 29,368 |
+| Checkpoint partition | 200 + 58 |
+| Boundary anchors | 8 |
+| Native integration tests passed | 3/3 |
+| Total native test runtime | 7.76 seconds |
+| Consecutive spend-scan blocks | 29 |
+| Transactions examined for spends | 131,502 |
+| Candidate spends through terminal height | 0 |
+
+The native regression authenticates the etch and verifies the
+producer graph through the existing confidential provenance
+verifier, including transaction and witness inclusion, commitment
+conservation and checkpoint boundary-anchor verification.
+
+The final candidate's VOA membership, asset and pinned commitment
+are checked. Negative regressions reject corrupted transaction
+witnesses, inclusion paths, ancestry and boundary anchors.
+
+The historical Bitcoin terminal is height 977609:
+
+`00000000000000000001b73a5a2490567c8470294263e2f64838e477e803f1c9`
+
+Its hash was independently retrieved from two public Bitcoin
+explorer endpoints. All headers were checked for linkage and
+proof of work against this external anchor.
+
+A separate full-block scan from height 977581 through 977609
+found no Bitcoin input spending the candidate outpoint.
+
+These are operator-executed native validation results.
+The 7.76-second runtime is not an SP1 proving or settlement
+cost measurement.
+
+The regression uses an isolated, empty consumed accumulator.
+The spend scan does not authenticate Ethereum-side consumption,
+establish current Bitcoin spend status or demonstrate provider
+ownership. Recovery authorization and successor activation
+remain disabled.
+
+The checksummed compact evidence bundle, native integration
+regression and historical spend-scan reproduction materials
+are available in
+[`provenance-voa/tests/mainnet_checkpoint`](../contracts/sp1/confidential/provenance-voa/tests/mainnet_checkpoint/README.md).
+
+No production guest, contract, verifying key or external
+dependency changes are required for this regression.
