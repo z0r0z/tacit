@@ -3,7 +3,7 @@ eip: 8543
 title: Post-Quantum Recovery Registry
 description: Accounts commit early to a post-quantum key. Only a hash secret can change it, never ECDSA.
 author: z0r0z (@z0r0z), Douglas Borthwick (@douglasborthwick-crypto), Carlos Vendrell (@vendrell46), Johann Barbie (@johba37), Sirius (@siriusthemaster)
-discussions-to: https://ethereum-magicians.org/t/erc-8810-post-quantum-recovery-registry/30626
+discussions-to: https://ethereum-magicians.org/t/erc-8543-post-quantum-recovery-registry/30626
 status: Draft
 type: Standards Track
 category: ERC
