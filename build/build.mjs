@@ -177,7 +177,7 @@ const SATS_CB_FILES = ['sats/secret.js', 'sats/eth.js', 'sats/app.js', 'sats/ind
 const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'btc-borrow.js', 'btcswap-page.js', 'walletconnect.js', 'evm-pool-sync-worker.js', 'holding-prove-worker.js', 'tac/sats.js', 'tac/claim.js', 'tac/pool.js', 'front/sheets.js', 'front/tac.js', 'front-route.js', 'front/main.js', 'index.html', 'weld/stats/index.html'];
 // dapp/pay/ and dapp/pay/eth/ are built the same way as weld: one page each, every import in its inline module.
 // /starfish/ tracker: leaves first (config, core), then the tracker, then the page that loads it; private-route.js's token is the pay pass's.
-const STARFISH_CB_FILES = ['starfish/tracker-config.js', 'starfish/tracker-core.js', 'starfish/tracker.js', 'starfish/index.html'];
+const STARFISH_CB_FILES = ['starfish/tracker-config.js', 'starfish/tracker-core.js', 'starfish/tracker-store.js', 'starfish/tracker.js', 'starfish/index.html'];
 const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
 // dapp/tac/ holds TAC's Bitcoin pool, which TAC's page draws: pool.js lazy-imports sats.js and claim.js, so those are hashed first, then pool.js
 // (and the front page, in the weld walk above). /tac/ itself is the front page made for its address (tacPage below).

@@ -9,7 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
-import { PHASE1_API, PHASE1_KEY, cleanHead, phase1View, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=1ef036d0';
+import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCeremony, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=5826ad97';
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -688,31 +688,48 @@ async function readReview() {
 $('#review-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(FETCH_CMD); $('#review-copy').textContent = 'Copied'; setTimeout(() => { $('#review-copy').textContent = 'Copy'; }, 1500); } catch {}
 });
-// The phase-1 setup card (phase1.js): the ceremony's head, and the line that contributes. Out of sight until PHASE1_API names a coordinator.
-// The line is for the visitor's kind of computer (guessed from the browser, refined where it tells the architecture), until the switch picks another.
-let phase1Head = null, phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false, phase1Read = false;
+// The setup card (phase1.js): each ceremony set up so far (phase 1, then each phase 2), its head, and the line that contributes to the one
+// picked. Out of sight until PHASE1_API names a coordinator. The line is for the visitor's kind of computer (guessed from the browser,
+// refined where it tells the architecture), until the switch picks another.
+let phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false, phase1Read = false;
+let cerHeads = {}, cerPicked = null, cerChosen = false;
 let phase1Plat = platformGuess(navigator.userAgent, navigator.platform), phase1Picked = false;
 navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((u) => { if (!phase1Picked) { phase1Plat = platformGuess(navigator.userAgent, navigator.platform, u.architecture); if (phase1Read) paintPhase1(); } }).catch(() => {});
 function paintPhase1() {
-  const v = phase1View({ api: PHASE1_API, head: phase1Head, plat: phase1Plat, handle: addr() || '' });
+  const live = liveCeremonies();
+  if (!cerChosen || !live.some((c) => c.id === cerPicked)) cerPicked = pickCeremony(live, cerHeads, phase1Local);
+  const cer = live.find((c) => c.id === cerPicked);
+  const v = cer && ceremonyView(cer, { head: cerHeads[cer.id], plat: phase1Plat, handle: addr() || '' });
   $('#phase1').hidden = !v;
   if (!v) return;
-  const l = localView({ proverUp: !!health?.ok, local: phase1Local });
+  // the switch between ceremonies, once more than one is set up
+  const pick = $('#cer-pick');
+  pick.hidden = live.length < 2;
+  if (pick.childElementCount !== live.length) {
+    pick.replaceChildren(...live.map((c) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.cer = c.id; b.textContent = c.name; b.addEventListener('click', () => { cerPicked = c.id; cerChosen = true; paintPhase1(); }); return b; }));
+  }
+  for (const b of pick.querySelectorAll('[data-cer]')) b.setAttribute('aria-pressed', String(b.dataset.cer === cerPicked));
+  $('#phase1-about').textContent = cer.about;
+  $('#phase1-how').href = `https://github.com/z0r0z/tacit/tree/main/${cer.src}`;
+  const l = localView({ proverUp: !!health?.ok, local: phase1Local, cer });
   $('#phase1-me').textContent = l.state;
   const go = $('#phase1-go'); go.hidden = !l.button; if (l.button) go.textContent = phase1Busy ? '…' : l.button; go.disabled = phase1Busy;
   $('#phase1-state').textContent = v.state; $('#phase1-queue').textContent = v.queue;
   phase1Cmd = v.cmd; $('#phase1-get').hidden = !v.cmd; $('#phase1-cmd').textContent = v.cmd;
   $('#phase1').dataset.p1 = phase1Plat;
   for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.setAttribute('aria-pressed', String(b.dataset.p1 === phase1Plat));
-  $('#phase1-hint').textContent = platformHint(phase1Plat);
+  $('#phase1-hint').textContent = platformHint(phase1Plat, cer);
   // with no address in the field, the button asks for it first (the ceremony's points go to the address after --handle), as the GPU card's does
   $('#phase1-copy').textContent = phase1Copied ? 'Copied' : addr() || $('#desk').hidden ? 'Copy' : 'Add address';
-  $('#phase1-pay-row').hidden = !phase1Pay;
-  if (phase1Pay) $('#phase1-pay').textContent = `Up to ${tac(phase1Pay.eachWei)} TAC, once per address`;
+  const pay = phase1Pay && payView(phase1Pay, cer.api);
+  $('#phase1-pay-row').hidden = !pay;
+  if (pay) $('#phase1-pay').textContent = `Up to ${tac(pay.eachWei)} TAC, once per address`;
 }
 async function readPhase1() {
-  const [h, l, p] = await Promise.all([get(`${PHASE1_API}/api/head`, 8000), health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000)]);
-  phase1Head = cleanHead(h); phase1Local = cleanLocal(l); phase1Pay = payView(p); phase1Read = true; paintPhase1();
+  const live = liveCeremonies();
+  const [l, p, ...hs] = await Promise.all([health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000), ...live.map((c) => get(`${c.api}/api/head`, 8000))]);
+  cerHeads = Object.fromEntries(live.map((c, i) => [c.id, cleanHead(hs[i])]));
+  phase1Local = cleanLocal(l); phase1Pay = p; phase1Read = true; paintPhase1();
 }
 for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.addEventListener('click', () => { phase1Plat = b.dataset.p1; phase1Picked = true; paintPhase1(); });
 function phase1Say(t) { const el = $('#phase1-say'); el.textContent = t || ''; el.hidden = !t; }

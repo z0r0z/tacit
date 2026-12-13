@@ -1106,7 +1106,7 @@ export async function rollupList(env) {
       if (missing.some((x) => x.pool != null)) await kv.put('tc:recent', JSON.stringify(st));
     }
   }
-  _rollupMemo = { kv, list: st.list };
+  _rollupMemo = { kv, list: st.list, head: st.to + 2 };
   return st.list;
 }
 const rollupBlocks = async (env) => (await rollupList(env)).slice(-20).reverse();
@@ -1117,9 +1117,46 @@ export function rollupPage(list, before, limit) {
   const below = Number.isFinite(b) ? list.filter((x) => x.height < b) : list;
   return { rollup: below.slice(-n).reverse(), first: list.length ? list[0].height : null, kept: list.length };
 }
+// The chain's fee yield over the past 7 days, the figure the front page shows beside its live numbers (dapp/front/main.js chainYieldOf, the same sum): what
+// the fees of the blocks kept paid a share, over today's pool, compounded. `hist` newest first, `headEth` the Ethereum head. Null when the blocks kept do not
+// reach back 7 days unbroken, or no head is known.
+const CHY_DAY = 7200, CHY_UNIT = 100000000n;
+export function chainYieldOf(hist, headEth) {
+  if (!hist.length || !(headEth > 0)) return null;
+  const from = headEth - 7 * CHY_DAY;
+  let sum = 0n, before = null;
+  for (let i = 0; i < hist.length; i++) {
+    const b = hist[i], was = hist[i + 1];
+    if (b.ethBlock < from) { before = b; break; }
+    if ((!was && b.height > 1) || (was && was.height !== b.height - 1)) return null;
+    const bp = was ? BigInt(was.pool) : 0n, bs = was ? BigInt(was.shares) : 0n, fee = BigInt(b.pool) + CHY_UNIT - (BigInt(b.shares) + CHY_UNIT) * (bp + CHY_UNIT) / (bs + CHY_UNIT);
+    if (fee > 0n) sum += fee;
+  }
+  const pool = BigInt(hist[0].pool), secs = before ? (headEth - before.ethBlock) * 12 : 0;
+  if (!before || pool <= 0n || secs <= 0) return null;
+  const per = Number(sum) / Number(pool);
+  return { apy: Math.pow(1 + per * 86400 / secs, 365) - 1, per };
+}
+// The yield of the list rollupList last read, worked out once a pass (every page asks with the newest page): { apy, per, head } or null. A block whose pool
+// and shares are not read yet (the newest, for one pass) cannot be summed: the last figure stands until it is.
+let _rollupYieldLast = null;
+function rollupYield() {
+  const m = _rollupMemo;
+  if (!m) return null;
+  if (m.yield === undefined) {
+    let y = null;
+    try { y = chainYieldOf([...m.list].reverse(), m.head); } catch { y = undefined; }
+    m.yield = y === undefined ? _rollupYieldLast : y && { apy: y.apy, per: y.per, head: m.head };
+    if (y !== undefined) _rollupYieldLast = m.yield;
+  }
+  return m.yield;
+}
 export async function handleRollup(req, env, url, cors) {
   try {
-    return jsonResponse(rollupPage(await rollupList(env), url.searchParams.get('before'), url.searchParams.get('limit')), 200, { ...cors, 'Cache-Control': 'public, max-age=5' });
+    const list = await rollupList(env), before = url.searchParams.get('before'), page = rollupPage(list, before, url.searchParams.get('limit'));
+    // the newest page carries the week's yield, so the front page reads one page for its figure and not a week of them
+    if (before == null) page.yield = list.length ? rollupYield() : null;
+    return jsonResponse(page, 200, { ...cors, 'Cache-Control': 'public, max-age=5' });
   } catch (e) {
     return jsonResponse({ error: String((e && e.message) || e).slice(0, 200) }, 503, { ...cors, 'Cache-Control': 'no-store' });
   }

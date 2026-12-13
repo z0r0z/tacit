@@ -43,7 +43,7 @@ const CACHE_FLOOR_MB = 16;
 const CACHE_CEIL_MB = 256;
 
 const driver = process.env.DATABASE_URL
-  ? await (await import('./driver-pg.mjs')).createPgDriver(process.env.DATABASE_URL)
+  ? await (await import('./driver-pg.mjs')).createPgDriver(process.env.DATABASE_URL, { maintain: true })
   : createMemDriver();
 if (!process.env.DATABASE_URL && process.env.RENDER) {
   console.warn('[tacit-api] DATABASE_URL is unset on a Render instance — running on IN-MEMORY storage; all data is lost on restart');

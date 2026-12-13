@@ -35,6 +35,25 @@ export const TOOL_SHA256 = {
 // the computers the card has a line for, as its switch names them; 'source' builds the tool from the repo with Go
 export const PLATFORMS = [['darwin-arm64', 'Mac'], ['darwin-amd64', 'Intel Mac'], ['linux-amd64', 'Linux'], ['linux-arm64', 'Linux ARM'], ['windows-amd64', 'Windows'], ['source', 'Go']];
 export const toolFile = (plat) => `tacit-p1ceremony-${plat}${plat.startsWith('windows') ? '.exe' : ''}`;
+const cerToolFile = (cer, plat) => `${cer.tool}-${plat}${plat.startsWith('windows') ? '.exe' : ''}`;
+
+// The phase-2 ceremonies (ceremony-bls-phase2/: one tool, tacit-bls-p2ceremony, for both chains), each with its own coordinator, HTTPS
+// window (the same proxy code, one Render service a chain) and key; empty until that chain is set up, and then the card lists it. They
+// open on the sealed phase 1: the lock-proof keys (SP1's wrap circuit on BLS12-381, 2^24: about 1.6 GB down and back, a streamed
+// contribution under 1 GB of memory) and pool v2's (transact.circom, 2^15: a snarkjs zkey of a few MB, seconds of work).
+export const P2_RELEASE = '';   // https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0 once released (ceremony-bls-phase2/release.sh)
+export const P2_TOOL_SHA256 = {};   // the release's SHA256SUMS, as for phase 1 (device-prover ceremony.rs P2_TOOLS pins the same)
+export const WRAP_API = '', WRAP_COORD = '', WRAP_KEY = '';
+export const POOL_API = '', POOL_COORD = '', POOL_KEY = '';
+const PHASE1 = { id: 'phase1', name: 'Phase 1', file: 'phase1', tool: 'tacit-p1ceremony', src: 'ceremony-phase1', release: RELEASE, sha: TOOL_SHA256, disk: 22, api: PHASE1_API, coord: PHASE1_COORD, key: PHASE1_KEY,
+  about: 'Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back.' };
+export const CEREMONIES = [
+  PHASE1,
+  { id: 'wrap', name: 'Lock keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 4, api: WRAP_API, coord: WRAP_COORD, key: WRAP_KEY,
+    about: 'The proving key for Praxis locks. Your computer streams about 1.6 GB down, works on it for under an hour, and sends about 1.6 GB back.' },
+  { id: 'pool', name: 'Pool keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 1, api: POOL_API, coord: POOL_COORD, key: POOL_KEY,
+    about: 'The proving key for the private pool. A few MB down and back, a few seconds of work.' },
+];
 
 // The visitor's computer, from the browser: arch is navigator.userAgentData's 'architecture' where the browser gives it ('arm' or 'x86');
 // otherwise a Mac is taken to be Apple silicon (browsers on both say "Intel Mac OS X"), and the switch corrects it.
@@ -51,15 +70,16 @@ const handleOf = (h) => (ADDR.test(String(h || '').trim()) ? String(h).trim() : 
 const args = (coord, key, handle) => `contribute --coordinator ${coord} --coordinator-key ${key} --name '<your name>' --handle ${handleOf(handle)}`;
 
 // the source line: a checkout of the repo, so the tool is the one in the repo and not a download
-export const contributeCmd = (coord, key, handle = '') => `git clone --depth 1 https://github.com/z0r0z/tacit && cd tacit/ceremony-phase1 && go run ./cmd/tacit-p1ceremony ${args(coord, key, handle)}`;
+export const contributeCmd = (coord, key, handle = '') => sourceLine(PHASE1, coord, key, handle);
+const sourceLine = (cer, coord, key, handle) => `git clone --depth 1 https://github.com/z0r0z/tacit && cd tacit/${cer.src} && go run ./cmd/${cer.tool} ${args(coord, key, handle)}`;
 
 // The line a contributor pastes for their computer: download the release's tool, check it against the pinned SHA-256, and run it only if it matches.
 // Mac and Linux: one chain of && (a line that ends in && goes on to the next), so a failed check stops it before chmod. Windows (PowerShell): curl.exe
 // (Windows 10 and 11 ship it; it leaves no mark of the web, so SmartScreen does not stop the tool), then Get-FileHash (SHA-256 by default) gates the run.
 // handle: the address the ceremony's points go to (a placeholder when it is not a 0x address).
-export function contributeLines({ plat = 'darwin-arm64', coord = PHASE1_COORD, key = PHASE1_KEY, handle = '' } = {}) {
-  if (plat === 'source' || !TOOL_SHA256[plat]) return contributeCmd(coord, key, handle);
-  const f = toolFile(plat), sha = TOOL_SHA256[plat];
+export function contributeLines({ plat = 'darwin-arm64', coord = PHASE1_COORD, key = PHASE1_KEY, handle = '', cer = PHASE1 } = {}) {
+  if (plat === 'source' || !cer.sha[plat]) return sourceLine(cer, coord, key, handle);
+  const f = cerToolFile(cer, plat), sha = cer.sha[plat], RELEASE = cer.release;
   if (plat.startsWith('windows')) {
     return [
       `curl.exe -fLO ${RELEASE}/${f}`,
@@ -75,20 +95,30 @@ export function contributeLines({ plat = 'darwin-arm64', coord = PHASE1_COORD, k
 }
 
 // what to paste it into, and what the computer needs
-export function platformHint(plat) {
-  if (plat === 'source') return 'Builds the tool from the repo: needs git, Go 1.26 or newer and about 22 GB of free disk.';
+export function platformHint(plat, cer = PHASE1) {
+  if (plat === 'source') return `Builds the tool from the repo: needs git, Go 1.26 or newer and about ${cer.disk} GB of free disk.`;
   const where = plat.startsWith('darwin') ? 'Paste in Terminal.' : plat.startsWith('windows') ? 'Paste in PowerShell.' : 'Paste in a terminal.';
   const mac = plat.startsWith('darwin') ? ' macOS does not block a tool fetched with curl.' : '';
-  return `${where} It runs the tool only if its SHA-256 matches.${mac} Needs about 22 GB of free disk and 4 cores; keep the computer awake and plugged in.`;
+  return `${where} It runs the tool only if its SHA-256 matches.${mac} Needs about ${cer.disk} GB of free disk and 4 cores; keep the computer awake and plugged in.`;
 }
 
 // -> null (no coordinator yet: the card is not shown), or { state, queue, cmd (the line to run, '' when the ceremony is closed), head }
-export function phase1View({ api, coord = PHASE1_COORD, key = PHASE1_KEY, head, plat = 'darwin-arm64', handle = '' }) {
+export function phase1View({ api, coord = PHASE1_COORD, key = PHASE1_KEY, head, plat = 'darwin-arm64', handle = '', cer = PHASE1 }) {
   if (!/^https:\/\/[^/\s]+$/.test(String(api || '')) || !/^https?:\/\/[^/\s'"]+$/.test(String(coord || '')) || !/^[0-9a-f]{64}$/.test(String(key || ''))) return null;
   if (!head) return { state: 'Not reachable right now', queue: '—', cmd: '', head: null };
   const n = `${head.contributions} contribution${head.contributions === 1 ? '' : 's'}`;
   if (head.closed) return { state: `Closed · ${n}`, queue: '—', cmd: '', head: head.sha256 };
-  return { state: `Open · ${n}`, queue: String(head.queue), cmd: contributeLines({ plat, coord, key, handle }), head: head.sha256 };
+  return { state: `Open · ${n}`, queue: String(head.queue), cmd: contributeLines({ plat, coord, key, handle, cer }), head: head.sha256 };
+}
+
+// One ceremony of the list: its view (phase1View with its own window, coordinator, key, tool and release); null while it is not set up.
+export const ceremonyView = (cer, { head, plat = 'darwin-arm64', handle = '' } = {}) => phase1View({ api: cer.api, coord: cer.coord, key: cer.key, head, plat, handle, cer });
+// The ceremonies set up so far (a window, a coordinator and a key each), in the list's order: the card shows these.
+export const liveCeremonies = (list = CEREMONIES) => list.filter((c) => ceremonyView(c, { head: null }) !== null);
+// The ceremony the card opens on: the first open one this computer has not contributed to, else the first open one, else the first.
+export function pickCeremony(live, heads = {}, local = null) {
+  const open = live.filter((c) => heads[c.id] && !heads[c.id].closed);
+  return (open.find((c) => !local?.chains?.[c.id]?.index) || open[0] || live[0] || null)?.id ?? null;
 }
 
 // What a contribution earns, from tacit-points' GET /ceremony (worker-relay points-indexer, the ceremony campaign): the most one credit pays (the
@@ -109,14 +139,25 @@ export function cleanLocal(c) {
   if (!c || typeof c !== 'object' || typeof c.on !== 'boolean') return null;
   const text = (x) => (typeof x === 'string' && x.trim() ? x.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : null);
   const index = c.receipt && typeof c.receipt === 'object' && Number.isSafeInteger(c.receipt.index) && c.receipt.index > 0 ? c.receipt.index : null;
-  return { on: c.on, state: text(c.state) || 'idle', why: text(c.error), index };
+  // a prover that takes turns on several ceremonies names each one's receipt (device-prover ceremony.rs status: chains)
+  const chains = {};
+  if (c.chains && typeof c.chains === 'object') {
+    for (const id of ['phase1', 'wrap', 'pool']) {
+      const r = c.chains[id]?.receipt;
+      chains[id] = { index: r && typeof r === 'object' && Number.isSafeInteger(r.index) && r.index > 0 ? r.index : null };
+    }
+  }
+  return { on: c.on, state: text(c.state) || 'idle', why: text(c.error), index, chains, at: typeof c.chain === 'string' && /^(phase1|wrap|pool)$/.test(c.chain) ? c.chain : null };
 }
 
 // -> { state, button (null: none) } for this computer's row: proverUp says tacit-prover answered at all
-export function localView({ proverUp, local }) {
+export function localView({ proverUp, local, cer = PHASE1 }) {
   if (!proverUp) return { state: 'Needs tacit-prover, above', button: null };
   if (!local) return { state: 'Update tacit-prover to take part', button: null };
-  if (local.index) return { state: `Contributed · phase1-${local.index}`, button: null };
+  if (cer.id !== 'phase1' && !local.chains?.[cer.id]) return { state: 'Update tacit-prover to take part', button: null };
+  const index = cer.id === 'phase1' ? local.index : local.chains[cer.id].index;
+  if (index) return { state: `Contributed · ${cer.file}-${index}`, button: null };
+  if (local.at && local.at !== cer.id && local.state !== 'idle') return { state: 'Taking its turn on another ceremony', button: 'Turn off' };
   if (!local.on) return { state: 'Off', button: 'Turn on' };
   if (local.state === 'contributing') return { state: 'Contributing now', button: 'Turn off' };
   if (local.state !== 'idle') return { state: local.state[0].toUpperCase() + local.state.slice(1), button: 'Turn off' };

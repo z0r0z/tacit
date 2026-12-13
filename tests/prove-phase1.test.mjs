@@ -1,6 +1,6 @@
 // node tests/prove-phase1.test.mjs -- the phase-1 setup card on /prove/: the coordinator's head turned into what the card shows
 import { readFileSync } from 'node:fs';
-import { cleanHead, phase1View, contributeCmd, contributeLines, platformGuess, platformHint, payView, toolFile, PLATFORMS, RELEASE, TOOL_SHA256, POINTS_PER_CONTRIBUTION, PHASE1_API, PHASE1_COORD, PHASE1_KEY, MIN_RAM_GB, cleanLocal, localView } from '../dapp/prove/phase1.js';
+import { cleanHead, phase1View, contributeCmd, contributeLines, platformGuess, platformHint, payView, toolFile, PLATFORMS, RELEASE, TOOL_SHA256, POINTS_PER_CONTRIBUTION, PHASE1_API, PHASE1_COORD, PHASE1_KEY, MIN_RAM_GB, cleanLocal, localView, CEREMONIES, ceremonyView, liveCeremonies, pickCeremony, P2_RELEASE, P2_TOOL_SHA256 } from '../dapp/prove/phase1.js';
 let fails = 0; const check = (n, c) => { console.log((c ? 'ok   ' : 'FAIL ') + n); if (!c) fails++; };
 
 const API = 'https://p1.example.org', COORD = 'http://198.51.100.7:18518', SHA = 'a'.repeat(64), KEY = 'c'.repeat(64);
@@ -102,5 +102,49 @@ check('a prover without the job asks for an update', localView({ proverUp: true,
   const done = localView({ proverUp: true, local: cleanLocal({ on: true, state: 'done', receipt: { index: 7, name: 'tacit-prover' } }) });
   check('done: names its place in the chain, no button', done.state === 'Contributed · phase1-7' && done.button === null);
   check('control characters in the prover\'s words are dropped', cleanLocal({ on: true, state: 'idle', error: 'a\u0007b\nc' }).why === 'a b c');
+}
+// --- the list: phase 1, then each phase 2 (the lock keys: SP1's wrap circuit; the pool keys: pool v2's transact circuit)
+{
+  const repo = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  const html = repo('dapp/prove/index.html'), rs = repo('contracts/sp1/confidential/device-prover/src/ceremony.rs');
+  check('the list is phase 1, the lock keys and the pool keys, in that order', CEREMONIES.map((c) => c.id).join() === 'phase1,wrap,pool');
+  check('phase 1 on the list is the pinned one', CEREMONIES[0].api === PHASE1_API && CEREMONIES[0].coord === PHASE1_COORD && CEREMONIES[0].key === PHASE1_KEY && CEREMONIES[0].tool === 'tacit-p1ceremony');
+  check('the card lists only what is set up (a window, a coordinator, a key): today phase 1', liveCeremonies().map((c) => c.id).join() === CEREMONIES.filter((c) => c.api && c.coord && c.key).map((c) => c.id).join());
+  check('every window the card reads is allowed by the page (connect-src)', liveCeremonies().every((c) => html.includes(` ${c.api} `)));
+  check('the card has its switch between ceremonies', html.includes('id="cer-pick" role="group" aria-label="Ceremony"') && html.includes('id="phase1-about"'));
+  const W = { ...CEREMONIES[1], api: 'https://p2w.example.org', coord: 'http://198.51.100.8:18520', key: 'd'.repeat(64), release: 'https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0', sha: { 'linux-amd64': 'e'.repeat(64) } };
+  const P = { ...CEREMONIES[2], api: 'https://p2p.example.org', coord: 'http://198.51.100.8:18521', key: 'f'.repeat(64), release: W.release, sha: W.sha };
+  check('a phase 2 not set up stays off the card', ceremonyView(CEREMONIES[1], { head: head() }) === null || (CEREMONIES[1].api && CEREMONIES[1].key));
+  {
+    const v = ceremonyView(W, { head: head({ index: 5 }), plat: 'linux-amd64', handle: '0x1111111111111111111111111111111111111111' }), l = v.cmd.split('\n');
+    check('a phase 2 line fetches tacit-bls-p2ceremony from its own release, checks its own pinned hash, and contributes to its own coordinator with its key',
+      v.state === 'Open · 5 contributions' && l[0] === `curl -fLO ${W.release}/tacit-bls-p2ceremony-linux-amd64 &&` && l[1] === `echo '${'e'.repeat(64)}  tacit-bls-p2ceremony-linux-amd64' | sha256sum -c - &&`
+      && l[3] === `./tacit-bls-p2ceremony-linux-amd64 contribute --coordinator ${W.coord} --coordinator-key ${W.key} --name '<your name>' --handle 0x1111111111111111111111111111111111111111`);
+    const src = ceremonyView(P, { head: head(), plat: 'source' }).cmd;
+    check('its source line builds the phase-2 tool from the repo', src === `git clone --depth 1 https://github.com/z0r0z/tacit && cd tacit/ceremony-bls-phase2 && go run ./cmd/tacit-bls-p2ceremony contribute --coordinator ${P.coord} --coordinator-key ${P.key} --name '<your name>' --handle 0xYourAddress`);
+    check('a computer its release has no tool for gets the source line', ceremonyView(P, { head: head(), plat: 'darwin-arm64' }).cmd === src);
+    check('the hint names what each ceremony needs on disk', /about 4 GB/.test(platformHint('linux-amd64', W)) && /about 1 GB/.test(platformHint('linux-amd64', P)) && /about 22 GB/.test(platformHint('linux-amd64')));
+  }
+  {
+    const L = [CEREMONIES[0], W, P], open = head(), closed = head({ closed: true });
+    check('the card opens on the first open ceremony', pickCeremony(L, { phase1: open, wrap: open, pool: open }) === 'phase1' && pickCeremony(L, { phase1: closed, wrap: open, pool: open }) === 'wrap');
+    check('...one this computer has not contributed to yet', pickCeremony(L, { phase1: closed, wrap: open, pool: open }, cleanLocal({ on: true, state: 'idle', chains: { wrap: { receipt: { index: 4 } } } })) === 'pool');
+    check('...else the first open one, else the first', pickCeremony(L, { phase1: closed, wrap: closed, pool: open }, cleanLocal({ on: true, state: 'idle', chains: { pool: { receipt: { index: 2 } } } })) === 'pool' && pickCeremony(L, {}) === 'phase1' && pickCeremony([], {}) === null);
+    const lc = cleanLocal({ on: true, state: 'contributing', chain: 'wrap', receipt: { index: 7 }, chains: { phase1: { receipt: { index: 7 } }, wrap: { receipt: null }, pool: { receipt: { index: 3 } } } });
+    check('this computer, ceremony by ceremony', localView({ proverUp: true, local: lc }).state === 'Contributed · phase1-7' && localView({ proverUp: true, local: lc, cer: W }).state === 'Contributing now' && localView({ proverUp: true, local: lc, cer: P }).state === 'Contributed · phase2-3');
+    const busy = cleanLocal({ on: true, state: 'contributing', chain: 'wrap', chains: { phase1: {}, wrap: {}, pool: {} } });
+    check('a turn on another ceremony is said so on this one', localView({ proverUp: true, local: busy, cer: P }).state === 'Taking its turn on another ceremony');
+    check('a prover that knows only phase 1 asks for an update on a phase 2', localView({ proverUp: true, local: cleanLocal({ on: true, state: 'idle' }), cer: W }).state === 'Update tacit-prover to take part');
+    check('an odd chain name from the prover is dropped', cleanLocal({ on: true, state: 'idle', chain: 'x;y' }).at === null);
+  }
+  // tacit-prover takes turns on the same list: the same windows (its info files), keys, release and hashes
+  const rsConst = (name) => (rs.match(new RegExp(`const ${name}: &str = "([^"]*)";`)) || [])[1];
+  check('tacit-prover pins the same phase-2 release and keys as the card', rsConst('P2_RELEASE') === P2_RELEASE && rsConst('WRAP_KEY') === CEREMONIES[1].key && rsConst('POOL_KEY') === CEREMONIES[2].key);
+  const rsP2 = [...rs.matchAll(/\("(macos|linux)", "(aarch64|x86_64)", "([0-9a-f]{64})"\), \/\/ p2/g)].length;
+  check('and the same phase-2 tool hashes (none until the release)', rsP2 === Object.keys(P2_TOOL_SHA256).filter((p) => !p.startsWith('windows')).length);
+  for (const id of ['wrap', 'pool']) {
+    const info = JSON.parse(repo(`dapp/ceremony2-${id}/info.json`));
+    check(`its info file for the ${id} chain is served by the page and closed until the chain opens`, typeof info.open === 'boolean' && (info.open === false || /^https?:\/\//.test(info.coordinator)) && rs.includes(`https://tacit.finance/ceremony2-${id}/info.json`));
+  }
 }
 process.exit(fails ? 1 : 0);

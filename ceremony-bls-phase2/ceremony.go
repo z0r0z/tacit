@@ -180,8 +180,8 @@ func commonsPrefix(f *os.File, n, m int64) io.Reader {
 // ReadCommons reads the sealed phase-1 output (gnark's SrsCommons serialization, as ceremony-phase1's seal writes it), cut to
 // the domain m (0: the file's own). The ceremony's phase 1 is one domain for every circuit (2^25), and gnark's Phase2.Initialize
 // and Seal take the domain from the commons they are given, so a circuit's phase 2 reads the prefix of its own domain
-// (CircuitDomain): keys over a larger domain would make every proof pay for it. The prefix goes through gnark's own reader;
-// it is byte for byte what `tacit-p1ceremony trim` writes, so either file gives the same chain.
+// (CircuitDomain): keys over a larger domain would make every proof pay for it. The prefix is byte for byte what `tacit-p1ceremony
+// trim` writes, so either file gives the same chain; it is decoded on every core as gnark's own reader decodes it (commons_read.go).
 func ReadCommons(path string, m int64) (*mpcsetup.SrsCommons, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -197,6 +197,23 @@ func ReadCommons(path string, m int64) (*mpcsetup.SrsCommons, error) {
 	}
 	if m < 2 || m&(m-1) != 0 || m > n {
 		return nil, fmt.Errorf("the commons are of the domain %d; the domain %d is not a power of two up to it", n, m)
+	}
+	return readCommonsFast(bufio.NewReaderSize(commonsPrefix(f, n, m), 1<<22), m)
+}
+
+// readCommonsGnark: ReadCommons through gnark's own SrsCommons.ReadFrom (one point at a time), for the tests' comparison.
+func readCommonsGnark(path string, m int64) (*mpcsetup.SrsCommons, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	n, err := commonsDomain(f)
+	if err != nil {
+		return nil, err
+	}
+	if m == 0 {
+		m = n
 	}
 	var c mpcsetup.SrsCommons
 	if _, err := c.ReadFrom(bufio.NewReaderSize(commonsPrefix(f, n, m), 1<<22)); err != nil {
