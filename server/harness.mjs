@@ -14,7 +14,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
-import { makeGuard, isMicro, snapshot, replay } from './guard.mjs';
+import { makeGuard, isMicro, snapshot, replayConditional } from './guard.mjs';
 import { makeDiskGuard } from './disk-guard.mjs';
 import { ipBucket } from '../worker/src/ip-bucket.js';
 
@@ -389,7 +389,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       let resp;
       try {
         const serve = () => isMicro(nodeReq.method, nodeReq.url)
-          ? guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))).then(replay)
+          ? guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))).then((s) => replayConditional(s, nodeReq.headers['if-none-match']))
           : workerModule.fetch(req, env, ctxFactory.makeCtx());
         resp = await (kvStats ? kvStats.run(`${nodeReq.method} ${kvStats.shapeOfPath(nodeReq.url)}`, serve) : serve());
       } catch (e) {
