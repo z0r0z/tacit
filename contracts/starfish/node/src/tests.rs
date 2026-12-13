@@ -466,7 +466,7 @@ fn a_block_passes_over_the_queues_first_entries_unread_when_told_to() {
     let input = BlockIn::from_bytes(&hexb(&b["input"])).unwrap();
     assert_eq!(input.skipped, vec![tacit_block_v2::payload_hash(&poison)]);
     assert_eq!(input.queued, vec![queued.payload.clone()]);
-    assert_eq!(get(&mut l, &format!("/receipt/{}", queued.id())), json!({ "id": queued.id(), "status": "landed", "height": 2 }));
+    assert_eq!(get(&mut l, &format!("/receipt/{}", queued.id())), json!({ "id": queued.id(), "status": "landed", "height": 2, "matched": "effects" }));
     assert_eq!(get(&mut l, "/state")["queue"]["len"], 2);
     assert_eq!(get(&mut l, "/queue")["entries"], json!([]), "the entries passed over are let go too");
 }
@@ -487,7 +487,7 @@ fn every_waiting_spend_is_checked_again_after_each_landing() {
     let b = build_and_land(&mut l, json!({ "time": T1 + 60, "take": 2, "only": [] }));
     assert_eq!(b["taken"], json!([true, true]));
     assert_eq!(b["includes"], json!([]));
-    assert_eq!(get(&mut l, &format!("/receipt/{}", queued.id())), json!({ "id": queued.id(), "status": "landed", "height": 2 }));
+    assert_eq!(get(&mut l, &format!("/receipt/{}", queued.id())), json!({ "id": queued.id(), "status": "landed", "height": 2, "matched": "effects" }));
     let r = get(&mut l, &format!("/receipt/{}", other.id()));
     assert_eq!(r["status"], "refused");
     assert!(r["error"].as_str().unwrap().contains("no longer takeable"));
@@ -1386,4 +1386,121 @@ fn the_address_file_is_held_to_the_cap_as_the_book_is() {
     let mut broken = crate::addresses::Book::open(Some("/nonexistent-dir/addresses.txt".into()), 3);
     assert_eq!(broken.post(&whole(1)).unwrap_err().0, 503);
     let _ = std::fs::remove_file(path.unwrap());
+}
+
+#[test]
+fn restore_distinguishes_a_peer_landing_from_a_conflicting_spend() {
+    let mut peer = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, None);
+    let d = deposit(ETH_ASSET, 1, 5_000_000_000, 1);
+    known(&mut peer, &[&d], T1 + 7 * DAY);
+    submit(&mut peer, &d).unwrap();
+    let first = build_and_land(&mut peer, json!({ "time": T1 }));
+    let root = peer.node().state.notes.root;
+    let paid = send(ETH_ASSET, root, 1, 60, 1_000, 60);
+    let conflict = send(ETH_ASSET, root, 1, 61, 1_000, 61);
+    let partial = make(ETH_ASSET, root, [nfk(1), Z], [leaf(60), leaf(62)], [0, 0, 1_000], Dest::None, [0, 0], 62);
+    submit(&mut peer, &paid).unwrap();
+    let second = build_and_land(&mut peer, json!({ "time": T1 + 60 }));
+    let later = deposit(TAC_ASSET, 3, 1_000_000_000, 3);
+    known(&mut peer, &[&later], T1 + 7 * DAY);
+    submit(&mut peer, &later).unwrap();
+    let third = build_and_land(&mut peer, json!({ "time": T1 + 120 }));
+
+    let (start, end) = forced_parts(&paid.payload).unwrap().proof;
+    let mut bad_proof = paid.clone();
+    bad_proof.payload[start] ^= 1;
+    let mut bad_memo = paid.clone();
+    bad_memo.payload[end] ^= 1;
+    for (saved, expected) in [
+        (&paid, Some(2)), (&conflict, None), (&partial, None),
+        (&bad_proof, None), (&bad_memo, None), (&d, Some(1)),
+    ] {
+        let file = std::env::temp_dir().join(format!("tacit-peer-{}-{}.json", std::process::id(), saved.id()));
+        std::fs::write(&file, json!([hx(&saved.payload)]).to_string()).unwrap();
+        let mut a = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, Some(file.to_string_lossy().into_owned()));
+        for b in [&first, &second, &third] {
+            admin(&mut a, "/landed", json!({ "publicValues": b["publicValues"], "lists": b["lists"] })).unwrap();
+        }
+        let result = admin(&mut a, "/restore", json!({})).unwrap();
+        let disk: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let receipt = get(&mut a, &format!("/receipt/{}", saved.id()));
+        assert_eq!(held(&mut a), json!([]));
+        if let Some(height) = expected {
+            assert_eq!(receipt, json!({"id": saved.id(), "status": "landed", "height": height, "matched": "effects"}));
+            assert_eq!(result, json!({"restored": 0, "refused": []}));
+            assert_eq!(submit(&mut a, saved).unwrap(), receipt);
+            assert_eq!(disk, json!([]));
+            // After another restart there is neither a receipt nor a saved copy.
+            let mut empty = Leader::<Sham>::with_mempool_file(chain(), UNCAPPED, Some(file.to_string_lossy().into_owned()));
+            for block in [&first, &second, &third] {
+                admin(&mut empty, "/landed", json!({ "publicValues": block["publicValues"], "lists": block["lists"] })).unwrap();
+            }
+            admin(&mut empty, "/restore", json!({})).unwrap();
+            let url = format!("/receipt/{}", saved.id());
+            assert_eq!(empty.handle("GET", &url, &Value::Null, T1, false, CLIENT).unwrap_err().0, 404);
+            assert_eq!(submit(&mut empty, saved).unwrap(), receipt);
+            assert_eq!(get(&mut empty, &url), receipt);
+            assert_eq!(held(&mut empty), json!([]));
+            // Reset invalidates the match. After replaying only the deposit the send is eligible again.
+            if height == 2 {
+                admin(&mut empty, "/reset", json!({})).unwrap();
+                admin(&mut empty, "/landed", json!({"publicValues":first["publicValues"],"lists":first["lists"]})).unwrap();
+                assert_eq!(submit(&mut empty, saved).unwrap()["status"], "queued");
+            }
+        } else {
+            assert_eq!(receipt["status"], "refused");
+            assert_eq!(result["refused"].as_array().unwrap().len(), 1);
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
+#[test]
+fn a_peer_receipt_only_describes_effects_and_requires_every_output() {
+    let (mut peer, root) = with_notes();
+    let both = make(ETH_ASSET, root, [nfk(1), Z], [leaf(60), leaf(62)], [0, 0, 1_000], Dest::None, [0, 0], 62);
+    let subset = send(ETH_ASSET, root, 1, 60, 1_000, 60);
+    let salt = send(ETH_ASSET, root, 1, 60, 1_000, 61);
+    let mut online = with_notes().0;
+    submit(&mut online, &both).unwrap();
+    submit(&mut peer, &subset).unwrap();
+    let b = build_and_land(&mut peer, json!({"time": T1+60}));
+    assert!(!peer.node().blocks[1].anchors.contains(&root));
+    admin(&mut online, "/landed", json!({"publicValues": b["publicValues"], "lists": b["lists"]})).unwrap();
+    assert_eq!(get(&mut online, &format!("/receipt/{}", both.id()))["status"], "refused");
+    assert_eq!(submit(&mut online, &salt).unwrap()["matched"], "effects");
+    assert_ne!(salt.id(), subset.id());
+    assert!(submit(&mut peer, &subset).unwrap().get("matched").is_none());
+
+    let (mut other, _) = with_notes();
+    submit(&mut other, &both).unwrap();
+    build_and_land(&mut other, json!({"time": T1+60}));
+    // Independently sorted output lists cannot prove that a particular payload landed.
+    assert_eq!(submit(&mut other, &subset).unwrap()["matched"], "effects");
+    let future = send(ETH_ASSET, other.node().state.notes.root, 1, 60, 1_000, 65);
+    assert!(submit(&mut other, &future).is_err(), "an anchor first seen after this spend is invalid");
+}
+
+#[test]
+fn a_peer_exit_or_move_needs_the_right_destination_and_amount() {
+    for dest in [Dest::Address(BOB), Dest::Move { to: BOB, note: leaf(50) }] {
+        let (mut peer, root) = with_notes();
+        let paid = peer.node().state.pools[0].paid_out(0, 10_000_000);
+        let withdrawal = |to, amount| make(ETH_ASSET, root, [nfk(1), Z], [Z; 2],
+            [0, 10_000_000, MIN_FEE[0] as u64], to, [0, amount], 6);
+        let m = withdrawal(dest.clone(), paid);
+        submit(&mut peer, &m).unwrap();
+        let b = build_and_land(&mut peer, json!({"time": T1+60}));
+        for waiting in [true, false] {
+            let (mut a, _) = with_notes();
+            if waiting { submit(&mut a, &m).unwrap(); }
+            admin(&mut a, "/landed", json!({"publicValues": b["publicValues"], "lists": b["lists"]})).unwrap();
+            let r = submit(&mut a, &m).unwrap();
+            assert_eq!(r, json!({"id": m.id(), "status": "landed", "height": 2, "matched": "effects"}));
+            assert!(submit(&mut a, &withdrawal(Dest::Address([7;20]), paid)).is_err());
+            assert!(submit(&mut a, &withdrawal(dest.clone(), paid-1)).is_err());
+            assert!(submit(&mut a, &withdrawal(Dest::Move { to: BOB, note: leaf(51) }, paid)).is_err());
+            assert_eq!(held(&mut a), json!([]));
+        }
+    }
 }
