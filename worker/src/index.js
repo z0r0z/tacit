@@ -3961,6 +3961,31 @@ async function proveRateLimit(env, ip, bucket = 'prove', burst = PROVE_RL_BURST,
     return { ok: true };
   });
 }
+// The same bucket for the polling routes (a miner asks every few seconds: lease, claim, beat), kept in this process's memory and not in KV. A poll that wrote its bucket to the
+// database cost a write each, and a swarm of places asking every 8 seconds was most of the table's writes. What a bucket holds is a few seconds of an address's history: a restart
+// only gives every place a fresh burst, and this API runs as one process, so the limit is as exact as the stored one was. A bucket full again is the same as none, so those are dropped as
+// they are met (oldest asked first), and the map holds at most POLL_BUCKETS_MAX places whatever is thrown at it.
+const _pollBuckets = new Map();
+const POLL_BUCKETS_MAX = 100_000;
+function pollRateLimit(env, ip, bucket, burst, refillMs, now = Date.now()) {
+  if (!(env.CONFIDENTIAL_KV || env.REGISTRY_KV) || !ip || ip === 'anon') return { ok: true };
+  const key = `${bucket}:${ipBucket(env, ip)}`;
+  let b = _pollBuckets.get(key);
+  if (b) _pollBuckets.delete(key); else b = { tokens: burst, ts: now, full: burst * refillMs };
+  const refill = Math.floor((now - b.ts) / refillMs);
+  if (refill > 0) { b.tokens = Math.min(burst, b.tokens + refill); b.ts = now; }
+  const ok = b.tokens > 0;
+  if (ok) b.tokens -= 1;
+  _pollBuckets.set(key, b);             // last, so the oldest asked is first
+  let looked = 0;
+  for (const [k, o] of _pollBuckets) {
+    if (looked++ >= 4 && _pollBuckets.size <= POLL_BUCKETS_MAX) break;
+    if (k === key) break;
+    if (now - o.ts >= o.full || _pollBuckets.size > POLL_BUCKETS_MAX) _pollBuckets.delete(k); else break;
+  }
+  return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, Math.ceil((refillMs - (now - b.ts)) / 1000)) };
+}
+export const _pollRateLimit = pollRateLimit, _pollBucketCount = () => _pollBuckets.size, _pollBucketsClear = () => _pollBuckets.clear();
 // The first thing a handler does that checks a signature or reads the explorer for an anonymous caller: the caller's allowance for that work is
 // taken before the work is done. Callers that carry the box token are not metered. → a 429 response, or null when the caller may go on.
 async function meterWork(req, env, cors, bucket = 'verify', burst = 60, refillMs = 1000) {
@@ -4233,7 +4258,8 @@ async function handleProverBoard(req, env, url, cors) {
     if (!b || typeof b.miner !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(b.miner)) return jsonResponse({ ok: false, error: 'miner must be the 0x address the points go to' }, 400, nostore);
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const claimPath = url.pathname === '/prover/community/claim', beatPath = url.pathname === '/prover/community/beat';
-    const rl = await proveRateLimit(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
+    const resultPath = !beatPath && !claimPath;
+    const rl = await (resultPath ? proveRateLimit : pollRateLimit)(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
     if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many asks, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     const worker = { name: `c-${b.miner.toLowerCase()}`, classes: ['public'], community: true, client: clientOf(queueSender(ip) || ip, env) };
     try {
@@ -4572,7 +4598,7 @@ async function handleProofPool(req, env, url, cors) {
     // A miner asks when it is idle, every ten seconds (the prover's POOL_EVERY_SECS): a few at once and one each five seconds
     // from one place leave room for several machines behind one address, and none for a loop that asks without pause.
     if (!house) {
-      const rl = await proveRateLimit(env, ip, 'pool-lease', 6, 5000);
+      const rl = pollRateLimit(env, ip, 'pool-lease', 6, 5000);
       if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many lease requests — retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     }
     return send(await pool.lease({ miner: b.miner, client: house ? `house:${house.name}` : client, minAgeMs: Number(b.minAgeMs) || 0, house: house?.name || null }));
