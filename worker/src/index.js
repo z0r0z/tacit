@@ -26201,6 +26201,7 @@ function tacArchive(env, network) {
   let a = _tacArchives.get(network);
   if (!a || a.kv !== kv) {
     a = { kv, archive: makeTacArchive({ kv, network, dsha256: (b) => sha256(sha256(b)),
+      ...(Number.isFinite(Number(env.TAC_ARCHIVE_CACHE_MS)) && env.TAC_ARCHIVE_CACHE_MS !== undefined && env.TAC_ARCHIVE_CACHE_MS !== '' ? { cacheMs: Number(env.TAC_ARCHIVE_CACHE_MS) } : {}),
       isTacit: (w) => { try { return !!(w && w.length >= 3 && decodeEnvelopeScript(hexToBytes(w[1]))); } catch { return false; } } }) };
     _tacArchives.set(network, a);
   }
