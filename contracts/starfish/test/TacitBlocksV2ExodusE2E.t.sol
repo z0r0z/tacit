@@ -53,7 +53,9 @@ contract TacitBlocksV2ExodusE2ETest is Test {
                 vm.parseJsonBytes32(json, ".emptyRoot"),
                 [none, none, none, none],
                 bytes32(0),
-                address(new TacitV2Hasher())
+                address(new TacitV2Hasher()),
+                uint256(0),
+                uint256(0)
             ),
             vm.parseJsonAddress(json, ".lander")
         );

@@ -51,7 +51,7 @@ abstract contract V2Fixture is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, WINDOW, FORCE_DELAY, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, WINDOW, FORCE_DELAY, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 0);
     }
 
     function _token(bytes32 asset) internal view returns (TokenV2) {
@@ -547,7 +547,11 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         Blk memory b = _still(T0);
         b.exits = second > 0 ? bytes.concat(_exit(asset, out, to), _exit(asset, second, to)) : _exit(asset, out, to);
         b.pool[uint256(asset) - 1] = 1e12 - out - second;
+        // a receiver that refuses the payout as the block lands is credited, and pulls it with `withdraw`
+        if (asset == ETH) vm.etch(to, hex"fe");
+        else _token(asset).setRefuses(to, true);
         _land(b);
+        if (asset != ETH) _token(asset).setRefuses(to, false);
         assertEq(chain.owed(asset, to), (out + second) * UNIT);
         assertEq(chain.totalOwed(asset), (out + second) * UNIT);
         uint256 before = _balance(asset, to);
@@ -563,6 +567,29 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
             chain.withdraw(asset, ends[k]);
         }
+    }
+
+    /// An exit is paid to its receiver as the block lands, in every asset, once, and nothing is credited: the pool, the chain's
+    /// holdings and the receiver's balance move by exactly what the block paid.
+    function testFuzz_exitsArePaidAsTheBlockLands(uint256 assetN, uint256 out, uint256 second, address to) public {
+        bytes32 asset = bytes32(bound(assetN, 1, 4));
+        assumeNotPrecompile(to);
+        assumeNotForgeAddress(to);
+        vm.assume(to != address(0) && to.code.length == 0 && to != address(chain) && to != address(tac) && to != address(dai) && to != address(wst));
+        _setPool(asset, 1e12, 1e12, T0);
+        out = bound(out, 1, 1e12);
+        second = bound(second, 0, 1e12 - out);
+        Blk memory b = _still(T0);
+        b.exits = second > 0 ? bytes.concat(_exit(asset, out, to), _exit(asset, second, to)) : _exit(asset, out, to);
+        b.pool[uint256(asset) - 1] = 1e12 - out - second;
+        uint256 before = _balance(asset, to);
+        uint256 held = _balance(asset, address(chain));
+        _land(b);
+        assertEq(_balance(asset, to) - before, (out + second) * UNIT, "paid as it landed");
+        assertEq(held - _balance(asset, address(chain)), (out + second) * UNIT);
+        assertEq(chain.owed(asset, to), 0);
+        assertEq(chain.totalOwed(asset), 0);
+        assertEq(chain.inChain(asset), 1e12 - out - second);
     }
 
     /// An exit to a dead end (the landing contract itself or a token it holds) is credited and can never be withdrawn: the units
@@ -1181,7 +1208,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         Blk memory b = _still(T0);
         b.exits = _exit(TAC, 5e7, carol);
         b.pool[1] = 3e8 - 5e7;
+        tac.setRefuses(carol, true); // refused as the block lands: credited
         _land(b);
+        tac.setRefuses(carol, false);
         tac.mint(address(chain), 7); // sent outside a deposit
         vm.prank(gov);
         chain.switchTac();

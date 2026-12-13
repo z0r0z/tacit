@@ -81,7 +81,7 @@ contract TacitRound3Solvency {
         chain = new TacitBlocksV2(verifiers, address(this), VK,
             ITurns(address(new R3NoLeader())), 0, 1 hours,
             address(tac), address(dai), address(wst), bytes32(uint256(1)),
-            caps, bytes32(0), ITacitV2Hasher(address(new R5OwnerHasherStub())), 65);
+            caps, bytes32(0), ITacitV2Hasher(address(new R5OwnerHasherStub())), 65, 0);
     }
 
     function _list(uint8 tag, uint256 count, bytes memory items) internal pure returns (bytes32) {

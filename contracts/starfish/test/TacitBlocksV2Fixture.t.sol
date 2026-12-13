@@ -62,7 +62,9 @@ contract TacitBlocksV2FixtureTest is Test {
                 vm.parseJsonBytes32(json, ".emptyRoot"),
                 [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT],
                 bytes32(0),
-                address(new TacitV2Hasher())
+                address(new TacitV2Hasher()),
+                uint256(0),
+                uint256(0)
             ),
             lander
         );
@@ -112,6 +114,8 @@ contract TacitBlocksV2FixtureTest is Test {
                 vm.prank(anyone);
                 chain.land(early, new bytes[](2), l);
             }
+            // this test checks the books of credits, so the block's payees refuse payment as it lands (the pushed path is tested apart)
+            _refusePayees(l, true);
             // the landing names the digest of the words it landed, so its calldata can be checked from logs alone
             vm.expectEmit(address(chain));
             emit TacitBlocksV2.Landed(
@@ -123,6 +127,7 @@ contract TacitBlocksV2FixtureTest is Test {
             );
             vm.prank(anyone);
             chain.land(words, new bytes[](2), l);
+            _refusePayees(l, false);
 
             assertEq(chain.height(), i + 1);
             assertEq(chain.state(), vm.parseJsonBytes32(json, string.concat(k, ".state")), "state");
@@ -317,6 +322,23 @@ contract TacitBlocksV2FixtureTest is Test {
     }
 
     uint256 moved;
+
+    /// Makes every address the block pays refuse payment (ETH: code that reverts; tokens: blacklisted), or lets the tokens through again.
+    function _refusePayees(TacitBlocksV2.Lists memory l, bool refuse) internal {
+        for (uint256 at; at < l.migrationTotals.length; at += 96) {
+            _blacklist(abi.decode(_slice(l.migrationTotals, at, 32), (address)), refuse);
+        }
+        for (uint256 at; at < l.exits.length; at += 96) {
+            _blacklist(abi.decode(_slice(l.exits, at + 64, 32), (address)), refuse);
+        }
+    }
+
+    function _blacklist(address to, bool refuse) internal {
+        if (refuse && to.code.length == 0) vm.etch(to, hex"fe");
+        tac.setRefuses(to, refuse);
+        dai.setRefuses(to, refuse);
+        wst.setRefuses(to, refuse);
+    }
 
     /// Every exit, tips among them, is owed to its address and withdrawn; every successor's total is too, kept for the block beside
     /// the hash of its moves.

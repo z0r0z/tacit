@@ -32,8 +32,7 @@ function _chainFor(address tac, address dai, address wst) returns (TacitBlocksV2
     uint256 none = type(uint256).max;
     return new TacitBlocksV2(
         set, address(0x60F), bytes32(uint256(0x5bd)), ITurns(address(new FVTurns())), 600, 10 minutes, tac, dai, wst, bytes32(uint256(0xe0)),
-        [none, none, none, none], bytes32(0), ITacitV2Hasher(address(new FVHasher())), 0
-    );
+        [none, none, none, none], bytes32(0), ITacitV2Hasher(address(new FVHasher())), 0, 0);
 }
 
 // ──────────────────── C9: deposit boxes ────────────────────

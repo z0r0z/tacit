@@ -18,6 +18,13 @@ contract BlockVerifierStub is IBlockVerifier {
     }
 }
 
+/// Burns every bit of gas it is given.
+contract GasBurner {
+    receive() external payable {
+        while (true) {}
+    }
+}
+
 contract TurnsStub is ITurns {
     address public lead;
 
@@ -33,6 +40,12 @@ contract TurnsStub is ITurns {
 contract TokenV2 {
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
+    /// Receivers this token refuses to pay (a blacklist): a payout to one is credited, not sent.
+    mapping(address => bool) public refuses;
+
+    function setRefuses(address a, bool r) external {
+        refuses[a] = r;
+    }
 
     function mint(address to, uint256 a) external {
         balanceOf[to] += a;
@@ -44,6 +57,7 @@ contract TokenV2 {
     }
 
     function transfer(address to, uint256 a) external returns (bool) {
+        require(!refuses[to], "refused");
         balanceOf[msg.sender] -= a;
         balanceOf[to] += a;
         return true;
@@ -131,7 +145,7 @@ abstract contract TacitBlocksV2Base is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), hasher, 0);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), hasher, 0, 0);
     }
 
     /// The token a test asset moves in (none for ETH).
@@ -241,6 +255,21 @@ abstract contract TacitBlocksV2Base is Test {
             chain.deposit(asset, sh, amt, body, alice);
         }
         vm.stopPrank();
+    }
+
+    /// Makes `who` refuse every payout (ETH: code that reverts; tokens: blacklisted), so a block's exit to it is credited (`owed`)
+    /// and pulled with `withdraw`; `_accept` undoes the token side (withdraw's ETH pays through forceSafeTransferETH either way).
+    function _refuse(address who) internal {
+        vm.etch(who, hex"fe");
+        tac.setRefuses(who, true);
+        dai.setRefuses(who, true);
+        wst.setRefuses(who, true);
+    }
+
+    function _accept(address who) internal {
+        tac.setRefuses(who, false);
+        dai.setRefuses(who, false);
+        wst.setRefuses(who, false);
     }
 
     /// One block taking in 5 ETH, 1,000 TAC, 2,000 DAI and 2 wstETH (in units of 1e-8), each buying as many shares as units.
@@ -411,8 +440,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         set[0] = address(v0);
         set[1] = address(v1);
         TacitBlocksV2 c = new TacitBlocksV2(
-            set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], salt, hasher, 0
-        );
+            set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], salt, hasher, 0, 0);
         address expected = vm.computeCreate2Address(salt, keccak256(type(SwitchedTac).creationCode), address(c));
         assertEq(c.TAC_SALT(), salt);
         assertEq(c.SWITCHED_TAC(), expected, "known at deployment");
@@ -449,7 +477,9 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
             b.pool[a] -= out[a];
             b.shares[a] -= out[a] + out[a] / 1_000;
         }
+        _refuse(bob);
         _land(b);
+        _accept(bob);
         for (uint256 a; a < 4; ++a) {
             assertEq(chain.owed(bytes32(a + 1), bob), out[a] * UNIT);
             chain.withdraw(bytes32(a + 1), bob);
@@ -464,6 +494,69 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         chain.withdraw(bytes32(uint256(5)), bob);
         vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAsset.selector, bytes32(0)));
         chain.withdraw(bytes32(0), bob);
+    }
+
+    /// An exit is paid as the block lands, in every asset: nothing is credited, nothing waits for a `withdraw`, and the receiver's
+    /// books close the same (the pool down, the chain's holdings down by what was paid).
+    function test_exitsArePaidAsTheBlockLands() public {
+        _seed();
+        Blk memory b = _still();
+        uint256[4] memory out = [uint256(1e8), 5e10, 1e11, 5e7];
+        for (uint256 a; a < 4; ++a) {
+            b.exits = bytes.concat(b.exits, _exit(bytes32(a + 1), out[a], bob));
+            b.pool[a] -= out[a];
+            b.shares[a] -= out[a] + out[a] / 1_000;
+        }
+        uint256 ethBefore = address(chain).balance;
+        for (uint256 a; a < 4; ++a) {
+            vm.expectEmit(address(chain));
+            emit TacitBlocksV2.Withdrawn(bytes32(a + 1), bob, out[a] * UNIT);
+        }
+        _land(b);
+        for (uint256 a; a < 4; ++a) {
+            assertEq(chain.owed(bytes32(a + 1), bob), 0, "nothing credited");
+            assertEq(chain.totalOwed(bytes32(a + 1)), 0);
+        }
+        assertEq(bob.balance, 1 ether);
+        assertEq(ethBefore - address(chain).balance, 1 ether);
+        assertEq(tac.balanceOf(bob), 5e10 * UNIT);
+        assertEq(dai.balanceOf(bob), 1e11 * UNIT);
+        assertEq(wst.balanceOf(bob), 5e7 * UNIT);
+        chain.withdraw(ETH, bob); // nothing left to pull
+        assertEq(bob.balance, 1 ether);
+    }
+
+    /// A receiver that cannot take the payout (here a contract that reverts, and a blacklisted token receiver) does not stop the
+    /// block: its exit is credited and it pulls it with `withdraw`, as every exit once was. A receiver that burns gas is cut off at
+    /// PUSH_GAS.
+    function test_aReceiverThatRefusesIsCreditedAndTheBlockLands() public {
+        _seed();
+        Blk memory b = _still();
+        GasBurner burner = new GasBurner();
+        b.exits = bytes.concat(_exit(ETH, 1e8, bob), _exit(ETH, 2e8, address(burner)), _exit(DAI, 1e10, bob), _exit(TAC, 1e10, bob));
+        b.pool[0] -= 3e8;
+        b.shares[0] -= 3e8 + 3e5;
+        b.pool[2] -= 1e10;
+        b.shares[2] -= 1e10 + 1e7;
+        b.pool[1] -= 1e10;
+        b.shares[1] -= 1e10 + 1e7;
+        _refuse(bob);
+        uint256 g = gasleft();
+        _land(b);
+        assertLt(g - gasleft(), 1_000_000, "the burner is cut off");
+        assertEq(chain.owed(ETH, bob), 1 ether);
+        assertEq(chain.owed(ETH, address(burner)), 2 ether, "out of gas in PUSH_GAS: credited");
+        assertEq(chain.owed(DAI, bob), 1e10 * UNIT);
+        assertEq(chain.owed(TAC, bob), 1e10 * UNIT);
+        assertEq(chain.totalOwed(ETH), 3 ether);
+        assertEq(chain.inChain(ETH), 5e8 - 3e8, "the pool is down by what the block paid out, credited or sent");
+        _accept(bob);
+        chain.withdraw(ETH, bob);
+        chain.withdraw(DAI, bob);
+        chain.withdraw(TAC, bob);
+        assertEq(bob.balance, 1 ether);
+        assertEq(dai.balanceOf(bob), 1e10 * UNIT);
+        assertEq(chain.totalOwed(DAI), 0);
     }
 
     /// A block's moves: each successor's total in each asset credited to it as an exit is and recorded by height, the hash of the
@@ -589,17 +682,14 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         bytes memory words = _words(b);
         vm.prank(bob);
         chain.land(words, _proofs(), _lists(b));
-        assertEq(chain.owed(ETH, carol), 3e5 * UNIT, "the block's named recipient");
-        assertEq(chain.owed(DAI, carol), 5e5 * UNIT);
+        assertEq(carol.balance, 3e5 * UNIT, "the block's named recipient is paid as it lands");
+        assertEq(dai.balanceOf(carol), 5e5 * UNIT);
         assertEq(chain.owed(ETH, bob), 0, "a copy of the landing takes nothing");
+        assertEq(bob.balance, 0);
         assertEq(chain.inChain(ETH), 5e8 - 3e5, "out of the ETH behind the notes");
         (uint64 p, uint64 s) = chain.pools(ETH);
         assertEq(p, 5e8 - 3e5);
         assertEq(s, 5e8 - 3e5 - 1e3);
-        chain.withdraw(ETH, carol);
-        chain.withdraw(DAI, carol);
-        assertEq(carol.balance, 3e5 * UNIT);
-        assertEq(dai.balanceOf(carol), 5e5 * UNIT);
     }
 
     /// Words 13 and 14 must hold, for every asset, the pool the contract holds for it: a block that says otherwise of any one
@@ -686,7 +776,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         FeeOnTransferToken fot = new FeeOnTransferToken();
         address[] memory set = new address[](1);
         set[0] = address(v0);
-        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0);
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(fot), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0);
         fot.mint(alice, 1e18);
         vm.startPrank(alice);
         fot.approve(address(c), 1e18);
@@ -709,11 +799,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         ];
         for (uint256 i; i < bad.length; ++i) {
             vm.expectRevert(TacitBlocksV2.BadToken.selector);
-            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, bytes32(0), hasher, 0);
+            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, bad[i][0], bad[i][1], bad[i][2], EMPTY_ROOT, caps, bytes32(0), hasher, 0, 0);
         }
         // and the exodus hasher is a contract
         vm.expectRevert(TacitBlocksV2.BadHasher.selector);
-        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(0x4a5)), 0);
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(0x4a5)), 0, 0);
     }
 
     /// Each asset's cap bounds what the chain holds for its notes, in whole value units: a deposit that could not fit at once is
@@ -919,9 +1009,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         b.pool[0] -= 1e8;
         b.shares[0] -= 1e8 + 1e5;
         _land(b);
-        assertEq(chain.owed(ETH, bob), 1e8 * UNIT);
-        chain.withdraw(ETH, bob);
-        assertEq(bob.balance, 1 ether);
+        assertEq(bob.balance, 1e8 * UNIT, "paid as the block landed");
     }
 
     function test_retireStopsDepositsOnly() public {
@@ -940,7 +1028,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         b.pool[0] -= 1e8;
         b.shares[0] -= 1e8 + 1e5;
         _land(b);
-        assertEq(chain.owed(ETH, bob), 1 ether);
+        assertEq(bob.balance, 1 ether);
     }
 
     function test_forcedDepositOnlyByItsRefundAddress() public {
@@ -1238,7 +1326,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         address[] memory set = new address[](2);
         (set[0], set[1]) = (address(new BlockVerifierStub()), address(new BlockVerifierStub()));
         uint256[4] memory none = [NONE, NONE, NONE, NONE];
-        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 65_536);
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 65_536, 0);
         assertEq(c.MIN_FORCED_LEN(), 65_536);
         bytes memory head = abi.encodePacked(bytes32(0), ETH, uint8(0));
         vm.expectRevert(TacitBlocksV2.BadPayload.selector);
@@ -1246,7 +1334,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         c.force(bytes.concat(head, new bytes(65_536 - head.length)));
         assertEq(c.queued(), 1);
         vm.expectRevert(TacitBlocksV2.BadPayload.selector);
-        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 126_977);
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, none, bytes32(0), hasher, 126_977, 0);
     }
 
     /// A landing publishes its public values and lists in a log, so it is read whoever sent it.
@@ -1389,7 +1477,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0);
+        chain = new TacitBlocksV2(set, gov, SPEND_VK, turns, 120, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0);
         turns.setLead(bob);
         vm.prank(carol);
         chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"0b"));
@@ -1428,9 +1516,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
     function test_theSwitchedSupplyIsWhatTheChainOwes() public {
         _seed(); // 1,000 TAC in notes
         Blk memory b = _still();
-        b.exits = _exit(TAC, 5e8, bob); // 5 TAC credited to bob, not withdrawn
+        b.exits = _exit(TAC, 5e8, bob); // 5 TAC credited to bob, not withdrawn (his TAC payout is refused)
         (b.pool[1], b.shares[1]) = (1e11 - 5e8, 1e11 - 5e8 - 5e5);
+        tac.setRefuses(bob, true);
         _land(b);
+        tac.setRefuses(bob, false);
         uint256 owes = (1e11 - 5e8) * UNIT + 5e8 * UNIT;
         assertEq(chain.totalOwed(TAC), 5e8 * UNIT);
         uint256 snap = vm.snapshotState();

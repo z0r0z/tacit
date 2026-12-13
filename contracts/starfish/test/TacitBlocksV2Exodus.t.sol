@@ -188,7 +188,9 @@ abstract contract ExodusWorld is TacitBlocksV2Base {
             (b.pool[a], b.shares[a]) = (pool[a], shares[a]);
         }
         b.exits = _exit(ETH, CREDIT, carol);
+        vm.etch(carol, hex"fe"); // carol cannot take a payout as the block lands, so it is credited to her
         _landState(b, stateBytes);
+        vm.etch(carol, "");
         pendingShares = PENDING * (shares[0] + 1e5) / (pool[0] + 1e5);
         queuedShares = QUEUED * (shares[2] + 1e8) / (pool[2] + 1e8);
         _deposit(ETH, pendingShares, PENDING, bytes32(uint256(0xbe7)));

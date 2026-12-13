@@ -30,7 +30,7 @@ contract LandGasTest is TacitBlocksV2FixtureTest {
             abi.encode(
                 set, gov, vm.parseJsonBytes32(json, ".relation"), address(new TurnsStub()), uint256(600), uint256(10 minutes), address(tac),
                 address(dai), address(wst), vm.parseJsonBytes32(json, ".emptyRoot"),
-                [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT], bytes32(0), address(new TacitV2Hasher())
+                [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT], bytes32(0), address(new TacitV2Hasher()), uint256(0), uint256(0)
             ),
             address(chain)
         );

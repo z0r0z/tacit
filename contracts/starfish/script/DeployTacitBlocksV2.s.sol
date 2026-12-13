@@ -197,6 +197,7 @@ contract DeployTacitBlocksV2 is Script {
         uint256 window;
         uint256 forceDelay;
         uint256 minForcedLen;
+        uint256 forceFee;
         address turns;
         address leader;
         address house;
@@ -250,6 +251,8 @@ contract DeployTacitBlocksV2 is Script {
         c.window = vm.envOr("WINDOW", uint256(600));
         c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
         c.minForcedLen = vm.envOr("MIN_FORCED_LEN", uint256(65_536));
+        // what a forced entry escrows for the leader that must land it (a deploy-time constant, a whole number of 1e10 wei)
+        c.forceFee = vm.envOr("FORCE_FEE", uint256(0.001 ether));
         c.leader = vm.envOr("LEADER", address(0));
         c.turns = vm.envOr("TURNS", address(0));
         // on mainnet the turns default to a TacitSeatsV2 with the protocol's leader as HOUSE: leaders hold staked TAC seats
@@ -603,7 +606,7 @@ contract DeployTacitBlocksV2 is Script {
         require(ch.SPEND_VK() == c.relation, "chain: not the relation given");
         require(address(ch.TURNS()) == d.turns, "chain: not the turns");
         require(
-            ch.WINDOW() == c.window && ch.FORCE_DELAY() == c.forceDelay && ch.MIN_FORCED_LEN() == c.minForcedLen,
+            ch.WINDOW() == c.window && ch.FORCE_DELAY() == c.forceDelay && ch.MIN_FORCED_LEN() == c.minForcedLen && ch.FORCE_FEE() == c.forceFee,
             "chain: not the timings given"
         );
         require(ch.TAC() == c.tac && ch.DAI() == c.dai && ch.WSTETH() == c.wsteth, "chain: not the tokens given");
@@ -798,7 +801,8 @@ contract DeployTacitBlocksV2 is Script {
                 c.caps,
                 c.tacSalt,
                 address(d.hasher),
-                c.minForcedLen
+                c.minForcedLen,
+                c.forceFee
             )
         );
     }

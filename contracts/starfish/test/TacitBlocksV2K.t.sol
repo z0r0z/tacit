@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
+import {ZirenStreamGate, IZirenStream, IBlocksCheck} from "../src/ZirenStreamGate.sol";
+import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
+import {TacitBlocksV2Base, BlockVerifierStub} from "./TacitBlocksV2.t.sol";
+
+/// A stand-in for the streaming entry: `begin` and `step` record what ran, the last step marks the digest verified. The calls
+/// burn `weight` gas, so a test can see what a refused call saved.
+contract StreamStub is IZirenStream, IZirenProofVerifier {
+    mapping(bytes32 => bool) public done;
+    uint256 public calls;
+    uint256 public weight;
+
+    function setWeight(uint256 w) external {
+        weight = w;
+    }
+
+    function _burn() internal {
+        uint256 g = gasleft();
+        while (g - gasleft() < weight) {}
+        ++calls;
+    }
+
+    function begin(bytes calldata, bytes32 digest) external returns (bytes memory) {
+        _burn();
+        return abi.encodePacked(digest, uint8(1));
+    }
+
+    function step(uint256 index, bytes calldata state, bytes calldata) external returns (bytes memory) {
+        _burn();
+        bytes32 digest = bytes32(state[:32]);
+        if (index == 1) done[digest] = true;
+        return abi.encodePacked(digest, uint8(index + 2));
+    }
+
+    function verify(bytes calldata, bytes32 digest) external view override(IZirenStream, IZirenProofVerifier) returns (bool) {
+        return done[digest];
+    }
+}
+
+/// What the V2.1 contract adds around the block: the cheap pre-check (`check`) and the gate that streams through it, the forced
+/// entries' escrow, and the payouts a landing makes.
+contract TacitBlocksV2KTest is TacitBlocksV2Base {
+    StreamStub stub;
+    ZirenStreamGate gate;
+    uint256 constant FEE = 0.001 ether;
+
+    function setUp() public override {
+        super.setUp();
+        stub = new StreamStub();
+        gate = new ZirenStreamGate(IBlocksCheck(address(chain)), IZirenStream(address(stub)));
+    }
+
+    // ── the pre-check ──
+
+    /// `check` is `land`'s own admission: a fresh block passes it, and a block another landing overtook is refused with the
+    /// error `land` gives, for the price of a call.
+    function test_checkPassesAFreshBlockAndRefusesAnOvertakenOne() public {
+        _seed();
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        chain.check(alice, words);
+        // another block lands on the same parent
+        Blk memory other = _still();
+        other.feeTo = bob;
+        bytes memory otherWords = _words(other);
+        chain.land(otherWords, _proofs(), _lists(other));
+        vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
+        chain.check(alice, words);
+        vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
+        chain.land(words, _proofs(), _lists(b));
+    }
+
+    /// Every refusal `land` makes before it verifies a proof, `check` makes with the same error, and what `check` lets through
+    /// `land` takes (given proofs and lists that match).
+    function test_checkAgreesWithLandOnEveryWordItReads() public {
+        _seed();
+        Blk memory b = _still();
+        bytes memory good = _words(b);
+        chain.check(alice, good);
+        uint256[7] memory at = [uint256(0), 2, 9, 10, 11, 12, 17];
+        for (uint256 k; k < at.length; ++k) {
+            bytes memory bad = bytes.concat(good);
+            bad[32 * at[k] + 31] = bytes1(uint8(bad[32 * at[k] + 31]) ^ 0x01);
+            bool ok;
+            bytes memory fromCheck;
+            (ok, fromCheck) = address(chain).staticcall(abi.encodeCall(TacitBlocksV2.check, (alice, bad)));
+            assertFalse(ok, "check refuses");
+            (bool ok2, bytes memory fromLand) = address(chain).call(abi.encodeCall(TacitBlocksV2.land, (bad, _proofs(), _lists(b))));
+            assertFalse(ok2, "land refuses");
+            assertEq(fromCheck, fromLand, "the same error");
+        }
+        vm.expectRevert(TacitBlocksV2.BadPublicValues.selector);
+        chain.check(alice, hex"00");
+        // the block's time runs out
+        vm.warp(block.timestamp + chain.TIME_WINDOW() + 1);
+        vm.expectRevert(TacitBlocksV2.BadTime.selector);
+        chain.check(alice, good);
+    }
+
+    /// The turn: inside the window only the turn's leader may land, and `check` says so for the lander it is asked about.
+    function test_checkKnowsWhoseTurnItIs() public {
+        _seed();
+        turns.setLead(bob);
+        bytes memory words = _words(_still());
+        vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
+        chain.check(alice, words);
+        chain.check(bob, words);
+        vm.warp(block.timestamp + 601);
+        chain.check(alice, _words(_still()));
+    }
+
+    // ── the gate ──
+
+    /// A leader that lost the race pays a refused call, not the stream: once the block it settles has been overtaken, the gate
+    /// stops before the entry runs.
+    function test_theGateStopsABlockThatWasOvertakenBeforeTheEntryRuns() public {
+        _seed();
+        stub.setWeight(2_000_000);
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        uint256 g = gasleft();
+        bytes memory next = gate.begin(words, hex"aa");
+        uint256 streamed = g - gasleft();
+        assertGt(streamed, 2_000_000, "the entry's work ran");
+        assertEq(stub.calls(), 1);
+        assertEq(next, abi.encodePacked(sha256(words), uint8(1)));
+        // the other leader lands first
+        Blk memory other = _still();
+        other.feeTo = bob;
+        chain.land(_words(other), _proofs(), _lists(other));
+        g = gasleft();
+        vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
+        gate.step(words, 0, next, hex"bb");
+        uint256 refused = g - gasleft();
+        assertLt(refused, 60_000, "a refused step costs a call");
+        vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
+        gate.begin(words, hex"aa");
+        assertEq(stub.calls(), 1, "the entry did not run again");
+    }
+
+    /// The whole path: the gate's calls record the proof, `land` takes the block with the hash leg being the real leg over the
+    /// entry, and the gate refuses what the entry has verified already, and a state of another block.
+    function test_theGatedStreamLandsThroughTheRealLeg() public {
+        ZirenBlockVerifier leg = new ZirenBlockVerifier(IZirenProofVerifier(address(stub)));
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(leg), address(v1));
+        TacitBlocksV2 c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0);
+        chain = c;
+        ZirenStreamGate g2 = new ZirenStreamGate(IBlocksCheck(address(c)), IZirenStream(address(stub)));
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        bytes memory s0 = g2.begin(words, hex"aa");
+        bytes memory s1 = g2.step(words, 0, s0, hex"bb");
+        bytes memory s2 = g2.step(words, 1, s1, hex"cc");
+        assertEq(s2.length, 33);
+        assertTrue(stub.verify("", sha256(words)));
+        vm.expectRevert(ZirenStreamGate.AlreadyVerified.selector);
+        g2.begin(words, hex"aa");
+        // a state of another block is not this block's to step
+        Blk memory b2 = _still();
+        b2.feeTo = bob;
+        bytes memory words2 = _words(b2);
+        vm.expectRevert(ZirenStreamGate.WrongBlock.selector);
+        g2.step(words2, 0, s0, hex"bb");
+        // the hash leg is satisfied by what the entry recorded; the other leg is the stub's
+        bytes[] memory proofs = new bytes[](2);
+        proofs[0] = "";
+        proofs[1] = hex"02";
+        c.land(words, proofs, _lists(b));
+        assertEq(c.height(), 1);
+    }
+
+    /// The gate is no gatekeeper: the entry takes the same calls from anyone, and a gate refuses nothing the chain would take.
+    function test_theGateRefusesNothingTheChainWouldTake() public {
+        _seed();
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        bytes memory s0 = gate.begin(words, hex"aa");
+        bytes memory s1 = gate.step(words, 0, s0, hex"bb");
+        gate.step(words, 1, s1, hex"cc");
+        assertTrue(stub.done(sha256(words)));
+        chain.land(words, _proofs(), _lists(b));
+        assertEq(chain.height(), 2);
+    }
+
+    // ── the forced entries' escrow ──
+
+    function _feeChain() internal returns (TacitBlocksV2 c) {
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(v0), address(v1));
+        c = new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, FEE);
+        chain = c;
+        vm.deal(alice, 100 ether);
+        vm.deal(bob, 10 ether);
+    }
+
+    function _entry(uint256 n) internal pure returns (bytes memory) {
+        return abi.encodePacked(bytes32(0), ETH, uint8(0), n);
+    }
+
+    function test_aForcedEntryEscrowsAtLeastTheFee() public {
+        TacitBlocksV2 c = _feeChain();
+        assertEq(c.FORCE_FEE(), FEE);
+        vm.startPrank(alice);
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        c.force(_entry(1));
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        c.force{value: FEE - 1e10}(_entry(1));
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        c.force{value: FEE + 1}(_entry(1)); // not a whole value unit
+        c.force{value: FEE}(_entry(1));
+        c.force{value: 3 * FEE}(_entry(2)); // a bounty above the fee is kept whole
+        vm.stopPrank();
+        assertEq(c.queued(), 2);
+        assertEq(c.forcedFee(0) * 1e10, FEE);
+        assertEq(c.forcedFee(1) * 1e10, 3 * FEE);
+        assertEq(c.forcedBy(0), alice);
+        assertEq(c.queuedAt(0), block.timestamp, "the timestamp getter reads as it did");
+        assertEq(uint256(c.forcedEscrow()) * 1e10, 4 * FEE);
+        assertEq(address(c).balance, 4 * FEE);
+    }
+
+    function test_theConstructorTakesOnlyWholeValueUnitsOfFee() public {
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(v0), address(v1));
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 1);
+    }
+
+    /// The block that takes the entries is paid their escrow, to whom its tips go (word 12), and not to whoever sent the landing: a
+    /// copy of it takes nothing.
+    function test_theLanderOfTheBlockThatTakesTheEntriesIsPaidTheirEscrow() public {
+        TacitBlocksV2 c = _feeChain();
+        vm.prank(alice);
+        c.force{value: FEE}(_entry(1));
+        vm.prank(bob);
+        c.force{value: 2 * FEE}(_entry(2));
+        Blk memory b = _still();
+        b.feeTo = carol;
+        bytes memory words = _words(b);
+        vm.expectEmit(address(c));
+        emit TacitBlocksV2.ForcedPaid(1, carol, 3 * FEE);
+        vm.prank(alice); // a copy of the landing, sent by someone else
+        c.land(words, _proofs(), _lists(b));
+        assertEq(carol.balance, 3 * FEE, "paid to the block's named recipient");
+        assertEq(alice.balance, 100 ether - FEE, "the sender of the landing gets nothing");
+        assertEq(c.forcedEscrow(), 0);
+        assertEq(address(c).balance, 0);
+        assertEq(c.queueDone(), 2);
+    }
+
+    /// A block that names no one pays the lander.
+    function test_aBlockThatNamesNoOneEscrowsToItsLander() public {
+        TacitBlocksV2 c = _feeChain();
+        vm.prank(alice);
+        c.force{value: FEE}(_entry(1));
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        vm.prank(bob);
+        c.land(words, _proofs(), _lists(b));
+        assertEq(bob.balance, 10 ether + FEE);
+    }
+
+    /// A block that takes no entry is paid nothing, and one that takes some of them is paid for those alone.
+    function test_onlyTheEntriesABlockTookArePaid() public {
+        TacitBlocksV2 c = _feeChain();
+        vm.prank(alice);
+        c.force{value: FEE}(_entry(1));
+        Blk memory b0 = _still();
+        // a block that stops before the entry (the entry is not overdue yet)
+        bytes32[18] memory w = abi.decode(_words(b0), (bytes32[18]));
+        w[10] = bytes32(uint256(0));
+        w[11] = c.queueHash(0);
+        b0.feeTo = carol;
+        w[12] = bytes32((uint256(uint160(carol)) << 64) | block.timestamp);
+        c.land(abi.encode(w), _proofs(), _lists(b0));
+        assertEq(carol.balance, 0, "nothing taken, nothing paid");
+        assertEq(c.forcedEscrow() * 1e10, FEE);
+        vm.prank(bob);
+        c.force{value: FEE}(_entry(2));
+        Blk memory b = _still();
+        b.feeTo = carol;
+        c.land(_words(b), _proofs(), _lists(b));
+        assertEq(carol.balance, 2 * FEE);
+        assertEq(c.forcedEscrow(), 0);
+    }
+
+    /// A payee that cannot take the escrow in PUSH_GAS is credited it, and the block lands all the same.
+    function test_aPayeeThatRefusesIsCreditedTheEscrow() public {
+        TacitBlocksV2 c = _feeChain();
+        vm.prank(alice);
+        c.force{value: FEE}(_entry(1));
+        vm.etch(carol, hex"fe");
+        Blk memory b = _still();
+        b.feeTo = carol;
+        c.land(_words(b), _proofs(), _lists(b));
+        assertEq(c.owed(ETH, carol), FEE);
+        assertEq(c.totalOwed(ETH), FEE);
+        c.withdraw(ETH, carol);
+        assertEq(carol.balance, FEE);
+    }
+
+    /// A forced entry's escrow is no part of what the chain holds for notes, deposits or credits: the freeze sets aside the pools'
+    /// worth, and the escrow of the entries no block took goes back to those who posted them.
+    function test_theFreezeReturnsTheEscrowOfEntriesNoBlockTook() public {
+        TacitBlocksV2 c = _feeChain();
+        vm.prank(alice);
+        c.force{value: FEE}(_entry(1));
+        vm.prank(bob);
+        c.force{value: 2 * FEE}(_entry(2));
+        // block 1 takes the first entry only
+        Blk memory b = _still();
+        bytes32[18] memory w = abi.decode(_words(b), (bytes32[18]));
+        w[10] = bytes32(uint256(1));
+        w[11] = c.queueHash(1);
+        w[12] = bytes32((uint256(uint160(carol)) << 64) | block.timestamp);
+        c.land(abi.encode(w), _proofs(), _lists(b));
+        assertEq(carol.balance, FEE);
+        // the second entry waits unreached until the chain may be frozen
+        vm.warp(c.queuedAt(1) + c.FORCE_DELAY() + c.EXODUS_AFTER());
+        vm.expectRevert(TacitBlocksV2.NotFrozen.selector);
+        c.refundForced(1);
+        // the freeze reads the last state's bytes: the test blocks carry no real state, so the digest stored (slot 0) is set to that
+        // of the genesis state's bytes, which the freeze then reads
+        bytes memory s = _genesisState();
+        vm.store(address(c), bytes32(uint256(0)), sha256(abi.encodePacked("tacit-v2-state", s)));
+        c.freeze(s);
+        assertTrue(c.frozen());
+        vm.expectRevert(TacitBlocksV2.NotPending.selector);
+        c.refundForced(0); // taken by a block: paid already
+        uint256 before = bob.balance;
+        assertEq(c.exodusHeld(ETH), 0, "the escrow is no part of what is set aside for the notes");
+        c.refundForced(1);
+        assertEq(c.owed(ETH, bob), 2 * FEE);
+        c.withdraw(ETH, bob);
+        assertEq(bob.balance - before, 2 * FEE);
+        vm.expectRevert(TacitBlocksV2.NotPending.selector);
+        c.refundForced(1); // once
+        assertEq(c.forcedEscrow(), 0);
+        assertEq(address(c).balance, 0);
+    }
+
+    /// The state bytes of the genesis chain this test deploys (the block program's `State::to_bytes`): the empty note tree, the
+    /// nullifier tree's head record, the recent roots with the empty root newest, the chain's id, and every pool empty.
+    function _genesisState() internal view returns (bytes memory) {
+        return abi.encodePacked(
+            EMPTY_ROOT,
+            uint64(0),
+            new bytes(32 * 32),
+            bytes32(0xf17b0f821760732c27b2f8e967a3e18c976a57e176de5164378fdaf3e1796f0c),
+            uint64(1),
+            new bytes(32 * 31),
+            EMPTY_ROOT,
+            chain.CHAIN(),
+            uint64(0),
+            bytes32(0),
+            new bytes(16 * 4)
+        );
+    }
+
+    // ── payouts as the block lands ──
+
+    /// The escrow and the tips leave in the same landing as the exits, whatever the gas a receiver takes: a block of many exits to
+    /// receivers that burn gas stays within what PUSH_GAS leaves each.
+    function test_gasABurningReceiverCanCostIsBounded() public {
+        _seed();
+        GasBurnerK burner = new GasBurnerK();
+        Blk memory b = _still();
+        for (uint256 i; i < 8; ++i) {
+            b.exits = bytes.concat(b.exits, _exit(ETH, 1e6, address(burner)));
+        }
+        b.pool[0] -= 8e6;
+        b.shares[0] -= 8e6 + 8e3;
+        uint256 g = gasleft();
+        _land(b);
+        uint256 used = g - gasleft();
+        assertLt(used, 8 * (chain.PUSH_GAS() + 30_000) + 600_000, "each refusal costs at most PUSH_GAS and a credit");
+        assertEq(chain.owed(ETH, address(burner)), 8e6 * UNIT);
+    }
+}
+
+contract GasBurnerK {
+    receive() external payable {
+        while (true) {}
+    }
+}
