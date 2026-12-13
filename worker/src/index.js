@@ -4003,6 +4003,22 @@ function pollRateLimit(env, ip, bucket, burst, refillMs, now = Date.now()) {
   return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, Math.ceil((refillMs - (now - b.ts)) / 1000)) };
 }
 export const _pollRateLimit = pollRateLimit, _pollBucketCount = () => _pollBuckets.size, _pollBucketsClear = () => _pollBuckets.clear();
+// A bucket that is charged for the work an answer was, not for the asking: `cost` units are taken after the answer is made (down to a debt of one burst), and the next ask is
+// refused while the bucket is empty, with the seconds until it holds one unit again. cost 0 only looks. In this process's memory like the poll buckets; a full bucket is the same as none.
+const _workBuckets = new Map();
+function workBucket(env, ip, bucket, burst, perSec, cost = 0, now = Date.now()) {
+  if (!(env.CONFIDENTIAL_KV || env.REGISTRY_KV) || !ip || ip === 'anon') return { ok: true };
+  const key = `${bucket}:${ipBucket(env, ip)}`;
+  let b = _workBuckets.get(key);
+  if (b) _workBuckets.delete(key); else b = { tokens: burst, ts: now };
+  b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.ts) / 1000 * perSec);
+  b.ts = now;
+  if (cost > 0) b.tokens = Math.max(-burst, b.tokens - cost);
+  if (b.tokens < burst || cost > 0) _workBuckets.set(key, b);
+  while (_workBuckets.size > POLL_BUCKETS_MAX) _workBuckets.delete(_workBuckets.keys().next().value);
+  return b.tokens > 0 ? { ok: true } : { ok: false, retryAfter: Math.max(1, Math.ceil((1 - b.tokens) / perSec)) };
+}
+export const _workBucket = workBucket, _workBucketCount = () => _workBuckets.size, _workBucketsClear = () => _workBuckets.clear();
 // The first thing a handler does that checks a signature or reads the explorer for an anonymous caller: the caller's allowance for that work is
 // taken before the work is done. Callers that carry the box token are not metered. → a 429 response, or null when the caller may go on.
 async function meterWork(req, env, cors, bucket = 'verify', burst = 60, refillMs = 1000) {
@@ -14559,6 +14575,10 @@ async function handleChainOutspendsBatch(req, env, network, cors) {
 // One address may make a burst of 60 requests and then one more every 5 s (12 a minute). A page that rescans a wallet's whole shielded history (8 pages of 200 transfers, a request for
 // each 64 roots) asks about 25 times, and a second visit or a second device on the same address comes with it; the page keeps its own count under this one (dapp/tx-archive.js).
 const TAC_ANCESTRY_RL_BURST = 60, TAC_ANCESTRY_RL_REFILL_MS = 5_000;
+// The count above does not tell a 3-transaction answer from the 4,000-transaction one (about 1.3 MB, half a second of the process to make and compress): a client that asks once
+// every few seconds is under it forever and still takes a full answer each time. So an address is also charged the transactions it was sent: a burst of 12,000 (three full answers),
+// then 100 a second (a full answer every 40 s). A page that rescans a wallet's history asks for answers of tens of transactions and does not meet this.
+const TAC_ANCESTRY_WORK_BURST = 12_000, TAC_ANCESTRY_WORK_PER_S = 100;
 async function jsonMaybeGzip(req, body, headers) {
   const h = new Headers(headers);
   h.set('Content-Type', 'application/json');
@@ -14575,6 +14595,10 @@ async function handleTacAncestry(req, env, network, cors) {
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const rl = await proveRateLimit(env, ip, 'tacanc', TAC_ANCESTRY_RL_BURST, TAC_ANCESTRY_RL_REFILL_MS);
   if (!rl.ok) return jsonResponse({ error: `too many requests — retry in ~${rl.retryAfter}s` }, 429, { ...h, 'Retry-After': String(rl.retryAfter) });
+  const wBurst = Number(env.TAC_ANCESTRY_WORK_BURST) > 0 ? Number(env.TAC_ANCESTRY_WORK_BURST) : TAC_ANCESTRY_WORK_BURST;
+  const wPerS = Number(env.TAC_ANCESTRY_WORK_PER_S) > 0 ? Number(env.TAC_ANCESTRY_WORK_PER_S) : TAC_ANCESTRY_WORK_PER_S;
+  const wl = workBucket(env, ip, 'tacanc-work', wBurst, wPerS);
+  if (!wl.ok) return jsonResponse({ error: `too much asked for, retry in ~${wl.retryAfter}s` }, 429, { ...h, 'Retry-After': String(wl.retryAfter) });
   let body;
   try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, h); }
   const roots = Array.isArray(body?.roots) ? body.roots : null;
@@ -14586,6 +14610,7 @@ async function handleTacAncestry(req, env, network, cors) {
   const { txs, truncated } = await archive.ancestry(roots, { depth });
   // `fund: true` also returns the ordinary transactions that fund the roots' key-spend inputs (the second store), for a page that must know what such an input spends
   const fund = body.fund === true ? await archive.fundingOf(txs, roots) : null;
+  workBucket(env, ip, 'tacanc-work', wBurst, wPerS, txs.size + (fund ? fund.size : 0));
   return jsonMaybeGzip(req, JSON.stringify({ txs: Object.fromEntries(txs), truncated, ...(fund ? { fund: Object.fromEntries(fund) } : {}) }), h);
 }
 // POST /chain/tac/import { txs: [{ hex, h, b? }…] } (operator token): confirmed Tacit transactions from a list, each kept only if it
