@@ -34,7 +34,8 @@ interface ICreateX {
 ///         days after deploy). The pool keeps it for good; nothing can change it. A test network may take a flat cap instead.
 ///
 ///         Env, all optional but the deployer: POOL_V2_PRAXIS (a PraxisPool; Sepolia's by default, none elsewhere), POOL_V2_TACITBLOCKS
-///         (TacitBlocksV2; mainnet's by default), POOL_V2_ETH_CAP (a flat cap in units of 1e10 wei, at most 1e12 = 10,000 ETH; default 10
+///         (the TacitBlocksV2 the router deposits into; no default, and on mainnet it must be set: an address, or 0x0 for a pool without
+///         the router), POOL_V2_ETH_CAP (a flat cap in units of 1e10 wei, at most 1e12 = 10,000 ETH; default 10
 ///         ETH; on mainnet another value is taken only when POOL_V2_ETH_CAP_CONFIRM repeats it), POOL_V2_TXBTC_CAP
 ///         (a flat txBTC cap in sats instead of the ramp, test networks only; the Sepolia preview, tag dev1, was landed with 50000000, so
 ///         a rerun of it sets that), POOL_V2_SALT_TAG (a word in every salt, to land a second suite from the same deployer; default "v1").
@@ -47,7 +48,6 @@ contract DeployPoolV2 is Script {
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = 0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f;
 
     address internal constant SEPOLIA_PRAXIS = 0xcdcc309831cEFBF3C0Cb91D18012f35432d503F2;
-    address internal constant MAINNET_TACITBLOCKS = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;
 
     uint256 internal constant ETH = 1;
     uint256 internal constant TXBTC = 5;
@@ -103,9 +103,19 @@ contract DeployPoolV2 is Script {
         s.swapRouter = predict(deployer, saltOf(deployer, tag, "swap-router"));
         s.boxes = predict(deployer, saltOf(deployer, tag, "boxes"));
         s.praxis = vm.envOr("POOL_V2_PRAXIS", block.chainid == 11155111 ? SEPOLIA_PRAXIS : address(0));
-        s.tacitBlocks = vm.envOr("POOL_V2_TACITBLOCKS", block.chainid == 1 ? MAINNET_TACITBLOCKS : address(0));
+        s.tacitBlocks = v2Of(vm.envExists("POOL_V2_TACITBLOCKS"), vm.envOr("POOL_V2_TACITBLOCKS", address(0)), block.chainid);
         if (s.praxis != address(0)) s.adapter = predict(deployer, saltOf(deployer, tag, "praxis-adapter"));
         if (s.tacitBlocks != address(0)) s.v2Router = predict(deployer, saltOf(deployer, tag, "v2-router"));
+    }
+
+    /// The V2 the router deposits into. There is no default: V2 alpha's address was one, and a redeploy of V2 would have left a new
+    /// router wired to alpha without a word. On mainnet the variable must be set (an address, or 0x0 for a pool with no router);
+    /// elsewhere leaving it out means no router.
+    function v2Of(bool isSet, address v, uint256 chainId) public pure returns (address) {
+        if (chainId == 1) {
+            require(isSet, "on mainnet, set POOL_V2_TACITBLOCKS (the V2 to deposit into, or 0x0 for no router)");
+        }
+        return v;
     }
 
     function run() external returns (Suite memory s) {

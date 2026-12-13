@@ -159,6 +159,22 @@ contract V2DepositRouterTest is Test {
         assertTrue(pool.spent(11));
     }
 
+    /// A V2 whose caps are constants (the real one with `GOVERNANCE = 0`: `setCaps` always reverts `NotGovernance`)
+    /// is modelled by setting the mock's cap once and never touching it again. The router must then meet the cap
+    /// exactly: a deposit at the cap goes in, one unit over reverts the whole spend and the note stays unspent.
+    /// This is a model: the mock's `setCap` is open, so it does not prove the real V2 refuses a cap change.
+    function test_aFlatCapIsMetExactlyAndNeverMoved() public {
+        v2.setCap(V2_ETH, 1e8); // the deploy-time constant
+        _expectV2Refusal(_tx(11, 1e8 + 1, 0), "OverCap"); // one unit over: the spend reverts, note 11 stays unspent
+        router.run(_tx(11, 1e8, 0)); // exactly at the cap: goes in
+        assertTrue(pool.spent(11));
+        assertEq(v2.pendingIn(V2_ETH), 1e8);
+        // the router never moves a cap, and a second deposit is over what is left
+        assertEq(v2.capOf(V2_ETH), 1e8);
+        _expectV2Refusal(_tx(12, 1, 0), "OverCap");
+        assertEq(v2.capOf(V2_ETH), 1e8);
+    }
+
     function _expectV2Refusal(ShieldedPoolV2.Transaction memory t, bytes memory reason) internal {
         uint256 held = pool.held(ETH);
         vm.expectRevert(reason);

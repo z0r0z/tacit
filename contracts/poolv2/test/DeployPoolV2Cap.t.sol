@@ -125,6 +125,20 @@ contract DeployPoolV2CapTest is Test {
         assertEq(script.ethCapOf(50e8, 50e8), 50e8);
     }
 
+    /// The V2 the router deposits into has no default. Mainnet must name it (or 0x0 for no router); a test network may leave it out.
+    function test_theV2AddressHasNoDefault() public {
+        address someV2 = makeAddr("some v2");
+        assertEq(script.v2Of(true, someV2, 1), someV2);
+        assertEq(script.v2Of(true, address(0), 1), address(0)); // named as "no router"
+        vm.expectRevert(bytes("on mainnet, set POOL_V2_TACITBLOCKS (the V2 to deposit into, or 0x0 for no router)"));
+        script.v2Of(false, address(0), 1);
+        assertEq(script.v2Of(false, address(0), 11155111), address(0));
+        // and the plan itself refuses mainnet with the variable unset (alpha's address is no longer filled in)
+        vm.chainId(1);
+        vm.expectRevert(bytes("on mainnet, set POOL_V2_TACITBLOCKS (the V2 to deposit into, or 0x0 for no router)"));
+        script.plan(makeAddr("deployer"), "v1");
+    }
+
     /// The code check a rerun holds every landed contract to: this build's code, its immutables left out (so one pool's caps or
     /// another deploy time pass), and any other code fails.
     function test_sameCodeHoldsALandedContractToThisBuild() public {

@@ -272,7 +272,7 @@ contract MockTacitBlocksV2 {
         bytes32 key = depositKey(asset, shareCount, amount, body, refund);
         require(pendingRefund[key] == address(0), "DepositPending");
         require(amount >= shareCount, "BadValue"); // stale at the genesis rate
-        require(inChain[asset] + amount <= capOf[asset], "OverCap");
+        require(inChain[asset] + pendingIn[asset] + amount <= capOf[asset], "OverCap"); // as V2: held + pendingIn + amount
         uint256 base = amount * UNIT;
         address token = tokenOf(asset);
         if (token == address(0)) {
