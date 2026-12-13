@@ -1,0 +1,35 @@
+{
+  "format": "tacit-v2-pinned-exec-manifest-1",
+  "chainBinding": "0x0707070707070707070707070707070707070707070707070707070707070707",
+  "priorHeight": 900264,
+  "priorDigest": "0xa302b74f8f714eb2b62b93cd1c60da8a20be845c7a90e2296e9c864dcd14e81d",
+  "blocks": [
+    {
+      "height": 900265,
+      "input": "input-900265.json",
+      "inputSha256": "d1824f1c14b8606ca4916793300760d034534af04405ff47182d467212607713",
+      "priorDigest": "0xa302b74f8f714eb2b62b93cd1c60da8a20be845c7a90e2296e9c864dcd14e81d",
+      "newDigest": "0x6f60abb8f506603a0950d5513cf77ddafb4bfdc58f67e8481d283e4cce1670cd",
+      "prevHash": "0xbe239da9f763b231794d1c482f3c21799e88f173b33e31fe0db6ba9ec5a91600",
+      "tipHash": "0x5cb4b5140ada515834982353431b966ca0bc0bc0cd739bf612810099b4b64f00"
+    },
+    {
+      "height": 900266,
+      "input": "input-900266.json",
+      "inputSha256": "812a55605a7ba6bd04a82c544eaf4a5043ffca619f8844e41bf3f86c5616c909",
+      "priorDigest": "0x6f60abb8f506603a0950d5513cf77ddafb4bfdc58f67e8481d283e4cce1670cd",
+      "newDigest": "0x321cef6bf41b7a72c9b8a4e8198fc57c93bf697cfd537e632b8223a877ff76d4",
+      "prevHash": "0x5cb4b5140ada515834982353431b966ca0bc0bc0cd739bf612810099b4b64f00",
+      "tipHash": "0x1c298095232d281753a0a6d176306cadb7a9425c8ff82db5eaf5e82729a95d00"
+    },
+    {
+      "height": 900267,
+      "input": "input-900267.json",
+      "inputSha256": "18a540ce72aea6e81370837c54bf51ceed87e43b7102c49a8b4337563b21018a",
+      "priorDigest": "0x321cef6bf41b7a72c9b8a4e8198fc57c93bf697cfd537e632b8223a877ff76d4",
+      "newDigest": "0x6530111210bff8619e267bb66b61dc2275dc2b3ce078bf95d69c730e4208e29b",
+      "prevHash": "0x1c298095232d281753a0a6d176306cadb7a9425c8ff82db5eaf5e82729a95d00",
+      "tipHash": "0x8138b0e70e118b14af25f98f4a2fac2f20abcc8575a2e5f10518350c6d2a5500"
+    }
+  ]
+}

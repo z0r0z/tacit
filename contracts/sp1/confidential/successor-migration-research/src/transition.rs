@@ -66,6 +66,13 @@ pub const MAX_HISTORICAL_BLOCKS: u32 = 65_536;
 /// checks that the consumed accumulator is left untouched.
 pub trait LiveReflectionModel {
     fn reflect_block(&mut self, scan: &mut ScanReflection, height: u32, txs: &[Vec<u8>]) -> Result<(), &'static str>;
+
+    /// The same fold, also given block `height`'s prev field (the hash of block `height - 1`) and its own hash, both
+    /// taken from the cycle's verified [`Ancestry`]. A model that binds an external execution to the chain
+    /// (`crate::pinned_exec`) overrides this; the default ignores the hashes, so existing models behave as before.
+    fn reflect_linked_block(&mut self, scan: &mut ScanReflection, height: u32, _prev_hash: &Hash, _tip_hash: &Hash, txs: &[Vec<u8>]) -> Result<(), &'static str> {
+        self.reflect_block(scan, height, txs)
+    }
 }
 
 /// One Ethereum consume, with the witnesses `ScanReflection::fold_consumed` takes.
@@ -193,9 +200,14 @@ fn no_outpoint_spent_twice(height: u32, txs: &[Vec<u8>]) -> Result<(), Transitio
     Ok(())
 }
 
-fn reflect(r: &mut dyn LiveReflectionModel, scan: &mut ScanReflection, height: u32, txs: &[Vec<u8>]) -> Result<(), TransitionError> {
+fn reflect(r: &mut dyn LiveReflectionModel, anc: &Ancestry, scan: &mut ScanReflection, height: u32, txs: &[Vec<u8>]) -> Result<(), TransitionError> {
     let before = (scan.consumed_outpoints_root, scan.consumed_outpoints_count, scan.consumed_count);
-    r.reflect_block(scan, height, txs).map_err(|e| TransitionError::Live(height, e))?;
+    // The guest's `bitcoinPrevHash` is the block's own prev field and `bitcoinTipHash` its double SHA-256; both come
+    // from the verified, linked ancestry here, never from the reflection model.
+    let header = anc.headers(height, height).and_then(|v| v.first().copied()).ok_or(TransitionError::LiveBody(height))?;
+    let prev: Hash = header[4..36].try_into().map_err(|_| TransitionError::LiveBody(height))?;
+    let tip = anc.header_hash_at(height).ok_or(TransitionError::LiveBody(height))?;
+    r.reflect_linked_block(scan, height, &prev, &tip, txs).map_err(|e| TransitionError::Live(height, e))?;
     if (scan.consumed_outpoints_root, scan.consumed_outpoints_count, scan.consumed_count) != before {
         return Err(TransitionError::LiveTouchedConsumed(height));
     }
@@ -273,7 +285,7 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
                 if b.height > l {
                     verify_block(&hist_blocks, b).map_err(|_| TransitionError::LiveBody(b.height))?;
                     no_outpoint_spent_twice(b.height, &b.txs)?;
-                    reflect(reflector, &mut scan, b.height, &b.txs)?;
+                    reflect(reflector, anc, &mut scan, b.height, &b.txs)?;
                 }
             }
             a2.consumed_root = scan.consumed_outpoints_root;
@@ -298,7 +310,7 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
         for b in input.live {
             let sb = ScanBlock { height: b.height, txs: b.txs.clone(), witnesses: vec![] };
             verify_block(&live_blocks, &sb).map_err(|_| TransitionError::LiveBody(b.height))?;
-            reflect(reflector, &mut scan, b.height, &b.txs)?;
+            reflect(reflector, anc, &mut scan, b.height, &b.txs)?;
         }
     }
     if scan.height != t as u64 {

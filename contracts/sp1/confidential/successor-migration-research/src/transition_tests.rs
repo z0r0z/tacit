@@ -4,6 +4,10 @@
 #[path = "../../btc-pool-scan/tests/harness/mod.rs"]
 mod harness;
 
+/// Milestone 12.6D: live reflection bound to pinned reflection-ELF executions, on this module's world and settlement.
+#[path = "pinned_exec_tests.rs"]
+mod pinned_exec_tests;
+
 use super::*;
 use btc_pool_scan::{apply_with_policy, AggregatePolicy, ScanError};
 use crate::v2::{initialize_with_asset, V2Error, TEST_MAGIC, TEST_POOL_START};
