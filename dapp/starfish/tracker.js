@@ -8,6 +8,7 @@ import {
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3,
 } from '/starfish/tracker-core.js?cb=7dcaedcd';
+import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
 for (const u of ["/private-route.js?cb=b7fd5063","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
@@ -243,32 +244,27 @@ async function reader() {
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
 
-// ---- what this browser has read before. A landed block deeper than SAFE Ethereum blocks cannot change, so its landing, its checked lists, its time and its
-// gas are kept here and not asked for again; the next visit reads only what landed since, and draws the last picture at once while it does. Every kept block is
-// checked again against its committed hash when the rows are folded, so a kept entry can never show a block the chain did not land.
-const SAFE = 64, KEEP = 600, STORE = 'sft:v2:' + TRACKER.chain;
-const toJson = (x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? { $b: v.toString() } : v));
-const fromJson = (t) => JSON.parse(t, (_, v) => (v && typeof v === 'object' && typeof v.$b === 'string' && Object.keys(v).length === 1 ? BigInt(v.$b) : v));
-function restore() {
+// ---- what this browser has read before (tracker-store.js: IndexedDB, one record per block). A landed block deeper than SAFE Ethereum blocks cannot change, so its
+// landing, its checked lists, its time and its gas are kept and not asked for again, however long the history; the next visit reads only what landed since,
+// and draws the last picture at once while it does. Every kept block is checked again against its committed hash when the rows are folded, so a kept entry can
+// never show a block the chain did not land.
+const SAFE = 64;
+const store = openStore(TRACKER.chain, TRACKER.startBlock);
+async function restore() {
   try {
-    const k = fromJson(localStorage.getItem(STORE) || 'null');
+    const k = await store.load();
     if (!k || k.start !== TRACKER.startBlock || !Number.isInteger(k.safe)) return null;
-    for (const l of k.landed) S.landed.set(l.height, l);
-    for (const p of k.published) if (S.landed.has(p.height)) S.published.set(p.height, p);
-    for (const [b, t] of k.times) S.times.set(b, t);
-    for (const [tx, g] of k.gas) S.gas.set(tx, g);
+    for (const { l, p, t, g } of k.recs) {
+      S.landed.set(l.height, l);
+      if (p) S.published.set(l.height, p);
+      if (t != null) S.times.set(l.block, t);
+      if (g != null) S.gas.set(l.tx, g);
+    }
     S.scanned = Math.max(S.scanned, k.safe);
     return k.state || null;
   } catch { return null; }
 }
-function keep(B, state) {
-  try {
-    const safe = B - SAFE, landed = [...S.landed.values()].filter((l) => l.block <= safe), ok = new Set(landed.map((l) => l.height));
-    const published = [...S.published.values()].filter((p) => ok.has(p.height)).sort((a, b) => b.height - a.height).slice(0, KEEP);
-    const blocks = new Set(landed.map((l) => l.block)), txs = new Set(landed.map((l) => l.tx));
-    localStorage.setItem(STORE, toJson({ start: TRACKER.startBlock, safe: Math.max(TRACKER.startBlock - 1, safe), landed, published, times: [...S.times].filter(([b]) => blocks.has(b)), gas: [...S.gas].filter(([tx]) => txs.has(tx)), state }));
-  } catch {}
-}
+function keep(B, state) { store.save(S, B - SAFE, state).catch(() => {}); }
 
 async function logs(r, topics, from, to) {     // the ranges side by side, so a long history is one wait and not one per range
   const parts = [];
@@ -410,7 +406,6 @@ if (root) {
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
-    const kept = restore();
-    fromKept(kept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+    restore().then(fromKept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
   }
 }
