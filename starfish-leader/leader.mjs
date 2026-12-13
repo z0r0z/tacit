@@ -193,7 +193,7 @@ let txLock = Promise.resolve();
 const withTxLock = (fn) => { const r = txLock.then(fn); txLock = r.catch(() => {}); return r; };
 // (a call not mined is no longer silent: each 90 s it waits, a line names its nonce; and a failed read of its receipt is looked at again, never a reason to sign it twice)
 const stalled = (s) => log({ txStalled: { nonce: s.nonce, secs: s.secs, hashes: s.hashes.length }, ...(s.readError ? { receiptReadError: s.readError } : {}) });
-const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, keepPolling: true, onStall: stalled }));
+const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled }));
 // (within the lock: the hash leg's settlement and the landing, one after another with consecutive nonces)
 // (the V1 leader sends from this key too: a call whose nonce it took is signed again at the next one, not waited on)
 const sendNow = (to, data, { gas = null } = {}) => sendTx(rpc, KEY, to, data, { chainId, gas, giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled });
@@ -528,7 +528,10 @@ const payOut = async (key) => {
   // (an ETH payout runs the recipient's code, within the contract's stipend)
   const est = num(await rpc.call('eth_estimateGas', [{ from: me, to: BLOCKS, data: hexOf(data) }]));
   if (est > PAYOUT_GAS) throw new Error(`its payout takes ${est} gas, more than PAYOUT_GAS (${PAYOUT_GAS})`);
-  return (await withTxLock(() => sendTx(rpc, KEY, BLOCKS, data, { chainId, gas: payoutGas(est, { floor: PAYOUT_GAS_FLOOR, cap: PAYOUT_GAS }) }))).transactionHash;
+  // (the V1 leader sends from this key too and is not behind this lock: when it takes this call's nonce the call can never be mined, and the wait for it
+  // would hold the lock, and every settlement queued behind it, for minutes. `giveUpWhenNonceTaken` throws `nonceTaken` within seconds, the lock is
+  // released, and the ledger tries the payout again at the next nonce soon)
+  return (await withTxLock(() => sendTx(rpc, KEY, BLOCKS, data, { chainId, gas: payoutGas(est, { floor: PAYOUT_GAS_FLOOR, cap: PAYOUT_GAS }), giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled }))).transactionHash;
 };
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
 const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');
