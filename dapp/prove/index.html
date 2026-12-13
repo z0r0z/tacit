@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=649f2c4d">
+<link rel="modulepreload" href="/prove/app.js?cb=795ee481">
 <link rel="modulepreload" href="/relay-route.js?cb=e51cffc1">
 <link rel="modulepreload" href="/private-route.js?cb=b7fd5063">
 <link rel="modulepreload" href="/evm-pool-relays.js">
@@ -33,7 +33,7 @@
 <link rel="modulepreload" href="/prove/tabmine.js?cb=0a6eb274">
 <link rel="modulepreload" href="/prove/saltcore.js?cb=4167306b">
 <link rel="modulepreload" href="/prove/review.js?cb=23bfbd4a">
-<link rel="modulepreload" href="/prove/phase1.js?cb=c52086eb">
+<link rel="modulepreload" href="/prove/phase1.js?cb=9337d2dc">
 <link rel="modulepreload" href="/prove/chain.js?cb=57b315d8">
 <!-- preload:end -->
 <style>
@@ -1127,9 +1127,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </div>
       </section>
       <section class="panel side" id="phase1" aria-labelledby="h-phase1" data-card="phase1" hidden>
-        <p class="eyebrow"><span>Setup ceremony</span></p>
-        <h3 id="h-phase1">Help set up the next lock keys</h3>
-        <p class="hint">A public setup that the next Praxis proving key will rest on. One honest contribution anywhere in the chain is enough, so each one adds safety. <span id="phase1-about">Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back.</span> <a id="phase1-how" href="https://github.com/z0r0z/tacit/tree/main/ceremony-phase1" target="_blank" rel="noopener noreferrer">How it works</a></p>
+        <p class="eyebrow"><span id="phase1-kind">Setup ceremony · BLS12-381</span></p>
+        <h3 id="h-phase1">Add your randomness to the setup</h3>
+        <p class="hint"><span id="phase1-what">A public setup on BLS12-381, a stronger curve than the BN254 behind today's proofs. The Praxis lock keys and the private pool's keys are built on it. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.</span> <span id="phase1-about">Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back.</span> <a id="phase1-how" href="https://github.com/z0r0z/tacit/tree/main/ceremony-phase1" target="_blank" rel="noopener noreferrer">How it works</a></p>
         <div class="os" id="cer-pick" role="group" aria-label="Ceremony" hidden></div>
         <button class="btn" id="phase1-go" type="button" hidden></button>
         <p class="hint" id="phase1-say" aria-live="polite" hidden></p>
@@ -1282,6 +1282,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=649f2c4d"></script>
+<script type="module" src="/prove/app.js?cb=795ee481"></script>
 </body>
 </html>
