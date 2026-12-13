@@ -5,7 +5,7 @@ Status: design with tests, no deploy. Entry for [`docs/STUCK-TAC-BOUNTY.md`](STU
 - Code: [`contracts/sp1/confidential/provenance-voa/`](../contracts/sp1/confidential/provenance-voa) (own crate, path dependency on `cxfer-core`, not linked by any guest)
 - JS mirror: [`dapp/burn-deposit-voa.js`](../dapp/burn-deposit-voa.js), tested in [`tests/burn-deposit-voa.test.mjs`](../tests/burn-deposit-voa.test.mjs)
 - Parity vector: [`contracts/sp1/confidential/fixtures/voa_anchor_vector.json`](../contracts/sp1/confidential/fixtures/voa_anchor_vector.json)
-- Authentic long history: [`contracts/sp1/confidential/fixtures/voa_long_history.txt`](../contracts/sp1/confidential/fixtures/voa_long_history.txt), written by [`tests/gen-voa-long-history.mjs`](../tests/gen-voa-long-history.mjs)
+- Generated cryptographic long-history fixture: [`contracts/sp1/confidential/fixtures/voa_long_history.txt`](../contracts/sp1/confidential/fixtures/voa_long_history.txt), written by [`tests/gen-voa-long-history.mjs`](../tests/gen-voa-long-history.mjs)
 - Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs` (`--inventory` for one provider's notes, §9.6); break-even: [`tools/voa-breakeven.mjs`](../tools/voa-breakeven.mjs)
 - SP1 execution bench (research only): [`contracts/sp1/confidential/provenance-voa/bench/`](../contracts/sp1/confidential/provenance-voa/bench), results in §11
 - V2 moving-frontier successor (Phase 7 research): [`contracts/sp1/confidential/successor-migration-research/src/`](../contracts/sp1/confidential/successor-migration-research/src) (`v2.rs`, `ancestry.rs`, `transition.rs`, `recovery.rs`), Appendix B
@@ -100,8 +100,8 @@ or end-to-end settlement costs.
 
 **Validation evidence.**
 
-- The authentic 258-transfer fixture exercises checkpoint
-  verification and corrupted-witness rejection.
+- The generated 258-transfer cryptographic fixture exercises
+  checkpoint verification and corrupted-witness rejection.
 - Phase 6 independently reproduced 194 regression tests.
 - Phase 7 reports 258 total tests and a subsequent focused
   84-check validation. These counts overlap and are not
@@ -119,13 +119,30 @@ or end-to-end settlement costs.
   anchored header chain. The offline native regression
   passed in an operator-reported 41.15 seconds.
 
+- [Milestone 13 mainnet provenance regression](../contracts/sp1/confidential/provenance-voa/tests/mainnet_checkpoint/README.md):
+  258 authentic Bitcoin transfers across two bounded
+  checkpoints. Three native integration tests passed.
+  The terminal spend scan found no spend of the target
+  outpoint through its fixed historical cut.
+- [Milestone 14 mainnet pool regression](../contracts/sp1/confidential/btc-pool-scan/tests/mainnet_pool/README.md):
+  45 authentic provenance transfers, 157 consecutive
+  Bitcoin blocks and 708,209 transactions. One backed
+  shield and five pool spends produce one credited exit
+  under explicit historical state assumptions. Both native
+  integration tests passed in 6.43 seconds.
+
 Phase 10 is negative recovery evidence: valid historical
 pool-exit proof evidence alone cannot authorize recovery.
+Milestone 14 provides a complementary positive historical
+backing regression, not recovery authorization.
 
 **Limitations.** This is a tested design, not a deployed
-recovery mechanism. Independent historical pool backing,
-nullifier freshness, positive exit eligibility, wrapped
-aggregate verification, and production reflection,
+recovery mechanism. Milestone 14 demonstrates historical
+backing and nullifier freshness for a bounded mainnet
+interval, assuming an empty initial shared Ethereum
+consumed set and an external Bitcoin terminal anchor.
+Exhaustive historical replay, authenticated exit eligibility,
+wrapped aggregate verification, and production reflection,
 Ethereum, relay and settlement authentication remain open.
 
 The consumed-outpoint state is not a Bitcoin UTXO set.
@@ -605,7 +622,8 @@ returns.
 
 - **Not value-weighted.** Every share is a share of notes.
 - **Kernels and range proofs are not re-verified by the indexer.** It classifies transactions and follows spends.
-  The crate's tests verify the cryptography on the authentic fixture, not on mainnet notes.
+  Separate native regressions verify cryptography on selected authentic mainnet provenance and pool histories
+  (Milestones 13 and 14). These regressions do not cryptographically validate the entire measured population.
 - **The frontier hook is not measured.** The index does not record which spent notes were once tracked, so it
   cannot count histories that would stop at a tracked note. Shorter walks from that hook are not in these figures.
 - **Not comparable with the bounty's count.** The bounty counted 230 of 4,546 unspent notes over the limit on
@@ -668,7 +686,7 @@ transfers but share all but 1,782 of them (a 96% reduction), 4,971 inserts and a
    verification are not measured, and the per-transfer cost of multi-input, multi-output transfers is not either.
 3. **Coverage is measured in notes, not value.** §9 measures it on mainnet; the frontier hook's effect and the
    value of stranded notes stay unmeasured.
-7. **Fixture size.** The authentic fixture is 357 KB (258 range proofs of 591 bytes, hex). It can be regenerated
+7. **Fixture size.** The generated cryptographic fixture is 357 KB (258 range proofs of 591 bytes, hex). It can be regenerated
    with the script; the range prover is randomized, so a regenerated fixture differs byte for byte and verifies
    just the same.
 8. **CI scope.** `tools/run-js-suites.mjs` runs only suites that touch worker or relay code, so the JS parity test
@@ -1487,8 +1505,11 @@ paths and invalid spending inclusion paths are rejected.
 The offline regression demonstrates why a valid historical
 withdrawal must not automatically authorize recovery.
 
-Historical pool-wide backing, nullifier freshness and
-positive recovery eligibility remain unproven.
+This Phase 10 regression does not establish historical
+pool-wide backing or nullifier freshness. Milestone 14
+separately demonstrates both for a bounded historical
+interval under explicit state assumptions. Positive recovery
+eligibility remains unproven.
 Recovery authorization remains disabled.
 
 See [fixture documentation](../contracts/sp1/confidential/btc-pool-fold/tests/fixtures/phase10-historical-exit/README.md).
@@ -1557,3 +1578,63 @@ are available in
 
 No production guest, contract, verifying key or external
 dependency changes are required for this regression.
+
+## Authentic historical backed pool exit (Milestone 14)
+
+The native A2 scanner was exercised against 157 consecutive Bitcoin
+blocks, from pool activation at height 969026 through a fixed
+historical terminal at height 969182.
+
+| Evidence | Result |
+| --- | --- |
+| Complete Bitcoin blocks | 157 |
+| Bitcoin transactions authenticated | 708,209 |
+| Shield provenance transfers | 45 |
+| Producer transactions including etch | 46 |
+| Accepted shields | 1 |
+| Accepted internal spends | 4 |
+| Credited exits | 1 |
+| Native integration regressions | 2 passed, 0 failed |
+| Native test execution | 6.43 seconds |
+
+The provenance checkpoint is applied immediately before shield block
+969148, after all preceding blocks have been processed. Every producer
+predates the shield. The regression verifies absence of the shield
+input before checkpoint insertion, authenticated membership afterward,
+and preservation of the block cursor.
+
+The existing A2 scanner derives decisions from complete authenticated
+blocks rather than trusting the preliminary event inventory.
+Witness planning shares the scanner's carrier parser.
+
+The historical exit is:
+
+`f0bc06434201cd037874ec53907ab59f45091e9b8bd74fe82c8ece7a1851607d:0`
+
+It occurs at height 969170. The regression verifies its VOA membership,
+consumed-set nonmembership, fresh nullifiers, absence of the TAC backing
+latch and Bitcoin nonspending through height 969182.
+
+The terminal Bitcoin block hash is:
+
+`000000000000000000009e27f2e39ab29331136e2c995671931be94fbcace4f6`
+
+Adversarial coverage includes skipped blocks, corrupted backing
+membership, invalid nullifier insertion, direct rejection of corrupted
+proof data by the pinned Halo2 verifier, separate BIP141 rejection of
+the mutated carrier, and scanner rollback.
+
+This is a conditional historical backing result. The Bitcoin terminal
+is externally anchored and the initial shared Ethereum consumed set
+is assumed empty. It establishes neither current UTXO status nor
+provider ownership, authenticated cross-chain settlement or recovery
+eligibility. Recovery authorization remains disabled.
+
+The regression uses existing native verifiers and introduces no
+production changes or dependencies. The compact evidence, reconstruction
+script, checksums and execution report are available in the
+[mainnet pool regression directory](../contracts/sp1/confidential/btc-pool-scan/tests/mainnet_pool/).
+
+All 157 framed block checksums were reproduced from cached authenticated
+raw blocks. Fresh network acquisition through the bundled reconstruction
+script was not separately exercised.
