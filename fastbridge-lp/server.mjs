@@ -166,6 +166,12 @@ const config = {
     minConfsFor: (v) => confs.reduce((n, [from, c]) => (BigInt(v) >= from ? c : n), confs[0][1]),
   },
 };
+if (C.stuckPolicy?.enabled === true) {
+  if (PAIR || TETH || C.stuckPolicy.isolated !== true) throw new Error('stuckPolicy requires an isolated TAC provider');
+  const { makeProviderLineage } = await import('./lib/lineage.mjs');
+  config.stuckPolicy = { enabled: true, isolated: true, pricing: C.stuckPolicy.pricing,
+    vet: makeProviderLineage({ base: C.stuckPolicy.workerBase || process.env.TACIT_WORKER_BASE || 'https://api.tacit.finance', network, assetId: String(C.btcAsset).replace(/^0x/, ''), maxDepth: C.stuckPolicy.maxDepth ?? 512 }) };
+}
 if (TETH) {
   // only a lock the reflection will fold is paid for (dapp/fastbridge-teth.js), and the ad says so, so a page picks notes that pass
   config.anyTac = false;

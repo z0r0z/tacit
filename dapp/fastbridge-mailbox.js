@@ -29,7 +29,7 @@ export const gatewayOf = (claimPriv) => gatewayKeys(bytesToHex(hmac(sha256, scal
 // ── the user's side ──
 
 // `claimPub`: the provider the page chose, so the board takes the request for that provider's ad alone.
-export function makeMailboxCall({ board, gateway, claimPub = null, now, pollMs = 1500, timeoutMs = 45000, sleep = sleepMs, clock = () => Date.now() }) {
+export function makeMailboxCall({ board, gateway, claimPub = null, now, pollMs = 1500, timeoutMs = 75000, sleep = sleepMs, clock = () => Date.now() }) {
   return async (method, path, body) => {
     const sealed = await sealRequest(gateway, { method, path, body: body === undefined ? null : body }, now ? { now } : undefined);
     const { id } = await (claimPub ? board.post(gateway, sealed.bytes, claimPub) : board.post(gateway, sealed.bytes));
@@ -65,7 +65,7 @@ export async function readProviders({ board, now = () => Math.floor(Date.now() /
 // `concurrency`: how many requests are answered at once. One at a time, a slow request (a lock judged against explorers, a status read) held every
 // request behind it, the board's queue for the provider filled to its limit of 64, and the board turned new requests away with a 503
 // ("the provider has all the requests it takes") on 2026-11-12 while a dozen pages polled.
-export function makeMailboxServer({ board, keys, handle, signReply, now = () => Math.floor(Date.now() / 1000), pollMs = 2000, concurrency = 6, log = () => {}, handleMs = 60000, stuckMs = 180000, clock = () => Date.now() }) {
+export function makeMailboxServer({ board, keys, handle, signReply, now = () => Math.floor(Date.now() / 1000), pollMs = 2000, concurrency = 6, log = () => {}, handleMs = 70000, stuckMs = 180000, clock = () => Date.now() }) {
   const gw = bytesToHex(keys.pub);
   const seen = new Map();
   let after = 0, boot = null, busy = false, busySince = 0, timer = null;
