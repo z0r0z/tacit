@@ -77,6 +77,7 @@ func NewClient(o ClientOptions) *Client {
 		TLSHandshakeTimeout:   30 * time.Second,
 		ExpectContinueTimeout: 5 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConnsPerHost:   16,
 	}
 	return &Client{
 		o:      o,
@@ -613,12 +614,21 @@ func (c *Client) download(ctx context.Context, url, path string, size int64, sha
 	}
 	if sum != sha {
 		os.Remove(part)
+		os.Remove(part + ".done")
 		return fmt.Errorf("the downloaded file hashes to %s, not the coordinator's %s", sum, sha)
 	}
 	return os.Rename(part, path)
 }
 
 func (c *Client) downloadOnce(ctx context.Context, url, part string, size int64, label string) error {
+	if size >= dlParallelMin && streamCount() > 1 {
+		err := c.downloadParallel(ctx, url, part, size, label)
+		if !errors.Is(err, errNoRange) {
+			return err
+		}
+		os.Remove(part + ".done") // the coordinator does not serve ranges: one connection, from the start
+		os.Remove(part)
+	}
 	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return err
