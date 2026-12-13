@@ -906,6 +906,38 @@ async function register(wallet) {
   registered.add(key);
   return { address, short, registered: true, ...posted };
 }
+// TAC Move recovery is opt-in. Deriving a box must never advance the shared
+// counter or replace the address cached by newBox. Values are token base units.
+async function scanTacBoxes({ wallet, info }, start, active) {
+  if (!Number.isSafeInteger(start) || start < 0 || start > 0xffffffff - 4) throw new RangeError('Invalid box range');
+  const optional = async (f) => { try { return await f(); } catch { return null; } };
+  const quantity = async (to, data) => {
+    const value = await read(to, data);
+    if (typeof value !== 'string' || !/^0x[0-9a-f]{64}$/i.test(value)) throw new Error('Invalid balance');
+    return BigInt(value);
+  };
+  // Never query an unknown V1 deployment or interpret a failed lookup as zero.
+  const live = await optional(async () => {
+    const [chain, token] = await Promise.all([readAddress(info.boxes, '2a92ee8b'), readAddress(info.boxes, '5d0b5bdb')]); // LIVE(), LIVE_TAC()
+    return /^0x[0-9a-f]{40}$/.test(chain) && chain !== hex(ZERO20) && token === info.tac ? chain : null;
+  });
+  const rows = [];
+  for (let index = start; index < start + 5; index++) {
+    if (!active()) break;
+    const address = hex(wallet.boxAt(index, 2));
+    const [held, owed, deployed] = await Promise.all([
+      optional(() => quantity(info.tac, '0x70a08231' + addr(address))), // balanceOf(address)
+      live ? optional(() => quantity(live, '0xdf18e047' + addr(address))) : null, // owed(address)
+      optional(async () => {
+        const code = await cfg.getCode(address);
+        return typeof code === 'string' && /^0x([0-9a-f]{2})*$/i.test(code) ? code.length > 2 : null;
+      }),
+    ]);
+    rows.push({ index, address, held, owed, deployed });
+  }
+  return rows;
+}
+
 function adapter(root) {
   const rootKey = keyOf(root);
   let wallet = null;
@@ -923,6 +955,7 @@ function adapter(root) {
     ready,
     address: async () => (await use()).address(),
     shortAddress: async () => (await use()).shortAddress(),
+    scanTacBoxes: async (start = 0, active = () => true) => scanTacBoxes(await ready, start, active),
     // a Move deposit box is kept per asset and handed out again until the user asks for a new one: a second press does not burn another index
     newBox: async (asset, fresh = false) => {
       const w = await use(), id = Number(asset), short = w.shortAddress(), key = `tacit-v2-box:${short}:${id}`;

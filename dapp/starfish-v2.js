@@ -398,7 +398,40 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><p class="v2-account-copy">New money and private sends use v2. Your earlier balance stays withdrawable, and a move is public on chain.</p><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the v2 chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? exodusPanel() : resignable() ? '<small>Sign once to open your v2 account and prepare recovery.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Sign in with a v2 key to prepare recovery.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
   };
-  const renderMain = () => {
+  // Keep discovery separate from the active Move address and discard it on account or tab changes.
+  let search = null;
+  const currentSearch = (s) => search === s && enabled() && ui.mode === 'move' && ui.asset.id === 2 && binding() === s.wallet;
+  const scanBoxes = async () => {
+    const wallet = binding();
+    if (ui.mode !== 'move' || ui.asset.id !== 2 || !wallet?.scanTacBoxes || search?.busy) return;
+    const s = search ??= { wallet, rows: [] };
+    if (!currentSearch(s)) return;
+    s.busy = true;
+    s.failed = false;
+    renderMain(false);
+    try {
+      const rows = await wallet.scanTacBoxes(s.rows.length, () => currentSearch(s));
+      if (currentSearch(s)) s.rows.push(...rows);
+    } catch { s.failed = true; }
+    finally { s.busy = false; if (currentSearch(s)) renderMain(false); }
+  };
+  const boxPanel = () => {
+    if (search && !currentSearch(search)) search = null;
+    if (ui.mode !== 'move' || ui.asset.id !== 2 || !binding()?.scanTacBoxes) return '';
+    const rows = search?.rows || [], start = rows.length;
+    const amount = (v) => v === null ? 'unavailable' : formatUnits(v, 18, 18) + ' TAC';
+    const details = rows.filter(r => r.held !== 0n || r.owed !== 0n || r.deployed !== false).map(r =>
+      `<li>Box ${r.index} · <code style="overflow-wrap:anywhere">${esc(r.address)}</code><br>Held here ${amount(r.held)} · V1 owes ${amount(r.owed)}${r.deployed === null ? ' · Code check unavailable' : r.deployed ? ' · Contract deployed' : ''}</li>`).join('');
+    const partial = rows.some(r => [r.held, r.owed, r.deployed].includes(null));
+    return `<section class="v2-note"><strong>Find earlier TAC boxes</strong>
+      <p>Each check shares five addresses with Ethereum RPC providers, who may link them. This only checks existing balances and V1 credits. No funds move.</p>
+      <div role="status">${start ? `Checked boxes 0–${start - 1}. ${partial ? 'Some reads failed. Unknown balances may still hold funds.' : !details ? 'No TAC or V1 credit found in this range.' : ''}` : ''}
+      ${details ? `<ul>${details}</ul>` : ''}${search?.failed ? 'Check failed. Try again.' : ''}</div>
+      <button type="button" class="v2-link" data-v2-scan-boxes ${search?.busy ? 'disabled' : ''}>${search?.busy ? 'Checking…' : `Check TAC boxes ${start}–${start + 4}`}</button>
+      ${search ? '<button type="button" class="v2-link" data-v2-clear-boxes>Clear results</button>' : ''}</section>`;
+  };
+  // Discovery redraws must not trigger pending-spend reconciliation.
+  const renderMain = (refreshWallet = true) => {
     if (!ui.root) return;
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
@@ -419,14 +452,14 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>New ETH goes here.</h2></div><span class="v2-mark" aria-hidden="true">✦</span></div><div class="v2-mode" role="tablist" aria-label="v2 action"><button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Shield</button><button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send</button><button type="button" role="tab" aria-selected="${ui.mode === 'move'}" data-v2-mode="move">Move in</button></div><div class="v2-form"><label class="v2-field"><span>Asset</span><select id="v2-asset">${V2_ASSETS.map((x) => `<option value="${x.key}"${x.key === a.key ? ' selected' : ''}>${esc(x.symbol)} · ${esc(x.name)}</option>`).join('')}</select></label><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}${boxPanel()}</div><p class="v2-public">A move to v2 is public on chain. Exits remain available.</p><div class="v2-btc-note"><b>Bitcoin is coming to v2.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
       progressTimer = setTimeout(() => { progressTimer = null; render(); }, 60_000);
       progressTimer?.unref?.();
     }
-    refresh();
+    if (refreshWallet) refresh();
   };
   // Brings the v2 key back for a sign-in that lacks it, with one more signature: true once the page holds it.
   const signAgain = async () => {
@@ -553,6 +586,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     finally { ui.busy = false; render(); }
   };
   const onClick = (e) => {
+    if (e.target.closest?.('[data-v2-scan-boxes]')) { scanBoxes(); return; }
+    if (e.target.closest?.('[data-v2-clear-boxes]')) { search = null; renderMain(false); return; }
     if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }

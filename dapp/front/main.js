@@ -55,8 +55,8 @@ import { actCsv, ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, a
 import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
-import { createV2Ui, v2Enabled } from '/starfish-v2.js?cb=29f9bac3';
-import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=760d8f42';
+import { createV2Ui, v2Enabled } from '/starfish-v2.js?cb=910da534';
+import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=41c7a8ed';
 import('/private-route.js?cb=9754e5fb').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); (globalThis.__tacitV2 ||= {}).routeFetch ||= m.v2RouteFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
@@ -3356,6 +3356,7 @@ configureV2Wallet({
   resolveTacit1: v2RegistrantOf,
   keccak: keccak_256,
   read: (to, data) => ethCall(to, data),
+  getCode: (address) => rpc('eth_getCode', [address, 'latest'], rpcsOf(Number(globalThis.__tacitV2?.chainId || 1))),
   // the same read from up to four endpoints one by one, each answer or null: the v2 wallet picks the rate to build on by what it builds (deposit: the lowest; send and exit: the answers must agree, starfish-v2-wallet.js chainPool)
   readEach: async (to, data) => (await Promise.allSettled(rpcsOf(Number(globalThis.__tacitV2?.chainId || 1)).slice(0, 4).map((u) => ethCall(to, data, {}, 'latest', [u])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
   readAt: (to, data, block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => ethCall(to, data, {}, block, rpcsOf(Number(chainId))),
