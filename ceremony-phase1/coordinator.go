@@ -168,9 +168,10 @@ type ticket struct {
 	Supporter string   `json:"supporter,omitempty"`
 	Signals   []string `json:"signals,omitempty"`
 	lastSeen  time.Time
-	partBusy  bool // a part of a chunked upload is arriving (parts.go)
-	uploading bool // the upload's body is arriving
-	verifying bool // the whole body arrived and is being checked: the slot's cap waits (up to verifyGrace)
+	partBusy  bool   // a part of a chunked upload is arriving (parts.go)
+	uploading bool   // the upload's body is arriving
+	abortBody func() // ends the body read of the upload that is arriving (a retry from the same slot takes over from a connection that went quiet)
+	verifying bool   // the whole body arrived and is being checked: the slot's cap waits (up to verifyGrace)
 	// progress of a claimed slot (restored as done after a restart, so a restart never drops a slot)
 	served        int64 // bytes of the head sent to this slot's token
 	uploadStarted bool
@@ -1100,6 +1101,7 @@ func (c *Coordinator) Queue() []QueueEntry {
 
 // beginUpload: the slot is the caller's, claimed, not already uploading, and the upload is exactly the head's size.
 func (c *Coordinator) beginUpload(tok string, length int64) (*ticket, time.Time, error) {
+	c.takeOverStaleUpload(tok)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state.Closed {
@@ -1131,6 +1133,35 @@ func (c *Coordinator) beginUpload(tok string, length int64) (*ticket, time.Time,
 	return t, t.Claimed.Add(c.slotCap()), nil
 }
 
+// takeOverStaleUpload: the slot holder sends a new upload while its earlier one is still arriving. A connection that dropped (a phone's wifi, a
+// router) can stay open on this side for minutes, and the retry used to be refused as "already in progress" until it ended, so a contributor's tool
+// gave up on a slot with hours left. The retry comes from the holder of the token, so it is the holder's own earlier request that is cut off: its read
+// is ended and the new upload starts as soon as the old handler lets go (a few seconds at most). An upload whose whole body arrived (being checked)
+// is left alone.
+func (c *Coordinator) takeOverStaleUpload(tok string) {
+	c.mu.Lock()
+	t, i := c.findL(tok)
+	var abort func()
+	if t != nil && i == 0 && t.uploading && !t.verifying {
+		abort = t.abortBody
+	}
+	c.mu.Unlock()
+	if abort == nil {
+		return
+	}
+	c.logf("upload: %s sent a new upload; the earlier one that went quiet is cut off", short(tok))
+	abort()
+	for n := 0; n < 100; n++ {
+		time.Sleep(100 * time.Millisecond)
+		c.mu.Lock()
+		gone := !t.uploading
+		c.mu.Unlock()
+		if gone {
+			return
+		}
+	}
+}
+
 // bodyDone: the whole upload arrived; while it is checked the slot's cap waits (up to verifyGrace).
 func (c *Coordinator) bodyDone(t *ticket) {
 	c.mu.Lock()
@@ -1140,7 +1171,7 @@ func (c *Coordinator) bodyDone(t *ticket) {
 
 func (c *Coordinator) endUpload(t *ticket) {
 	c.mu.Lock()
-	t.uploading, t.verifying = false, false
+	t.uploading, t.verifying, t.abortBody = false, false, nil
 	t.lastSeen = c.clock()
 	c.expireL()
 	c.mu.Unlock()

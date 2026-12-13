@@ -226,6 +226,9 @@ func (c *Coordinator) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.endUpload(t)
 	rc := http.NewResponseController(w)
+	c.mu.Lock()
+	t.abortBody = func() { _ = rc.SetReadDeadline(time.Now()) }
+	c.mu.Unlock()
 	_ = rc.SetReadDeadline(until)
 	_ = rc.SetWriteDeadline(until.Add(verifyGrace + 5*time.Minute)) // the check after the upload waits its turn and takes a minute or two
 	f, err := os.CreateTemp(c.Dir, "upload-*")
