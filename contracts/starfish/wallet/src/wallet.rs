@@ -524,6 +524,20 @@ impl Wallet {
         self.deposit_of(record, fee, n, refund)
     }
 
+    /// Read-only body lookup for browser recovery. Bound the work per call, including misses.
+    #[cfg(any(feature = "wasm", test))]
+    pub(crate) fn lookup_deposit(&self, record: &[u8; DEPOSIT_LEN], fees: &[u64], start: u64, count: u32) -> Result<Option<(u64, u64)>, &'static str> {
+        if fees.is_empty() || count == 0 || fees.len() > 64 / count as usize {
+            return Err("supply 1 to 64 fee and nonce combinations");
+        }
+        let end = start.checked_add(u64::from(count)).ok_or("deposit nonce range overflows")?;
+        let (_, _, _, amount) = Self::record_parts(record).ok_or("invalid deposit record")?;
+        if amount == 0 {
+            return Err("zero deposit amount");
+        }
+        Ok(self.locate(record, fees, start..end))
+    }
+
     /// The fee and nonce of the wallet's deposit `record` names, among `fees` and `nonces`.
     fn locate(&self, record: &[u8; DEPOSIT_LEN], fees: &[u64], nonces: Range<u64>) -> Option<(u64, u64)> {
         let (asset, shares, body, amount) = Self::record_parts(record)?;
