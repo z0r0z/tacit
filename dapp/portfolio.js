@@ -10,7 +10,7 @@ const rank = (r) => { const i = FIRST.indexOf(r.key); return i < 0 ? FIRST.lengt
 
 export function placeOf(it) {
   const k = it.key;
-  if (/^lpf?-/.test(k) || k === 'pubf') return 'lp';
+  if (/^(lpf?|publ)-/.test(k) || k === 'pubf') return 'lp';
   if (EARNED.has(k)) return 'earned';
   if (k === 'loans') return 'owed';
   if (ON_BITCOIN.test(k)) return 'bitcoin';
@@ -25,6 +25,26 @@ function noteOf(it, place) {
   if (typeof m !== 'string') return m || '';
   if (place === 'bitcoin') return m.replace(/^Secret Sats, private on Bitcoin$/, 'Secret Sats').replace(/^(?:bridged to|on) Bitcoin(?: · )?/, '');
   return m.replace(/^(?:private|public)(?: on this device)?(?:,\s*|\s+(?=on )|$)/, '');
+}
+
+// The liquidity a wallet holds in a vault token's markets, the Precision pools the vault page lists (dapp/vault/pools.js): one row for each pool it
+// has shares in, worth its part of both sides in the pool's quote, the vault's token counted at its peg (one of the quote), the way the page counts
+// that token held loose. `pools`: what was read of each, { pool, vault: 'usd' | 'eth', synthIs0, r0, r1, supply, mine }. A row's key is `publ-`
+// and the pool's address, so it is liquidity and never a public token; a pool whose vault tracks no asset here has no peg and is left out.
+const MARKET = {
+  usd: { label: 'TACD / USDC', icons: ['tk-tacd', 'tk-usdc'], kind: 'usd', unit: 'USDC', dec: 6, max: 2 },
+  eth: { label: 'TACE / ETH', icons: ['tk-tace', 'tk-eth'], kind: 'eth', unit: 'ETH', dec: 18, max: 4 },
+};
+export function marketRows(pools) {
+  const out = [];
+  for (const p of pools || []) {
+    const m = MARKET[p.vault];
+    if (!m || !(p.supply > 0n) || !(p.mine > 0n)) continue;
+    const [tok, quote] = p.synthIs0 ? [p.r0, p.r1] : [p.r1, p.r0], scale = 10n ** BigInt(18 - m.dec);
+    out.push({ key: `publ-${p.pool.toLowerCase()}`, icons: m.icons, label: m.label, kind: m.kind, unit: m.unit, dec: m.dec, max: m.max,
+      v: p.mine * (quote * scale + tok) / (p.supply * scale), noDelta: true, show: true, href: `/vault/#v=${p.vault}&pools`, meta: 'public', where: 'public' });
+  }
+  return out;
 }
 
 // `usd(row)`: what a row is worth in dollars, null when it is not counted or not known; `amount(v, dec, max)` writes an amount;
