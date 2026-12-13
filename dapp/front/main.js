@@ -32,7 +32,7 @@ import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
-import { PLACES, portfolio, byAsset, marketRows } from '/portfolio.js?cb=2fec8037';
+import { PLACES, portfolio, byAsset, marketRows } from '/portfolio.js?cb=c816c39b';
 import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=a9d5dc44';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
@@ -8690,7 +8690,7 @@ async function loadPaid(who, force = false) {
   const logs = await rpc('eth_getLogs', [{ address: ADDR.precisionFarm, topics: [REWARD_PAID, '0x' + who.slice(2).toLowerCase().padStart(64, '0')], fromBlock: '0x' + FARM_FIRST_BLOCK.toString(16), toBlock: 'latest' }], LOG_RPCS);
   if (S.address === who) FARM.paid = { who, at: Date.now(), v: logs.reduce((t, l) => t + BigInt(l.data), 0n) };
 }
-// The liquidity the wallet holds in the vault tokens' markets, the Precision pools the vault page lists (dapp/vault/pools.js). `marketPools`: each pool the
+// The liquidity the wallet holds itself: in the TAC / ETH pool (shares not in the farm) and in the vault tokens' markets, the Precision pools the vault page lists (dapp/vault/pools.js). `marketPools`: each pool the
 // factory holds for TACD or TACE whose other side is the asset that token tracks (USDC, ether), and which side the token is, found again every few minutes.
 // `loadMarkets`: the wallet's shares in each, with the pool's reserves. readFarms starts it and does not wait for it, so the farm card is drawn as soon
 // as the farm is read; portfolio.js marketRows makes the Portfolio's rows from `MKT.held`, kept only for the addresses it was read for (`MKT.who`), and
@@ -8723,9 +8723,13 @@ async function loadMarkets() {
   if (!holders.length) { Object.assign(MKT, { who: null, held: null, failed: null }); return; }
   const current = () => my === MKT.seq && mktWho().join() === who;
   try {
-    const pools = await marketPools(), per = 3 + holders.length;
-    const r = pools.length ? await multicall(pools.flatMap((m) => [{ to: m.pool, data: SEL.reserve0 }, { to: m.pool, data: SEL.reserve1 }, { to: m.pool, data: SEL.totalSupply }, ...holders.map((a) => ({ to: m.pool, data: SEL.balanceOf + addrWord(a) }))])) : [];
-    if (r.some((x) => !x)) throw new Error('a market did not answer');
+    // the vault tokens' markets, and the TAC / ETH pool (a fixed address: its shares left out of the farm are the wallet's own, whichever of the holders keeps them)
+    const pools = [...await marketPools(), { vault: 'tac', pool: ADDR.precisionPool }], per = 3 + holders.length;
+    const calls = pools.flatMap((m) => [{ to: m.pool, data: SEL.reserve0 }, { to: m.pool, data: SEL.reserve1 }, { to: m.pool, data: SEL.totalSupply }, ...holders.map((a) => ({ to: m.pool, data: SEL.balanceOf + addrWord(a) }))]);
+    const blkAt = calls.push({ to: ADDR.multicall, data: SEL.blockNumber }) - 1;
+    // as the farm read does: a node behind the newest block this page has seen is asked again, so shares just added on the vault page show
+    const { r } = await readFrom(seenFloor(), async (block, fresh) => { const r = await multicall(calls, block, fresh ? notLight() : RPCS); return { r, at: r[blkAt] ? Number(wordAt(r[blkAt], 0)) : null }; });
+    if (r.slice(0, blkAt).some((x) => !x)) throw new Error('a market did not answer');
     const w = (i) => wordAt(r[i], 0);
     const held = pools.map((m, i) => ({ ...m, r0: w(i * per), r1: w(i * per + 1), supply: w(i * per + 2), mine: holders.reduce((a, _, h) => a + w(i * per + 3 + h), 0n) }));
     if (!current()) return;
@@ -10639,8 +10643,7 @@ function dashItems() {
     }
   }
   { const x = FARM.precision; if (x && S.address && x.who === S.address && x.staked > 0n) out.push({ key: 'pubf', icons: ['tk-tac', 'tk-eth'], ring: true, label: 'TAC / ETH', unit: 'ETH', dec: 18, max: 4, v: x.mine.eth * 2n, noDelta: true, show: true, open: 'farm/public', meta: 'public, farming' }); }
-  // liquidity the wallet holds itself: the pool's shares it keeps out of the farm, and its shares in the vault tokens' markets
-  { const x = FARM.precision; if (x && S.address && x.who === S.address && x.lp > 0n && x.supply > 0n) out.push({ key: 'publ-tac', kind: 'eth', icons: ['tk-tac', 'tk-eth'], label: 'TAC / ETH', unit: 'ETH', dec: 18, max: 4, v: x.lp * x.r0 / x.supply * 2n, noDelta: true, show: true, open: 'farm/public', meta: 'public, LP only', where: 'public, not farmed' }); }
+  // liquidity the wallet holds itself, out of the farm: its shares in the TAC / ETH pool and in the vault tokens' markets (loadMarkets)
   if (MKT.who && MKT.who === mktWho().join()) out.push(...marketRows(MKT.held));
   { const rw = s ? spendable('rtac') : 0n, ww = wtacHere();
     if (rw > 0n || ww > 0n) out.push({ key: 'rtac', icon: 'tk-tac', label: 'wTAC', unit: 'wTAC', dec: 18, max: 2, v: rw * (big(FARM.program?.unitScale) || E10) + ww, show: true, open: 'farm',

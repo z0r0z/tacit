@@ -22,6 +22,7 @@ const between = (from, to) => {
 const run = (src, scope, expose) => new Function('scope', `with (scope) { ${src}\nreturn { ${expose} }; }`)(new Proxy(scope, { has: (t, k) => typeof k === 'string' && k in t }));
 
 const loadSrc = between('function marketPools() {', 'const loadFarms = (force');
+const readFromSrc = between('async function readFrom(', '\n}\n') + '\n}\n';
 const stateSrc = between('const MKT = {', 'const mktWho') + between('const mktWho', '\n');
 const SEL = Object.fromEntries([...between('const SEL = {', '\n};').matchAll(/(\w+): '([0-9a-f]{8})'/g)].map((m) => [m[1], m[2]]));
 const POOLS_JS = readFileSync(path.join(here, '..', 'dapp', 'vault', 'pools.js'), 'utf8');
@@ -30,19 +31,21 @@ const hex = (n) => BigInt(n).toString(16).padStart(64, '0');
 const addr = (n) => '0x' + n.toString(16).padStart(40, '0');
 const word = (a) => a.toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const ZERO = addr(0), E18 = 10n ** 18n;
-const ADDR = { marketFactory: addr(0xf), tacd: addr(0xd), tace: addr(0xe), usdc: addr(0xc) };
+const ADDR = { marketFactory: addr(0xf), tacd: addr(0xd), tace: addr(0xe), usdc: addr(0xc), precisionPool: addr(0x300), multicall: addr(0x3ca) };
 const ME = addr(0xa1), ALSO = addr(0xa2);
 // the chain: a TACD / USDC market (USDC first), a TACD market against some other token, a TACE / ETH market (ether first), a TACE / ETH market with a hook,
 // and a listed pool that does not answer for its tokens
 const P_USD = addr(0x101), P_ODD = addr(0x102), P_ETH = addr(0x103), P_HOOK = addr(0x104), P_BAD = addr(0x105);
 const SIDES = { [P_USD]: [ADDR.usdc, ADDR.tacd], [P_ODD]: [addr(0x77), ADDR.tacd], [P_ETH]: [ZERO, ADDR.tace], [P_HOOK]: [ZERO, ADDR.tace, addr(0x99)], [P_BAD]: null };
-const POOL = { [P_USD]: { r0: 100n * 10n ** 6n, r1: 300n * E18, supply: 10n * E18 }, [P_ETH]: { r0: 6n * E18, r1: E18 / 20n, supply: 60n * E18 } };
+const POOL = { [P_USD]: { r0: 100n * 10n ** 6n, r1: 300n * E18, supply: 10n * E18 }, [P_ETH]: { r0: 6n * E18, r1: E18 / 20n, supply: 60n * E18 }, [ADDR.precisionPool]: { r0: 10n * E18, r1: 40000n * E18, supply: 100n * E18 } };
 
-function world({ who = { wallet: ME, acct: { address: ALSO } }, broken = null, listed = { [ADDR.tacd]: [P_USD, P_ODD], [ADDR.tace]: [P_ETH, P_HOOK, P_BAD] }, hold = false } = {}) {
-  const log = { reads: 0, slices: [], gates: [] }, clock = { t: 1_800_000_000_000 };
-  const shares = { [P_USD]: { [ME]: E18 }, [P_ETH]: { [ME]: 20n * E18, [ALSO]: 10n * E18 } };
-  const multicall = async (calls) => {
+function world({ who = { wallet: ME, acct: { address: ALSO } }, broken = null, listed = { [ADDR.tacd]: [P_USD, P_ODD], [ADDR.tace]: [P_ETH, P_HOOK, P_BAD] }, hold = false, floor = 0, heads = [] } = {}) {
+  const log = { reads: 0, slices: [], gates: [], blocks: [] }, clock = { t: 1_800_000_000_000 }, chain = { head: 1000 };
+  const shares = { [P_USD]: { [ME]: E18 }, [P_ETH]: { [ME]: 20n * E18, [ALSO]: 10n * E18 }, [ADDR.precisionPool]: { [ALSO]: 5n * E18 } };
+  // `heads`: the block each read of the shares is answered at, in turn (a node that is behind answers at an older one)
+  const multicall = async (calls, block = 'latest') => {
     log.reads++;
+    if (calls.some((c) => c.data.startsWith(SEL.reserve0))) log.blocks.push(block);
     const out = calls.map(({ to, data }) => {
       const sel = data.slice(0, 8), arg = (i) => '0x' + data.slice(8 + 64 * i + 24, 8 + 64 * (i + 1));
       if (broken === sel) return null;
@@ -57,6 +60,7 @@ function world({ who = { wallet: ME, acct: { address: ALSO } }, broken = null, l
       if (sel === SEL.reserve1) return '0x' + hex(POOL[to].r1);
       if (sel === SEL.totalSupply) return '0x' + hex(POOL[to].supply);
       if (sel === SEL.balanceOf) return '0x' + hex(shares[to]?.[arg(0)] ?? 0n);
+      if (sel === SEL.blockNumber) return '0x' + hex(heads.length ? heads.shift() : chain.head);
       return '0x' + hex(0);
     });
     // `hold`: a read of the shares waits until the test lets it answer (what it answers is fixed when it is asked)
@@ -64,11 +68,11 @@ function world({ who = { wallet: ME, acct: { address: ALSO } }, broken = null, l
     return out;
   };
   const scope = {
-    Date: { now: () => clock.t }, ADDR, SEL, ZERO, multicall, S: { wallet: who.wallet, acct: who.acct }, dashed: 0,
+    Date: { now: () => clock.t }, ADDR, SEL, ZERO, multicall, RPCS: ['a'], notLight: () => ['b'], seenFloor: () => floor, sleep: () => Promise.resolve(), S: { wallet: who.wallet, acct: who.acct }, dashed: 0,
     addrWord: word, word: (v) => hex(v), wordAt: (h, i) => BigInt('0x' + String(h).replace(/^0x/, '').slice(i * 64, i * 64 + 64)), strip: (h) => String(h).replace(/^0x/, ''),
   };
   scope.dashSoon = () => { scope.dashed++; };
-  const fns = run(stateSrc + '\n' + loadSrc, scope, 'MKT, marketPools, loadMarkets, mktWho');
+  const fns = run(readFromSrc + '\n' + stateSrc + '\n' + loadSrc, scope, 'MKT, marketPools, loadMarkets, mktWho');
   return { ...fns, scope, log, clock, shares };
 }
 const tick = () => new Promise((r) => setImmediate(r));
@@ -99,9 +103,29 @@ test('the shares of the wallet and of the account behind it are read and added u
   assert.deepEqual(w.MKT.held, [
     { vault: 'usd', pool: P_USD, synthIs0: false, r0: 100n * 10n ** 6n, r1: 300n * E18, supply: 10n * E18, mine: E18 },
     { vault: 'eth', pool: P_ETH, synthIs0: false, r0: 6n * E18, r1: E18 / 20n, supply: 60n * E18, mine: 30n * E18 },
+    { vault: 'tac', pool: ADDR.precisionPool, r0: 10n * E18, r1: 40000n * E18, supply: 100n * E18, mine: 5n * E18 },
   ]);
   assert.equal(w.MKT.failed, null);
   assert.equal(w.scope.dashed, 1, 'and the page is drawn again');
+});
+
+test('the TAC / ETH pool\'s shares are the wallet\'s whichever of the two holds them, and are read when no vault market is listed', async () => {
+  const w = world({ listed: {} });
+  await w.loadMarkets();
+  assert.deepEqual(w.MKT.held.map((m) => [m.vault, m.mine]), [['tac', 5n * E18]], 'the account holds them, the wallet does not');
+  w.shares[ADDR.precisionPool][ME] = 2n * E18;
+  await w.loadMarkets();
+  assert.equal(w.MKT.held[0].mine, 7n * E18, 'both are added up');
+});
+
+test('a node that is behind the newest block this page has seen is asked again, and the shares are the newer answer', async () => {
+  const w = world({ floor: 1000, heads: [990] });
+  await w.loadMarkets();
+  assert.equal(w.log.blocks.length, 2, 'the shares were read twice');
+  assert.equal(w.log.blocks[0], 'latest');
+  const fine = world({ floor: 1000 });
+  await fine.loadMarkets();
+  assert.equal(fine.log.blocks.length, 1, 'a node that is not behind is asked once');
 });
 
 test('the markets are found once and kept for five minutes: a read after that is one request', async () => {

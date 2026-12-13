@@ -125,14 +125,17 @@ ok('nothing held is no groups', portfolio([], {}).length === 0 && portfolio(null
     { pool: '0xDDD', vault: 'eth', synthIs0: false, r0: E18, r1: E18, supply: E18, mine: 0n },                          // none held
     { pool: '0xEEE', vault: 'eth', synthIs0: false, r0: 0n, r1: 0n, supply: 0n, mine: 0n },                             // never opened
     { pool: '0xFFF', vault: 'btc', synthIs0: false, r0: E18, r1: E18, supply: E18, mine: E18 },                         // no peg to count it at
+    { pool: '0x111', vault: 'tac', r0: 10n * E18, r1: 40000n * E18, supply: 100n * E18, mine: E18 },                    // a hundredth of the TAC / ETH pool: twice 0.1 ETH
   ]);
-  ok('a market row for each pool the wallet has shares in, and none for the rest', mk.map((r) => r.key).join() === 'publ-0xaaa,publ-0xbbb,publ-0xccc');
+  ok('a market row for each pool the wallet has shares in, and none for the rest', mk.map((r) => r.key).join() === 'publ-0xaaa,publ-0xbbb,publ-0xccc,publ-tac');
+  ok('the TAC / ETH pool is worth twice its ether, says it is not farmed, and opens the farm page', mk[3].v === E18 / 5n && mk[3].kind === 'eth' && mk[3].label === 'TAC / ETH'
+    && mk[3].where === 'public, not farmed' && mk[3].open === 'farm/public' && !mk[3].href && placeOf(mk[3]) === 'lp');
   ok('worth its part of both sides in the quote, the vault token at its peg', mk[0].v === 3025n * E18 / 1000n && mk[0].dec === 18 && mk[0].kind === 'eth'
     && mk[1].v === 40n * U6 && mk[1].dec === 6 && mk[1].kind === 'usd' && mk[2].v === 15n * U6);
   ok('named by its pair, and it opens the vault page at its markets', mk[0].label === 'TACE / ETH' && mk[1].label === 'TACD / USDC' && mk[0].href === '/vault/#v=eth&pools' && mk[1].href === '/vault/#v=usd&pools');
   ok('nothing read is no rows', marketRows([]).length === 0 && marketRows(null).length === 0);
 
-  const loose = row('publ-tac', E18 / 5n, { kind: 'eth', unit: 'ETH', meta: 'public, LP only', where: 'public, not farmed', open: 'farm/public' });
+  const loose = mk.pop();   // the TAC / ETH pool's row, as the page makes it
   const farmed = row('pubf', 8n * E18 / 10n, { unit: 'ETH', meta: 'public, farming', ring: true, open: 'farm/public' });
   const worth = (r) => (r.kind === 'usd' ? Number(r.v) / 10 ** r.dec : Number(r.v) / 10 ** r.dec * 3400);
   const pub = by(portfolio([farmed, loose, ...mk], { usd: worth, amount }));
