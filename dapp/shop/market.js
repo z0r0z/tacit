@@ -2,7 +2,7 @@
 // its history. What it shows is worked out in shop/market-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history.
 import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=e825a8ff';
 import { floorBest } from '/shop/offers.js?cb=3c93be10';
-import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=1cb569b0';
+import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, marketLine, activeRows, RANGES, rangeDays, cleanPoints, pickPoints, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=a82e897d';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -23,6 +23,16 @@ const CSS = `
 .mk-stats dd + dd { margin-top: 2px; }
 @media (max-width: 640px) { .mk-stats { grid-template-columns: 1fr 1fr; } .mk { padding: 12px 10px 10px; } }
 .mk.compact .mk-stats > div { padding: 6px 9px; }
+.mk.quiet { padding: 4px 2px 2px; border: 0; background: none; margin: 10px 0 2px; }
+.mk-line { margin: 0; font-size: 13px; color: var(--mute); display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.mk-line b { color: var(--ink); font-weight: 500; }
+.mk-up { color: #2f9e5b; font-size: 10px; margin-right: -2px; }
+.mk-fold > summary { list-style: none; cursor: pointer; }
+.mk-fold > summary::-webkit-details-marker { display: none; }
+.mk-fold > summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+.mk-more { margin-left: 4px; font-size: 11.5px; color: var(--mute); opacity: .8; }
+.mk-more::after { content: ' \\25BE'; }
+.mk-fold[open] .mk-more::after { content: ' \\25B4'; }
 .mk-tab { width: 100%; margin: 12px 0 0; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .mk-tab th { text-align: left; font-weight: 400; font-size: 11px; color: var(--mute); padding: 0 6px 4px 0; }
 .mk-tab td { padding: 6px 6px 6px 0; border-top: 1px solid var(--hair); vertical-align: top; }
@@ -61,7 +71,7 @@ const CSS = `
 export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () => true, rootEl = document, nowSec = () => Math.floor(Date.now() / 1000), fetchJson = null, setTimer = setTimeout }) {
   const get = fetchJson || (async (url) => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json());
   const TAC_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>', ETH_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>';
-  const M = { data: null, at: 0, busy: false, hist: {}, days: 7, host: null, sig: '', hover: null };
+  const M = { data: null, at: 0, busy: false, hist: {}, days: 7, host: null, sig: '', hover: null, open: false };
   try { const st = document.createElement('style'); st.textContent = CSS; document.head.append(st); } catch { /* unstyled, still readable */ }
   try { const c = JSON.parse(sessionStorage.getItem(SS_KEY) || 'null'); if (c && nowSec() - c.saved < 600) M.data = cleanMarket(c.j); } catch { /* none */ }
   const tacUsd = () => prices()?.tacUsd || null, ethUsd = () => prices()?.ethUsd || null;
@@ -93,7 +103,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   const priceCell = (wei, eth) => (weiOf(wei) ? `<dd>${eth ? ETH_MARK : TAC_MARK}${esc(priceText(wei, eth ? 4 : 2))} ${eth ? 'ETH' : 'TAC'}${usd(wei, eth) ? `<em>≈ ${esc(usd(wei, eth))}</em>` : ''}</dd>` : `<dd class="q">${DASH} ${eth ? 'ETH' : 'TAC'}</dd>`);
   const winCell = (label, win) => {
     const t = windowText(win);
-    if (t.none) return `<div><dt>${label}</dt><dd class="q">No sales yet</dd></div>`;
+    if (t.none) return '';                                              // nothing sold in the window: nothing to say
     return `<div><dt>${label}</dt><dd>${esc(t.count)} ${t.count === '1' ? 'sale' : 'sales'}</dd>${t.tac !== DASH ? `<dd>${TAC_MARK}${esc(t.tac)} TAC</dd>` : ''}${t.eth !== DASH ? `<dd>${ETH_MARK}${esc(t.eth)} ETH</dd>` : ''}${t.count === DASH ? `<dd class="q">${DASH}</dd>` : ''}</div>`;
   };
   function offersFor(addr) {
@@ -107,7 +117,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     return `<div><dt>Best offer</dt>${bits.length ? bits.join('') : '<dd class="q">None yet</dd>'}</div>`;
   };
   function lastCell(row) {
-    if (!row.last) return `<div><dt>Last sale</dt><dd class="q">No sales yet</dd></div>`;
+    if (!row.last) return '';
     const v = vsFloor(row.last, row.floor);
     return `<div><dt>Last sale</dt>${priceCell(row.last.price, row.last.eth)}<dd><small${v ? ' title="The last sale price against the cheapest listing now, in the same currency"' : ''}>${esc(agoText(row.last.at))}${v ? ` · ${esc(v.text)}` : ''}</small></dd></div>`;
   }
@@ -119,18 +129,22 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
         <div><dt>Listed</dt><dd>${listed === null ? DASH : esc(String(listed))}</dd></div>${offerCell(row.c)}${lastCell(row)}
         ${winCell('24 h', row.sales24h)}${winCell('7 d', row.sales7d)}</dl>`;
   }
+  // The all-collections view: one quiet line of what sold (the last 24 h, else the week) with a breakdown that opens on a tap, and only the collections that sold. A collection with
+  // nothing sold has no row (its chip is above), and a window with no sales is a dash, not a sentence about what has not happened. Nothing sold in a week: no section at all.
+  const cellWin = (w) => { const x = windowText(w); return x.none || x.count === DASH ? DASH : `${esc(x.count)}${x.tac !== DASH ? `<small>${esc(x.tac)} TAC</small>` : ''}${x.eth !== DASH ? `<small>${esc(x.eth)} ETH</small>` : ''}`; };
   function tableFor(d) {
-    const t = totals(d.collections);
-    const rows = d.collections.map((r) => {
+    const line = marketLine(totals(d.collections)), rows = activeRows(d.collections);
+    if (!line) return '';
+    const head = `<span class="mk-up" aria-hidden="true">&#9650;</span><b>${esc(String(line.count))} sold</b> ${esc(line.when)}${line.volume ? ` · ${esc(line.volume)} traded` : ''}`;
+    if (!rows.length) return `<p class="mk-line">${head}</p>`;
+    const body = rows.map((r) => {
       const tacF = r.floor.tac, ethF = r.floor.eth;
-      const s = windowText(r.sales24h), s7 = windowText(r.sales7d);
       return `<tr><td><button type="button" data-mk-kind="${esc(r.key)}" aria-label="Show ${esc(r.name)}">${esc(r.name)}</button></td>
         <td>${tacF ? `${esc(priceText(tacF))} TAC` : DASH}${ethF ? `<small>${esc(priceText(ethF, 4))} ETH</small>` : ''}</td>
-        <td>${r.listed ?? DASH}</td><td>${s.none ? '<small>No sales yet</small>' : s.count === DASH ? DASH : `${esc(s.count)}${s.tac !== DASH ? `<small>${esc(s.tac)} TAC</small>` : ''}${s.eth !== DASH ? `<small>${esc(s.eth)} ETH</small>` : ''}`}</td>
-        <td class="opt">${s7.none ? '<small>No sales yet</small>' : s7.count === DASH ? DASH : `${esc(s7.count)}${s7.tac !== DASH ? `<small>${esc(s7.tac)} TAC</small>` : ''}${s7.eth !== DASH ? `<small>${esc(s7.eth)} ETH</small>` : ''}`}</td></tr>`;
+        <td>${r.listed ?? DASH}</td><td>${cellWin(r.sales24h)}</td><td class="opt">${cellWin(r.sales7d)}</td></tr>`;
     }).join('');
-    return `<div class="mk-h"><h3>Market</h3><span>${esc(String(t.listed))} listed · ${esc(String(t.sales24h.count))} ${t.sales24h.count === 1 ? 'sale' : 'sales'} in 24 h</span></div>
-      <table class="mk-tab"><caption class="sr" hidden>Collections</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Listed</th><th scope="col">24 h</th><th scope="col" class="opt">7 d</th></tr></thead><tbody>${rows}</tbody></table>`;
+    return `<details class="mk-fold" data-mk-fold${M.open ? ' open' : ''}><summary class="mk-line">${head}<span class="mk-more">By collection</span></summary>
+      <table class="mk-tab"><caption class="sr" hidden>Collections that sold</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Listed</th><th scope="col">24 h</th><th scope="col" class="opt">7 d</th></tr></thead><tbody>${body}</tbody></table></details>`;
   }
   function chartFor(row) {
     const h = M.hist[`${row.c}:${M.days}`], ranges = `<div class="mk-r" role="group" aria-label="Chart range">${RANGES.map(([n, t]) => `<button type="button" data-mk-days="${n}" aria-pressed="${M.days === n}">${t}</button>`).join('')}</div>`;
@@ -193,6 +207,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     tip.textContent = pointText(p);
   }
   function wire(el) {
+    el.addEventListener('toggle', (e) => { if (e.target?.matches?.('[data-mk-fold]')) M.open = e.target.open; }, true);       // kept open across a redraw
     el.addEventListener('click', (e) => {
       const day = e.target.closest?.('[data-mk-days]'), kb = e.target.closest?.('[data-mk-kind]');
       if (day) { M.days = rangeDays(day.dataset.mkDays); redraw(); }
@@ -234,7 +249,7 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     if (sig === M.sig) return;
     M.sig = sig; M.hover = null;
     const html = markup(kind);
-    el.innerHTML = html ? `<section class="mk${kind === 'all' ? '' : ' compact'}" aria-label="Market${row ? ` for ${esc(row.name)}` : ''}">${html}</section>` : '';
+    el.innerHTML = html ? `<section class="mk${kind === 'all' ? ' quiet' : ' compact'}" aria-label="Market${row ? ` for ${esc(row.name)}` : ''}">${html}</section>` : '';
   }
   // a card's history row: what it sold for, when the shop sold it (empty for any other row)
   function saleTag(x) {
