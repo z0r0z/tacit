@@ -341,3 +341,19 @@ test('the prober never connects to a private address', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.0.1', '172.20.0.1', '169.254.169.254', '100.64.0.1', '::1', 'fe80::1', 'fd00::1', '::ffff:10.0.0.1', '0.0.0.0', 'x']) assert.equal(publicIp(ip), false, ip);
   for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111']) assert.equal(publicIp(ip), true, ip);
 });
+
+test('registrations recheck capacity and endpoint ownership after probing', async () => {
+  const nodes = { 'one.example': { kind: 'eth', o: {} }, 'two.example': { kind: 'eth', o: {} } };
+  const register = (s, n, ...hosts) => {
+    const endpoints = hosts.map((host) => ({ kind: 'eth', url: 'https://' + host + '.example', roles: ['eth-reads'] }));
+    return post(s, '/nodes/ad', adFor(n, { endpoints })).then((r) => r.code);
+  };
+  const { s } = svcWith(nodes, { maxEndpoints: 1 });
+  assert.equal(await register(s, 1, 'one'), 200);
+  assert.equal(await register(s, 1, 'one', 'two'), 503);
+  assert.equal(await register(s, 1, 'two'), 200, 'replacement fits at capacity');
+  const last = svcWith(nodes, { maxEndpoints: 1 }).s;
+  assert.deepEqual((await Promise.all([register(last, 1, 'one'), register(last, 2, 'two')])).sort(), [200, 503]);
+  const shared = svcWith(nodes, { maxEndpoints: 2 }).s;
+  assert.deepEqual((await Promise.all([register(shared, 1, 'one'), register(shared, 2, 'one')])).sort(), [200, 409]);
+});
