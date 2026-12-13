@@ -384,24 +384,112 @@ func (c *Client) Contribute(ctx context.Context) (*Receipt, string, error) {
 		return nil, "", err
 	}
 	est := EstimateContribute(slot.Size)
-	c.o.Log(fmt.Sprintf("contributing: fresh randomness, discarded when this program exits (rough estimate for this machine: %s)", est.Round(time.Minute)))
-	stop := c.ticker("contributing", est)
-	hash, err := Contribute(in, out)
-	stop()
-	if err != nil {
-		return nil, "", err
-	}
-	os.Remove(in)
-	c.o.Log("your contribution hash: " + hash)
-	if err := c.lostErr(); err != nil {
-		return nil, hash, err
-	}
-	r, err := c.upload(ctx, out, hash, slot)
+	c.o.Log(fmt.Sprintf("contributing: fresh randomness, discarded when this program exits (rough estimate for this machine: %s); the upload starts as the file is made", est.Round(time.Minute)))
+	r, hash, err := c.contributeAndUpload(ctx, in, out, slot)
 	if err != nil {
 		return nil, hash, err
 	}
 	c.finished()
 	return r, hash, nil
+}
+
+// contributeAndUpload makes the contribution and uploads it at the same time: the new file is written front to back and its size is
+// the head's, so the upload follows the file as it grows. A turn then takes about as long as the slower of the two steps, not both.
+// The contribution's hash is the SHA-256 of the bytes written (so the receipt must name it), and a dropped upload starts again from
+// the first byte of the same file while it is still being written.
+func (c *Client) contributeAndUpload(ctx context.Context, in, out string, slot Slot) (*Receipt, string, error) {
+	n, err := Domain(in)
+	if err != nil {
+		return nil, "", err
+	}
+	size := ShapeSize(n, 32)
+	expires, err := time.Parse(time.RFC3339, slot.Expires)
+	if err != nil {
+		expires = time.Now().Add(14 * time.Hour)
+	}
+	g := NewGrowing()
+	type made struct {
+		hash string
+		err  error
+	}
+	madeCh := make(chan made, 1)
+	go func() {
+		hash, err := ContributeStreamTail(in, out, 0, g)
+		if err == nil {
+			os.Remove(in)
+			c.o.Log("your contribution hash: " + hash)
+		}
+		madeCh <- made{hash, err}
+	}()
+	var fin *made
+	poll := func() *made {
+		select {
+		case m := <-madeCh:
+			fin = &m
+		default:
+		}
+		return fin
+	}
+	stopAll := func() { g.Abort() }
+
+	for attempt := 0; ; attempt++ {
+		if err := g.WaitFirst(ctx); err != nil {
+			stopAll()
+			return nil, "", err
+		}
+		gr := g.Reader(nil)
+		r, again, err := c.uploadBody(ctx, gr, size, func(k func()) { gr.keepalive = k }, fmt.Sprintf("contributing and uploading phase1-%d", slot.Index+1), expires)
+		gr.Close()
+		if m := poll(); m != nil && m.err != nil {
+			return nil, "", m.err
+		}
+		if err == nil {
+			// the file is complete; its writer is finishing (the last flush, the rename)
+			if fin == nil {
+				select {
+				case m := <-madeCh:
+					fin = &m
+				case <-ctx.Done():
+					return nil, "", ctx.Err()
+				}
+			}
+			if fin.err != nil {
+				return nil, "", fin.err
+			}
+			return r, fin.hash, checkReceipt(r, c.o.CoordinatorKey, fin.hash, fin.hash, slot.SHA256, slot.Index)
+		}
+		if ctx.Err() != nil {
+			stopAll()
+			return nil, "", ctx.Err()
+		}
+		// the answer may have been lost after the coordinator took it: possible once the whole file is written and its hash known
+		if m := poll(); m != nil && m.err == nil {
+			if r := c.findReceipt(ctx, m.hash); r != nil {
+				c.o.Log("the upload was accepted (found in the transcript)")
+				return r, m.hash, checkReceipt(r, c.o.CoordinatorKey, m.hash, m.hash, slot.SHA256, slot.Index)
+			}
+		}
+		hashNow := ""
+		if m := poll(); m != nil && m.err == nil {
+			hashNow = m.hash
+		}
+		if !again || attempt >= 5 || time.Now().After(expires) {
+			stopAll()
+			return nil, hashNow, fmt.Errorf("the contribution was refused: %w", err)
+		}
+		if lost := c.lostErr(); lost != nil {
+			stopAll()
+			return nil, hashNow, lost
+		}
+		d := time.Duration(5*(attempt+1)) * time.Second
+		c.o.Log(fmt.Sprintf("upload: %v; trying again in %s", err, d))
+		select {
+		case <-ctx.Done():
+			stopAll()
+			return nil, "", ctx.Err()
+		case <-time.After(d):
+		}
+	}
 }
 
 // UploadFile is the offline path: in is the head the contribution was made on (with contribute-file), out the
@@ -549,15 +637,24 @@ func (c *Client) uploadOnce(ctx context.Context, out string, slot Slot, expires 
 	if err != nil {
 		return nil, false, err
 	}
+	return c.uploadBody(ctx, f, st.Size(), nil, fmt.Sprintf("uploading phase1-%d", slot.Index+1), expires)
+}
+
+// uploadBody sends size bytes from src as the contribution. follow, when set, is told how to count a wait for more bytes as
+// progress (src is a contribution still being written).
+func (c *Client) uploadBody(ctx context.Context, src io.Reader, size int64, follow func(keepalive func()), label string, expires time.Time) (*Receipt, bool, error) {
 	rctx, cancel := context.WithDeadline(ctx, expires.Add(20*time.Minute))
 	defer cancel()
-	p := c.progress(fmt.Sprintf("uploading phase1-%d", slot.Index+1), st.Size(), 0)
-	body := newStallReader(&progressReader{f, p}, 90*time.Second, cancel)
+	p := c.progress(label, size, 0)
+	body := newStallReader(&progressReader{src, p}, 90*time.Second, cancel)
+	if follow != nil {
+		follow(body.touch)
+	}
 	req, err := http.NewRequestWithContext(rctx, "PUT", c.base+"/api/upload", body)
 	if err != nil {
 		return nil, false, err
 	}
-	req.ContentLength = st.Size()
+	req.ContentLength = size
 	req.Header.Set("Content-Type", "application/octet-stream")
 	c.mu.Lock()
 	req.Header.Set(TokenHeader, c.token)
@@ -799,6 +896,9 @@ func (s *stallReader) Read(b []byte) (int, error) {
 }
 
 func (s *stallReader) stop() { s.t.Stop() }
+
+// touch counts as progress: the body is waiting for the contribution to make more, which is not a stalled connection.
+func (s *stallReader) touch() { s.t.Reset(s.d) }
 
 // ticker prints the time spent on a step with no progress of its own, against an estimate.
 func (c *Client) ticker(label string, est time.Duration) func() {
