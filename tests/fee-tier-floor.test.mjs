@@ -1,6 +1,7 @@
 // getFeeRate's floor follows what the recent blocks actually take, and feeFor's per-transaction floor drops from 500 to 150 sats only when the rate is under 1 sat/vB.
 // 2026-11-16: every block took transactions at 0.12 sat/vB, mempool.space's recommended fees said 1, and a withdraw was quoted 1,480 sats for a carrier the relay paid 379 for.
 // Each scenario runs in its own process (getFeeRate caches per module load).      node tests/fee-tier-floor.test.mjs
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 

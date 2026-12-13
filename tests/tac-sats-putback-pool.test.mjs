@@ -18,6 +18,8 @@ globalThis.__TACIT_NO_INIT__ = true;
 globalThis.localStorage.setItem('tacit-network-v1', 'mainnet');
 
 const T = await import('../dapp/tacit.js');
+const privateRoute = await import('../dapp/private-route.js');
+privateRoute.ROUTE.api.gateway = ''; // This test stubs Bitcoin fetch; do not route it through the live gateway.
 const secret = await import('../dapp/sats/secret.js');
 const bp = await import('../worker/src/btc-shielded-pool.js');
 const { makeShieldInputResolver } = await import('../worker-relay/src/lib/btc-pool-transparent.js');

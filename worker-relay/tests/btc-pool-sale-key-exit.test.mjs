@@ -49,6 +49,7 @@ const server = createServer(R.r.wrap((req, res) => { res.writeHead(404); res.end
 server.keepAliveTimeout = 0;
 await new Promise((ok) => server.listen(0, ok));
 globalThis.__TACIT_BTC_POOL_RELAY_MAINNET__ = `http://127.0.0.1:${server.address().port}`;
+globalThis.__TACIT_BTC_POOL_RELAY_FETCH__ = (...args) => globalThis.fetch(...args);
 const secret = await import('../../dapp/sats/secret.js');
 const { pool } = secret;
 globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, 0, ...a);       // the page's polling, at once

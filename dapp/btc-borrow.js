@@ -94,7 +94,8 @@ const notLock = (txid) => { notLocks().add(txid); try { localStorage.setItem(NOT
 const sentence = (s) => `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
 
 export function makeLoans({ sha256, hmac, secp, bytesToHex, hexToBytes, pubHex, noteRecovery = () => import('/cbtc-note-recovery.js'), redeemModule = () => import('/cbtc-redeem.js?cb=d457834a'),
-  lockModule = () => import('/cbtc-lock-mint.js?cb=10950636'), deployments = () => import('/confidential-deployments.js') }) {
+  lockModule = () => import('/cbtc-lock-mint.js?cb=5af095a8'), deployments = () => import('/confidential-deployments.js'),
+  route = null }) {   // `route`: the page's reads of the key's own address and transactions, and its broadcast, through the private route (dapp/esplora-route.js esploraBtcRoute), or a function that gives it
   async function positions() {
     const { makeCdpPositionStore } = await import('/confidential-secret-store.js');
     return makeCdpPositionStore({ sha256, hmac, secp, curveOrder: secp.CURVE.n });
@@ -187,8 +188,8 @@ export function makeLoans({ sha256, hmac, secp, bytesToHex, hexToBytes, pubHex, 
   }
 
   async function lockMaker(t, priv, skip = []) {
-    const [lm, dep] = await Promise.all([lockModule(), deployments()]);
-    return { lm: lm.makeCbtcLockMint({ priv, pool: t.pool, cbtcAsset: t.pool.CBTC_ZK_ASSET_ID, hrp: 'bc', excludeOutpoints: [...dep.listProtectedOutpoints(), ...skip] }), dep };
+    const [lm, dep, via] = await Promise.all([lockModule(), deployments(), typeof route === 'function' ? route() : route]);
+    return { lm: lm.makeCbtcLockMint({ priv, pool: t.pool, cbtcAsset: t.pool.CBTC_ZK_ASSET_ID, hrp: 'bc', route: via, excludeOutpoints: [...dep.listProtectedOutpoints(), ...skip] }), dep };
   }
   // A lock is two Bitcoin transactions, and the first holds the lock's sats until the second spends it. Both are signed before
   // either is sent and kept in this browser under the key until Bitcoin has the second, so a lock cut short between the two (a closed

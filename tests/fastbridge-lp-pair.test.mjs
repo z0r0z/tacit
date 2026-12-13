@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pairConfig, pairFeed, satsConfsFor, pairReverseOptions, satsInventory, isPair, PAIR } from '../fastbridge-lp/lib/pair.mjs';
 import { applyEnv } from '../fastbridge-lp/lib/env-config.mjs';
-import { SATS_ASSET, ETH_ASSET } from '../dapp/fastbridge-pair.js';
+import { SATS_ASSET, ETH_ASSET, confsForSats } from '../dapp/fastbridge-pair.js';
 import { makeFlatFee, flatCeiling } from '../fastbridge-lp/lib/flatfee.mjs';
 import { makeQuoter } from '../dapp/fastbridge-provider.js';
 import { memStore } from './lib/fastbridge-world.mjs';
@@ -33,6 +33,12 @@ test('the Render config is a valid pair config on the Render disk, priced from w
   assert.equal(C.port, 10000);
   assert.deepEqual([C.quote.minAmount, C.quote.maxAmount, C.quote.feeBps, C.quote.flatFee], ['120000', '1000000', 20, '800']);
   assert.equal(C.reverse.enabled, false);
+  // the user claims in the pool within two hours of the block that confirmed its lock, and the Bitcoin refund still opens long after (checked against the timelock below)
+  assert.deepEqual([C.policy.evmWindowSecs, C.policy.minClaimSecs, C.policy.claimSlackSecs, C.csvBlocks, C.policy.minCsv], [7200, 3600, 7200, 144, 72]);
+  // two confirmations from 250,000 sats
+  assert.deepEqual(C.policy.confs, [['0', 1], ['250000', 2], ['10000000', 3], ['100000000', 6]]);
+  // the other way keeps its own window (the provider's lock is refunded on its own timelock, sized for it)
+  assert.equal(pairReverseOptions(pairConfig({ ...R, reverse: { ...R.reverse, enabled: true } }), { rate: () => null }).evmWindowSecs, 14400);
   // reverse terms are in pool ETH units (1e-8 ETH)
   const rv = pairConfig({ ...R, reverse: { ...R.reverse, enabled: true } }).reverse;
   assert.deepEqual([rv.minAmount, rv.maxAmount, rv.feeBps, rv.flatFee, rv.maxOpen, rv.maxSats, rv.lockFeeReserve], ['4000000', '25000000', 20, '30000', 2, '1000000', '2000']);
@@ -54,7 +60,7 @@ test('the Render config is a valid pair config on the Render disk, priced from w
 test('defaults fill what is left out, and a value that is not valid stops the process in a sentence', () => {
   const C = pairConfig({ pair: PAIR, policy: {} });
   assert.deepEqual([C.quote.minAmount, C.quote.maxAmount, C.quote.feeBps, C.quote.flatFee, C.quote.validSecs], ['50000', '5000000', 30, '1000', 300]);
-  assert.deepEqual(C.policy.confs, [['0', 1], ['1000000', 2], ['10000000', 3], ['100000000', 6]]);
+  assert.deepEqual(C.policy.confs, [['0', 1], ['250000', 2], ['10000000', 3], ['100000000', 6]]);
   assert.throws(() => pairConfig({ pair: PAIR, quote: { minAmount: '19999' } }), /quote\.minAmount \(sats\) must be at least 20000/);
   assert.throws(() => pairConfig({ pair: PAIR, quote: { minAmount: 'abc' } }), /must be a whole number/);
   assert.throws(() => pairConfig({ pair: PAIR, quote: { feeBps: 501 } }), /quote\.feeBps must be 0 to 500/);
@@ -93,10 +99,17 @@ test('a feed whose sources disagree gives no price, so the provider quotes nothi
   assert.equal(feed.rate(), null);
 });
 
-test('the confirmations schedule is in sats: one under 0.01 BTC, two, three and six above', () => {
+test('the confirmations schedule is in sats: one under 250,000, two, three and six above, the same as the page\'s', () => {
   const f = satsConfsFor(example.policy.confs);
-  assert.deepEqual([0n, 999_999n, 1_000_000n, 9_999_999n, 10_000_000n, 99_999_999n, 100_000_000n].map((v) => f(v)), [1, 1, 2, 2, 3, 3, 6]);
+  const at = [0n, 249_999n, 250_000n, 999_999n, 1_000_000n, 9_999_999n, 10_000_000n, 99_999_999n, 100_000_000n];
+  assert.deepEqual(at.map((v) => f(v)), [1, 1, 2, 2, 2, 2, 3, 3, 6]);
   assert.equal(satsConfsFor(null)(500_000_000n), 6, 'the default schedule');
+  // the page says (and, ETH for BTC, waits for) the same counts as the provider's default schedule and the Render config
+  const R = JSON.parse(readFileSync(new URL('../fastbridge-lp/config.btc-eth.render.json', import.meta.url), 'utf8'));
+  for (const g of [satsConfsFor(null), satsConfsFor(R.policy.confs)]) assert.deepEqual(at.map((v) => g(v)), at.map((v) => confsForSats(v)));
+  // the reverse quote names what the user's page will wait for
+  const o = pairReverseOptions(pairConfig({ ...example, reverse: { ...example.reverse, enabled: true } }), { rate: () => null });
+  assert.deepEqual([249_999n, 250_000n].map((v) => o.minConfsFor(v)), [1, 2]);
 });
 
 test('the reverse options carry the price as a function of the feed, the sats ceiling, and the confirmations the user wants on the provider\'s lock', () => {
@@ -109,7 +122,7 @@ test('the reverse options carry the price as a function of the feed, the sats ce
   live = null;
   assert.equal(o.quote.rate(), null, 'the price follows the feed, and is none when the feed has none');
   assert.deepEqual([o.maxLocked, o.maxOpen, o.csvBlocks, o.lockFeeReserve], [5_000_000n, 2, 96, '20000']);
-  assert.deepEqual([999_999n, 1_000_000n, 10_000_000n, 100_000_000n].map((v) => o.minConfsFor(v)), [1, 2, 3, 6]);
+  assert.deepEqual([249_999n, 250_000n, 1_000_000n, 10_000_000n, 100_000_000n].map((v) => o.minConfsFor(v)), [1, 2, 2, 3, 6]);
 });
 
 test('the reverse inventory is the coins of the dedicated address, each with its value as its amount', async () => {

@@ -160,10 +160,12 @@ export function makeSealedGateway({ secret, handle, prefix, now = () => Math.flo
 // would share one small allowance. With `isolate` an envelope from a listed forwarder is counted under an address made for it alone: the forwarder already limits
 // each person it carries (FORWARDER_RATE_PER_MIN), and this gateway limits the forwarder's envelopes (below), so the keeper's own limits then bind a caller, not a crowd.
 // An address that is not a listed forwarder keeps its own.
-// `bulk`: { carried: [[method, pattern]…], perMin, burst, allPerMin, allBurst, sender(req) }: reads that are many by nature (a page walking a history) and so should not use the allowance the
+// `bulkClock`: () => milliseconds, the clock of the two `bulk` buckets (the wall clock when absent).
+// `bulk`: { carried: [[method, pattern]…], perMin, burst, allPerMin, allBurst, sender(req), cost?(request) }: reads that are many by nature (a page walking a history) and so should not use the allowance the
 // writes need. An envelope that holds nothing but these is counted, once opened, against a bucket for its sender (`sender(req)`, a key for the one asking) and one for all senders, and the
-// allowance it took before opening is given back (a refused one too, from a listed forwarder); any other envelope is counted as before.
-export function makeServiceGateway({ secret, serve, json, forwarders = [], ratePerMin = 20, log = () => {}, now, accounts = [], isolate = false, idPrefixed = true, carried, innerHeaders, bulk = null }) {
+// allowance it took before opening is given back (a refused one too, from a listed forwarder); any other envelope is counted as before. `cost(request)`: how many reads one request is (default 1): a request that asks
+// for many reads at once (a batch of them) is counted for each.
+export function makeServiceGateway({ secret, serve, json, forwarders = [], ratePerMin = 20, log = () => {}, now, accounts = [], isolate = false, idPrefixed = true, carried, innerHeaders, bulk = null, bulkClock = null }) {
   let gateway;
   try { gateway = makeSealedGateway({ secret, handle: serve, prefix: '', idPrefixed, ...(carried ? { carried } : {}), ...(innerHeaders ? { innerHeaders } : {}), ...(now ? { now } : {}) }); } catch (e) { throw new Error(`EVM_POOL_KEEPER_GATEWAY_KEY: ${e.message}`); }
   const v4 = (k) => String(k).replace(/^::ffff:/, '');
@@ -172,11 +174,12 @@ export function makeServiceGateway({ secret, serve, json, forwarders = [], rateP
   const one = makeTokenBucket({ perMin: ratePerMin * 6, burst }), many = makeTokenBucket({ perMin: ratePerMin * 60, burst: burst * 10 });
   const allowed = (req) => { const key = clientKey(req); return listed.has(v4(key)) ? many(key) : one(key); };
   const giveBack = (req) => { const key = clientKey(req); (listed.has(v4(key)) ? many : one)(key, -1); };
-  const bulkOne = bulk && makeTokenBucket({ perMin: bulk.perMin, burst: bulk.burst }), bulkAll = bulk && makeTokenBucket({ perMin: bulk.allPerMin, burst: bulk.allBurst });
+  const bulkOne = bulk && makeTokenBucket({ perMin: bulk.perMin, burst: bulk.burst, ...(bulkClock ? { now: bulkClock } : {}) }), bulkAll = bulk && makeTokenBucket({ perMin: bulk.allPerMin, burst: bulk.allBurst, ...(bulkClock ? { now: bulkClock } : {}) });
   const isBulk = (r) => { const route = String(r?.path || '').split('?')[0]; return bulk.carried.some(([m, re]) => m === r?.method && re.test(route)); };
   const settleFor = (req, res) => !bulk ? null : (requests) => {
     if (!Array.isArray(requests) || !requests.length || !requests.every(isBulk)) return null;
-    const ok = bulkOne(String(bulk.sender(req)), requests.length) && bulkAll('all', requests.length);
+    const cost = requests.reduce((a, r) => a + (bulk.cost ? Math.max(1, Math.floor(Number(bulk.cost(r))) || 1) : 1), 0);
+    const ok = bulkOne(String(bulk.sender(req)), cost) && bulkAll('all', cost);
     // A refused read from a listed forwarder is given back too (the forwarder limits each person it carries): a loop of reads must not use up what the writes behind it need. Anyone else's refused read stays counted.
     if (ok || listed.has(v4(clientKey(req)))) giveBack(req);
     if (ok) return null;

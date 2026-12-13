@@ -171,6 +171,70 @@ await check('the carried list is a page\'s side of the relay, and nothing with a
   srv2.close();
 }
 
+// A batch of explorer reads is counted for each read it holds, not as one request, and is carried only as the one path.
+{
+  // the explorer allowance: a burst of 30 for one sender, 60 for all. The two buckets run on a clock of the test's own (frozen until it is moved), so what has refilled never depends on how long a request took.
+  let clockMs = 1_000_000;
+  const sealed3 = makeApiSealed({ env, secret, forwarders: ['198.51.100.7'], ratePerMin: 2, bulkClock: () => clockMs });
+  const srv3 = createTacitServer({ workerModule, env, driver, ctxFactory, sealed: sealed3 });
+  await new Promise((r) => srv3.listen(0, '127.0.0.1', r));
+  const port3 = srv3.address().port;
+  const raw3 = async (req, token) => {
+    const sl = await sealRequest(PUB, req);
+    const body = Buffer.from(sl.bytes);
+    const r = await new Promise((resolve, reject) => {
+      const q = http.request({ host: '127.0.0.1', port: port3, path: '/sealed', method: 'POST', headers: { 'content-length': body.length, 'true-client-ip': '198.51.100.7', 'cf-connecting-ip': '198.51.100.7', 'x-tacit-sender': token } }, (res) => { const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(c) })); });
+      q.on('error', reject); q.end(body);
+    });
+    if (r.status !== 200) return { http: r.status };
+    const out = await sl.open(new Uint8Array(r.body));
+    return { http: 200, status: out.status };
+  };
+  const hexid = (i) => i.toString(16).padStart(64, '0');
+  const batchOf = (k, from = 0) => ({ method: 'POST', path: '/chain/main/batch', body: { paths: Array.from({ length: k }, (_, i) => `/chain/main/tx/${hexid(from + i)}`) } });
+
+  await check('a batch is counted for each path it holds: 20 reads then 20 more run out of an allowance of 30, and 10 more still fit', async () => {
+    assert.equal((await raw3(batchOf(20), 'eeeeeeeeeeee')).http, 200);
+    assert.equal((await raw3(batchOf(20, 100), 'eeeeeeeeeeee')).http, 429, 'a batch bigger than what is left is refused');
+    assert.equal((await raw3(batchOf(10, 200), 'eeeeeeeeeeee')).http, 200, 'one that fits is not');
+    assert.equal((await raw3({ method: 'GET', path: `/chain/main/tx/${hexid(300)}` }, 'eeeeeeeeeeee')).http, 429, 'and the allowance is spent');
+    clockMs += 3000;   // 1 a second refills
+    assert.equal((await raw3(batchOf(4, 500), 'eeeeeeeeeeee')).http, 429, 'three seconds give back 3 reads, not 4');
+    assert.equal((await raw3(batchOf(3, 600), 'eeeeeeeeeeee')).http, 200, 'and 3 fit');
+  });
+  await check('the API\'s own note index and archive reads use the explorer allowance, not the one a relay write needs', async () => {
+    const notes = (i) => ({ method: 'GET', path: `/chain/tac/notes?network=mainnet&address=bc1q${String(i).padStart(30, '0')}` });
+    const anc = (i) => ({ method: 'POST', path: '/chain/tac/ancestry?network=mainnet', body: { txids: [hexid(i)] } });
+    clockMs += 120_000;   // both buckets are full again
+    const codes = [];
+    for (let i = 0; i < 16; i++) codes.push((await raw3(notes(i), 'hhhhhhhhhhhh')).http, (await raw3(anc(i), 'hhhhhhhhhhhh')).http);
+    assert.ok(codes.slice(0, 30).every((c) => c === 200), codes.join());
+    assert.deepEqual(codes.slice(30), [429, 429], 'the sender\'s explorer allowance of 30 is what they spend');
+    assert.equal((await raw3({ method: 'GET', path: `/chain/main/tx/${hexid(700)}` }, 'hhhhhhhhhhhh')).http, 429, 'the same allowance the explorer reads use');
+    const write = { method: 'POST', path: '/confidential/landed', body: {} };
+    for (let i = 0; i < 6; i++) assert.equal((await raw3(write, 'iiiiiiiiiiii')).http, 200, 'a write from the same forwarder is not refused');
+  });
+  await check('the allowance is the sender\'s: another sender\'s batch is not held up', async () => {
+    assert.equal((await raw3(batchOf(10, 400), 'ffffffffffff')).http, 200);
+  });
+  await check('a batch is carried at that one path, by POST', async () => {
+    clockMs += 120_000;
+    seen.length = 0;
+    for (const bad of [{ method: 'GET', path: '/chain/main/batch' }, { method: 'POST', path: '/chain/main/batch/x', body: { paths: [] } }, { method: 'POST', path: '/chain/main/batches', body: { paths: [] } }, { method: 'POST', path: `/chain/main/tx/${hexid(1)}`, body: { paths: [] } }]) {
+      const r = await raw3(bad, 'gggggggggggg');
+      assert.equal(r.status, 403, `${bad.method} ${bad.path}`);
+    }
+    assert.equal(seen.length, 0, 'none reached the API');
+    const good = await raw3(batchOf(2, 900), 'gggggggggggg');
+    assert.equal(good.status, 200);
+    assert.equal(seen.at(-1).path, '/chain/main/batch');
+  });
+  await check('the lists the page and the worker use carry the batch path too', () => {
+    assert.ok(API_CARRIED.some(([m, re]) => m === 'POST' && re.test('/chain/main/batch') && !re.test('/chain/main/batch/x') && !re.test('/chain/main/batchx')));
+  });
+  srv3.close();
+}
+
 srv.close();
 console.log(`\n${n} checks passed`);
 process.exit(0);

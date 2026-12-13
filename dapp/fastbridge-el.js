@@ -23,8 +23,16 @@ export const PRE_DEFAULTS = { preWindowExtraSecs: 1800, preMinLeftSecs: 7200, pr
 export function preDeadline({ takenAt, policy }) {
   return lockDeadline({ blockTime: takenAt, windowSecs: policy.preWindowSecs ?? (policy.evmWindowSecs + PRE_DEFAULTS.preWindowExtraSecs), roundSecs: policy.roundSecs });
 }
+// The least a lock built ahead must leave: `preMinLeftSecs`, or by default two hours, cut for a window under two and a half hours to half an hour under the window
+// (a lock built at the block leaves about the window, so a lock built ahead is not held to more than that), and never under the claim time. A window of 4 h keeps 2 h.
+export function preMinLeft(policy) {
+  const claim = policy.minClaimSecs ?? 1800;
+  if (policy.preMinLeftSecs != null) return Math.max(claim, policy.preMinLeftSecs);
+  const byWindow = Number.isFinite(policy.evmWindowSecs) ? policy.evmWindowSecs - PRE_DEFAULTS.preWindowExtraSecs : PRE_DEFAULTS.preMinLeftSecs;
+  return Math.max(claim, Math.min(PRE_DEFAULTS.preMinLeftSecs, byWindow));
+}
 export function checkPreDeadline({ deadline, nowSecs, btcRefundOpens, policy }) {
-  const minLeft = Math.max(policy.minClaimSecs ?? 1800, policy.preMinLeftSecs ?? PRE_DEFAULTS.preMinLeftSecs);
+  const minLeft = preMinLeft(policy);
   const bad = X.checkEvmDeadline({ deadline, nowSecs, btcRefundOpens, minClaimSecs: minLeft, claimSlackSecs: policy.claimSlackSecs });
   if (deadline - nowSecs > (policy.preMaxLeftSecs ?? PRE_DEFAULTS.preMaxLeftSecs)) bad.push('the deadline built ahead is further out than a counterparty accepts');
   return bad;
@@ -263,7 +271,7 @@ export function makeEthereumLocker(ctx) {
     if (!rec.pre) {
       const deadline = preDeadline({ takenAt: rec.created, policy });
       // (a deadline that could not pass at the earliest the block can come is not built at all)
-      if (deadline - (await evm.now()) < Math.max(policy.minClaimSecs ?? 1800, policy.preMinLeftSecs ?? PRE_DEFAULTS.preMinLeftSecs)) return save(rec, { preOff: true, preWhy: 'too late to build ahead' });
+      if (deadline - (await evm.now()) < preMinLeft(policy)) return save(rec, { preOff: true, preWhy: 'too late to build ahead' });
       let made = null;
       try { made = await buildLock(rec, deadline); } catch (e) { return save(rec, { preOff: true, preWhy: String((e && e.message) || e).slice(0, 160) }); }
       if (!made) return save(rec, { preRetryAt: ctx.now() + (policy.buildRetrySecs ?? 30) });

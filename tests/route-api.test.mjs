@@ -200,6 +200,61 @@ await check('a Bitcoin read slower than the wait fails without resting the road 
   assert.equal(direct.length, 0); assert.equal(worker.length, 0);
 });
 
+await check('a batch of Bitcoin reads goes through the road as one POST, is a read (it fails, it does not ask, when the road does), and so do the wallet\'s reads of the Tacit index', async () => {
+  reset(); const t = 'cd'.repeat(32), u = 'ef'.repeat(32), A = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+  const g = (o = {}) => esploraFetch({ now: () => clock, ask: () => { throw new Error('asked'); }, ...o });
+  const batch = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ paths: [`/chain/main/tx/${t}`, `/chain/main/tx/${u}/hex`] }) };
+  const r = await g()('https://api.test/chain/main/batch', batch);
+  assert.equal(r.status, 200); assert.equal(direct.length, 0, 'not asked in the open');
+  assert.equal(worker.length, 1); assert.equal(worker[0].method, 'POST'); assert.equal(worker[0].path, '/chain/main/batch');
+  assert.deepEqual(JSON.parse(worker[0].body), JSON.parse(batch.body), 'the body reached the API as it was');
+  assert.equal(worker[0].ip, ipKey64(senderAddress(senderToken(SECRET, '203.0.113.7', day))), 'counted under the caller\'s token');
+  assert.ok(!JSON.stringify(worker).includes('203.0.113'), 'no address reached the API');
+  await g()('https://api.test/chain/tac/ancestry?network=mainnet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roots: [t] }) });
+  await g()(`https://api.test/chain/tac/notes?network=mainnet&address=${A}`);
+  assert.deepEqual(worker.slice(1).map((w) => `${w.method} ${w.path.split('?')[0]}`), ['POST /chain/tac/ancestry', 'GET /chain/tac/notes']);
+  assert.equal(direct.length, 0);
+  // the road fails: a batch is a read, so it fails ("not available right now"): it is not asked about, and it is not sent in the open
+  forwarderUp = false; reset(); const down = g();
+  for (const [url, init] of [['https://api.test/chain/main/batch', batch], ['https://api.test/chain/tac/ancestry?network=mainnet', { method: 'POST', body: '{"roots":[]}' }], [`https://api.test/chain/tac/notes?network=mainnet&address=${A}`, {}]]) {
+    await assert.rejects(down(url, init), (e) => e.message === ESPLORA_DOWN, url);
+  }
+  assert.equal(direct.length, 0, 'nothing went direct'); assert.equal(worker.length, 0);
+  forwarderUp = true; clock += 61_000;
+  assert.equal((await down('https://api.test/chain/main/batch', batch)).status, 200, 'and tried again after the road rested');
+  // a gateway that does not carry the batch yet is a road that failed
+  reset(); const saved = API_CARRIED.splice(API_CARRIED.findIndex(([m, re]) => m === 'POST' && re.test('/chain/main/batch')), 1);
+  try { await assert.rejects(g()('https://api.test/chain/main/batch', batch), (e) => e.message === ESPLORA_DOWN); assert.equal(direct.length, 0); assert.equal(worker.length, 0); } finally { API_CARRIED.push(...saved); clock += 61_000; }
+  // a batch is not a single read: the list a page asks "is this one carried" of does not have it
+  assert.ok(!esploraCarries('/batch') && !esploraCarries(`/chain/main/batch`));
+});
+
+await check('a broadcast goes through the road as a POST: it is a write, so when the road fails the person is asked first, a "no" sends nothing, and a "yes" sends it to the API (never to an explorer)', async () => {
+  reset(); const hex = 'ab'.repeat(70), url = 'https://api.test/chain/main/broadcast';
+  const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(hex) };
+  let asked = 0;
+  const g = (yes) => esploraFetch({ now: () => clock, ask: () => { asked++; return yes; } });
+  const r = await g(false)(url, init);
+  assert.equal(r.status, 200); assert.equal(direct.length, 0, 'not sent in the open'); assert.equal(asked, 0);
+  assert.equal(worker.length, 1); assert.equal(worker[0].method, 'POST'); assert.equal(worker[0].path, '/chain/main/broadcast');
+  assert.equal(JSON.parse(worker[0].body), hex, 'the hex reached the API as it was, and nothing else');
+  assert.ok(!JSON.stringify(worker).includes('203.0.113'), 'no address reached the API');
+  assert.equal(worker[0].ip, ipKey64(senderAddress(senderToken(SECRET, '203.0.113.7', day))), 'counted under the caller\'s token');
+  // the road fails: the person is asked once; a "no" sends nothing, to anyone, and is not asked again while the road rests
+  forwarderUp = false; reset(); asked = 0;
+  const no = g(false);
+  await assert.rejects(no(url, init), (e) => e.message === API_DIRECT_NO);
+  await assert.rejects(no(url, init), (e) => e.message === API_DIRECT_NO);
+  assert.equal(asked, 1); assert.equal(direct.length, 0, 'a "no" sent nothing'); assert.equal(worker.length, 0);
+  const yes = await g(true)(url, init);
+  assert.deepEqual(await yes.json(), { direct: true }); assert.equal(direct.length, 1, 'a "yes" sends it to the API'); assert.equal(direct[0], url);
+  forwarderUp = true; clock += 61_000;
+  // a gateway that does not carry it yet is a road that failed: asked, and a "no" sends nothing
+  reset(); asked = 0; const saved = API_CARRIED.splice(API_CARRIED.findIndex(([m, re]) => m === 'POST' && re.test('/chain/main/broadcast')), 1);
+  try { await assert.rejects(g(false)(url, init), (e) => e.message === API_DIRECT_NO); assert.equal(asked, 1); assert.equal(direct.length, 0); assert.equal(worker.length, 0); } finally { API_CARRIED.push(...saved); clock += 61_000; }
+  assert.ok(!esploraCarries('/broadcast'), 'a broadcast is not a read the page asks "is this carried" of');
+});
+
 await check('only the listed Bitcoin reads are the route\'s: a neighbour, a query form, and the chain tip are fetched as they were', async () => {
   reset(); const h = 'ab'.repeat(32), t = 'cd'.repeat(32);
   assert.ok(esploraCarries(`/tx/${t}/status`) && esploraCarries(`/scripthash/${h}/txs/chain/${t}`) && esploraCarries('/address/bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq/txs'));
