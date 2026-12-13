@@ -149,6 +149,59 @@ function mount(options = {}, { nodeUp = true } = {}) {
   return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
 }
 
+// A refresh can reconcile a deposit after the sending page was closed.
+{
+  const timers = new Set(), start = globalThis.setTimeout, stop = globalThis.clearTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const timer = start(fn, ms, ...args);
+    if (ms === 60_000) timers.add(timer);
+    return timer;
+  };
+  globalThis.clearTimeout = timer => { timers.delete(timer); stop(timer); };
+  try {
+    const row = { id: 'a', kind: 'deposit', status: 'queued', acceptedAt: Date.now() };
+    const root = new Uint8Array(32).fill(1);
+    let read = () => [row];
+    const wallet = { pending: async options => read(options) };
+    const m = mount({ getWallet: () => ({ v2Root: root }), getBinding: () => wallet });
+    await m.ui.refresh();
+    const again = async fn => { read = fn; m.ui.state.readAt = 0; await m.ui.refresh(); };
+    const landed = (id, rows = [], receiptId = id) => options => {
+      options?.onStage?.('landed', { id, receipt: { id: receiptId, status: 'landed', height: 5 } });
+      return rows;
+    };
+    for (const fn of [() => [], () => { throw Error('offline'); }, landed('b'), landed('a', [], 'b')]) {
+      await again(fn);
+      assert.equal(m.ui.state.progress.stage, 'accepted', 'only a matching receipt proves settlement');
+      assert.equal(timers.size, 1);
+    }
+    await again(options => {
+      const rows = landed('a')(options);
+      m.ui.state.progress = { ...row, id: 'new', stage: 'accepted' };
+      return rows;
+    });
+    assert.equal(m.ui.state.progress.id, 'new', 'a late refresh cannot replace a newer card');
+    await again(() => [row]);
+    await again(landed('a'));
+    assert.equal(m.ui.state.progress.stage, 'landed');
+    assert.match(m.html(), /Final on Ethereum in block 5/);
+    assert.doesNotMatch(m.html(), /Accepted, landing/);
+    assert.equal(timers.size, 0, 'no minute timer left after settlement');
+    await again(() => [row]);
+    await again(landed('a', [{ ...row, id: 'b' }]));
+    assert.equal(m.ui.state.progress.id, 'b', 'another pending operation remains visible');
+    assert.equal(timers.size, 1);
+    await again(() => [{ ...row, id: 'b', status: 'refused' }]);
+    assert.equal(m.ui.state.progress.stage, 'refused');
+    assert.equal(timers.size, 0);
+    m.end();
+  } finally {
+    for (const timer of timers) stop(timer);
+    globalThis.setTimeout = start;
+    globalThis.clearTimeout = stop;
+  }
+}
+
 // D6: no fee is shown until the node has quoted one (not the asset's least), a deposit shows its own fee, and a failed first read tries again
 assert.equal(feeShown(null, 'deposit'), null);
 assert.equal(feeShown(feeBody.assets[0], 'deposit'), 17168n, 'a deposit pays the tip alone');
@@ -289,4 +342,61 @@ assert.equal(feeShown(feeBody.assets[0], 'send'), 18168n, 'a spend of notes pays
   n.end();
 }
 
+
+
+// Distinguish a match on published effects from a direct receipt. A refusal
+// from this node cannot establish whether the peer already included the spend.
+for (const receipt of [
+  { status: 'refused', error: 'a note it spends, or its deposit, is spent' },
+  { status: 'landed', matched: 'effects', height: 6 },
+]) {
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }),
+    getBinding: () => ({ deposit: async () => ({ receipt, id: 'ab' }) }) });
+  m.ui.state.amount = '1';
+  m.press('data-v2-go');
+  await tick(20);
+  assert.doesNotMatch(m.html() + m.ui.state.status, /Nothing has landed|Your notes are not spent|Final on Ethereum/);
+  assert.match(m.html(), receipt.matched ? /could not confirm the exact submission/ : /Check your wallet history/);
+  m.end();
+}
+
+// A spent refusal can come from admission or from pruning. Keep the separate
+// reclaim option, and guard the click handler against a stale force button.
+for (const [error, spent] of [
+  ['a note it spends, or its deposit, is spent', true],
+  ['no longer takeable: a note or deposit it spends is spent', true],
+  ['nullifier already spent', true],
+  ['its deposit was not made on Ethereum in time', false],
+]) {
+  let calls = 0;
+  const binding = {
+    deposit: async () => ({ id: 'ab', payload: '0x1234', pending: { kind: 'deposit', reclaim: {} },
+      receipt: { status: 'refused', error } }),
+    force: async (_, options) => {
+      calls++;
+      assert.equal(options.refusal, error);
+      if (!options.confirmAnyway(error)) throw new Error('Cancelled');
+      return {};
+    },
+  };
+  const prompts = [];
+  const m = mount({ confirmAnyway: why => { prompts.push(why); return false; }, getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  m.ui.state.amount = '1';
+  m.press('data-v2-go');
+  await tick(20);
+  assert.equal(m.html().includes('data-v2-force'), !spent, error);
+  assert.equal(m.html().includes('data-v2-review-force'), spent);
+  assert.match(m.html(), /data-v2-reclaim/);
+  assert.match(m.html(), /unclaimed deposit/i);
+  m.press('data-v2-force');
+  await tick(10);
+  assert.equal(calls, spent ? 0 : 1);
+  if (spent) {
+    m.press('data-v2-review-force');
+    await tick(10);
+  }
+  assert.deepEqual(prompts, [error]);
+  assert.match(m.html(), /Cancelled/);
+  m.end();
+}
 console.log('starfish UI: all passed');

@@ -105,6 +105,7 @@ import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArg
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
+import { settlementStillCurrent } from './settlement-state.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
 import { peerOrigins, mirrorSpends, pullSpends } from './mirror.mjs';
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from './fees.mjs';
@@ -421,7 +422,7 @@ async function chainViews() {
 async function inStep() {
   const [h, s] = await Promise.all([one('height'), one('state')]);
   const st = await node('GET', '/state');
-  if (st.height === Number(h) && st.state === s) { diverged = 0; return true; }
+  if (st.height === Number(h) && st.state === s) { diverged = 0; return st; }
   if (st.height < Number(h)) {
     // (the node is behind the contract: nothing is built until it has the blocks, and the leader says so, not nothing)
     if (Date.now() - behindAt > 60_000) { behindAt = Date.now(); log({ nodeBehind: { node: st.height, chain: Number(h) }, waiting: 'the node takes in the contract\'s blocks first' }); }
@@ -670,13 +671,14 @@ const skipDeposits = new Set();
 let firstSeen = null, lowGasAt = 0, gateAt = 0, waitingSaid = '', again = false, capsGiven = '';
 async function step() {
   await sync();
-  if (!(await inStep())) return;
+  const synced = await inStep();
+  if (!synced) return;
   await payExits();
   if (!restored) { restored = true; log({ restored: await node('POST', '/restore', {}).catch((e) => ({ error: said(e) })) }); }
   await refreshFee().catch((e) => log({ feeNotQuoted: said(e) }));
   // a block already proven is landed before any other is built
   if (held) {
-    if (held.height === nodeHeight + 1 && (await one('state')) === wordOf(held.pv, 0)) return landHeld();
+    if (held.height === synced.height + 1 && synced.state === wordOf(held.pv, 0)) return landHeld();
     log({ heldLetGo: held.height, why: 'the chain has moved past the state it was built on' });
     dropHeld(held);
   }
@@ -821,7 +823,11 @@ async function landHeld() {
   const landProofs = ZIREN_LAND ? ['0x', proofs[1]] : proofs;
   const letGo = () => { dropHeld(h); return null; };
   const receipt = await withTxLock(async () => {
-    if ((await one('state')) !== wordOf(pv, 0)) { log({ stale: height, waiting: 'another block landed while this one was proven' }); return letGo(); }
+    // A single read can lag. Pay nothing on a mismatch and let the next synced step check the held parent.
+    if ((await one('state')) !== wordOf(pv, 0)) {
+      log({ heldDeferred: height, waiting: 'the contract state differs from the proven parent' });
+      return null;
+    }
     // what `land` would refuse is found before the hash leg's landing step is paid for, and again right before `land`: a deposit gone while the
     // block was proven, whose turn it is, the block's time, the queue it reaches, and a proof another leg refuses
     const proven = await depositsGone(built.lists, (await latestTime()) + LAND_SLACK);
@@ -841,7 +847,7 @@ async function landHeld() {
           command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env: PROVER_ENV,
           // (before each call is paid for the block must still be the next one: the verifier does not know the chain, so its calls go on succeeding for a
           // block another leader landed in front of this one)
-          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h), stillOnTop: async () => (await one('state')) === wordOf(pv, 0) }),
+          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h), stillOnTop: () => settlementStillCurrent(rpc, BLOCKS, height, wordOf(pv, 0)) }),
           verified,
         });
       } catch (e) {
