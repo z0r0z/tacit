@@ -9,6 +9,7 @@ Status: design with tests, no deploy. Entry for [`docs/STUCK-TAC-BOUNTY.md`](STU
 - Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs` (`--inventory` for one provider's notes, §9.6); break-even: [`tools/voa-breakeven.mjs`](../tools/voa-breakeven.mjs)
 - SP1 execution bench (research only): [`contracts/sp1/confidential/provenance-voa/bench/`](../contracts/sp1/confidential/provenance-voa/bench), results in §11
 - V2 moving-frontier successor (Phase 7 research): [`contracts/sp1/confidential/successor-migration-research/src/`](../contracts/sp1/confidential/successor-migration-research/src) (`v2.rs`, `ancestry.rs`, `transition.rs`, `recovery.rs`), Appendix B
+- Pinned-ELF reflection adapter (Milestone 12 research): [`successor-migration-research/src/pinned_exec.rs`](../contracts/sp1/confidential/successor-migration-research/src/pinned_exec.rs), [`pinned-exec/`](../contracts/sp1/confidential/successor-migration-research/pinned-exec) (fixtures, input generator, `accept.sh`) and the `reflect-execute-v2` bin in [`contracts/sp1/reflect-exec/`](../contracts/sp1/reflect-exec), Appendix B.8
 - Scope: isolated research crates, tests and tooling; no production guest, deployed contract, legacy reflection digest or verifying key changes.
 
 ## 0. One page
@@ -41,6 +42,13 @@ The historical scan cannot advance past an undecidable
 event. Live reflection can continue under the modeled
 authentication assumptions. Successor activation and
 recovery authorization remain disabled.
+
+**Pinned-ELF integration (Milestone 12).** A research
+adapter binds each V2 live block to one execution of the
+committed reflection ELF, exact input and public values
+included. Operator-run WSL acceptance passed on synthetic
+live-only and state-changing fixtures (Appendix B.8). Its
+receipts are trusted executor reports, not SP1 proofs.
 
 Earlier migration sketches are retained as research history;
 Appendix B supersedes their migration-specific assumptions.
@@ -98,6 +106,11 @@ or end-to-end settlement costs.
 - Phase 7 reports 258 total tests and a subsequent focused
   84-check validation. These counts overlap and are not
   additive. See Appendix B.5.
+- Milestone 12 acceptance (operator-executed on WSL): 82
+  unit, 6 integration and 6 compile-fail tests passed (4
+  ignored), and seven pinned-ELF executions matched the JS
+  assembler and the independently reconstructed digests.
+  See Appendix B.8.
 - [Phase 10 mainnet regression](../contracts/sp1/confidential/btc-pool-fold/tests/fixtures/phase10-historical-exit/README.md):
   the original issue #92 Halo2 proof verifies against a
   replay-derived historical root. Bitcoin transaction and
@@ -352,7 +365,7 @@ verdicts as the Rust; the pinned vector holds them together.
 | Checkpoint hop | Same as a burn-deposit hop, plus reading its outputs | 2.48M (1 in, 1 out) |
 | Header | One header in the chain to the anchor | 3.7K |
 
-## 7. Relation to the other option D entries
+## 7. Relation to #112
 
 - **#112** (segmented provenance with deposit-leaf anchors) aims at the same accumulator but does not bind the
   commitment: `fold_deposit_leaf_auto` ignores it, and `verify_deposit_leaf` passes it where `imt_membership`
@@ -360,10 +373,6 @@ verdicts as the Rust; the pinned vector holds them together.
   `ScanReflection::digest()` and `ConfidentialPool.sol`. This entry uses the value-carrying `utxo_leaf` shape,
   refuses bound notes, checks the consumed set, records verified DAG outputs (which #112 does not), and touches no
   shared code.
-- **#107** (pool backing ledger) addresses pool exits with plaintext counters. That needs every shield's and
-  exit's opening as reflection witness, and the reflection's batches are served publicly. Its long-history rule
-  anchors only at `C_0`, cmints and admitted exits, so TAC's transfer-only histories stay refused. This entry
-  covers that half, and Appendix A gives a value-blind alternative for the exit half. The two are complementary.
 
 ## 8. Tests
 
@@ -652,7 +661,7 @@ transfers but share all but 1,782 of them (a 96% reduction), 4,971 inserts and a
    pinned by a regression test (§8). A later review found that the indexer mirror advanced while planning a batch
    and could not be rolled back, so a failed batch would leave it ahead of the committed state (a liveness issue,
    not a soundness one); it now keeps an insertion-ordered log, rebuilds from it and is cloneable, so a batch is
-   planned on a copy. The same class of seam is what this entry criticizes in #107 (§7).
+   planned on a copy.
 1. **No guest wiring.** §6 is a specification. No reflection ELF, digest or verifying key changes, and the stdin
    layout and assembler parity for the new sections are not exercised end to end.
 2. **Execution cycles only, in an isolated guest.** §11 and Appendix A.4 measure isolated execution paths in SP1's executor; proof generation and
@@ -876,9 +885,8 @@ implemented or measured here.
 
 The construction of the authentic transfers follows `tests/gen-reflection-burn-deposit-chain.mjs`; the per-hop cost
 figures are from `ops/DESIGN-burndep-live-tracer.md`; the snapshot gap behind most long histories was reported and
-traced in [issue #61](https://github.com/z0r0z/tacit/issues/61). The two other option D entries,
-[#107](https://github.com/z0r0z/tacit/pull/107) and [#112](https://github.com/z0r0z/tacit/pull/112), are discussed
-in §7; #112 first proposed an outpoint-keyed anchor accumulator, and this entry's VOA is a corrected form of that idea.
+traced in [issue #61](https://github.com/z0r0z/tacit/issues/61). [#112](https://github.com/z0r0z/tacit/pull/112) first
+proposed an outpoint-keyed anchor accumulator, and this entry's VOA is a corrected form of that idea (§7).
 
 ## Appendix A: pool exits, value-blind Phase 5 research
 
@@ -1144,10 +1152,19 @@ handling (one ancestry per cycle, settled only against the relay tip) and its ag
 
 ## Appendix B: V2 moving-frontier successor, Phase 7 research
 
-Status: native research code with tests at `d0bb90d56c062f73e25d113752be6678e80f88a9` (branch `phase7-v2-research`,
-from the Phase 6 revision `21bbdf5b`). Nothing here is linked into a guest, deployed or proven. `reflect.rs`, every
-committed ELF, `elf-vkey-pin.json`, every verifying key and every contract are unchanged. Successor activation and
-public recovery authorization are disabled.
+Status: two research stages, neither deployed.
+
+- **Phase 7 baseline.** Native research code with tests at `d0bb90d56c062f73e25d113752be6678e80f88a9` (branch
+  `phase7-v2-research`, from the Phase 6 revision `21bbdf5b`). B.1–B.5 describe this baseline; B.5's test counts are
+  Phase 7's.
+- **Milestone 12, validated.** The pinned-ELF research adapter at `930b0412d` (branch `research/voa-pinned-reflection`)
+  passed operator-executed WSL acceptance. B.6 records its measured executions, B.8 describes it with the latest
+  acceptance results, and B.9 gives its reproduction.
+
+Nothing here is linked into a guest, deployed or proven. Milestone 12 runs the pinned reflection ELF in SP1 execute mode
+only, and its receipts are trusted executor reports, not proofs. `reflect.rs`, every committed ELF, `elf-vkey-pin.json`,
+every verifying key and every contract are unchanged. Successor activation and public recovery authorization are
+disabled.
 
 ### B.1 Architecture
 
@@ -1241,12 +1258,15 @@ This supports feasibility; it does not establish exhaustive coverage. Unselected
 candidates, the zero-intersection result excludes only that one conflict class, and the counts rest on the replay
 service's acceptance.
 
-### B.5 Validation
+### B.5 Validation (Phase 7)
+
+Historical Phase 7 counts, kept as recorded. The latest measured acceptance results (Milestone 12, at `930b0412d`) are
+in B.8.
 
 Run at `d0bb90d5` with the commands recorded for the Phase 6 baseline (`21bbdf5b`, 194 tests). Each test is counted
 once. The Phase 6 suites' test files are unchanged since the baseline.
 
-| Suite | Phase 6 baseline | Now | Result |
+| Suite | Phase 6 baseline | Phase 7 | Result |
 | --- | ---: | ---: | --- |
 | A0 structural backing (JS) | 30 | 30 | pass |
 | A1 native pool fold | 43 | 43 | pass |
@@ -1264,12 +1284,28 @@ once. The Phase 6 suites' test files are unchanged since the baseline.
 
 The Track B row overlaps the successor crate's run (`cargo test` reports 73 unit, 6 integration and 5 doc tests); its
 20 are counted once, in the baseline. The mutation campaign was not repeated and its earlier results do not
-validate Phase 7.
+validate Phase 7. Milestone 12 added tests to the successor crate (82 unit, 6 integration and 6 compile-fail passed,
+4 ignored; B.8); this table is not updated with them.
 
 ### B.6 Resource costs
 
-**Measured:** none for the V2 code. No V2 transition, reconstruction or recovery precheck has been executed in SP1.
-The measured costs in §11 and in A.4 (aggregate guest) apply only to those components. The 490,895,259 bytes of
+**Measured: pinned reflection ELF execution (Milestone 12).** The operator ran the committed
+`elf/reflection-prover` (SHA-256 `55b5ccff…2c5b`) in SP1 execute mode on WSL, once per block, over the research
+fixtures of B.8. All seven executions succeeded:
+
+| Scenario | Block | Content | Instructions |
+| --- | --- | --- | ---: |
+| Live-only | 900,265, 900,266, 900,267 | coinbase only | 4,879,536 each |
+| State-change | 900,262 | X2 (overlapping A2) | 5,061,181 |
+| State-change | 900,263 | T (overlapping A2) | 5,007,699 |
+| State-change | 900,264 | S3 shield (overlapping A2) | 5,080,340 |
+| State-change | 900,265 | live spend of N1 and N2 | 6,073,274 |
+
+These are executor instruction counts for single-block reflection inputs on synthetic blocks. They are not proving
+costs, not mainnet block costs, and not V2 transition costs.
+
+**Not measured:** the V2 transition, reconstruction and recovery precheck run natively and have not been executed in
+SP1. The measured costs in §11 and in A.4 (aggregate guest) apply only to those components. The 490,895,259 bytes of
 authenticated blocks in B.4 is evidence volume, not a V2 cost.
 
 **Estimated:** catch-up over `[969,026, 978,941]` is about 9,916 headers, one segment, inside the provisional bounds.
@@ -1278,14 +1314,26 @@ research limits. Cycle costs and cadence remain estimates until a V2 guest is me
 
 ### B.7 Assumptions and limitations
 
-- **Live reflection is assumed.** The transition drives a `LiveReflectionModel` stand-in, not `reflect.rs`: it
-  verifies bodies, sets heights and checks the consumed set is untouched, but does not execute the real reflection
-  fold.
+- **Synthetic fixtures, not mainnet V2 execution.** The pinned-ELF executions of B.8 run on the A2 harness history
+  and synthetic blocks, not on mainnet V2 blocks.
+- **Trusted execution receipts, not SP1 proofs.** A receipt is an executor's report. No SP1 proof is produced or
+  verified and no verifying key is checked, so the executor operator is trusted. Proof authentication of the same
+  ELF against the pinned relay vkey is not implemented.
+- **Live reflection outside the adapter is a model.** Cycles not run through `cycle_with_pinned_execution` still
+  drive a `LiveReflectionModel` stand-in. The adapter binds only blocks whose post-state the research crate can
+  reconstruct independently: in the fixtures, coinbase-only blocks and plain spends of live notes. Blocks with Tacit
+  envelopes (CXFER, burns, cBTC, AMM) are not yet bound.
 - **Ethereum authentication is assumed** (`AssumedEthView`): the consumed-set root and count, and the
   `eth_refl_digest` continuity that `reflect.rs` checks, are not authenticated here.
+- **Relay authentication is assumed** (`AssumedRelayTip`).
+- **Guest Mode-B consumption is untested.** The research transition folds Ethereum consumes before any block (its
+  Ethereum-first rule), and the ELF then runs forward batches from the post-consume state. The guest's own Mode-B
+  path (in-guest consume folding behind a verified Ethereum-reflection proof) was not executed. It needs a real
+  Ethereum-reflection SP1 proof.
+- **A burn-deposit of an Ethereum-consumed outpoint is untested.** No fixture exercises the already-consumed
+  burn-deposit path.
 - **The recovery precheck is not exit eligibility.** It relies on an assumed attestation and does not establish
   accepted pool-exit origin or Bitcoin UTXO spend status.
-- **Relay authentication is assumed** (`AssumedRelayTip`).
 - **Finite etch reconstruction horizon.** Reconstruction needs the etch block within the ancestry bounds of the
   settled tip. For TAC's etch (948,242) that holds while the settled tip is at or below 1,079,313; beyond it, a
   committed etch header hash or a contract-side ancestry anchor is needed.
@@ -1299,26 +1347,88 @@ research limits. Cycle costs and cadence remain estimates until a V2 guest is me
 - Deployment gates remain: deployment continuity, the deployed aggregate verifier's identity, exhaustive historical
   incidence, the V1 deployment record and measured V2 resource bounds.
 
-### B.8 Proposed future integration: pinned-ELF execution
+### B.8 Pinned-ELF research adapter (Milestone 12)
 
-Proposed, not implemented and not validated. The real reflection semantics can be reused without modifying
-`reflect.rs`, its committed ELF or its verifying key, by executing the pinned `elf/reflection-prover` and binding its
-committed values:
+Implemented at `930b0412d` (branch `research/voa-pinned-reflection`) and accepted by operator-executed WSL runs. It is
+research only. `reflect.rs`, every committed ELF, `elf-vkey-pin.json`, every verifying key, `reflect-stdin`, the
+dapp and both lockfiles are unchanged. Successor activation and recovery remain disabled.
 
-1. A research-only JS driver uses the dapp reflection state unchanged, sets its consumed links to the V2 consumed
-   set, and assembles each overlapping block (or live-only range) with `assembleReflectionScanInput`, forward-only.
-2. A research-only executor crate (pinned to `reflect-exec`'s dependency versions) checks the ELF's SHA-256 against
-   `elf-vkey-pin.json`, writes the input with the shared `reflect-stdin` writer and runs the ELF in SP1 execute mode.
-3. The transition adopts a claimed post-state only if `priorDigest` equals the current scan digest, `height`,
-   `prevHash` and `tipHash` equal the ancestry's, the claimed state's digest equals `newDigest`, and its consumed set
-   is unchanged.
+**Components.**
 
-Validation it would need: a digest-compatibility gate (the pinned ELF reproduces the reflection genesis digest and
-the committed fixtures' `newDigest`); refusal of skipped, partial or reordered reflections against real executions;
-per-block ordering visible in `priorDigest`; a burn-deposit of an Ethereum-consumed outpoint taking the
-already-consumed path; live-only advancement; rollback on a guest failure; and byte-identical production sources. A
-production analogue would recursively verify pinned reflection proofs inside a V2 guest, as `reflect.rs` already
-does for Mode-B.
+- `transition.rs`: the transition passes each live block's prev field and hash, taken from the verified ancestry, to
+  the reflection model (`reflect_linked_block`). Existing models ignore them and behave as before.
+- `pinned_exec.rs`: the binding and its only entry point, `cycle_with_pinned_execution`.
+- `reflect-exec`'s new bin `reflect-execute-v2`:
+  - it refuses any ELF whose SHA-256 is not the pin;
+  - it serializes the input with the shared `reflect_stdin::write_stdin` and executes it;
+  - it refuses a guest `newDigest` that differs from the JS assembler's;
+  - it writes a receipt: the ELF hash, the input file's SHA-256, and the committed public values byte for byte.
+
+  It adds no dependency and leaves `Cargo.lock` unchanged.
+- `pinned-exec/gen-inputs.mjs`: builds the inputs with the dapp's `assembleReflectionScanInput` and the blocks' real
+  transaction inputs. `pinned-exec/fixtures/` holds the deterministic, checksummed outputs.
+
+**Input binding.** Each block supplies the exact input bytes it was executed on, assembled independently of the
+executor. The receipt's input hash must equal their SHA-256.
+
+**Public-value binding.** The committed bytes must be exactly one canonical ABI encoding of
+`BitcoinReflectionPublicValues`:
+
+- the leading `0x20` offset and 24 head words;
+- the seven dynamic arrays at their canonical offsets, with in-range lengths and canonical elements (`uint8`,
+  `uint64`, right-padded `bytes16`);
+- no trailing bytes.
+
+The decoded values must then satisfy all of the following:
+
+- `priorDigest` equals the current `ScanReflection::digest()`. Executions are chained this way, so a substituted,
+  skipped or reordered one is refused.
+- `bitcoinHeight` is the block's height, and `bitcoinPrevHash` and `bitcoinTipHash` are the block's prev field and
+  hash in the verified ancestry.
+- `rebasedFromDigest` is zero and `chainBinding` is the V2 context's.
+- The caller's post-state hashes to `newDigest` and matches the committed roots, consumed and cross-out counts and
+  cBTC backing.
+- The shared consumed accumulator and the Ethereum consume count are unchanged.
+- Each receipt is used exactly once; leftovers are refused.
+
+**Atomic rollback.** The receipt reflector is private to `cycle_with_pinned_execution` (a compile-fail test checks it
+cannot be named). It exists for one call, so its cursor cannot outlive a failed transition. On any error the prior
+state and settled record are unchanged, and a retry starts from the first receipt.
+
+**Scenarios.** Both run on the A2 harness history. Every block is complete: tx[0] is a real coinbase with a BIP141
+commitment, the header commits the txid root with proof of work against its own bits, and the chain links to the
+settled tip.
+
+- *Live-only:* three coinbase-only blocks after a state settled at 900,264.
+- *State-change:* the predecessor holds live notes N1 and N2, and the state is settled at 900,261 with A2 lagging.
+  The next cycle:
+  1. folds N1's Ethereum consume first;
+  2. A2 processes S1..S3, with X2, T and the S3 shield overlapping the live range. Each is reflected by the pinned ELF
+     before A2 scans it, and A2 inserts S3's shield input into the shared consumed set after S3's reflection;
+  3. block 900,265 spends N1 and N2. Only N2 is nullified (spent count 2→3, a new spent root, live set 1→0), because
+     N1 was consumed on Ethereum first.
+
+  The assembler loads each block's exact carried V2 state (live entries, spent and consumed-outpoint IMT links,
+  counts, height; each checked against the V2 state at export) and must reproduce its digest. Between blocks only
+  A2's consumed-outpoint inserts may differ. Each post-state is reconstructed independently in Rust (`cxfer-core`
+  `scan_tx_spends` and `fold_spent`), never taken from the assembler.
+
+**Acceptance results (operator-executed on WSL).**
+
+- The research crate's suite passed: 82 unit, 6 integration and 6 compile-fail tests, with 4 ignored. The ignored
+  tests are the acceptance-only exports and real-receipt bindings, which `accept.sh` runs explicitly.
+- Seven ELF executions succeeded, three live-only and four state-change. Each had exact digest parity: the guest's
+  `newDigest` equals the JS assembler's, and the independently reconstructed post-state.
+- The real receipts and input files bound to both V2 cycles, which settled, with recovery refused.
+- A copy of the ELF with one byte appended was refused before execution, and no receipt was written.
+- Real receipts were rejected when reordered, skipped or extra, and when paired with a substituted input. Synthetic
+  receipts also cover:
+  - a wrong ELF hash, prev or tip hash, height, rebase digest or chain binding;
+  - malformed or trailing public values;
+  - a forged post-state, or one that changes the consumed set;
+  - an execution assembled before the Ethereum consume, or without A2's inserts.
+- A2 refused S3 after X2, T and S3 had been bound. The transition returned nothing, and the same receipts then
+  settled on retry, identically to a run that never failed.
 
 ### B.9 Reproduction
 
@@ -1331,6 +1441,29 @@ done
 node --test tests/burn-deposit-voa.test.mjs tests/voa-coverage-inventory.test.mjs \
   tests/voa-pool-backing.test.mjs tests/voa-provider-economics.test.mjs   # 62 tests
 ```
+
+Pinned-ELF acceptance (B.8), on a host that runs the SP1 executor:
+
+```sh
+bash contracts/sp1/confidential/successor-migration-research/pinned-exec/accept.sh
+```
+
+The script is read-only with respect to the repository; outputs go to `$PINNED_EXEC_DIR` (default
+`~/.cache/tacit-m126d/<UTC timestamp>`). It:
+
+1. checks the ELF pin and both fixture checksum files;
+2. runs the research suite;
+3. re-exports both V2 worlds, regenerates the inputs and requires them byte-identical to the fixtures;
+4. builds `reflect-execute-v2` and executes the pinned ELF on all seven blocks;
+5. checks that a tampered ELF is refused;
+6. binds the real receipts and input files to both V2 cycles.
+
+It ends with `ACCEPTANCE_OK <dir>`. Optional variables:
+
+- `CARGO_TARGET_DIR` reuses build artifacts.
+- `EXISTING_REFLECT_EXECUTE` adds a parity run with an already-built upstream `reflect-execute`.
+
+The fixture generator's self-check (`node pinned-exec/selfcheck.mjs`) needs no Rust or SP1.
 
 ## Appendix C — Historical mainnet pool-exit evidence
 
