@@ -47,5 +47,15 @@ ok(idsOf(b, 'farms') === '1/signet 2/signet', `/farms on signet: its 2 farms and
 b = await (await call('/farms?network=mainnet', '198.51.100.6')).json();
 ok(idsOf(b, 'farms') === '9/mainnet', `/farms on mainnet: its farm only (${idsOf(b, 'farms')})`);
 
+// the coverage list (live: signet's answer held 10 mainnet records among its 28)
+const cov = (id, network) => JSON.stringify({ asset_id: hex('e'), denom_sats: id, network, live_count: 0 });
+store.set(`coverage:${hex('e')}:100000`, cov('100000', 'signet')); store.set(`coverage:${hex('e')}:200000`, cov('200000', 'signet'));
+store.set(`coverage:mainnet:${hex('e')}:100000`, cov('100000', 'mainnet'));
+const covNets = async (net, ip) => ((await (await call(`/coverage?network=${net}`, ip)).json()).coverage || []).map((r) => r.network).sort().join(',');
+let cn = await covNets('signet', '198.51.100.7');
+ok(cn === 'signet,signet', `/coverage on signet: its 2 records and no mainnet one (${cn})`);
+cn = await covNets('mainnet', '198.51.100.8');
+ok(cn === 'mainnet', `/coverage on mainnet: its record only (${cn})`);
+
 console.log(`${n} ok`);
 process.exit(0);

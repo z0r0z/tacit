@@ -30915,7 +30915,7 @@ async function _routeFetch(req, env, ctx) {
         // Parallelize the per-key KV.get. The prior sequential-await loop
         // serialized N round-trips; Promise.all collapses them into one
         // parallel fan-out within the worker invocation.
-        const keys = list.keys.filter(k => !k.name.startsWith('coverage-cursor'));
+        const keys = list.keys.filter(k => !k.name.startsWith('coverage-cursor') && !bleedsFromMainnet(network, k.name, prefix));
         const fetched = await Promise.all(keys.map(k => env.REGISTRY_KV.get(k.name, 'json')));
         const out = fetched.filter(Boolean);
         return jsonResponse({ coverage: out }, 200, cors);
