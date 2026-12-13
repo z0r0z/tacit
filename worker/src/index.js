@@ -31233,11 +31233,14 @@ async function _routeFetch(req, env, ctx) {
         // (With no since_height every key matches and the first call is the page.) A log too long to reach its end in SLOT_LOG_MAX_PAGES calls says so
         // (`truncated`) rather than answering with a short page as if it were all there was.
         const wantedKeys = [];
-        let cursor, truncated = false;
-        for (let pages = 0; wantedKeys.length < limit; pages++) {
+        // Signet's keys have no network segment, so mainnet's ('slotXXX:mainnet:…') start with signet's prefix; they sort after every signet key (a digit comes before 'm'),
+        // so a signet read ends where they begin.
+        let cursor, truncated = false, atMainnet = false;
+        for (let pages = 0; wantedKeys.length < limit && !atMainnet; pages++) {
           if (pages >= SLOT_LOG_MAX_PAGES) { truncated = true; break; }
           const list = await env.REGISTRY_KV.list({ prefix, limit: sinceHeight > 0 ? 1000 : limit, cursor });
           for (const k of list.keys) {
+            if (network === 'signet' && k.name.startsWith(`${prefix}mainnet:`)) { atMainnet = true; break; }
             if (sinceHeight > 0 && (k.name.split(':')[heightIdx] || '') < sinceHStr) continue;
             wantedKeys.push(k);
             if (wantedKeys.length >= limit) break;

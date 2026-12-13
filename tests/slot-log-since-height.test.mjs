@@ -99,5 +99,19 @@ ok(heights(body).length === 0 && body.truncated === true, 'records past the 20 c
 body = await (await call(`/slot-mints?network=mainnet&since_height=${FIRST + 19_000}&limit=10`, '198.51.100.94')).json();
 ok(heights(body).length === 10 && body.truncated === false && heights(body)[0] === FIRST + 19_000, 'records inside the 20 calls are found, not truncated');
 
+// ---- signet's keys have no network segment, so mainnet's start with signet's prefix: a signet read must not return mainnet records ----
+for (const k of [...store.keys()]) store.delete(k);
+for (let i = 0; i < 5; i++) store.set(`slotmint:${String(304_900 + i).padStart(10, '0')}:${String(0).padStart(6, '0')}:${txid(i)}`, JSON.stringify({ network: 'signet', mint_txid: txid(i), height: 304_900 + i }));
+for (let i = 0; i < 7; i++) store.set(`slotmint:mainnet:${String(FIRST + i).padStart(10, '0')}:${String(0).padStart(6, '0')}:${txid(100 + i)}`, JSON.stringify({ network: 'mainnet', mint_txid: txid(100 + i), height: FIRST + i }));
+const nets = (b) => [...new Set((b.mints || []).map((r) => r.network))].join(',');
+body = await (await call('/slot-mints?network=signet', '198.51.100.93')).json();
+ok(heights(body).length === 5 && nets(body) === 'signet', `signet, no since_height: its 5 records and no mainnet one (${heights(body).length} ${nets(body)})`);
+body = await (await call('/slot-mints?network=signet&since_height=304902', '198.51.100.92')).json();
+ok(heights(body).length === 3 && nets(body) === 'signet', `signet, since_height 304902: the 3 signet records at or after it, no mainnet one (${heights(body).length} ${nets(body)})`);
+body = await (await call(`/slot-mints?network=signet&since_height=${FIRST}`, '198.51.100.91')).json();
+ok(heights(body).length === 0, `signet, since_height above its newest: nothing (${heights(body).length})`);
+body = await (await call('/slot-mints?network=mainnet', '198.51.100.90')).json();
+ok(heights(body).length === 7 && nets(body) === 'mainnet', `mainnet: its 7 records only (${heights(body).length} ${nets(body)})`);
+
 console.log(`${n} ok`);
 process.exit(0);
