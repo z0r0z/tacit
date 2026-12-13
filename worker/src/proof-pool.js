@@ -651,11 +651,14 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         }
       }
       await save();
-      // Nothing waiting, nothing leased: for the next `idleMs` the asks of miners that are not turned away are answered from this (idleAnswer), not by reading the pool again
-      if (cfg.idleMs > 0 && !q.length && !Object.keys(L).length) {
+      // Nothing waiting (leases may be out: a job being proved): for the next `idleMs` the asks of miners that are not turned away are answered from this (idleAnswer), not by reading the pool again.
+      // A place holding a lease is left to the full ask (it is told its lease is open), and the snapshot ends when the first lease runs out, which the full ask gives back to the queue.
+      if (cfg.idleMs > 0 && !q.length) {
         const out = new Set(Object.entries(rec.clients).filter(([, n]) => n >= cfg.strikesPerDay).map(([c]) => c));
         for (const [c, n] of Object.entries(rec.lapses || {})) if (n >= cfg.lapsesPerDay) out.add(c);
-        reg.idle = { at: t, day: dayOf(t), out, lapses: new Map(Object.entries(rec.lapses || {})) };
+        let until = Infinity;
+        for (const l of Object.values(L)) { out.add(l.client); until = Math.min(until, Number(l.until) || 0); }
+        reg.idle = { at: t, day: dayOf(t), until, out, lapses: new Map(Object.entries(rec.lapses || {})) };
       }
       return reply(204, null);
     });
@@ -663,11 +666,11 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
 
   // A miner's ask while the pool was just seen empty, answered as the full ask would answer it (a 204) with what that ask also does: the asker is noted for its turn, and the
   // miner's time is written (by the full ask) at most once a minute. Whatever could change the answer is left to the full ask: a place turned away today (a 403), a snapshot older
-  // than `idleMs`, another day, a queue or lease this process has written since, and Tacit's own provers, which also take over leases. A job another process posted is
+  // than `idleMs`, the moment the first lease out runs out, a place holding a lease, another day, a queue or lease this process has written since, and Tacit's own provers, which also take over leases. A job another process posted is
   // offered to a miner within `idleMs` of its being posted.
   function idleAnswer(m, client) {
     const s = reg.idle, t = clock();
-    if (!s || !(cfg.idleMs > 0) || t < s.at || t - s.at >= cfg.idleMs || dayOf(t) !== s.day) return null;
+    if (!s || !(cfg.idleMs > 0) || t < s.at || t - s.at >= cfg.idleMs || t >= s.until || dayOf(t) !== s.day) return null;
     if (t - (reg.minerSeenAt || 0) > 60_000 || s.out.has(client)) return null;
     if (cfg.turnMs) noteAsker(m, client, t, s.lapses.get(client) || 0);
     return reply(204, null);
