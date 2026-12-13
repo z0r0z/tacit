@@ -149,6 +149,59 @@ function mount(options = {}, { nodeUp = true } = {}) {
   return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
 }
 
+// A refresh can reconcile a deposit after the sending page was closed.
+{
+  const timers = new Set(), start = globalThis.setTimeout, stop = globalThis.clearTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const timer = start(fn, ms, ...args);
+    if (ms === 60_000) timers.add(timer);
+    return timer;
+  };
+  globalThis.clearTimeout = timer => { timers.delete(timer); stop(timer); };
+  try {
+    const row = { id: 'a', kind: 'deposit', status: 'queued', acceptedAt: Date.now() };
+    const root = new Uint8Array(32).fill(1);
+    let read = () => [row];
+    const wallet = { pending: async options => read(options) };
+    const m = mount({ getWallet: () => ({ v2Root: root }), getBinding: () => wallet });
+    await m.ui.refresh();
+    const again = async fn => { read = fn; m.ui.state.readAt = 0; await m.ui.refresh(); };
+    const landed = (id, rows = [], receiptId = id) => options => {
+      options?.onStage?.('landed', { id, receipt: { id: receiptId, status: 'landed', height: 5 } });
+      return rows;
+    };
+    for (const fn of [() => [], () => { throw Error('offline'); }, landed('b'), landed('a', [], 'b')]) {
+      await again(fn);
+      assert.equal(m.ui.state.progress.stage, 'accepted', 'only a matching receipt proves settlement');
+      assert.equal(timers.size, 1);
+    }
+    await again(options => {
+      const rows = landed('a')(options);
+      m.ui.state.progress = { ...row, id: 'new', stage: 'accepted' };
+      return rows;
+    });
+    assert.equal(m.ui.state.progress.id, 'new', 'a late refresh cannot replace a newer card');
+    await again(() => [row]);
+    await again(landed('a'));
+    assert.equal(m.ui.state.progress.stage, 'landed');
+    assert.match(m.html(), /Final on Ethereum in block 5/);
+    assert.doesNotMatch(m.html(), /Accepted, landing/);
+    assert.equal(timers.size, 0, 'no minute timer left after settlement');
+    await again(() => [row]);
+    await again(landed('a', [{ ...row, id: 'b' }]));
+    assert.equal(m.ui.state.progress.id, 'b', 'another pending operation remains visible');
+    assert.equal(timers.size, 1);
+    await again(() => [{ ...row, id: 'b', status: 'refused' }]);
+    assert.equal(m.ui.state.progress.stage, 'refused');
+    assert.equal(timers.size, 0);
+    m.end();
+  } finally {
+    for (const timer of timers) stop(timer);
+    globalThis.setTimeout = start;
+    globalThis.clearTimeout = stop;
+  }
+}
+
 // D6: no fee is shown until the node has quoted one (not the asset's least), a deposit shows its own fee, and a failed first read tries again
 assert.equal(feeShown(null, 'deposit'), null);
 assert.equal(feeShown(feeBody.assets[0], 'deposit'), 17168n, 'a deposit pays the tip alone');
