@@ -290,7 +290,7 @@ func open(dir string, now func() time.Time) (*Coordinator, error) {
 		}
 		now := c.clock()
 		for i, t := range saved.Tickets {
-			t.lastSeen = now
+			t.lastSeen = now.Add(restartGrace) // a client that was cut off by the restart is backing off before it polls again: it keeps its place meanwhile
 			if i == 0 && t.Claimed.IsZero() {
 				t.HeadSince = now
 			}
@@ -397,6 +397,11 @@ func short(tok string) string {
 	}
 	return tok
 }
+
+// restartGrace: how long after a restart a place restored from disk may stay silent before it is dropped, on top of the usual minute. A client
+// whose requests failed while the coordinator was down waits and retries; one that was uploading must start the upload again, and without this it
+// would lose its place for backing off a few minutes.
+const restartGrace = 15 * time.Minute
 
 // outageGrace: the most a silence of the whole coordinator moves the head's slot clocks on (expireL).
 const outageGrace = 15 * time.Minute

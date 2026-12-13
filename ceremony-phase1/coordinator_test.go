@@ -1033,3 +1033,35 @@ func TestDownloadFloorScalesWithTheHead(t *testing.T) {
 		t.Fatal("judged before the floor")
 	}
 }
+
+// A restart does not drop the places whose clients are still backing off from the outage: they keep their turn for the grace, and no longer.
+func TestRestoredPlacesGetAGraceToReturn(t *testing.T) {
+	f := newFixture(t)
+	c := f.chain(t)
+	clk := withClock(c)
+	a, _, _ := c.Join("alice", "@a", "192.0.2.1")
+	c.Join("bob", "", "192.0.2.2")
+	if _, err := c.Claim(a); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := open(c.Dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(10 * time.Minute) // longer than a minute without a poll
+	if q := c2.Queue(); len(q) != 2 {
+		t.Fatalf("both places keep their turn while their clients retry: %+v", q)
+	}
+	if st, err := c2.Poll(a); err != nil || st.State != "active" {
+		t.Fatalf("the claimed slot answers its client again: %+v %v", st, err)
+	}
+	for i := 0; i < 36; i++ { // alice polls every 30 s through the grace and beyond; bob never comes back
+		clk.add(30 * time.Second)
+		if _, err := c2.Poll(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q := c2.Queue(); len(q) != 1 || q[0].Name != "alice" {
+		t.Fatalf("a place that never returns is dropped once the grace is over: %+v", q)
+	}
+}
