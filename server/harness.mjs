@@ -316,7 +316,7 @@ const memTraceBytes = (() => {
 // so a browser reads the status and Retry-After instead of reporting a CORS failure for what is really a 503.
 const CORS_HEAD = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Expose-Headers': 'Retry-After' };
 
-export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null }) {
+export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null, kvStats = null }) {
   // `srv` is named so the handler can read `srv.memGuard`, which the caller attaches
   // after construction — the guard needs the shutdown routine, which needs
   // the server, so one of the two has to be wired up late.
@@ -388,9 +388,10 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const before = memTraceBytes ? process.memoryUsage().heapUsed : 0;
       let resp;
       try {
-        resp = isMicro(nodeReq.method, nodeReq.url)
-          ? replay(await guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))))
-          : await workerModule.fetch(req, env, ctxFactory.makeCtx());
+        const serve = () => isMicro(nodeReq.method, nodeReq.url)
+          ? guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))).then(replay)
+          : workerModule.fetch(req, env, ctxFactory.makeCtx());
+        resp = await (kvStats ? kvStats.run(`${nodeReq.method} ${kvStats.shapeOfPath(nodeReq.url)}`, serve) : serve());
       } catch (e) {
         if (!overBody()) throw e;
         resp = null; // the streaming cap tripped mid-read; answered as 413 below
@@ -437,7 +438,7 @@ export const CRON_INTERVAL_MS = 5 * 60 * 1000;
 export const nextTickDelay = (now = Date.now(), interval = CRON_INTERVAL_MS) =>
   interval - (now % interval);
 
-export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = CRON_INTERVAL_MS }) {
+export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = CRON_INTERVAL_MS, kvStats = null }) {
   let timer = null;
   let running = false;
   let stopped = false;
@@ -453,7 +454,7 @@ export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = 
     running = true;
     const ctx = ctxFactory.makeCtx();
     try {
-      await workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx);
+      await (kvStats ? kvStats.run('cron', () => workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx)) : workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx));
       let drainTimer;
       const timedOut = await Promise.race([
         ctx._drain().then(() => false),
