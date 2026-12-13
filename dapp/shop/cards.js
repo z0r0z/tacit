@@ -477,6 +477,7 @@ export const allowedData = (collection) => '0xd63a8e11' + String(collection).rep
 
 // ── sales ──
 export const LISTINGS_API = 'https://api.tacit.finance/shop/listings';   // the validated shelf in one read (worker/src/shop-listings.js)
+export const SCAN_API = 'https://api.tacit.finance/shop/cards-scan';        // the shop's events folded by our node, the start of a first visit's scan (worker/src/shop-listings.js scan)
 export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
 // how long ago, as a short phrase (`at` and `now` in seconds)

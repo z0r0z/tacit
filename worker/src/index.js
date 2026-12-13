@@ -4987,6 +4987,20 @@ async function handleShopListings(req, env, url, cors) {
   if (!v) return jsonResponse({ ok: false, error: 'the listings are still being read; try again in a minute' }, 503, nostore);
   return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
 }
+// GET /shop/cards-scan: the shop's folded events as the cards page's own scan (worker/src/shop-listings.js scan()), so a first visit does not read every event since the shop was deployed from a
+// public node. In this process's memory the limit is 10 and one more every 3 s; the answer is a few hundred KB, kept a minute by the edge and the browser.
+async function handleShopCardsScan(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const book = shopListings(env);
+  if (!book) return jsonResponse({ ok: false, error: 'the shop is not live yet' }, 404, nostore);
+  const rl = pollRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon', 'shop-cards-scan', 10, 3000);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const v = await book.scan();
+  if (!v) return jsonResponse({ ok: false, error: 'the scan is still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse(v, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+}
 async function handleShopSales(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -30615,6 +30629,7 @@ async function _routeFetch(req, env, ctx) {
     // the shop's open reads are answered from the edge cache while fresh (no rate-limit KV read/write, no handler work)
     if (url.pathname === '/shop/sales') return edgeServe(edgeCache(), req, url, cors, () => handleShopSales(req, env, url, cors));
     if (url.pathname === '/shop/listings') return edgeServe(edgeCache(), req, url, cors, () => handleShopListings(req, env, url, cors));
+    if (url.pathname === '/shop/cards-scan') return handleShopCardsScan(req, env, url, cors);
     if (url.pathname === '/shop/market') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarket(req, env, url, cors));
     if (url.pathname === '/shop/market/history') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarketHistory(req, env, url, cors));
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
