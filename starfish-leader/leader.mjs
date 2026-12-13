@@ -105,6 +105,7 @@ import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArg
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
+import { settlementStillCurrent } from './settlement-state.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
 import { peerOrigins, mirrorSpends, pullSpends } from './mirror.mjs';
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from './fees.mjs';
@@ -841,7 +842,7 @@ async function landHeld() {
           command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env: PROVER_ENV,
           // (before each call is paid for the block must still be the next one: the verifier does not know the chain, so its calls go on succeeding for a
           // block another leader landed in front of this one)
-          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h), stillOnTop: async () => (await one('state')) === wordOf(pv, 0) }),
+          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h), stillOnTop: () => settlementStillCurrent(rpc, BLOCKS, height, wordOf(pv, 0)) }),
           verified,
         });
       } catch (e) {
