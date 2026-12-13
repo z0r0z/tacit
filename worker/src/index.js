@@ -160,6 +160,7 @@ import { makeShopListings } from './shop-listings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
+import { readCapped } from './read-capped.js';
 import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
 import { makeShopMarket } from './shop-market.js';
@@ -2558,10 +2559,11 @@ async function handleReflectionBurndep(req, env, url, cors) {
   if (existing !== serialized && ip !== 'anon') {
     const cap = Number(env.BURNDEP_DAILY_BYTES) > 0 ? Number(env.BURNDEP_DAILY_BYTES) : 32 * 1024 * 1024;
     const dayKey = `burndep:bytes:${new Date().toISOString().slice(0, 10)}:${ipBucket(env, ip)}`;
+    const bytes = new TextEncoder().encode(serialized).byteLength;
     const room = await withKvKeyLock(dayKey, async () => {
       const used = Number(await env.REGISTRY_KV.get(dayKey)) || 0;
-      if (used + serialized.length > cap) return false;
-      await env.REGISTRY_KV.put(dayKey, String(used + serialized.length), { expirationTtl: 90000 });
+      if (used + bytes > cap) return false;
+      await env.REGISTRY_KV.put(dayKey, String(used + bytes), { expirationTtl: 90000 });
       return true;
     });
     if (!room) return jsonResponse({ ok: false, error: 'this client has registered as much as it may today; try again tomorrow' }, 429, { ...cors, 'Cache-Control': 'no-store' });
@@ -2629,6 +2631,7 @@ async function handleReflectionConsumedSource(req, env, url, cors) {
 // an unauthenticated POST, and this names only burn txids. Callers without the box token are metered and read a
 // listing up to a minute old.
 const BURNDEP_LIST_TTL_MS = 60_000;
+const _burndepListPending = new Map();
 const _burndepListCache = new Map(); // network -> { at, body }
 async function handleReflectionBurndepList(req, env, url, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
@@ -2640,6 +2643,20 @@ async function handleReflectionBurndepList(req, env, url, cors) {
     const hit = _burndepListCache.get(network);
     if (hit && Date.now() - hit.at < BURNDEP_LIST_TTL_MS) return jsonResponse(hit.body, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
   }
+  // Public cache misses share the same walk. Operators still get a fresh list.
+  let pending = !authed && _burndepListPending.get(network);
+  if (!pending) {
+    pending = readBurndepList(env, network);
+    if (!authed) _burndepListPending.set(network, pending);
+  }
+  try {
+    const body = await pending;
+    return jsonResponse(body, 200, { ...cors, 'Cache-Control': authed ? 'no-store' : 'public, max-age=60' });
+  } finally {
+    if (_burndepListPending.get(network) === pending) _burndepListPending.delete(network);
+  }
+}
+async function readBurndepList(env, network) {
   const prefix = `reflection:burndep:${network}:`;
   const out = [];
   let cursor;
@@ -2663,7 +2680,7 @@ async function handleReflectionBurndepList(req, env, url, cors) {
   } while (cursor);
   const body = { network, count: out.length, entries: out };
   _burndepListCache.set(network, { at: Date.now(), body });
-  return jsonResponse(body, 200, { ...cors, 'Cache-Control': authed ? 'no-store' : 'public, max-age=60' });
+  return body;
 }
 // Bitcoin's own wire format stores a vin's prev-txid in the SAME internal (little-endian) byte order as the
 // hash itself, never the reversed "display" hex block explorers and esplora's REST API use — a distinct
@@ -3961,6 +3978,47 @@ async function proveRateLimit(env, ip, bucket = 'prove', burst = PROVE_RL_BURST,
     return { ok: true };
   });
 }
+// The same bucket for the polling routes (a miner asks every few seconds: lease, claim, beat), kept in this process's memory and not in KV. A poll that wrote its bucket to the
+// database cost a write each, and a swarm of places asking every 8 seconds was most of the table's writes. What a bucket holds is a few seconds of an address's history: a restart
+// only gives every place a fresh burst, and this API runs as one process, so the limit is as exact as the stored one was. A bucket full again is the same as none, so those are dropped as
+// they are met (oldest asked first), and the map holds at most POLL_BUCKETS_MAX places whatever is thrown at it.
+const _pollBuckets = new Map();
+const POLL_BUCKETS_MAX = 100_000;
+function pollRateLimit(env, ip, bucket, burst, refillMs, now = Date.now()) {
+  if (!(env.CONFIDENTIAL_KV || env.REGISTRY_KV) || !ip || ip === 'anon') return { ok: true };
+  const key = `${bucket}:${ipBucket(env, ip)}`;
+  let b = _pollBuckets.get(key);
+  if (b) _pollBuckets.delete(key); else b = { tokens: burst, ts: now, full: burst * refillMs };
+  const refill = Math.floor((now - b.ts) / refillMs);
+  if (refill > 0) { b.tokens = Math.min(burst, b.tokens + refill); b.ts = now; }
+  const ok = b.tokens > 0;
+  if (ok) b.tokens -= 1;
+  _pollBuckets.set(key, b);             // last, so the oldest asked is first
+  let looked = 0;
+  for (const [k, o] of _pollBuckets) {
+    if (looked++ >= 4 && _pollBuckets.size <= POLL_BUCKETS_MAX) break;
+    if (k === key) break;
+    if (now - o.ts >= o.full || _pollBuckets.size > POLL_BUCKETS_MAX) _pollBuckets.delete(k); else break;
+  }
+  return ok ? { ok: true } : { ok: false, retryAfter: Math.max(1, Math.ceil((refillMs - (now - b.ts)) / 1000)) };
+}
+export const _pollRateLimit = pollRateLimit, _pollBucketCount = () => _pollBuckets.size, _pollBucketsClear = () => _pollBuckets.clear();
+// A bucket that is charged for the work an answer was, not for the asking: `cost` units are taken after the answer is made (down to a debt of one burst), and the next ask is
+// refused while the bucket is empty, with the seconds until it holds one unit again. cost 0 only looks. In this process's memory like the poll buckets; a full bucket is the same as none.
+const _workBuckets = new Map();
+function workBucket(env, ip, bucket, burst, perSec, cost = 0, now = Date.now()) {
+  if (!(env.CONFIDENTIAL_KV || env.REGISTRY_KV) || !ip || ip === 'anon') return { ok: true };
+  const key = `${bucket}:${ipBucket(env, ip)}`;
+  let b = _workBuckets.get(key);
+  if (b) _workBuckets.delete(key); else b = { tokens: burst, ts: now };
+  b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.ts) / 1000 * perSec);
+  b.ts = now;
+  if (cost > 0) b.tokens = Math.max(-burst, b.tokens - cost);
+  if (b.tokens < burst || cost > 0) _workBuckets.set(key, b);
+  while (_workBuckets.size > POLL_BUCKETS_MAX) _workBuckets.delete(_workBuckets.keys().next().value);
+  return b.tokens > 0 ? { ok: true } : { ok: false, retryAfter: Math.max(1, Math.ceil((1 - b.tokens) / perSec)) };
+}
+export const _workBucket = workBucket, _workBucketCount = () => _workBuckets.size, _workBucketsClear = () => _workBuckets.clear();
 // The first thing a handler does that checks a signature or reads the explorer for an anonymous caller: the caller's allowance for that work is
 // taken before the work is done. Callers that carry the box token are not metered. → a 429 response, or null when the caller may go on.
 async function meterWork(req, env, cors, bucket = 'verify', burst = 60, refillMs = 1000) {
@@ -4233,7 +4291,8 @@ async function handleProverBoard(req, env, url, cors) {
     if (!b || typeof b.miner !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(b.miner)) return jsonResponse({ ok: false, error: 'miner must be the 0x address the points go to' }, 400, nostore);
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const claimPath = url.pathname === '/prover/community/claim', beatPath = url.pathname === '/prover/community/beat';
-    const rl = await proveRateLimit(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
+    const resultPath = !beatPath && !claimPath;
+    const rl = await (resultPath ? proveRateLimit : pollRateLimit)(env, ip, beatPath ? 'board-community-beat' : claimPath ? 'board-community-claim' : 'board-community-result', beatPath ? 12 : claimPath ? 20 : 6, claimPath ? 3000 : 20000);
     if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many asks, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     const worker = { name: `c-${b.miner.toLowerCase()}`, classes: ['public'], community: true, client: clientOf(queueSender(ip) || ip, env) };
     try {
@@ -4572,7 +4631,7 @@ async function handleProofPool(req, env, url, cors) {
     // A miner asks when it is idle, every ten seconds (the prover's POOL_EVERY_SECS): a few at once and one each five seconds
     // from one place leave room for several machines behind one address, and none for a loop that asks without pause.
     if (!house) {
-      const rl = await proveRateLimit(env, ip, 'pool-lease', 6, 5000);
+      const rl = pollRateLimit(env, ip, 'pool-lease', 6, 5000);
       if (!rl.ok) return jsonResponse({ ok: false, code: 'rate', error: `too many lease requests — retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
     }
     return send(await pool.lease({ miner: b.miner, client: house ? `house:${house.name}` : client, minAgeMs: Number(b.minAgeMs) || 0, house: house?.name || null }));
@@ -11172,24 +11231,6 @@ function extractIpfsCid(imageUri) {
   return m ? m[1] : null;
 }
 
-// The body of a response, read to at most `max` bytes: null when it is longer (the rest is not read).
-async function readCapped(resp, max) {
-  if (!resp.body || typeof resp.body.getReader !== 'function') { const b = await resp.arrayBuffer(); return b.byteLength > max ? null : b; }
-  const reader = resp.body.getReader();
-  const chunks = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > max) { try { await reader.cancel(); } catch { /* closed */ } return null; }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(n);
-  let o = 0;
-  for (const c of chunks) { out.set(c, o); o += c.byteLength; }
-  return out.buffer;
-}
 // Wrapper metadata blobs are typically < 4 KB.
 const WRAPPER_META_MAX_BYTES = 32 * 1024;
 async function fetchIpfsJson(cid, { timeoutMs = 5000 } = {}) {
@@ -11201,8 +11242,6 @@ async function fetchIpfsJson(cid, { timeoutMs = 5000 } = {}) {
     try {
       const resp = await fetch(url, { signal: controller.signal });
       if (!resp.ok) continue;
-      const declared = Number(resp.headers.get('content-length'));
-      if (Number.isFinite(declared) && declared > WRAPPER_META_MAX_BYTES) continue;
       const buf = await readCapped(resp, WRAPPER_META_MAX_BYTES);
       if (!buf) continue;
       if (await _verifyRawCid(cid, buf) === false) continue;
@@ -14389,10 +14428,9 @@ async function _raceIpfsGatewaysForJson(cid) {
     if (!r.ok) throw new Error(`${gw}: HTTP ${r.status}`);
     const ct = r.headers.get('Content-Type') || '';
     if (/text\/html|application\/xhtml/i.test(ct)) throw new Error(`${gw}: HTML response`);
-    const buf = await r.arrayBuffer();
-    // Asset metadata is small (≤8KB typical). Anything larger is almost
-    // certainly not metadata — bail rather than parsing megabytes.
-    if (buf.byteLength > 16 * 1024) throw new Error(`${gw}: body too large for metadata batch`);
+    // This route limits decoded metadata. Content-Length can describe the compressed body.
+    const buf = await readCapped(r, 16 * 1024, { checkLength: false });
+    if (!buf) throw new Error(`${gw}: body too large for metadata batch`);
     // A gateway serving bytes that don't hash to the CID loses the race
     // here, before its response can win and get cached for a day.
     if (await _verifyRawCid(cid, buf) === false) throw new Error(`${gw}: bytes do not hash to ${cid}`);
@@ -14410,10 +14448,20 @@ async function _raceIpfsGatewaysForJson(cid) {
 
 // One read for a batch. An answer that cannot change (a confirmed transaction, a confirmed spend) is kept in the /chain read cache, so a
 // wallet's re-scan and another wallet's scan of the same history do not go back to the public explorers.
+const _batchInflight = new Map();
 async function _batchRead(network, bases, path) {
   const key = `${network}:batch:${path}`;
   const hit = _chainCacheGet(key);
   if (hit) return JSON.parse(hit.body);
+  // A repeated outpoint or overlapping wallet scans share only the pending read.
+  // Unconfirmed answers must be read again once that request has finished.
+  if (_batchInflight.has(key)) return _batchInflight.get(key);
+  const job = _fetchBatchItem(bases, path, key);
+  _batchInflight.set(key, job);
+  try { return await job; } finally { _batchInflight.delete(key); }
+}
+
+async function _fetchBatchItem(bases, path, key) {
   const r = await esploraFailoverFetch(bases, path, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
   if (r.status === 404) return { error: 'not found' };
   if (!r.ok) return { error: `upstream ${r.status}` };
@@ -14493,18 +14541,24 @@ async function handleChainOutspendsBatch(req, env, network, cors) {
   if (ops.length === 0) return new Response(JSON.stringify({ outspends: {} }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
   if (ops.length > 64) return new Response(JSON.stringify({ error: 'batch capped at 64 outpoints per request' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } });
   const out = {};
-  const valid = [];
+  const valid = new Map();
   for (const s of ops) {
     const m = typeof s === 'string' && s.match(/^([0-9a-f]{64}):(\d+)$/i);
-    if (m) valid.push({ key: s.toLowerCase(), txid: m[1].toLowerCase(), vout: m[2] });
-    else if (typeof s === 'string') out[s] = { error: 'malformed outpoint (expected txid:vout)' };
+    if (m) {
+      const key = s.toLowerCase();
+      const vout = m[2].replace(/^0+(?=\d)/, '');
+      const path = `/tx/${m[1].toLowerCase()}/outspend/${vout}`;
+      if (!valid.has(path)) valid.set(path, new Set());
+      valid.get(path).add(key);
+    } else if (typeof s === 'string') out[s] = { error: 'malformed outpoint (expected txid:vout)' };
   }
   const bases = proxyBases(env, network);
-  const fetches = valid.map(async ({ key, txid, vout }) => {
+  const fetches = [...valid].map(async ([path, keys]) => {
     try {
-      out[key] = await _batchRead(network, bases, `/tx/${txid}/outspend/${vout}`);
+      const result = await _batchRead(network, bases, path);
+      for (const key of keys) out[key] = result;
     } catch (e) {
-      out[key] = { error: e?.message || 'fetch failed' };
+      for (const key of keys) out[key] = { error: e?.message || 'fetch failed' };
     }
   });
   await Promise.all(fetches);
@@ -14521,6 +14575,10 @@ async function handleChainOutspendsBatch(req, env, network, cors) {
 // One address may make a burst of 60 requests and then one more every 5 s (12 a minute). A page that rescans a wallet's whole shielded history (8 pages of 200 transfers, a request for
 // each 64 roots) asks about 25 times, and a second visit or a second device on the same address comes with it; the page keeps its own count under this one (dapp/tx-archive.js).
 const TAC_ANCESTRY_RL_BURST = 60, TAC_ANCESTRY_RL_REFILL_MS = 5_000;
+// The count above does not tell a 3-transaction answer from the 4,000-transaction one (about 1.3 MB, half a second of the process to make and compress): a client that asks once
+// every few seconds is under it forever and still takes a full answer each time. So an address is also charged the transactions it was sent: a burst of 12,000 (three full answers),
+// then 100 a second (a full answer every 40 s). A page that rescans a wallet's history asks for answers of tens of transactions and does not meet this.
+const TAC_ANCESTRY_WORK_BURST = 12_000, TAC_ANCESTRY_WORK_PER_S = 100;
 async function jsonMaybeGzip(req, body, headers) {
   const h = new Headers(headers);
   h.set('Content-Type', 'application/json');
@@ -14537,6 +14595,10 @@ async function handleTacAncestry(req, env, network, cors) {
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const rl = await proveRateLimit(env, ip, 'tacanc', TAC_ANCESTRY_RL_BURST, TAC_ANCESTRY_RL_REFILL_MS);
   if (!rl.ok) return jsonResponse({ error: `too many requests — retry in ~${rl.retryAfter}s` }, 429, { ...h, 'Retry-After': String(rl.retryAfter) });
+  const wBurst = Number(env.TAC_ANCESTRY_WORK_BURST) > 0 ? Number(env.TAC_ANCESTRY_WORK_BURST) : TAC_ANCESTRY_WORK_BURST;
+  const wPerS = Number(env.TAC_ANCESTRY_WORK_PER_S) > 0 ? Number(env.TAC_ANCESTRY_WORK_PER_S) : TAC_ANCESTRY_WORK_PER_S;
+  const wl = workBucket(env, ip, 'tacanc-work', wBurst, wPerS);
+  if (!wl.ok) return jsonResponse({ error: `too much asked for, retry in ~${wl.retryAfter}s` }, 429, { ...h, 'Retry-After': String(wl.retryAfter) });
   let body;
   try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, h); }
   const roots = Array.isArray(body?.roots) ? body.roots : null;
@@ -14548,6 +14610,7 @@ async function handleTacAncestry(req, env, network, cors) {
   const { txs, truncated } = await archive.ancestry(roots, { depth });
   // `fund: true` also returns the ordinary transactions that fund the roots' key-spend inputs (the second store), for a page that must know what such an input spends
   const fund = body.fund === true ? await archive.fundingOf(txs, roots) : null;
+  workBucket(env, ip, 'tacanc-work', wBurst, wPerS, txs.size + (fund ? fund.size : 0));
   return jsonMaybeGzip(req, JSON.stringify({ txs: Object.fromEntries(txs), truncated, ...(fund ? { fund: Object.fromEntries(fund) } : {}) }), h);
 }
 // POST /chain/tac/import { txs: [{ hex, h, b? }…] } (operator token): confirmed Tacit transactions from a list, each kept only if it
@@ -24504,13 +24567,13 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   // prevent two distinct leaves from citing the same tip (per-tx
   // nullifier), and (c) MERGE tips into the existing record on re-POST
   // rather than overwriting.
-  const incomingTxids = [];
+  const incomingTxids = new Set();
   const _pushTxid = (raw) => {
     let h = String(raw ?? '').toLowerCase();
     if (h.startsWith('0x')) h = h.slice(2);
     if (!h) return true;
     if (!/^[0-9a-f]{64}$/.test(h)) return false;
-    if (!incomingTxids.includes(h)) incomingTxids.push(h);
+    incomingTxids.add(h);
     return true;
   };
   if (Array.isArray(body.funding_txids)) {
@@ -24562,26 +24625,25 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   // read-your-writes window in practice.
   const claimKey = airdropClaimKey(network, rootHex, leafIndex);
   const prior = await env.REGISTRY_KV.get(claimKey, 'json');
-  const priorTxids = [];
+  const priorTxids = new Set();
   if (Array.isArray(prior?.funding_txids)) {
     for (const t of prior.funding_txids) {
       const h = String(t || '').toLowerCase();
-      if (/^[0-9a-f]{64}$/.test(h) && !priorTxids.includes(h)) priorTxids.push(h);
+      if (/^[0-9a-f]{64}$/.test(h)) priorTxids.add(h);
     }
   } else if (typeof prior?.funding_txid === 'string') {
     const h = prior.funding_txid.toLowerCase();
-    if (/^[0-9a-f]{64}$/.test(h)) priorTxids.push(h);
+    if (/^[0-9a-f]{64}$/.test(h)) priorTxids.add(h);
   }
-  const mergedTxids = priorTxids.slice();
-  for (const t of incomingTxids) if (!mergedTxids.includes(t)) mergedTxids.push(t);
+  const newTxids = [...incomingTxids].filter((t) => !priorTxids.has(t));
+  const mergedTxids = [...priorTxids, ...newTxids];
 
   // Per-tx nullifier: each tip can back at most one leaf within this
   // root. Distinct roots can share a funding_txid (no cross-drop
   // interference). Only check tips NEW relative to the prior record —
   // previously-bound tips on this same leaf already passed this gate
   // when first POSTed.
-  for (const t of incomingTxids) {
-    if (priorTxids.includes(t)) continue;
+  for (const t of newTxids) {
     const existing = await env.REGISTRY_KV.get(airdropFundingKey(network, rootHex, t));
     if (existing && existing !== String(leafIndex)) {
       return jsonResponse({
@@ -24622,8 +24684,7 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
   // expires. Same TTL anchors both flows
   // once expired. Only write for NEW tips to avoid burning KV writes on
   // already-bound ones.
-  for (const t of incomingTxids) {
-    if (priorTxids.includes(t)) continue;
+  for (const t of newTxids) {
     await env.REGISTRY_KV.put(
       airdropFundingKey(network, rootHex, t),
       String(leafIndex),
@@ -26165,6 +26226,7 @@ function tacArchive(env, network) {
   let a = _tacArchives.get(network);
   if (!a || a.kv !== kv) {
     a = { kv, archive: makeTacArchive({ kv, network, dsha256: (b) => sha256(sha256(b)),
+      ...(Number.isFinite(Number(env.TAC_ARCHIVE_CACHE_MS)) && env.TAC_ARCHIVE_CACHE_MS !== undefined && env.TAC_ARCHIVE_CACHE_MS !== '' ? { cacheMs: Number(env.TAC_ARCHIVE_CACHE_MS) } : {}),
       isTacit: (w) => { try { return !!(w && w.length >= 3 && decodeEnvelopeScript(hexToBytes(w[1]))); } catch { return false; } } }) };
     _tacArchives.set(network, a);
   }

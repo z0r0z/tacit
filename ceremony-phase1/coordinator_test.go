@@ -1033,3 +1033,97 @@ func TestDownloadFloorScalesWithTheHead(t *testing.T) {
 		t.Fatal("judged before the floor")
 	}
 }
+
+// A restart does not drop the places whose clients are still backing off from the outage: they keep their turn for the grace, and no longer.
+func TestRestoredPlacesGetAGraceToReturn(t *testing.T) {
+	f := newFixture(t)
+	c := f.chain(t)
+	clk := withClock(c)
+	a, _, _ := c.Join("alice", "@a", "192.0.2.1")
+	c.Join("bob", "", "192.0.2.2")
+	if _, err := c.Claim(a); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := open(c.Dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(10 * time.Minute) // longer than a minute without a poll
+	if q := c2.Queue(); len(q) != 2 {
+		t.Fatalf("both places keep their turn while their clients retry: %+v", q)
+	}
+	if st, err := c2.Poll(a); err != nil || st.State != "active" {
+		t.Fatalf("the claimed slot answers its client again: %+v %v", st, err)
+	}
+	for i := 0; i < 36; i++ { // alice polls every 30 s through the grace and beyond; bob never comes back
+		clk.add(30 * time.Second)
+		if _, err := c2.Poll(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q := c2.Queue(); len(q) != 1 || q[0].Name != "alice" {
+		t.Fatalf("a place that never returns is dropped once the grace is over: %+v", q)
+	}
+}
+
+// A connection that dropped can stay open on the coordinator's side for minutes; the retry from the same slot takes over from it at once, and is
+// not refused as "already in progress" while the contributor's tool runs out of patience.
+func TestRetryTakesOverFromAnUploadThatWentQuiet(t *testing.T) {
+	f := newFixture(t)
+	c := f.chain(t)
+	c.PerIP = -1
+	srv := httptest.NewServer(c.Handler())
+	defer srv.Close()
+	tok := joinHTTP(t, srv, "alice")
+	if r := call(t, srv, "POST", "/api/claim", tok, nil, -1); r.Code != 200 {
+		t.Fatalf("claim: %v", r.Body)
+	}
+	out := filepath.Join(f.dir, "next")
+	if _, err := Contribute(c.path(0), out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out)
+	// the first upload sends half of its body and then goes quiet, without closing
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	first := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest("PUT", srv.URL+"/api/upload", pr)
+		req.Header.Set(TokenHeader, tok)
+		req.ContentLength = int64(len(data))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			first <- -1
+			return
+		}
+		resp.Body.Close()
+		first <- resp.StatusCode
+	}()
+	if _, err := pw.Write(data[:len(data)/2]); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ { // wait until the coordinator has the first upload in progress
+		c.mu.Lock()
+		busy := len(c.queue) > 0 && c.queue[0].uploading
+		c.mu.Unlock()
+		if busy {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	r := call(t, srv, "PUT", "/api/upload", tok, bytes.NewReader(data), int64(len(data)))
+	if r.Code != 200 || c.State().HeadIndex != 1 {
+		t.Fatalf("the retry takes over and is accepted: %d %v (head %d)", r.Code, r.Body, c.State().HeadIndex)
+	}
+	select {
+	case code := <-first:
+		if code == 200 {
+			t.Fatal("the cut-off upload must not be accepted too")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the cut-off upload's request never ended")
+	}
+	if left := uploadsLeft(t, c.Dir); len(left) != 0 {
+		t.Fatalf("upload files left behind: %v", left)
+	}
+}

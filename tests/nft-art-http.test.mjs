@@ -121,3 +121,15 @@ test('a refusing server, a picture too big, and a picture that is not a PNG are 
   await assert.rejects(makeHttpArt({ kv, fetchImpl: fetcher({ 'https://m.example/img/5.png': junk }).f }).art(SET, '5'), /not a PNG/);
   assert.equal([...kv.m.keys()].length, 0);
 });
+
+test('a streamed image is cancelled when it exceeds the byte limit', async () => {
+  let cancelled = false;
+  const image = new Response(new ReadableStream({
+    start(c) { c.enqueue(new Uint8Array(10)); },
+    pull(c) { c.close(); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 }));
+  const { f } = fetcher({ [SET.imageUrl('6')]: image });
+  await assert.rejects(makeHttpArt({ fetchImpl: f, maxImage: 9 }).art(SET, '6'), /too large/);
+  assert.equal(cancelled, true);
+});
