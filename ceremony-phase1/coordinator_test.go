@@ -326,9 +326,17 @@ func TestSlotNeedsProgress(t *testing.T) {
 	a, _, _ := c.Join("alice", "", "192.0.2.1")
 	c.Claim(a)
 	clk.add(30 * time.Second)
-	c.headServed(a, c.headSize/3) // a download at a fair pace that never completes
-	if err := pollFor(a, 73*time.Minute); err != nil {
-		t.Fatalf("a slot whose download is running is kept: %v", err)
+	var have int64 // a download a little ahead of the pace that finishes by DownloadBy, which stops just short of complete
+	for el := 30 * time.Second; el < 73*time.Minute; el += 30 * time.Second {
+		want := int64(1.1 * float64(c.headSize) * max(0, float64(el+time.Minute-downloadPaceGrace)/float64(55*time.Minute)))
+		want = min(max(want, c.headSize/10), c.headSize*99/100)
+		if want > have {
+			c.headServed(a, want-have)
+			have = want
+		}
+		if err := pollFor(a, 30*time.Second); err != nil {
+			t.Fatalf("a slot whose download is running is kept (%s in): %v", el, err)
+		}
 	}
 	if err := pollFor(a, 2*time.Minute); err == nil {
 		t.Fatal("a slot whose download is not complete by DownloadBy is dropped")
@@ -1125,5 +1133,35 @@ func TestRetryTakesOverFromAnUploadThatWentQuiet(t *testing.T) {
 	}
 	if left := uploadsLeft(t, c.Dir); len(left) != 0 {
 		t.Fatalf("upload files left behind: %v", left)
+	}
+}
+
+// A download that crawls past the floor is cut once it falls behind the pace that finishes in time, and one that keeps the pace (or starts late, or is
+// complete and being worked on) is not.
+func TestDownloadPaceAfterTheFloor(t *testing.T) {
+	const size = 9663676793
+	by := 3 * time.Hour
+	mbs := func(rate float64, d time.Duration) int64 { return int64(rate * 1e6 * d.Seconds()) }
+	for _, tc := range []struct {
+		name  string
+		rate  float64 // MB/s from the first byte
+		start time.Duration
+		in    time.Duration
+		cut   bool
+	}{
+		{"0.7 MB/s from the start, an hour in", 0.7, 0, 60 * time.Minute, false},
+		{"0.7 MB/s from the start, ninety minutes in", 0.7, 0, 90 * time.Minute, true},
+		{"1.2 MB/s from the start, two hours in", 1.2, 0, 2 * time.Hour, false},
+		{"a tool that starts 19 minutes late at 2 MB/s", 2, 19 * time.Minute, 31 * time.Minute, false},
+		{"0.45 MB/s passes the floor but not the pace", 0.45, 0, 45 * time.Minute, true},
+		{"1 MB/s is the pace that finishes in 2h40", 1, 0, 150 * time.Minute, false},
+	} {
+		got := downloadTooSlow(size, mbs(tc.rate, tc.in-tc.start), tc.in, by)
+		if got != tc.cut {
+			t.Errorf("%s: cut=%v, want %v", tc.name, got, tc.cut)
+		}
+	}
+	if downloadTooSlow(size, size, 4*time.Hour, by) {
+		t.Error("a complete download is never judged on its pace")
 	}
 }
