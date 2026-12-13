@@ -48,7 +48,7 @@ export const POOL_API = '', POOL_COORD = '', POOL_KEY = '';
 const PHASE1 = { id: 'phase1', name: 'Phase 1', file: 'phase1', tool: 'tacit-p1ceremony', src: 'ceremony-phase1', release: RELEASE, sha: TOOL_SHA256, disk: 22, api: PHASE1_API, coord: PHASE1_COORD, key: PHASE1_KEY,
   kind: 'Setup ceremony · BLS12-381', title: 'Add your randomness to the setup',
   what: "A public setup on BLS12-381, a stronger curve than the BN254 behind today's proofs. The Praxis lock keys and the private pool's keys are built on it. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.",
-  about: 'Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back.' };
+  about: 'Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back. A connection of about 15 Mbit/s or better each way finishes inside the five-hour slot.' };
 export const CEREMONIES = [
   PHASE1,
   { id: 'wrap', name: 'Lock keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 4, api: WRAP_API, coord: WRAP_COORD, key: WRAP_KEY,
