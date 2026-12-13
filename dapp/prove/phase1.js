@@ -24,13 +24,13 @@ export function cleanHead(h) {
 
 // The tool's release (ceremony-phase1/release.sh builds it reproducibly) and its SHA256SUMS, pinned here as tacit-prover pins them
 // (device-prover/src/ceremony.rs TOOLS): the line checks the download against this page's hash, not only against a file from the same release.
-export const RELEASE = 'https://github.com/z0r0z/tacit/releases/download/ceremony1-v1.0.0';
+export const RELEASE = 'https://github.com/z0r0z/tacit/releases/download/ceremony1-v1.1.0';
 export const TOOL_SHA256 = {
-  'darwin-arm64': '218adede703438f1114d2a0f56db140011b3000898d150c5f9470571ad95a09a',
-  'darwin-amd64': 'd46eda01655618ee24e48899db056a350d6af41a573d9c2490c75f941608e065',
-  'linux-amd64': '3f4f38ed1dc4eee692ccd0d5197afd37228273c487166686ce171797ce9b5d05',
-  'linux-arm64': '5ef14ee49996541de542f649732629981dbfe4622624e478e534745898f0d6be',
-  'windows-amd64': '27a22d6152341eb9b3a0d870e41b167a309591586e9724c72ba7aca8c5ebd6cf',
+  'darwin-arm64': '773f9513be4d195e31d1ff07ced00a7c4e83d3142c5240469be1f26f956dc626',
+  'darwin-amd64': '6c0792c56009a9a82e85adb2487d6c9b37205f9476207e283a19bf06aa92e58c',
+  'linux-amd64': '4f654f930241fe27070fcc9880248331c169645ebbd3a296a45e579e2d9194b6',
+  'linux-arm64': '350a1d8862f585cf613d5f1587e643e9949887a38e33617f394ac166b7ff0daf',
+  'windows-amd64': '9d170d2a8bdfe084f01f576c2fcf07c5759be73de795992c1170d69503d222d3',
 };
 // the computers the card has a line for, as its switch names them; 'source' builds the tool from the repo with Go
 export const PLATFORMS = [['darwin-arm64', 'Mac'], ['darwin-amd64', 'Intel Mac'], ['linux-amd64', 'Linux'], ['linux-arm64', 'Linux ARM'], ['windows-amd64', 'Windows'], ['source', 'Go']];
@@ -46,13 +46,19 @@ export const P2_TOOL_SHA256 = {};   // the release's SHA256SUMS, as for phase 1 
 export const WRAP_API = '', WRAP_COORD = '', WRAP_KEY = '';
 export const POOL_API = '', POOL_COORD = '', POOL_KEY = '';
 const PHASE1 = { id: 'phase1', name: 'Phase 1', file: 'phase1', tool: 'tacit-p1ceremony', src: 'ceremony-phase1', release: RELEASE, sha: TOOL_SHA256, disk: 22, api: PHASE1_API, coord: PHASE1_COORD, key: PHASE1_KEY,
-  about: 'Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back.' };
+  kind: 'Setup ceremony · BLS12-381', title: 'Add your randomness to the setup',
+  what: "A public setup on BLS12-381, a stronger curve than the BN254 behind today's proofs. The Praxis lock keys and the private pool's keys are built on it. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.",
+  about: 'Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back. A connection of about 15 Mbit/s or better each way finishes inside the five-hour slot.' };
 export const CEREMONIES = [
   PHASE1,
   { id: 'wrap', name: 'Lock keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 4, api: WRAP_API, coord: WRAP_COORD, key: WRAP_KEY,
-    about: 'The proving key for Praxis locks. Your computer streams about 1.6 GB down, works on it for under an hour, and sends about 1.6 GB back.' },
+    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Add your randomness to the lock keys',
+    what: 'The proving key for Praxis locks: SP1\'s wrap circuit on BLS12-381, built on the finished phase 1. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.',
+    about: 'Your computer streams about 1.6 GB down, works on it for under an hour, and sends about 1.6 GB back.' },
   { id: 'pool', name: 'Pool keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 1, api: POOL_API, coord: POOL_COORD, key: POOL_KEY,
-    about: 'The proving key for the private pool. A few MB down and back, a few seconds of work.' },
+    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Add your randomness to the pool keys',
+    what: 'The proving key for the private pool on BLS12-381, built on the finished phase 1. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.',
+    about: 'A few MB down and back, a few seconds of work.' },
 ];
 
 // The visitor's computer, from the browser: arch is navigator.userAgentData's 'architecture' where the browser gives it ('arm' or 'x86');

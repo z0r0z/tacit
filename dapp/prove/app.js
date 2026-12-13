@@ -9,7 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
-import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCeremony, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=5826ad97';
+import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCeremony, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=133fe043';
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -17,7 +17,8 @@ const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender
 const SAVED_ADDR = 'tacit-prove-address';                          // shared with the keeper page's card
 const SHOW = 40, FEW = 5;                                          // blocks on the strip, and how many are read each time once it is drawn
 const $ = (s) => document.querySelector(s);
-const get = (url, ms = 6000) => (globalThis.__tacitRelayFetch || fetch)(url, { cache: 'no-store', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// 'no-cache', not 'no-store': a read is still checked with the API every time, but a summary that has not changed comes back as a 304 with no body (server/guard.mjs replayConditional), so a tab left open polls for headers.
+const get = (url, ms = 6000) => (globalThis.__tacitRelayFetch || fetch)(url, { cache: 'no-cache', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 let desk = null, deskStats = null, reviewDay = null, reviewBusy = false, reviewNote = '';   // the code-review card: the prover's help desk job, the help desk's stats, and today's review points
@@ -709,6 +710,7 @@ function paintPhase1() {
     pick.replaceChildren(...live.map((c) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.cer = c.id; b.textContent = c.name; b.addEventListener('click', () => { cerPicked = c.id; cerChosen = true; paintPhase1(); }); return b; }));
   }
   for (const b of pick.querySelectorAll('[data-cer]')) b.setAttribute('aria-pressed', String(b.dataset.cer === cerPicked));
+  $('#phase1-kind').textContent = cer.kind; $('#h-phase1').textContent = cer.title; $('#phase1-what').textContent = cer.what;
   $('#phase1-about').textContent = cer.about;
   $('#phase1-how').href = `https://github.com/z0r0z/tacit/tree/main/${cer.src}`;
   const l = localView({ proverUp: !!health?.ok, local: phase1Local, cer });

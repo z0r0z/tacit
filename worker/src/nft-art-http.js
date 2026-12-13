@@ -2,6 +2,7 @@
 // picture from the address WE build for it (`set.imageUrl`, never the one the JSON names, so a collection's server cannot point this at another host), made into a small PNG
 // (worker/src/png-thumb.js) and kept: in memory, and in the KV so a restart does not ask the collection's server again. -> the same { image, name, description, attributes }
 // that /nft/art gives for an on-chain collection. At most `parallel` pictures are made at a time (each holds a few megabytes while it is worked), and a picture too big is refused.
+import { readCapped } from './read-capped.js';
 import { thumbnail } from './png-thumb.js';
 import { metaFields } from './nft-meta.js';
 
@@ -15,11 +16,9 @@ export function makeHttpArt({ kv, fetchImpl = fetch, mem = new Map(), width = 17
   async function get(url, max, kind) {
     const r = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: kind } });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const len = Number(r.headers?.get?.('content-length') || 0);
-    if (len > max) throw new Error('answer too large');
-    const buf = new Uint8Array(await r.arrayBuffer());
-    if (buf.length > max) throw new Error('answer too large');
-    return buf;
+    const buf = await readCapped(r, max);
+    if (!buf) throw new Error('answer too large');
+    return new Uint8Array(buf);
   }
   async function make(set, id) {
     const json = JSON.parse(new TextDecoder().decode(await get(set.metaUrl(id), maxJson, 'application/json')));
