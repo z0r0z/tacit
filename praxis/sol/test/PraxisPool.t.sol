@@ -375,12 +375,14 @@ contract PraxisPoolTest {
         show(raw);
         // anyone may send the proof, and it still mints to the account the payment names
         vm.prank(BOB);
-        pool.deposit(ONE, "", "", 1, raw, proofOne(), 1, 0);
+        bytes32 returned = pool.deposit(ONE, "", "", 1, raw, proofOne(), 1, 0);
         require(
             token.balanceOf(ALICE) == LOCKFUL && token.balanceOf(BOB) == 0 && token.totalSupply() == LOCKFUL, "minted"
         );
         require(pool.mintedOn(ONE) == LOCKFUL && pool.lastDepositAt(ONE) == block.timestamp, "recorded on the lock");
         bytes32 id = keccak256(abi.encode(txidOf(raw), uint256(0)));
+        // the id deposit returns is the one the record is kept under (PraxisAdapter settles by it)
+        require(returned == id, "deposit returns the payment's id");
         (address to, uint64 sats, bytes32 ref) = pool.paymentOf(id);
         require(to == ALICE && sats == SIZE && ref == 0, "the payment's record");
         require(locks.shown(id), "shown");

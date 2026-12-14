@@ -360,6 +360,8 @@ contract PraxisPool {
     /// that the transaction is on the relay's chain, pays this lock at least `size` satoshis in output `vout` and carries
     /// one OP_RETURN naming the account (and optionally a reference), and that this payment was not shown before. Anyone
     /// may send this; the arguments are those of `PraxisLocks.claim`. A lock whose key was named by a redeem takes no more.
+    /// Returns the payment's id (`paymentOf` holds its record): a contract that is named as the account (PraxisAdapter)
+    /// settles that payment.
     function deposit(
         bytes32 outputKey,
         bytes calldata newHeaders,
@@ -369,7 +371,7 @@ contract PraxisPool {
         bytes32[] calldata proof,
         uint256 index,
         uint256 vout
-    ) external {
+    ) external returns (bytes32 paymentId) {
         if (block.timestamp >= listClose + DEPOSIT_GRACE) revert Closed();
         if (!_listed(outputKey)) revert NotListed();
         if (redeemKeyOf[seedOf[outputKey]] != 0) revert AlreadyRedeemed();
@@ -378,8 +380,10 @@ contract PraxisPool {
         if (n >= perDay && block.timestamp < depositTime[n % perDay] + 1 days) revert Capped();
         depositTime[n % perDay] = block.timestamp;
         // reverts if the payment was shown before or is not on the relay's chain
-        (bytes32 paymentId, uint64 sats, address to, bytes32 ref) =
-            locks.show(outputKey, newHeaders, headers, height, rawTx, proof, index, vout);
+        uint64 sats;
+        address to;
+        bytes32 ref;
+        (paymentId, sats, to, ref) = locks.show(outputKey, newHeaders, headers, height, rawTx, proof, index, vout);
         // reverting also undoes the show, so a small payment does not use up anything
         if (sats < size) revert TooSmall();
 
