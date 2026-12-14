@@ -6,6 +6,9 @@
 //!   praxis open [--wait | --wait-proof] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
 //!       opens every share with one proof and writes the lock's private key to a.lock.key; --wait-proof reads the
 //!       locks first and then waits for the proof files
+//!   praxis pay-script <account: 40 hex> [<reference: 64 hex>]
+//!       prints the OP_RETURN script (hex) a deposit into a PraxisPool carries, naming the account the pool mints to;
+//!       the payment's other output pays the lock (`OP_1 PUSH32 <output key>`), see src/pay.rs
 //!   praxis seed <export.txt> <statement.json> <seed: 64 hex> <out.lock>
 //!       a lock that holds a 32-byte seed (for a PQSB P2WSH output, praxis/pqsb/): writes out.lock, out.lock.commit
 //!       (the seed's hash commitment, public) and out.lock.maker.seed (the seed, mode 0600: derive the
@@ -179,14 +182,25 @@ fn open_all(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn pay_script(args: &[String]) -> Result<()> {
+    let to: [u8; 20] = unhex(args.first().ok_or("pay-script <account: 40 hex> [<reference: 64 hex>]")?)?;
+    if to == [0u8; 20] {
+        return Err("the account to mint to is not zero".into());
+    }
+    let reference: Option<[u8; 32]> = args.get(1).map(|r| unhex(r)).transpose()?;
+    println!("{}", hex(&tacit_praxis::pay::mint_script(&to, reference.as_ref())));
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("share") => share(&args[1..]),
         Some("open") => open_all(&args[1..]),
+        Some("pay-script") => pay_script(&args[1..]),
         Some("seed") => seed_lock(&args[1..]),
         Some("open-seed") => open_seed_cmd(&args[1..]),
-        _ => Err("usage: praxis share|open|seed|open-seed (see the top of src/bin/praxis.rs)".into()),
+        _ => Err("usage: praxis share|open|pay-script|seed|open-seed (see the top of src/bin/praxis.rs)".into()),
     };
     if let Err(e) = result {
         eprintln!("{e}");

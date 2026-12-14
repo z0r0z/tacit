@@ -20,6 +20,7 @@ pub mod grid;
 pub mod group;
 pub mod lock;
 pub mod opening;
+pub mod pay;
 pub mod pairing;
 pub mod poly;
 pub mod search;
