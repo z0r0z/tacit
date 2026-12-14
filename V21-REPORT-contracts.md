@@ -332,8 +332,15 @@ an existing clone (EIP-2929 cold delegatecall); forge's EVM did not reproduce a 
   then fee in units `<< 40`, then poster `<< 96`; `queuedAt(i)` is a view returning the time); slot 10 is `exodusTaken` (where the alpha's
   `inChain` was); `forcedEscrow` is a `uint64` in slot 3 at offset 22; slot 14 `poolWords` carries the counts `inChain(asset)` reads;
   `tacCode` is slot 26. All other slots are as the alpha. The Halmos fixtures' `S_IN_CHAIN` (10) now names `exodusTaken`.
-* `mutate.py`: of its 46 anchors, 42 still match once; M01, M14, M15 and M20 match zero times (checked by evaluating the anchors read
-  only against the source).
+* `mutate.py`: of its 46 original anchors, 42 still matched once; M01, M14, M15 and M20 matched zero times. The FV session rebased the list
+  (55 mutants, 34 of them chain mutants, every anchor matches once; committed 8c93e2cbb) and ran the chain mutants against my committed
+  harness (7a017a880): 25 killed, 9 survived (M01 exit not taken from the pool; M26/M27 a payout lost or credited without `totalOwed`, which C1's
+  inequality cannot see; M28 a refund not cleared; M31/M33/M34 the floor and the cap of `forceFeeNow` unchecked; M32 push gas via `gasleft()`;
+  M14 the exodus pool bound). All nine were gaps of the HARNESS: the contract code has each of the properties; none is a contract bug.
+  The FV patches (applied here as separate commits, below) kill M01, M26, M27, M28, M31, M32, M33, M34; M14 still survived them, and a
+  directed test of mine kills it (`test_exodus_exits_never_exceed_the_pool`: a frozen state with entries no block took and an ETH pool
+  of 1,000 units; two notes worth 60% of the pool each in one call are refused `Insolvent`, one pays and sets `exodusTaken`, the next
+  call is refused; confirmed with `mutate.py M14`, whose own anchor removes the bound check and the running total: "1 of 1 killed").
 * The Lean models are hash-pinned and hand-transcribed against the alpha; the ETH solvency formula now includes `forcedEscrow * UNIT`.
 
 ### 2.13 The Ziren guest takes the fork's runtime (build recipe, not contracts)
@@ -502,9 +509,9 @@ the other pins did not move. The gate and the router are not in the script or th
 
 All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`. The CI-command and invariant runs use no RPC; the fork runs below say so.
 
-* CI's command, `forge test --no-match-test invariant --no-match-contract Fork`, on the head before this report's last commit (5f5fbe710; source files
-  as frozen at ca79211fc / 919b1e0ef): **28 suites, 370 passed, 0 failed, 0 skipped** (368 on the freeze commit; the two added are the
-  places-file tests).
+* CI's command, `forge test --no-match-test invariant --no-match-contract Fork`, after the FV patches and the M14 test (source files as frozen at
+  ca79211fc / 919b1e0ef): **28 suites, 374 passed, 0 failed, 0 skipped** (368 on the freeze commit; +2 places-file tests, +3 FV harness tests,
+  +1 the M14 test). Invariants 128 x 100 pass again, with the new `invariant_forced_escrow_books` (7 invariants in all).
   Suites worth naming: `TacitBlocksV2KTest` 31 (the new core features, the gate, `check`, the size test, and for the fee: the least escrow
   at a low base fee (the floor), at 1 and 2 gwei (gas times base fee), with rounding up to a unit, at the cap and at 2^64 - 2, a fuzz of the
   whole range, `msg.value` one unit short reverts, more than the least is escrowed whole, the floor-above-cap constructor is refused, and
@@ -519,9 +526,16 @@ All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`. The CI-command and
   handler action calls `refundForced`, and `invariant_C1_solvency` counts `forcedEscrow * UNIT` for ETH (a non-vacuity assert in
   `test_reach`); `fv/lean/symbolic/TacitRound3Solvency.t.sol`'s payout checks now expect pushed payouts (a refused push is credited and
   withdrawn in the checks that need an owed amount; two new `check_` functions cover the pushed and the refused cases). Those `check_`
-  functions are Halmos specs: I compile-checked the file (as a copy in `test/`) but did not run Halmos. The adversarial run after the
-  harness change: C1 solvency and properties 128 x 100 pass, `test_reach` passes. Not mutation-tested: I did not run `mutate.py` against
-  the new harness (the FV session owns it).
+  functions are Halmos specs: I did not run Halmos; the FV session did (post-freeze pass, `/Users/z/fv-work/results/POST-FREEZE-HALMOS-ca79211fc.md`):
+  `TacitBlocksV2HalmosC` 11/11 pass on the regenerated fixture; `TacitRound3Solvency` 7 pass (among them `failed_withdraw_rolls_back`,
+  `switch_currency_backing`) and 6 TIMEOUT, which means NO RESULT, not a pass: `cost_fit_blocks_early_reclaim`, `land_and_payout_keep_backing`,
+  `over_cap_land_rolls_back_refund`, `overfunded_land_refund` and `overfunded_land_refund_is_pushed` (900 s, still no result) are not
+  established, and `land_credits_a_refused_payout_and_keeps_backing` passed when run alone (12.7 s) after timing out under load; do not cite
+  the timed-out ones. The 2 `TacitBlocksV2Halmos` errors (`vm.expectRevert(bytes4)` unsupported by Halmos 0.3.3) are a tool limit, also at the alpha.
+  The adversarial run after the harness change: C1 solvency and properties 128 x 100 pass, `test_reach` passes. The FV patches (burner
+  receiver, books-conserved, escrow book, fee formula and floor, refund once; the rebased mutant list; the Halmos seeding for the new layout
+  with the `check_layout` fix; the fixture regenerated from the frozen core) were applied as commits a9eddf90e, 85fe83104, 8c93e2cbb,
+  4daa3abae, 21b0e4222; the adversarial suite now has 8 tests.
 * Invariants (`FOUNDRY_INVARIANT_RUNS=128 FOUNDRY_INVARIANT_DEPTH=100 forge test --match-test invariant --no-match-contract Fork`):
   `invariant_theBooksHold` 128 runs x 12,800 calls pass (the handler now posts, lands and skips with escrow); adversarial `invariant_C1_solvency`
   and `invariant_properties` pass; exodus `everyPayoutIsExact`, `everythingOwedIsHeld`, `exitsStayWithinWhatWasSetAside` (64 runs) pass.
@@ -555,7 +569,8 @@ All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`. The CI-command and
 * The escrow policy (who is paid, a skipped entry's fee going to the payee, 0.001 ETH floor, 0.01 ETH cap, 4.5M gas) is a judgement call;
   `FORCE_FEE_GAS` is below the measured floor cost of a full entry on purpose (2.2).
 * Router: public composability only; the stipend-only payment to a clone is unverified (its fork tests pass, 2.10).
-* The Halmos fixtures, four mutation anchors and the Lean models need rework by their owner (2.11).
+* The Lean models need rework by their owner (2.11); the Halmos fixture and the mutation anchors were redone by the FV session (applied here).
+  Five Round3 Halmos checks have no result (timeouts), the others in 2.11/5 are as stated there.
 
 ## 7. Commits (all local, netspek lines; oldest first, on top of 84865cc34)
 
@@ -585,6 +600,11 @@ d30f442e9 PERI  TacitV2Calls router + mock-core tests
 ca79211fc K  forced-entry escrow follows the base fee (`forceFeeNow()`), tests, new core code pin, abi.json  <- FREEZE of TacitBlocksV2.sol
 1f963e5ed test  adversarial harness: nonzero FORCE_FEE, forces at and above the floor, forcedEscrow in the solvency invariant
 8243270a1 test  Round3 solvency checks expect pushed payouts
+a9eddf90e test  FVBurner receiver (FV patch)
+85fe83104 test  adversarial harness: books conserved, burner never pushed, escrow book, fee formula/floor, refund once (FV patch)
+8c93e2cbb test  mutation list rebased, 34 chain mutants (FV patch)
+4daa3abae test  Halmos seeding for the new layout, check_layout fix (FV patch)
+21b0e4222 test  Halmos fixture regenerated from the frozen core (FV patch)
 7a017a880 V21  report (fee design, optimizer study, answers)
 0556ae7e7 script  places file is an input (CREATE3_PLACES), alpha places a fixture, TAC pair loud placeholder, fork test with scratch places
 7659872e9 test  router fork tests: accounts of fixed keys, and the router against the new core with a real Uniswap swap
