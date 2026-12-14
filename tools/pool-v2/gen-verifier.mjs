@@ -19,19 +19,20 @@ if (vk.protocol !== 'groth16' || vk.curve !== 'bls12381') throw new Error(`not a
 const n = vk.nPublic;
 if (vk.IC.length !== n + 1) throw new Error('IC length');
 
-// EIP-2537 prices. A failed precompile call burns all the gas it was given, so each call is given a bounded amount, not everything:
-// a bad proof then costs the caller that much, not 63/64 of the transaction. The amount is the price times MARGIN. The pool is
-// immutable, and a call given less than its price fails and reads as "proof invalid": a fork that raised a precompile's price would
-// then freeze every exit for ever. A margin of 2 keeps exits working through a repricing of up to 2x, and costs only the sender of a
-// garbage proof (never an honest one: a call that succeeds uses its price, not what it was given).
-const MARGIN = 2;
+// Gas for the precompile calls. Each call is given gas(), everything left (the EVM passes at most 63/64 of it). The pool is immutable, and a
+// call given less than its price fails and reads as "proof invalid": any fixed allowance, however generous, would freeze every exit for
+// ever the day a fork reprices a precompile past it (an allowance that was 2x the price at 0xb, 0xc and 0xf was exactly that bet). What it
+// costs is paid only by whoever sends a proof that makes a precompile fail (a point off the curve or outside its subgroup): that call burns
+// what it was given, so a garbage proof costs its sender up to 63/64 of the gas limit it chose. An honest proof is unaffected: a call that
+// succeeds uses its price, not what it was given, and the rest comes back. Nothing here catches a failed proof and carries on (the pool
+// reverts InvalidProof), so no other party's gas is spent.
 const G1MSM_DISCOUNT = [1000, 949, 848, 797, 764, 750, 738, 728, 719, 712, 705, 698, 692, 687, 682, 677]; // k = 1..16
 if (n < 1 || n > G1MSM_DISCOUNT.length) throw new Error(`${n} public inputs: discount table covers 1..16`);
+// EIP-2537 prices as of Prague, for the NatSpec only: msm(k) = k * 12000 * discount(k) / 1000, G1ADD 375, pairing 32600 * 4 + 37700.
 const msmPrice = (k) => Math.floor((k * 12000 * G1MSM_DISCOUNT[k - 1]) / 1000);
-const msmGas = (k) => msmPrice(k) * MARGIN;
-const MSM_GAS = msmGas(n);
-const ADD_GAS = 375 * MARGIN;
-const PAIRING_GAS = (32600 * 4 + 37700) * MARGIN;
+const MSM_PRICE = msmPrice(n);
+const ADD_PRICE = 375;
+const PAIRING_PRICE = 32600 * 4 + 37700;
 
 const vkHex = encodeVk(vk).slice(2);
 const vkHash = '0x' + Buffer.from(keccak_256(Buffer.from(vkHex, 'hex'))).toString('hex');
@@ -86,10 +87,19 @@ lines.push(`    mstore(add(s, 32), 0)`);
 lines.push(`    mstore(add(s, 64), 0)`);
 lines.push(`    mstore(add(s, 96), 0)`);
 lines.push(`}`);
-for (let k = 1; k <= n; k++) lines.push(`case ${k} { ok := staticcall(${msmGas(k)}, 0x0c, s, ${160 * k}, s, 128) }`);
+// A precompile that is missing returns success and nothing, so each output is also checked for its size. The call is its own statement:
+// Yul evaluates the arguments of and() right to left, so returndatasize() inside the same expression would be read before the call.
+for (let k = 1; k <= n; k++) {
+  lines.push(`case ${k} {`);
+  lines.push(`    ok := staticcall(gas(), 0x0c, s, ${160 * k}, s, 128)`);
+  lines.push(`    ok := and(ok, eq(returndatasize(), 128))`);
+  lines.push(`}`);
+}
 lines.push(...store(g1(vk.IC[0]), 's', 128));
-lines.push(`ok := and(ok, staticcall(${ADD_GAS}, 0x0b, s, 256, add(${P}, 768), 128))`);
-lines.push(`ok := and(ok, staticcall(${PAIRING_GAS}, 0x0f, ${P}, 1536, s, 32))`);
+lines.push(`ok := and(ok, staticcall(gas(), 0x0b, s, 256, add(${P}, 768), 128))`);
+lines.push(`ok := and(ok, eq(returndatasize(), 128))`);
+lines.push(`ok := and(ok, staticcall(gas(), 0x0f, ${P}, 1536, s, 32))`);
+lines.push(`ok := and(ok, eq(returndatasize(), 32))`);
 lines.push(`r := and(ok, eq(mload(s), 1))`);
 
 const sol = `// SPDX-License-Identifier: MIT
@@ -105,9 +115,11 @@ pragma solidity 0.8.39;
 ///         - a public input >= R (the G1MSM precompile takes any 32-byte scalar, so x and x + R would both verify);
 ///         - a point off the curve, outside its prime-order subgroup or not canonically encoded (the MSM and pairing
 ///           precompiles check every point; a failed precompile call is a false result).
-///         Each precompile call is given ${MARGIN}x its EIP-2537 price (MSM by its number of pairs, the inputs that are not 0: at
-///         most ${MSM_GAS}; G1ADD ${ADD_GAS}, pairing ${PAIRING_GAS}), because a failed call burns all the gas it was given. The
-///         margin keeps exits working if a fork raises a price (a call given less than its price fails, which reads as an invalid proof).
+///         Each precompile call is given all the gas left (at most 63/64 of it), not a fixed allowance: a call given less than its
+///         price fails, which reads as an invalid proof, so a fixed allowance would freeze every exit for ever once a fork repriced a
+///         precompile past it, and this contract cannot be changed. (Prices today: MSM by its number of pairs, the inputs that are not 0,
+///         at most ${MSM_PRICE}; G1ADD ${ADD_PRICE}; pairing ${PAIRING_PRICE}.) A call that succeeds uses its price and the rest comes
+///         back; one that fails burns what it was given, which only the sender of such a proof pays. Each output's size is checked too.
 contract ${name} {
     /// The BLS12-381 scalar field.
     uint256 internal constant R = ${h(R)};

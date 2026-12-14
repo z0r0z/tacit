@@ -53,7 +53,10 @@ contract Groth16VerifierBLSTest is Test {
         for (uint256 k; k < at.length; ++k) {
             bytes memory bad = bytes.concat(pr);
             bad[at[k]] = bytes1(uint8(bad[at[k]]) ^ 1);
-            assertFalse(v.verifyProof(bad, pu));
+            // a flipped bit is either refused (false) or breaks a precompile call, which now burns the gas it was offered
+            // and reverts; neither is ever accepted. A bounded stipend keeps the burn small.
+            (bool ok, bytes memory out) = address(v).staticcall{gas: 3_000_000}(abi.encodeCall(Pub8VerifierBLS.verifyProof, (bad, pu)));
+            assertFalse(ok && abi.decode(out, (bool)));
         }
     }
 
@@ -133,22 +136,34 @@ contract Groth16VerifierBLSTest is Test {
         assertFalse(v.verifyProof(_replace(pr, 384, pt), pu));
     }
 
-    /// The gas a proof can burn is bounded: a point the pairing precompile refuses burns what that call was given (2x its price, the
-    /// margin that keeps exits working through a repricing), not 63/64 of the transaction. A bad proof ends well under 700k whatever limit is
-    /// offered, and a good one stays near its price.
-    function test_aBadProofBurnsABoundedAmount() public view {
+    /// The precompile calls are given all the gas left, not a fixed allowance, so a repricing of any of them can never make an honest
+    /// proof read as invalid (the verifier is immutable). The visible signature: a proof a precompile refuses burns what it was
+    /// offered (this one, a point off the curve, is refused by the pairing call), where an allowance of 2x the price would stop it near
+    /// 336k whatever limit was offered; and an honest proof still costs only its price. The burn is paid by the sender of the bad proof.
+    function test_precompilesAreGivenAllRemainingGas() public view {
         bytes memory pr = _proof(0);
         uint256[8] memory pu = _pub(0);
         bytes memory pt = vm.parseJsonBytes(json, ".offCurveG1");
-        uint256 g = gasleft();
-        assertFalse(v.verifyProof(_replace(pr, 384, pt), pu)); // C off the curve: the pairing call fails
-        uint256 bad = g - gasleft();
-        g = gasleft();
-        assertTrue(v.verifyProof(pr, pu));
-        uint256 good = g - gasleft();
-        assertLt(bad, 700_000);
-        assertLt(good, 300_000);
-        assertGt(bad, good); // the failed call burned its whole allowance
+        bytes memory bad = _replace(pr, 384, pt); // C off the curve: the pairing call fails
+        uint256 small = _burn(bad, pu, 1_000_000);
+        uint256 large = _burn(bad, pu, 4_000_000);
+        assertGt(small, 900_000);
+        assertGt(large, 3_900_000);
+        assertGt(large, small + 2_900_000, "the burn follows the gas offered, not a fixed allowance");
+        // a valid proof costs its price whatever it is offered
+        assertLt(_burn(pr, pu, 1_000_000), 300_000);
+        assertLt(_burn(pr, pu, 4_000_000), 300_000);
+    }
+
+    function _burn(bytes memory pr, uint256[8] memory pu, uint256 limit) internal view returns (uint256 used) {
+        bytes memory data = abi.encodeCall(Pub8VerifierBLS.verifyProof, (pr, pu));
+        address t = address(v);
+        uint256 g;
+        assembly {
+            g := gas()
+            pop(staticcall(limit, t, add(data, 32), mload(data), 0, 0))
+        }
+        used = g - gasleft();
     }
 
     /// A = infinity (all zero) and a non-canonical y (y + Q does not fit; set the padding byte instead).
