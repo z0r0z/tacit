@@ -448,9 +448,19 @@ contract TacitBlocksV2 {
     }
 
     modifier nonReentrant() {
+        _lock();
+        _;
+        _unlock();
+    }
+
+    /// @dev The lock as two functions and not inline in the modifier, which every guarded entry would copy: the core must fit EIP-170's
+    ///      limit (24,576 bytes) with the lock on every entry that moves value or state (`test_theCodeFitsTheContractSizeLimit`).
+    function _lock() private {
         if (locked) revert Reentered();
         locked = true;
-        _;
+    }
+
+    function _unlock() private {
         locked = false;
     }
 
@@ -951,7 +961,7 @@ contract TacitBlocksV2 {
     }
 
     /// @notice After the freeze, credits the escrow of an entry no block took to its poster (`withdraw` pays it). Anyone may call it.
-    function refundForced(uint256 i) external {
+    function refundForced(uint256 i) external nonReentrant {
         if (!frozen) revert NotFrozen();
         uint256 v = forcedAt[i];
         uint256 fee = uint56(v >> 40);
@@ -1302,7 +1312,7 @@ contract TacitBlocksV2 {
     ///         beyond its pending deposits and credits where that is less. From then on no block lands and nothing is deposited or
     ///         queued; pending deposits go back at once (`reclaim`), credits are withdrawn as ever, and each note leaves on its own
     ///         (`commit`, `bind`, `exit`).
-    function freeze(bytes calldata s) external {
+    function freeze(bytes calldata s) external nonReentrant {
         if (frozen) revert Frozen();
         if (queueDone >= queued || block.timestamp < queuedAt(queueDone) + FORCE_DELAY + EXODUS_AFTER) revert NotStuck();
         if (s.length != STATE_LEN || sha256(abi.encodePacked(STATE_DOMAIN, s)) != state) revert BadState();
