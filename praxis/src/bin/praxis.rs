@@ -21,7 +21,7 @@ use std::time::Instant;
 use tacit_praxis::enc::Builder;
 use tacit_praxis::file::read;
 use tacit_praxis::g16_bls::{encode, p_big};
-use tacit_praxis::lock::{header, lock_point, lock_secret, make_seed_to, make_to, open, open_seed, Share, TABLE4};
+use tacit_praxis::lock::{check_statement, header, lock_point, lock_secret, make_seed_to, make_to, open, open_seed, Share, TABLE4};
 use tacit_praxis::sp1::{proof_from_export, public_from_json, vk_from_export};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -52,6 +52,7 @@ fn share(args: &[String]) -> Result<()> {
     let (system, _) = b.finish();
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
+    check_statement(&h)?;
     let maker = unhex::<20>(maker)?;
     // encrypted and written a row at a time (`lock::make_to`): the lock's points are never all in memory
     let share = stage("encrypt and write the share", || make_to(&system, &h, &maker, &mut BufWriter::new(std::fs::File::create(out)?)))?;
@@ -70,6 +71,14 @@ fn write_private(path: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// a lock file opens only with a proof of its own statement, on a system of its own size: a file that says otherwise
+/// is refused here, not left to fail (or panic) in the decryption
+fn check_opens(h: &tacit_praxis::file::Header, public: &[Fr], unknowns: usize) -> Result<()> {
+    if h.public.as_slice() != public { return Err("the proof's public inputs are not the lock's".into()); }
+    if h.unknowns != unknowns { return Err("the lock was made for another statement: its unknowns differ".into()); }
+    Ok(())
+}
+
 fn seed_lock(args: &[String]) -> Result<()> {
     let [export, statement, seed, out] = args else { return Err("seed takes four arguments".into()) };
     let vk = vk_from_export(&std::fs::read_to_string(export)?);
@@ -79,6 +88,7 @@ fn seed_lock(args: &[String]) -> Result<()> {
     let (system, _) = b.finish();
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
+    check_statement(&h)?;
     let (secret, commitment) = stage("encrypt and write the seed", || make_seed_to(&system, &h, &mut BufWriter::new(std::fs::File::create(out)?)))?;
     write_private(&format!("{out}.maker.seed"), &format!("{}\n", hex(&secret)))?;
     // last: its presence says the lock file is whole (`open-seed --wait`)
@@ -104,6 +114,7 @@ fn open_seed_cmd(args: &[String]) -> Result<()> {
     if wait { std::thread::sleep(std::time::Duration::from_secs(5)); }
     let commitment = unhex::<32>(&std::fs::read_to_string(format!("{lock}.commit"))?)?;
     let (h, ct) = stage("read", || read(&mut BufReader::new(std::fs::File::open(lock)?)))?;
+    check_opens(&h, &public, system.n)?;
     let seed = stage("open", || open_seed(&system, &values, &h, &commitment, &ct))?;
     write_private(&format!("{lock}.seed"), &format!("{}\n", hex(&seed)))?;
     println!("opened the seed lock {}: seed written to {lock}.seed", hex(&commitment));
@@ -148,6 +159,7 @@ fn open_all(args: &[String]) -> Result<()> {
             Some(done) => done,
             None => stage("read", || read(&mut BufReader::new(std::fs::File::open(path)?)))?,
         };
+        check_opens(&h, &public, system.n)?;
         if *first.get_or_insert_with(|| h.clone()) != h { return Err(format!("{path} belongs to another lock").into()); }
         let text = std::fs::read_to_string(format!("{path}.share"))?;
         let mut lines = text.lines();

@@ -57,6 +57,8 @@ fn the_pool_header_names_the_statement() {
     assert_eq!(h.public[1], Fr::from_be_bytes_mod_order(&d), "public-values digest");
     assert_eq!(h.public[2], Fr::from(0u64), "exit code");
     assert_eq!(h.public[3], be(VK_ROOT), "vk root");
+    // the CLI's check pins the same root, and takes the statement this header names
+    assert_eq!(tacit_praxis::lock::VK_ROOT.to_vec(), hex(VK_ROOT));
     assert_eq!(h.public[4], proof_nonce_input(proof_nonce(&h)), "proof nonce");
 }
 

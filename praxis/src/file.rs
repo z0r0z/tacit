@@ -10,6 +10,9 @@ use std::io::{self, Read, Write};
 
 const MAGIC: &[u8; 8] = b"PXLOCK01";
 const CHUNK: usize = 1 << 16;
+/// no header word of a real lock is near this (the unknowns are capped near 1.23 million, n is a few thousand); the
+/// bound keeps a made-up header from sizing an allocation, and K1 K2 from overflowing
+const MAX_WORD: u64 = 1 << 22;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
@@ -248,7 +251,10 @@ pub fn read_header(r: &mut impl Read) -> io::Result<Header> {
     r.read_exact(&mut seed)?;
     let mut public = [Fr::from(0u64); 5];
     for v in &mut public { *v = get(r)?; }
+    // the words size every allocation and `Grid::new` asserts on them: a file may not make either one blow up
+    if x[..8].iter().any(|&v| v == 0 || v > MAX_WORD) || x[8] == 0 { return Err(bad("a header word is out of range")); }
     let u = |i: usize| x[i] as usize;
+    if u(1) % 2 != 0 || u(2) * u(3) != u(1) / 2 { return Err(bad("K1 K2 is not n/2")); }
     Ok(Header { unknowns: u(0), n: u(1), k1: u(2), k2: u(3), jq: u(4), jr: u(5), k: u(6), d_r: u(7), g: x[8], seed, public })
 }
 
@@ -262,6 +268,7 @@ pub fn read(r: &mut impl Read) -> io::Result<(Header, Ciphertext<Fr, Bls12>)> {
         }).collect()
     };
     let f = pairs1(r)?;
+    if f.len() != h.k1 { return Err(bad("the f rows do not match the header")); }
     let quo = g1s(r)?;
     let keys: Vec<usize> = (0..get_len(r)?).map(|_| get_len(r)).collect::<io::Result<_>>()?;
     let rem_points = g1s(r)?;
@@ -277,6 +284,8 @@ pub fn read(r: &mut impl Read) -> io::Result<(Header, Ciphertext<Fr, Bls12>)> {
     };
     let (hh, ah) = (legs()?, legs()?);
     let (s, as_) = (g2s(r)?, g2s(r)?);
+    // one leg of each kind for each of the K2 exponents
+    if [hh.len(), ah.len(), s.len(), as_.len()].iter().any(|&l| l != 3 * h.k2) { return Err(bad("the legs do not match the header")); }
     let mut cube = || -> io::Result<Vec<Vec<Vec<G2>>>> {
         (0..get_len(r)?).map(|_| (0..get_len(r)?).map(|_| g2s(r)).collect()).collect()
     };

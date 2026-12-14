@@ -12,6 +12,8 @@
 //! --other-groth16-key: the circuit directory holds another Groth16 key than Succinct's (the Praxis ceremony's): the
 //! proof is written, and the SDK's own check, which knows only Succinct's key, is skipped.
 //!
+//! --stdin-out and the proof file (gate-<mode>.proof.json) are written mode 0600 and never over an existing file.
+//!
 //! mode: `vkey` (print the program's vkey; --elf only), `inputs` (fetch and check, write --stdin-out), `execute`, `core`,
 //! `compressed`, `groth16`.
 //! Without --pool the burn is a placeholder: only an `lc-check` build of the program accepts that, and it commits the
@@ -34,6 +36,19 @@ use std::time::{Instant, SystemTime};
 #[path = "../../program/src/shared.rs"]
 mod shared;
 use shared::{chain, GateInputs, S};
+
+/// A file only its owner reads, never overwritten: the program's input holds the redeem key's secret signature and a
+/// proof is a bearer proof, so neither may sit world-readable on a shared machine (as `std::fs::write` leaves a new
+/// file, mode 0644). `create_new` also refuses a path that is already there, a planted link included.
+fn write_private(path: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).with_context(|| format!("{path}: a file is never overwritten, remove it first"))?.write_all(bytes)?;
+    Ok(())
+}
 
 fn arg(name: &str) -> Option<String> {
     let a: Vec<String> = std::env::args().collect();
@@ -207,7 +222,7 @@ fn main() -> Result<()> {
     let mut stdin = SP1Stdin::new();
     stdin.write_vec(bytes);
     if let Some(out) = arg("stdin-out") {
-        std::fs::write(&out, serde_json::to_vec(&stdin)?)?;
+        write_private(&out, &serde_json::to_vec(&stdin)?)?;
         eprintln!("wrote {out}");
     }
     if mode == "inputs" {
@@ -241,7 +256,7 @@ fn main() -> Result<()> {
         m => bail!("mode {m}"),
     }
     .map_err(|e| anyhow!("prove: {e}"))?;
-    std::fs::write(format!("gate-{mode}.proof.json"), serde_json::to_vec(&p)?)?;
+    write_private(&format!("gate-{mode}.proof.json"), &serde_json::to_vec(&p)?)?;
     println!("PROVED {mode} nonce={nonce:?} public=0x{} ({:.1}s)", hex::encode(p.public_values.as_slice()), t.elapsed().as_secs_f64());
     match c.verify(&p, pk.verifying_key(), None) {
         Ok(()) => println!("VERIFIED by the SDK"),

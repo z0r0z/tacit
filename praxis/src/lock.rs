@@ -3,14 +3,14 @@
 //! so no maker holds its private key while any one of them has forgotten their share. Opening every share's file with one
 //! accepting proof gives the scalars, and their sum is the private key.
 use crate::ext::Ext;
-use crate::file::{write_header, Header};
+use crate::file::{proof_nonce, proof_nonce_input, write_header, Header};
 use crate::forms::RingForms;
 use crate::grid::{decrypt, encrypt, encrypt_split, sample, Ciphertext};
 use crate::opening::Qap;
 use crate::pairing::Bls12;
 use crate::system::System;
 use ark_bls12_381::Fr;
-use ark_ff::Field;
+use ark_ff::{Field, PrimeField};
 use k256::elliptic_curve::{sec1::ToEncodedPoint, PrimeField as _};
 use k256::schnorr::{signature::hazmat::PrehashVerifier, Signature, SigningKey, VerifyingKey};
 use k256::{ProjectivePoint, PublicKey, Scalar, SecretKey};
@@ -43,6 +43,22 @@ pub const EXT_C0: u64 = 7;
 pub const TABLE4: Params = Params { n: 4864, k1: 152, k2: 16, k: 75, d_r: 64, g: 1_736_375_024_658_487, jq: 11 };
 /// small values for tests; they hide nothing
 pub const TOY: Params = Params { n: 128, k1: 8, k2: 8, k: 1, d_r: 64, g: 64, jq: 3 };
+
+/// SP1 v6.1.0's vk root, the fourth public input of every lock's statement (`PraxisPool.VK_ROOT`)
+pub const VK_ROOT: [u8; 32] = [
+    0x00, 0x2f, 0x85, 0x0e, 0xe9, 0x98, 0x97, 0x4d, 0x6c, 0xc0, 0x0e, 0x50, 0xcd, 0x08, 0x14, 0xb0, 0x98, 0xc0, 0x5b, 0xfa, 0xde, 0x46,
+    0x6d, 0x28, 0x57, 0x32, 0x40, 0xd0, 0x57, 0xf2, 0x53, 0x52,
+];
+
+/// what a statement's five public inputs must be for a lock (`praxis/STATEMENT-v2.md`): the exit code is 0, the vk root
+/// is SP1's, and the proof nonce is the one this header derives. The first two inputs, the gate program and the
+/// digest of its public values, name the program and the statement, and are the maker's to choose.
+pub fn check_statement(h: &Header) -> Result<(), &'static str> {
+    if h.public[2] != Fr::from(0u64) { return Err("public input 2, the exit code, is not 0"); }
+    if h.public[3] != Fr::from_be_bytes_mod_order(&VK_ROOT) { return Err("public input 3 is not SP1's vk root"); }
+    if h.public[4] != proof_nonce_input(proof_nonce(h)) { return Err("public input 4 is not this header's proof nonce"); }
+    Ok(())
+}
 
 /// every maker of one lock derives the same header
 pub fn header(system: &System<Fr>, p: &Params, seed: [u8; 32], public: [Fr; 5]) -> Header {
