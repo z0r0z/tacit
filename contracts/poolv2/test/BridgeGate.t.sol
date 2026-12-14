@@ -34,6 +34,35 @@ contract SwitchableFeeToken is ERC20 {
     }
 }
 
+/// A token whose approve refuses to move from one non-zero allowance to another (as USDT does).
+contract StrictApproveToken is MockToken {
+    function approve(address spender, uint256 amount) public override returns (bool) {
+        require(amount == 0 || allowance(msg.sender, spender) == 0, "approve from non-zero");
+        return super.approve(spender, amount);
+    }
+}
+
+/// A verifier that, when asked to verify, calls back into the gate (it is called as a view, so the call back is a static
+/// one) and, if that call fails, fails with the same data: the test reads what the gate said to the re-entry.
+contract ReentrantSP1 is IGateSP1Verifier {
+    address public target;
+    bytes public data;
+
+    function arm(address t, bytes calldata d) external {
+        (target, data) = (t, d);
+    }
+
+    function verifyProof(bytes32, bytes calldata, bytes calldata) external view override {
+        if (target == address(0)) return;
+        (bool ok, bytes memory ret) = target.staticcall(data);
+        if (!ok) {
+            assembly {
+                revert(add(ret, 32), mload(ret))
+            }
+        }
+    }
+}
+
 contract BridgeGateTest is Test {
     uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34;
     uint256 constant TXBTC = 5;
@@ -121,7 +150,7 @@ contract BridgeGateTest is Test {
         r.newDigest = keccak256(abi.encode("digest", height));
         r.bitcoinPrevHash = prev;
         r.bitcoinTipHash = tip;
-        r.bitcoinHeight = height;
+        r.bitcoinHeight = uint64(relay.blockHeight(tip)); // the guest commits the tip's real height
         r.bitcoinPoolRoot = keccak256("pool-root");
         r.bitcoinBurnRoot = keccak256("burn-root");
         r.crossOutCount = count;
@@ -347,15 +376,19 @@ contract BridgeGateTest is Test {
     function test_attest() public {
         _attest(0);
         assertEq(gate.lastReflectionBlockHash(), relay.at(33));
-        assertEq(gate.lastRelayHeight(), 100);
+        assertEq(gate.lastRelayHeight(), relay.blockHeight(relay.at(33)));
         assertTrue(gate.knownBitcoinRoot(keccak256("pool-root")));
         assertEq(gate.knownBitcoinBurnRoot(), keccak256("burn-root"));
         assertEq(gate.knownReflectionDigest(), keccak256(abi.encode("digest", uint64(100))));
     }
 
+    /// The next batch: Bitcoin has found a block since, which has stood the dwell, and the batch ends on it.
     function _attestNext(uint64 count, bytes32 burnRoot) internal {
-        BridgeGate.ReflectionPV memory r =
-            _reflection(gate.knownReflectionDigest(), gate.lastReflectionBlockHash(), relay.at(33), 101, count);
+        relay.extend(1);
+        _settle(gate);
+        BridgeGate.ReflectionPV memory r = _reflection(
+            gate.knownReflectionDigest(), gate.lastReflectionBlockHash(), relay.at(relay.length() - 1 - CONF), 101, count
+        );
         r.bitcoinBurnRoot = burnRoot;
         gate.attestReflection(abi.encode(r), "");
     }
@@ -377,8 +410,11 @@ contract BridgeGateTest is Test {
         _out(ETH, 11, 1e8);
         _out(ETH, 12, 1e8);
         _attest(2);
-        BridgeGate.ReflectionPV memory r =
-            _reflection(gate.knownReflectionDigest(), gate.lastReflectionBlockHash(), relay.at(33), 101, 1);
+        relay.extend(1);
+        _settle(gate);
+        BridgeGate.ReflectionPV memory r = _reflection(
+            gate.knownReflectionDigest(), gate.lastReflectionBlockHash(), relay.at(relay.length() - 1 - CONF), 101, 1
+        );
         vm.expectRevert(BridgeGate.CrossOutCountMismatch.selector);
         gate.attestReflection(abi.encode(r), "");
     }
@@ -446,14 +482,138 @@ contract BridgeGateTest is Test {
     function test_attestCannotRollBackHeightOrReplay() public {
         _attest(0);
         BridgeGate.ReflectionPV memory r = _reflection(
-            gate.knownReflectionDigest(), relay.at(33), relay.at(33), 99, 0
-        );
+            gate.knownReflectionDigest(), relay.at(33), relay.at(30), 99, 0
+        ); // ends on a block below the last attested one
         vm.expectRevert(BridgeGate.StaleRelayProof.selector);
         gate.attestReflection(abi.encode(r), "");
         // the same batch again: its prior digest is no longer current
         r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
         vm.expectRevert(BridgeGate.StaleReflectionDigest.selector);
         gate.attestReflection(abi.encode(r), "");
+    }
+
+    // ───────── the batch's own claims are held to the relay ─────────
+
+    /// The lane starts at its genesis anchor's height: a first batch that ends below it is stale (it used to pass, the
+    /// height guard starting at 0).
+    function test_aFirstBatchCannotEndBelowTheGenesisAnchor() public {
+        assertEq(gate.lastRelayHeight(), relay.blockHeight(relay.at(10)));
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(5), 100, 0);
+        vm.expectRevert(BridgeGate.StaleRelayProof.selector);
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    /// A real batch folds at least one header, so it ends on a block other than the one it started from.
+    function test_aBatchMustEndOnAnotherBlock() public {
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(10), 100, 0);
+        vm.expectRevert(BridgeGate.EmptyBatch.selector);
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    /// The height a batch commits is the height the relay holds for its tip, so the monotonic height guard cannot be
+    /// satisfied with a number the relay does not agree with.
+    function test_aBatchMustCommitTheRelaysHeightOfItsTip() public {
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        r.bitcoinHeight += 1;
+        vm.expectRevert(BridgeGate.HeightMismatch.selector);
+        gate.attestReflection(abi.encode(r), "");
+        r.bitcoinHeight -= 2;
+        vm.expectRevert(BridgeGate.HeightMismatch.selector);
+        gate.attestReflection(abi.encode(r), "");
+        r.bitcoinHeight += 1;
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    // ───────── re-entry ─────────
+
+    function _reentrantGate() internal returns (BridgeGate g, ReentrantSP1 rsp1) {
+        rsp1 = new ReentrantSP1();
+        g = new BridgeGate(pool, rsp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS);
+        _settle(g);
+    }
+
+    function _pvFor(BridgeGate g) internal view returns (bytes memory) {
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        r.chainBinding = g.CHAIN_BINDING();
+        return abi.encode(r);
+    }
+
+    /// While `attestReflection` is verifying a proof the gate takes no other lane call (as every other entry point).
+    function test_attestTakesTheLockAgainstAReentrantVerifier() public {
+        (BridgeGate g, ReentrantSP1 rsp1) = _reentrantGate();
+        bytes memory pv = _pvFor(g);
+        rsp1.arm(address(g), abi.encodeWithSelector(g.attestReflection.selector, pv, bytes("")));
+        vm.expectRevert(BridgeGate.Locked.selector);
+        g.attestReflection(pv, "");
+    }
+
+    function test_theAncestryWalkTakesTheLockAgainstAReentrantVerifier() public {
+        (BridgeGate g, ReentrantSP1 rsp1) = _reentrantGate();
+        bytes memory pv = _pvFor(g);
+        rsp1.arm(address(g), abi.encodeWithSignature("advanceReflectionAncestry()"));
+        vm.expectRevert(BridgeGate.Locked.selector);
+        g.attestReflection(pv, "");
+        rsp1.arm(address(g), abi.encodeWithSignature("advanceReflectionAncestry(uint256)", uint256(10)));
+        vm.expectRevert(BridgeGate.Locked.selector);
+        g.attestReflection(pv, "");
+    }
+
+    /// The same from inside `bridgeMint`'s verifier: no attestation can slip in mid-mint.
+    function test_noAttestationCanEnterWhileAMintIsVerified() public {
+        (BridgeGate g, ReentrantSP1 rsp1) = _reentrantGate();
+        bytes memory pv = _pvFor(g);
+        g.attestReflection(pv, "");
+        rsp1.arm(address(g), abi.encodeWithSelector(g.attestReflection.selector, pv, bytes("")));
+        BridgeGate.MintPV memory mp =
+            BridgeGate.MintPV(1, g.CHAIN_BINDING(), keccak256("burn-root"), keccak256("pool-root"), new BridgeGate.Mint[](0));
+        vm.expectRevert(BridgeGate.Locked.selector);
+        g.bridgeMint(abi.encode(mp), "", _memos(0));
+    }
+
+    // ───────── mint ordering and approvals ─────────
+
+    /// `Minted` is logged before the fee is paid out (the payment is an external call).
+    function test_mintedIsLoggedBeforeTheFeeIsPaid() public {
+        _out(TXBTC, 12, 3e8);
+        _attest(1);
+        address paid = makeAddr("fee recipient");
+        BridgeGate.Mint memory m = _mint(tokId, keccak256("burn-order"), 1e8, 5e6, 801);
+        m.feeTo = paid;
+        vm.recordLogs();
+        gate.bridgeMint(_mintPV(_one(m)), "", _memos(1));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 minted = type(uint256).max;
+        uint256 paidAt = type(uint256).max;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(gate) && logs[i].topics[0] == BridgeGate.Minted.selector) minted = i;
+            if (
+                logs[i].emitter == address(token) && logs[i].topics[0] == keccak256("Transfer(address,address,uint256)")
+                    && logs[i].topics[2] == bytes32(uint256(uint160(paid)))
+            ) paidAt = i;
+        }
+        assertTrue(minted != type(uint256).max && paidAt != type(uint256).max);
+        assertLt(minted, paidAt, "the event comes before the payment");
+    }
+
+    /// A token that refuses to approve from one non-zero allowance to another (USDT-style) must not freeze the mint
+    /// when some allowance is left from before.
+    function test_mintToleratesATokenThatNeedsAZeroAllowanceFirst() public {
+        StrictApproveToken strict = new StrictApproveToken();
+        uint256 asset = pool.register(address(strict));
+        bytes32 bid = gate.list(address(strict));
+        strict.mint(alice, 10 ether);
+        vm.startPrank(alice);
+        strict.approve(address(pool), type(uint256).max);
+        pool.shield(asset, 5e8, 44, "");
+        vm.stopPrank();
+        vm.prank(alice);
+        gate.crossOut(_tx(asset, 21, 3e8, DEST));
+        _attest(1);
+        vm.prank(address(gate));
+        strict.approve(address(pool), 7); // an allowance left over from an earlier flow
+        gate.bridgeMint(_mintPV(_one(_mint(bid, keccak256("burn-strict"), 1e8, 0, 802))), "", _memos(1));
+        assertTrue(gate.minted(keccak256("burn-strict")));
+        assertEq(strict.allowance(address(gate), address(pool)), 0);
     }
 
     // ───────── the finalized Ethereum slot is real and recent ─────────
@@ -527,7 +687,7 @@ contract BridgeGateTest is Test {
             keccak256(abi.encode("digest", height)),
             r.at(prevIdx),
             r.at(tipIdx),
-            height,
+            uint64(r.blockHeight(r.at(tipIdx))),
             keccak256("pool-root"),
             keccak256("burn-root"),
             0, _freshSlot());
@@ -621,6 +781,7 @@ contract BridgeGateTest is Test {
         g.attestReflection(abi.encode(p), "");
         // the canonical block at the same height is accepted
         p.bitcoinTipHash = r.at(2000);
+        p.bitcoinHeight = uint64(r.blockHeight(r.at(2000)));
         g.attestReflection(abi.encode(p), "");
     }
 
@@ -647,6 +808,7 @@ contract BridgeGateTest is Test {
         (cp, anchor,,) = g.ancestry();
         assertEq(cp, r.at(2116));
         assertTrue(anchor != r.at(4993));
+        p.bitcoinHeight = uint64(r.blockHeight(r.at(2116)));
         g.attestReflection(abi.encode(p), "");
     }
 
@@ -810,7 +972,7 @@ contract BridgeGateTest is Test {
         uint256 secondWalk = g0 - gasleft();
         // the deepest tip the checkpoint path can be made to check: 144 + 2016 parents to find it
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
-            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("w"), r.at(100), r.at(100), 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("w"), r.at(100), r.at(101), uint64(r.blockHeight(r.at(101))), keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         g0 = gasleft();
         g.attestReflection(abi.encode(p), "");
         uint256 attest = g0 - gasleft();

@@ -43,6 +43,21 @@ contract MockGateRelay is IGateRelay {
         return chain[i];
     }
 
+    function length() external view returns (uint256) {
+        return chain.length;
+    }
+
+    /// The canonical chain grows by `n` blocks (and the tip with it).
+    function extend(uint256 n) external {
+        for (uint256 k; k < n; ++k) {
+            bytes32 h = keccak256(abi.encode("btc", chain.length));
+            parentOf[h] = chain[chain.length - 1];
+            heightOf[h] = BASE + chain.length;
+            chain.push(h);
+        }
+        tipHash = chain[chain.length - 1];
+    }
+
     /// Adds `n` blocks on top of `base` (not canonical until setTip) and returns the new head.
     function fork(bytes32 base, uint256 n, uint256 salt) external returns (bytes32 head) {
         head = base;

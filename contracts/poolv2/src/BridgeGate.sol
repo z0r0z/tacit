@@ -195,6 +195,8 @@ contract BridgeGate {
     error BadMemos();
     error BadMemo();
     error ZeroSteps();
+    error EmptyBatch();
+    error HeightMismatch();
     error LaneStale();
     error StaleEthState();
 
@@ -233,6 +235,8 @@ contract BridgeGate {
         lastReflectionBlockHash = genesisAnchor_;
         knownReflectionDigest = genesisDigest_;
         settledAnchor = genesisAnchor_;
+        // The lane never goes back past its own genesis: a first batch whose tip sits below the genesis anchor is stale.
+        lastRelayHeight = uint64(headerRelay_.blockHeight(genesisAnchor_));
     }
 
     /// The pool pays this gate an ETH exit only inside `crossOut`; any other ETH is refused, so none can be stranded.
@@ -299,13 +303,14 @@ contract BridgeGate {
     // ─────────────────────────── reflection ───────────────────────────
 
     /// @notice Advances the attested Bitcoin state with a relay-guest proof. Permissionless.
-    function attestReflection(bytes calldata publicValues, bytes calldata proof) external {
+    function attestReflection(bytes calldata publicValues, bytes calldata proof) external locked {
         SP1_VERIFIER.verifyProof(RELAY_VKEY, publicValues, proof);
         ReflectionPV memory r = abi.decode(publicValues, (ReflectionPV));
         if (r.chainBinding != CHAIN_BINDING) revert ChainMismatch();
         if (r.priorDigest != knownReflectionDigest) revert StaleReflectionDigest();
         if (r.newDigest == 0) revert StaleReflectionDigest();
-        if (r.bitcoinHeight < lastRelayHeight) revert StaleRelayProof();
+        // The guest folds at least one header, so a batch always ends on a block after the one it started from.
+        if (r.bitcoinTipHash == r.bitcoinPrevHash) revert EmptyBatch();
         if (r.bitcoinPoolRoot == 0 || r.bitcoinBurnRoot == 0) revert ZeroRoot();
         // The proof folds the cross-outs recorded as of an Ethereum slot that is already finalized, so cross-outs that
         // landed since are not in it. It covers a prefix of the log: never fewer than the last attestation (the lane
@@ -317,6 +322,10 @@ contract BridgeGate {
         if (slotTime > block.timestamp || block.timestamp - slotTime > MAX_ETH_FINALIZED_AGE) revert StaleEthState();
         bytes32 matured = _maturedAnchor();
         _anchor(r.bitcoinPrevHash, r.bitcoinTipHash, _settledAnchor(matured));
+        // The height the proof commits is the height the relay holds for that block, so the monotonic height guard below
+        // is measured on the relay's own numbers and not only on the prover's.
+        if (r.bitcoinHeight != HEADER_RELAY.blockHeight(r.bitcoinTipHash)) revert HeightMismatch();
+        if (r.bitcoinHeight < lastRelayHeight) revert StaleRelayProof();
 
         lastReflectionBlockHash = r.bitcoinTipHash;
         lastRelayHeight = r.bitcoinHeight;
@@ -401,14 +410,14 @@ contract BridgeGate {
     ///         for a worse one. The target is fixed by chain state, so any caller moves the walk the same way.
     ///         Canonicality is unchanged: every step is a parent walk from a settled anchor, and a checkpoint or
     ///         cursor counts only while that anchor is still the settled anchor or an ancestor of it. Permissionless.
-    function advanceReflectionAncestry() external {
+    function advanceReflectionAncestry() external locked {
         _advanceAncestry(REFLECTION_MAX_LAG);
     }
 
     /// @notice The same walk, taking at most `maxSteps` (1..REFLECTION_MAX_LAG) parents this call, for a caller who wants
     ///         a cheaper transaction (the full walk reads about two thousand relay slots). The target is fixed by chain
     ///         state and the cursor keeps the progress, so smaller steps only take more calls to arrive at the same place.
-    function advanceReflectionAncestry(uint256 maxSteps) external {
+    function advanceReflectionAncestry(uint256 maxSteps) external locked {
         if (maxSteps == 0) revert ZeroSteps();
         _advanceAncestry(maxSteps > REFLECTION_MAX_LAG ? REFLECTION_MAX_LAG : maxSteps);
     }
@@ -506,11 +515,11 @@ contract BridgeGate {
             if (token == address(0)) {
                 POOL.shield{value: amount}(asset, m.unitsOut, m.inner, memos[i]);
             } else {
-                token.safeApprove(address(POOL), amount);
+                token.safeApproveWithRetry(address(POOL), amount);
                 POOL.shield(asset, m.unitsOut, m.inner, memos[i]);
             }
-            if (m.fee != 0) _pay(token, m.feeTo == address(0) ? msg.sender : m.feeTo, uint256(m.fee) * unit);
             emit Minted(m.burnId, m.bridgeId, m.unitsOut, m.fee, m.inner);
+            if (m.fee != 0) _pay(token, m.feeTo == address(0) ? msg.sender : m.feeTo, uint256(m.fee) * unit);
         }
     }
 
