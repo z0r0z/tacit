@@ -195,6 +195,16 @@ await t('an ETH exit to an account with code is refused before it is kept; to a 
   await sender.tick(); mine(); await sender.tick();
 });
 
+await t('a relayer set for an older pool, whose ETH is another asset id (info.ethAsset), reads that asset\'s exits to contracts for code, and not the default id\'s', async () => {
+  const base = sender.terms();
+  const older = { ...base, ethAsset: '1', assets: { ...base.assets, 1: base.assets[String(ETH)] } };
+  const body = (data) => ({ chainId: CHAIN, to: POOL, data });
+  assert.deepEqual(checkSubmit(older, body(spend({ asset: 1n, recipient: CONTRACT }))).plain, [CONTRACT]);
+  assert.deepEqual(checkSubmit(older, body(spend({ asset: ETH, recipient: CONTRACT }))).plain, []);
+  assert.deepEqual(checkSubmit({ ...base, assets: older.assets }, body(spend({ asset: 1n, recipient: CONTRACT }))).plain, []); // the default is unchanged
+  assert.equal(sender.terms().ethAsset, ETH_ASSET); // and the sender publishes the id the check uses
+});
+
 await t('code that appears after the API kept a spend: the sender reads the recipient again right before signing and refuses it', async () => {
   const late = '0x' + 'ee'.repeat(20), nf = newNf();
   const r = await submit(spend({ recipient: late, nf }));

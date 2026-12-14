@@ -25,7 +25,7 @@ import { makeEvmTx } from '../dapp/evm-tx.js';
 import { makeRateFeed, chainlinkEthBtc, coinbaseEthBtc, krakenEthBtc } from '../dapp/fastbridge-rate.js';
 import { hmac, sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import {
-  jobKey, jobPrefix, infoKey, nfKey, nonceKey, heldKey, OPEN, HELD_S, DEFAULT_GAS, checkSubmit, revertReason, RelayError, jobPutOpts, simCall, hasCode,
+  jobKey, jobPrefix, infoKey, nfKey, nonceKey, heldKey, OPEN, HELD_S, DEFAULT_GAS, ETH_ASSET, checkSubmit, revertReason, RelayError, jobPutOpts, simCall, hasCode,
   limitOf, pricesOf, simGas, signFees, bumpFees,
 } from '../worker/src/pool-v2-relay.js';
 
@@ -52,7 +52,7 @@ export function btcRateFeed({ config = {}, call, fetchImpl = (...a) => fetch(...
 }
 
 export function makePoolV2Relay({
-  kv, chainId, contracts, assets, rates = {}, rateRefreshMs = 30e3, priv, rpc, secp, keccak256, venues = [],
+  kv, chainId, contracts, assets, rates = {}, rateRefreshMs = 30e3, priv, rpc, secp, keccak256, venues = [], ethAsset = ETH_ASSET,
   gas = DEFAULT_GAS, quoteMarginBps = 12_500, acceptMarginBps = 10_000, quoteTtlMs = 10 * 60e3, tipWei = 1_000_000_000n, maxPerTick = 4,
   stuckMs = STUCK_MS, cancelMs = CANCEL_MS,
   // the tip is the node's suggestion up to maxTipWei (a wallet refuses a quote priced past 2 gwei of tip: dapp/pool-v2/wallet.js MAX_TIP_WEI);
@@ -99,7 +99,7 @@ export function makePoolV2Relay({
     // a quote prices gas at the base fee after three full blocks of rise plus the tip; a spend is sent while its fee pays two; signed at most 2b + t
     const { gasPriceWei, needPriceWei, maxFeeWei } = pricesOf(baseFee, prio);
     info = {
-      chainId: String(chainId), address, contracts, venues: venues.map((v) => String(v).toLowerCase()), assets: await pricedAssets(), gas,
+      chainId: String(chainId), address, contracts, venues: venues.map((v) => String(v).toLowerCase()), assets: await pricedAssets(), gas, ethAsset: String(ethAsset),
       quoteMarginBps, acceptMarginBps, quoteTtlMs, gasPriceWei: String(gasPriceWei), needPriceWei: String(needPriceWei), maxFeeWei: String(maxFeeWei),
       baseFee: String(baseFee), tip: String(prio), balanceWei: String(balance), at: now(),
     };

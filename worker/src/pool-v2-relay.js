@@ -179,7 +179,8 @@ export function checkSubmit(info, body, { gasLimit = null } = {}) {
   const budgetWei = (BigInt(tx.fee) * weiPerUnit(info, tx.asset)) / limit;
   // an ETH exit from the pool to an account with code (a contract, or an account delegating to one) could take the payment in a simulation
   // and refuse it on chain, so the relayer pays ETH out only to accounts without code, or to its own contracts; asked of the chain by the caller
-  const plain = kind === 'pool' && String(tx.asset) === ETH_ASSET && tx.exit > 0n && !kindOf(info, tx.recipient) ? [lower(tx.recipient)] : [];
+  // (the pool's ETH is info.ethAsset: v1's tETH id unless the relayer was set for an older pool, whose ETH is another id)
+  const plain = kind === 'pool' && String(tx.asset) === String(info.ethAsset ?? ETH_ASSET) && tx.exit > 0n && !kindOf(info, tx.recipient) ? [lower(tx.recipient)] : [];
   return {
     id: jobIdOf(data), kind, to, data: data.toLowerCase(), tx, nfs: tx.nf.filter((x) => x !== 0n).map(String), fee: String(tx.fee), asset: String(tx.asset), plain,
     outs, gasLimit: limit, budgetWei,

@@ -115,6 +115,8 @@ if (RELAY_SK_HEX) {
 // POOL_V2_RELAY_RATES ({"5":{"sources":["chainlink","coinbase","kraken"],"minSources":2,"maxSpreadBps":100,"maxAgeSecs":180}}): assets priced
 // from the fast-bridge BTC/ETH feed, txBTC in sats (unset: none); POOL_V2_RELAY_PRICE_RPCS (Ethereum MAINNET nodes for Chainlink; default the
 // feed's PRICE_NODES). POOL_V2_RELAY_VENUES (comma-separated addresses): the venues it sends swaps through the swap router to (unset: none).
+// POOL_V2_RELAY_ETH_ASSET (decimal asset id): the pool's ETH asset where it is not v1's tETH id (a pool deployed before that id was used, ETH = 1);
+// set it together with POOL_V2_RELAY_ASSETS, whose key is the same id.
 // POOL_V2_RELAY_GAS ({"pool":450000,"out":[0,450000,550000]}): the gas its quotes price each shape at, where the chain's differs from the
 // default table (worker/src/pool-v2-relay.js DEFAULT_GAS and OUT_GAS, set by Sepolia's); unset: the default.
 const POOL_V2_PRIV = (process.env.POOL_V2_RELAY_PRIV || '').toLowerCase().replace(/^0x/, '').trim();
@@ -155,6 +157,7 @@ if (POOL_V2_PRIV) {
     assets: JSON.parse(process.env.POOL_V2_RELAY_ASSETS || '{"27468190434191089122397859715919305722396035144419626902916412447041940254516":{"weiPerUnit":"10000000000"}}'),
     venues: String(process.env.POOL_V2_RELAY_VENUES || '').split(',').map((v) => v.trim()).filter((v) => /^0x[0-9a-fA-F]{40}$/.test(v)),
     gas: poolV2Gas(process.env.POOL_V2_RELAY_GAS),
+    ...(/^\d+$/.test(String(process.env.POOL_V2_RELAY_ETH_ASSET || '')) ? { ethAsset: process.env.POOL_V2_RELAY_ETH_ASSET } : {}),
     priv: POOL_V2_PRIV, rpc: makeEthRpc(rpcs), secp: deps.secp, keccak256: deps.keccak_256, log: (m) => log('info', m),
   });
   log('info', 'pool v2 relayer on', { address: poolV2Relay.address, chainId });
