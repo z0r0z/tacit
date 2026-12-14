@@ -44,7 +44,7 @@ import { poolMovedAck, splitByPool } from './lib/reserves-precheck.js';
 import { bondBlocker } from './lib/farm-bond-precheck.js';
 import { renewStaleMint } from './lib/bridge-mint-renew.js';
 import { settleWallet, settleWallets, relayWallet, publicClient, ethUsdPrice, POOL, POOL_ABI, ROUTER } from './lib/chain.js';
-import { ledger } from './lib/income-ledger.js';
+import { ETH, ledger } from './lib/income-ledger.js';
 import { makeBooksRestorer } from './lib/ledger-restore.js';
 import { ROUTER_EXIT_ABI, recipeArgs, exitCheck, activationCover } from './lib/exit-activate.js';
 import { makeAbandonedSettles } from './lib/abandoned-settles.js';
@@ -64,12 +64,16 @@ const log = (...a) => console.log(`[settle ${new Date().toISOString()}]`, ...a);
 
 // The books (lib/income-ledger.js): a settled job's fee and its share of the settle's gas, read from the receipt. Run after the ack, never
 // awaited by the loop, and it cannot throw into it: a settle is never held up for its own bookkeeping.
-function bookSettled(jobs, txHash) {
-  publicClient.getTransactionReceipt({ hash: txHash })
-    .then((r) => BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice))
-    .catch(() => 0n)
-    .then((cost) => { const each = cost / BigInt(Math.max(1, jobs.length)); for (const j of jobs) ledger.settled(j, { txCostWei: each }); })
-    .catch(() => {});
+export async function bookSettled(jobs, txHash, { client = publicClient, sender = settleWallet?.account?.address, books = ledger } = {}) {
+  try {
+    const read = () => client.getTransactionReceipt({ hash: txHash });
+    const r = await read().catch(async () => { await sleep(1); return read(); });
+    // submitSettle can return another sender's landing. That completes the job, but the pool paid that sender.
+    if (!sender || r?.status !== 'success' || r.transactionHash?.toLowerCase() !== txHash.toLowerCase()
+      || r.from?.toLowerCase() !== sender.toLowerCase() || r.to?.toLowerCase() !== POOL.toLowerCase()) return;
+    const each = (BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice)) / BigInt(Math.max(1, jobs.length));
+    for (const job of jobs) books.settled(job, { txCostWei: each });
+  } catch { log('settle receipt unavailable, skipped booking'); }
 }
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 // Idle, the relay waits on the API's wake (a job accepted wakes it at once) rather than a fixed pause, for up to SETTLE_WAKE_SECS; an API
@@ -890,20 +894,23 @@ async function settleMixedBatch(jobs) {
 export const SEALED_FEELESS = ['wrap', 'cbtcmint', 'farmbond', 'adaptorlock', 'adaptorclaim', 'cdptopup', 'stealthlock', 'bridgestealthmint'];
 // What a sealed proof pays the relay, read from its public values: each fee leg against the API's published floor for its asset
 // (worker-client.js quoteAsset; the same floor the pages quote). → { ok, feeUsd, feeToken, legs, reason }.
-async function sealedFee(publicValues, ethPx) {
+export async function sealedFee(publicValues, ethPx, quote = quoteAsset) {
   let legs;
   try { legs = pvFees(publicValues); } catch (e) { return { ok: false, feeUsd: null, feeToken: null, legs: [], reason: `fee legs unreadable: ${e.message}` }; }
   if (!legs.length) return { ok: false, feeUsd: null, feeToken: null, legs, reason: 'no fee leg' };
-  let ok = false, feeUsd = null, feeToken = null;
+  let ok = false, ethWei = 0n;
+  const ethId = CFG.ethAssetId.toLowerCase();
   const said = [];
   for (const leg of legs) {
-    const q = await quoteAsset(leg.assetId);
+    const q = await quote(leg.assetId);
     if (!q) { said.push(`${leg.assetId.slice(0, 10)}…: not priced`); continue; }
     said.push(`${leg.value} ${q.ticker} (floor ${q.floorUnits})`);
-    if (leg.value >= q.floorUnits) { ok = true; feeToken ||= q.ticker; }
-    if (q.ticker === 'cETH' && ethPx) feeUsd = (feeUsd || 0) + (Number(leg.value * BigInt(CFG.ethUnitScale)) / 1e18) * Number(ethPx);
+    if (leg.value >= q.floorUnits) ok = true;
+    if (leg.assetId === ethId) ethWei += leg.value * CFG.ethUnitScale;
   }
-  return { ok, feeUsd, feeToken, legs, reason: said.join(', ') };
+  // Any quoted leg can meet the floor. The books price only native ETH, even when another asset met it first.
+  const feeUsd = ethWei > 0n && Number.isFinite(ethPx) && ethPx > 0 ? (Number(ethWei) / 1e18) * ethPx : null;
+  return { ok, feeUsd, feeToken: ethWei > 0n ? ETH : null, legs, reason: said.join(', ') };
 }
 // A job sealed to one board worker (its witness never readable here): proved there or failed with the reason; the fee it
 // binds is read from the proof's own legs and held to the API's floor for each asset; then sent as any settle.
@@ -932,8 +939,7 @@ async function settleSealed(job, memos) {
   }
   if (!fee.ok) log(`UNPAID: job type=${type} (sealed) carries no fee leg — relaying at our own expense`);
   else log(`job ${jobId} type=${type} (sealed) fee ${fee.reason}`);
-  if (fee.feeUsd != null) job = { ...job, feeUsd: fee.feeUsd, feeToken: fee.feeToken };
-  else if (fee.feeToken) job = { ...job, feeToken: fee.feeToken };
+  job = { ...job, feeUsd: fee.feeUsd, feeToken: fee.feeToken };
   let txHash;
   try {
     txHash = await submitSettle(proof, memos, `job ${jobId}`);
