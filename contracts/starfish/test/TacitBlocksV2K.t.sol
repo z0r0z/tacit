@@ -156,7 +156,7 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         Blk memory b = _still();
         bytes memory words = _words(b);
         uint256 g = gasleft();
-        bytes memory next = gate.begin(words, hex"aa");
+        bytes memory next = gate.begin(address(this), words, hex"aa");
         uint256 streamed = g - gasleft();
         assertGt(streamed, 2_000_000, "the entry's work ran");
         assertEq(stub.calls(), 1);
@@ -167,11 +167,11 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         chain.land(_words(other), _proofs(), _lists(other));
         g = gasleft();
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
-        gate.step(words, 0, next, hex"bb");
+        gate.step(address(this), words, 0, next, hex"bb");
         uint256 refused = g - gasleft();
         assertLt(refused, 60_000, "a refused step costs a call");
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
-        gate.begin(words, hex"aa");
+        gate.begin(address(this), words, hex"aa");
         assertEq(stub.calls(), 1, "the entry did not run again");
     }
 
@@ -186,13 +186,13 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         ZirenStreamGate g2 = new ZirenStreamGate(IBlocksCheck(address(c)), IZirenStream(address(stub)));
         Blk memory b = _still();
         bytes memory words = _words(b);
-        bytes memory s0 = g2.begin(words, hex"aa");
-        bytes memory s1 = g2.step(words, 0, s0, hex"bb");
-        bytes memory s2 = g2.step(words, 1, s1, hex"cc");
+        bytes memory s0 = g2.begin(address(this), words, hex"aa");
+        bytes memory s1 = g2.step(address(this), words, 0, s0, hex"bb");
+        bytes memory s2 = g2.step(address(this), words, 1, s1, hex"cc");
         assertEq(s2.length, 33);
         assertTrue(stub.verify("", sha256(words)));
         vm.expectRevert(ZirenStreamGate.AlreadyVerified.selector);
-        g2.begin(words, hex"aa");
+        g2.begin(address(this), words, hex"aa");
         // the hash leg is satisfied by what the entry recorded; the other leg is the stub's
         bytes[] memory proofs = new bytes[](2);
         proofs[0] = "";
@@ -206,11 +206,70 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         _seed();
         Blk memory b = _still();
         bytes memory words = _words(b);
-        bytes memory s0 = gate.begin(words, hex"aa");
-        bytes memory s1 = gate.step(words, 0, s0, hex"bb");
-        gate.step(words, 1, s1, hex"cc");
+        bytes memory s0 = gate.begin(address(this), words, hex"aa");
+        bytes memory s1 = gate.step(address(this), words, 0, s0, hex"bb");
+        gate.step(address(this), words, 1, s1, hex"cc");
         assertTrue(stub.done(sha256(words)));
         chain.land(words, _proofs(), _lists(b));
+        assertEq(chain.height(), 2);
+    }
+
+    /// A worker wallet that holds no seat sends the streaming calls for the wallet on turn, inside the window, as it may straight to the
+    /// entry: the gate judges the lander it is told of, and the worker is not one (its own landing is refused, as the chain refuses it).
+    function test_aWorkerWalletStreamsForTheLeaderInsideTheWindow() public {
+        _seed();
+        turns.setLead(alice); // alice has the turn: the seat holder
+        address worker = address(0x77077); // no seat
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        vm.startPrank(worker);
+        bytes memory s0 = gate.begin(alice, words, hex"aa");
+        bytes memory s1 = gate.step(alice, words, 0, s0, hex"bb");
+        gate.step(alice, words, 1, s1, hex"cc");
+        assertTrue(stub.done(sha256(words)), "the worker's calls recorded the proof");
+        // the worker is not the lander: told it is, the gate refuses as `land` would, and so does `land`
+        vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
+        gate.begin(worker, words, hex"aa");
+        vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
+        gate.step(worker, words, 0, s0, hex"bb");
+        vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
+        chain.land(words, _proofs(), _lists(b));
+        vm.stopPrank();
+        // the leader lands what the worker streamed
+        vm.prank(alice);
+        chain.land(words, _proofs(), _lists(b));
+        assertEq(chain.height(), 2);
+    }
+
+    /// The gate judges the lander named, not the sender: the wallet on turn naming another lander is refused, a stranger naming the
+    /// wallet on turn is not.
+    function test_theGateJudgesTheLanderItIsToldOfNotTheSender() public {
+        _seed();
+        turns.setLead(alice);
+        bytes memory words = _words(_still());
+        vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
+        vm.prank(alice);
+        gate.begin(bob, words, hex"aa");
+        assertEq(stub.calls(), 0, "the entry did not run");
+        vm.prank(bob);
+        gate.begin(alice, words, hex"aa");
+        assertEq(stub.calls(), 1);
+    }
+
+    /// Past the window anyone may land, so any wallet streams for any wallet and lands what it streamed.
+    function test_afterTheWindowAnyWalletStreamsAndLands() public {
+        _seed();
+        turns.setLead(alice);
+        address worker = address(0x77077);
+        vm.warp(block.timestamp + 601);
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        vm.startPrank(worker);
+        bytes memory s0 = gate.begin(worker, words, hex"aa");
+        bytes memory s1 = gate.step(worker, words, 0, s0, hex"bb");
+        gate.step(bob, words, 1, s1, hex"cc"); // naming another wallet changes nothing past the window
+        chain.land(words, _proofs(), _lists(b));
+        vm.stopPrank();
         assertEq(chain.height(), 2);
     }
 
@@ -529,13 +588,13 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
             if (k == 0) {
                 bytes memory chunk = _noise(sizes[0] - 100, 1);
                 direct = abi.encodeCall(IZirenStream.begin, (chunk, digest));
-                gated = abi.encodeCall(ZirenStreamGate.begin, (words, chunk));
+                gated = abi.encodeCall(ZirenStreamGate.begin, (alice, words, chunk));
             } else {
                 // the state a step is given is the entry's last answer, led by the block's digest; about one eighth of the bytes
                 bytes memory state = bytes.concat(digest, _noise(sizes[k] / 8, k + 10));
                 bytes memory chunk = _noise(sizes[k] - state.length - 150, k + 20);
                 direct = abi.encodeCall(IZirenStream.step, (k - 1, state, chunk));
-                gated = abi.encodeCall(ZirenStreamGate.step, (words, k - 1, state, chunk));
+                gated = abi.encodeCall(ZirenStreamGate.step, (alice, words, k - 1, state, chunk));
             }
             (uint256 execD, uint256 billedD) = _bill(address(stub), direct, alice);
             (uint256 execG, uint256 billedG) = _bill(address(gate), gated, alice);
