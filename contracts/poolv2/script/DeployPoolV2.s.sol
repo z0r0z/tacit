@@ -119,6 +119,7 @@ contract DeployPoolV2 is Script {
         } else {
             string memory artifact = vm.envOr("POOL_V2_VERIFIER_ARTIFACT", string("TransactVerifier.sol:TransactVerifier"));
             verifierInit = vm.getCode(artifact);
+            require(keccak256(verifierInit) != keccak256(type(TransactVerifierDEV).creationCode), "the development verifier is for test networks only");
             verifierRuntime = vm.getDeployedCode(artifact);
             require(keccak256(verifierInit) == vm.envBytes32("POOL_V2_VERIFIER_INITCODE_HASH"), "verifier is not the pinned ceremony verifier");
         }

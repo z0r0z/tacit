@@ -113,7 +113,7 @@ contract SwapEscrow {
         if (
             terms.asset != t.asset || terms.units != t.exit || terms.adaptor == address(0)
                 || terms.deadline <= block.timestamp || terms.claimFallback == address(0)
-                || terms.refundFallback == address(0)
+                || terms.refundFallback == address(0) || terms.claimInner >= pool.R() || terms.refundInner >= pool.R()
         ) revert BadTerms();
 
         address token = pool.tokenOf(t.asset);

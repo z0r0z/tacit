@@ -113,6 +113,10 @@ contract V2DepositRouterTest is Test {
         vm.expectRevert(V2DepositRouter.BadKind.selector);
         router.run(t);
         t = _tx(11, 1e8, 0);
+        t.exitData = _exitData(V2_ETH, 1e8, 1e8, BODY, address(router)); // a refund to the router could never be moved out
+        vm.expectRevert(V2DepositRouter.BadRefund.selector);
+        router.run(t);
+        t = _tx(11, 1e8, 0);
         t.exit = 1e8 - 1; // V2's amount must be the exit to the unit
         vm.expectRevert(V2DepositRouter.WrongAmount.selector);
         router.run(t);

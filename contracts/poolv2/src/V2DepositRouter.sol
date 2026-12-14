@@ -48,6 +48,7 @@ contract V2DepositRouter {
     error WrongAsset();
     error ShortArrival();
     error InputLeft();
+    error BadRefund();
     error NotRunning();
 
     constructor(ShieldedPoolV2 pool_, ITacitBlocksV2 v2_) {
@@ -70,6 +71,7 @@ contract V2DepositRouter {
         (uint8 kind, bytes32 v2Asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) =
             abi.decode(t.exitData, (uint8, bytes32, uint256, uint256, bytes32, address));
         if (kind != V2_DEPOSIT) revert BadKind();
+        if (refund == address(this)) revert BadRefund(); // V2's reclaim could force ETH here, and nothing moves it out
         if (amount != t.exit) revert WrongAmount();
         address token = pool.tokenOf(t.asset);
         if (pool.unitOf(t.asset) != unit || v2.tokenOf(v2Asset) != token) revert WrongAsset();

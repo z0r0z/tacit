@@ -133,6 +133,16 @@ contract SwapEscrowTest is Test {
         vm.expectRevert(SwapEscrow.BadTerms.selector);
         escrow.lock(t);
         s = _terms();
+        s.claimInner = pool.R(); // not a field element: no claim note could ever be made
+        t = _tx(11, s);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+        s = _terms();
+        s.refundInner = pool.R();
+        t = _tx(11, s);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+        s = _terms();
         s.deadline = uint64(block.timestamp);
         t = _tx(11, s);
         vm.expectRevert(SwapEscrow.BadTerms.selector);

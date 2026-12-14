@@ -131,6 +131,10 @@ contract ShieldedPoolV2 {
         _locked = false;
     }
 
+    /// @dev The pool takes any ERC-20 it is deployed with, but only plain ones are safe: exact transfers, no rebasing,
+    ///      no pause or blocklist, no upgrade. A token that can change a balance or freeze the pool's address leaves
+    ///      `held` above the real balance (the last to exit is short) or freezes every exit of that asset. ETH and
+    ///      txBTC are the intended list.
     constructor(IPoolV2Verifier verifier_, IPoolV2Hasher hasher_, AssetConfig[] memory assets) {
         if (address(verifier_).code.length == 0 || address(hasher_).code.length == 0) revert BadConfig();
         if (assets.length == 0 || assets.length > MAX_ASSETS) revert BadConfig();
