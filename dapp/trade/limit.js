@@ -59,6 +59,7 @@ export function mountLimit(host, c) {
     <div class="amt lim-px"><input id="lim-px" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Limit price in ETH per TAC"><span class="u" id="lim-ulbl">ETH per TAC</span></div>
     <div class="chips" id="lim-chips" role="group" aria-label="Price from the market"></div>
     <p class="note" id="lim-hint"></p>
+    <p class="note lim-more"><a class="linkbtn" href="/trade/tac/orders/?src=limit">Falling prices, private offers and the best price across both boards →</a></p>
     <div id="lim-sum"></div>
     <div class="slip"><span class="mute">Rests</span><div class="seg sm" id="lim-exp" role="group" aria-label="How long the order rests">${EXPIRY_CHOICES.map(([v, l]) => `<button type="button" data-exp="${v}">${l}</button>`).join('')}</div></div>
     <label class="ack lim-part"><input type="checkbox" id="lim-part"><span>Let it fill in parts. Otherwise a taker must take the whole order.</span></label>`;

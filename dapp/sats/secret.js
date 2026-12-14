@@ -21,7 +21,7 @@ const relayRouted = async (url, init) => {
   const testFetch = globalThis.__TACIT_BTC_POOL_RELAY_FETCH__;
   if (typeof testFetch === 'function') return testFetch(url, init);
   let f = null;
-  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=b7fd5063').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
+  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=7d5674ec').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
   if (!f && String(init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('the private route did not load, so nothing was sent: try again');
   return (f || ((u, i) => globalThis.fetch(u, i)))(url, init);
 };
