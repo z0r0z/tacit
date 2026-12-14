@@ -1638,3 +1638,69 @@ script, checksums and execution report are available in the
 All 157 framed block checksums were reproduced from cached authenticated
 raw blocks. Fresh network acquisition through the bundled reconstruction
 script was not separately exercised.
+
+## Bounded authenticated replay retry (M15 research)
+
+Ross's post-activation liveness question identifies a real boundary: under
+`HaltAlways`, a canonically valid shield whose input is unknown to the VOA
+halts historical replay. The submitted V2 research model keeps that rule;
+it does not turn an undecidable shield into a canonical refusal. M15 adds
+authenticated provenance resolution for two such inputs, then retries the
+same historical transition against the current committed state.
+
+For a transfer and dependent shield in one block, `Step::OrderedBlock`
+authenticates the complete Bitcoin block, the producer's exact transaction
+index, TXID inclusion and BIP141 witness commitment. Its one-hop provenance
+checkpoint is verified and folded when scanning reaches the producer, before
+the later shield. A future or substituted producer cannot enter the VOA
+early. The synthetic canonical JavaScript reference has transfer T at index
+1 and shield S3 at index 2 of block 900263; its pool root is
+`1c8f1fc4b9962535c5c40c202e03e2be6e9048646839dff99722858d5dde7f41`
+with five leaves, two spent nullifiers and two recorded exits. The Rust
+transition reproduces that state.
+
+For a direct TAC issuance shield, `Step::Issuance` reauthenticates the etch
+against prior-block ancestry and the committed supply base. It can fold only
+the exact CETCH:0 asset and commitment; the transfer verifier's nonempty
+lineage rule remains intact. The generated synthetic shield uses a proof
+verified by the pinned Halo2 verifier. Its fixture-supplied JavaScript
+resolver accepts it at height 900259 with root
+`19445e704b973e45e7744226ac14da92a8422856c97b04feb010953d436c75b9`
+and one leaf.
+
+Both fixtures first halt without sufficient provenance, reject invalid
+recovery evidence, then retry successfully. A failed cycle leaves the VOA,
+shared consumed-outpoint accumulator, pool root, historical cursor and V2
+digest unchanged; a valid retry reaches the same digest as uninterrupted
+execution. Ethereum consumption is folded before Bitcoin replay. Freshness
+and membership witnesses are checked against that shared accumulator, so a
+consumed input can retain canonical acceptance while receiving no backing
+credit and latching TAC. The existing private pinned-execution adapter does
+not retain a receipt cursor after a failed transition. Live-only reflection
+can continue while the historical cursor stalls within the ancestry bound.
+
+On December 13, 2026, offline locked native suites passed: `provenance-voa`
+44 passed and 3 ignored; `btc-pool-scan` 25 passed and 2 ignored;
+`successor-migration-research` 103 passed and 4 ignored. The two M15
+JavaScript reference files passed with no skips. Ignored mainnet and
+acceptance fixtures were not validated by this run. An independent M15.7
+source review found no high- or medium-severity defect within this bounded
+research scope. The reference resolvers use fixture-supplied commitments;
+they do not establish live provider resolver equivalence.
+
+Reproduce from the repository root with existing local dependencies:
+
+```sh
+cargo test --offline --locked --manifest-path contracts/sp1/confidential/provenance-voa/Cargo.toml
+cargo test --offline --locked --manifest-path contracts/sp1/confidential/btc-pool-scan/Cargo.toml
+cargo test --offline --locked --manifest-path contracts/sp1/confidential/successor-migration-research/Cargo.toml
+node --test tests/m15-same-block-reference.test.mjs tests/m15-direct-issuance-reference.test.mjs
+```
+
+This remains bounded research: only one same-block transfer producer and
+prior-block direct issuance are supported. Canonical resolver equivalence is
+incomplete; historical ancestry is bounded; external Ethereum and relay
+authentication are assumed. Permanently unverifiable provenance still halts,
+so universal post-activation liveness is unresolved. Successor activation
+and public recovery authorization remain disabled. No production guest,
+contract, verifying key or external dependency is changed.

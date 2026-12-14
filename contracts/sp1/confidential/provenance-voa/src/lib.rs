@@ -313,8 +313,9 @@ pub fn fold_scan(
     Ok(r)
 }
 
-/// VOA entries derived from a provenance DAG this crate verified. Only [`accept_burn_anchored`] and
-/// [`verify_checkpoint`] construct it, so no unverified entry can reach [`fold_verified`]:
+/// VOA entries derived from a verified provenance DAG or an authenticated direct etch.
+/// Only [`accept_burn_anchored`], [`verify_checkpoint`] and [`verify_direct_issuance`]
+/// construct it, so no unverified entry can reach [`fold_verified`]:
 ///
 /// ```compile_fail
 /// let forged = provenance_voa::VerifiedEntries { entries: vec![] };
@@ -336,6 +337,31 @@ impl VerifiedEntries {
     pub fn entries(&self) -> &[VoaEntry] {
         &self.entries
     }
+}
+
+/// Authenticate the direct CETCH:0 supply output without admitting an empty transfer lineage.
+/// The verified etch must reconstruct the caller's already committed supply base exactly.
+/// The returned entry can only be folded through [`fold_verified`].
+pub fn verify_direct_issuance(
+    asset: &[u8; 32],
+    base: &BaseLeaves,
+    etch: &EtchWitness,
+    roots: &ConfirmedRoots,
+    output_vout: u32,
+    claimed_commitment_hash: &[u8; 32],
+) -> Result<VerifiedEntries, &'static str> {
+    if output_vout != 0 {
+        return Err("voa: direct issuance output must be CETCH:0");
+    }
+    let authenticated = BaseLeaves::from_etch(asset, etch, roots).ok_or("voa: issuance etch is not authenticated")?;
+    if &authenticated != base || authenticated.leaves.len() != 1 {
+        return Err("voa: issuance does not match committed supply base");
+    }
+    let (outpoint, commitment_hash) = authenticated.leaves[0];
+    if commitment_hash != *claimed_commitment_hash {
+        return Err("voa: issuance commitment does not match etch");
+    }
+    Ok(VerifiedEntries { entries: vec![VoaEntry { outpoint, asset: *asset, commitment_hash }] })
 }
 
 /// Fold verified entries, one witness each, in order. All or nothing: on `Err` the state is unchanged.

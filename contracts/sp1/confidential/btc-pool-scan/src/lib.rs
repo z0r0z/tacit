@@ -37,7 +37,7 @@ use btc_pool_fold::{ConfirmedBlocks, ImtInsert, PoolVerifier};
 use btc_pool_zk_core::boundary;
 use cxfer_core::bitcoin;
 use cxfer_core::{bip340_verify, commitment_hash_compressed, compress, decompress, imt_insert_transition, imt_membership, keccak_merkle_verify, outpoint_key, utxo_leaf, utxo_membership};
-use provenance_voa::{apply_checkpoints, fold_scan, voa_value, BaseLeaves, BatchBudget, Checkpoint, ConfirmedRoots, VoaEntry, VoaFoldWitness, VoaState, TREE_SLOTS};
+use provenance_voa::{apply_checkpoints, fold_scan, fold_verified, verify_direct_issuance, voa_value, BaseLeaves, BatchBudget, Checkpoint, ConfirmedRoots, EtchWitness, VoaEntry, VoaFoldWitness, VoaState, TREE_SLOTS};
 use sha2::{Digest, Sha256};
 
 pub const STATE_DOMAIN: &[u8] = b"tacit-pool-scan-state-v1";
@@ -55,7 +55,8 @@ fn sha256(parts: &[&[u8]]) -> Hash {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanState {
-    /// The VOA: credited notes, any asset (checkpoints, the scan hook, and pool exits of backed assets).
+    /// The VOA: authenticated note provenance for any asset. Shared consumed membership determines
+    /// whether a known note can back a shield; provenance alone does not grant fresh backing.
     pub voa: VoaState,
     /// The consumed-outpoint set shared with the fast lane.
     pub consumed_root: Hash,
@@ -285,7 +286,31 @@ pub struct ScanBlock {
 
 pub enum Step {
     Checkpoint { cp: Checkpoint, fold: Vec<VoaFoldWitness> },
+    /// Authenticate and credit the etch's CETCH:0 directly, before the next block is scanned.
+    Issuance(DirectIssuance),
     Block(ScanBlock),
+    /// Research path for a producer verified in the block being scanned, at its transaction position.
+    OrderedBlock { block: ScanBlock, producer: PositionedProducer },
+}
+
+/// A zero-hop TAC supply witness. The exact etch is reauthenticated against the committed
+/// `BaseLeaves`; the caller cannot supply a VOA entry or choose an issuance output.
+pub struct DirectIssuance {
+    pub etch: EtchWitness,
+    pub output_vout: u32,
+    pub commitment_hash: Hash,
+    /// Proves the current shared consumed status. A consumed note may be identified for canonical
+    /// pool parsing, but it cannot provide eligible backing or a fresh recovery claim.
+    pub consumed: Consumed,
+    pub fold: VoaFoldWitness,
+}
+
+/// One transfer whose exact transaction and witness must occur before a dependent shield in the same block.
+/// Only a one-hop checkpoint rooted at an existing VOA anchor is supported here; issuance is deferred.
+pub struct PositionedProducer {
+    pub tx_index: u32,
+    pub cp: Checkpoint,
+    pub fold: Vec<VoaFoldWitness>,
 }
 
 pub struct Context<'a> {
@@ -412,7 +437,12 @@ pub enum AggregatePolicy {
 /// [`apply`] with an explicit aggregate policy. Atomic like `apply`: an error leaves `state` unchanged.
 pub fn apply_with_policy(state: &mut ScanState, ctx: &Context, steps: &[Step], policy: AggregatePolicy) -> Result<Report, ScanError> {
     state.validate().map_err(Invalid)?;
-    let sizes: Vec<usize> = steps.iter().filter_map(|s| if let Step::Checkpoint { cp, .. } = s { Some(cp.prov.len()) } else { None }).collect();
+    let sizes: Vec<usize> = steps.iter().filter_map(|s| match s {
+        Step::Checkpoint { cp, .. } => Some(cp.prov.len()),
+        Step::Issuance(_) => Some(0),
+        Step::OrderedBlock { producer, .. } => Some(producer.cp.prov.len()),
+        Step::Block(_) => None,
+    }).collect();
     provenance_voa::check_budget(&sizes, &ctx.budget).map_err(Invalid)?;
     let unlimited = BatchBudget { max_hops: usize::MAX, max_checkpoints: usize::MAX };
     let mut s = state.clone();
@@ -423,21 +453,63 @@ pub fn apply_with_policy(state: &mut ScanState, ctx: &Context, steps: &[Step], p
                 apply_checkpoints(&mut s.voa, &ctx.checkpoint_asset, ctx.base, &s.consumed_root, std::slice::from_ref(cp), std::slice::from_ref(fold), &unlimited, ctx.roots).map_err(Invalid)?;
                 rep.checkpoints += 1;
             }
-            Step::Block(b) => scan_block(&mut s, ctx, b, &mut rep, policy)?,
+            Step::Issuance(issuance) => {
+                let verified = verify_direct_issuance(&ctx.checkpoint_asset, ctx.base, &issuance.etch,
+                    ctx.roots, issuance.output_vout, &issuance.commitment_hash).map_err(Invalid)?;
+                let key = verified.entries()[0].outpoint;
+                match &issuance.consumed {
+                    Consumed::Fresh(w) => {
+                        let (mut root, mut slots) = (s.consumed_root, s.consumed_slots);
+                        imt_insert(&mut root, &mut slots, &key, w)?;
+                    }
+                    Consumed::Yes { next, index, path } => {
+                        if !imt_membership(&s.consumed_root, &key, next, *index, path) {
+                            return Err(Invalid("issuance: consumed membership invalid"));
+                        }
+                    }
+                }
+                fold_verified(&mut s.voa, &verified, std::slice::from_ref(&issuance.fold)).map_err(Invalid)?;
+                rep.checkpoints += 1;
+            }
+            Step::Block(b) => scan_block(&mut s, ctx, b, None, &mut rep, policy)?,
+            Step::OrderedBlock { block, producer } => scan_block(&mut s, ctx, block, Some(producer), &mut rep, policy)?,
         }
     }
     *state = s;
     Ok(rep)
 }
 
-fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, rep: &mut Report, policy: AggregatePolicy) -> Result<(), ScanError> {
+fn scan_block(s: &mut ScanState, ctx: &Context, b: &ScanBlock, producer: Option<&PositionedProducer>, rep: &mut Report, policy: AggregatePolicy) -> Result<(), ScanError> {
     if b.height != s.next_height {
         return Err(Invalid("block: not the next height (blocks are contiguous)"));
     }
     let segwit = verify_block(ctx.blocks, b)?;
+    if let Some(p) = producer {
+        let i = usize::try_from(p.tx_index).map_err(|_| Invalid("producer: transaction index out of range"))?;
+        if !segwit || i == 0 || i >= b.txs.len() || p.cp.prov.len() != 1 {
+            return Err(Invalid("producer: expected one witnessed transfer at a non-coinbase index"));
+        }
+        let hop = &p.cp.prov[0];
+        if hop.merkle_index != p.tx_index || hop.tx != b.txs[i] || hop.confirmed_block_root != ctx.blocks.root_at(b.height).ok_or(Invalid("producer: block root missing"))?
+            || bitcoin::compute_txid(&hop.tx) != Some(p.cp.sink_txid)
+        {
+            return Err(Invalid("producer: witness does not name the exact block transaction"));
+        }
+        let tx = parse_tx(&b.txs[i]).ok_or(Invalid("producer: transaction does not parse"))?;
+        if !carrier_pool_envelopes(&tx).1.is_empty() {
+            return Err(Invalid("producer: pool carrier in same transaction is unsupported"));
+        }
+    }
     let mut w = b.witnesses.iter();
     if segwit {
         for (ti, raw) in b.txs.iter().enumerate().skip(1) {
+            if producer.is_some_and(|p| p.tx_index == ti as u32) {
+                let p = producer.expect("checked above");
+                let unlimited = BatchBudget { max_hops: usize::MAX, max_checkpoints: usize::MAX };
+                apply_checkpoints(&mut s.voa, &ctx.checkpoint_asset, ctx.base, &s.consumed_root,
+                    std::slice::from_ref(&p.cp), std::slice::from_ref(&p.fold), &unlimited, ctx.roots).map_err(Invalid)?;
+                rep.checkpoints += 1;
+            }
             let tx = parse_tx(raw);
             let Some(tx) = tx else { continue }; // a non-segwit transaction carries no envelope
             let (vin0_op, items) = carrier_pool_envelopes(&tx);

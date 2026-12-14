@@ -238,8 +238,8 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
     }
 
     // 2. The historical prefix and the live range it leaves.
-    let k = u32::try_from(input.historical.iter().filter(|s| matches!(s, Step::Block(_))).count()).map_err(|_| TransitionError::HistoricalRange)?;
-    if k > MAX_HISTORICAL_BLOCKS || matches!(input.historical.last(), Some(Step::Checkpoint { .. })) {
+    let k = u32::try_from(input.historical.iter().filter(|s| matches!(s, Step::Block(_) | Step::OrderedBlock { .. })).count()).map_err(|_| TransitionError::HistoricalRange)?;
+    if k > MAX_HISTORICAL_BLOCKS || matches!(input.historical.last(), Some(Step::Checkpoint { .. } | Step::Issuance(_))) {
         return Err(TransitionError::HistoricalRange);
     }
     if k == 0 && !input.historical.is_empty() {
@@ -254,7 +254,12 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
     if input.live.len() != want.len() || input.live.iter().zip(&want).any(|(b, h)| b.height != *h) {
         return Err(TransitionError::LiveBlocks);
     }
-    let sizes: Vec<usize> = input.historical.iter().filter_map(|s| if let Step::Checkpoint { cp, .. } = s { Some(cp.prov.len()) } else { None }).collect();
+    let sizes: Vec<usize> = input.historical.iter().filter_map(|s| match s {
+        Step::Checkpoint { cp, .. } => Some(cp.prov.len()),
+        Step::Issuance(_) => Some(0),
+        Step::OrderedBlock { producer, .. } => Some(producer.cp.prov.len()),
+        Step::Block(_) => None,
+    }).collect();
     provenance_voa::check_budget(&sizes, &input.budget).map_err(TransitionError::Pool)?;
 
     // 3. Historical and overlapping blocks through A2, one step at a time with height-scoped checkpoint roots.
@@ -269,11 +274,11 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
             // Checkpoints see the linked chain only up to the block before the next one A2 scans. A block step reads no
             // provenance roots, so it gets its own header alone.
             let roots = match step {
-                Step::Checkpoint { .. } => {
+                Step::Checkpoint { .. } | Step::Issuance(_) => {
                     let through = next_block.checked_sub(1).ok_or(TransitionError::HistoricalRange)?;
                     anc.roots_through(through).map_err(TransitionError::Ancestry)?
                 }
-                Step::Block(_) => {
+                Step::Block(_) | Step::OrderedBlock { .. } => {
                     let h = anc.headers(next_block, next_block).ok_or(TransitionError::HistoricalRange)?;
                     let a = anc.header_hash_at(next_block).ok_or(TransitionError::HistoricalRange)?;
                     provenance_voa::ConfirmedRoots::from_header_chain(&h, &a).ok_or(TransitionError::HistoricalRange)?
@@ -281,7 +286,11 @@ fn run(prior: &V2State, anc: &Ancestry, input: &CycleInput, reflector: &mut dyn 
             };
             let ctx = ScanContext { blocks: &hist_blocks, verifier: input.verifier, checkpoint_asset: prior.base().asset(), base, roots: &roots, budget: one };
             // An overlapping block: verified, checked for a doubly spent outpoint, reflected, then scanned by A2.
-            if let Step::Block(b) = step {
+            let block = match step {
+                Step::Block(b) | Step::OrderedBlock { block: b, .. } => Some(b),
+                Step::Checkpoint { .. } | Step::Issuance(_) => None,
+            };
+            if let Some(b) = block {
                 if b.height > l {
                     verify_block(&hist_blocks, b).map_err(|_| TransitionError::LiveBody(b.height))?;
                     no_outpoint_spent_twice(b.height, &b.txs)?;

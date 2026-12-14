@@ -9,10 +9,11 @@ mod harness;
 mod pinned_exec_tests;
 
 use super::*;
-use btc_pool_scan::{apply_with_policy, AggregatePolicy, ScanError};
+use btc_pool_scan::{apply_with_policy, AggregatePolicy, DirectIssuance, EventWitness, InputWitness, Outcome, PositionedProducer, ScanError};
 use crate::v2::{initialize_with_asset, V2Error, TEST_MAGIC, TEST_POOL_START};
 use crate::{AnchorRecord, Generation, PredecessorView};
 use cxfer_core::eth_reflection::{eth_consumed_leaf, EthConsumed};
+use cxfer_core::burn_deposit::ProvenanceWitness;
 use cxfer_core::{btc_note_leaf, commitment_hash, keccak_bytes, keccak_merkle_root, nullifier};
 use harness::{common, h_of, outpoint_key, parse_tx, tac, tx_of, verifier, world, Prover, Step, World};
 use harness::{agg_env, carrier, covered_world, proofless_x1};
@@ -90,6 +91,9 @@ fn pred(height: u32) -> ScanReflection {
     let mut s = ScanReflection::genesis();
     s.height = height as u64;
     s
+}
+fn retry_snapshot(s: &V2State) -> (Hash, Hash, Hash, u32, Hash) {
+    (s.pool().voa.root, s.scan().consumed_outpoints_root, s.pool().tree.root, s.processed(), s.digest())
 }
 fn no_eth() -> AssumedEthView {
     AssumedEthView::assume([0; 32], 0)
@@ -303,6 +307,213 @@ fn same_block_world() -> World {
     world(&list)
 }
 
+fn bitcoin_path(leaves: &[Hash], mut index: usize) -> Vec<Hash> {
+    let mut level = leaves.to_vec();
+    let mut path = Vec::new();
+    while level.len() > 1 {
+        if level.len() % 2 != 0 { level.push(*level.last().unwrap()); }
+        path.push(level[index ^ 1]);
+        level = level.chunks_exact(2).map(|pair| cxfer_core::bitcoin::double_sha256(&[pair[0], pair[1]].concat())).collect();
+        index /= 2;
+    }
+    path
+}
+
+/// T's real transfer witness, now at index 1 of the complete [coinbase, T, S3] block. Its exit input is already in
+/// the VOA after X2; the checkpoint cannot be folded until T's transaction position is reached.
+fn same_block_producer(w: &World, p: &mut Prover, tx_index: usize) -> PositionedProducer {
+    let txs = &w.body[&T_H];
+    let t = harness::blk("T");
+    let in_c = harness::h33(t["inputCommitment"].as_str().unwrap());
+    let out_c = harness::h33(t["outCommitment"].as_str().unwrap());
+    let x2 = cxfer_core::bitcoin::compute_txid(&tx_of("X2")).unwrap();
+    let source = harness::VoaEntry { outpoint: outpoint_key(&x2, 0), asset: tac(), commitment_hash: harness::commitment_hash_compressed(&in_c).unwrap() };
+    let anchor = p.voa.anchor_witness(&source, &Prover::acc(&p.consumed)).expect("X2 exit is credited");
+    let t_txid = cxfer_core::bitcoin::compute_txid(&tx_of("T")).unwrap();
+    let output = harness::VoaEntry { outpoint: outpoint_key(&t_txid, 0), asset: tac(), commitment_hash: harness::commitment_hash_compressed(&out_c).unwrap() };
+    let fold = p.voa.fold_witnesses(&[output]);
+    p.notes.insert(outpoint_key(&t_txid, 0), (tac(), out_c));
+    let txids: Vec<Hash> = txs.iter().map(|raw| cxfer_core::bitcoin::compute_txid(raw).unwrap()).collect();
+    let mut wtxids: Vec<Hash> = txs.iter().map(|raw| cxfer_core::bitcoin::double_sha256(raw)).collect();
+    wtxids[0] = [0; 32];
+    let hop = ProvenanceWitness {
+        tx: tx_of("T"), input_commitments: vec![in_c], output_vouts: vec![0], burned_amount: 0, input_skip: 0,
+        merkle_index: tx_index as u32, merkle_siblings: bitcoin_path(&txids, tx_index),
+        confirmed_block_root: w.blocks.root_at(T_H).unwrap(),
+        wtxid_siblings: bitcoin_path(&wtxids, tx_index), coinbase: txs[0].clone(),
+        coinbase_txid_siblings: bitcoin_path(&txids, 0),
+    };
+    PositionedProducer { tx_index: tx_index as u32,
+        cp: harness::Checkpoint { sink_txid: t_txid, sink_vout: 0, prov: vec![hop], anchors: vec![anchor] }, fold }
+}
+
+fn same_block_steps(w: &World, p: &mut Prover) -> Vec<Step> {
+    let mut steps = p.long_history();
+    steps.extend(p.steps(w, S1, X2, &[true, true, true, true]));
+    let producer = same_block_producer(w, p, 1);
+    let Step::Block(block) = p.steps(w, T_H, T_H, &[true]).pop().unwrap() else { unreachable!() };
+    steps.push(Step::OrderedBlock { block, producer });
+    steps
+}
+
+#[test]
+fn authenticated_same_block_producer_replays_the_canonical_pool_state() {
+    let w = same_block_world();
+    let p0 = pred(S1 - 1);
+    let mut p = Prover::new();
+    let steps = same_block_steps(&w, &mut p);
+    let (settlement, report) = complete_initialization(pending::<TestGen>(&w, &p0, T_H, None),
+        &input(no_eth(), &[], &steps, &[]), &mut Rec::default()).unwrap();
+    assert_eq!(report.decisions.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), vec![Outcome::Accepted; 5]);
+    assert!(report.decisions.iter().filter(|d| d.opcode == 0x6c).all(|d| d.backed == Some(true)));
+    assert_eq!(report.decisions.last().map(|d| (d.height, d.tx_index, d.vin)), Some((T_H, 2, 0)));
+    assert_eq!(report.credited_exits, 2);
+    let state = settlement.state();
+    assert_eq!(state.processed(), T_H);
+    assert_eq!(state.pool().tree.size, 5);
+    assert_eq!(hex::encode(state.pool().tree.root), "1c8f1fc4b9962535c5c40c202e03e2be6e9048646839dff99722858d5dde7f41");
+    assert_eq!(state.pool().nf_slots, 3, "two spent nullifiers plus the IMT sentinel");
+    assert_eq!(state.pool().voa, p.voa.state());
+    assert_eq!(state.scan().consumed_outpoints_root, provenance_voa::consumed_root(&Prover::acc(&p.consumed)));
+    assert!(state.pool().latched.is_empty());
+    assert_eq!(state.authorize_recovery(&state.digest()), Err(V2Error::RecoveryDisabled));
+}
+
+#[test]
+fn consumed_membership_cannot_be_credited_as_same_block_backing() {
+    let w = same_block_world();
+    let t_txid = cxfer_core::bitcoin::compute_txid(&tx_of("T")).unwrap();
+    let consumed = outpoint_key(&t_txid, 0);
+    let mut p = Prover::new();
+    p.consumed.push(consumed);
+    let mut prior = pred(S1 - 1);
+    // Adversarial assumed predecessor root: this isolates the shared-set gate, not Ethereum chronology or an
+    // authenticated Ethereum consume. The normal same-block case above uses the empty prior consumed set.
+    prior.consumed_outpoints_root = provenance_voa::consumed_root(&Prover::acc(&p.consumed));
+    prior.consumed_outpoints_count = 2;
+    let steps = same_block_steps(&w, &mut p);
+    let (settlement, report) = complete_initialization(pending::<TestGen>(&w, &prior, T_H, None),
+        &input(no_eth(), &[], &steps, &[]), &mut Rec::default()).unwrap();
+    assert_eq!(report.decisions.last().map(|d| (&d.outcome, d.backed)), Some((&Outcome::Accepted, Some(false))));
+    assert_eq!(settlement.state().pool().latched, vec![tac()]);
+    assert_eq!(settlement.state().scan().consumed_outpoints_root,
+        provenance_voa::consumed_root(&Prover::acc(&p.consumed)));
+}
+
+#[test]
+fn same_block_producer_substitution_commitment_and_witness_fail_atomically() {
+    for defect in ["substitute", "position", "coinbase", "zero-hop", "pool-carrier", "commitment", "witness"] {
+        let w = same_block_world();
+        let p0 = pred(S1 - 1);
+        let mut p = Prover::new();
+        let mut steps = same_block_steps(&w, &mut p);
+        let Some(Step::OrderedBlock { block, producer }) = steps.last_mut() else { unreachable!() };
+        match defect {
+            "substitute" => producer.cp.prov[0].tx = tx_of("S1"),
+            "position" => producer.tx_index = 2,
+            "coinbase" => producer.tx_index = 0,
+            "zero-hop" => producer.cp.prov.clear(),
+            "pool-carrier" => {
+                producer.tx_index = 2;
+                producer.cp.prov[0].merkle_index = 2;
+                producer.cp.prov[0].tx = block.txs[2].clone();
+                producer.cp.sink_txid = cxfer_core::bitcoin::compute_txid(&block.txs[2]).unwrap();
+            }
+            "commitment" => {
+                let EventWitness::Shield { inputs } = &mut block.witnesses[0] else { unreachable!() };
+                let InputWitness::Voa { member, .. } = &mut inputs[0] else { unreachable!() };
+                member.commitment = harness::h33(harness::blk("T")["inputCommitment"].as_str().unwrap());
+            }
+            "witness" => producer.cp.prov[0].wtxid_siblings[0][0] ^= 1,
+            _ => unreachable!(),
+        }
+        let expected = match defect {
+            "substitute" => "producer: witness does not name the exact block transaction",
+            "position" => "producer: witness does not name the exact block transaction",
+            "coinbase" | "zero-hop" => "producer: expected one witnessed transfer at a non-coinbase index",
+            "pool-carrier" => "producer: pool carrier in same transaction is unsupported",
+            "commitment" => "witness: VOA membership invalid",
+            "witness" => "burn-deposit: provenance witness not committed",
+            _ => unreachable!(),
+        };
+        let mut scan = harness::genesis();
+        let before = scan.digest();
+        assert!(matches!(apply_with_policy(&mut scan, &harness::ctx(&w), &steps, AggregatePolicy::HaltAlways), Err(ScanError::Invalid(m)) if m == expected), "{defect}");
+        assert_eq!(scan.digest(), before, "{defect}: complete A2 rollback");
+        let r = complete_initialization(pending::<TestGen>(&w, &p0, T_H, None), &input(no_eth(), &[], &steps, &[]), &mut Rec::default());
+        assert!(matches!(r, Err(TransitionError::Pool(m)) if m == expected), "{defect}");
+    }
+}
+
+#[test]
+fn a_later_same_block_producer_cannot_authorize_an_earlier_shield() {
+    let mut list: Vec<(u32, Vec<Vec<u8>>)> = ["S1", "X1", "S2", "X2"].iter().map(|n| (h_of(n), vec![tx_of(n)])).collect();
+    list.push((T_H, vec![tx_of("S3"), tx_of("T")]));
+    let w = world(&list);
+    let mut p = Prover::new();
+    let mut steps = p.long_history();
+    steps.extend(p.steps(&w, S1, X2, &[true, true, true, true]));
+    // The shield is encountered before T can enter the VOA. Give it the honest absence witness.
+    let Step::Block(block) = p.steps(&w, T_H, T_H, &[true]).pop().unwrap() else { unreachable!() };
+    let producer = same_block_producer(&w, &mut p, 2);
+    steps.push(Step::OrderedBlock { block, producer });
+    let r = complete_initialization(pending::<TestGen>(&w, &pred(S1 - 1), T_H, None),
+        &input(no_eth(), &[], &steps, &[]), &mut Rec::default());
+    assert!(matches!(r, Err(TransitionError::HistoricalHalt { height: T_H, reason }) if reason.contains("undecidable")));
+}
+
+#[test]
+fn a_duplicate_same_block_spend_cannot_enter_either_lane() {
+    let mut list: Vec<(u32, Vec<Vec<u8>>)> = ["S1", "X1", "S2", "X2"].iter().map(|n| (h_of(n), vec![tx_of(n)])).collect();
+    let mut second = tx_of("S3");
+    second[0] = 3; // different txid, same spent T:0; avoids a duplicate-tail Merkle mutation
+    list.push((T_H, vec![tx_of("T"), tx_of("S3"), second]));
+    let w = world(&list);
+    let mut p = Prover::new();
+    let mut steps = p.long_history();
+    steps.extend(p.steps(&w, S1, X2, &[true, true, true, true]));
+    let producer = same_block_producer(&w, &mut p, 1);
+    steps.push(Step::OrderedBlock { block: btc_pool_scan::ScanBlock { height: T_H, txs: w.body[&T_H].clone(), witnesses: vec![] }, producer });
+    let r = complete_initialization(pending::<TestGen>(&w, &pred(S1 - 1), T_H, None),
+        &input(no_eth(), &[], &steps, &[]), &mut Rec::default());
+    assert!(matches!(r, Err(TransitionError::DuplicateSpend(T_H))));
+}
+
+#[test]
+fn a_failed_ordered_cycle_rolls_back_and_a_valid_retry_is_deterministic() {
+    let w = same_block_world();
+    let p0 = pred(S1 - 1);
+    let mut p = Prover::new();
+    let mut prefix = p.long_history();
+    prefix.extend(p.steps(&w, S1, X2, &[true, true, true, true]));
+    let (prior, _) = complete_initialization(pending::<TestGen>(&w, &p0, X2, None),
+        &input(no_eth(), &[], &prefix, &[]), &mut Rec::default()).unwrap();
+    let trusted = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &prior, &relay(&w, X2)).unwrap();
+    let before = prior.state().digest();
+    let mut bad_p = p.clone();
+    let mut bad_producer = same_block_producer(&w, &mut bad_p, 1);
+    bad_producer.cp.prov[0].wtxid_siblings[0][0] ^= 1;
+    let Step::Block(bad_block) = bad_p.steps(&w, T_H, T_H, &[true]).pop().unwrap() else { unreachable!() };
+    let bad = [Step::OrderedBlock { block: bad_block, producer: bad_producer }];
+    let failed = next_cycle(&w, prior.state(), &trusted, T_H,
+        &input(no_eth(), &[], &bad, &[]), &mut Rec::default());
+    assert!(matches!(failed, Err(TransitionError::Pool(_))));
+    assert_eq!(prior.state().digest(), before);
+    assert_eq!(prior.state().processed(), X2);
+
+    let producer = same_block_producer(&w, &mut p, 1);
+    let Step::Block(block) = p.steps(&w, T_H, T_H, &[true]).pop().unwrap() else { unreachable!() };
+    let good = [Step::OrderedBlock { block, producer }];
+    let (first, report) = next_cycle(&w, prior.state(), &trusted, T_H,
+        &input(no_eth(), &[], &good, &[]), &mut Rec::default()).unwrap();
+    let (second, _) = next_cycle(&w, prior.state(), &trusted, T_H,
+        &input(no_eth(), &[], &good, &[]), &mut Rec::default()).unwrap();
+    assert_eq!(first.state().digest(), second.state().digest());
+    assert_eq!(first.state().processed(), T_H);
+    assert_eq!(report.decisions.last().map(|d| (&d.outcome, d.backed)), Some((&Outcome::Accepted, Some(true))));
+    assert_eq!(prior.state().digest(), before);
+}
+
 #[test]
 fn a_shield_of_a_same_block_source_halts_instead_of_being_refused() {
     // S3's input is T's output, created earlier in the same block. No checkpoint can credit it before S3 (evidence
@@ -346,18 +557,299 @@ fn live_reflection_advances_through_a_historical_stall() {
     assert_eq!(rec.heights, (S1..=T_H + 1).collect::<Vec<_>>());
     // The next cycle cannot pass the stalled block either, and a live-only cycle keeps going.
     let tr = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &s, &relay(&w, T_H + 1)).unwrap();
+    let prior_snapshot = retry_snapshot(s.state());
     let stalled = prover.steps(&w, T_H, T_H, &[true]);
     let r = next_cycle(&w, s.state(), &tr, T_H + 2, &input(no_eth(), &[], &stalled, &live(&w, T_H + 2, T_H + 2)), &mut Rec::default());
     assert!(matches!(r.err(), Some(TransitionError::HistoricalHalt { height: T_H, .. })));
+    assert_eq!(retry_snapshot(s.state()), prior_snapshot);
     let (s2, _) = next_cycle(&w, s.state(), &tr, T_H + 2, &input(no_eth(), &[], &[], &live(&w, T_H + 2, T_H + 2)), &mut Rec::default()).unwrap();
     assert_eq!((s2.state().live_height(), s2.state().processed()), ((T_H + 2) as u64, X2));
+    assert_eq!(s2.state().pool().voa.root, prior_snapshot.0);
+    assert_eq!(s2.state().pool().tree.root, prior_snapshot.2);
+
+    let mut retry_prover = Prover::new();
+    let mut prefix = retry_prover.long_history();
+    prefix.extend(retry_prover.steps(&w, S1, X2, &[true, true, true, true]));
+    let producer = same_block_producer(&w, &mut retry_prover, 1);
+    let Step::Block(block) = retry_prover.steps(&w, T_H, T_H, &[true]).pop().unwrap() else { unreachable!() };
+    let ordered = Step::OrderedBlock { block, producer };
+    let (retry, rep) = next_cycle(&w, s.state(), &tr, T_H + 2,
+        &input(no_eth(), &[], std::slice::from_ref(&ordered), &live(&w, T_H + 2, T_H + 2)), &mut Rec::default()).unwrap();
+    assert_eq!(rep.decisions.last().map(|d| (&d.outcome, d.backed)), Some((&Outcome::Accepted, Some(true))));
+    prefix.push(ordered);
+    let (uninterrupted, _) = complete_initialization(pending::<TestGen>(&w, &p0, T_H + 2, None),
+        &input(no_eth(), &[], &prefix, &live(&w, T_H + 1, T_H + 2)), &mut Rec::default()).unwrap();
+    assert_eq!(retry.state().digest(), uninterrupted.state().digest());
+    assert_eq!(retry_snapshot(s.state()), prior_snapshot);
+}
+
+// ───────────── authenticated zero-hop TAC issuance ─────────────
+
+fn direct_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../fixtures/m15_direct_issuance.json")).unwrap()
+}
+
+/// This chain contains the real fixture etch, then only unrelated transactions until the direct
+/// shield. It deliberately omits the long-history transfer that would spend CETCH:0.
+fn direct_world_to(last: u32) -> World {
+    let ch = harness::chain();
+    let f = direct_fixture();
+    let tx = hex::decode(f["shieldTx"].as_str().unwrap()).unwrap();
+    assert_eq!(hex::decode(f["etchTx"].as_str().unwrap()).unwrap(), ch.etch.tx);
+    let mut headers = vec![ch.headers[0].clone()];
+    let mut body = std::collections::HashMap::new();
+    for height in BASE + 1..=last {
+        let txs = if height == S1 { vec![tx.clone()] } else { vec![filler(height)] };
+        let (root, all) = harness::full_block(&txs, 7_000 + height);
+        headers.push(common::mine(headers.last().map(Vec::as_slice), &root, 7_000 + height));
+        if height >= S1 { body.insert(height, all); }
+    }
+    let refs: Vec<&[u8]> = headers.iter().map(Vec::as_slice).collect();
+    let anchor = cxfer_core::bitcoin::double_sha256(headers.last().unwrap());
+    let blocks = harness::ConfirmedBlocks::from_header_chain(&refs, &anchor, BASE).unwrap();
+    let roots = common::roots_of(&headers);
+    let base = harness::BaseLeaves::from_etch(&ch.asset, &ch.etch_witness(), &roots).unwrap();
+    World { blocks, roots, base, body, t_block: None, last, headers }
+}
+
+fn direct_world() -> World { direct_world_to(S1) }
+
+fn direct_issuance(p: &mut Prover) -> Step {
+    let ch = harness::chain();
+    let key = outpoint_key(&ch.etch.txid, 0);
+    let commitment_hash = harness::commitment_hash_compressed(&ch.c0).unwrap();
+    let acc = Prover::acc(&p.consumed);
+    let consumed = match harness::imt_member(&acc, &key) {
+        Some((next, index, path)) => btc_pool_scan::Consumed::Yes { next, index, path },
+        None => btc_pool_scan::Consumed::Fresh(harness::imt_absent_insert(&acc, &key)),
+    };
+    let fold = p.record_voa(key, ch.asset, ch.c0);
+    Step::Issuance(DirectIssuance { etch: ch.etch_witness(), output_vout: 0, commitment_hash, consumed, fold })
+}
+
+fn direct_steps(w: &World, p: &mut Prover) -> Vec<Step> {
+    let issuance = direct_issuance(p);
+    let block = p.steps(w, S1, S1, &[true]).pop().unwrap();
+    vec![issuance, block]
+}
+
+#[test]
+fn direct_issuance_halts_without_provenance_and_replays_with_authenticated_etch() {
+    let w = direct_world_to(S1 + 2);
+    let f = direct_fixture();
+    let p0 = pred(S1 - 1);
+    let mut unknown = Prover::new();
+    let block_only = unknown.steps(&w, S1, S1, &[true]);
+    let mut scan = harness::genesis();
+    let before = scan.digest();
+    let err = apply_with_policy(&mut scan, &harness::ctx(&w), &block_only, AggregatePolicy::HaltAlways).unwrap_err();
+    assert!(matches!(err, ScanError::Halt { height: S1, reason, .. } if reason.contains("undecidable")), "{err:?}");
+    assert_eq!(scan.digest(), before);
+    let halted = complete_initialization(pending::<TestGen>(&w, &p0, S1, None),
+        &input(no_eth(), &[], &block_only, &[]), &mut Rec::default());
+    assert!(matches!(halted, Err(TransitionError::HistoricalHalt { height: S1, .. })));
+
+    let mut p = Prover::new();
+    let steps = direct_steps(&w, &mut p);
+    let (settlement, report) = complete_initialization(pending::<TestGen>(&w, &p0, S1, None),
+        &input(no_eth(), &[], &steps, &[]), &mut Rec::default()).unwrap();
+    assert_eq!(report.blocks, 1);
+    assert_eq!(report.decisions.len(), 1);
+    assert_eq!(report.decisions[0].outcome, Outcome::Accepted);
+    assert_eq!(report.decisions[0].backed, Some(true));
+    let state = settlement.state();
+    assert_eq!(state.processed(), S1);
+    assert_eq!(hex::encode(state.pool().tree.root), f["canonical"]["root"].as_str().unwrap());
+    assert_eq!(state.pool().tree.size, f["canonical"]["leaves"].as_u64().unwrap());
+    assert_eq!(state.pool().nf_slots, 1);
+    assert!(state.pool().latched.is_empty());
+    assert_eq!(state.pool().voa, p.voa.state());
+    assert_eq!(state.scan().consumed_outpoints_root, provenance_voa::consumed_root(&Prover::acc(&p.consumed)));
+    assert_eq!(state.authorize_recovery(&state.digest()), Err(V2Error::RecoveryDisabled));
+
+    // The live frontier can move while this historical block is unresolved. Retry the same
+    // historical prefix against that settled state, first with no evidence, then a bad etch.
+    let (lagged, _) = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 1, None),
+        &input(no_eth(), &[], &[], &live(&w, S1, S1 + 1)), &mut Rec::default()).unwrap();
+    let trusted = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &lagged, &relay(&w, S1 + 1)).unwrap();
+    let snapshot = retry_snapshot(lagged.state());
+    let stalled = next_cycle(&w, lagged.state(), &trusted, S1 + 2,
+        &input(no_eth(), &[], &block_only, &live(&w, S1 + 2, S1 + 2)), &mut Rec::default());
+    assert!(matches!(stalled, Err(TransitionError::HistoricalHalt { height: S1, .. })));
+    assert_eq!(retry_snapshot(lagged.state()), snapshot);
+    let mut bad_prover = Prover::new();
+    let mut bad = direct_steps(&w, &mut bad_prover);
+    let Step::Issuance(i) = &mut bad[0] else { unreachable!() };
+    i.etch.wtxid_siblings[0][0] ^= 1;
+    let rejected = next_cycle(&w, lagged.state(), &trusted, S1 + 2,
+        &input(no_eth(), &[], &bad, &live(&w, S1 + 2, S1 + 2)), &mut Rec::default());
+    assert!(matches!(rejected, Err(TransitionError::Pool(_))));
+    assert_eq!(retry_snapshot(lagged.state()), snapshot);
+    let (retry, rep) = next_cycle(&w, lagged.state(), &trusted, S1 + 2,
+        &input(no_eth(), &[], &steps, &live(&w, S1 + 2, S1 + 2)), &mut Rec::default()).unwrap();
+    assert_eq!(rep.decisions[0].backed, Some(true));
+    let (uninterrupted, _) = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 2, None),
+        &input(no_eth(), &[], &steps, &live(&w, S1 + 1, S1 + 2)), &mut Rec::default()).unwrap();
+    assert_eq!(retry.state().digest(), uninterrupted.state().digest());
+    assert_eq!(retry_snapshot(lagged.state()), snapshot);
+}
+
+#[test]
+fn direct_issuance_rejects_substitutions_consumption_and_uncommitted_supply_atomically() {
+    let w = direct_world();
+    let ch = harness::chain();
+    let key = outpoint_key(&ch.etch.txid, 0);
+    for case in 0..7 {
+        let mut p = Prover::new();
+        let mut steps = direct_steps(&w, &mut p);
+        let Step::Issuance(i) = &mut steps[0] else { unreachable!() };
+        match case {
+            0 => i.output_vout = 1,
+            1 => i.commitment_hash[0] ^= 1,
+            2 => i.etch.tx[80] ^= 1,
+            3 => i.etch.siblings[0][0] ^= 1,
+            4 => {
+                let btc_pool_scan::Consumed::Fresh(w) = &mut i.consumed else { unreachable!() };
+                w.low_value[0] ^= 1;
+            }
+            5 => i.etch.wtxid_siblings[0][0] ^= 1,
+            6 => i.fold = harness::VoaFoldWitness::Present { next: [0; 32], index: 0, path: vec![] },
+            _ => unreachable!(),
+        }
+        let mut st = harness::genesis();
+        let before = st.digest();
+        assert!(apply_with_policy(&mut st, &harness::ctx(&w), &steps, AggregatePolicy::HaltAlways).is_err(), "case {case}");
+        assert_eq!(st.digest(), before, "case {case}");
+    }
+    let mut p = Prover::new();
+    let steps = direct_steps(&w, &mut p);
+    let mut consumed = Prover::acc(&[]);
+    consumed.insert(&key);
+    let mut st = btc_pool_scan::ScanState::genesis(S1, provenance_voa::consumed_root(&consumed), 2, None);
+    let before = st.digest();
+    assert!(apply_with_policy(&mut st, &harness::ctx(&w), &steps, AggregatePolicy::HaltAlways).is_err());
+    assert_eq!(st.digest(), before);
+
+    let absent_base = harness::BaseLeaves::none();
+    let mut ctx = harness::ctx(&w);
+    ctx.base = &absent_base;
+    let mut st = harness::genesis();
+    let before = st.digest();
+    assert!(apply_with_policy(&mut st, &ctx, &steps, AggregatePolicy::HaltAlways).is_err());
+    assert_eq!(st.digest(), before);
+    assert!(provenance_voa::verify_direct_issuance(&[0x99; 32], &w.base, &ch.etch_witness(), &w.roots, 0,
+        &harness::commitment_hash_compressed(&ch.c0).unwrap()).is_err());
+    let fork = common::mine(None, &[0x42; 32], 11);
+    let fork_roots = common::roots_of(&[fork]);
+    assert!(provenance_voa::verify_direct_issuance(&ch.asset, &w.base, &ch.etch_witness(), &fork_roots, 0,
+        &harness::commitment_hash_compressed(&ch.c0).unwrap()).is_err());
+    // A valid anchored suffix that no longer includes the etch models the evidence available
+    // after the bounded header window has moved past it. The committed base alone cannot insert.
+    let suffix: Vec<&[u8]> = w.headers[1..].iter().map(Vec::as_slice).collect();
+    let suffix_roots = provenance_voa::ConfirmedRoots::from_header_chain(&suffix, &hash_at(&w, S1)).unwrap();
+    let mut suffix_ctx = harness::ctx(&w);
+    suffix_ctx.roots = &suffix_roots;
+    let mut st = harness::genesis();
+    let before = st.digest();
+    assert!(matches!(apply_with_policy(&mut st, &suffix_ctx, &steps, AggregatePolicy::HaltAlways),
+        Err(ScanError::Invalid("voa: issuance etch is not authenticated"))));
+    assert_eq!(st.digest(), before);
+    let mut wrong_asset = harness::ctx(&w);
+    wrong_asset.checkpoint_asset = [0x99; 32];
+    let mut st = harness::genesis();
+    let before = st.digest();
+    assert!(apply_with_policy(&mut st, &wrong_asset, &steps, AggregatePolicy::HaltAlways).is_err());
+    assert_eq!(st.digest(), before);
+}
+
+#[test]
+fn direct_issuance_retry_observes_new_ethereum_consumption_without_backing_credit() {
+    let w = direct_world_to(S1 + 3);
+    let ch = harness::chain();
+    let key = outpoint_key(&ch.etch.txid, 0);
+    let mut blind = [0u8; 32];
+    blind[30..].copy_from_slice(&0x5151u16.to_be_bytes());
+    let (cx, cy) = cxfer_core::pedersen_commit_xy(1000, &blind);
+    assert_eq!(cxfer_core::compress(&cxfer_core::from_affine_xy(&cx, &cy).unwrap()), ch.c0);
+    let mut p0 = pred(S1 - 1);
+    let (consume, eth) = eth_consume_note(&mut p0, &[], ch.etch.txid, 0, ch.asset, cx, cy, h(0x63));
+
+    let mut unknown = Prover::new();
+    let block_only = unknown.steps(&w, S1, S1, &[true]);
+    let first = complete_initialization(pending::<TestGen>(&w, &p0, S1, None),
+        &input(no_eth(), &[], &block_only, &[]), &mut Rec::default());
+    assert!(matches!(first, Err(TransitionError::HistoricalHalt { height: S1, .. })));
+    let (lagged, _) = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 1, None),
+        &input(no_eth(), &[], &[], &live(&w, S1, S1 + 1)), &mut Rec::default()).unwrap();
+    let trusted = settle_initialization(&view(&p0, hash_at(&w, S1 - 1)), &lagged, &relay(&w, S1 + 1)).unwrap();
+    let (consumed, _) = next_cycle(&w, lagged.state(), &trusted, S1 + 2,
+        &input(eth, std::slice::from_ref(&consume), &[], &live(&w, S1 + 2, S1 + 2)), &mut Rec::default()).unwrap();
+    let trusted_consumed = settle_cycle(&trusted, &consumed, &relay(&w, S1 + 2)).unwrap();
+    assert_eq!(consumed.state().scan().consumed_count, 1);
+    assert_eq!(consumed.state().scan().consumed_outpoints_root,
+        provenance_voa::consumed_root(&Prover::acc(&[key])));
+    let before = retry_snapshot(consumed.state());
+
+    // Evidence for the old empty consumed set must not be replayed after Ethereum consumed CETCH:0.
+    let mut stale_prover = Prover::new();
+    let stale = direct_steps(&w, &mut stale_prover);
+    let rejected = next_cycle(&w, consumed.state(), &trusted_consumed, S1 + 3,
+        &input(eth, &[], &stale, &live(&w, S1 + 3, S1 + 3)), &mut Rec::default());
+    assert!(matches!(rejected, Err(TransitionError::Pool(_))));
+    assert_eq!(retry_snapshot(consumed.state()), before);
+
+    let mut bad_prover = Prover::new();
+    bad_prover.consumed.push(key);
+    let mut bad_issuance = direct_steps(&w, &mut bad_prover);
+    let Step::Issuance(i) = &mut bad_issuance[0] else { unreachable!() };
+    let btc_pool_scan::Consumed::Yes { index, .. } = &mut i.consumed else { unreachable!() };
+    *index = 0;
+    let rejected = next_cycle(&w, consumed.state(), &trusted_consumed, S1 + 3,
+        &input(eth, &[], &bad_issuance, &live(&w, S1 + 3, S1 + 3)), &mut Rec::default());
+    assert!(matches!(rejected, Err(TransitionError::Pool("issuance: consumed membership invalid"))));
+    assert_eq!(retry_snapshot(consumed.state()), before);
+
+    let mut bad_prover = Prover::new();
+    bad_prover.consumed.push(key);
+    let mut bad_input = direct_steps(&w, &mut bad_prover);
+    let Step::Block(b) = &mut bad_input[1] else { unreachable!() };
+    let EventWitness::Shield { inputs } = &mut b.witnesses[0] else { unreachable!() };
+    let InputWitness::Voa { consumed: btc_pool_scan::Consumed::Yes { index, .. }, .. } = &mut inputs[0] else { unreachable!() };
+    *index = 0;
+    let rejected = next_cycle(&w, consumed.state(), &trusted_consumed, S1 + 3,
+        &input(eth, &[], &bad_input, &live(&w, S1 + 3, S1 + 3)), &mut Rec::default());
+    assert!(matches!(rejected, Err(TransitionError::Pool("witness: consumed membership invalid"))));
+    assert_eq!(retry_snapshot(consumed.state()), before);
+
+    // Authenticated consumed membership still identifies the commitment for canonical acceptance.
+    // The shield is accepted but cannot contribute backing, so TAC latches instead of being credited.
+    let mut prover = Prover::new();
+    prover.consumed.push(key);
+    let steps = direct_steps(&w, &mut prover);
+    let (retry, report) = next_cycle(&w, consumed.state(), &trusted_consumed, S1 + 3,
+        &input(eth, &[], &steps, &live(&w, S1 + 3, S1 + 3)), &mut Rec::default()).unwrap();
+    assert_eq!(report.decisions[0].outcome, Outcome::Accepted);
+    assert_eq!(report.decisions[0].backed, Some(false));
+    assert_eq!(retry.state().pool().latched, vec![tac()]);
+    assert_eq!(retry.state().scan().consumed_outpoints_root, before.1);
+    assert_eq!(retry.state().pool().tree.root, harness::h32(direct_fixture()["canonical"]["root"].as_str().unwrap()));
+    assert_eq!(retry.state().authorize_recovery(&retry.state().digest()), Err(V2Error::RecoveryDisabled));
+    let (uninterrupted, _) = complete_initialization(pending::<TestGen>(&w, &p0, S1 + 3, None),
+        &input(eth, std::slice::from_ref(&consume), &steps, &live(&w, S1 + 1, S1 + 3)), &mut Rec::default()).unwrap();
+    assert_eq!(retry.state().digest(), uninterrupted.state().digest());
+    assert_eq!(retry_snapshot(consumed.state()), before);
 }
 
 // ───────────── conflicting inputs and Ethereum consumption first ─────────────
 
 /// An Ethereum consume of `(txid, vout)`, folded against `p`'s live and spent sets and its consumed accumulator `acc`.
 fn eth_consume(p: &mut ScanReflection, acc_keys: &[Hash], txid: Hash, vout: u32) -> (EthConsume, AssumedEthView) {
-    let (asset, cx, cy, auth) = (tac(), h(0x61), h(0x62), h(0x63));
+    eth_consume_note(p, acc_keys, txid, vout, tac(), h(0x61), h(0x62), h(0x63))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eth_consume_note(p: &mut ScanReflection, acc_keys: &[Hash], txid: Hash, vout: u32,
+    asset: Hash, cx: Hash, cy: Hash, auth: Hash) -> (EthConsume, AssumedEthView) {
     let op = outpoint_key(&txid, vout);
     p.live.insert(&op, &commitment_hash(&cx, &cy), &asset, &auth);
     let leaf = btc_note_leaf(&asset, &cx, &cy, &auth);
