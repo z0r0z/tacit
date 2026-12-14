@@ -27,6 +27,7 @@ pub mod bjj;
 pub mod burn_deposit;
 pub mod eth_reflection;
 pub mod gate_reflection;
+pub mod gate_scan;
 // `sigma` is a TEST-ONLY reference mirror of the cross-curve (secp↔BabyJubJub) sigma verifier. The LIVE,
 // VKEY-pinned verifier is `babyjubjub::verify_xcurve` (the sole production caller is swap_batch.rs); this
 // num_bigint reimplementation is kept only for its independent KAT vectors and is gated `#[cfg(test)]` so it
@@ -11603,6 +11604,221 @@ mod tests {
             let classic_len = 33 * 4 + 32 * 3 + log_mn * 33 * 2 + 32 * 2;
             assert_ne!(bpp_len, classic_len, "range-proof length collision at m={m}");
         }
+    }
+
+    // ── Pool S: GateScan is ScanReflection minus the v1 lanes. Every fold the gate's Bitcoin lane uses is run through
+    // BOTH states with the same witnesses and the roots must agree after every step, so the copies cannot drift. ──
+    #[test]
+    fn gate_scan_folds_match_scan_reflection() {
+        use crate::eth_reflection::{eth_crossout_leaf, EthCrossOut, DEST_CHAIN_BITCOIN};
+        use crate::gate_scan::GateScan;
+        fn same(g: &GateScan, s: &ScanReflection, step: &str) {
+            assert_eq!(g.pool_root, s.pool_root, "{step}: pool_root");
+            assert_eq!(g.note_count, s.note_count, "{step}: note_count");
+            assert_eq!(g.spent_root, s.spent_root, "{step}: spent_root");
+            assert_eq!(g.spent_count, s.spent_count, "{step}: spent_count");
+            assert_eq!(g.live.root(), s.live.root(), "{step}: live root");
+            assert_eq!(g.live.len(), s.live.len(), "{step}: live len");
+            assert_eq!(g.burn_root, s.burn_root, "{step}: burn_root");
+            assert_eq!(g.burn_count, s.burn_count, "{step}: burn_count");
+            assert_eq!(g.consumed_crossout_root, s.consumed_crossout_root, "{step}: replay set root");
+            assert_eq!(g.consumed_crossout_count, s.consumed_crossout_count, "{step}: replay set count");
+            assert_eq!(g.crossouts_folded(), s.folded_crossout_count, "{step}: folded count");
+        }
+        fn imt_member_w(acc: &ImtAccumulator, key: &[u8; 32]) -> ([u8; 32], u64, Vec<[u8; 32]>) {
+            let leaves: Vec<[u8; 32]> = acc.links().iter().map(|(v, n)| imt_leaf(v, n)).collect();
+            let i = acc.links().iter().position(|(v, _)| v == key).expect("member");
+            (acc.links()[i].1, i as u64, merkle_path(&leaves, i as u64))
+        }
+        fn imt_nonmember_w(acc: &ImtAccumulator, key: &[u8; 32]) -> ([u8; 32], [u8; 32], u64, Vec<[u8; 32]>) {
+            let leaves: Vec<[u8; 32]> = acc.links().iter().map(|(v, n)| imt_leaf(v, n)).collect();
+            let (low_i, low_v, low_n) = acc.non_membership_low(key).expect("low");
+            (low_v, low_n, low_i as u64, merkle_path(&leaves, low_i as u64))
+        }
+        fn imt_insert_w(acc: &ImtAccumulator, key: &[u8; 32]) -> ([u8; 32], [u8; 32], u64, Vec<[u8; 32]>, Vec<[u8; 32]>) {
+            let leaves: Vec<[u8; 32]> = acc.links().iter().map(|(v, n)| imt_leaf(v, n)).collect();
+            let (low_i, low_v, low_n) = acc.non_membership_low(key).expect("low");
+            let low_path = merkle_path(&leaves, low_i as u64);
+            let mut interm = leaves.clone();
+            interm[low_i] = imt_leaf(&low_v, key);
+            let new_path = merkle_path(&interm, leaves.len() as u64);
+            (low_v, low_n, low_i as u64, low_path, new_path)
+        }
+
+        let asset = [0x11u8; 32];
+        let auth = AUTH_DUMMY;
+        let mut g = GateScan::genesis();
+        let mut s = ScanReflection::genesis();
+        same(&g, &s, "genesis");
+
+        // Two cross-outs (claims A and B), both in the eth set.
+        let mk = |claim: u8, units: u64| {
+            let claim_id = [claim; 32];
+            let (cx, cy) = pedersen_commit_xy(units, &[0u8; 32]);
+            let dest = btc_note_leaf(&asset, &cx, &cy, &auth);
+            let leaf = eth_crossout_leaf(&EthCrossOut { claim_id, dest_chain: DEST_CHAIN_BITCOIN, dest_commitment: dest, asset_id: asset, units });
+            (claim_id, units, cx, cy, leaf)
+        };
+        let (claim_a, units_a, cx_a, cy_a, leaf_a) = mk(0x22, 1_000);
+        let (claim_b, units_b, cx_b, cy_b, leaf_b) = mk(0x23, 2_500);
+        let mut set_imt = ImtAccumulator::new();
+        set_imt.insert(&leaf_a);
+        set_imt.insert(&leaf_b);
+        let set_root = set_imt.root();
+
+        let mut notes = KeccakTreeAccumulator::new();
+        let mut consumed = ImtAccumulator::new();
+        let (txid_a, txid_b) = ([0xa1u8; 32], [0xb1u8; 32]);
+
+        // 1. Fold A, then B: fresh, member, units*H.
+        for (claim, units, cx, cy, leaf, txid) in [
+            (claim_a, units_a, cx_a, cy_a, leaf_a, txid_a),
+            (claim_b, units_b, cx_b, cy_b, leaf_b, txid_b),
+        ] {
+            let (m_next, m_index, m_path) = imt_member_w(&set_imt, &leaf);
+            let (clv, cln, cli, clp, cnp) = imt_insert_w(&consumed, &claim);
+            let note_path = notes.append_path();
+            g.fold_crossout(&asset, &claim, &cx, &cy, units, true, &m_next, &[0u8; 32], m_index, &m_path, &set_root, &txid, 0, &auth, &note_path, &clv, &cln, cli, &clp, &cnp)
+                .expect("gate fold");
+            s.fold_crossout(&asset, &claim, &cx, &cy, units, true, &m_next, &[0u8; 32], m_index, &m_path, &set_root, &txid, 0, &auth, &note_path, &clv, &cln, cli, &clp, &cnp)
+                .expect("v1 fold");
+            consumed.insert(&claim);
+            notes.append(&btc_note_leaf(&asset, &cx, &cy, &auth));
+            same(&g, &s, "cross-out fold");
+        }
+        assert_eq!(g.crossouts_folded(), 2);
+        assert_eq!(g.note_count, 2);
+
+        // 2. A replay of A (c_low_value == claim_id, with a membership witness) is a no-op on both.
+        let (m_next, m_index, m_path) = imt_member_w(&set_imt, &leaf_a);
+        let (c_next, c_index, c_path) = imt_member_w(&consumed, &claim_a);
+        let np = notes.append_path();
+        let before = g.digest();
+        g.fold_crossout(&asset, &claim_a, &cx_a, &cy_a, units_a, true, &m_next, &[0u8; 32], m_index, &m_path, &set_root, &[0xa2u8; 32], 0, &auth, &np, &claim_a, &c_next, c_index, &c_path, &[])
+            .expect("replay");
+        s.fold_crossout(&asset, &claim_a, &cx_a, &cy_a, units_a, true, &m_next, &[0u8; 32], m_index, &m_path, &set_root, &[0xa2u8; 32], 0, &auth, &np, &claim_a, &c_next, c_index, &c_path, &[])
+            .expect("replay v1");
+        same(&g, &s, "replay");
+        assert_eq!(g.digest(), before, "a replay changes nothing");
+
+        // 3. A fake 0x6F (units the gate never escrowed) skips on a valid non-membership proof, on both.
+        let (fx, fy) = pedersen_commit_xy(77, &[0u8; 32]);
+        let fake_leaf = eth_crossout_leaf(&EthCrossOut { claim_id: [0x24u8; 32], dest_chain: DEST_CHAIN_BITCOIN, dest_commitment: btc_note_leaf(&asset, &fx, &fy, &auth), asset_id: asset, units: 77 });
+        let (nm_lv, nm_ln, nm_li, nm_lp) = imt_nonmember_w(&set_imt, &fake_leaf);
+        let (clv, cln, cli, clp, cnp) = imt_insert_w(&consumed, &[0x24u8; 32]);
+        g.fold_crossout(&asset, &[0x24u8; 32], &fx, &fy, 77, false, &nm_ln, &nm_lv, nm_li, &nm_lp, &set_root, &[0xc1u8; 32], 0, &auth, &np, &clv, &cln, cli, &clp, &cnp).expect("fake");
+        s.fold_crossout(&asset, &[0x24u8; 32], &fx, &fy, 77, false, &nm_ln, &nm_lv, nm_li, &nm_lp, &set_root, &[0xc1u8; 32], 0, &auth, &np, &clv, &cln, cli, &clp, &cnp).expect("fake v1");
+        same(&g, &s, "fake skipped");
+        assert_eq!(g.note_count, 2, "a fake mint adds no note");
+
+        // 4. A wrong-value mint (commitment is not units*H) is refused by both before touching state.
+        let (wx, wy) = pedersen_commit_xy(units_a + 1, &[0u8; 32]);
+        assert!(g.fold_crossout(&asset, &claim_a, &wx, &wy, units_a, true, &m_next, &[0u8; 32], m_index, &m_path, &set_root, &txid_a, 0, &auth, &np, &clv, &cln, cli, &clp, &cnp).is_err());
+        assert!(s.fold_crossout(&asset, &claim_a, &wx, &wy, units_a, true, &m_next, &[0u8; 32], m_index, &m_path, &set_root, &txid_a, 0, &auth, &np, &clv, &cln, cli, &clp, &cnp).is_err());
+        // ...and a zero destination key (a non-P2TR mint output) is refused even with a valid non-membership proof,
+        // where a missing check would instead skip it as a harmless fake.
+        let zk_leaf = eth_crossout_leaf(&EthCrossOut { claim_id: claim_a, dest_chain: DEST_CHAIN_BITCOIN, dest_commitment: btc_note_leaf(&asset, &cx_a, &cy_a, &[0u8; 32]), asset_id: asset, units: units_a });
+        let (zv, zn, zi, zp) = imt_nonmember_w(&set_imt, &zk_leaf);
+        assert!(g.fold_crossout(&asset, &claim_a, &cx_a, &cy_a, units_a, false, &zn, &zv, zi, &zp, &set_root, &txid_a, 0, &[0u8; 32], &np, &clv, &cln, cli, &clp, &cnp).is_err(), "zero key refused");
+        assert!(s.fold_crossout(&asset, &claim_a, &cx_a, &cy_a, units_a, false, &zn, &zv, zi, &zp, &set_root, &txid_a, 0, &[0u8; 32], &np, &clv, &cln, cli, &clp, &cnp).is_err(), "zero key refused (v1)");
+        // ...and an empty (zero) eth set root, the forward-batch sentinel, folds nothing.
+        assert!(g.fold_crossout(&asset, &claim_a, &cx_a, &cy_a, units_a, true, &m_next, &[0u8; 32], m_index, &m_path, &[0u8; 32], &txid_a, 0, &auth, &np, &clv, &cln, cli, &clp, &cnp).is_err());
+        same(&g, &s, "refusals");
+
+        // 5. Spend note A, then burn note B (the reflected bridge-out). The vin scan removes the outpoint; the folds
+        //    record the nullifier and the burn.
+        let mut spent = ImtAccumulator::new();
+        let mut burns = UtxoAccumulator::new();
+        let op_a = outpoint_key(&txid_a, 0);
+        let op_b = outpoint_key(&txid_b, 0);
+        let nu_a = nullifier(&btc_note_leaf(&asset, &cx_a, &cy_a, &auth));
+        let nu_b = nullifier(&btc_note_leaf(&asset, &cx_b, &cy_b, &auth));
+        let (lv, ln, li, lp, np2) = imt_insert_w(&spent, &nu_a);
+        g.live.remove(&op_a);
+        s.live.remove(&op_a);
+        g.fold_spent(&nu_a, &lv, &ln, li, &lp, &np2).expect("gate spend");
+        s.fold_spent(&nu_a, &lv, &ln, li, &lp, &np2).expect("v1 spend");
+        spent.insert(&nu_a);
+        same(&g, &s, "spend");
+        assert!(g.fold_spent(&nu_a, &lv, &ln, li, &lp, &np2).is_err(), "a stale insert witness is refused");
+
+        let (lv, ln, li, lp, np2) = imt_insert_w(&spent, &nu_b);
+        g.live.remove(&op_b);
+        s.live.remove(&op_b);
+        g.fold_spent(&nu_b, &lv, &ln, li, &lp, &np2).expect("gate spend b");
+        s.fold_spent(&nu_b, &lv, &ln, li, &lp, &np2).expect("v1 spend b");
+        let dest = [0xdeu8; 32];
+        let burn_id = nu_b; // the key only has to be fresh; the guest derives the real bridge_burn_id
+        let burn_leaves = burns.leaves();
+        let (bi, bk, bn, bv) = burns.low(&burn_id).expect("burn low");
+        let b_low_path = merkle_path(&burn_leaves, bi as u64);
+        let mut interm = burn_leaves.clone();
+        interm[bi] = utxo_leaf(&bk, &burn_id, &bv);
+        let b_new_path = merkle_path(&interm, burn_leaves.len() as u64);
+        g.fold_burn(&burn_id, &dest, &bk, &bn, &bv, bi as u64, &b_low_path, &b_new_path).expect("gate burn");
+        s.fold_burn(&burn_id, &dest, &bk, &bn, &bv, bi as u64, &b_low_path, &b_new_path).expect("v1 burn");
+        burns.insert(&burn_id, &dest);
+        same(&g, &s, "burn");
+        assert!(g.fold_burn(&burn_id, &dest, &bk, &bn, &bv, bi as u64, &b_low_path, &b_new_path).is_err(), "a stale burn witness is refused");
+
+        // 6. Bound CXFER (0x39) with the real conserving fixture: both fold the same output and tag it bound.
+        let f: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/cxfer_conservation_diff.json")).unwrap();
+        let v = f["vectors"].as_array().unwrap().iter().find(|x| x["name"].as_str() == Some("conserving_m1")).expect("vector");
+        let basset = arr32(v["asset"].as_str().unwrap());
+        let in_txid = arr32(v["inputs"][0]["txid"].as_str().unwrap());
+        let in_vout = v["inputs"][0]["vout"].as_u64().unwrap() as u32;
+        let in_pt = decompress(&arr33(v["inputs"][0]["commitment"].as_str().unwrap())).unwrap();
+        let out_c = arr33(v["outsCompressed"][0].as_str().unwrap());
+        let sig: [u8; 64] = hex::decode(strip(v["kernelSig"].as_str().unwrap())).unwrap().try_into().unwrap();
+        let rp = hex::decode(strip(v["rangeProof"].as_str().unwrap())).unwrap();
+        let target = [0x7Cu8; 32];
+        let out_auth = [0x44u8; 32];
+        let txid = [0x99u8; 32];
+        let path = notes.append_path();
+        // non-asset-preserving: refused by both, nothing folded
+        assert!(g.fold_cxfer_bound(&basset, &target, &[(in_txid, in_vout)], &[in_pt], &[[0x02u8; 32]], &txid, &[out_c], &[path.clone()], &[0u32], &[out_auth], &rp, &sig).is_err());
+        assert!(s.fold_cxfer_bound(&basset, &target, &[(in_txid, in_vout)], &[in_pt], &[[0x02u8; 32]], &txid, &[out_c], &[path.clone()], &[0u32], &[out_auth], &rp, &sig).is_err());
+        same(&g, &s, "bound refusal");
+        // a tampered kernel signature: refused by both
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 1;
+        assert!(g.fold_cxfer_bound(&basset, &target, &[(in_txid, in_vout)], &[in_pt], &[basset], &txid, &[out_c], &[path.clone()], &[0u32], &[out_auth], &rp, &bad_sig).is_err());
+        // honest: both fold, and the output is live and tagged bound in the gate state
+        g.fold_cxfer_bound(&basset, &target, &[(in_txid, in_vout)], &[in_pt], &[basset], &txid, &[out_c], &[path.clone()], &[0u32], &[out_auth], &rp, &sig).expect("gate bound");
+        s.fold_cxfer_bound(&basset, &target, &[(in_txid, in_vout)], &[in_pt], &[basset], &txid, &[out_c], &[path], &[0u32], &[out_auth], &rp, &sig).expect("v1 bound");
+        same(&g, &s, "bound fold");
+        assert_eq!(g.live.bound_tag(&outpoint_key(&txid, 0)), Some(1u8), "onboarded bound");
+        assert_eq!(g.live.bound_tag(&op_a), None, "the spent cross-out note is gone");
+    }
+
+    // The GateScan digest pins every field a resumed cycle relies on, and a GateScan never commits a v1 lane.
+    #[test]
+    fn gate_scan_digest_pins_every_field() {
+        use crate::gate_scan::GateScan;
+        let base = GateScan::genesis();
+        let d0 = base.digest();
+        assert_eq!(d0, GateScan::genesis().digest(), "deterministic");
+        let h = |n: u8| [n; 32];
+        let mut muts: Vec<(&str, GateScan)> = Vec::new();
+        macro_rules! m { ($name:expr, $f:expr) => {{ let mut x = GateScan::genesis(); ($f)(&mut x); muts.push(($name, x)); }}; }
+        m!("pool_root", |x: &mut GateScan| x.pool_root = h(1));
+        m!("note_count", |x: &mut GateScan| x.note_count = 1);
+        m!("spent_root", |x: &mut GateScan| x.spent_root = h(2));
+        m!("spent_count", |x: &mut GateScan| x.spent_count = 2);
+        m!("live", |x: &mut GateScan| x.live.insert(&h(9), &h(8), &h(7), &h(6)));
+        m!("burn_root", |x: &mut GateScan| x.burn_root = h(3));
+        m!("burn_count", |x: &mut GateScan| x.burn_count = 2);
+        m!("height", |x: &mut GateScan| x.height = 5);
+        m!("eth_refl_digest", |x: &mut GateScan| x.eth_refl_digest = h(4));
+        m!("eth_sync_committee", |x: &mut GateScan| x.eth_sync_committee = h(5));
+        m!("consumed_crossout_root", |x: &mut GateScan| x.consumed_crossout_root = h(6));
+        m!("consumed_crossout_count", |x: &mut GateScan| x.consumed_crossout_count = 2);
+        for (name, x) in &muts {
+            assert_ne!(x.digest(), d0, "the digest must pin {name}");
+        }
+        // distinct from the v1 digest of the same empty state: a gate resume cannot be replayed as a v1 one
+        assert_ne!(d0, ScanReflection::genesis().digest());
+        assert_eq!(base.crossouts_folded(), 0);
     }
 }
 

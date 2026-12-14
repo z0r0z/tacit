@@ -80,6 +80,11 @@ pub fn gate_eth_refl_digest(gate: &[u8], set_root: &[u8; 32], count: u64) -> [u8
     kn(&[b"tacit-gate-eth-reflection-v1".as_slice(), gate, set_root.as_slice(), count.to_be_bytes().as_slice()])
 }
 
+/// The digest the first cycle must continue from: the empty cross-out set (an empty IMT) and a zero count, for this gate.
+pub fn gate_eth_refl_genesis_digest(gate: &[u8]) -> [u8; 32] {
+    gate_eth_refl_digest(gate, &crate::imt_empty_root(), 0)
+}
+
 /// Folds the gate's proven cross-out slots into the cross-out IMT.
 ///
 /// `slots` is EVERY proven slot of the gate this cycle. They must be exactly: the count slot (freshness anchor), and for each
