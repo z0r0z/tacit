@@ -6,6 +6,7 @@ import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoo
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
 import {BridgeGate, IGateSP1Verifier, IGateRelay} from "../src/BridgeGate.sol";
 import {FlagVerifier, MockToken} from "./PoolV2Mocks.sol";
+import {MockSP1, MockGateRelay} from "./BridgeGateMocks.sol";
 import {ERC20} from "solady/tokens/ERC20.sol";
 
 /// A token that charges 1% on every transfer once `fee` is switched on (a listed token can start doing this later).
@@ -30,72 +31,6 @@ contract SwitchableFeeToken is ERC20 {
 
     function _afterTokenTransfer(address from, address to, uint256 amount) internal override {
         if (fee && from != address(0) && to != address(0) && amount >= 100) _burn(to, amount / 100);
-    }
-}
-
-/// Accepts any proof unless told to refuse; remembers which program key it was asked about.
-contract MockSP1 is IGateSP1Verifier {
-    bool public refuse;
-    bytes32 public lastKey;
-
-    function setRefuse(bool r) external {
-        refuse = r;
-    }
-
-    function verifyProof(bytes32 key, bytes calldata, bytes calldata) external view override {
-        require(!refuse, "bad proof");
-        key; // silence unused
-    }
-}
-
-/// A header relay with a canonical chain (blocks 0..n-1, height BASE + i) that tests can fork and reorg: every block it
-/// has ever seen keeps its height and parent (as the real relay does), and `tip` is whatever the test last set.
-contract MockGateRelay is IGateRelay {
-    uint256 public constant BASE = 800_000;
-    bytes32[] public chain;
-    bytes32 public tipHash;
-    mapping(bytes32 => bytes32) public parentOf;
-    mapping(bytes32 => uint256) public heightOf;
-
-    constructor(uint256 n) {
-        for (uint256 i; i < n; ++i) {
-            bytes32 h = keccak256(abi.encode("btc", i));
-            parentOf[h] = i == 0 ? bytes32(0) : chain[i - 1];
-            heightOf[h] = BASE + i;
-            chain.push(h);
-        }
-        tipHash = chain[n - 1];
-    }
-
-    function at(uint256 i) external view returns (bytes32) {
-        return chain[i];
-    }
-
-    /// Adds `n` blocks on top of `base` (not canonical until setTip) and returns the new head.
-    function fork(bytes32 base, uint256 n, uint256 salt) external returns (bytes32 head) {
-        head = base;
-        for (uint256 k; k < n; ++k) {
-            bytes32 nh = keccak256(abi.encode("fork", salt, heightOf[head] + 1, head));
-            parentOf[nh] = head;
-            heightOf[nh] = heightOf[head] + 1;
-            head = nh;
-        }
-    }
-
-    function setTip(bytes32 h) external {
-        tipHash = h;
-    }
-
-    function tip() external view override returns (bytes32) {
-        return tipHash;
-    }
-
-    function blockParent(bytes32 h) external view override returns (bytes32) {
-        return parentOf[h];
-    }
-
-    function blockHeight(bytes32 h) external view override returns (uint256) {
-        return heightOf[h];
     }
 }
 
