@@ -13,13 +13,14 @@ export const ABANDON_MAX = 256;
 
 // getReceipt(hash) → the receipt or throws; ack({ jobId, txHash }) → { ok, status }; activate(job, settleTx) activates a
 // settled exit that carried its recipe (it reports its own refusals).
-export function makeAbandonedSettles({ getReceipt, ack, activate, log = () => {}, now = Date.now, ttlMs = ABANDON_TTL_MS, max = ABANDON_MAX }) {
+export function makeAbandonedSettles({ getReceipt, ack, activate, onLanded, log = () => {}, now = Date.now, ttlMs = ABANDON_TTL_MS, max = ABANDON_MAX }) {
   const abandoned = [];
 
-  // Only a job with an exit recipe is kept whole, for its activation; the rest need only the id.
-  function remember(job, hashes) {
+  // Only an exit needs the job itself. The books need just the fee, never the witness.
+  function remember(job, hashes, postedWei = 0n) {
     if (!Array.isArray(hashes) || !hashes.length) return;
-    abandoned.push({ jobId: job.jobId, job: job.exit ? job : null, hashes: hashes.slice(), at: now() });
+    const { feeToken, feeAsset, feeUsd } = job;
+    abandoned.push({ jobId: job.jobId, job: job.exit ? job : null, fee: { feeToken, feeAsset, feeUsd, postedWei }, hashes: hashes.slice(), at: now() });
     while (abandoned.length > max) abandoned.shift();
   }
 
@@ -33,6 +34,10 @@ export function makeAbandonedSettles({ getReceipt, ack, activate, log = () => {}
         abandoned.splice(i, 1);
         if (r.status !== 'success') { log(`job ${a.jobId}: abandoned settle ${h} reverted — failed stands`); break; }
         log(`job ${a.jobId}: abandoned settle LANDED as ${h} after it was acked failed — correcting the record`);
+        if (onLanded) {
+          try { Promise.resolve(onLanded(a.fee, h, r)).catch(() => log('late settle booking failed')); }
+          catch { log('late settle booking failed'); }
+        }
         const res = await ack({ jobId: a.jobId, txHash: h });
         if (!res?.ok) log(`CRITICAL: job ${a.jobId} settled as ${h} but the correction was refused (status ${res?.status}) — the worker still reports it failed`);
         if (a.job) await activate(a.job, h);
