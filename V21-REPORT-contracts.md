@@ -336,6 +336,34 @@ an existing clone (EIP-2929 cold delegatecall); forge's EVM did not reproduce a 
   only against the source).
 * The Lean models are hash-pinned and hand-transcribed against the alpha; the ETH solvency formula now includes `forcedEscrow * UNIT`.
 
+### 2.13 The Ziren guest takes the fork's runtime (build recipe, not contracts)
+
+FV review G3 (`/Users/z/fv-work/results/guest-review/G3-wiring.md`) found, and I confirmed in the files, that a guest built by the repo's own
+recipe had UPSTREAM's runtime: `ziren-block/guest/Cargo.toml` depended on `zkm-zkvm` at ProjectZKM/Ziren `d991994c` with no redirect (the lock
+too), `programs/pins.sh` staged only block, spend, vendor and the leg's directory, and only the host took the fork; so none of the fork's
+runtime fixes (live-frame guard, STACK_RESERVE, input cap, zeroed fresh blocks) reached the guest, and the stale comment in `pins.sh` named
+c7e7058 while the host pins df22272f. Fixed (commit 075798886), nothing built or pinned (no Ziren toolchain on this laptop):
+
+* `guest/Cargo.toml`: `[patch."https://github.com/ProjectZKM/Ziren"] zkm-zkvm = { path = "../../../ziren-fork/crates/zkvm/entrypoint" }`, the
+  path of the fork as `pins.sh` stages it at `/tmp/tacit-v2-guests/ziren-fork`. The path brings the fork's `zkm-lib` and `zkm-primitives` too.
+  `guest/Cargo.lock`: the three `source` lines of those crates are gone, which I checked by running `cargo metadata` on a staged scratch tree
+  with the fork at f78fe755: cargo's own lock differs from the old one in exactly those three lines and the committed lock is byte-identical to
+  cargo's. (A different fork head with other dependencies would change the lock: re-run `cargo metadata` there.)
+* `programs/pins.json`: `ziren.guest_runtime_commit` (next to the guest's ELF pin, which it explains), a marked PLACEHOLDER until the prover
+  agent builds against the final fork head (successor/ziren-v2-merge f78fe755 or later). The ELF pins themselves are untouched; they are
+  those of the old upstream-runtime guest, so a build by the new recipe will differ from them until re-pinned with `--write`.
+* `programs/pins.sh ziren`: stops unless the field is a 40-hex commit and `ZIREN_FORK_TREE` is a checkout whose HEAD is that commit with
+  `Cargo.toml`, `crates/zkvm` and `crates/primitives` clean; stages those from the commit (`git archive`) at `$ROOT/ziren-fork`; resolves the
+  staged guest with `cargo metadata --locked`; and `programs/check-guest-runtime.py` refuses it unless `zkm-zkvm`, `zkm-lib` and `zkm-primitives`
+  are the staged fork's path crates (a guest built without the redirect resolves them from upstream's git source and is refused BEFORE any
+  build, so it can never be pinned). The checker self-tests on every run (the fork passes; upstream, a path outside the fork, a mix, a missing
+  or a duplicated zkm-zkvm are refused) and passed on the real metadata of the redirected scratch guest. The guards of `pins.sh` (placeholder,
+  no fork tree, wrong commit) and the staging of the fork were run against a shimmed toolchain; the full build was not.
+* Consequences for others: the FV source lock (`fv/lean/source-lock.json` and round files) hashes `programs/pins.json` and `pins.sh`, which moved;
+  tools that append their own `[patch."https://github.com/ProjectZKM/Ziren"]` to a staged guest manifest (like the prover agent's `succ-build.sh`)
+  would now duplicate the table and must drop theirs; scripts that build the guest in another directory (`e2e/ziren-host.sh`, `zmain-setup.sh`)
+  find no `../../../ziren-fork` and stop until they stage the fork there.
+
 ## 3. Gas, before and after
 
 All numbers in this section come from forge tests in this branch (`test/gasprop/V21Gas.t.sol`, `LandGas.t.sol`, `TacitBlocksV2Gas.t.sol`,
@@ -561,6 +589,8 @@ ca79211fc K  forced-entry escrow follows the base fee (`forceFeeNow()`), tests, 
 0556ae7e7 script  places file is an input (CREATE3_PLACES), alpha places a fixture, TAC pair loud placeholder, fork test with scratch places
 7659872e9 test  router fork tests: accounts of fixed keys, and the router against the new core with a real Uniswap swap
 5f5fbe710 script  new places file from the salt bank + generator, the mined TAC pair (then a candidate), fork check on CreateX
+fc5434f4b script/test/report  TAC pair and core place confirmed by z; open places items recorded
+075798886 programs  Ziren guest takes the fork's runtime (path patch, lock, pins.sh staging and checks, pins.json field, stale comment)
 ```
 
 The report's own commit follows these. Core source frozen at ca79211fc, Seats at 919b1e0ef.
