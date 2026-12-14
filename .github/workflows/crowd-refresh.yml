@@ -9,8 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: crowd-refresh
@@ -21,14 +20,18 @@ jobs:
     name: Refresh the crowd snapshot
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
 
@@ -61,7 +64,7 @@ jobs:
           git checkout -B crowd-refresh-auto
           git add dapp/crowd dapp/index.html dapp/spx/index.html dapp/tac/index.html
           git commit -m 'crowd: refresca cuenta'
-          git push --force origin crowd-refresh-auto
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push --force origin crowd-refresh-auto
           if [ "$(gh pr list --head crowd-refresh-auto --state open --json number --jq length)" = "0" ]; then
             gh pr create --base main --head crowd-refresh-auto --title 'crowd: refresca cuenta' --body "$(printf 'que:\n- refresca crowd foto\nce: gao mira ya\nluego: vale mira corre en esto yemian, luego bing\n')"
           fi

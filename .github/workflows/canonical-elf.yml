@@ -46,7 +46,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install sp1up
         run: |
@@ -74,10 +76,12 @@ jobs:
           C_SHA=$(sha256sum contracts/sp1/program/elf/teth-pool-prover | awk '{print $1}')
           echo "committed_sha=$C_SHA" >> $GITHUB_OUTPUT
           echo "Committed sha256: $C_SHA"
-          if [ "$C_SHA" != "${{ steps.pin.outputs.pin_sha }}" ]; then
+          if [ "$C_SHA" != "$PIN_SHA" ]; then
             echo "::error::committed ELF sha256 != pinned (pin is stale)"
             exit 1
           fi
+        env:
+          PIN_SHA: ${{ steps.pin.outputs.pin_sha }}
 
       - name: Docker rebuild guest ELF
         working-directory: contracts/sp1/program
@@ -96,8 +100,6 @@ jobs:
 
       - name: Compare
         run: |
-          PIN_SHA="${{ steps.pin.outputs.pin_sha }}"
-          REBUILT_SHA="${{ steps.rebuilt.outputs.rebuilt_sha }}"
           echo ""
           echo "=== ELF binding ==="
           echo "  pinned:   $PIN_SHA"
@@ -112,6 +114,9 @@ jobs:
             echo "Then redeploy SP1PoolRootVerifier with the new PROGRAM_VKEY."
             exit 1
           fi
+        env:
+          PIN_SHA: ${{ steps.pin.outputs.pin_sha }}
+          REBUILT_SHA: ${{ steps.rebuilt.outputs.rebuilt_sha }}
 
       - name: Derive vkey from rebuilt ELF (informational)
         working-directory: contracts/sp1/script
@@ -120,7 +125,7 @@ jobs:
           cargo run --release --bin vkey 2>&1 | tail -5
 
       - name: Upload canonical ELF as artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: canonical-elf-${{ steps.rebuilt.outputs.rebuilt_sha }}
@@ -132,7 +137,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install sp1up
         run: |
@@ -160,4 +167,6 @@ jobs:
           ELF=$(find elf target -type f -name tac_oracle -newer Cargo.toml 2>/dev/null | head -1)
           R_SHA=$(sha256sum "$ELF" | awk '{print $1}')
           echo "rebuilt $R_SHA"
-          [ "$R_SHA" = "${{ steps.pin.outputs.pin_sha }}" ] || { echo "::error::the Docker rebuild of the TacProvenOracle program differs from the pin: rerun contracts/sp1/tac-oracle/build-program.sh and redeploy with its PROGRAM_VKEY"; exit 1; }
+          [ "$R_SHA" = "$PIN_SHA" ] || { echo "::error::the Docker rebuild of the TacProvenOracle program differs from the pin: rerun contracts/sp1/tac-oracle/build-program.sh and redeploy with its PROGRAM_VKEY"; exit 1; }
+        env:
+          PIN_SHA: ${{ steps.pin.outputs.pin_sha }}
