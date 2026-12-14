@@ -35,8 +35,8 @@ contract ShieldBox {
 ///
 ///         `complete` (anyone, any number of times) shields the box's balance less the tip, in whole units of the
 ///         asset, into a note h3(LEAF; asset, units, inner) with the intent's memo, and pays the tip to the caller.
-///         The remainder below one unit stays in the box for the next completion or the refund. A full cap reverts
-///         `complete` and the funds stay; a box worth more than the cap's room waits until there is room.
+///         The remainder below one unit stays in the box for the next completion or the refund. A failed `complete` (a
+///         wrong memo, say) reverts and the funds stay.
 ///
 ///         `refund` sends all of one token (or ETH) in the box to the refund address: the refund address may call it
 ///         at any time, anyone else only after the deadline. Tokens paid by mistake leave the same way.

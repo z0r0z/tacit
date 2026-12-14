@@ -66,7 +66,7 @@ contract PoolHandler is Test {
         uint256 asset = _assetOf(assetSeed);
         units = uint64(bound(units, 1, 3e9));
         inner = inner % R;
-        bool fits = pool.held(asset) + units <= pool.capOf(asset);
+        bool fits = true; // no cap: the actors are funded far past anything shielded here
         vm.prank(who);
         bool ok;
         if (asset == ETH) {
@@ -78,7 +78,7 @@ contract PoolHandler is Test {
                 ok = true;
             } catch {}
         }
-        if (ok != fits) _break("shield", ok ? "shield went over the cap" : "shield within the cap refused");
+        if (ok != fits) _break("shield", "a funded shield was refused");
         if (ok) {
             notes.push(Note(asset, units, _fresh(), false));
             inserts++;
@@ -208,8 +208,8 @@ contract ShieldedPoolV2InvariantTest is Test {
     function setUp() public {
         token = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(token), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(token), UNIT);
         pool = new ShieldedPoolV2(
             IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), cfg
         );
@@ -240,11 +240,6 @@ contract ShieldedPoolV2InvariantTest is Test {
     function invariant_solvent() public view {
         assertEq(address(pool).balance, pool.held(ETH) * UNIT + h.donatedEth());
         assertEq(token.balanceOf(address(pool)), pool.held(TXBTC) * UNIT);
-    }
-
-    function invariant_heldWithinCap() public view {
-        assertLe(pool.held(ETH), pool.capOf(ETH));
-        assertLe(pool.held(TXBTC), pool.capOf(TXBTC));
     }
 
     function invariant_tree() public view {

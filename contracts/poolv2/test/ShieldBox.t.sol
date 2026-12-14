@@ -58,8 +58,8 @@ contract ShieldBoxTest is Test {
         verifier = new FlagVerifier();
         txbtc = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8); // 10 ETH, +10 a week
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
         boxes = new ShieldBoxes(pool);
         vm.deal(payer, 1000 ether);
@@ -191,16 +191,11 @@ contract ShieldBoxTest is Test {
         boxes.complete(j, _memo());
     }
 
-    function test_fullCapRevertsAndTheBoxKeepsItsFunds() public {
+    /// There is no cap: a box worth more than the old 10 ETH limit shields whole.
+    function test_aLargeBoxShieldsWhole() public {
         ShieldBoxes.Intent memory i = _intent(ETH, 0);
         address box = boxes.boxOf(i);
-        _pay(box, 11 ether); // over the 10 ETH cap
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        boxes.complete(i, _memo());
-        assertEq(box.balance, 11 ether);
-        assertEq(pool.held(ETH), 0);
-
-        vm.warp(block.timestamp + 7 days); // the cap is now 20 ETH
+        _pay(box, 11 ether);
         boxes.complete(i, _memo());
         assertEq(pool.held(ETH), 11e8);
         assertEq(box.balance, 0);

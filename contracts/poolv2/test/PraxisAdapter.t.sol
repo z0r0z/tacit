@@ -36,9 +36,9 @@ contract PraxisAdapterTest is Test {
 
     function _cfg(address token) internal pure returns (ShieldedPoolV2.AssetConfig[] memory cfg) {
         cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
         // txBTC: room for two locks at deploy, one more each week
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, 2 * SIZE, SIZE, 7 days, 100 * SIZE);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT);
     }
 
     function setUp() public {
@@ -176,35 +176,6 @@ contract PraxisAdapterTest is Test {
         assertEq(pool.root(), _rootOfOne(hasher.h3(3, TXBTC, SIZE, INNER)));
     }
 
-    function test_fullCapKeepsTheMintAndSettlesLater() public {
-        assertTrue(_bookAndDeposit(K1));
-        assertTrue(_bookAndDeposit(K2));
-        assertEq(pool.room(TXBTC), 0);
-
-        _book(K3, 1);
-        vm.expectEmit(address(adapter));
-        emit PraxisAdapter.Pending(K3);
-        vm.prank(keeper);
-        assertFalse(adapter.deposit(_depositCall(K3, SIZE), _memo(1)));
-        // minted to the adapter, not shielded, approval cleared
-        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
-        assertEq(txbtc.allowance(address(adapter), address(pool)), 0);
-        assertFalse(_done(K3));
-        (,,, bytes32 claimed,) = locks.locks(K3);
-        assertTrue(claimed != 0);
-
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        adapter.settle(K3, _memo(1));
-        assertFalse(_done(K3));
-
-        vm.warp(block.timestamp + 7 days);
-        vm.prank(keeper);
-        assertEq(adapter.settle(K3, _memo(1)), 4);
-        assertTrue(_done(K3));
-        assertEq(pool.held(TXBTC), 3 * SIZE);
-        assertEq(txbtc.balanceOf(address(adapter)), 0);
-    }
-
     function test_wrongMemoLeavesItPending() public {
         _book(K1, 1);
         vm.prank(keeper);
@@ -313,15 +284,15 @@ contract PraxisAdapterTest is Test {
         assertTrue(_bookAndDeposit(K1));
         assertTrue(_bookAndDeposit(K2));
         _book(K3, 1);
-        assertFalse(adapter.deposit(_depositCall(K3, SIZE), _memo(1))); // cap full: pending
+        assertFalse(adapter.deposit(_depositCall(K3, SIZE), _memo(2))); // a wrong memo: pending
         assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
 
-        // exits never read the cap, and the redeem burns only what the pool paid
+        // the redeem burns only what the pool paid
         adapter.redeem(_redeemTx(K1, 77, 0));
         assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
         assertEq(pool.held(TXBTC), SIZE);
 
-        // the pending one now fits
+        // the pending one settles with the right memo
         adapter.settle(K3, _memo(1));
         assertEq(txbtc.balanceOf(address(adapter)), 0);
         assertEq(pool.held(TXBTC), 2 * SIZE);

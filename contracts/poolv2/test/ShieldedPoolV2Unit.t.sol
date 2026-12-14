@@ -40,8 +40,8 @@ contract ShieldedPoolV2UnitTest is Test {
 
     function _cfg(address token) internal pure returns (ShieldedPoolV2.AssetConfig[] memory cfg) {
         cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT);
     }
 
     function setUp() public {
@@ -92,15 +92,6 @@ contract ShieldedPoolV2UnitTest is Test {
         c = _cfg(address(txbtc));
         c[1].unit = 0;
         _expectBadConfig(v, h, c);
-        c = _cfg(address(txbtc));
-        c[1].cap0 = c[1].capMax + 1;
-        _expectBadConfig(v, h, c);
-        c = _cfg(address(txbtc));
-        c[1].capStep = 0; // no ramp, but cap0 != capMax
-        _expectBadConfig(v, h, c);
-        c = _cfg(address(txbtc));
-        c[1].capPeriod = 0; // a ramp with no period
-        _expectBadConfig(v, h, c);
         c = _cfg(address(0xdead)); // a token with no code
         _expectBadConfig(v, h, c);
         c = _cfg(address(0)); // ETH twice
@@ -113,12 +104,9 @@ contract ShieldedPoolV2UnitTest is Test {
         vm.expectRevert();
         new ShieldedPoolV2(v, IPoolV2Hasher(address(verifier)), c);
 
-        // A fixed cap (no ramp) is fine.
-        c[1].capStep = 0;
-        c[1].capPeriod = 0;
-        c[1].cap0 = c[1].capMax;
+        // And a valid config builds.
         ShieldedPoolV2 p = new ShieldedPoolV2(v, h, c);
-        assertEq(p.capOf(TXBTC), 10e8);
+        assertEq(p.unitOf(TXBTC), UNIT);
     }
 
     function _expectBadConfig(IPoolV2Verifier v, IPoolV2Hasher h, ShieldedPoolV2.AssetConfig[] memory c) internal {
@@ -131,8 +119,6 @@ contract ShieldedPoolV2UnitTest is Test {
         assertEq(pool.unitOf(TXBTC), UNIT);
         assertEq(pool.tokenOf(ETH), address(0));
         assertEq(pool.tokenOf(TXBTC), address(txbtc));
-        assertEq(pool.capOf(ETH), 10e8);
-        assertEq(pool.room(ETH), 10e8);
         assertEq(pool.held(ETH), 0);
         uint256[] memory ids = pool.assetIds();
         assertEq(ids.length, 2);
@@ -149,30 +135,16 @@ contract ShieldedPoolV2UnitTest is Test {
         pool.shield(3, 1, 1, "");
     }
 
-    // ─────────── caps ───────────
+    // ─────────── no cap ───────────
 
-    function testFuzz_capRamp(uint256 dt) public {
-        dt = bound(dt, 0, 100 * 365 days);
-        vm.warp(block.timestamp + dt);
-        uint256 steps = dt / 7 days;
-        uint256 expect = 10e8 + steps * 10e8;
-        if (expect > 1000e8) expect = 1000e8;
-        assertEq(pool.capOf(ETH), expect);
-        assertLe(pool.capOf(ETH), 1000e8);
-    }
-
-    function test_capBoundsShieldsOnly() public {
-        _shieldEth(10e8); // exactly the cap
-        assertEq(pool.room(ETH), 0);
+    /// There is no deposit cap: a shield is bounded only by what the caller pays, and `held` follows it.
+    function test_noCapOnShields() public {
+        vm.deal(alice, 5000 ether);
         vm.prank(alice);
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        pool.shield{value: UNIT}(ETH, 1, 42, "");
-        // Exits still work at a full cap.
-        pool.transact(_tx(77, 1, alice));
-        assertEq(pool.room(ETH), 1);
-        // And the ramp opens room.
-        vm.warp(block.timestamp + 7 days);
-        assertEq(pool.room(ETH), 10e8 + 1);
+        pool.shield{value: 3000 ether}(ETH, uint64(3000 ether / UNIT), 41, "");
+        vm.prank(alice);
+        pool.shield{value: 1 ether}(ETH, uint64(1 ether / UNIT), 42, "");
+        assertEq(pool.held(ETH), (3000 ether + 1 ether) / UNIT);
     }
 
     // ─────────── shield ───────────

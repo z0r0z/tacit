@@ -31,8 +31,8 @@ contract V2DepositRouterTest is Test {
         verifier = new FlagVerifier();
         txbtc = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
         v2 = new MockTacitBlocksV2(address(new MockToken()), address(new MockToken()), address(new MockToken()));
         router = new V2DepositRouter(pool, ITacitBlocksV2(address(v2)));

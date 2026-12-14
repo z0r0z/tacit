@@ -25,7 +25,7 @@ export const SEL = Object.freeze({
   lock: selector(`lock(${TX})`), // SwapEscrow
   redeem: selector(`redeem(${TX})`), // PraxisAdapter
   shield: selector('shield(uint256,uint64,uint256,bytes)'),
-  root: selector('root()'), nextIndex: selector('nextIndex()'), room: selector('room(uint256)'), unitOf: selector('unitOf(uint256)'),
+  root: selector('root()'), nextIndex: selector('nextIndex()'), unitOf: selector('unitOf(uint256)'),
   spent: selector('spent(uint256)'), knownRoot: selector('knownRoot(uint256)'),
 });
 export const TOPIC = Object.freeze({

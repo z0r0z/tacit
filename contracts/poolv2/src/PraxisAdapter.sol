@@ -42,9 +42,9 @@ interface IPraxisPool {
 ///         a refund address). The Bitcoin payment's SPV deposit then mints `size` sats of txBTC here, and the adapter
 ///         shields exactly that into a note h3(LEAF; asset, size, inner). `deposit` sends the SPV deposit and shields
 ///         in one transaction; `settle` shields after a deposit sent straight to PraxisPool or one whose shield did not
-///         go through. A failed shield (a full cap, a wrong memo, too little gas) never undoes the mint: the payment
+///         go through. A failed shield (a wrong memo, too little gas) never undoes the mint: the payment
 ///         had to be shown within PraxisPool's header window, and missing it mints nothing at all. The intent waits for
-///         `settle` (anyone, once the cap has room) or for `withdraw` (the refund address takes the txBTC publicly).
+///         `settle` (anyone, once the shield can go through) or for `withdraw` (the refund address takes the txBTC publicly).
 ///
 ///         Out: `redeem` submits a pool transaction whose proof names this adapter as recipient and caller, the txBTC
 ///         asset, exit = size and exitData = abi.encode(PRAXIS_REDEEM, outputKey, redeemKey). The pool pays the exit
@@ -186,8 +186,8 @@ contract PraxisAdapter {
         }
     }
 
-    /// @notice Shields a claimed lock's txBTC into its intent's note. Anyone may call it; it reverts while the cap is
-    ///         full, and the intent stays pending.
+    /// @notice Shields a claimed lock's txBTC into its intent's note. Anyone may call it; it reverts while the shield
+    ///         fails (a wrong memo), and the intent stays pending.
     function settle(bytes32 outputKey, bytes calldata memo) external oneAtATime returns (uint256 leafIndex) {
         Intent storage i = _claimedPending(outputKey);
         if (keccak256(memo) != i.memoHash) revert BadMemo();

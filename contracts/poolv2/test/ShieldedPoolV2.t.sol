@@ -39,8 +39,8 @@ contract ShieldedPoolV2Test is Test {
         txbtc = MockToken(_addr("txbtc"));
 
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8); // 10 ETH, +10/week, 1000
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8); // 0.1 BTC, +0.1/week, 10
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         deployCodeTo(
             "src/ShieldedPoolV2.sol:ShieldedPoolV2",
             abi.encode(IPoolV2Verifier(_addr("verifier")), IPoolV2Hasher(_addr("hasher")), cfg),
@@ -315,8 +315,8 @@ contract ShieldedPoolV2Test is Test {
     function test_proofForAnotherPoolIsRefused() public {
         // Same verifier and hasher, same deposits, another address: extHash names the pool.
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         ShieldedPoolV2 other =
             new ShieldedPoolV2(IPoolV2Verifier(_addr("verifier")), IPoolV2Hasher(_addr("hasher")), cfg);
         ShieldedPoolV2 keep = pool;
@@ -356,25 +356,6 @@ contract ShieldedPoolV2Test is Test {
         // The same proof goes through once the price is back.
         venue.setRate(vm.parseJsonUint(json, ".rate"));
         _runT2();
-    }
-
-    function test_routerFullCapRevertsEverything() public {
-        _shields();
-        _runT1();
-        ShieldedPoolV2.Transaction memory t = _tx(4);
-        // Bob fills the txBTC cap, leaving less room than the swap brings.
-        uint256 room = pool.room(TXBTC);
-        vm.prank(bob);
-        pool.shield(TXBTC, uint64(room - 1000), 7, "");
-        vm.prank(relayer);
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        router.run(t);
-        assertFalse(pool.spent(t.nf[0]), "note not spent");
-        // The ramp grows the cap; then it goes through (on a tree with Bob's extra note, so another root).
-        vm.warp(block.timestamp + 7 days);
-        vm.prank(relayer);
-        router.run(t);
-        assertTrue(pool.spent(t.nf[0]));
     }
 
     function test_routerExpired() public {

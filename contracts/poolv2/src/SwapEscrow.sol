@@ -20,7 +20,7 @@ import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 ///         Both pay only the destinations the terms bind, so a copier who front-runs a claim only pays its gas.
 ///
 ///         A valid claim never reverts after it checks t: once t is public, a reverted claim would let the locker take
-///         both legs. So a shield that fails (a full cap, a wrong memo, too little gas) leaves the funds owed to that
+///         both legs. So a shield that fails (a wrong memo, too little gas) leaves the funds owed to that
 ///         side: `settle` (anyone) shields them later, or that side's fallback address takes them with `withdraw`.
 ///
 ///         Protocol (the escrow cannot check it), in either order; the leg locked first always has the longer timelock.
@@ -149,7 +149,7 @@ contract SwapEscrow {
         _tryPay(lockId, terms, false, memo);
     }
 
-    /// @notice Shields funds still owed to a side (anyone); reverts while the cap is full.
+    /// @notice Shields funds still owed to a side (anyone); reverts while the shield fails (a wrong memo).
     function settle(uint256 nf0, Terms calldata terms, bytes calldata memo) external oneAtATime returns (uint256 index) {
         bytes32 lockId = lockIdOf(nf0, terms);
         State s = stateOf[lockId];

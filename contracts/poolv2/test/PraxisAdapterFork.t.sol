@@ -165,8 +165,8 @@ contract PraxisAdapterForkTest is Test {
         Poseidon2Hasher hasher = new Poseidon2Hasher();
         TransactVerifierDEV verifier = new TransactVerifierDEV();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, 0.5e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT);
         address at = vm.parseJsonAddress(json, ".pool");
         deployCodeTo(
             "src/ShieldedPoolV2.sol:ShieldedPoolV2",

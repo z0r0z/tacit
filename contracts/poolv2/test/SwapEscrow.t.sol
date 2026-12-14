@@ -37,8 +37,8 @@ contract SwapEscrowTest is Test {
         hasher = new Poseidon2Hasher();
         verifier = new FlagVerifier();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8); // 10 ETH, +10 a week
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(new MockToken()), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(new MockToken()), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
         escrow = new SwapEscrowHarness(pool);
         vm.deal(alice, 100 ether);
@@ -228,33 +228,6 @@ contract SwapEscrowTest is Test {
         vm.warp(s.deadline + 1);
         vm.expectRevert(SwapEscrow.TooLate.selector);
         escrow.claim(11, s, SECRET, _claimMemo());
-    }
-
-    /// Once t checks, a claim never reverts: a full cap or a wrong memo leaves the funds owed to the claim side.
-    function test_fullCapNeverRevertsAClaim() public {
-        (SwapEscrow.Terms memory s, bytes32 id) = _lock(11);
-        vm.prank(alice);
-        pool.shield{value: 9 ether}(ETH, 9e8, 43, ""); // the cap (10 ETH) is full again
-        assertEq(pool.room(ETH), 0);
-
-        vm.expectEmit(address(escrow));
-        emit SwapEscrow.Owed(id, true);
-        escrow.claim(11, s, SECRET, _claimMemo());
-        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.ClaimOwed));
-        assertEq(address(escrow).balance, 1 ether);
-
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        escrow.settle(11, s, _claimMemo());
-        vm.prank(alice);
-        vm.expectRevert(SwapEscrow.NotFallback.selector);
-        escrow.withdraw(11, s);
-
-        vm.warp(block.timestamp + 7 days);
-        vm.expectRevert(SwapEscrow.BadMemo.selector);
-        escrow.settle(11, s, "");
-        escrow.settle(11, s, _claimMemo());
-        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Done));
-        assertEq(pool.held(ETH), 11e8);
     }
 
     function test_wrongMemoLeavesTheClaimOwedAndTheFallbackMayTakeIt() public {

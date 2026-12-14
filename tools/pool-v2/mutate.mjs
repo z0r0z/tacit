@@ -22,7 +22,6 @@ const FORGE = join(homedir(), '.foundry/bin/forge');
 // { id, file (under src/), from (must occur exactly once), to, equivalent?: 'why it cannot be told apart' }
 const MUTANTS = [
   // ShieldedPoolV2
-  { id: 'pool/cap-off-by-one', file: 'ShieldedPoolV2.sol', from: 'if (h > capOf(asset)) revert OverCap();', to: 'if (h > capOf(asset) + 1) revert OverCap();' },
   { id: 'pool/no-caller-check', file: 'ShieldedPoolV2.sol', from: 'if (t.caller != address(0) && msg.sender != t.caller) revert NotCaller();', to: '' },
   { id: 'pool/no-root-check', file: 'ShieldedPoolV2.sol', from: 'if (!knownRoot[t.root]) revert UnknownRoot();', to: '' },
   { id: 'pool/no-duplicate-nullifier', file: 'ShieldedPoolV2.sol', from: 'if (nf0 == nf1) revert DuplicateNullifier();', to: '' },
@@ -35,7 +34,6 @@ const MUTANTS = [
   { id: 'pool/no-memo0-check', file: 'ShieldedPoolV2.sol', from: 'if (t.memo0.length != (t.out[0] == 0 ? 0 : MEMO_BYTES)) revert BadMemo();', to: '' },
   { id: 'pool/no-dead-end-self', file: 'ShieldedPoolV2.sol', from: 'if (to == address(this)) return true;', to: '' },
   { id: 'pool/frontier-wrong-side', file: 'ShieldedPoolV2.sol', from: 'if ((index >> l) & 1 == 0) _frontier[l] = nodes[l - 1];', to: 'if ((index >> l) & 1 == 1) _frontier[l] = nodes[l - 1];' },
-  { id: 'pool/cap-ramp-never-grows', file: 'ShieldedPoolV2.sol', from: 'return a.cap0 + steps * a.capStep;', to: 'return a.cap0;' },
   // Poseidon2Hasher
   { id: 'hasher/odd-index', file: 'Poseidon2Hasher.sol', from: 'index & 1 != 0', to: 'false' },
   // PraxisAdapter
