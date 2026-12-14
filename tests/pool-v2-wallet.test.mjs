@@ -13,7 +13,7 @@ import {
   escrowLockExit, claimAllowed, pointAddress, MIN_CLAIM_SECS, CLAIM_SLACK_SECS, MIN_CSV, SLOW_BLOCK_SECS, LOCK_WITHIN_BLOCKS,
   ETH_FIRST_ANSWER_SECS, ETH_FIRST_MIN_SECS, ETH_FIRST_MAX_SECS, ethFirstLockExit, btcLockReasons, claimSignReasons, btcClaimReasons, btcClaimAllowed, btcRefundMinableBy,
 } from '../dapp/pool-v2/exits.js';
-import { encodeTx, exitData, TOPIC, decodeLog, SEL } from '../dapp/pool-v2/abi.js';
+import { encodeTx, exitData, TOPIC, decodeLog, SEL, escrowTerms } from '../dapp/pool-v2/abi.js';
 const SEL_ROOT = SEL.root;
 import { innerOf, leafOf, R, ASSET, v1TokenId, tokenAssetId } from '../dapp/pool-v2/model.js';
 import { ETH_ASSET } from '../worker/src/pool-v2-relay.js';
@@ -265,7 +265,7 @@ const btc = { lockHeight: 900_000, tipHeight: 900_000, csvBlocks: 144, confs: 1 
 const opens = now + 143 * 300;
 t('escrow: the wallet locks only inside the window', () => {
   const ok = escrowLockExit({ ...base, deadline: opens - CLAIM_SLACK_SECS, btc, nowSecs: now });
-  assert.equal(ok.exitData.length, 352);
+  assert.equal(ok.exitData.length, 384);
   assert.equal(ok.terms.adaptor, pointAddress(T));
   const late = () => escrowLockExit({ ...base, deadline: opens - CLAIM_SLACK_SECS + 1, btc, nowSecs: now });
   assert.throws(late, /refunded too soon/);
@@ -286,9 +286,18 @@ const expect = { asset: base.asset, units: base.units, T, claimInner: base.claim
 const D = now + ETH_FIRST_MIN_SECS;
 const ethLock = ethFirstLockExit({ ...base, deadline: D, nowSecs: now });
 const tip0 = 900_000;
+t('escrow terms: 11 words, the hash lock is zero for an adaptor lock and carried for a hash lock', () => {
+  const base2 = { asset: 1n, units: 5n, deadline: 9n, claimInner: 7n, claimMemoHash: 0n, claimFallback: '0x' + '11'.repeat(20), refundInner: 8n, refundMemoHash: 0n, refundFallback: '0x' + '22'.repeat(20) };
+  const a = escrowTerms({ ...base2, adaptor: '0x' + 'aa'.repeat(20) });
+  assert.equal(a.length, 11 * 64);
+  assert.equal(a.slice(3 * 64, 4 * 64), '0'.repeat(64)); // hashlock word is zero
+  const h = escrowTerms({ ...base2, hashlock: BigInt('0x' + 'bb'.repeat(32)) });
+  assert.equal(h.slice(2 * 64, 3 * 64), '0'.repeat(64)); // adaptor word is zero
+  assert.equal(h.slice(3 * 64, 4 * 64), 'bb'.repeat(32));
+});
 t('escrow, ETH first: the user locks only with the longer deadline, and not for ever', () => {
   assert.equal(ETH_FIRST_MIN_SECS, 3600 + 75 * 1200 + 7200 + 1800);
-  assert.equal(ethLock.exitData.length, 352);
+  assert.equal(ethLock.exitData.length, 384);
   assert.equal(ethLock.terms.adaptor, pointAddress(T));
   assert.equal(ethLock.terms.claimInner, base.claimInner);
   assert.throws(() => ethFirstLockExit({ ...base, deadline: D - 1, nowSecs: now }), /too little time to lock sats/);

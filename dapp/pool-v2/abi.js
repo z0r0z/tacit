@@ -16,6 +16,7 @@ const addr = (a) => {
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(a))) throw new Error(`abi: not an address: ${a}`);
   return strip(a).padStart(64, '0');
 };
+const ZERO_ADDR = '0x' + '0'.repeat(40);
 const tail = (b) => { const h = hexOf(b); return word(h.length / 2) + h.padEnd(Math.ceil(h.length / 64) * 64, '0'); };
 
 const TX = '(bytes,uint256,uint256,uint256[2],uint256[2],address,uint64,address,uint64,address,bytes,bytes,bytes)';
@@ -87,11 +88,11 @@ export const exitData = Object.freeze({
   none: () => new Uint8Array(),
   /** V2_DEPOSIT (3): abi.encode(uint8(3), bytes32 v2Asset, uint256 shareCount, uint256 amount, bytes32 body, address refund). */
   v2Deposit: ({ v2Asset, shareCount, amount, body, refund }) => hexToBytes(word(3) + word(v2Asset) + word(shareCount) + word(amount) + word(body) + addr(refund)),
-  /** ESCROW_LOCK (4): abi.encode(uint8(4), Terms); Terms is all static, so 11 words. */
+  /** ESCROW_LOCK (4): abi.encode(uint8(4), Terms); Terms is all static, so 11 words (adaptor and hashlock: exactly one is set; the other is zero). */
   escrowLock: (x) => hexToBytes(word(4) + escrowTerms(x)),
 });
-export const escrowTerms = ({ asset, units, adaptor, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
-  word(asset) + word(units) + addr(adaptor) + word(deadline) + word(claimInner) + word(claimMemoHash) + addr(claimFallback)
+export const escrowTerms = ({ asset, units, adaptor = ZERO_ADDR, hashlock = 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
+  word(asset) + word(units) + addr(adaptor) + word(hashlock) + word(deadline) + word(claimInner) + word(claimMemoHash) + addr(claimFallback)
   + word(refundInner) + word(refundMemoHash) + addr(refundFallback);
 
 // ── events ──

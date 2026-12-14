@@ -438,6 +438,92 @@ contract SwapEscrowTest is Test {
         assertEq(alice.balance, before + 1 ether);
     }
 
+    // ─────────── hash locks ───────────
+
+    bytes32 constant PREIMAGE = keccak256("a 32-byte preimage the claimer learns off-chain");
+
+    function _hashTerms() internal view returns (SwapEscrow.Terms memory s) {
+        s = _terms();
+        s.adaptor = address(0);
+        s.hashlock = sha256(abi.encodePacked(PREIMAGE));
+    }
+
+    function _lockHash(uint256 nf) internal returns (SwapEscrow.Terms memory s, bytes32 id) {
+        s = _hashTerms();
+        vm.prank(alice);
+        id = escrow.lock(_tx(nf, s));
+    }
+
+    function test_hashLockClaimRevealsThePreimageAndPaysTheClaimNote() public {
+        (SwapEscrow.Terms memory s, bytes32 id) = _lockHash(11);
+        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Locked));
+        vm.expectEmit(address(escrow));
+        emit SwapEscrow.ClaimedHash(id, PREIMAGE);
+        vm.prank(stranger); // anyone holding p may send it: the funds go to the bound claim note
+        escrow.claimHash(11, s, PREIMAGE, _claimMemo());
+        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Done));
+        assertEq(address(escrow).balance, 0);
+        assertEq(pool.held(ETH), 2e8);
+        vm.expectRevert(SwapEscrow.NotLocked.selector);
+        escrow.claimHash(11, s, PREIMAGE, _claimMemo());
+    }
+
+    function test_hashLockRefusals() public {
+        (SwapEscrow.Terms memory s,) = _lockHash(11);
+        vm.expectRevert(SwapEscrow.WrongSecret.selector);
+        escrow.claimHash(11, s, bytes32(uint256(PREIMAGE) + 1), _claimMemo());
+        vm.expectRevert(SwapEscrow.WrongSecret.selector);
+        escrow.claimHash(11, s, bytes32(0), _claimMemo());
+        // a hash lock has no point: the point claim path is closed, whatever t is
+        vm.expectRevert(SwapEscrow.WrongLockType.selector);
+        escrow.claim(11, s, SECRET, _claimMemo());
+        vm.warp(s.deadline + 1);
+        vm.expectRevert(SwapEscrow.TooLate.selector);
+        escrow.claimHash(11, s, PREIMAGE, _claimMemo());
+    }
+
+    function test_anAdaptorLockHasNoPreimageClaim() public {
+        (SwapEscrow.Terms memory s,) = _lock(11);
+        vm.expectRevert(SwapEscrow.WrongLockType.selector);
+        escrow.claimHash(11, s, PREIMAGE, _claimMemo());
+        // not even the sha256 of the address-shaped key
+        vm.expectRevert(SwapEscrow.WrongLockType.selector);
+        escrow.claimHash(11, s, bytes32(uint256(uint160(s.adaptor))), _claimMemo());
+    }
+
+    function test_aLockNeedsExactlyOneSecretKind() public {
+        SwapEscrow.Terms memory s = _hashTerms();
+        s.adaptor = vm.addr(SECRET); // both set
+        ShieldedPoolV2.Transaction memory t = _tx(11, s);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+        s = _hashTerms();
+        s.hashlock = bytes32(0); // neither set
+        t = _tx(11, s);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+    }
+
+    function test_hashLockRefundAfterTheDeadline() public {
+        (SwapEscrow.Terms memory s, bytes32 id) = _lockHash(11);
+        vm.expectRevert(SwapEscrow.TooSoon.selector);
+        escrow.refund(11, s, "");
+        vm.warp(s.deadline + 1);
+        escrow.refund(11, s, "");
+        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Done));
+        vm.expectRevert(SwapEscrow.NotLocked.selector);
+        escrow.claimHash(11, s, PREIMAGE, _claimMemo());
+    }
+
+    function test_hashLockWrongMemoLeavesTheClaimOwed() public {
+        (SwapEscrow.Terms memory s, bytes32 id) = _lockHash(11);
+        escrow.claimHash(11, s, PREIMAGE, "");
+        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.ClaimOwed));
+        vm.prank(bob);
+        escrow.withdraw(11, s);
+        assertEq(bob.balance, 1 ether);
+    }
+
     // ─────────── the point check ───────────
 
     function testFuzz_mulGAddrIsTheAddressOfTG(uint256 t) public view {

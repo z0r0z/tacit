@@ -47,6 +47,10 @@ const MUTANTS = [
   { id: 'escrow/anyone-accepts-admin', file: 'SwapEscrow.sol', from: 'if (msg.sender != pendingAdmin) revert NotPendingAdmin();', to: '' },
   { id: 'escrow/accept-keeps-pending', file: 'SwapEscrow.sol', from: '        pendingAdmin = address(0);\n        emit AdminChanged(msg.sender);', to: '        emit AdminChanged(msg.sender);' },
   { id: 'escrow/degenerate-secret-unclaimable', file: 'SwapEscrow.sol', from: 'if (s == 0) {\n            s = 1;\n            z = 2;\n        }', to: 'if (s == 0) return address(0);' },
+  { id: 'escrow/hashlock-no-preimage-check', file: 'SwapEscrow.sol', from: 'if (sha256(abi.encodePacked(preimage)) != terms.hashlock) revert WrongSecret();', to: '' },
+  { id: 'escrow/both-secret-kinds-allowed', file: 'SwapEscrow.sol', from: '|| (terms.adaptor == address(0)) == (terms.hashlock == bytes32(0)) ||', to: '||' },
+  { id: 'escrow/point-claim-on-hashlock', file: 'SwapEscrow.sol', from: 'if (terms.adaptor == address(0)) revert WrongLockType();', to: '' },
+  { id: 'escrow/preimage-claim-on-adaptor', file: 'SwapEscrow.sol', from: 'if (terms.hashlock == bytes32(0)) revert WrongLockType();', to: '' },
   { id: 'pool/frontier-wrong-side', file: 'ShieldedPoolV2.sol', from: 'if ((index >> l) & 1 == 0) _frontier[l] = nodes[l - 1];', to: 'if ((index >> l) & 1 == 1) _frontier[l] = nodes[l - 1];' },
   // Poseidon2Hasher
   { id: 'hasher/odd-index', file: 'Poseidon2Hasher.sol', from: 'index & 1 != 0', to: 'false' },
@@ -77,13 +81,15 @@ const MUTANTS = [
   { id: 'v2/unmapped-guesses-eth', file: 'V2DepositRouter.sol', from: '        revert UnmappedAsset();', to: '        return V2_ETH;' },
   { id: 'v2/not-only-caller', file: 'V2DepositRouter.sol', from: 'if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisRouter();', to: 'if (t.recipient != address(this)) revert NotForThisRouter();' },
   // SwapEscrow
-  { id: 'escrow/claim-after-deadline', file: 'SwapEscrow.sol', from: 'if (block.timestamp > terms.deadline) revert TooLate();', to: '' },
+  { id: 'escrow/claim-after-deadline', file: 'SwapEscrow.sol', from: 'if (block.timestamp > terms.deadline) revert TooLate();\n        if (terms.adaptor == address(0)) revert WrongLockType();', to: 'if (terms.adaptor == address(0)) revert WrongLockType();' },
+  { id: 'escrow/claimhash-after-deadline', file: 'SwapEscrow.sol', from: 'if (block.timestamp > terms.deadline) revert TooLate();\n        if (terms.hashlock == bytes32(0)) revert WrongLockType();', to: 'if (terms.hashlock == bytes32(0)) revert WrongLockType();' },
   { id: 'escrow/refund-at-deadline', file: 'SwapEscrow.sol', from: 'if (block.timestamp <= terms.deadline) revert TooSoon();', to: 'if (block.timestamp < terms.deadline) revert TooSoon();' },
   { id: 'escrow/no-point-check', file: 'SwapEscrow.sol', from: 't == 0 || t >= N || _mulGAddr(t) != terms.adaptor', to: 't == 0 || t >= N' },
   { id: 'escrow/scalar-not-reduced', file: 'SwapEscrow.sol', from: 't == 0 || t >= N || _mulGAddr(t)', to: 't == 0 || _mulGAddr(t)' },
-  { id: 'escrow/owed-to-wrong-side', file: 'SwapEscrow.sol', from: 'stateOf[lockId] = State.ClaimOwed;', to: 'stateOf[lockId] = State.RefundOwed;' },
+  { id: 'escrow/owed-to-wrong-side', file: 'SwapEscrow.sol', from: 'stateOf[lockId] = State.ClaimOwed;\n        emit Claimed(lockId, t);', to: 'stateOf[lockId] = State.RefundOwed;\n        emit Claimed(lockId, t);' },
+  { id: 'escrow/claimhash-owed-to-wrong-side', file: 'SwapEscrow.sol', from: 'stateOf[lockId] = State.ClaimOwed;\n        emit ClaimedHash(lockId, preimage);', to: 'stateOf[lockId] = State.RefundOwed;\n        emit ClaimedHash(lockId, preimage);' },
   { id: 'escrow/anyone-withdraws', file: 'SwapEscrow.sol', from: 'if (msg.sender != to) revert NotFallback();', to: '' },
-  { id: 'escrow/terms-not-checked', file: 'SwapEscrow.sol', from: 'terms.asset != t.asset || terms.units != t.exit || ', to: '' },
+  { id: 'escrow/terms-not-checked', file: 'SwapEscrow.sol', from: 'terms.asset != t.asset || terms.units != t.exit\n                || ', to: '' },
 ];
 
 const args = process.argv.slice(2);

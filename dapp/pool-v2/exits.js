@@ -43,7 +43,7 @@ export const pointAddress = (T) => '0x' + bytesToHex(keccak_256(secp.ProjectiveP
 
 const fail = (reasons) => { throw Object.assign(new Error(`Not locking: ${reasons.join('; ')}`), { reasons }); };
 const termsOf = ({ asset, units, T, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
-  ({ asset, units, adaptor: pointAddress(T), deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback });
+  ({ asset, units, adaptor: pointAddress(T), hashlock: 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback });
 
 /**
  * BTC -> ETH. ESCROW_LOCK exitData for a lock of `units` of `asset` to the adaptor point T, after checking the Bitcoin lock's window.

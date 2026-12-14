@@ -6,7 +6,10 @@ import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 
 /// @title SwapEscrow
 /// @notice Periphery for ShieldedPoolV2: the Ethereum leg of an ETH or ERC-20 <-> sats swap, locked to an adaptor point
-///         T = t·G (secp256k1), as in the live adaptor swaps (dapp/adaptor-swap.js, dapp/adaptor-btc-lock.js). No hash lock.
+///         T = t·G (secp256k1), as in the live adaptor swaps (dapp/adaptor-swap.js, dapp/adaptor-btc-lock.js), or, per swap, to a
+///         SHA-256 hash lock H = sha256(p) for a 32-byte preimage p (the classic hash-locked swap). Exactly one of the two is set.
+///         The hash lock depends on no elliptic curve on this side (so it does not rest on ecrecover), but the same H is visible on
+///         both chains, which links the two legs; an adaptor swap does not leak that. The wallet picks per swap.
 ///
 ///         Lock: a pool transaction names this escrow as recipient and caller and carries
 ///           exitData = abi.encode(uint8(ESCROW_LOCK), Terms)
@@ -14,12 +17,13 @@ import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 ///         keccak256(abi.encode(nf0, terms)) (a nullifier is never spent twice, so ids never repeat). Only the id's state
 ///         is stored; claim, refund and settle take the terms again (they are in the pool's Exited event).
 ///
-///         Claim (anyone, up to and including `deadline`): reveal t with t·G = T. The escrow emits t, which is what opens
-///         the Bitcoin leg (the key d_claimer + t of adaptor-btc-lock.js), and shields the funds to claimInner.
+///         Claim (anyone, up to and including `deadline`): reveal t with t·G = T (`claim`), or p with sha256(p) = H (`claimHash`).
+///         The escrow emits it, which is what opens the Bitcoin leg (the key d_claimer + t of adaptor-btc-lock.js, or the
+///         hash-lock script's preimage branch), and shields the funds to claimInner.
 ///         Refund (anyone, after `deadline`, if never claimed): shields the funds to refundInner.
 ///         Both pay only the destinations the terms bind, so a copier who front-runs a claim only pays its gas.
 ///
-///         A valid claim never reverts after it checks t: once t is public, a reverted claim would let the locker take
+///         A valid claim never reverts after it checks its secret: once t is public, a reverted claim would let the locker take
 ///         both legs. So a shield that fails (a wrong memo, too little gas) leaves the funds owed to that
 ///         side: `settle` (anyone) shields them later, or that side's fallback address takes them with `withdraw`.
 ///
@@ -48,7 +52,8 @@ contract SwapEscrow {
     struct Terms {
         uint256 asset; // pool v2 asset of the locked funds (ETH: v1's tETH id)
         uint64 units; // the exit locked
-        address adaptor; // address of T = t·G: keccak256(Tx ‖ Ty)[12:], as ecrecover gives it
+        address adaptor; // address of T = t·G: keccak256(Tx ‖ Ty)[12:], as ecrecover gives it; zero for a hash lock
+        bytes32 hashlock; // sha256 of the 32-byte preimage; zero for an adaptor lock. Exactly one of adaptor, hashlock is set
         uint64 deadline; // unix seconds: claim up to it, refund after it
         uint256 claimInner;
         bytes32 claimMemoHash; // keccak256 of the claim note's memo (of empty bytes for none)
@@ -73,6 +78,7 @@ contract SwapEscrow {
 
     event Locked(bytes32 indexed lockId, uint256 nf0, Terms terms);
     event Claimed(bytes32 indexed lockId, uint256 t);
+    event ClaimedHash(bytes32 indexed lockId, bytes32 preimage);
     event Refunded(bytes32 indexed lockId);
     event Paid(bytes32 indexed lockId, bool claim, uint256 index);
     event Owed(bytes32 indexed lockId, bool claim);
@@ -87,6 +93,7 @@ contract SwapEscrow {
     error TooLate();
     error TooSoon();
     error WrongSecret();
+    error WrongLockType();
     error NotOwed();
     error BadMemo();
     error NotFallback();
@@ -157,12 +164,12 @@ contract SwapEscrow {
     /// @notice Spends a note into a new lock; returns its id.
     function lock(ShieldedPoolV2.Transaction calldata t) external oneAtATime returns (bytes32 lockId) {
         if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisEscrow();
-        if (t.exitData.length != 352) revert BadKind();
+        if (t.exitData.length != 384) revert BadKind();
         (uint8 kind, Terms memory terms) = abi.decode(t.exitData, (uint8, Terms));
         if (kind != ESCROW_LOCK) revert BadKind();
         if (
-            terms.asset != t.asset || terms.units != t.exit || terms.adaptor == address(0)
-                || terms.deadline <= block.timestamp || terms.claimFallback == address(0)
+            terms.asset != t.asset || terms.units != t.exit
+                || (terms.adaptor == address(0)) == (terms.hashlock == bytes32(0)) || terms.deadline <= block.timestamp || terms.claimFallback == address(0)
                 || terms.refundFallback == address(0) || terms.claimInner >= pool.R() || terms.refundInner >= pool.R()
         ) revert BadTerms();
 
@@ -184,9 +191,22 @@ contract SwapEscrow {
         bytes32 lockId = lockIdOf(nf0, terms);
         if (stateOf[lockId] != State.Locked) revert NotLocked();
         if (block.timestamp > terms.deadline) revert TooLate();
+        if (terms.adaptor == address(0)) revert WrongLockType();
         if (t == 0 || t >= N || _mulGAddr(t) != terms.adaptor) revert WrongSecret();
         stateOf[lockId] = State.ClaimOwed;
         emit Claimed(lockId, t);
+        _tryPay(lockId, terms, true, memo);
+    }
+
+    /// @notice The hash-lock claim: reveals p with sha256(p) = H and pays the claim side. Same rules as `claim`.
+    function claimHash(uint256 nf0, Terms calldata terms, bytes32 preimage, bytes calldata memo) external oneAtATime {
+        bytes32 lockId = lockIdOf(nf0, terms);
+        if (stateOf[lockId] != State.Locked) revert NotLocked();
+        if (block.timestamp > terms.deadline) revert TooLate();
+        if (terms.hashlock == bytes32(0)) revert WrongLockType();
+        if (sha256(abi.encodePacked(preimage)) != terms.hashlock) revert WrongSecret();
+        stateOf[lockId] = State.ClaimOwed;
+        emit ClaimedHash(lockId, preimage);
         _tryPay(lockId, terms, true, memo);
     }
 
