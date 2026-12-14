@@ -166,6 +166,47 @@ assert.match(T.exodusCoverage().warnings.join(' '), /Pinned deployment/, 'a chan
       if (path === '/forced') return Response.json({ error: reason }, { status: 400 });
       return Response.json({});
     };
+    // Two readers share a scan, a different wallet does not. A rejected
+    // scan must release all waiters and let the next refresh try again.
+    let height = 2, reads = 0, applies = 0, bad = true;
+    const shared = {
+      height: () => height,
+      scan() { applies++; if (bad) throw new Error('wrong root'); height++; },
+      shortAddress: () => 'test',
+    };
+    const fetchPage = globalThis.fetch;
+    globalThis.fetch = async url => {
+      if (new URL(url).pathname === '/state') reads++;
+      return fetchPage(url);
+    };
+    const failed = await Promise.allSettled([T.scanWallet(shared), T.scanWallet(shared), T.scanWallet(wallet)]);
+    assert.deepEqual(failed.map(x => x.status), ['rejected', 'rejected', 'fulfilled']);
+    assert.match(failed[0].reason.message, /wrong root/);
+    assert.deepEqual([reads, applies, height], [2, 1, 2]);
+    bad = false;
+    reads = 0;
+    // Stop at the first send stage, before resolving a recipient or proving.
+    const sending = { onStage(stage) { if (stage === 'sending') throw new Error('ready to send'); } };
+    await Promise.all([T.scanWallet(shared), T.scanWallet(shared),
+      assert.rejects(T.send(shared, 1, 1n, '', sending), /ready to send/)]);
+    assert.deepEqual([reads, applies, height], [2, 2, 3], 'send rechecks height after joining the refresh');
+    // Send must still verify its own scan if the refresh failed.
+    height = 2;
+    bad = true;
+    await Promise.all([assert.rejects(T.scanWallet(shared), /wrong root/),
+      assert.rejects(T.send(shared, 1, 1n, '', sending), /wrong root/)]);
+    assert.deepEqual([applies, height], [4, 2], 'persistent failure stops Send');
+    bad = false;
+    let attempts = 0;
+    globalThis.fetch = async url => {
+      if (new URL(url).pathname === '/state' && ++attempts === 1) throw new Error('timeout');
+      return fetchPage(url);
+    };
+    await Promise.all([assert.rejects(T.scanWallet(shared)),
+      assert.rejects(T.send(shared, 1, 1n, '', sending), /ready to send/)]);
+    assert.deepEqual([attempts, applies, height], [2, 5, 3], 'a transient refresh failure can recover');
+    globalThis.fetch = fetchPage;
+
     await T.scanWallet(wallet);
     const payload = new Uint8Array(65 + 10 * 32);
     payload.fill(3, 65 + 96, 65 + 128);

@@ -594,7 +594,17 @@ function scannedSpend(wallet, p) {
 
 // Every block is fetched and checked against the chain BEFORE the wallet takes any of them: a failed check leaves the wallet as it was
 // (counters are the only thing the page saves, and nothing is saved after a failed scan).
-async function scanWallet(wallet) {
+// A scan advances this wallet's tree. Concurrent readers must share the
+// whole operation, including the incoming notes, and retry after failure.
+const scans = new WeakMap();
+function scanWallet(wallet) {
+  const active = scans.get(wallet);
+  if (active) return active;
+  const scan = scanOnce(wallet).finally(() => scans.delete(wallet));
+  scans.set(wallet, scan);
+  return scan;
+}
+async function scanOnce(wallet) {
   const state = await readV2State();
   const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
   const fetched = [];
@@ -807,6 +817,9 @@ async function resolveRecipient(raw) {
   throw new Error('Enter a whole or short v2 address, or a registered tacit1 address.');
 }
 async function send(wallet, asset, amount, recipient, options = {}) {
+  // A refresh already underway may have sampled the height before Send.
+  const active = scans.get(wallet);
+  if (active) await active.catch(() => {}); // Only the fresh scan below gates Send.
   await scanWallet(wallet);
   const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && x.status !== 'landed');
   if (waiting) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');

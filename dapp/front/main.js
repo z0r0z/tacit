@@ -56,7 +56,7 @@ import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
 import { createV2Ui, v2Enabled } from '/starfish-v2.js?cb=29f9bac3';
-import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=760d8f42';
+import { configureV2Wallet } from '/starfish-v2-wallet.js?cb=fb3f397e';
 import('/private-route.js?cb=9754e5fb').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); (globalThis.__tacitV2 ||= {}).routeFetch ||= m.v2RouteFetch(); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
