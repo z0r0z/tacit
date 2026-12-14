@@ -206,6 +206,270 @@ contract TacitSeatsV2Test is Test {
         new TacitSeatsV2(IERC20Seats(address(tac)), 1000e18, SLOT, house, 0, address(0));
     }
 
+    // ──────────────────── the house changes hands in two steps ────────────────────
+
+    address newHouse = address(0xB0B);
+
+    /// The house proposes and the proposed accepts.
+    function _handOver() internal {
+        vm.prank(house);
+        seats.proposeHouse(newHouse);
+        vm.prank(newHouse);
+        seats.acceptHouse();
+    }
+
+    function test_theHouseHandsOverInTwoSteps() public {
+        assertEq(seats.house(), house);
+        assertEq(seats.proposedHouse(), address(0));
+        vm.expectEmit(true, true, false, false, address(seats));
+        emit TacitSeatsV2.HouseProposed(house, newHouse);
+        vm.prank(house);
+        seats.proposeHouse(newHouse);
+        assertEq(seats.proposedHouse(), newHouse);
+        assertEq(seats.house(), house, "a proposal changes nothing");
+        assertEq(seats.turn(), house);
+        vm.expectEmit(true, true, false, false, address(seats));
+        emit TacitSeatsV2.HouseChanged(house, newHouse);
+        vm.prank(newHouse);
+        seats.acceptHouse();
+        assertEq(seats.house(), newHouse);
+        assertEq(seats.proposedHouse(), address(0), "the proposal is spent");
+        assertEq(seats.turn(), newHouse, "it leads at once");
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.acceptHouse(); // a spent proposal cannot be accepted again
+    }
+
+    function test_onlyTheHouseProposesAndNeverTheZeroAddress() public {
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(stranger);
+        seats.proposeHouse(newHouse);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.proposeHouse(newHouse);
+        vm.expectRevert(TacitSeatsV2.BadTerms.selector);
+        vm.prank(house);
+        seats.proposeHouse(address(0));
+        assertEq(seats.proposedHouse(), address(0));
+        assertEq(seats.house(), house);
+    }
+
+    function test_onlyTheProposedAccepts() public {
+        // with nothing proposed no one accepts: not the house, not the one it will name, not the zero address
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.acceptHouse();
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(house);
+        seats.acceptHouse();
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(address(0));
+        seats.acceptHouse();
+        vm.prank(house);
+        seats.proposeHouse(newHouse);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(stranger);
+        seats.acceptHouse();
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(house); // the proposer is not the proposed
+        seats.acceptHouse();
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(address(0));
+        seats.acceptHouse();
+        assertEq(seats.house(), house);
+        assertEq(seats.proposedHouse(), newHouse);
+    }
+
+    function test_theHouseCancelsOrReplacesAProposal() public {
+        vm.expectRevert(TacitSeatsV2.Nothing.selector);
+        vm.prank(house);
+        seats.cancelHouseProposal(); // nothing to cancel
+        vm.prank(house);
+        seats.proposeHouse(newHouse);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(stranger);
+        seats.cancelHouseProposal();
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse); // the proposed cannot withdraw it either
+        seats.cancelHouseProposal();
+        vm.expectEmit(true, true, false, false, address(seats));
+        emit TacitSeatsV2.HouseProposed(house, address(0));
+        vm.prank(house);
+        seats.cancelHouseProposal();
+        assertEq(seats.proposedHouse(), address(0));
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.acceptHouse(); // withdrawn: nothing to accept
+        // a proposal replaced can no longer be accepted by the first
+        vm.startPrank(house);
+        seats.proposeHouse(newHouse);
+        seats.proposeHouse(stranger);
+        vm.stopPrank();
+        assertEq(seats.proposedHouse(), stranger);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.acceptHouse();
+        vm.prank(stranger);
+        seats.acceptHouse();
+        assertEq(seats.house(), stranger);
+        assertEq(seats.proposedHouse(), address(0));
+    }
+
+    /// Until the proposed accepts the house is the house in everything: it leads, announces and retires.
+    function test_theHouseKeepsItsRightsWhileAProposalIsOpen() public {
+        vm.prank(house);
+        seats.proposeHouse(newHouse);
+        assertEq(seats.turn(), house);
+        vm.prank(house);
+        seats.announce("http://house");
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.announce("http://early"); // the proposed has no rights yet
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.retire();
+        vm.prank(house);
+        seats.retire();
+        // a proposal survives a retirement, and its acceptance changes only who holds the role
+        vm.prank(newHouse);
+        seats.acceptHouse();
+        assertEq(seats.house(), newHouse);
+    }
+
+    function test_afterTheHandoverTheOldHouseHasNoRights() public {
+        _handOver();
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(house);
+        seats.retire();
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(house);
+        seats.announce("http://old");
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(house);
+        seats.proposeHouse(house);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(house);
+        seats.cancelHouseProposal();
+        // the new house announces and retires
+        vm.expectEmit(true, false, false, true, address(seats));
+        emit TacitSeatsV2.Endpoint(newHouse, "http://new");
+        vm.prank(newHouse);
+        seats.announce("http://new");
+        vm.prank(newHouse);
+        seats.retire();
+        _nextEpoch(1);
+        assertEq(seats.turn(), address(0)); // retired: no leader, anyone lands
+    }
+
+    /// The new house hands over again, and can hand back.
+    function test_theHouseCanChangeHandsAgain() public {
+        _handOver();
+        vm.startPrank(newHouse);
+        seats.proposeHouse(house);
+        vm.stopPrank();
+        vm.prank(house);
+        seats.acceptHouse();
+        assertEq(seats.house(), house);
+        assertEq(seats.turn(), house);
+    }
+
+    /// The draw, the seeds, the epochs and the seats do not know who the house is: after a handover each slot has the same leader, the house's
+    /// slots excepted, which are the new house's, past slots of the epoch included.
+    function test_theDrawAndTheSeedAreUnchangedByAHandover() public {
+        vm.prank(stranger);
+        seats.join();
+        _nextEpoch(1);
+        vm.prevrandao(bytes32(uint256(42)));
+        seats.turn();
+        uint256 e = seats.epoch();
+        bytes32 seed = seats.seedOf(e);
+        uint256 draw = seats.draw();
+        uint256 count = seats.seats();
+        uint256 start = e * EPOCH;
+        address[16] memory led;
+        uint256 houseSlots;
+        for (uint256 k; k < 16; k++) {
+            led[k] = seats.leaderAt(start + k * SLOT);
+            if (led[k] == house) houseSlots++;
+        }
+        assertGt(houseSlots, 0, "the house leads some slot");
+        _handOver();
+        assertEq(seats.epoch(), e);
+        assertEq(seats.seedOf(e), seed, "the seed");
+        assertEq(seats.draw(), draw, "the draw");
+        assertEq(seats.seats(), count, "the seats");
+        assertEq(seats.HOUSE_SEATS(), 10);
+        for (uint256 k; k < 16; k++) {
+            assertEq(seats.leaderAt(start + k * SLOT), led[k] == house ? newHouse : led[k], "each slot's leader");
+        }
+        // the next epoch draws the same way
+        _nextEpoch(1);
+        vm.prevrandao(bytes32(uint256(43)));
+        address l = seats.turn();
+        assertTrue(l == newHouse || l == stranger);
+        assertEq(seats.draw(), draw);
+        for (uint256 k; k < 16; k++) {
+            address m = seats.leaderAt(seats.epoch() * EPOCH + k * SLOT);
+            assertTrue(m == newHouse || m == stranger, "no slot is led by the old house");
+        }
+    }
+
+    /// The standing seats and a retirement belong to the role: they pass with it.
+    function test_theRetirementPassesWithTheRole() public {
+        vm.prank(house);
+        seats.retire();
+        uint64 gone = seats.houseGoneFrom();
+        assertGt(gone, 0);
+        _handOver();
+        assertEq(seats.houseGoneFrom(), gone);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(newHouse);
+        seats.retire(); // retired once, for good
+        _nextEpoch(1);
+        assertEq(seats.turn(), address(0));
+        assertEq(seats.draw(), 0);
+        // the new house still announces
+        vm.prank(newHouse);
+        seats.announce("http://new");
+    }
+
+    /// A missed seed leaves the house leading, the new one.
+    function test_aMissedSeedLeavesTheNewHouseLeading() public {
+        vm.prank(stranger);
+        seats.join();
+        _handOver();
+        _nextEpoch(5);
+        assertEq(seats.turn(), newHouse);
+    }
+
+    function testFuzz_onlyTheHouseProposesAndOnlyTheProposedAccepts(address who, address next) public {
+        vm.assume(who != house && next != address(0) && next != house && who != next);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(who);
+        seats.proposeHouse(next);
+        vm.prank(house);
+        seats.proposeHouse(next);
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(who);
+        seats.acceptHouse();
+        assertEq(seats.house(), house);
+        vm.prank(next);
+        seats.acceptHouse();
+        assertEq(seats.house(), next);
+        assertEq(seats.proposedHouse(), address(0));
+        vm.expectRevert(TacitSeatsV2.NotYours.selector);
+        vm.prank(house);
+        seats.proposeHouse(who); // the old house is out (unless it is the new one, which the assume rules out)
+    }
+
+    function test_turnGasWhenTheHouseLeads() public {
+        uint256 g = gasleft();
+        seats.turn();
+        uint256 used = g - gasleft();
+        emit log_named_uint("turn() gas, the house leading, empty draw", used);
+        assertLt(used, 20_000);
+    }
+
     function testFuzz_turnNeverReverts(uint256 b, bytes32 r, uint8 joins) public {
         joins = uint8(bound(joins, 0, 5));
         for (uint256 k; k < joins; k++) {

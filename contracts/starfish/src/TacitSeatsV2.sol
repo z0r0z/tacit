@@ -24,6 +24,12 @@ interface IChainTac {
 ///         missed seed never leaves an epoch without a leader. HOUSE may retire its standing seats for good (`retire`); from then on
 ///         those cases have no leader, and anyone may land.
 ///
+///         HOUSE is an address, `house`, that can change hands and nothing else about it can: the standing seats, their number
+///         (HOUSE_SEATS), the slot and the epoch are fixed for good, and a retirement stays. The house proposes the address to take over
+///         (`proposeHouse`), which becomes house only when it calls `acceptHouse` itself, so a handover can never land on an address that
+///         cannot act. Until then the house may withdraw the proposal (`cancelHouseProposal`) or replace it with another. The new house
+///         leads at once, past blocks included (no history is kept), and says where it takes spends with `announce`.
+///
 ///         A seat is staked in the chain's TAC: `CHAIN.tacToken()`, which is TAC until the chain's governance switches it for a new
 ///         one (`switchTac`, once). A seat joined before the switch stays staked in the TAC it locked and is left and claimed in that TAC;
 ///         a seat joined after it locks the new one, so a TAC the switch retired (which a break of the proof system could mint without
@@ -40,13 +46,16 @@ contract TacitSeatsV2 is ITurns {
     uint256 public immutable SEAT;
     /// @notice How many Ethereum blocks each turn lasts.
     uint256 public immutable SLOT_BLOCKS;
-    /// @notice The protocol's own leader: it holds HOUSE_SEATS standing seats in every draw until it retires them, and leads any
-    ///         epoch whose seed nobody kept.
-    address public immutable HOUSE;
     /// @notice How many standing seats HOUSE holds in the draw (no TAC locked for them).
     uint256 public immutable HOUSE_SEATS;
+    /// @notice The protocol's own leader: it holds HOUSE_SEATS standing seats in every draw until it retires them, and leads any
+    ///         epoch whose seed nobody kept. It changes hands only by its own proposal, accepted by the address it names (`proposeHouse`,
+    ///         `acceptHouse`). Packed with `houseGoneFrom`, so a draw reads both in one storage slot.
+    address public house;
     /// @notice The epoch from which HOUSE's standing seats are out of the draw (0 while they are in).
     uint64 public houseGoneFrom;
+    /// @notice The address `house` has proposed to take over (zero: none); it becomes house when it calls `acceptHouse`.
+    address public proposedHouse;
     /// @notice Slots per epoch.
     uint256 public constant EPOCH_SLOTS = 16;
     /// @notice How long after leaving a seat its TAC may be claimed.
@@ -92,6 +101,10 @@ contract TacitSeatsV2 is ITurns {
     event Claimed(address indexed who, uint256 amount);
     /// @notice HOUSE retired its standing seats, out of the draw from `epoch` on.
     event HouseRetired(uint256 epoch);
+    /// @notice `house` proposed `next` to take over (`next` zero: the proposal was withdrawn).
+    event HouseProposed(address indexed house, address indexed next);
+    /// @notice `to` accepted and is house from now on, in place of `from`.
+    event HouseChanged(address indexed from, address indexed to);
     /// @notice Where `who`, a seat holder, takes spends for the blocks it lands: what it says, for wallets to find it (a wallet uses only
     ///         the latest one of a holder of a seat in the current epoch).
     event Endpoint(address indexed who, string url);
@@ -102,15 +115,15 @@ contract TacitSeatsV2 is ITurns {
     error Nothing();
     error TransferFailed();
 
-    constructor(IERC20Seats tac, uint256 seatStake, uint256 slotBlocks, address house, uint256 houseSeats, address chain) {
+    constructor(IERC20Seats tac, uint256 seatStake, uint256 slotBlocks, address house_, uint256 houseSeats, address chain) {
         if (address(tac).code.length == 0 || seatStake == 0 || seatStake > type(uint192).max / 2 ** 32) revert BadTerms();
         if (slotBlocks < MIN_SLOT_BLOCKS || slotBlocks > MAX_SLOT_BLOCKS) revert BadTerms();
         TAC = tac;
         CHAIN = chain;
         SEAT = seatStake;
         SLOT_BLOCKS = slotBlocks;
-        if (house == address(0) || houseSeats == 0 || houseSeats > 1024) revert BadTerms();
-        HOUSE = house;
+        if (house_ == address(0) || houseSeats == 0 || houseSeats > 1024) revert BadTerms();
+        house = house_;
         HOUSE_SEATS = houseSeats;
     }
 
@@ -189,14 +202,42 @@ contract TacitSeatsV2 is ITurns {
     /// @notice HOUSE gives up its standing seats for good, from the next epoch on. After that a missed seed leaves its epoch with no
     ///         leader (anyone may land), as does an epoch with no seats.
     function retire() external {
-        if (msg.sender != HOUSE || houseGoneFrom != 0) revert NotYours();
+        if (msg.sender != house || houseGoneFrom != 0) revert NotYours();
         houseGoneFrom = uint64(epoch() + 1);
         emit HouseRetired(houseGoneFrom);
     }
 
-    /// @notice Says where the caller, a seat holder or HOUSE, takes spends.
+    /// @notice The house proposes `next`, a nonzero address, to take over from it; `next` becomes house when it calls `acceptHouse`.
+    ///         It replaces any proposal before it, and the house may withdraw it (`cancelHouseProposal`) until `next` accepts.
+    function proposeHouse(address next) external {
+        if (msg.sender != house) revert NotYours();
+        if (next == address(0)) revert BadTerms();
+        proposedHouse = next;
+        emit HouseProposed(msg.sender, next);
+    }
+
+    /// @notice The house withdraws its proposal (reverts when there is none).
+    function cancelHouseProposal() external {
+        if (msg.sender != house) revert NotYours();
+        if (proposedHouse == address(0)) revert Nothing();
+        delete proposedHouse;
+        emit HouseProposed(msg.sender, address(0));
+    }
+
+    /// @notice The address `house` proposed takes over: it is house from now on, with the standing seats the old house had (or its
+    ///         retirement), and leads at once. No one else can call it (there is no proposal to accept until the house makes one).
+    function acceptHouse() external {
+        address next = proposedHouse;
+        if (msg.sender != next || next == address(0)) revert NotYours(); // house is never zero
+        address old = house;
+        house = msg.sender;
+        delete proposedHouse;
+        emit HouseChanged(old, msg.sender);
+    }
+
+    /// @notice Says where the caller, a seat holder or the house, takes spends.
     function announce(string calldata url) external {
-        if (seatsOf[msg.sender] == 0 && msg.sender != HOUSE) revert NotYours();
+        if (seatsOf[msg.sender] == 0 && msg.sender != house) revert NotYours();
         emit Endpoint(msg.sender, url);
     }
 
@@ -226,9 +267,9 @@ contract TacitSeatsV2 is ITurns {
         uint256 h = _houseAt(e);
         uint256 n = h + _countAt(e);
         bytes32 s = seedAt(e);
-        if (n == 0 || s == 0) return h != 0 ? HOUSE : address(0);
+        if (n == 0 || s == 0) return h != 0 ? house : address(0);
         uint256 i = uint256(keccak256(abi.encode(s, b / SLOT_BLOCKS))) % n;
-        return i < h ? HOUSE : _holderAt(i - h, e);
+        return i < h ? house : _holderAt(i - h, e);
     }
 
     /// @notice Epoch `e`'s seed: the one kept, else zero.

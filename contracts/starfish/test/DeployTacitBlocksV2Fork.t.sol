@@ -116,7 +116,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         TacitSeatsV2 seats = TacitSeatsV2(d.turns);
         assertEq(address(d.chain.TURNS()), d.turns);
         assertEq(d.turns, c.places.turns.addr);
-        assertEq(seats.HOUSE(), c.house);
+        assertEq(seats.house(), c.house);
         assertEq(seats.HOUSE_SEATS(), 10);
         assertEq(address(seats.TAC()), c.tac);
         assertEq(seats.SEAT(), 1000 ether);
@@ -148,7 +148,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(chain.DAI(), c.dai);
         assertEq(chain.WSTETH(), c.wsteth);
         assertEq(address(chain.TURNS()), d.turns);
-        assertEq(TacitSeatsV2(d.turns).HOUSE(), HOUSE, "the house seats are the turns");
+        assertEq(TacitSeatsV2(d.turns).house(), HOUSE, "the house seats are the turns");
         assertEq(chain.WINDOW(), 600);
         assertEq(chain.FORCE_DELAY(), 1 hours);
         assertEq(chain.capOf(chain.ETH_ASSET()), 1e9, "10 ETH in value units");

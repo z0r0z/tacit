@@ -7,6 +7,7 @@ import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier
 import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Box} from "../src/TacitV2Boxes.sol";
 import {SwitchedTac} from "../src/TacitBlocksV2.sol";
+import {TacitSeatsV2} from "../src/TacitSeatsV2.sol";
 
 /// The streaming shrink entry's shape: `begin`, then `step` for each segment, settle a proof, and `verify` reads what they recorded.
 contract StreamingEntry {
@@ -467,6 +468,37 @@ contract DeployTacitBlocksV2Test is Test {
         DeployTacitBlocksV2.Config memory other = _copy(c);
         other.caps[1] = c.caps[1] + 1e10 * 5;
         vm.expectRevert(bytes("chain: not the caps given"));
+        d.checkGenesis(other, dep);
+    }
+
+    /// The seats a deployment makes stand at genesis with the house it gave (the house is storage, which the code check cannot see): seats
+    /// that have a proposal open, have retired, or another house than the one given are refused.
+    function test_theSeatsStandAtGenesisWithTheHouseGiven() public {
+        DeployTacitBlocksV2.Config memory c = _config();
+        c.leader = address(0);
+        c.house = address(0xA11CE);
+        c.houseSeats = 10;
+        c.seatStake = 1000 ether;
+        c.slotBlocks = 50;
+        DeployTacitBlocksV2.Deployed memory dep = d.deploy(c); // checks genesis itself, and passes
+        TacitSeatsV2 st = TacitSeatsV2(dep.turns);
+        assertEq(st.house(), c.house);
+        assertEq(st.proposedHouse(), address(0));
+        d.checkGenesis(c, dep);
+        uint256 snap = vm.snapshotState();
+        vm.prank(c.house);
+        st.proposeHouse(address(0xB0B));
+        vm.expectRevert(bytes("seats: not at genesis"));
+        d.checkGenesis(c, dep);
+        vm.revertToState(snap);
+        vm.prank(c.house);
+        st.retire();
+        vm.expectRevert(bytes("seats: not at genesis"));
+        d.checkGenesis(c, dep);
+        vm.revertToState(snap);
+        DeployTacitBlocksV2.Config memory other = _copy(c);
+        other.house = address(0xBEEF); // not the house the seats were made with
+        vm.expectRevert(bytes("seats: not at genesis"));
         d.checkGenesis(other, dep);
     }
 

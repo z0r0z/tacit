@@ -628,7 +628,8 @@ contract DeployTacitBlocksV2 is Script {
     /// @notice That the chain just deployed holds the storage its constructor writes, as far as this reads it: its first 80 storage
     ///         slots are what they are after its constructor ran from empty (so no init code of a deployer's wrote more, as a CREATE3
     ///         address, which depends on the salt and not the init code, would not show), it stands at genesis (no block, entry,
-    ///         deposit, credit, successor, drop or caps change), holds the caps given and no ETH (and on mainnet no TAC, DAI or wstETH).
+    ///         deposit, credit, successor, drop or caps change), holds the caps given and no ETH (and on mainnet no TAC, DAI or wstETH),
+    ///         and the seats made here have the house given, no proposal and no retirement (the house is storage, not code).
     ///         Mapping entries are NOT checked (only the slots, these getters, the caps and the balances): outsiders who need more
     ///         must read the creation transaction itself. Run by `deploy`, which
     ///         can say what the creation was; later the chain has moved on and `check` cannot.
@@ -654,6 +655,12 @@ contract DeployTacitBlocksV2 is Script {
                     && IERC20Metadata(c.wsteth).balanceOf(address(ch)) == 0,
                 "chain: holds value at genesis"
             );
+        }
+        // seats made here: the house the deployment gave (it can change hands later, only by its own proposal, so the code check
+        // cannot see it), with no proposal made and no retirement
+        if (_turnsKind(c) == 2) {
+            TacitSeatsV2 st = TacitSeatsV2(d.turns);
+            require(st.house() == c.house && st.proposedHouse() == address(0) && st.houseGoneFrom() == 0, "seats: not at genesis");
         }
         _sameGenesisSlots(address(ch), chainInit(c, d), 80);
     }
