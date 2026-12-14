@@ -39,7 +39,7 @@ ok, out = node.call(S.entry, S.begin_data(S.packet, S.digest)); assert ok
 st = S.begin_state(out); snap = node.snapshot()
 assert int(node.send(S.entry, S.begin_data(S.packet, S.digest))['status'], 16) == 1
 seg_in = []
-seg_in = [None] * S.first
+seg_in = [trace_input(S.entry, S.begin_data(S.packet, S.digest), whir)] if S.first else []   # a merged build runs segment 0 inside begin
 for k in range(S.first, N):
     data = S.step_data(k, st, S.chunk(S.packet, k))
     seg_in.append(trace_input(S.entry, data, whir))
