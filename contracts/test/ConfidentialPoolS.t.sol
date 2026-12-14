@@ -144,6 +144,19 @@ contract ConfidentialPoolSTest is Test {
         assertTrue(id != v1);
     }
 
+    /// The same two values the dapp's resolver test pins (tests/cross-chain-asset-resolver.mjs): chain 1, pool 0x5e..5e, token 0xab..ab.
+    function test_scopedIdKnownAnswer() public pure {
+        address p = address(0x5e5E5e5e5E5e5E5E5e5E5E5e5e5E5E5E5e5E5E5e);
+        assertEq(
+            sha256(abi.encodePacked("tacit-evm-token-v2", uint64(1), p, address(0xABaBaBaBABabABabAbAbABAbABabababaBaBABaB))),
+            0x955dacdf23270c080a46cab15e6f0cf81aa1d522a442035317b650114b71a301
+        );
+        assertEq(
+            sha256(abi.encodePacked("tacit-evm-token-v2", uint64(1), p, address(0))),
+            0x0f70c2aba453dff075c0dca4505334c4ee74df473f9e2942f552ff7f72a6ae2b
+        );
+    }
+
     function test_theSameTokenGetsADifferentIdInAnotherPool() public {
         ConfidentialPoolS other = _deploy();
         bytes32 a = pool.registerWrappedAuto(address(token), bytes32(0));

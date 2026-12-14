@@ -39,6 +39,19 @@ const addr20 = (a) => Buffer.from(String(a).replace(/^0x/, '').padStart(40, '0')
   ok('EVM token-namespace asset_id matches the ConfidentialPool layout');
 }
 
+// ── 2b. successor pool S: the id is scoped to the pool (v2 layout), pinned by a KAT the Solidity test also asserts ──
+{
+  const chainId = 1, pool = '0x' + '5e'.repeat(20), token = '0x' + 'ab'.repeat(20), eth = '0x' + '00'.repeat(20);
+  const layout = (u) => '0x' + sha256(Buffer.concat([Buffer.from('tacit-evm-token-v2', 'utf8'), be8(chainId), addr20(pool), addr20(u)])).toString('hex');
+  assert.strictEqual(lc(X.deriveScopedEvmTokenAssetId(chainId, pool, token)), lc(layout(token)), 'scoped token id = sha256("tacit-evm-token-v2"‖chainid_be8‖pool‖underlying)');
+  assert.strictEqual(lc(X.deriveScopedEvmTokenAssetId(chainId, pool, eth)), lc(layout(eth)), 'scoped native-ETH id uses underlying = 0');
+  assert.notStrictEqual(lc(X.deriveScopedEvmTokenAssetId(chainId, pool, token)), lc(X.deriveScopedEvmTokenAssetId(chainId, '0x' + '5f'.repeat(20), token)), 'a different pool gives a different id');
+  assert.notStrictEqual(lc(X.deriveScopedEvmTokenAssetId(chainId, pool, token)), lc(X.deriveEvmTokenAssetId(chainId, token)), 'not the v1 id');
+  assert.strictEqual(lc(X.deriveScopedEvmTokenAssetId(chainId, pool, token)), lc('0x955dacdf23270c080a46cab15e6f0cf81aa1d522a442035317b650114b71a301'), 'KAT token');
+  assert.strictEqual(lc(X.deriveScopedEvmTokenAssetId(chainId, pool, eth)), lc('0x0f70c2aba453dff075c0dca4505334c4ee74df473f9e2942f552ff7f72a6ae2b'), 'KAT eth');
+  ok('scoped (successor pool) asset ids match the v2 layout and the Solidity KAT');
+}
+
 // ── 3. unitScale + balance harmonization (18-dec ERC20 ↔ in-system base units) ──
 {
   assert.strictEqual(unitScaleFor(8), 10n ** 10n, 'TAC/tETH (8-dec) → unitScale 1e10');
@@ -98,4 +111,4 @@ const addr20 = (a) => Buffer.from(String(a).replace(/^0x/, '').padStart(40, '0')
   ok('legacy tETH (Bitcoin) and cETH (Ethereum) collapse into one cross-lane descriptor via the bitcoinLink');
 }
 
-console.log(`\n${n}/6 cross-chain asset resolver checks passed`);
+console.log(`\n${n}/7 cross-chain asset resolver checks passed`);

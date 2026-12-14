@@ -69,6 +69,11 @@ export function makeCrossChainAssets({ sha256 }) {
   function deriveEvmTokenAssetId(chainId, underlying) {
     return h(_concat(_utf8('tacit-evm-token-v1'), _be8(chainId), _addr20(underlying)));
   }
+  // The successor pool S scopes every id to ITS OWN address (ConfidentialPoolS._evmAssetId, ConfidentialRouterS): the same
+  // token has a different id at each S pool, and native ETH is `underlying = 0x00..00`. There is no shared tETH id here.
+  function deriveScopedEvmTokenAssetId(chainId, pool, underlying) {
+    return h(_concat(_utf8('tacit-evm-token-v2'), _be8(chainId), _addr20(pool), _addr20(underlying)));
+  }
 
   // The registry: shared asset_id (lowercased, no 0x) → unified descriptor. Sources upsert their view
   // of an asset; lanes accumulate, so a Bitcoin-registry entry + a cross-lane EVM entry of the SAME id
@@ -140,5 +145,5 @@ export function makeCrossChainAssets({ sha256 }) {
   }
   const all = () => [...byId.values()].map((d) => ({ ...d, lanes: [...d.lanes] }));
 
-  return { metaHash, deriveEvmEtchAssetId, deriveEvmTokenAssetId, unitScaleFor, normalizeEvmBalance, ingestBitcoin, ingestEvm, upsert, resolve, all, canonical, registerAlias };
+  return { metaHash, deriveEvmEtchAssetId, deriveEvmTokenAssetId, deriveScopedEvmTokenAssetId, unitScaleFor, normalizeEvmBalance, ingestBitcoin, ingestEvm, upsert, resolve, all, canonical, registerAlias };
 }
