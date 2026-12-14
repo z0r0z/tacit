@@ -21,6 +21,8 @@ interface IPraxisPool {
     function token() external view returns (address);
     function locks() external view returns (IPraxisLocks);
     function book(bytes32 outputKey) external;
+    function bookedBy(bytes32 outputKey) external view returns (address);
+    function bookedAt(bytes32 outputKey) external view returns (uint256);
     function deposit(
         bytes32 outputKey,
         bytes calldata newHeaders,
@@ -55,7 +57,9 @@ interface IPraxisPool {
 ///         Rules for depositors, as for PraxisPool itself:
 ///         - Anyone may book any listed lock through this adapter, for their own note. Pay a lock only once a finalized
 ///           block shows `intentOf(outputKey)` with your inner and refund address.
-///         - A booking never lapses and cannot be changed.
+///         - A booking lapses as PraxisPool's does (`PAY_WITHIN + CLAIM_GRACE` blocks without a deposit), and anyone may
+///           then book the lock again. The adapter keeps the `bookedAt` of the booking an intent was made for and refuses
+///           the intent once PraxisPool shows another booking, so a lapsed intent can neither claim nor settle.
 ///         - The memo is published in `Booked`; whoever sends the deposit or `settle` reads it from there.
 ///
 ///         The adapter holds txBTC only for intents that are claimed and not yet settled or withdrawn; tokens sent here
@@ -90,6 +94,8 @@ contract PraxisAdapter {
     }
 
     mapping(bytes32 outputKey => Intent) public intentOf;
+    /// PraxisPool's `bookedAt` for the booking the intent was made for.
+    mapping(bytes32 outputKey => uint256) public bookedAtOf;
 
     bool transient _busy;
 
@@ -104,6 +110,7 @@ contract PraxisAdapter {
     error Zero();
     error NotField();
     error BadMemo();
+    error Lapsed();
     error NoIntent();
     error NotClaimed();
     error Done();
@@ -154,6 +161,7 @@ contract PraxisAdapter {
         praxis.book(outputKey);
         // praxis.book reverted unless the lock was free, so no intent for it exists yet
         intentOf[outputKey] = Intent(inner, keccak256(memo), refund, false);
+        bookedAtOf[outputKey] = praxis.bookedAt(outputKey);
         emit Booked(outputKey, refund, inner, memo);
     }
 
@@ -165,6 +173,7 @@ contract PraxisAdapter {
         if (depositCall.length < 36 || bytes4(depositCall[:4]) != IPraxisPool.deposit.selector) revert BadCall();
         bytes32 outputKey = bytes32(depositCall[4:36]);
         if (intentOf[outputKey].refund == address(0)) revert NoIntent();
+        _ownBooking(outputKey);
         (bool ok, bytes memory ret) = address(praxis).call(depositCall);
         if (!ok) {
             assembly ("memory-safe") {
@@ -213,12 +222,21 @@ contract PraxisAdapter {
         emit Withdrawn(outputKey, i.refund);
     }
 
+    /// The booking PraxisPool holds for the lock is still the one this intent was made for. After a lapse another account
+    /// can book the lock again and claim it, and a claim then says nothing about txBTC minted here.
+    function _ownBooking(bytes32 outputKey) internal view {
+        if (praxis.bookedBy(outputKey) != address(this) || praxis.bookedAt(outputKey) != bookedAtOf[outputKey]) {
+            revert Lapsed();
+        }
+    }
+
     /// Minted here, not yet shielded or withdrawn. A lock booked by this adapter is claimed only through
     /// PraxisPool.deposit, which mints `amount` here in the same transaction, so claimed means minted.
     function _claimedPending(bytes32 outputKey) internal view returns (Intent storage i) {
         i = intentOf[outputKey];
         if (i.refund == address(0)) revert NoIntent();
         if (i.done) revert Done();
+        _ownBooking(outputKey);
         (,,, bytes32 claimedBy,) = locks.locks(outputKey);
         if (claimedBy == 0) revert NotClaimed();
     }

@@ -160,6 +160,7 @@ contract MockPraxisPool {
     MockPraxisToken public immutable token;
     uint64 public immutable size;
     mapping(bytes32 => address) public bookedBy;
+    mapping(bytes32 => uint256) public bookedAt;
 
     constructor(uint64 size_) {
         size = size_;
@@ -180,6 +181,7 @@ contract MockPraxisPool {
         require(_listed(k), "NotListed");
         require(bookedBy[k] == address(0), "Taken");
         bookedBy[k] = msg.sender;
+        bookedAt[k] = 1;
     }
 
     function deposit(
