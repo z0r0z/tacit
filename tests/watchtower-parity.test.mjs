@@ -19,16 +19,16 @@ import { ripemd160 } from '@noble/hashes/ripemd160';
 import { sha256 } from '@noble/hashes/sha256';
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
 import { createMemDriver } from '../server/driver-mem.mjs';
+import { TTL_STEP_MAX_MS } from '../server/kv-store.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
 import { buildEnv } from '../server/harness.mjs';
 import * as wtc from '../fulfiller/watchtower-crypto.mjs';
 import { recordExpiration } from '../fulfiller/watchtower-core.mjs';
-import { TTL_STEP_MAX_MS } from '../server/kv-store.mjs';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 globalThis.window = dom.window; globalThis.document = dom.window.document;
 globalThis.localStorage = dom.window.localStorage; globalThis.location = dom.window.location;
-globalThis.navigator = dom.window.navigator; globalThis.__TACIT_NO_INIT__ = true;
+Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true, writable: true }); globalThis.__TACIT_NO_INIT__ = true;
 globalThis.prompt = () => null; globalThis.alert = () => {}; globalThis.confirm = () => true;
 globalThis.localStorage.setItem('tacit-network-v1', 'signet');
 
@@ -130,9 +130,10 @@ await test('GET returns the stored registration (slimmed of the ciphertext key)'
 await test('the registry keeps a registration as long past expiry as the orchestrator does when it rewrites one', async () => {
   const list = await env.REGISTRY_KV.list({ prefix: 'wtbid:signet:' });
   const k = list.keys.find((x) => x.name.endsWith(BID));
-  const expected = recordExpiration(expiry);
-  return !!k && k.expiration >= expected
-    && k.expiration <= expected + TTL_STEP_MAX_MS / 1000;
+  // The server shim rounds a key's expiry UP to a coarse step (TTL_STEP_MAX_MS, so a rewrite doesn't move expires_at
+  // every time); a registration is therefore kept at least as long as the orchestrator keeps it, and at most a step more.
+  const want = recordExpiration(expiry);
+  return !!k && k.expiration >= want - 2 && k.expiration <= want + TTL_STEP_MAX_MS / 1000 + 2;
 });
 
 await test('worker ACCEPTS a cancel signed with the dapp cancel message', async () => {

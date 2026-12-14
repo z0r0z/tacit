@@ -36,12 +36,28 @@ var (
 // ten minutes, about 3.6 Mbit/s (a quarter of the head, the rule before, asked 32 Mbit/s of every contributor at 2^25).
 var downloadFloorAfter = 10 * time.Minute
 
-// downloadTooSlow: served bytes of a head of size, in after the claim, are under the floor (see downloadFloorAfter).
+// downloadPaceAfter and downloadPaceGrace: the floor above is a fixed number of bytes, so a slot that held it never passed anything stricter and
+// could crawl for the whole download window. Past downloadPaceAfter the slot must also be keeping the pace that finishes within DownloadBy, counted
+// from downloadPaceGrace after its claim (a tool may take that long to start: DownloadStart): a straight line from nothing at the grace to the whole
+// head at DownloadBy. A download that is complete is never judged here.
+const (
+	downloadPaceAfter = 30 * time.Minute
+	downloadPaceGrace = 20 * time.Minute
+)
+
+// downloadTooSlow: served bytes of a head of size, in after the claim, are under the floor (see downloadFloorAfter), or past downloadPaceAfter
+// under the straight line that ends with the whole head at by.
 func downloadTooSlow(size, served int64, in, by time.Duration) bool {
-	if in <= downloadFloorAfter || by <= 0 {
+	if in <= downloadFloorAfter || by <= 0 || served >= size {
 		return false
 	}
-	return float64(served) < float64(size)*float64(downloadFloorAfter)/float64(by)/2
+	if float64(served) < float64(size)*float64(downloadFloorAfter)/float64(by)/2 {
+		return true
+	}
+	if in <= downloadPaceAfter || by <= downloadPaceGrace {
+		return false
+	}
+	return float64(served) < float64(size)*float64(in-downloadPaceGrace)/float64(by-downloadPaceGrace)
 }
 
 // paceWindow: how long a chunked upload runs before its pace is judged (see cannotFinishL).

@@ -53,6 +53,24 @@ const check = (res, label) => {
   const res = await get(`/ipfs/${rawCid(html)}`, html, 'text/html');
   ok(res.status === 502, 'html from every gateway is refused');
 }
+// A batch must stop each gateway as soon as the decoded metadata exceeds 16 KiB.
+{
+  const cid = 'Qm' + 'a'.repeat(44);
+  let started = 0, cancelled = 0;
+  globalThis.fetch = async () => {
+    started++;
+    return new Response(new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array(16384)); c.enqueue(new Uint8Array(1)); },
+      pull(c) { c.close(); },
+      cancel() { cancelled++; },
+    }, { highWaterMark: 0 }));
+  };
+  try {
+    const req = new Request('https://api.test/ipfs/batch', { method: 'POST', body: JSON.stringify({ cids: [cid] }) });
+    const res = await worker.fetch(req, {}, { waitUntil() {} });
+    ok((await res.json()).blobs[cid].error && started > 0 && cancelled === started, 'oversized batch reads are cancelled');
+  } finally { globalThis.fetch = realFetch; }
+}
 // POST /pin takes an SVG only as an image: plain artwork is pinned, markup that scripts or embeds is refused.
 {
   const kv = { m: new Map(), async get(k) { return this.m.get(k) ?? null; }, async put(k, v) { this.m.set(k, v); } };
