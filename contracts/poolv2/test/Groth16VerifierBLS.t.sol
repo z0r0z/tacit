@@ -166,6 +166,42 @@ contract Groth16VerifierBLSTest is Test {
         used = g - gasleft();
     }
 
+    /// A's y at or above the field modulus Q is refused up front. y = Q used to negate to 0, so A = (0, Q) read as the encoding of
+    /// infinity (and ran the whole pairing before failing); y > Q wrapped to a value the pairing precompile refuses, burning all the gas
+    /// it was given. Now neither costs more than a few thousand gas.
+    function test_aYAtOrAboveTheFieldModulusIsRefusedCheaply() public view {
+        bytes memory pr = _proof(0);
+        uint256[8] memory pu = _pub(0);
+        bytes memory q = hex"1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab";
+        bytes memory yQ = _y(q, 0);
+        bytes memory yQ1 = _y(q, 1);
+        bytes memory yBelow = _y(q, -1); // Q - 1: still a canonical encoding, goes on to the precompiles
+        assertFalse(v.verifyProof(_replace(pr, 64, yQ), pu));
+        assertFalse(v.verifyProof(_replace(pr, 64, yQ1), pu));
+        assertLt(_burn(_replace(pr, 64, yQ), pu, 1_000_000), 60_000, "y = Q: no pairing");
+        assertLt(_burn(_replace(pr, 64, yQ1), pu, 1_000_000), 60_000, "y > Q: nothing burned");
+        assertGt(_burn(_replace(pr, 64, yBelow), pu, 1_000_000), 100_000, "a canonical y still reaches the precompiles");
+        assertTrue(v.verifyProof(pr, pu));
+    }
+
+    /// The 64-byte encoding of Q + `d` (d is -1, 0 or 1: the low word ends in 0xab, so it never carries).
+    function _y(bytes memory q, int256 d) internal pure returns (bytes memory out) {
+        uint256 lo = uint256(bytes32(_tail(q)));
+        uint256 hi = uint256(bytes32(_head(q)));
+        lo = uint256(int256(lo) + d);
+        out = abi.encodePacked(hi, lo);
+    }
+
+    function _head(bytes memory q) internal pure returns (bytes memory h) {
+        h = new bytes(32);
+        for (uint256 i; i < 16; ++i) h[16 + i] = q[i];
+    }
+
+    function _tail(bytes memory q) internal pure returns (bytes memory t) {
+        t = new bytes(32);
+        for (uint256 i; i < 32; ++i) t[i] = q[16 + i];
+    }
+
     /// A = infinity (all zero) and a non-canonical y (y + Q does not fit; set the padding byte instead).
     function test_degenerateA() public view {
         bytes memory pr = _proof(0);

@@ -31,6 +31,13 @@ contract TransactVerifierDEV {
         for (uint256 i; i < 8; ++i) {
             if (pub[i] >= R) return false;
         }
+        {
+            // A's y coordinate must be a canonical field element (below Q): the negation below is Q - y, and y = Q would read as
+            // 0, which turns the point (0, Q) into the encoding of infinity (0, 0).
+            uint256 yHi = uint256(bytes32(proof[64:96]));
+            uint256 yLo = uint256(bytes32(proof[96:128]));
+            if (yHi > Q_HI || (yHi == Q_HI && yLo >= Q_LO)) return false;
+        }
         assembly ("memory-safe") {
             let p := mload(0x40)
             // slot 0: -A, B
@@ -38,8 +45,8 @@ contract TransactVerifierDEV {
             {
                 let yHi := calldataload(add(proof.offset, 64))
                 let yLo := calldataload(add(proof.offset, 96))
-                // y' = Q - y over the two words; y = 0 or y >= Q gives a value that is not a canonical Fp encoding, which the
-                // pairing precompile refuses
+                // y' = Q - y over the two words (y < Q is checked above); y = 0 gives Q, which is not a canonical Fp encoding, and the
+                // pairing precompile refuses it
                 mstore(add(p, 96), sub(Q_LO, yLo))
                 mstore(add(p, 64), sub(sub(Q_HI, yHi), lt(Q_LO, yLo)))
             }
