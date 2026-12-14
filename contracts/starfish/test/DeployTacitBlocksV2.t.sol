@@ -4,16 +4,18 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
+import {IZirenStream} from "../src/IZirenStream.sol";
 import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Box} from "../src/TacitV2Boxes.sol";
 import {SwitchedTac} from "../src/TacitBlocksV2.sol";
 import {TacitSeatsV2} from "../src/TacitSeatsV2.sol";
 
-/// The streaming shrink entry's shape: `begin`, then `step` for each segment, settle a proof, and `verify` reads what they recorded.
+/// The streaming shrink entry's shape: `begin` (which also runs the first segment), then `step` for each later segment, settle a
+/// proof, and `verify` reads what they recorded.
 contract StreamingEntry {
     mapping(bytes32 => bool) public verified;
 
-    function begin(bytes calldata packet, bytes32 digest) external pure returns (bytes memory) {
+    function begin(bytes calldata packet, bytes32 digest, bytes calldata) external pure returns (bytes memory) {
         return abi.encode(digest, keccak256(packet));
     }
 
@@ -24,6 +26,22 @@ contract StreamingEntry {
 
     function verify(bytes calldata, bytes32 digest) external view returns (bool) {
         return verified[digest];
+    }
+}
+
+/// The streaming build without the merged first step: `begin(bytes,bytes32)` and a step 0 (the ABI the entry had before `begin` took
+/// the first chunk). The deploy script, the gate and the leader speak the merged one, so it is refused.
+contract UnmergedStreamingEntry {
+    function begin(bytes calldata packet, bytes32 digest) external pure returns (bytes memory) {
+        return abi.encode(digest, keccak256(packet));
+    }
+
+    function step(uint256, bytes calldata, bytes calldata) external pure returns (bytes memory) {
+        return "";
+    }
+
+    function verify(bytes calldata, bytes32) external pure returns (bool) {
+        return false;
     }
 }
 
@@ -91,6 +109,25 @@ contract DeployTacitBlocksV2Test is Test {
         d = new DeployTacitBlocksV2();
     }
 
+    /// The one place the generator's selector for the merged `begin` is written out: a change of the entry's `begin` is a change of
+    /// `IZirenStream` (and of `ENTRY_FLAGS` in `programs/ziren-entry.sh`, `ZIREN_BEGIN_SIGNATURE` in the leader), and this line.
+    function test_theEntrysBeginIsTheGeneratorsMergedOne() public pure {
+        assertEq(IZirenStream.begin.selector, bytes4(0x75f9411b), "begin(bytes,bytes32,bytes)");
+        assertEq(IZirenStream.step.selector, bytes4(keccak256("step(uint256,bytes,bytes)")));
+        assertEq(IZirenStream.verify.selector, bytes4(keccak256("verify(bytes,bytes32)")));
+    }
+
+    /// `test/fixtures/ziren-streaming-entry.hex` is the entry the pins name. Until `programs/ziren-entry.sh --write` replaces it with the
+    /// merged build it is the deployed entry (`begin(bytes,bytes32)`), which the script now refuses, so the tests that run the script's
+    /// entry check on that code wait for the new fixture (and run by themselves once it holds `begin(bytes,bytes32,bytes)`).
+    function _skipWhileTheFixtureIsTheUnmergedEntry(bytes memory code) internal {
+        bytes4 sel = IZirenStream.begin.selector;
+        for (uint256 i; i + 4 < code.length; ++i) {
+            if (uint8(code[i]) == 0x63 && bytes4(bytes.concat(code[i + 1], code[i + 2], code[i + 3], code[i + 4])) == sel) return;
+        }
+        vm.skip(true, "the entry fixture is the unmerged build: regenerate it with programs/ziren-entry.sh --write");
+    }
+
     function test_theZirenEntryMustBeThePinnedStreamingBuild() public {
         address streaming = address(new StreamingEntry());
         d.checkZirenEntry(streaming, streaming.codehash);
@@ -99,6 +136,9 @@ contract DeployTacitBlocksV2Test is Test {
         address two = address(new TwoStepEntry());
         vm.expectRevert(bytes("Ziren entry: not the streaming build"));
         d.checkZirenEntry(two, two.codehash);
+        address unmerged = address(new UnmergedStreamingEntry());
+        vm.expectRevert(bytes("Ziren entry: not the streaming build"));
+        d.checkZirenEntry(unmerged, unmerged.codehash);
         address one = address(new OneStepEntry());
         vm.expectRevert(bytes("Ziren entry: not the streaming build"));
         d.checkZirenEntry(one, one.codehash);
@@ -111,6 +151,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// script takes it, and so does the Ziren leg's scan.
     function test_theGeneratedStreamingEntryPassesBothChecks() public {
         bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
+        _skipWhileTheFixtureIsTheUnmergedEntry(code);
         address entry = address(0x5157);
         vm.etch(entry, code);
         d.checkZirenEntry(entry, keccak256(code));
@@ -390,6 +431,7 @@ contract DeployTacitBlocksV2Test is Test {
         string memory json = vm.readFile("programs/pins.json");
         DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile(ALPHA_PLACES));
         bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
+        _skipWhileTheFixtureIsTheUnmergedEntry(code);
         vm.etch(p.zirenEntry.addr, code);
         assertEq(keccak256(code), vm.parseJsonBytes32(json, ".ziren.entry_codehash"), "the pin is the deployed entry's code");
         d.checkZirenEntry(p.zirenEntry.addr, d.readPins(json).zirenEntry);

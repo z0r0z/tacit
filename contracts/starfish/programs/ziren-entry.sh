@@ -27,12 +27,16 @@
 # FORK_VK_ROOT: the fork's crates/verifier/bn254-vk/vk_root.bin (the recursion root the entry must bake).
 # INDEPENDENT_VK_ROOT: while pins.json holds no `ziren_zk.vk_root`, a file with the root derived from the reviewed Ziren tree and its
 #   complete key map by a tool other than the one that wrote vk_root.bin; the first pin is refused without it (pins.sh ziren-entry).
+# ENTRY_FLAGS: the generator flags that fix the entry's shape, default `--dfs-merkle --merge-first-step` (depth-first multiproofs, and the
+#   first WHIR step merged into `begin`: `begin(bytes,bytes32,bytes)`, steps numbered from 1). They decide the entry's ABI, which
+#   `src/IZirenStream.sol` (the gate, the deploy script's entry check) and the leader's `ZIREN_BEGIN_SIGNATURE` follow; the build's
+#   `native.json` is checked for it below. The generator tree (OP) must be one that has both flags.
 # Environment (defaults are the rented-box layout): OP (OPSuccinct tree), VENV, EXP (export_fixture binary), SOLC (solc 0.8.30),
 # PORT (first of two anvil ports, default 18950). Needs foundry (anvil, forge, cast).
 set -euo pipefail
 REC=$(cd "${1:?REC_DIR}" && pwd); mkdir -p "${2:?OUT_DIR}"; OUT=$(cd "$2" && pwd); write=${3:-}
 here=$(cd "$(dirname "$0")" && pwd); starfish=$(dirname "$here")
-: "${OP:=/root/opsuccinct-tune}" "${VENV:=/root/vk/venv}" "${EXP:=/root/vk/tgt-op/release/examples/export_fixture}" "${SOLC:=/usr/local/bin/solc-0.8.30}" "${PORT:=18950}" "${PINS_SH:=$(cd "$(dirname "$0")" && pwd)/pins.sh}"
+: "${OP:=/root/opsuccinct-tune}" "${VENV:=/root/vk/venv}" "${EXP:=/root/vk/tgt-op/release/examples/export_fixture}" "${SOLC:=/usr/local/bin/solc-0.8.30}" "${PORT:=18950}" "${ENTRY_FLAGS:=--dfs-merkle --merge-first-step}" "${PINS_SH:=$(cd "$(dirname "$0")" && pwd)/pins.sh}"
 export PYTHONDONTWRITEBYTECODE=1 PATH=$HOME/.foundry/bin:$PATH GEN=$OP/contracts/ziren-shrink-verifier/native
 . "$VENV/bin/activate"
 exec > >(tee -a "$OUT/ziren-entry.log") 2>&1
@@ -63,7 +67,7 @@ for X in A B; do
       echo "!! EXERCISE_ONLY: the entry's baked key is NOT the pinned program's; these artifacts must never be pinned"
     fi
   fi
-  (cd "$OP" && python3 scripts/build-native.py --fixtures "$OUT/fx$X" --out "$OUT/build$X" --solc "$SOLC" --two-step --fresh | tail -2 | cut -c1-300)
+  (cd "$OP" && python3 scripts/build-native.py --fixtures "$OUT/fx$X" --out "$OUT/build$X" --solc "$SOLC" --two-step --extra "$ENTRY_FLAGS" --fresh | tail -2 | cut -c1-300)
 done
 for f in entry-creation.bin whir-creation.bin closing-creation.bin native.json entry-artifact.json whir-artifact.json closing-artifact.json; do
   # (each comparison is required: a mismatch stops the script before anything is recorded)
@@ -71,6 +75,8 @@ for f in entry-creation.bin whir-creation.bin closing-creation.bin native.json e
   echo "build A = build B: $f"
 done
 sha256sum "$OUT"/build?/entry-creation.bin
+# the shape the gate, the deploy script and the leader call (IZirenStream): begin takes the first chunk, steps count from 1
+python3 -I -c 'import json,sys;t=json.load(open(sys.argv[1]))["two_step"];assert t.get("merge_first") is True and t["abi"].startswith("begin-steps-v5-merged"),("the entry is not the merged-begin build",t["abi"])' "$OUT/buildA/native.json" || { echo "ENTRY_FLAGS did not give the merged-begin build" >&2; exit 1; }
 
 # the script reads the build from ./ziren-build (fs_permissions); the deployments cache is not part of it
 cd "$starfish"; rm -rf ziren-build; mkdir ziren-build

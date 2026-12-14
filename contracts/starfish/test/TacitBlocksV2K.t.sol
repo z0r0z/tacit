@@ -7,7 +7,8 @@ import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier
 import {TacitBlocksV2Base, BlockVerifierStub} from "./TacitBlocksV2.t.sol";
 import {console} from "forge-std/Test.sol";
 
-/// A stand-in for the streaming entry: `begin` and `step` record what ran, the last step marks the digest verified. The calls
+/// A stand-in for the streaming entry: `begin` (which also runs the first segment) and `step` (the first one sent is index 1) record
+/// what ran, the last step marks the digest verified. The calls
 /// burn `weight` gas, so a test can see what a refused call saved.
 contract StreamStub is IZirenStream, IZirenProofVerifier {
     mapping(bytes32 => bool) public done;
@@ -24,12 +25,13 @@ contract StreamStub is IZirenStream, IZirenProofVerifier {
         ++calls;
     }
 
-    function begin(bytes calldata, bytes32 digest) external returns (bytes memory) {
+    function begin(bytes calldata, bytes32 digest, bytes calldata) external returns (bytes memory) {
         _burn();
         return abi.encodePacked(digest, uint8(1));
     }
 
     function step(uint256 index, bytes calldata state, bytes calldata) external returns (bytes memory) {
+        require(index != 0, "the merged begin did step 0");
         _burn();
         bytes32 digest = bytes32(state[:32]);
         if (index == 1) done[digest] = true;
@@ -163,7 +165,7 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         Blk memory b = _still();
         bytes memory words = _words(b);
         uint256 g = gasleft();
-        bytes memory next = gate.begin(address(this), words, hex"aa");
+        bytes memory next = gate.begin(address(this), words, hex"aa", hex"a1");
         uint256 streamed = g - gasleft();
         assertGt(streamed, 2_000_000, "the entry's work ran");
         assertEq(stub.calls(), 1);
@@ -174,11 +176,11 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         chain.land(_words(other), _proofs(), _lists(other));
         g = gasleft();
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
-        gate.step(address(this), words, 0, next, hex"bb");
+        gate.step(address(this), words, 1, next, hex"bb");
         uint256 refused = g - gasleft();
         assertLt(refused, 60_000, "a refused step costs a call");
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
-        gate.begin(address(this), words, hex"aa");
+        gate.begin(address(this), words, hex"aa", hex"a1");
         assertEq(stub.calls(), 1, "the entry did not run again");
     }
 
@@ -190,7 +192,7 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         ZirenStreamGate g = new ZirenStreamGate(IBlocksCheck(address(chain)), IZirenStream(address(rv)));
         Blk memory b = _still();
         bytes memory words = _words(b);
-        bytes memory s0 = g.begin(address(this), words, hex"aa");
+        bytes memory s0 = g.begin(address(this), words, hex"aa", hex"a1");
         assertEq(s0.length, 33);
         assertEq(rv.calls(), 1);
     }
@@ -216,13 +218,12 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         ZirenStreamGate g2 = new ZirenStreamGate(IBlocksCheck(address(c)), IZirenStream(address(stub)));
         Blk memory b = _still();
         bytes memory words = _words(b);
-        bytes memory s0 = g2.begin(address(this), words, hex"aa");
-        bytes memory s1 = g2.step(address(this), words, 0, s0, hex"bb");
-        bytes memory s2 = g2.step(address(this), words, 1, s1, hex"cc");
-        assertEq(s2.length, 33);
+        bytes memory s0 = g2.begin(address(this), words, hex"aa", hex"a1");
+        bytes memory s1 = g2.step(address(this), words, 1, s0, hex"bb");
+        assertEq(s1.length, 33);
         assertTrue(stub.verify("", sha256(words)));
         vm.expectRevert(ZirenStreamGate.AlreadyVerified.selector);
-        g2.begin(address(this), words, hex"aa");
+        g2.begin(address(this), words, hex"aa", hex"a1");
         // the hash leg is satisfied by what the entry recorded; the other leg is the stub's
         bytes[] memory proofs = new bytes[](2);
         proofs[0] = "";
@@ -236,9 +237,8 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         _seed();
         Blk memory b = _still();
         bytes memory words = _words(b);
-        bytes memory s0 = gate.begin(address(this), words, hex"aa");
-        bytes memory s1 = gate.step(address(this), words, 0, s0, hex"bb");
-        gate.step(address(this), words, 1, s1, hex"cc");
+        bytes memory s0 = gate.begin(address(this), words, hex"aa", hex"a1");
+        gate.step(address(this), words, 1, s0, hex"bb");
         assertTrue(stub.done(sha256(words)));
         chain.land(words, _proofs(), _lists(b));
         assertEq(chain.height(), 2);
@@ -253,15 +253,14 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         Blk memory b = _still();
         bytes memory words = _words(b);
         vm.startPrank(worker);
-        bytes memory s0 = gate.begin(alice, words, hex"aa");
-        bytes memory s1 = gate.step(alice, words, 0, s0, hex"bb");
-        gate.step(alice, words, 1, s1, hex"cc");
+        bytes memory s0 = gate.begin(alice, words, hex"aa", hex"a1");
+        gate.step(alice, words, 1, s0, hex"bb");
         assertTrue(stub.done(sha256(words)), "the worker's calls recorded the proof");
         // the worker is not the lander: told it is, the gate refuses as `land` would, and so does `land`
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
-        gate.begin(worker, words, hex"aa");
+        gate.begin(worker, words, hex"aa", hex"a1");
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
-        gate.step(worker, words, 0, s0, hex"bb");
+        gate.step(worker, words, 1, s0, hex"bb");
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
         chain.land(words, _proofs(), _lists(b));
         vm.stopPrank();
@@ -279,10 +278,10 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         bytes memory words = _words(_still());
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
         vm.prank(alice);
-        gate.begin(bob, words, hex"aa");
+        gate.begin(bob, words, hex"aa", hex"a1");
         assertEq(stub.calls(), 0, "the entry did not run");
         vm.prank(bob);
-        gate.begin(alice, words, hex"aa");
+        gate.begin(alice, words, hex"aa", hex"a1");
         assertEq(stub.calls(), 1);
     }
 
@@ -295,9 +294,8 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         Blk memory b = _still();
         bytes memory words = _words(b);
         vm.startPrank(worker);
-        bytes memory s0 = gate.begin(worker, words, hex"aa");
-        bytes memory s1 = gate.step(worker, words, 0, s0, hex"bb");
-        gate.step(bob, words, 1, s1, hex"cc"); // naming another wallet changes nothing past the window
+        bytes memory s0 = gate.begin(worker, words, hex"aa", hex"a1");
+        gate.step(bob, words, 1, s0, hex"bb"); // naming another wallet changes nothing past the window
         chain.land(words, _proofs(), _lists(b));
         vm.stopPrank();
         assertEq(chain.height(), 2);
@@ -714,30 +712,34 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         }
     }
 
-    /// What the gate costs on the alpha's real streaming calls (begin with 61 KB of calldata, step 1 with 75 KB, step 2 with 96 KB):
-    /// the same three calls straight to an entry that does no work, and through the gate, each billed the way a transaction is (the
-    /// larger of intrinsic + standard calldata + execution and the EIP-7623 floor). The entry's own work is the same either way, so
-    /// the difference is the gate's.
-    function test_gas_theGateOverheadOnTheAlphasRealSizedCalls() public {
+    /// What the gate costs on the beta entry's real streaming calls (the merged `begin` with 121.5 KB of calldata, the largest measured on
+    /// our proofs, and step 1 with 87.5 KB): the same two calls straight to an entry that does no work, and through the gate, each billed
+    /// the way a transaction is (the larger of intrinsic + standard calldata + execution and the EIP-7623 floor). The entry's own work is
+    /// the same either way, so the difference is the gate's. The gated `begin` also has to fit one transaction of the public mempool.
+    function test_gas_theGateOverheadOnTheBetaEntrysRealSizedCalls() public {
         _seed();
         bytes memory words = _words(_still());
         bytes32 digest = sha256(words);
-        uint256[3] memory sizes = [uint256(61_000), 75_000, 96_000];
+        uint256[2] memory sizes = [uint256(121_508), 87_556];
         uint256 sumDirect;
         uint256 sumGate;
-        for (uint256 k; k < 3; ++k) {
+        for (uint256 k; k < 2; ++k) {
             bytes memory direct;
             bytes memory gated;
             if (k == 0) {
-                bytes memory chunk = _noise(sizes[0] - 100, 1);
-                direct = abi.encodeCall(IZirenStream.begin, (chunk, digest));
-                gated = abi.encodeCall(ZirenStreamGate.begin, (alice, words, chunk));
+                // the entry's own call is `sizes[0]` bytes: the wire (a little over half of it) and the first step's chunk
+                uint256 rest = sizes[0] - 4 - 3 * 32 - 2 * 32;
+                bytes memory wire = _noise(rest * 55 / 100, 1);
+                bytes memory chunk = _noise(rest - wire.length, 2);
+                direct = abi.encodeCall(IZirenStream.begin, (wire, digest, chunk));
+                gated = abi.encodeCall(ZirenStreamGate.begin, (alice, words, wire, chunk));
+                assertLe(gated.length, 131_072 - 256, "the gated begin fits one public-mempool transaction, with room for the envelope");
             } else {
                 // the state a step is given is the entry's last answer, led by the block's digest; about one eighth of the bytes
                 bytes memory state = bytes.concat(digest, _noise(sizes[k] / 8, k + 10));
                 bytes memory chunk = _noise(sizes[k] - state.length - 150, k + 20);
-                direct = abi.encodeCall(IZirenStream.step, (k - 1, state, chunk));
-                gated = abi.encodeCall(ZirenStreamGate.step, (alice, words, k - 1, state, chunk));
+                direct = abi.encodeCall(IZirenStream.step, (1, state, chunk));
+                gated = abi.encodeCall(ZirenStreamGate.step, (alice, words, 1, state, chunk));
             }
             (uint256 execD, uint256 billedD) = _bill(address(stub), direct, alice);
             (uint256 execG, uint256 billedG) = _bill(address(gate), gated, alice);
@@ -746,8 +748,8 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
             sumDirect += billedD;
             sumGate += billedG;
         }
-        console.log(string.concat("three calls billed: direct ", vm.toString(sumDirect), ", through the gate ", vm.toString(sumGate), ", overhead ", vm.toString(sumGate - sumDirect)));
-        assertLt(sumGate - sumDirect, 400_000, "the gate adds under 400k to a settlement of about 20M");
+        console.log(string.concat("two calls billed: direct ", vm.toString(sumDirect), ", through the gate ", vm.toString(sumGate), ", overhead ", vm.toString(sumGate - sumDirect)));
+        assertLt(sumGate - sumDirect, 400_000, "the gate adds under 400k to a settlement of about 17M");
     }
 
     /// A transaction's bill for `data` sent to `to` by `from`, and the execution gas it took (all of the touched accounts cold).

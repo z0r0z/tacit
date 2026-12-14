@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
 import {TacitV2Boxes, TacitV2Box, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
+import {IZirenStream} from "../src/IZirenStream.sol";
 import {SP1BlockVerifier, ISP1Verifier} from "../src/SP1BlockVerifier.sol";
 import {SP1VerifierPraxis} from "../src/sp1-praxis/SP1VerifierPraxis.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
@@ -1144,16 +1145,17 @@ contract DeployTacitBlocksV2 is Script {
         require(root != 0 && vm.keyExistsJson(json, ".ziren_zk.vk_root") && root == vm.parseJsonBytes32(json, ".ziren_zk.vk_root"), "Ziren entry: not built over the pinned recursion root");
     }
 
-    /// @notice That `entry` is the pinned shrink entry (`codehash`) and the streaming build: `begin(bytes,bytes32)`,
-    ///         `step(uint256,bytes,bytes)` and `verify(bytes,bytes32)` are in its dispatch.
+    /// @notice That `entry` is the pinned shrink entry (`codehash`) and the streaming build with the first step merged into `begin`
+    ///         (`--merge-first-step`): `begin(bytes,bytes32,bytes)`, `step(uint256,bytes,bytes)` and `verify(bytes,bytes32)` are in
+    ///         its dispatch, read from `IZirenStream` (the one place that fixes them). The build without the merge (`begin(bytes,bytes32)`
+    ///         and a step 0) is refused: the gate and the leader would call its `begin` wrongly.
     function checkZirenEntry(address entry, bytes32 codehash) public view {
         require(entry.code.length != 0, "Ziren entry: no code");
         require(entry.codehash == codehash, "Ziren entry: not the pinned code");
         bytes memory code = entry.code;
         require(
-            _dispatches(code, bytes4(keccak256("begin(bytes,bytes32)")))
-                && _dispatches(code, bytes4(keccak256("step(uint256,bytes,bytes)")))
-                && _dispatches(code, bytes4(keccak256("verify(bytes,bytes32)"))),
+            _dispatches(code, IZirenStream.begin.selector) && _dispatches(code, IZirenStream.step.selector)
+                && _dispatches(code, IZirenStream.verify.selector),
             "Ziren entry: not the streaming build"
         );
     }
