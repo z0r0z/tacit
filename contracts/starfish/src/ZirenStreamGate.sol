@@ -40,7 +40,10 @@ contract ZirenStreamGate {
     function begin(address lander, bytes calldata publicValues, bytes calldata chunk) external returns (bytes memory) {
         bytes32 digest = sha256(publicValues);
         BLOCKS.check(lander, publicValues);
-        if (SHRINK.verify("", digest)) revert AlreadyVerified();
+        // an entry that cannot answer for an empty packet counts as not having the digest (the streaming itself then decides)
+        try SHRINK.verify("", digest) returns (bool done) {
+            if (done) revert AlreadyVerified();
+        } catch {}
         return SHRINK.begin(chunk, digest);
     }
 

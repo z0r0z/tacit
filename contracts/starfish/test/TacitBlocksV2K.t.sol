@@ -36,8 +36,15 @@ contract StreamStub is IZirenStream, IZirenProofVerifier {
         return abi.encodePacked(digest, uint8(index + 2));
     }
 
-    function verify(bytes calldata, bytes32 digest) external view override(IZirenStream, IZirenProofVerifier) returns (bool) {
+    function verify(bytes calldata, bytes32 digest) external view virtual override(IZirenStream, IZirenProofVerifier) returns (bool) {
         return done[digest];
+    }
+}
+
+/// An entry whose `verify` reverts for any packet (the gate must still be able to stream through it).
+contract RevertingVerifyStub is StreamStub {
+    function verify(bytes calldata, bytes32) external pure override returns (bool) {
+        revert("no answer");
     }
 }
 
@@ -177,6 +184,29 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
 
     /// The whole path: the gate's calls record the proof, `land` takes the block with the hash leg being the real leg over the
     /// entry, and the gate refuses what the entry has verified already.
+    /// An entry that cannot answer `verify("")` (it reverts) does not stop the gate: the digest counts as not recorded and the stream goes on.
+    function test_aVerifyThatRevertsDoesNotStopTheGate() public {
+        RevertingVerifyStub rv = new RevertingVerifyStub();
+        ZirenStreamGate g = new ZirenStreamGate(IBlocksCheck(address(chain)), IZirenStream(address(rv)));
+        Blk memory b = _still();
+        bytes memory words = _words(b);
+        bytes memory s0 = g.begin(address(this), words, hex"aa");
+        assertEq(s0.length, 33);
+        assertEq(rv.calls(), 1);
+    }
+
+    /// The real generated streaming entry (its runtime code, immutables blank): what `verify` answers for a packet the gate sends, an empty one,
+    /// about a digest nothing was streamed for: no `true`. (A revert there would be caught by the gate, the test above.)
+    function test_theRealEntryDoesNotSayDoneForAnUnstreamedDigest() public {
+        bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
+        address entry = address(0x5157);
+        vm.etch(entry, code);
+        (bool ok, bytes memory ret) = entry.staticcall(abi.encodeCall(IZirenProofVerifier.verify, ("", bytes32(uint256(1234)))));
+        emit log_named_uint("real entry verify(empty): call ok", ok ? 1 : 0);
+        emit log_named_uint("real entry verify(empty): return length", ret.length);
+        if (ok && ret.length == 32) assertEq(abi.decode(ret, (uint256)), 0, "an unstreamed digest must not read as verified");
+    }
+
     function test_theGatedStreamLandsThroughTheRealLeg() public {
         ZirenBlockVerifier leg = new ZirenBlockVerifier(IZirenProofVerifier(address(stub)));
         address[] memory set = new address[](2);
