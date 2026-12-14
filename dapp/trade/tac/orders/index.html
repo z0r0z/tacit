@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <!-- preload-roots: /trade/orders/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/orders/app.js?cb=5bae8fe7">
+<link rel="modulepreload" href="/trade/orders/app.js?cb=6e338839">
 <link rel="modulepreload" href="/trade/connect.js?cb=c15e8f94">
 <link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -36,7 +36,7 @@
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/trade/orders/curves.js?cb=63ab6124">
+<link rel="modulepreload" href="/trade/orders/curves.js?cb=37e86fc6">
 <link rel="modulepreload" href="/trade/orders/names.js?cb=adb40914">
 <link rel="modulepreload" href="/evm-limit-orders.js?cb=66fc3fbf">
 <link rel="modulepreload" href="/evm-dutch-orders.js?cb=0cededaa">
@@ -626,7 +626,12 @@ header.top :is(.trade-brand-mobile, .trade-wallet-avatar, .trade-tacit-wallet.ch
 .oo-weth[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .oc, .cv-p { transition: none; } }
 
-@media (max-width: 520px) { .slip .seg.sm { display: flex; flex-wrap: wrap; } .slip .seg.sm button { flex: 1 1 auto; } }
+.slip { flex-wrap: wrap; } .slip .seg.sm { display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; } .slip .seg.sm button { flex: 1 1 auto; }
+.oo-cap { margin: 2px 0 10px; font-size: 12.5px; line-height: 1.5; color: var(--mute); } .oo-cap b.g { color: var(--ok); font-weight: 500; } .oo-cap b.r { color: var(--err); font-weight: 500; }
+.cv-t0 { fill: var(--ink); } .cv-t2 { fill: var(--mute); font: 400 9.5px var(--mono); opacity: .8; } .cv-z { fill: var(--mute); font: 400 10px var(--mono); opacity: .55; letter-spacing: .02em; }
+.hchip .good, .hchip .ok { color: var(--ok); } .hchip .bad { color: var(--err); } .hchip b { font-weight: 500; }
+.px-r { font-size: 12px; color: var(--mute); } .px-r b { font: 500 15px var(--mono); color: var(--ink); letter-spacing: -.01em; } .px-r.good { color: var(--ok); } .px-r.bad { color: var(--err); }
+.oc-p b { font-size: 24px; } .oc-e { font-size: 12.5px; }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -1009,7 +1014,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div class="oo-main">
       <section class="panel p-map" aria-labelledby="map-h">
         <div class="bar">
-          <h2 class="eyebrow" id="map-h"><span class="pairtk"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg></span>Price over time</h2>
+          <h2 class="eyebrow" id="map-h"><span class="pairtk"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg></span>Open orders against the pool</h2>
           <div class="seg" role="group" aria-label="Which orders">
             <button type="button" data-filter="all" aria-pressed="true">All</button>
             <button type="button" data-filter="sell" aria-pressed="false">Selling<i class="n"></i></button>
@@ -1017,8 +1022,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <button type="button" data-filter="mine" aria-pressed="false" hidden>Yours<i class="n"></i></button>
           </div>
         </div>
+        <p class="oo-cap">Each line is an order waiting on a board: where its price sits against the pool’s price, now and as it moves. Sellers sit above the pool, buyers below. <b class="g">Green</b> beats the pool for whoever takes it, <b class="r">red</b> doesn’t.</p>
         <div class="chart oo-map" id="map" role="group" aria-label="Orders against the pool price"><p class="chart-empty">Reading the order boards…</p></div>
-        <div class="legend oo-key" aria-hidden="true"><span><i class="k sell"></i>Selling</span><span><i class="k buy"></i>Buying</span><span><i class="k flat"></i>Fixed</span><span><i class="k slide"></i>Moves with time</span><span><i class="k pool"></i>Pool price</span></div>
+        <div class="legend oo-key" aria-hidden="true"><span><i class="k sell"></i>Selling TAC</span><span><i class="k buy"></i>Buying TAC</span><span><i class="k flat"></i>Fixed price</span><span><i class="k slide"></i>Price moves with time</span><span><i class="k pool"></i>Pool price</span></div>
       </section>
       <section class="panel p-cards" aria-labelledby="cards-h">
         <h2 class="eyebrow" id="cards-h"><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>Orders, best price first</h2>
@@ -1064,6 +1070,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/orders/app.js?cb=5bae8fe7"></script>
+<script type="module" src="/trade/orders/app.js?cb=6e338839"></script>
 </body>
 </html>

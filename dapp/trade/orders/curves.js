@@ -47,7 +47,7 @@ export function horizonFor(series, min = 3600, max = 30 * 86400) {
 export function drawCurves(host, opts) {
   const { series = [], amm = 0, mini = false, focus = null, onPick = null } = opts;
   const W = opts.width || host.clientWidth || (mini ? 120 : 640), H = opts.height || host.clientHeight || (mini ? 36 : 300);
-  const L = mini ? 2 : 44, R = mini ? 2 : 14, T = mini ? 3 : 14, B = mini ? 3 : 28;
+  const L = mini ? 2 : 58, R = mini ? 2 : 14, T = mini ? 3 : 14, B = mini ? 3 : 28;
   const horizon = opts.horizon || horizonFor(series);
   const pts = series.flatMap((s) => [pctFrom(s.p0, amm), pctFrom(s.p1, amm)]);
   const span = opts.span || (mini ? niceSpan(pts, 2) : robustSpan(pts, 10));
@@ -62,7 +62,12 @@ export function drawCurves(host, opts) {
     const step = span <= 10 ? 5 : span <= 30 ? 10 : span <= 100 ? 25 : 100;
     for (let v = -Math.floor(span / step) * step; v <= span; v += step) {
       grid.append(el('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? 'cv-amm' : 'cv-g' }));
-      grid.append(el('text', { x: L - 8, y: y(v) + 4, class: 'cv-t', 'text-anchor': 'end' }, [document.createTextNode(v === 0 ? 'pool' : `${v > 0 ? '+' : '−'}${Math.abs(v)}%`)]));
+      // dollars first (what a price is), then how far from the pool it sits
+      const pctLbl = v === 0 ? 'pool' : `${v > 0 ? '+' : '−'}${Math.abs(v)}%`;
+      if (opts.usd && opts.fmtUsd) {
+        grid.append(el('text', { x: L - 8, y: y(v) + 0, class: v === 0 ? 'cv-t cv-t0' : 'cv-t', 'text-anchor': 'end' }, [document.createTextNode(opts.fmtUsd(opts.usd * (1 + v / 100)))]));
+        grid.append(el('text', { x: L - 8, y: y(v) + 11, class: 'cv-t2', 'text-anchor': 'end' }, [document.createTextNode(pctLbl)]));
+      } else grid.append(el('text', { x: L - 8, y: y(v) + 4, class: 'cv-t', 'text-anchor': 'end' }, [document.createTextNode(pctLbl)]));
     }
     for (const f of [0, 0.25, 0.5, 0.75, 1]) {
       const t = horizon * f;
@@ -70,6 +75,8 @@ export function drawCurves(host, opts) {
     }
     svg.append(grid);
     svg.append(el('rect', { x: L, y: y(0), width: W - L - R, height: H - B - y(0), class: 'cv-below' }));
+    svg.append(el('text', { x: L + 8, y: T + 11, class: 'cv-z' }, [document.createTextNode('higher than the pool')]));
+    svg.append(el('text', { x: L + 8, y: H - B - 7, class: 'cv-z' }, [document.createTextNode('lower than the pool')]));
   } else {
     svg.append(el('line', { x1: L, x2: W - L, y1: y(0), y2: y(0), class: 'cv-amm' }));
   }
@@ -84,6 +91,7 @@ export function drawCurves(host, opts) {
     else d = `M${x(0)} ${y(c0)}L${x(tEnd)} ${y(c1)}${tEnd < horizon ? `H${x(horizon)}` : ''}`;
     const cls = ['cv-s', s.kind === 'sell' ? 'sell' : 'buy', s.fixed ? 'fixed' : 'slide', s.mine ? 'mine' : '', s.ghost ? 'ghost' : '', focus && focus !== s.key ? 'dim' : '', focus === s.key ? 'on' : ''].filter(Boolean).join(' ');
     const g = el('g', { class: cls, 'data-key': s.key });
+    if (s.label) g.append(el('title', {}, [document.createTextNode(s.label)]));
     g.append(el('path', { d, class: 'cv-p' }));
     if (!mini) {
       if (onPick) g.append(el('path', { d, class: 'cv-hit' }));
