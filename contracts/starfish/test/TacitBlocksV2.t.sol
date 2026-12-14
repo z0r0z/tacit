@@ -56,10 +56,28 @@ contract TokenV2 {
         return true;
     }
 
+    /// A call the token makes as it pays (a token with a hook, as ERC-777 has), what it answered, and whether a failed call stops the
+    /// transfer.
+    address public hookTo;
+    bytes public hookData;
+    bool public hookStrict;
+    uint256 public hookCalls;
+    bool public hookOk;
+
+    function setHook(address to, bytes calldata data, bool strict) external {
+        (hookTo, hookData, hookStrict) = (to, data, strict);
+    }
+
     function transfer(address to, uint256 a) external returns (bool) {
         require(!refuses[to], "refused");
         balanceOf[msg.sender] -= a;
         balanceOf[to] += a;
+        if (hookTo != address(0)) {
+            (bool ok,) = hookTo.call(hookData);
+            ++hookCalls;
+            hookOk = ok;
+            if (hookStrict) require(ok, "hook failed");
+        }
         return true;
     }
 

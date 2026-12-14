@@ -442,6 +442,43 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         }
     }
 
+    /// A token that calls back into the chain as it pays (a hook, as ERC-777 has) cannot re-enter it: every entry point is refused while
+    /// a landing pays, and a payout whose token stops on that is credited, one that goes on is paid, whichever the token does.
+    function test_aTokenThatCallsBackWhileItPaysCannotReenter() public {
+        _seed();
+        bytes[5] memory calls = [
+            abi.encodeCall(TacitBlocksV2.withdraw, (DAI, alice)),
+            abi.encodeCall(TacitBlocksV2.force, (hex"00")),
+            abi.encodeCall(TacitBlocksV2.reclaim, (DAI, 1, 1, bytes32(uint256(1)), alice)),
+            abi.encodeCall(TacitBlocksV2.deposit, (DAI, 1, 1, bytes32(uint256(1)), alice)),
+            abi.encodeCall(TacitBlocksV2.land, (hex"", new bytes[](0), _lists(_still())))
+        ];
+        for (uint256 k; k < 5; ++k) {
+            for (uint256 strict; strict < 2; ++strict) {
+                uint256 snap = vm.snapshotState();
+                dai.setHook(address(chain), calls[k], strict == 1);
+                Blk memory b = _still();
+                b.exits = _exit(DAI, 1e6, bob);
+                b.pool[2] -= 1e6;
+                b.shares[2] -= 1e6;
+                uint256 paid = dai.balanceOf(bob);
+                _land(b);
+                if (strict == 1) {
+                    // the token stopped the transfer (and with it its own record of the hook): credited, as a refusal always is
+                    assertEq(dai.balanceOf(bob), paid);
+                    assertEq(chain.owed(DAI, bob), 1e6 * UNIT);
+                } else {
+                    assertEq(dai.hookCalls(), 1, "the hook ran");
+                    assertFalse(dai.hookOk(), "and the chain refused it");
+                    assertEq(dai.balanceOf(bob), paid + 1e6 * UNIT);
+                    assertEq(chain.owed(DAI, bob), 0);
+                }
+                assertEq(chain.height(), 2);
+                vm.revertToState(snap);
+            }
+        }
+    }
+
     /// What the gate costs on the alpha's real streaming calls (begin with 61 KB of calldata, step 1 with 75 KB, step 2 with 96 KB):
     /// the same three calls straight to an entry that does no work, and through the gate, each billed the way a transaction is (the
     /// larger of intrinsic + standard calldata + execution and the EIP-7623 floor). The entry's own work is the same either way, so
