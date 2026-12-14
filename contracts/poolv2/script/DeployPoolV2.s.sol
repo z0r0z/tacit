@@ -44,6 +44,8 @@ contract DeployPoolV2 is Script {
     address internal constant SEPOLIA_PRAXIS = 0xcdcc309831cEFBF3C0Cb91D18012f35432d503F2;
 
     uint256 internal constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
+    /// The ops multisig (contracts/deployments/1.json engineAdmin): the only SwapEscrow admin allowed on mainnet.
+    address internal constant MAINNET_OPS = 0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2;
     uint256 internal constant TXBTC = 5;
     uint256 internal constant UNIT = 1e10;
 
@@ -53,6 +55,7 @@ contract DeployPoolV2 is Script {
         address verifier;
         address pool;
         address escrow;
+        address escrowAdmin; // the SwapEscrow's token-allowlist admin (the ops wallet on mainnet)
         address swapRouter;
         address boxes;
         address adapter;
@@ -106,6 +109,10 @@ contract DeployPoolV2 is Script {
         address deployer = vm.envAddress("POOL_V2_DEPLOYER");
         string memory tag = vm.envOr("POOL_V2_SALT_TAG", string("v1"));
         s = plan(deployer, tag);
+        // The escrow's allowlist admin: set on purpose, never defaulted. On mainnet it must be the ops multisig.
+        s.escrowAdmin = vm.envAddress("POOL_V2_ESCROW_ADMIN");
+        require(s.escrowAdmin != address(0), "POOL_V2_ESCROW_ADMIN is 0");
+        require(block.chainid != 1 || s.escrowAdmin == MAINNET_OPS, "mainnet: POOL_V2_ESCROW_ADMIN must be the ops multisig");
         require(address(CREATEX).code.length != 0, "CreateX not on this chain");
         // The pool is immutable and `register` is open: a pool deployed without txBTC lets a stranger list the real txBTC token
         // under a derived id, and id 5 (the one the wallet, the adapter and V2's numbering assume) can then never exist. So leaving the
@@ -149,7 +156,7 @@ contract DeployPoolV2 is Script {
             "pool",
             abi.encodePacked(type(ShieldedPoolV2).creationCode, abi.encode(s.verifier, s.hasher, assets))
         );
-        _land(s.escrow, deployer, tag, "escrow", abi.encodePacked(type(SwapEscrow).creationCode, abi.encode(s.pool)));
+        _land(s.escrow, deployer, tag, "escrow", abi.encodePacked(type(SwapEscrow).creationCode, abi.encode(s.pool, s.escrowAdmin)));
         _land(s.swapRouter, deployer, tag, "swap-router", abi.encodePacked(type(SwapShieldRouter).creationCode, abi.encode(s.pool)));
         _land(s.boxes, deployer, tag, "boxes", abi.encodePacked(type(ShieldBoxes).creationCode, abi.encode(s.pool)));
         if (s.adapter != address(0)) {
@@ -236,6 +243,8 @@ contract DeployPoolV2 is Script {
             require(pool.assetOfToken(assets[i].token) == assets[i].id, "pool asset token");
         }
         require(address(SwapEscrow(payable(s.escrow)).pool()) == s.pool, "escrow wiring");
+        // (the admin is not pinned here: it may legitimately have been handed over since the deploy)
+        require(SwapEscrow(payable(s.escrow)).admin() != address(0), "escrow admin");
         require(address(SwapShieldRouter(payable(s.swapRouter)).pool()) == s.pool, "swap router wiring");
         require(address(ShieldBoxes(payable(s.boxes)).pool()) == s.pool, "boxes wiring");
         if (s.adapter != address(0)) {
@@ -256,6 +265,7 @@ contract DeployPoolV2 is Script {
         console2.log("verifier", s.verifier);
         console2.log("pool", s.pool);
         console2.log("escrow", s.escrow);
+        console2.log("escrow admin (initial)", s.escrowAdmin);
         console2.log("swapRouter", s.swapRouter);
         console2.log("boxes", s.boxes);
         console2.log("adapter", s.adapter);

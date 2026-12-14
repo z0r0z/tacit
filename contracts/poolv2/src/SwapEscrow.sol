@@ -5,7 +5,7 @@ import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 
 /// @title SwapEscrow
-/// @notice Periphery for ShieldedPoolV2 (no owner): the Ethereum leg of an ETH <-> sats swap, locked to an adaptor point
+/// @notice Periphery for ShieldedPoolV2: the Ethereum leg of an ETH or ERC-20 <-> sats swap, locked to an adaptor point
 ///         T = t·G (secp256k1), as in the live adaptor swaps (dapp/adaptor-swap.js, dapp/adaptor-btc-lock.js). No hash lock.
 ///
 ///         Lock: a pool transaction names this escrow as recipient and caller and carries
@@ -30,6 +30,13 @@ import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 ///         ETH -> BTC: the party who knows t locks this leg first, with the longer `deadline`; the other side locks the
 ///         Bitcoin leg with a refund mined well before it, so that a Bitcoin claim, which publishes t, leaves time to claim
 ///         here. The wallet's inequalities for both orders: dapp/pool-v2/exits.js.
+///
+///         The one privileged role in pool v2, and a deliberately small one: an `admin` (the ops wallet, transferable in two steps)
+///         decides which ERC-20s NEW locks may use (`setTokenAllowed`). Native ETH needs no entry (its payout cannot be blocked). The
+///         reason: a token whose issuer can blocklist or pause (or a token written to refuse payouts) can leave a claim owed with
+///         `withdraw` failing too, which strands whoever was to be paid in it. The admin cannot touch a lock that exists, move or
+///         freeze funds, change terms or stop claim, refund, settle or withdraw: those never read the list, so removing a token only
+///         stops new locks in it.
 contract SwapEscrow {
     using SafeTransferLib for address;
 
@@ -83,6 +90,15 @@ contract SwapEscrow {
     error NotOwed();
     error BadMemo();
     error NotFallback();
+    error NotAdmin();
+    error NotPendingAdmin();
+    error BadAdmin();
+    error BadToken();
+    error TokenNotAllowed();
+
+    event TokenAllowed(address indexed token, bool allowed);
+    event AdminProposed(address indexed admin, address indexed pending);
+    event AdminChanged(address indexed admin);
 
     modifier oneAtATime() {
         if (_busy) revert Busy();
@@ -91,8 +107,42 @@ contract SwapEscrow {
         _busy = false;
     }
 
-    constructor(ShieldedPoolV2 pool_) {
+    /// The ops wallet: sets the token allowlist and hands the role over. Never touches funds or an open lock.
+    address public admin;
+    address public pendingAdmin;
+    /// ERC-20s that new locks may use (native ETH is always allowed).
+    mapping(address token => bool) public tokenAllowed;
+
+    modifier onlyAdmin() {
+        if (msg.sender != admin) revert NotAdmin();
+        _;
+    }
+
+    constructor(ShieldedPoolV2 pool_, address admin_) {
+        if (admin_ == address(0)) revert BadAdmin();
         pool = pool_;
+        admin = admin_;
+        emit AdminChanged(admin_);
+    }
+
+    /// @notice Allows or stops new locks in an ERC-20. Open locks are unaffected either way.
+    function setTokenAllowed(address token, bool ok) external onlyAdmin {
+        if (token == address(0)) revert BadToken(); // native ETH is always allowed
+        tokenAllowed[token] = ok;
+        emit TokenAllowed(token, ok);
+    }
+
+    /// @notice First step of a hand-over (`address(0)` cancels a proposal): the new admin must call `acceptAdmin`.
+    function proposeAdmin(address next) external onlyAdmin {
+        pendingAdmin = next;
+        emit AdminProposed(admin, next);
+    }
+
+    function acceptAdmin() external {
+        if (msg.sender != pendingAdmin) revert NotPendingAdmin();
+        admin = msg.sender;
+        pendingAdmin = address(0);
+        emit AdminChanged(msg.sender);
     }
 
     /// ETH comes only from the pool's payout, during `lock`.
@@ -117,6 +167,7 @@ contract SwapEscrow {
         ) revert BadTerms();
 
         address token = pool.tokenOf(t.asset);
+        if (token != address(0) && !tokenAllowed[token]) revert TokenNotAllowed();
         uint256 amount = uint256(t.exit) * pool.unitOf(t.asset);
         uint256 before = _balance(token);
         pool.transact(t);
@@ -215,9 +266,15 @@ contract SwapEscrow {
 
     /// The address of t·G. ecrecover(z, v, r, s) gives r⁻¹(s·R − z·G); with R = G (even y, v = 27), z = 1 and
     /// s = t·Gx + 1 that is t·G. (praxis/sol/src/Secp256k1.sol mulGAddr, branch praxis-open-list.)
+    /// For the one secret t = −Gx⁻¹ mod N that s is 0, which ecrecover rejects; z = 2 and s = t·Gx + 2 = 1 gives the same point.
+    /// Without it that secret could never be claimed: a locker who chose it as t could take the other leg (revealing t) and refund this one.
     function _mulGAddr(uint256 t) internal pure returns (address) {
         uint256 s = addmod(mulmod(t, GX, N), 1, N);
-        if (s == 0) return address(0);
-        return ecrecover(bytes32(uint256(1)), 27, bytes32(GX), bytes32(s));
+        uint256 z = 1;
+        if (s == 0) {
+            s = 1;
+            z = 2;
+        }
+        return ecrecover(bytes32(z), 27, bytes32(GX), bytes32(s));
     }
 }

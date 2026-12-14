@@ -8,7 +8,7 @@ import {SwapEscrow} from "../src/SwapEscrow.sol";
 import {FlagVerifier, MockToken} from "./PoolV2Mocks.sol";
 
 contract SwapEscrowHarness is SwapEscrow {
-    constructor(ShieldedPoolV2 p) SwapEscrow(p) {}
+    constructor(ShieldedPoolV2 p, address admin_) SwapEscrow(p, admin_) {}
 
     function mulGAddr(uint256 t) external pure returns (address) {
         return _mulGAddr(t);
@@ -32,6 +32,8 @@ contract SwapEscrowTest is Test {
     address alice = makeAddr("alice"); // sells ETH, refund side
     address bob = makeAddr("bob"); // knows t, claim side
     address stranger = makeAddr("stranger");
+    address ops = makeAddr("ops");
+    address ops2 = makeAddr("ops2");
 
     function setUp() public {
         hasher = new Poseidon2Hasher();
@@ -40,7 +42,7 @@ contract SwapEscrowTest is Test {
         cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
         cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(new MockToken()), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
-        escrow = new SwapEscrowHarness(pool);
+        escrow = new SwapEscrowHarness(pool, ops);
         vm.deal(alice, 100 ether);
         vm.prank(alice);
         pool.shield{value: 2 ether}(ETH, 2e8, 42, "");
@@ -165,6 +167,156 @@ contract SwapEscrowTest is Test {
         (bool ok,) = address(escrow).call{value: 1}("");
         assertFalse(ok);
         assertFalse(pool.spent(11));
+    }
+
+    // ─────────── the degenerate secret ───────────
+
+    /// t = −Gx⁻¹ mod N: with z = 1 the ecrecover input s = t·Gx + 1 is 0, which ecrecover refuses.
+    uint256 constant T_STAR = 0xe227784c150eacd9f56a174602ce09f3f9990a79e366aac8ff1986e5f1712043;
+
+    function test_theDegenerateSecretCanBeClaimed() public {
+        assertEq(addmod(mulmod(T_STAR, 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798, N), 1, N), 0); // it is the degenerate one
+        assertEq(escrow.mulGAddr(T_STAR), vm.addr(T_STAR));
+        SwapEscrow.Terms memory s = _terms();
+        s.adaptor = vm.addr(T_STAR);
+        ShieldedPoolV2.Transaction memory t = _tx(11, s);
+        vm.prank(alice);
+        bytes32 id = escrow.lock(t);
+        escrow.claim(11, s, T_STAR, _claimMemo());
+        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Done));
+    }
+
+    function testFuzz_mulGAddrIsTheCurvePoint(uint256 t) public view {
+        t = bound(t, 1, N - 1);
+        assertEq(escrow.mulGAddr(t), vm.addr(t));
+    }
+
+    // ─────────── the token allowlist (the ops admin) ───────────
+
+    /// Gives alice txBTC in the pool, and the lock terms for it.
+    function _txbtcTerms() internal returns (SwapEscrow.Terms memory s) {
+        MockToken tok = MockToken(pool.tokenOf(TXBTC));
+        tok.mint(alice, 1e30);
+        vm.startPrank(alice);
+        tok.approve(address(pool), type(uint256).max);
+        pool.shield(TXBTC, 2e8, 43, "");
+        vm.stopPrank();
+        s = _terms();
+        s.asset = TXBTC;
+    }
+
+    function test_adminStartsAsConstructedAndNativeEthNeedsNoEntry() public {
+        assertEq(escrow.admin(), ops);
+        assertEq(escrow.pendingAdmin(), address(0));
+        // ETH locks with nothing allowed
+        _lock(11);
+        vm.expectRevert(SwapEscrow.BadAdmin.selector);
+        new SwapEscrowHarness(pool, address(0));
+    }
+
+    function test_aTokenLocksOnlyOnceTheAdminAllowsIt() public {
+        SwapEscrow.Terms memory s = _txbtcTerms();
+        address tok = pool.tokenOf(TXBTC);
+        ShieldedPoolV2.Transaction memory t = _tx(12, s);
+        vm.expectRevert(SwapEscrow.TokenNotAllowed.selector);
+        escrow.lock(t);
+        assertFalse(pool.spent(12)); // nothing was spent
+
+        vm.expectEmit(address(escrow));
+        emit SwapEscrow.TokenAllowed(tok, true);
+        vm.prank(ops);
+        escrow.setTokenAllowed(tok, true);
+        assertTrue(escrow.tokenAllowed(tok));
+        bytes32 id = escrow.lock(t);
+        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Locked));
+        assertEq(MockToken(tok).balanceOf(address(escrow)), 1e8 * 1e10);
+
+        // and it pays out like any lock
+        escrow.claim(12, s, SECRET, _claimMemo());
+        assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Done));
+        assertEq(MockToken(tok).balanceOf(address(escrow)), 0);
+    }
+
+    /// Removing a token stops NEW locks only: an open lock still claims, refunds and withdraws.
+    function test_removingATokenNeverTouchesAnOpenLock() public {
+        SwapEscrow.Terms memory s = _txbtcTerms();
+        address tok = pool.tokenOf(TXBTC);
+        vm.prank(ops);
+        escrow.setTokenAllowed(tok, true);
+        bytes32 idA = escrow.lock(_tx(12, s));
+        SwapEscrow.Terms memory s2 = _terms(); // a fresh struct: `= s` would alias s in memory
+        s2.asset = TXBTC;
+        s2.adaptor = vm.addr(SECRET + 1);
+        s2.claimInner = 201;
+        bytes32 idB = escrow.lock(_tx(13, s2));
+
+        vm.prank(ops);
+        escrow.setTokenAllowed(tok, false);
+        // new locks are refused
+        ShieldedPoolV2.Transaction memory refused = _tx(14, s);
+        vm.expectRevert(SwapEscrow.TokenNotAllowed.selector);
+        escrow.lock(refused);
+        // the open ones still settle: a claim, and a refund after the deadline
+        escrow.claim(12, s, SECRET, _claimMemo());
+        assertEq(uint8(escrow.stateOf(idA)), uint8(SwapEscrow.State.Done));
+        vm.warp(s2.deadline + 1);
+        escrow.refund(13, s2, "");
+        assertEq(uint8(escrow.stateOf(idB)), uint8(SwapEscrow.State.Done));
+        assertEq(MockToken(tok).balanceOf(address(escrow)), 0);
+    }
+
+    function test_onlyTheAdminSetsTokens() public {
+        address tok = pool.tokenOf(TXBTC);
+        vm.prank(stranger);
+        vm.expectRevert(SwapEscrow.NotAdmin.selector);
+        escrow.setTokenAllowed(tok, true);
+        vm.prank(alice);
+        vm.expectRevert(SwapEscrow.NotAdmin.selector);
+        escrow.proposeAdmin(alice);
+        vm.prank(ops);
+        vm.expectRevert(SwapEscrow.BadToken.selector); // native ETH is always allowed: no entry
+        escrow.setTokenAllowed(address(0), false);
+        assertFalse(escrow.tokenAllowed(tok));
+    }
+
+    function test_adminHandOverIsTwoStepAndTheOldAdminLosesThePower() public {
+        address tok = pool.tokenOf(TXBTC);
+        vm.prank(ops);
+        escrow.proposeAdmin(ops2);
+        assertEq(escrow.pendingAdmin(), ops2);
+        assertEq(escrow.admin(), ops); // not yet
+        vm.prank(stranger);
+        vm.expectRevert(SwapEscrow.NotPendingAdmin.selector);
+        escrow.acceptAdmin();
+        vm.prank(ops);
+        escrow.setTokenAllowed(tok, true); // the old admin still acts until the new one accepts
+
+        vm.expectEmit(address(escrow));
+        emit SwapEscrow.AdminChanged(ops2);
+        vm.prank(ops2);
+        escrow.acceptAdmin();
+        assertEq(escrow.admin(), ops2);
+        assertEq(escrow.pendingAdmin(), address(0));
+        vm.prank(ops);
+        vm.expectRevert(SwapEscrow.NotAdmin.selector);
+        escrow.setTokenAllowed(tok, false);
+        vm.prank(ops2);
+        escrow.setTokenAllowed(tok, false);
+        // the accepted proposal is spent
+        vm.prank(ops2);
+        vm.expectRevert(SwapEscrow.NotPendingAdmin.selector);
+        escrow.acceptAdmin();
+    }
+
+    function test_aProposalCanBeCancelled() public {
+        vm.startPrank(ops);
+        escrow.proposeAdmin(ops2);
+        escrow.proposeAdmin(address(0));
+        vm.stopPrank();
+        vm.prank(ops2);
+        vm.expectRevert(SwapEscrow.NotPendingAdmin.selector);
+        escrow.acceptAdmin();
+        assertEq(escrow.admin(), ops);
     }
 
     // ─────────── claim ───────────

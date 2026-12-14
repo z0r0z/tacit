@@ -40,6 +40,13 @@ const MUTANTS = [
   { id: 'pool/register-needs-decimals', file: 'ShieldedPoolV2.sol', from: 'if (!ok || ret.length < 32) revert BadToken();', to: '' },
   { id: 'pool/register-no-code', file: 'ShieldedPoolV2.sol', from: 'if (token == address(0) || token.code.length == 0) revert BadToken();', to: 'if (token == address(0)) revert BadToken();', equivalent: 'an address with no code answers decimals() with empty data, which the length check refuses' },
   { id: 'pool/register-id-collision', file: 'ShieldedPoolV2.sol', from: 'if (asset == 0 || _assets[asset].unit != 0) revert AlreadyListed(); // never happens for a real token', to: '', equivalent: 'needs a sha256 collision with a listed id: no test can reach it' },
+  { id: 'escrow/no-token-allowlist', file: 'SwapEscrow.sol', from: 'if (token != address(0) && !tokenAllowed[token]) revert TokenNotAllowed();', to: '' },
+  { id: 'escrow/eth-needs-an-entry', file: 'SwapEscrow.sol', from: 'if (token != address(0) && !tokenAllowed[token]) revert TokenNotAllowed();', to: 'if (!tokenAllowed[token]) revert TokenNotAllowed();' },
+  { id: 'escrow/anyone-sets-tokens', file: 'SwapEscrow.sol', from: 'function setTokenAllowed(address token, bool ok) external onlyAdmin {', to: 'function setTokenAllowed(address token, bool ok) external {' },
+  { id: 'escrow/anyone-proposes-admin', file: 'SwapEscrow.sol', from: 'function proposeAdmin(address next) external onlyAdmin {', to: 'function proposeAdmin(address next) external {' },
+  { id: 'escrow/anyone-accepts-admin', file: 'SwapEscrow.sol', from: 'if (msg.sender != pendingAdmin) revert NotPendingAdmin();', to: '' },
+  { id: 'escrow/accept-keeps-pending', file: 'SwapEscrow.sol', from: '        pendingAdmin = address(0);\n        emit AdminChanged(msg.sender);', to: '        emit AdminChanged(msg.sender);' },
+  { id: 'escrow/degenerate-secret-unclaimable', file: 'SwapEscrow.sol', from: 'if (s == 0) {\n            s = 1;\n            z = 2;\n        }', to: 'if (s == 0) return address(0);' },
   { id: 'pool/frontier-wrong-side', file: 'ShieldedPoolV2.sol', from: 'if ((index >> l) & 1 == 0) _frontier[l] = nodes[l - 1];', to: 'if ((index >> l) & 1 == 1) _frontier[l] = nodes[l - 1];' },
   // Poseidon2Hasher
   { id: 'hasher/odd-index', file: 'Poseidon2Hasher.sol', from: 'index & 1 != 0', to: 'false' },
