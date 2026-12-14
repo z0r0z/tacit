@@ -32,10 +32,10 @@ interface ICanonicalToken {
 
 /// @title PraxisPool
 /// @notice One token over many Praxis locks of one size. A fixed set of makers, named at deploy, each put a share into
-/// a lock; once every one has, anyone lists it and the pool reserves it, so that only the pool can claim it. An account
-/// books a listed lock and then pays it, and the payment, shown by anyone, mints `size` satoshis' worth of the token to
-/// that account. Burning that much records the burner's Bitcoin key on any lock the pool holds, as the key that lock is
-/// to be opened for. See praxis/DESIGN-open-listing.md.
+/// a lock; once every one has, anyone lists it and the pool reserves it, so that only the pool can claim it. Anyone pays
+/// a listed lock, and the payment, shown by anyone, mints its value in the token to the account that same Bitcoin
+/// transaction names. Burning what a lock minted records the burner's Bitcoin key on that lock, as the key it is to be
+/// opened for. Nothing is booked: no account can hold a lock. See praxis/DESIGN-open-listing.md.
 ///
 /// The token is a canonical Tacit ERC-20 with this pool as its only minter and burner: 18 decimals, `UNIT_SCALE` units
 /// to a satoshi, as for Tacit's other Bitcoin assets.
@@ -50,27 +50,29 @@ interface ICanonicalToken {
 /// - the seed was never listed, and the key was never reserved.
 ///
 /// Rules for depositors:
-/// - Bring the relay to Bitcoin's tip, then book, and pay only once a finalized block shows the booking is yours. The
-///   booking takes the relay's tip height, `bookedAt`; only a payment mined in the `PAY_WITHIN` blocks after it mints.
-/// - Pay `size` satoshis in one output. A lock mints once: everything else paid to it goes to whoever redeems it.
-/// - Send the deposit as soon as the payment is deep enough (`PraxisLocks.CONFIRMATIONS`, noted for its `DELAY`). It
-///   carries every header from the payment's block to the relay's tip, and past some 1,500 headers that no longer fits
-///   one transaction: the payment then mints nothing.
-/// - A booking whose lock was not deposited into lapses once the relay's tip passes `bookedAt + PAY_WITHIN +
-///   CLAIM_GRACE`, and anyone may then book the lock again. A payment made in time has those `CLAIM_GRACE` blocks to
-///   be deposited; after a new booking it no longer mints for anyone, and goes to whoever redeems the lock.
-/// - Anyone may book any open lock, one at a time: an account with a booking that is neither deposited into nor lapsed
-///   cannot book another. The relay must be within `MAX_RELAY_LAG` of Bitcoin's clock to book, so a booking never starts
-///   its payment window already used up. At most `perDay` deposits mint in any 24 hours; a deposit past that waits.
-/// - The pool takes no more bookings of fresh locks than `perDay` deposits can serve before deposits end, so a payment
-///   made to a booked lock always has its turn to mint.
+/// - Pay a listed lock `size` satoshis or more in one output, and in the same transaction add one OP_RETURN output:
+///   `6a`, a push of 26 bytes, `PXMINT`, and the 20 bytes of the Ethereum account to mint to (a push of 58 bytes
+///   carries 32 more, a reference the pool keeps for an integrator). A payment with no such output, or two, or a zero
+///   account, mints nothing: its coin goes to whoever redeems the lock. See praxis/DESIGN-open-listing.md.
+/// - Pay before `listClose`, and only a lock with nothing minted on it (`mintedOn`), no redeem named (`redeemKeyOf`) and
+///   no payment to its address on Bitcoin. Choose among such locks at random.
+/// - Show the payment (`deposit`) as soon as it is deep enough (`PraxisLocks.CONFIRMATIONS`, noted for its `DELAY`), at
+///   latest `DEPOSIT_GRACE` after `listClose`. It carries every header from the payment's block to the relay's tip, and
+///   past some 1,500 headers that no longer fits one transaction: the payment then mints nothing.
+/// - Every payment shown mints, so two payments to one lock both mint, and a lock is redeemed by burning all that it
+///   minted. Anyone may show anyone's payment: it mints to the account its transaction names, whoever sends it.
+/// - A lock cannot be redeemed until `REDEEM_WAIT` after its last deposit, so a payment made to a lock around the same
+///   time as another can still be shown. A payment shown later than that, to a lock that was then redeemed, mints
+///   nothing and goes to the redeemer; show yours promptly.
+/// - At most `perDay` deposits mint in any 24 hours; a deposit past that waits. A cap anyone's real deposits can fill
+///   costs them Bitcoin fees and gas, and delays others by up to a day at a time.
 ///
-/// Dates, fixed at deploy: `listClose` ends listing and booking, deposits end `DEPOSIT_GRACE` later, and redeeming ends
+/// Dates, fixed at deploy: `listClose` ends listing, deposits end `DEPOSIT_GRACE` later, and redeeming ends
 /// `REDEEM_MARGIN` before `horizon`, the date by which the gate program may no longer follow Ethereum (a fork it does
 /// not know), at least `MIN_REDEEM_WINDOW` after deposits end. Redeem before then: a lock not redeemed by then stays shut.
 ///
 /// Redeeming records a key and does no more until the gate program exists. Before redeeming a lock, check on Bitcoin
-/// that its payment is there and nothing was spent from it.
+/// that its payments are there and nothing was spent from it.
 ///
 /// What holders trust:
 /// - The makers. A lock's key is the sum of its shares' scalars, so it is safe if any one maker forgot its share. Every
@@ -80,7 +82,7 @@ interface ICanonicalToken {
 ///   redeemer who burned for that lock can be asked a price for it, up to the lock's whole coin, and cannot undo the
 ///   burn. It is no theft (that maker alone cannot spend the lock either), but it is a hold-up. Redeem against a lock
 ///   whose every file somebody you trust has read, and posted somewhere that outlasts its maker; the risk is bounded
-///   by `size` for each lock burned.
+///   by what the lock minted (`mintedOn`, `size` for a lock paid once) for each lock burned.
 /// - The gate program named by `gateVkey`: it must open a lock only for the key its burn named, and only to a proof
 ///   signed by that key.
 /// - The header relay, with `locks.CONFIRMATIONS()` blocks on top of the payment's, the last of them on the relay for
@@ -105,20 +107,16 @@ contract PraxisPool {
     /// the statement kind "an Ethereum pool's burn" (praxis/DESIGN-gate.md); provisional until `praxis-gate` is
     /// published with its kinds
     uint32 public constant KIND_ETH_BURN = 1;
-    /// Bitcoin blocks after a booking in which its payment must be mined
-    uint256 public constant PAY_WITHIN = 144;
-    /// Bitcoin blocks after that, on the relay, before an unused booking lapses
-    uint256 public constant CLAIM_GRACE = 432;
-    /// how long after `listClose` a booked payment can still be deposited
+    /// how long after `listClose` a payment can still be deposited
     uint256 public constant DEPOSIT_GRACE = 7 days;
+    /// how long after a lock's last deposit it cannot be redeemed: a payment made to the lock at about the same time as
+    /// another, or held in Bitcoin's mempool a while, can still be shown before the lock's key is named for a redeemer
+    uint256 public constant REDEEM_WAIT = 3 days;
     /// how long before `horizon` redeeming ends, for the burn to be proven while the gate can still follow Ethereum
     uint256 public constant REDEEM_MARGIN = 30 days;
     /// the least time between the end of deposits and the end of redeeming: a pool that left less would take deposits
     /// it could not let anyone redeem
     uint256 public constant MIN_REDEEM_WINDOW = 30 days;
-    /// how far the relay's tip may be behind the clock for a booking: its payment window counts Bitcoin blocks from the
-    /// relay's tip, and a relay a day behind would start a booking with its window gone
-    uint256 public constant MAX_RELAY_LAG = 6 hours;
 
     PraxisLocks public immutable locks;
     /// satoshis a payment to a lock must carry, and is minted for
@@ -126,7 +124,7 @@ contract PraxisPool {
     ICanonicalToken public immutable token;
     /// the SP1 program that opens a lock for a burn; the first public input of every lock's statement
     uint256 public immutable gateVkey;
-    /// when listing and booking end
+    /// when listing ends
     uint256 public immutable listClose;
     /// when redeeming ends: `REDEEM_MARGIN` before the horizon named at deploy
     uint256 public immutable redeemClose;
@@ -152,24 +150,29 @@ contract PraxisPool {
     /// the key a lock's burn named, by seed: the one slot the gate program reads (praxis/DESIGN-gate.md §2). Its
     /// storage position is fixed in that program; test_the_gate_slot pins it.
     mapping(bytes32 seed => bytes32) public redeemKeyOf;
-    /// the account a listed lock mints to, once booked
-    mapping(bytes32 outputKey => address) public bookedBy;
-    /// the relay's tip height when the lock was last booked (slot 9: the slots above stay where the gate reads them)
-    mapping(bytes32 outputKey => uint256) public bookedAt;
+    /// the token units minted on each lock, by every payment shown to it; a lock is redeemed by burning all of it
+    mapping(bytes32 outputKey => uint256) public mintedOn;
+    /// when each lock was last deposited into (slot 9: the slots above stay where the gate reads them)
+    mapping(bytes32 outputKey => uint256) public lastDepositAt;
     /// when each of the last `perDay` deposits was made, by deposit number modulo `perDay`; the deposit that comes
     /// `perDay` places after one may mint only a day after it
     mapping(uint256 place => uint256) public depositTime;
     /// deposits minted
     uint256 public depositCount;
-    /// locks booked for the first time and not yet deposited into (a lapsed booking taken again is not counted twice)
-    uint256 public openBookings;
-    /// the lock an account last booked
-    mapping(address booker => bytes32) public lastBooked;
+
+    /// what a payment shown here minted, by `PraxisLocks.show`'s payment id: who to, how many satoshis, and the
+    /// reference its OP_RETURN carried (zero if none)
+    struct Payment {
+        address to;
+        uint64 sats;
+        bytes32 ref;
+    }
+
+    mapping(bytes32 paymentId => Payment) public paymentOf;
 
     event Shared(bytes32 indexed seed, address indexed maker, bytes32 x, uint8 prefix, string uri);
     event Listed(bytes32 indexed outputKey, bytes32 indexed seed);
-    event Booked(bytes32 indexed outputKey, address indexed by);
-    event Deposited(bytes32 indexed outputKey, address indexed to);
+    event Deposited(bytes32 indexed outputKey, address indexed to, bytes32 paymentId, uint64 sats, bytes32 ref);
     event Redeemed(bytes32 indexed outputKey, address indexed by, bytes32 redeemKey);
 
     error NotMaker();
@@ -180,19 +183,16 @@ contract PraxisPool {
     error SeedListed();
     error NotTheKey();
     error NotListed();
-    error Taken();
-    error NotBooked();
     error TooSmall();
     error Zero();
     error BadMakers();
     error BadLocks();
     error BadDates();
     error Closed();
-    error NotInWindow();
     error Capped();
-    error Holding();
-    error StaleRelay();
-    error Full();
+    error AlreadyRedeemed();
+    error NotPaid();
+    error TooSoon();
 
     constructor(
         ICanonicalAssetFactory factory,
@@ -343,42 +343,10 @@ contract PraxisPool {
         emit Listed(outputKey, seed);
     }
 
-    /// Take a listed lock to deposit into. Do this before paying it, with the relay at Bitcoin's tip: the payment must
-    /// be mined in the `PAY_WITHIN` blocks after the relay's tip now. A lock can be booked again only once it lapsed
-    /// unused: deposited into never, and the relay `PAY_WITHIN + CLAIM_GRACE` blocks past this booking. An account holds
-    /// one booking at a time: it books again once that one is deposited into or has lapsed. A lock booked for the first
-    /// time is refused (`Full`) if `perDay` deposits could not serve every open booking before deposits end.
-    function book(bytes32 outputKey) external {
-        if (block.timestamp >= listClose) revert Closed();
-        if (!_listed(outputKey)) revert NotListed();
-        ISignetRelay relay = locks.relay();
-        uint256 tip = relay.tipHeight();
-        // a relay far behind Bitcoin would start this booking with its payment window already over
-        if (uint256(relay.blockTimestamp(relay.tip())) + MAX_RELAY_LAG < block.timestamp) revert StaleRelay();
-        bool fresh = bookedBy[outputKey] == address(0);
-        if (!fresh) {
-            (,,, bytes32 paid,) = locks.locks(outputKey);
-            if (paid != 0 || tip <= bookedAt[outputKey] + PAY_WITHIN + CLAIM_GRACE) revert Taken();
-        }
-        bytes32 held = lastBooked[msg.sender];
-        if (held != 0 && _open(held, msg.sender, tip)) revert Holding();
-        // a lapsed booking taken again replaces one already counted
-        if (fresh && ++openBookings > perDay * ((listClose + DEPOSIT_GRACE - block.timestamp) / 1 days)) revert Full();
-        bookedBy[outputKey] = msg.sender;
-        bookedAt[outputKey] = tip;
-        lastBooked[msg.sender] = outputKey;
-        emit Booked(outputKey, msg.sender);
-    }
-
-    /// whether `who`'s booking of `outputKey` still holds its lock: still theirs, not deposited into, not lapsed
-    function _open(bytes32 outputKey, address who, uint256 tip) private view returns (bool) {
-        if (bookedBy[outputKey] != who || tip > bookedAt[outputKey] + PAY_WITHIN + CLAIM_GRACE) return false;
-        (,,, bytes32 paid,) = locks.locks(outputKey);
-        return paid == 0;
-    }
-
-    /// Show a payment to a booked lock and mint to the account that booked it. Anyone may send this; the arguments are
-    /// those of `PraxisLocks.claim`.
+    /// Show a payment to a listed lock and mint its value to the account its transaction names: `PraxisLocks.show` checks
+    /// that the transaction is on the relay's chain, pays this lock at least `size` satoshis in output `vout` and carries
+    /// one OP_RETURN naming the account (and optionally a reference), and that this payment was not shown before. Anyone
+    /// may send this; the arguments are those of `PraxisLocks.claim`. A lock whose key was named by a redeem takes no more.
     function deposit(
         bytes32 outputKey,
         bytes calldata newHeaders,
@@ -390,43 +358,46 @@ contract PraxisPool {
         uint256 vout
     ) external {
         if (block.timestamp >= listClose + DEPOSIT_GRACE) revert Closed();
-        address to = bookedBy[outputKey];
-        if (to == address(0)) revert NotBooked();
-        // only a payment mined after this booking and in its window: never one made for an earlier booking
-        uint256 at = bookedAt[outputKey];
-        if (height <= at || height > at + PAY_WITHIN) revert NotInWindow();
+        if (!_listed(outputKey)) revert NotListed();
+        if (redeemKeyOf[seedOf[outputKey]] != 0) revert AlreadyRedeemed();
         // at most `perDay` in any 24 hours: the deposit `perDay` places back must be a day old
         uint256 n = depositCount++;
         if (n >= perDay && block.timestamp < depositTime[n % perDay] + 1 days) revert Capped();
         depositTime[n % perDay] = block.timestamp;
-        // reverts if the lock was claimed before or the payment is not on the relay's chain
-        locks.claim(outputKey, newHeaders, headers, height, rawTx, proof, index, vout);
-        (, uint64 sats,,,) = locks.locks(outputKey);
-        // reverting also undoes the claim, so a small payment does not use the lock up
+        // reverts if the payment was shown before or is not on the relay's chain
+        (bytes32 paymentId, uint64 sats, address to, bytes32 ref) =
+            locks.show(outputKey, newHeaders, headers, height, rawTx, proof, index, vout);
+        // reverting also undoes the show, so a small payment does not use up anything
         if (sats < size) revert TooSmall();
 
-        --openBookings;
-        token.mint(to, size * UNIT_SCALE);
-        emit Deposited(outputKey, to);
+        uint256 amount = uint256(sats) * UNIT_SCALE;
+        mintedOn[outputKey] += amount;
+        lastDepositAt[outputKey] = block.timestamp;
+        paymentOf[paymentId] = Payment(to, sats, ref);
+        token.mint(to, amount);
+        emit Deposited(outputKey, to, paymentId, sats, ref);
     }
 
-    /// Burn `size` satoshis' worth of your tokens and name the Bitcoin key that a lock of your choice, among those the pool holds, is to be
-    /// opened for. This cannot be undone: make sure the key is one you hold. Only the gate program's signature check needs
-    /// it to be a BIP-340 key (an x-coordinate on the curve), and that is checked here, so a mistyped key reverts instead
-    /// of leaving a lock nobody can open.
+    /// Burn all the tokens a lock minted (`mintedOn`) and name the Bitcoin key that the lock is to be opened for. Once
+    /// per lock, no sooner than `REDEEM_WAIT` after its last deposit. This cannot be undone: make sure the key is one you
+    /// hold. Only the gate program's signature check needs it to be a BIP-340 key (an x-coordinate on the curve), and that
+    /// is checked here, so a mistyped key reverts instead of leaving a lock nobody can open.
     function redeem(bytes32 outputKey, bytes32 redeemKey) external {
         if (block.timestamp >= redeemClose) revert Closed();
         // only a lock the pool listed backs the token
         if (!_listed(outputKey)) revert NotListed();
+        uint256 amount = mintedOn[outputKey];
+        if (amount == 0) revert NotPaid();
+        if (block.timestamp < lastDepositAt[outputKey] + REDEEM_WAIT) revert TooSoon();
+        bytes32 seed = seedOf[outputKey];
+        if (redeemKeyOf[seed] != 0) revert AlreadyRedeemed();
         // reverts with NotOnCurve unless some point has this x; zero has none
         Secp256k1.lift(uint256(redeemKey), false);
 
         // the minter may burn from any holder; only ever the caller's. Reverts unless they hold that much
-        token.burn(msg.sender, size * UNIT_SCALE);
-        // reverts unless the pool still holds the claim
-        locks.burn(outputKey, redeemKey);
-        // once: the burn above reverts on a lock burned before
-        redeemKeyOf[seedOf[outputKey]] = redeemKey;
+        token.burn(msg.sender, amount);
+        // once: a named key blocks a second redeem, and any deposit after it
+        redeemKeyOf[seed] = redeemKey;
         emit Redeemed(outputKey, msg.sender, redeemKey);
     }
 

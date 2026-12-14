@@ -25,6 +25,9 @@ interface ISignetRelay {
 /// - `sats` and `deposit` say what was shown to the relay, once. Before relying on a claim, and before a lock is
 ///   opened for one, check on Bitcoin itself that the payment is there and unspent.
 ///
+/// A pool over these locks does not use the claim: `show` takes any number of payments to a lock, each once, and reads
+/// the account each is for from an OP_RETURN in the same transaction (see `PraxisPool`).
+///
 /// How deep a payment must be, and for how long that depth must have been on the relay, are fixed at deploy:
 /// - `CONFIRMATIONS` blocks must sit on top of the payment's block.
 /// - The `CONFIRMATIONS`-th of them must have been noted here (`note` or `advance`) at least `DELAY` Ethereum blocks
@@ -50,6 +53,9 @@ contract PraxisLocks {
         bytes32 redeemKey; // x-only key named by the burn; written once
     }
 
+    /// the first six bytes of the data of a payment's OP_RETURN: `PXMINT`
+    bytes6 internal constant MINT_TAG = "PXMINT";
+
     /// the least depth a deploy on Ethereum takes
     uint256 public constant MAINNET_CONFIRMATIONS = 6;
 
@@ -70,6 +76,8 @@ contract PraxisLocks {
     mapping(bytes32 blockHash => uint256) public seenAt;
     /// the header last noted at each height of Bitcoin's chain
     mapping(uint256 height => bytes32 blockHash) public notedAt;
+    /// the payments `show` has taken, by `keccak256(abi.encode(txid, vout))`: each pays once
+    mapping(bytes32 paymentId => bool) public shown;
 
     event Published(bytes32 indexed outputKey, address indexed maker, bytes header, bytes shares, string uri);
     event Reserved(bytes32 indexed outputKey, address indexed by);
@@ -89,6 +97,8 @@ contract PraxisLocks {
     error Shallow();
     error Unknown();
     error TooSoon();
+    error NoMint();
+    error AlreadyShown();
 
     constructor(ISignetRelay relay_, uint256 confirmations_, uint256 delay_, address reserver_) {
         if (confirmations_ == 0) revert Zero();
@@ -167,6 +177,53 @@ contract PraxisLocks {
         Lock storage l = locks[outputKey];
         if (l.reserver != msg.sender) revert NotReserver();
         if (l.deposit != 0) revert AlreadyClaimed();
+        bytes32 txid = _verified(newHeaders, headers, height, rawTx, proof, index);
+        uint64 sats = _paid(rawTx, vout, outputKey);
+
+        l.holder = msg.sender;
+        l.sats = sats;
+        l.deposit = txid;
+        emit Claimed(outputKey, msg.sender, sats, txid, height);
+    }
+
+    /// Show a payment to a lock the caller reserved, for a pool that mints for every payment shown: the payment must
+    /// carry, in the same transaction, one OP_RETURN naming who it is for. Only `RESERVER` (the pool) may call, and each
+    /// payment (txid and output) is shown once. Nothing else is recorded here: the pool keeps what each payment minted.
+    /// The arguments are those of `claim`.
+    /// @return paymentId `keccak256(abi.encode(txid, vout))`
+    /// @return sats the value of output `vout`
+    /// @return to the 20 bytes after the tag of the transaction's OP_RETURN (`PXMINT`, then 20 bytes, then optionally 32)
+    /// @return ref the optional 32 bytes after them, or zero
+    function show(
+        bytes32 outputKey,
+        bytes calldata newHeaders,
+        bytes calldata headers,
+        uint256 height,
+        bytes calldata rawTx,
+        bytes32[] calldata proof,
+        uint256 index,
+        uint256 vout
+    ) external returns (bytes32 paymentId, uint64 sats, address to, bytes32 ref) {
+        if (RESERVER == address(0) || msg.sender != RESERVER || locks[outputKey].reserver != msg.sender) {
+            revert NotReserver();
+        }
+        bytes32 txid = _verified(newHeaders, headers, height, rawTx, proof, index);
+        sats = _paid(rawTx, vout, outputKey);
+        (to, ref) = _memo(rawTx);
+        paymentId = keccak256(abi.encode(txid, vout));
+        if (shown[paymentId]) revert AlreadyShown();
+        shown[paymentId] = true;
+    }
+
+    /// the transaction `rawTx` is in a block on the relay's chain, deep enough and waited for: its txid
+    function _verified(
+        bytes calldata newHeaders,
+        bytes calldata headers,
+        uint256 height,
+        bytes calldata rawTx,
+        bytes32[] calldata proof,
+        uint256 index
+    ) private returns (bytes32 txid) {
         if (newHeaders.length != 0) relay.advanceTip(newHeaders);
         bytes32 root = relay.verifyBlock(headers, height, CONFIRMATIONS);
         if (DELAY != 0) {
@@ -176,14 +233,8 @@ contract PraxisLocks {
 
         // an inner node of the tree is 64 bytes and must not pass for a transaction
         if (rawTx.length <= 64) revert BadTx();
-        bytes32 txid = _hash(rawTx);
+        txid = _hash(rawTx);
         if (_climb(txid, proof, index) != root) revert NotInBlock();
-        uint64 sats = _paid(rawTx, vout, outputKey);
-
-        l.holder = msg.sender;
-        l.sats = sats;
-        l.deposit = txid;
-        emit Claimed(outputKey, msg.sender, sats, txid, height);
     }
 
     function transfer(bytes32 outputKey, address to) external {
@@ -240,6 +291,29 @@ contract PraxisLocks {
         (uint256 n, uint256 s) = _varint(t, o + 8);
         if (n != 34 || bytes2(t[s:s + 2]) != 0x5120 || bytes32(t[s + 2:s + 34]) != outputKey) revert NotPaid();
         return uint64(_little(t, o, 8));
+    }
+
+    /// The one output of `t` that is an OP_RETURN with the mint tag: script `6a`, a direct push of 26 bytes or 58,
+    /// `PXMINT`, 20 bytes for `to`, and with 58 a further 32 bytes for `ref`. Reverts unless there is exactly one, and
+    /// its `to` is not zero.
+    function _memo(bytes calldata t) private pure returns (address to, bytes32 ref) {
+        (uint256 inputs, uint256 p) = _varint(t, 4);
+        for (uint256 i; i < inputs; ++i) {
+            (uint256 len, uint256 q) = _varint(t, p + 36);
+            p = q + len + 4;
+        }
+        (uint256 outputs, uint256 o) = _varint(t, p);
+        uint256 found;
+        for (uint256 i; i < outputs; ++i) {
+            (uint256 n, uint256 s) = _varint(t, o + 8);
+            if ((n == 28 || n == 60) && t[s] == 0x6a && uint8(t[s + 1]) == n - 2 && bytes6(t[s + 2:s + 8]) == MINT_TAG) {
+                ++found;
+                to = address(bytes20(t[s + 8:s + 28]));
+                ref = n == 60 ? bytes32(t[s + 28:s + 60]) : bytes32(0);
+            }
+            o = s + n;
+        }
+        if (found != 1 || to == address(0)) revert NoMint();
     }
 
     function _varint(bytes calldata t, uint256 p) private pure returns (uint256 value, uint256 next) {
