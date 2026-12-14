@@ -68,10 +68,12 @@ class Stream:
     """One fresh streaming entry over the measured kernels, WHIR tail and closing module."""
 
     def __init__(self, node, build, fixture, measured):
-        self.node = node
+        self.node = node; self.fixture_dir = str(fixture)
         two = json.load(open(measured))
         manifest = json.load(open(Path(build) / 'native.json'))
-        self.layout = manifest['two_step']; assert self.layout['abi'] == 'begin-steps-v3'
+        self.layout = manifest['two_step']; assert self.layout['abi'] in ('begin-steps-v3', 'begin-steps-v4-dfs', 'begin-steps-v5-merged', 'begin-steps-v5-merged-dfs')
+        self.dfs = self.layout['abi'].endswith('dfs'); self._payloads = {}
+        self.first = 1 if self.layout.get('merge_first') else 0   # the first step is run inside begin
         self.steps = self.layout['steps']; self.n = len(self.steps)
         m = json.load(open(Path(fixture) / 'compiled/program.json'))
         self.program = m; self.meta = m['metadata']
@@ -97,10 +99,37 @@ class Stream:
     def _begin_data(self, p, d, transport, blank):
         if blank: wire = begin_wire(bytes(p), self.layout, self.nf, self.nh, transport)
         else: wire = encode_zero_runs(bytes(p), self.nf, self.nh, 8) if transport else bytes(p)
+        if self.first:
+            return self.begin_with_chunk(wire, d, self.chunk(p, 0))
         return sel('begin(bytes,bytes32)') + word(64) + d + word(len(wire)) + pad(wire)
 
+    @staticmethod
+    def begin_with_chunk(wire, d, chunk):
+        """begin of a merged build: the wire, then the first step's chunk."""
+        return sel('begin(bytes,bytes32,bytes)') + word(96) + d + word(96 + 32 + len(pad(wire))) + word(len(wire)) + pad(wire) + word(len(chunk)) + pad(chunk)
+
+    def begin_state(self, ret):
+        """The state begin returns: index 0, or index 1 when begin also ran the first step."""
+        return self.state_of(ret, self.first)
+
+    def payloads(self, p):
+        """Depth-first payloads of a packet (cached); None when the encoder refuses it (a root or a replay that does not hold)."""
+        key = kh(bytes(p))
+        if key not in self._payloads:
+            import dfs_transport
+            if not hasattr(self, '_dfs_load'): self._dfs_load = dfs_transport.load(Path(self.fixture_dir))
+            module, manifest, c = self._dfs_load
+            try: self._payloads[key] = dfs_transport.segment_payloads(c, manifest, bytes(p), self.digest, self.layout)[0]
+            except (ValueError, IndexError, AssertionError, KeyError): self._payloads[key] = None
+        return self._payloads[key]
+
     def chunk(self, p, k):
-        try: return chunk_bytes(bytes(p), self.layout, k, self.nf)
+        try:
+            if self.dfs:
+                pay = self.payloads(p)
+                if pay is None: return b''
+                return chunk_bytes(bytes(p), self.layout, k, self.nf, pay.get(k))
+            return chunk_bytes(bytes(p), self.layout, k, self.nf)
         except (ValueError, IndexError): return b''
 
     @staticmethod
@@ -134,8 +163,8 @@ class Stream:
             ok, out = node.call(self.entry, data, sender=sender(-1))
             rec = node.send(self.entry, data, sender=sender(-1)); assert int(rec['status'], 16) == int(ok), ('begin call/tx disagree', out)
             if not ok: return 'begin', out
-            st = self.state_of(out, 0)
-            for k in range(self.n):
+            st = self.begin_state(out)
+            for k in range(self.first, self.n):
                 data = self.step_data(k, st, self.chunk(p, k))
                 ok, out = node.call(self.entry, data, sender=sender(k))
                 rec = node.send(self.entry, data, sender=sender(k)); assert int(rec['status'], 16) == int(ok), ('step call/tx disagree', k, out)

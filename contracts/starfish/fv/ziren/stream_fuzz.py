@@ -25,7 +25,7 @@ NSEQ = int(sys.argv[6]) if len(sys.argv) > 6 else 200
 SEQ = int(sys.argv[7]) if len(sys.argv) > 7 else 12
 SEED = int(sys.argv[8]) if len(sys.argv) > 8 else 20261208
 OUT = Path(OUT); OUT.mkdir(parents=True, exist_ok=True)
-node = Node(RPC); S = Stream(node, B, W, MEAS); N = S.n
+node = Node(RPC); S = Stream(node, B, W, MEAS); N = S.n; F = S.first
 assert len(node.accounts) >= 4
 pk, dg, nf = S.packet, S.digest, S.nf
 rng = random.Random(SEED)
@@ -70,19 +70,19 @@ for seq in range(NSEQ):
                 rec = node.send(S.entry, data, sender=sender); status = int(rec['status'], 16)
                 assert status == int(ok)
                 if status:
-                    st = S.state_of(out, 0); lin = (('good' if data in good_begin else name),) if d == dg else ('other-digest',)
-                    recorded[(0, st)] = lin; seen.append((0, st, lin))
+                    st = S.begin_state(out); lin = (('good' if data in good_begin else name),) if d == dg else ('other-digest',)
+                    recorded[(F, st)] = lin; seen.append((F, st, lin))
                 history.append(('begin', name, d == dg, sender, status))
             elif r < 0.9:
                 if rng.random() < 0.7:
                     k, st, lin = rng.choice(seen)
                 else:
-                    k0, st0, lin = rng.choice(seen); k = rng.randrange(N); st = st0
+                    k0, st0, lin = rng.choice(seen); k = rng.randrange(F, N); st = st0
                     if rng.random() < 0.5:
                         q = bytearray(st0); q[rng.randrange(len(q))] ^= 1 << rng.randrange(8); st = bytes(q); lin = ('tampered',)
                     if len(st) != S.steps[k]['state_bytes']:
                         st = (st + bytes(S.steps[k]['state_bytes']))[:S.steps[k]['state_bytes']]; lin = ('resized',)
-                cs = rng.choice(list(src)); ck = k if rng.random() < 0.8 else rng.randrange(N)
+                cs = rng.choice(list(src)); ck = k if rng.random() < 0.8 else rng.randrange(F, N)
                 chunk = S.chunk(src[cs], ck)
                 data = S.step_data(k, st, chunk)
                 ok, out = node.call(S.entry, data, sender=sender)
@@ -97,7 +97,7 @@ for seq in range(NSEQ):
                     if k + 1 < N:
                         nst = S.state_of(out, k + 1); recorded[(k + 1, nst)] = plin; seen.append((k + 1, nst, plin))
                     else:
-                        honest = plin[0] == 'good' and len(plin) == N + 1 and all(c == 'good' and ci == i for i, (c, ci) in enumerate(plin[1:]))
+                        honest = plin[0] == 'good' and len(plin) == N - F + 1 and all(c == 'good' and ci == i for i, (c, ci) in enumerate(plin[1:], start=F))
                         if not honest:
                             violations.append(('final step succeeded on a non-honest lineage', seq, t, plin)); print('VIOLATION lineage', plin, flush=True)
             else:

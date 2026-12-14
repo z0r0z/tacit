@@ -26,6 +26,7 @@ case $what in
   fuzz) nice -n 15 python3 stream_fuzz.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "$WORK/fuzz" "$@" ;;
   mut) nice -n 15 python3 whir_mut.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "${SOLC:?}" "$WORK/mut" "$@" ;;
   wire) nice -n 15 python3 wire_scan.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "$WORK/wire" ;;
+  dfsmut) nice -n 15 python3 dfs_chunk_mut.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "$@" ;;
   pins) nice -n 15 python3 pins.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" ;;
-  *) echo "diff, fuzz, mut or pins"; exit 2 ;;
+  *) echo "diff, fuzz, mut, wire, dfsmut or pins"; exit 2 ;;
 esac

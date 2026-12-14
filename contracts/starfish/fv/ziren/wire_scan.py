@@ -16,21 +16,21 @@ shard, shards = map(int, os.environ.get('SHARD', '0/1').split('/')); bit = int(o
 node = Node(RPC); S = Stream(node, B, W, MEAS)
 data = S.begin_data(S.packet, S.digest)
 ok, out = node.call(S.entry, data); assert ok
-honest = S.state_of(out, 0)
+honest = S.begin_state(out)
 WIRE0 = 4 + 96   # selector, offset, digest, length
 log = open(OUT / f'wire-{shard}.jsonl', 'a'); t0 = time.time(); acc = 0
 for n, i in enumerate(range(WIRE0 + shard, len(data), shards)):
     q = bytearray(data); q[i] ^= 1 << bit; q = bytes(q)
     ok, out = node.call(S.entry, q)
     if not ok: continue
-    acc += 1; st = S.state_of(out, 0)
+    acc += 1; st = S.begin_state(out)
     row = dict(byte=i - WIRE0, same_state=st == honest, same_but_running_hash=st[:32] + st[64:] == honest[:32] + honest[64:])
     # Drive it: begin as a transaction, then every step with the honest chunks.
     s = node.snapshot()
     try:
         assert int(node.send(S.entry, q)['status'], 16) == 1
         cur = st; stage = 'accepted'
-        for k in range(S.n):
+        for k in range(S.first, S.n):
             d = S.step_data(k, cur, S.chunk(S.packet, k)); ok2, o2 = node.call(S.entry, d)
             if not ok2: stage = f'step{k}: {o2}'; break
             assert int(node.send(S.entry, d)['status'], 16) == 1
