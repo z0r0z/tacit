@@ -41,14 +41,21 @@ contract TacitV2CallsForkTest is Test {
     bytes32 constant DAI = bytes32(uint256(3));
 
     TacitV2Calls router;
-    address user = makeAddr("user");
-    address refundTo = makeAddr("refundTo");
-    address keeper = makeAddr("keeper");
+    /// Addresses of keys fixed here, checked on the fork to hold no code and no ether: `makeAddr("user")` is a real mainnet account with an
+    /// EIP-7702 delegation that sweeps what it receives, which made an earlier version of this test read a zero balance.
+    address user = vm.addr(0xC0FFEE01);
+    address refundTo = vm.addr(0xC0FFEE02);
+    address keeper = vm.addr(0xC0FFEE03);
 
     function setUp() public {
         if (block.chainid != 1) {
             vm.skip(true);
             return;
+        }
+        address[3] memory who = [user, refundTo, keeper];
+        for (uint256 k; k < 3; ++k) {
+            require(who[k].code.length == 0 && who[k].balance == 0, "the test's own account holds code or ether on this chain");
+            require(IErc20(DAI_TOKEN).balanceOf(who[k]) == 0, "the test's own account holds DAI on this chain");
         }
         router = new TacitV2Calls(ICallsCore(CORE));
     }
