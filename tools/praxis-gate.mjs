@@ -38,6 +38,7 @@
 //   pool-state   --pool 0x.. [--of 0x..] [--output-key <32 bytes>]
 //
 // Common: --rpc <url> --key <file> [--key-name <NAME>] [--esplora <url>] [--chain-id 11155111]
+//   --hrp <tb|bc|bcrt, tb> the Bitcoin network's address prefix, for the history of a lock's output key.
 //   The key file holds the 0x private key alone, or, with --key-name, is an env file with a NAME=0x... line.
 //   --key-from-env <NAME> takes the key from that environment variable instead, for a scheduled run with no key on disk.
 import { readFileSync } from 'node:fs';
@@ -49,6 +50,7 @@ import {
   shareData, listSeedData, headerData, returnedBytes, witnessAddress,
 } from '../dapp/praxis/signet/gate.js';
 import { taprootAddress, verifyShare } from './praxis-signet.mjs';
+import { checkPoolDates, checkEtchSymbol, checkHrp } from './praxis-pool-checks.mjs';
 
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(sha256, key, concatBytes(...m));
 
@@ -256,7 +258,7 @@ async function poolDeploy() {
     // (factory, locks, size, makers offset, gateVkey, uint64[9], listClose, horizon, perDay) then the makers array;
     // the locks word is filled in below, once the locks contract's address is known
     const dates = [BigInt(arg('list-close')), BigInt(arg('horizon')), BigInt(arg('per-day'))];
-    if (dates[0] * 1000n <= BigInt(Date.now()) || dates[1] <= dates[0] || dates[2] < 1n) throw new Error('--list-close, --horizon and --per-day do not fit');
+    checkPoolDates({ listClose: dates[0], horizon: dates[1], perDay: dates[2], nowMs: Date.now() });
     initCode = code + word(factory) + 'LOCKS' + word(size) + word(32 * 17) + word(vkey) + words.map(word).join('')
       + dates.map(word).join('') + word(makers.length) + makers.map(word).join('');
   } else {
@@ -271,6 +273,7 @@ async function poolDeploy() {
   // takes it up. A canonical factory's token and the pool do not fit one transaction under Sepolia's 16,777,216 gas cap.
   // The symbol must be the pool's own (PraxisPool's SYMBOL), or the pool etches another token after all.
   const etch = arg('etch-first', '');
+  checkEtchSymbol(etch);
   const etchFor = async (at) => {
     if (!etch) return;
     // etchCanonical(address etcher, bytes32 salt, address minter, string symbol, uint8 decimals, bytes32 cid)
@@ -324,7 +327,7 @@ const lockOf = async (gate, key) => parseLock(await call(gate, encodeCall(SELECT
 const keyArg = () => arg('output-key').replace(/^0x/, '').toLowerCase();
 // --wsh: a P2WSH lock (PraxisWshLocks), named by its witness script's hash, not a taproot key
 const PREFIX = has('wsh') ? '0020' : '5120';
-const history = async (key) => chain.address(witnessAddress('tb', has('wsh') ? 0 : 1, hexToBytes(key)));
+const history = async (key) => chain.address(witnessAddress(checkHrp(arg('hrp', 'tb')), has('wsh') ? 0 : 1, hexToBytes(key)));
 
 const seedArg = () => {
   const s = arg('seed').replace(/^0x/, '').toLowerCase();
