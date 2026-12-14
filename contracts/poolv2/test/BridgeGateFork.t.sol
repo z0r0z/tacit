@@ -67,7 +67,9 @@ contract ForkGateScript is DeployBridgeGate {
     }
 
     function envNum(string memory name, uint256 dflt) public view override returns (uint256) {
-        return keccak256(bytes(name)) == keccak256("GATE_CONFIRMATIONS") ? confs : dflt;
+        bytes32 n = keccak256(bytes(name));
+        if (n == keccak256("GATE_ETH_GENESIS_TIME")) return 1655733600; // Sepolia's; the test also reads the gate on another chain id
+        return n == keccak256("GATE_CONFIRMATIONS") ? confs : dflt;
     }
 
     function sp1VerifierPin() public view override returns (address) {

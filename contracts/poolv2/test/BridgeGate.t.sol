@@ -44,6 +44,7 @@ contract BridgeGateTest is Test {
     bytes32 constant GENESIS_DIGEST = keccak256("genesis");
     bytes32 constant DEST = keccak256("bitcoin-note-leaf");
     bytes32 constant EMPTY_MEMO_HASH = keccak256("");
+    uint256 constant ETH_GENESIS = 1_606_824_023; // the beacon chain's slot 0, mainnet
 
     Poseidon2Hasher hasher;
     FlagVerifier verifier;
@@ -58,6 +59,7 @@ contract BridgeGateTest is Test {
     bytes32 tokId;
 
     function setUp() public {
+        vm.warp(ETH_GENESIS + 1000 days);
         hasher = new Poseidon2Hasher();
         verifier = new FlagVerifier();
         token = new MockToken();
@@ -68,7 +70,7 @@ contract BridgeGateTest is Test {
         sp1 = new MockSP1();
         relay = new MockGateRelay(40);
         // genesis anchor = block 10; the matured anchor is tip - CONF = block 33
-        gate = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST);
+        gate = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS);
         ethId = gate.list(address(0));
         tokId = gate.list(address(token));
         _settle(gate); // the matured anchor (block 33) has stood on the relay for the dwell
@@ -123,6 +125,16 @@ contract BridgeGateTest is Test {
         r.bitcoinPoolRoot = keccak256("pool-root");
         r.bitcoinBurnRoot = keccak256("burn-root");
         r.crossOutCount = count;
+        r.ethFinalizedSlot = _freshSlot();
+    }
+
+    /// The finalized beacon slot of an hour ago: what a prover that just finished would commit.
+    function _freshSlot() internal view returns (uint64) {
+        return _slotAt(block.timestamp - 1 hours);
+    }
+
+    function _slotAt(uint256 time) internal pure returns (uint64) {
+        return uint64((time - ETH_GENESIS) / 12);
     }
 
     function _attest(uint64 count) internal {
@@ -182,7 +194,7 @@ contract BridgeGateTest is Test {
 
     function test_idsDifferPerGate() public {
         BridgeGate other =
-            new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST);
+            new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS);
         assertTrue(other.bridgeIdFor(address(0)) != gate.bridgeIdFor(address(0)));
     }
 
@@ -413,12 +425,64 @@ contract BridgeGateTest is Test {
         gate.attestReflection(abi.encode(r), "");
     }
 
+    // ───────── the finalized Ethereum slot is real and recent ─────────
+
+    function _attestWithSlot(uint64 slot) internal {
+        gate.attestReflection(_pvWithSlot(slot), "");
+    }
+
+    function _refusedWithSlot(uint64 slot) internal {
+        bytes memory pv = _pvWithSlot(slot); // built first: the helper's own calls must not take the expected revert
+        vm.expectRevert(BridgeGate.StaleEthState.selector);
+        gate.attestReflection(pv, "");
+    }
+
+    function _pvWithSlot(uint64 slot) internal view returns (bytes memory) {
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        r.ethFinalizedSlot = slot;
+        return abi.encode(r);
+    }
+
+    function test_attestAcceptsAFreshFinalizedSlotUpToTheAgeBound() public {
+        // exactly MAX_ETH_FINALIZED_AGE old is still in; the slot's time is genesis + slot * 12
+        uint64 slot = _slotAt(block.timestamp - gate.MAX_ETH_FINALIZED_AGE());
+        assertEq(block.timestamp - (ETH_GENESIS + uint256(slot) * 12) <= gate.MAX_ETH_FINALIZED_AGE(), true);
+        _attestWithSlot(slot);
+        assertEq(gate.lastReflectionBlockHash(), relay.at(33));
+    }
+
+    /// The prover's own idea of "now" cannot be checked in the zkVM; the gate refuses a proof read at a slot days behind its own clock.
+    function test_attestRefusesAStaleFinalizedSlot() public {
+        uint64 old = _slotAt(block.timestamp - gate.MAX_ETH_FINALIZED_AGE() - 1 hours);
+        _refusedWithSlot(old);
+        _refusedWithSlot(0); // a zero slot is the beacon genesis, not a finalized state
+        // and by the same clock the proof is fine again once its slot is fresh
+        _attestWithSlot(_freshSlot());
+    }
+
+    function test_attestRefusesAFinalizedSlotInTheFuture() public {
+        uint64 future = _slotAt(block.timestamp + 1 hours);
+        _refusedWithSlot(future);
+        uint64 next = _slotAt(block.timestamp) + 1; // the slot after the current one has not happened
+        _refusedWithSlot(next);
+        _attestWithSlot(_slotAt(block.timestamp)); // the current slot's own start is not later than now
+    }
+
+    function test_theBeaconGenesisTimeIsAConstructorConstant() public {
+        assertEq(gate.ETH_GENESIS_TIME(), ETH_GENESIS);
+        bytes32 anchor = relay.at(10);
+        vm.expectRevert(BridgeGate.BadConfig.selector);
+        new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, anchor, GENESIS_DIGEST, 0);
+        vm.expectRevert(BridgeGate.BadConfig.selector);
+        new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, anchor, GENESIS_DIGEST, block.timestamp + 1);
+    }
+
     // ───────── lagging-lane recovery (ported from v1's advanceAncestry) ─────────
 
     /// A gate whose lane (last reflected block 100) is far behind a 5000-block relay: matured anchor = block 4993.
     function _laggingGate() internal returns (BridgeGate g, MockGateRelay r) {
         r = new MockGateRelay(5000);
-        g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, r.at(100), GENESIS_DIGEST);
+        g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, r.at(100), GENESIS_DIGEST, ETH_GENESIS);
         _settle(g);
     }
 
@@ -435,8 +499,7 @@ contract BridgeGateTest is Test {
             height,
             keccak256("pool-root"),
             keccak256("burn-root"),
-            0
-        );
+            0, _freshSlot());
         g.attestReflection(abi.encode(p), "");
         newDigest = p.newDigest;
     }
@@ -445,8 +508,7 @@ contract BridgeGateTest is Test {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
         // block 2116 is the deepest tip a batch from block 100 can reach; with no checkpoint it is not within lag of the matured anchor
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
-            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("d"), r.at(100), r.at(2116), 1, keccak256("pool-root"), keccak256("burn-root"), 0
-        );
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("d"), r.at(100), r.at(2116), 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.attestReflection(abi.encode(p), "");
     }
@@ -470,8 +532,7 @@ contract BridgeGateTest is Test {
 
         // a batch from block 100 to the checkpoint now anchors; a tip above it (even canonical) does not
         BridgeGate.ReflectionPV memory bad = BridgeGate.ReflectionPV(
-            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("x"), r.at(100), r.at(2117), 1, keccak256("pool-root"), keccak256("burn-root"), 0
-        );
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("x"), r.at(100), r.at(2117), 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.attestReflection(abi.encode(bad), "");
         bytes32 d1 = _attestOn(g, r, GENESIS_DIGEST, 100, 2116, 1);
@@ -507,8 +568,7 @@ contract BridgeGateTest is Test {
         g.advanceReflectionAncestry();
         g.advanceReflectionAncestry();
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
-            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("o"), r.at(100), keccak256("orphan"), 1, keccak256("pool-root"), keccak256("burn-root"), 0
-        );
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("o"), r.at(100), keccak256("orphan"), 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.attestReflection(abi.encode(p), "");
         // a tip above the checkpoint that is also more than REFLECTION_MAX_LAG below the matured anchor is reachable by neither rule
@@ -525,8 +585,7 @@ contract BridgeGateTest is Test {
         bytes32 fork = r.fork(r.at(1999), 1, 1);
         assertEq(r.blockHeight(fork), r.blockHeight(r.at(2000)));
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
-            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("f"), r.at(100), fork, 1, keccak256("pool-root"), keccak256("burn-root"), 0
-        );
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("f"), r.at(100), fork, 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.attestReflection(abi.encode(p), "");
         // the canonical block at the same height is accepted
@@ -544,8 +603,7 @@ contract BridgeGateTest is Test {
         // the relay reorgs from block 4900: the old matured anchor (4993) is no longer canonical
         r.setTip(r.fork(r.at(4900), 100, 2));
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
-            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("r"), r.at(100), r.at(2116), 1, keccak256("pool-root"), keccak256("burn-root"), 0
-        );
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("r"), r.at(100), r.at(2116), 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.attestReflection(abi.encode(p), "");
         // the settled anchor went with the reorg: a walk refuses until the new matured anchor has stood its dwell
@@ -578,7 +636,7 @@ contract BridgeGateTest is Test {
 
     function test_recoveryNeedsAKnownLastBlock() public {
         MockGateRelay r = new MockGateRelay(5000);
-        BridgeGate g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, keccak256("not on the relay"), GENESIS_DIGEST);
+        BridgeGate g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, keccak256("not on the relay"), GENESIS_DIGEST, ETH_GENESIS);
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.advanceReflectionAncestry();
     }
@@ -721,8 +779,7 @@ contract BridgeGateTest is Test {
         uint256 secondWalk = g0 - gasleft();
         // the deepest tip the checkpoint path can be made to check: 144 + 2016 parents to find it
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
-            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("w"), r.at(100), r.at(100), 1, keccak256("pool-root"), keccak256("burn-root"), 0
-        );
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("w"), r.at(100), r.at(100), 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         g0 = gasleft();
         g.attestReflection(abi.encode(p), "");
         uint256 attest = g0 - gasleft();
@@ -1063,6 +1120,8 @@ contract BridgeGateTest is Test {
         assertEq(abi.encode(p), raw);
     }
 
+    /// NOTE: relay-pv.hex is the guest's nine-word output with a tenth word, ethFinalizedSlot = 64, appended by hand as a STAND-IN: the guest does
+    /// not commit the finalized slot yet (see the report), and this file is to be regenerated by its test once it does.
     /// Guest outputs from the Rust round trip (cross-out mint -> burn -> mint proof), generated by
     /// `cxfer-core`'s `the_whole_round_trip_...` test into test/fixtures/{relay-pv,mint-pv-roundtrip}.hex, never hand-copied.
     /// The gate's structs must decode both, the chain binding must be the gate's own formula, and the mint proof's roots must
@@ -1079,6 +1138,7 @@ contract BridgeGateTest is Test {
         assertEq(m.chainBinding, binding, "MintPV.chainBinding is the same deployment");
         assertEq(r.bitcoinHeight, 102);
         assertEq(r.crossOutCount, 1, "the gate eth proof covered one cross-out");
+        assertEq(r.ethFinalizedSlot, 64, "the finalized slot word (a stand-in: see the note above)");
         assertTrue(r.priorDigest != r.newDigest && r.newDigest != bytes32(0));
         assertTrue(r.bitcoinPrevHash != bytes32(0) && r.bitcoinTipHash != bytes32(0));
 

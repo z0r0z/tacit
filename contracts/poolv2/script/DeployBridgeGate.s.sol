@@ -23,6 +23,9 @@ import {ICreateX} from "./DeployPoolV2.s.sol";
 ///           digest        GATE_GENESIS_DIGEST: GateScan::genesis_at(height of the anchor).digest(), from the Rust tool in cxfer-core
 ///                         (examples/gate_genesis.rs). No default. The script recomputes it (genesisDigestAt) from the genesis state's fixed
 ///                         roots and the anchor's height on the relay, and refuses a different value.
+///           eth genesis   GATE_ETH_GENESIS_TIME: the Unix time of the Ethereum beacon chain's slot 0, which the gate turns a proof's finalized slot
+///                         into a time with. Mainnet, Sepolia, Holesky and Hoodi have it built in (an env value may only repeat it); any other
+///                         chain (anvil) names it. It may not be later than the chain's latest block.
 ///           confirmations GATE_CONFIRMATIONS (at most MAX_REFLECTION_CONFIRMATIONS). On a test chain the default is 6 and any value is
 ///                         taken; anywhere else the default is 24 and the floor is 12, because the gate's cursor never moves back: a
 ///                         Bitcoin reorg deeper than the confirmations, after an attestation landed on the losing branch, halts it for good.
@@ -122,6 +125,7 @@ contract DeployBridgeGate is Script {
         uint256 confirmations;
         bytes32 anchor;
         bytes32 digest;
+        uint256 ethGenesisTime;
         bool mocks;
     }
 
@@ -178,6 +182,15 @@ contract DeployBridgeGate is Script {
         return keccak256(got) == keccak256(want);
     }
 
+    /// Beacon-chain genesis time of the chains the script knows (zero for any other).
+    function ethGenesisTimeOf(uint256 id) public pure returns (uint256) {
+        if (id == 1) return 1606824023;
+        if (id == 11155111) return 1655733600;
+        if (id == 17000) return 1695902400;
+        if (id == 560048) return 1742213400;
+        return 0;
+    }
+
     function isTestChain(uint256 id) public pure returns (bool) {
         return id == 11155111 || id == 17000 || id == 560048 || id == 31337;
     }
@@ -223,6 +236,12 @@ contract DeployBridgeGate is Script {
         w.pool = envAddr("GATE_POOL", predictPool(deployer, tag));
         require(w.pool.code.length != 0, "the pool is not on this chain (deploy pool v2 first, or set GATE_POOL)");
         require(ShieldedPoolV2(w.pool).assetOfToken(address(0)) != 0, "the pool does not list ETH: not a pool v2");
+
+        uint256 known = ethGenesisTimeOf(block.chainid);
+        // a mock gate on an unlisted test chain (anvil) takes mainnet's: its proofs are not read
+        w.ethGenesisTime = envNum("GATE_ETH_GENESIS_TIME", known != 0 ? known : (w.mocks ? ethGenesisTimeOf(1) : 0));
+        require(known == 0 || w.ethGenesisTime == known, "GATE_ETH_GENESIS_TIME is not this chain's beacon genesis time");
+        require(w.ethGenesisTime != 0 && w.ethGenesisTime <= block.timestamp, "GATE_ETH_GENESIS_TIME must be set, and not later than now");
 
         bool live = !isTestChain(block.chainid);
         w.confirmations = envNum("GATE_CONFIRMATIONS", live ? LIVE_DEFAULT_CONFIRMATIONS : 6);
@@ -326,7 +345,8 @@ contract DeployBridgeGate is Script {
                 IGateRelay(w.headerRelay),
                 w.confirmations,
                 w.anchor,
-                w.digest
+                w.digest,
+                w.ethGenesisTime
             )
         );
     }
@@ -343,6 +363,7 @@ contract DeployBridgeGate is Script {
         require(address(g.HEADER_RELAY()) == w.headerRelay, "gate HEADER_RELAY");
         require(g.REFLECTION_CONFIRMATIONS() == w.confirmations, "gate REFLECTION_CONFIRMATIONS");
         require(g.CHAIN_BINDING() == keccak256(abi.encodePacked(block.chainid, gate)), "gate CHAIN_BINDING");
+        require(g.ETH_GENESIS_TIME() == w.ethGenesisTime, "gate ETH_GENESIS_TIME");
         // The genesis is storage, not an immutable: a gate this run just landed must stand at it. A gate found already landed may have
         // attested since, so it is judged by its code and immutables only (its genesis is in the deploy transaction's arguments).
         if (fresh) {
@@ -360,6 +381,7 @@ contract DeployBridgeGate is Script {
         console2.log("sp1 verifier", w.sp1Verifier);
         console2.log("header relay", w.headerRelay);
         console2.log("confirmations", w.confirmations);
+        console2.log("eth genesis time", w.ethGenesisTime);
         console2.log("genesis anchor");
         console2.logBytes32(w.anchor);
         console2.log("genesis digest");

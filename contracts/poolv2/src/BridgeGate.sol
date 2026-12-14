@@ -48,6 +48,7 @@ contract BridgeGate {
         bytes32 bitcoinPoolRoot; // marked canonical: a mint proves burned-note membership against a known pool root
         bytes32 bitcoinBurnRoot; // the bridge-burn set a mint proves membership against
         uint64 crossOutCount; // cross-outs the reflection folded (a prefix of the gate's log): at most the live count, never below the last attested one
+        uint64 ethFinalizedSlot; // the finalized Ethereum beacon slot the folded cross-outs were read at: not in the future, not older than MAX_ETH_FINALIZED_AGE
     }
 
     struct Mint {
@@ -96,6 +97,13 @@ contract BridgeGate {
     /// never reflect. Two days outlasts a prover or relay outage and a lagging-lane recovery; and anyone can attest, so a stale lane is
     /// revived by one proof, never locked. Burns an attestation already recorded still mint (`bridgeMint` needs no new attestation).
     uint256 public constant MAX_LANE_STALE = 14_400;
+    /// Seconds per beacon slot, and the most a proof's finalized Ethereum slot may trail the block it lands in (two days). The Ethereum-reflection
+    /// guest runs in a zkVM with no clock: the slot it treats as "now" is a prover input it can only check against the sync committee's own
+    /// signatures, so a prover holding old committee data could fold cross-outs as of a long-gone slot. The guest commits the finalized slot
+    /// it proved and the gate bounds it against its own clock here. A proof that is hours old is fine; one from days ago is refused, and a
+    /// fresh one is always available from any prover.
+    uint256 public constant SECONDS_PER_SLOT = 12;
+    uint256 public constant MAX_ETH_FINALIZED_AGE = 2 days;
 
     // ─────────────────────────── immutables ───────────────────────────
 
@@ -106,6 +114,8 @@ contract BridgeGate {
     IGateRelay public immutable HEADER_RELAY;
     uint256 public immutable REFLECTION_CONFIRMATIONS;
     bytes32 public immutable CHAIN_BINDING;
+    /// Unix time of the Ethereum beacon chain's slot 0 (a constant of the chain: mainnet 1606824023).
+    uint256 public immutable ETH_GENESIS_TIME;
 
     // ─────────────────────────── storage ───────────────────────────
     // Slots 0..3 are read by the Ethereum-reflection guest (storage proofs); do not reorder. Tested in BridgeGate.t.sol.
@@ -183,6 +193,7 @@ contract BridgeGate {
     error BadMemo();
     error ZeroSteps();
     error LaneStale();
+    error StaleEthState();
 
     modifier locked() {
         if (_locked) revert Locked();
@@ -199,13 +210,16 @@ contract BridgeGate {
         IGateRelay headerRelay_,
         uint256 reflectionConfirmations_,
         bytes32 genesisAnchor_,
-        bytes32 genesisDigest_
+        bytes32 genesisDigest_,
+        uint256 ethGenesisTime_
     ) {
         if (
             address(pool_) == address(0) || address(sp1Verifier_) == address(0) || address(headerRelay_) == address(0)
         ) revert ZeroAddress();
         if (relayVKey_ == 0 || mintVKey_ == 0 || genesisAnchor_ == 0 || genesisDigest_ == 0) revert BadConfig();
         if (reflectionConfirmations_ == 0 || reflectionConfirmations_ > MAX_REFLECTION_CONFIRMATIONS) revert BadConfig();
+        if (ethGenesisTime_ == 0 || ethGenesisTime_ > block.timestamp) revert BadConfig();
+        ETH_GENESIS_TIME = ethGenesisTime_;
         POOL = pool_;
         SP1_VERIFIER = sp1Verifier_;
         RELAY_VKEY = relayVKey_;
@@ -292,6 +306,10 @@ contract BridgeGate {
         // landed since are not in it. It covers a prefix of the log: never fewer than the last attestation (the lane
         // does not go backwards) and never more than exist.
         if (r.crossOutCount < attestedCrossOutCount || r.crossOutCount > crossOutCount) revert CrossOutCountMismatch();
+        // The finalized slot the proof read the cross-outs at is a real, recent one: its time (never later than now) is at most
+        // MAX_ETH_FINALIZED_AGE before this block.
+        uint256 slotTime = ETH_GENESIS_TIME + uint256(r.ethFinalizedSlot) * SECONDS_PER_SLOT;
+        if (slotTime > block.timestamp || block.timestamp - slotTime > MAX_ETH_FINALIZED_AGE) revert StaleEthState();
         bytes32 matured = _maturedAnchor();
         _anchor(r.bitcoinPrevHash, r.bitcoinTipHash, _settledAnchor(matured));
 

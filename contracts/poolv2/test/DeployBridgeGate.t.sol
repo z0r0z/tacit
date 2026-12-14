@@ -92,6 +92,8 @@ contract DeployBridgeGateTest is Test {
         sp1.setRefuse(true); // a real verifier refuses an empty proof; the script checks that
         relay = new MockGateRelay(50);
         vm.chainId(31337);
+        vm.warp(1_606_824_023 + 1000 days);
+        script.put("GATE_ETH_GENESIS_TIME", bytes32(uint256(1_606_824_023))); // anvil is not a chain the script knows: it is named
         _env(address(pool), false, address(0), bytes32(0), bytes32(0), address(relay), relay.at(0), keccak256("digest"), 6);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
     }
@@ -241,6 +243,36 @@ contract DeployBridgeGateTest is Test {
         script.wiringFor(deployer, "v1");
     }
 
+    // ───────── the beacon genesis time ─────────
+
+    function test_aChainTheScriptDoesNotKnowMustNameTheBeaconGenesisTime() public {
+        script.put("GATE_ETH_GENESIS_TIME", bytes32(0));
+        vm.expectRevert(bytes("GATE_ETH_GENESIS_TIME must be set, and not later than now"));
+        script.wiringFor(deployer, "v1");
+        script.put("GATE_ETH_GENESIS_TIME", bytes32(block.timestamp + 1));
+        vm.expectRevert(bytes("GATE_ETH_GENESIS_TIME must be set, and not later than now"));
+        script.wiringFor(deployer, "v1");
+        script.put("GATE_ETH_GENESIS_TIME", bytes32(uint256(1_606_824_023)));
+        assertEq(script.wiringFor(deployer, "v1").ethGenesisTime, 1_606_824_023);
+    }
+
+    /// Mainnet, Sepolia, Holesky and Hoodi have their genesis time built in: it is the default, and an env value may only repeat it.
+    function test_aKnownChainHasItsBeaconGenesisTimeBuiltIn() public {
+        uint256[4] memory ids = [uint256(1), 11155111, 17000, 560048];
+        uint256[4] memory times = [uint256(1606824023), 1655733600, 1695902400, 1742213400];
+        for (uint256 i; i < 4; ++i) {
+            vm.chainId(ids[i]);
+            vm.warp(times[i] + 1000 days);
+            script.put("GATE_CONFIRMATIONS", bytes32(0)); // the default for the chain (24 live, 6 test)
+            assertEq(script.ethGenesisTimeOf(ids[i]), times[i]);
+            script.put("GATE_ETH_GENESIS_TIME", bytes32(0));
+            assertEq(script.wiringFor(deployer, "v1").ethGenesisTime, times[i]);
+            script.put("GATE_ETH_GENESIS_TIME", bytes32(times[i] + 1));
+            vm.expectRevert(bytes("GATE_ETH_GENESIS_TIME is not this chain's beacon genesis time"));
+            script.wiringFor(deployer, "v1");
+        }
+    }
+
     // ───────── the genesis digest is the one the Rust tool prints ─────────
 
     /// Values printed by cxfer-core's `GateScan::genesis_at(height).digest()` (the same functions, run natively): the script's recomputation
@@ -317,6 +349,7 @@ contract DeployBridgeGateTest is Test {
         _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 0);
         assertEq(script.wiringFor(deployer, "v1").confirmations, 24);
         vm.chainId(11155111);
+        script.put("GATE_ETH_GENESIS_TIME", bytes32(0)); // Sepolia's is built in
         assertEq(script.wiringFor(deployer, "v1").confirmations, 6);
         // a test chain takes any value
         _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 1);
