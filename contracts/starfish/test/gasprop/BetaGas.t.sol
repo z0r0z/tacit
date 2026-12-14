@@ -7,11 +7,11 @@ import {TacitBlocksV2FixtureTest} from "../TacitBlocksV2Fixture.t.sol";
 import {GasMeter} from "../TacitBlocksV2Gas.t.sol";
 import {TacitBlocksV2Alpha} from "./TacitBlocksV2Alpha.sol";
 
-/// V2.1 against the alpha, on the fixture's four blocks (blocks as the block program makes them): what each landing costs in
+/// The beta contract against the alpha, on the fixture's four blocks (blocks as the block program makes them): what each landing costs in
 /// execution, and what the alpha needs on top of it, the `withdraw` transactions that pay the credits a landing leaves (each its
-/// intrinsic 21,000, its calldata and its execution), which V2.1 pays as it lands. Stub verifiers: the legs' own costs are the
+/// intrinsic 21,000, its calldata and its execution), which the beta contract pays as it lands. Stub verifiers: the legs' own costs are the
 /// same in both and are measured apart. Run with --isolate for storage priced as in a transaction of its own.
-contract V21GasTest is TacitBlocksV2FixtureTest {
+contract BetaGasTest is TacitBlocksV2FixtureTest {
     struct Run {
         uint256[4] land; // `land` execution per block
         uint256[4] withdraws; // the withdraw transactions the block's credits need, in gas, intrinsic included
@@ -92,9 +92,9 @@ contract V21GasTest is TacitBlocksV2FixtureTest {
         }
     }
 
-    function test_gas_v21AgainstTheAlpha() public {
+    function test_gas_betaAgainstTheAlpha() public {
         uint256 snap = vm.snapshotState();
-        Run memory v21 = _run();
+        Run memory beta = _run();
         vm.revertToState(snap);
         address at = address(chain);
         // what `deployCodeTo` does, by type (the artifact lookup by name does not find a file under test/gasprop)
@@ -108,12 +108,12 @@ contract V21GasTest is TacitBlocksV2FixtureTest {
         for (uint256 i; i < 4; ++i) {
             console2.log("block", i + 1);
             console2.log("  alpha: land", alpha.land[i], "+ withdraw txs", alpha.withdraws[i]);
-            console2.log("  v2.1 : land", v21.land[i], "+ withdraw txs", v21.withdraws[i]);
+            console2.log("  beta : land", beta.land[i], "+ withdraw txs", beta.withdraws[i]);
             sumA += alpha.land[i] + alpha.withdraws[i];
-            sumB += v21.land[i] + v21.withdraws[i];
+            sumB += beta.land[i] + beta.withdraws[i];
         }
         console2.log("alpha total (land execution + withdraw transactions)", sumA);
-        console2.log("v2.1  total (land execution + withdraw transactions)", sumB);
+        console2.log("beta  total (land execution + withdraw transactions)", sumB);
         assertLt(sumB, sumA, "the leader pays less to get every block's payouts out");
     }
 }

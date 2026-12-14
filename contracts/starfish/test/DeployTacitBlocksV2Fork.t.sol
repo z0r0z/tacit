@@ -158,7 +158,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
     /// A place of this suite's own: the deployer's salt (its address, a zero byte, eleven bytes of the label's hash) and the address
     /// CreateX's CREATE3 gives it, which holds no code.
     function _scratch(address deployer, string memory label) internal view returns (DeployTacitBlocksV2.Place memory p) {
-        p.salt = bytes32(bytes.concat(bytes20(deployer), bytes1(0), bytes11(keccak256(bytes(string.concat("v21 scratch place ", label))))));
+        p.salt = bytes32(bytes.concat(bytes20(deployer), bytes1(0), bytes11(keccak256(bytes(string.concat("scratch place ", label))))));
         p.addr = ICreateXView(script.CREATEX()).computeCreate3Address(keccak256(abi.encode(bytes32(uint256(uint160(deployer))), p.salt)));
         require(p.addr.code.length == 0, "scratch place: taken");
     }

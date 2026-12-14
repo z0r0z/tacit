@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The alpha contract as deployed on mainnet (origin/starfish-spec 84865cc34), renamed and kept ONLY so the gas tests can measure the
-// V2.1 contract against it. Never deploy it.
+// beta contract against it. Never deploy it.
 pragma solidity 0.8.39;
 
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";

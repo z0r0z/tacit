@@ -48,7 +48,7 @@ contract RevertingVerifyStub is StreamStub {
     }
 }
 
-/// What the V2.1 contract adds around the block: the cheap pre-check (`check`) and the gate that streams through it, the forced
+/// What the beta contract adds around the block: the cheap pre-check (`check`) and the gate that streams through it, the forced
 /// entries' escrow, and the payouts a landing makes.
 contract TacitBlocksV2KTest is TacitBlocksV2Base {
     StreamStub stub;

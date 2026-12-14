@@ -48,7 +48,7 @@ CHAIN_MUTANTS = [
     ("M23", "C5", "skip > done - queueDone || t < uint256(lastLanded) + wait ||", "skip > done - queueDone || t < uint256(lastLanded) + 2 * wait ||", None),
     ("M24", "C1", "        poolWords[0] = w[13];\n        poolWords[1] = w[14];", "        poolWords[0] = w[14];\n        poolWords[1] = w[13];", None),
     ("M25", "C13", "        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);", "        poolWords[1] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);", None),
-    # the obligations of the v21 change set (pushed payouts in land, the forced-entry escrow); M28 to M31 need a harness that posts forced
+    # the obligations of the beta change set (pushed payouts in land, the forced-entry escrow); M28 to M31 need a harness that posts forced
     # entries with FORCE_FEE > 0 (the adversarial harness deploys with 0 and calls force without value), so until then they survive
     ("M26", "C1", "            }\n        }\n        owed[asset][to] += amount;\n        totalOwed[asset] += amount;\n    }",
      "            }\n        }\n    }", None),
