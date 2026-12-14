@@ -221,7 +221,8 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (['refunded', 'rejected', 'aborted', 'lost'].includes(rec.phase)) continue;
       if (rec.phase === 'done' && (recoveredSwaps.has(String(rec.id).toLowerCase()) || rec.stuckRecoveredAt != null)) continue;
       const q = rec.quoteId ? await quoter.get(rec.quoteId) : null;
-      add(quoteClass(q), q ? q.btcValue : (rec.offer && rec.offer.btc && rec.offer.btc.value) || 0);
+      // the class the offer check traced is what the provider really holds; the quote's class is only a bound on it
+      add(rec.lineageClass || quoteClass(q), q ? q.btcValue : (rec.offer && rec.offer.btc && rec.offer.btc.value) || 0);
     }
     return out;
   }

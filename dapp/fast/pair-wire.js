@@ -27,7 +27,7 @@ import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
 import { discoverProviders } from '/fast/discover.js?cb=9034c8a1';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=fd73c20b';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=a6b1363a';
 import { apiFetch } from '/private-route.js?cb=7d5674ec';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 

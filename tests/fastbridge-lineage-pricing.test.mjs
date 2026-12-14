@@ -153,6 +153,29 @@ test('lineage caps reject intake over the configured class exposure', async () =
   assert.equal(clean.status, 200, 'clean TAC is not stuck exposure');
 });
 
+test('a completed swap counts against caps by the class its notes really had, not the default it was quoted at', async () => {
+  // an old client names no class, so it is quoted the conservative pool-exit default; the lock turns out to spend clean TAC
+  const capped = normalizeLineageFees({
+    defaultClass: 'pool-exit', long: { feeBps: 100, flatFee: '0' }, poolExit: { feeBps: 250, flatFee: '0' },
+    caps: { poolExit: String(VALUE), total: String(VALUE) },
+  });
+  const { w, ref } = httpWorld();
+  const payout = VALUE - (VALUE * 250n) / 10000n;
+  w.lEvm.fund(payout, 'lineage-actual-class');
+  w.lEvm.fund(payout, 'lineage-actual-class-next');
+  const s = await serve(w, { config: configFor(w, { quote: { lineageFees: capped }, policy: { screen: async () => ({ class: 'clean' }) } }) });
+  ref.base = s.base;
+  const q = await makeHttpCounter({ base: s.base, fetchImpl: realFetch }).quote(VALUE);
+  assert.equal(q.evmAmount, String(payout), 'priced at the default class');
+  await startSwap(w, q);
+  await w.run(bothDone(w));
+  assert.equal((await w.lp()).lineageClass, 'clean');
+  const info = await call(s.base, 'GET', '/info');
+  assert.equal(info.body.lineagePricing.exposure.poolExit, '0', 'clean TAC the provider holds is not stuck exposure');
+  const next = await call(s.base, 'POST', '/quote', { amount: String(VALUE), lineage: 'pool-exit' });
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+});
+
 let passed = 0, ran = 0;
 const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 for (const [name, fn] of tests) {

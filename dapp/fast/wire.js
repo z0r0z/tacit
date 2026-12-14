@@ -20,7 +20,7 @@ import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cach
 import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=d59ad786';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
 import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=b8965e26';
-import { makeLpService } from '/fastbridge-provider.js?cb=b87be6db';
+import { makeLpService } from '/fastbridge-provider.js?cb=47619f8e';
 import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=6c7da3a4';
 import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
