@@ -565,6 +565,51 @@ contract DeployTacitBlocksV2Test is Test {
         d.checkGenesis(other, dep);
     }
 
+    /// The creation code the chain keeps for `switchTac` is a long `bytes`: its length word is among the slots the genesis check compares,
+    /// its data is not (it lies at keccak256(slot) onward). A deployer's init code (a CREATE3 address commits to none) that stored other
+    /// code of the same length, or flipped one byte of it, would have made `switchTac` mint a different token: the check reads the data
+    /// whole, every word of it, the short last one included.
+    function test_aPlantedTokenCodeInTheChainsStorageIsRefused() public {
+        DeployTacitBlocksV2.Config memory c = _config();
+        DeployTacitBlocksV2.Deployed memory dep = d.deploy(c); // checks genesis itself, and passes
+        address at = address(dep.chain);
+        uint256 length = type(SwitchedTac).creationCode.length;
+        uint256 slot = type(uint256).max;
+        for (uint256 i; i < 80; ++i) {
+            if (vm.load(at, bytes32(i)) == bytes32(length * 2 + 1)) slot = i;
+        }
+        assertTrue(slot != type(uint256).max, "the stored code's length word is among the first 80 slots");
+        uint256 data = uint256(keccak256(abi.encode(slot)));
+        uint256 words = (length + 31) / 32;
+        // the stored bytes are the token's creation code, word for word
+        for (uint256 j; j < words; ++j) {
+            bytes memory want = type(SwitchedTac).creationCode;
+            bytes32 w;
+            assembly {
+                w := mload(add(add(want, 32), mul(j, 32)))
+            }
+            if (length - j * 32 < 32) w &= ~bytes32(type(uint256).max >> (8 * (length - j * 32)));
+            bytes32 got = vm.load(at, bytes32(data + j));
+            if (length - j * 32 < 32) got &= ~bytes32(type(uint256).max >> (8 * (length - j * 32)));
+            assertEq(got, w, "stored word");
+        }
+        d.checkGenesis(c, dep);
+        uint256[3] memory planted = [uint256(0), words / 2, words - 1];
+        for (uint256 k; k < 3; ++k) {
+            uint256 snap = vm.snapshotState();
+            bytes32 old = vm.load(at, bytes32(data + planted[k]));
+            // the length word is untouched: the 80 slots' own compare cannot see it
+            vm.store(at, bytes32(data + planted[k]), old ^ bytes32(uint256(1) << 255));
+            vm.expectRevert(bytes("chain: stored token code is not this compile's SwitchedTac creation code"));
+            d.checkGenesis(c, dep);
+            vm.revertToState(snap);
+        }
+        // a code of another length is another length word, which the slots compare finds
+        vm.store(at, bytes32(slot), bytes32((length + 1) * 2 + 1));
+        vm.expectRevert(bytes("chain: genesis storage is not what its constructor writes"));
+        d.checkGenesis(c, dep);
+    }
+
     /// The seats a deployment makes stand at genesis with the house it gave (the house is storage, which the code check cannot see): seats
     /// that have a proposal open, have retired, or another house than the one given are refused.
     function test_theSeatsStandAtGenesisWithTheHouseGiven() public {

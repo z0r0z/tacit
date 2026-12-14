@@ -3,7 +3,7 @@ pragma solidity 0.8.39;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2, ITurns, SwitchedTac} from "../src/TacitBlocksV2.sol";
 import {TacitV2Boxes, TacitV2Box, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {IZirenStream} from "../src/IZirenStream.sol";
@@ -679,7 +679,8 @@ contract DeployTacitBlocksV2 is Script {
     ///         address, which depends on the salt and not the init code, would not show), it stands at genesis (no block, entry,
     ///         deposit, credit, successor, drop or caps change), holds the caps given and no ETH (and on mainnet no TAC, DAI or wstETH),
     ///         and the seats made here have the house given, no proposal and no retirement (the house is storage, not code).
-    ///         Mapping entries are NOT checked (only the slots, these getters, the caps and the balances): outsiders who need more
+    ///         The creation code the chain kept for `switchTac` (`tacCode`) is checked whole against this compile's `SwitchedTac`, its data
+    ///         past the slots included. Mapping entries are NOT checked (only the slots, these getters, the caps and the balances): outsiders who need more
     ///         must read the creation transaction itself. Run by `deploy`, which
     ///         can say what the creation was; later the chain has moved on and `check` cannot.
     function checkGenesis(Config memory c, Deployed memory d) public {
@@ -734,6 +735,40 @@ contract DeployTacitBlocksV2 is Script {
         }
         vm.revertToState(snap);
         require(same, "chain: genesis storage is not what its constructor writes");
+        _sameTacCode(at, n);
+    }
+
+    /// @dev That the `SwitchedTac` creation code the chain stored (`tacCode`, a long `bytes`, which `switchTac` makes the token from) is
+    ///      this compile's, byte for byte. The slots compared above hold such a `bytes`' length word only; its data lies at
+    ///      `keccak256(slot)` onward, past them. The slot is the one among the first `n` that holds this code's length word
+    ///      (`2 * length + 1`), and there must be exactly one.
+    function _sameTacCode(address at, uint256 n) internal view {
+        bytes memory code = type(SwitchedTac).creationCode;
+        bytes32 header = bytes32(code.length * 2 + 1);
+        uint256 found = n;
+        for (uint256 i; i < n; ++i) {
+            if (vm.load(at, bytes32(i)) == header) {
+                require(found == n, "chain: stored token code: more than one slot holds its length");
+                found = i;
+            }
+        }
+        require(found != n, "chain: stored token code: no slot holds its length");
+        uint256 data = uint256(keccak256(abi.encode(found)));
+        for (uint256 j; j * 32 < code.length; ++j) {
+            bytes32 want;
+            assembly ("memory-safe") {
+                want := mload(add(add(code, 32), shl(5, j)))
+            }
+            bytes32 have = vm.load(at, bytes32(data + j));
+            // the last word holds only the bytes the code has: the rest is not compared
+            uint256 left = code.length - j * 32;
+            if (left < 32) {
+                bytes32 keep = ~bytes32(type(uint256).max >> (8 * left));
+                want &= keep;
+                have &= keep;
+            }
+            require(have == want, "chain: stored token code is not this compile's SwitchedTac creation code");
+        }
     }
 
     /// @notice That this compile's creation code is the pinned code (`code` in `programs/pins.json`) for every contract the
