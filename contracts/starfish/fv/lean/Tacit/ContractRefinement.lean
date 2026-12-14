@@ -231,22 +231,36 @@ theorem withdraw_record_refines (s : Tacit.Contract.State) (records : List Nat)
   · exact cash
 
 /-- Exact source freeze expression: max(balance-kept,0), capped by pool worth.
-Nat subtraction already saturates, including the source's balance≤kept branch. -/
-def freezeHeld (balance pendingIn totalOwed pool : Nat) : Nat :=
-  min (balance - (pendingIn * unit + totalOwed)) (pool * unit)
+`escrow` is the source's `(a == 0 ? uint256(forcedEscrow) * UNIT : 0)` term
+(TacitBlocksV2.sol:1330-1339, already in base units here): callers pass the
+live escrow balance for the ETH instance and zero for every other asset, since
+only ETH ever carries a `force` escrow. Nat subtraction already saturates,
+including the source's balance≤kept branch. -/
+def freezeHeld (balance pendingIn totalOwed escrow pool : Nat) : Nat :=
+  min (balance - (pendingIn * unit + totalOwed + escrow)) (pool * unit)
 
-theorem freezeHeld_bounds (balance pendingIn totalOwed pool : Nat) :
-    freezeHeld balance pendingIn totalOwed pool ≤ pool * unit ∧
-    freezeHeld balance pendingIn totalOwed pool ≤ balance - (pendingIn * unit + totalOwed) := by
+theorem freezeHeld_bounds (balance pendingIn totalOwed escrow pool : Nat) :
+    freezeHeld balance pendingIn totalOwed escrow pool ≤ pool * unit ∧
+    freezeHeld balance pendingIn totalOwed escrow pool ≤
+      balance - (pendingIn * unit + totalOwed + escrow) := by
   exact ⟨Nat.min_le_right _ _, Nat.min_le_left _ _⟩
 
-/-- A positive reserve cannot consume the pending/owed amounts observed at freeze.
-The explicit coverage premise is necessary if the token is already insolvent. -/
-theorem freezeHeld_preserves_kept (balance pendingIn totalOwed pool : Nat)
-    (covered : pendingIn * unit + totalOwed ≤ balance) :
-    freezeHeld balance pendingIn totalOwed pool + pendingIn * unit + totalOwed ≤ balance := by
-  have := (freezeHeld_bounds balance pendingIn totalOwed pool).2
+/-- A positive reserve cannot consume the pending/owed/escrow amounts observed
+at freeze. The explicit coverage premise is necessary if the token is already
+insolvent. -/
+theorem freezeHeld_preserves_kept (balance pendingIn totalOwed escrow pool : Nat)
+    (covered : pendingIn * unit + totalOwed + escrow ≤ balance) :
+    freezeHeld balance pendingIn totalOwed escrow pool +
+      pendingIn * unit + totalOwed + escrow ≤ balance := by
+  have := (freezeHeld_bounds balance pendingIn totalOwed escrow pool).2
   omega
+
+/-- When `escrow = 0` (every non-ETH asset), `freezeHeld` is exactly the pre-escrow
+expression: the ETH-only widening changes nothing for the other three assets. -/
+theorem freezeHeld_zero_escrow_is_unchanged (balance pendingIn totalOwed pool : Nat) :
+    freezeHeld balance pendingIn totalOwed 0 pool =
+      min (balance - (pendingIn * unit + totalOwed)) (pool * unit) := by
+  simp [freezeHeld]
 
 /-- The source's _exit scaling, including its zero-pool branch. -/
 def payout (pool held units : Nat) : Nat :=

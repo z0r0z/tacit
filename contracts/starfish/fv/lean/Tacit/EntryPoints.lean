@@ -38,11 +38,17 @@ def depositCall (s : State) (amount : Nat) (checkedGuards exactReceipt : Bool) :
   if s.frozen = false ∧ checkedGuards = true ∧ exactReceipt = true
   then some (deposit s amount) else none
 
-def forceCall (s : State) (checkedHeaderAndOwner : Bool) : Option State :=
-  if s.frozen = false ∧ checkedHeaderAndOwner = true then some s else none
+/-- `fee` is `msg.value / UNIT`, whole value units (TacitBlocksV2.sol:905-934). -/
+def forceCall (s : State) (fee : Nat) (checkedHeaderAndOwner : Bool) : Option State :=
+  if s.frozen = false ∧ checkedHeaderAndOwner = true then some (force s fee) else none
+
+/-- `refundForced` (TacitBlocksV2.sol:964-975): only after the freeze, and only
+for an entry whose recorded fee is still outstanding. -/
+def refundForcedCall (s : State) (fee : Nat) (recordOK : Bool) : Option State :=
+  if s.frozen = true ∧ recordOK = true ∧ fee ≤ s.escrow then some (refundForced s fee) else none
 
 def switchCall (original replacement : Nat) (s : State) (creationOK : Bool) : Option State :=
-  if s.token = original ∧ s.pending = 0 ∧ replacement ≠ original ∧
+  if s.token = original ∧ s.pending = 0 ∧ s.escrow = 0 ∧ replacement ≠ original ∧
       s.books replacement = ({} : CashBook) ∧ creationOK = true
   then some (switch s replacement) else none
 
@@ -80,14 +86,34 @@ theorem depositCall_refines {original replacement : Nat} {s t : State}
   · contradiction
 
 theorem forceCall_refines {original replacement : Nat} {s t : State}
-    {checkedHeaderAndOwner : Bool} (h : forceCall s checkedHeaderAndOwner = some t) :
-    Step original replacement s .force t := by
+    {fee : Nat} {checkedHeaderAndOwner : Bool} (h : forceCall s fee checkedHeaderAndOwner = some t) :
+    Step original replacement s (.force fee) t := by
   unfold forceCall at h
   split at h
   · rename_i hg
     cases Option.some.inj h
-    exact Step.force s hg.1
+    exact Step.force s fee hg.1
   · contradiction
+
+theorem refundForcedCall_refines {original replacement : Nat} {s t : State}
+    {fee : Nat} {recordOK : Bool} (h : refundForcedCall s fee recordOK = some t) :
+    Step original replacement s (.refundForced fee) t := by
+  unfold refundForcedCall at h
+  split at h
+  · rename_i hg
+    cases Option.some.inj h
+    exact Step.refundForced s fee hg.1 hg.2.2
+  · contradiction
+
+theorem failed_force_rolls_back (s : State) (fee : Nat) (checkedHeaderAndOwner : Bool)
+    (h : forceCall s fee checkedHeaderAndOwner = none) :
+    atomic s (forceCall s fee checkedHeaderAndOwner) = s := by
+  simp [h, atomic]
+
+theorem failed_refund_forced_rolls_back (s : State) (fee : Nat) (recordOK : Bool)
+    (h : refundForcedCall s fee recordOK = none) :
+    atomic s (refundForcedCall s fee recordOK) = s := by
+  simp [h, atomic]
 
 theorem switchCall_refines {original replacement : Nat} {s t : State} {creationOK : Bool}
     (h : switchCall original replacement s creationOK = some t) :
@@ -96,7 +122,7 @@ theorem switchCall_refines {original replacement : Nat} {s t : State} {creationO
   split at h
   · rename_i hg
     cases Option.some.inj h
-    exact Step.switchTac s hg.1 hg.2.1 hg.2.2.1 hg.2.2.2.1
+    exact Step.switchTac s hg.1 hg.2.1 hg.2.2.1 hg.2.2.2.1 hg.2.2.2.2.1
   · contradiction
 
 theorem failed_transfer_rolls_back (s : State) (amount : Nat) (guards : Bool) :
@@ -200,7 +226,7 @@ theorem landCall_refines {original replacement : Nat} {s t : State}
     (h : landCall s cap expectedPool deposits exits migrations checkedGuards = some t) :
     Execution original replacement s
       (deposits.map LandInput.event ++ exits.map Event.credit ++ migrations.map Event.credit) t ∧
-    t.chain = expectedPool := by
+    t.chain = expectedPool ∧ t.frozen = false := by
   unfold landCall at h
   split at h
   · rename_i hg
@@ -218,8 +244,8 @@ theorem landCall_refines {original replacement : Nat} {s t : State}
           cases ht
           obtain ⟨ea, la⟩ := landInputs_refines (original := original) (replacement := replacement) cap deposits hg.1 ha
           obtain ⟨eb, lb⟩ := creditMany_refines (original := original) (replacement := replacement) exits la hb
-          obtain ⟨ec, _⟩ := creditMany_refines (original := original) (replacement := replacement) migrations lb hc
-          exact ⟨execution_append (execution_append ea eb) ec, hp⟩
+          obtain ⟨ec, lc⟩ := creditMany_refines (original := original) (replacement := replacement) migrations lb hc
+          exact ⟨execution_append (execution_append ea eb) ec, hp, lc⟩
   · contradiction
 
 theorem landCall_keeps_solvency {s t : State}
@@ -235,17 +261,83 @@ theorem land_failure_rolls_back (s : State) (cap expectedPool : Nat)
     atomic s (landCall s cap expectedPool deposits exits migrations checkedGuards) = s := by
   simp [h, atomic]
 
+/-- land's escrow summation (TacitBlocksV2.sol:1104-1108): the source sums every
+queue entry's fee into one lump then pays it once; folding `escrowPay` one entry
+at a time is the same total transfer, since each step only moves `escrow`→`owed`. -/
+def pushMany : State → List Nat → Option State
+  | s, [] => some s
+  | s, fee :: fees => if fee ≤ s.escrow then pushMany (escrowPay s fee) fees else none
+
+theorem pushMany_refines {original replacement : Nat} (fees : List Nat)
+    {s t : State} (live : s.frozen = false) (h : pushMany s fees = some t) :
+    Execution original replacement s (fees.map Event.escrowPay) t ∧ t.frozen = false := by
+  induction fees generalizing s with
+  | nil =>
+    simp only [pushMany, Option.some.injEq] at h
+    cases h
+    exact ⟨Execution.nil _, live⟩
+  | cons fee fees ih =>
+    simp only [pushMany] at h
+    split at h
+    · rename_i hg
+      obtain ⟨tail, stillLive⟩ := ih (s := escrowPay s fee) (by simp [escrowPay, live]) h
+      exact ⟨Execution.cons (Step.escrowPay s fee live hg) tail, stillLive⟩
+    · contradiction
+
+theorem pushMany_failure_rolls_back (s : State) (fees : List Nat)
+    (h : pushMany s fees = none) : atomic s (pushMany s fees) = s := by
+  simp [h, atomic]
+
+/-- The whole of `land` (TacitBlocksV2.sol:984-1137): the deposit/exit/migration
+loop of `landCall`, then the one escrow payout for every entry the block took. -/
+def landPaidCall (s : State) (cap expectedPool : Nat) (deposits : List LandInput)
+    (exits migrations feesTaken : List Nat) (checkedGuards : Bool) : Option State := do
+  let a ← landCall s cap expectedPool deposits exits migrations checkedGuards
+  pushMany a feesTaken
+
+theorem landPaidCall_refines {original replacement : Nat} {s t : State}
+    {cap expectedPool : Nat} {deposits : List LandInput} {exits migrations feesTaken : List Nat}
+    {checkedGuards : Bool}
+    (h : landPaidCall s cap expectedPool deposits exits migrations feesTaken checkedGuards = some t) :
+    Execution original replacement s
+      (deposits.map LandInput.event ++ exits.map Event.credit ++ migrations.map Event.credit ++
+        feesTaken.map Event.escrowPay) t := by
+  unfold landPaidCall at h
+  cases ha : landCall s cap expectedPool deposits exits migrations checkedGuards with
+  | none => simp [ha] at h
+  | some a =>
+    simp only [ha, Option.bind_some] at h
+    obtain ⟨ela, _, lfa⟩ := landCall_refines (original := original) (replacement := replacement) ha
+    obtain ⟨epush, _⟩ := pushMany_refines (original := original) (replacement := replacement) feesTaken lfa h
+    simpa [List.map_append] using execution_append ela epush
+
+theorem landPaidCall_keeps_solvency {s t : State}
+    {cap expectedPool : Nat} {deposits : List LandInput} {exits migrations feesTaken : List Nat}
+    {checkedGuards : Bool}
+    (h : landPaidCall s cap expectedPool deposits exits migrations feesTaken checkedGuards = some t)
+    (solvent : Solvent s) : Solvent t :=
+  execution_preserves_solvency (landPaidCall_refines (original := 0) (replacement := 1) h) solvent
+
+theorem landPaidCall_failure_rolls_back (s : State) (cap expectedPool : Nat)
+    (deposits : List LandInput) (exits migrations feesTaken : List Nat) (checkedGuards : Bool)
+    (h : landPaidCall s cap expectedPool deposits exits migrations feesTaken checkedGuards = none) :
+    atomic s (landPaidCall s cap expectedPool deposits exits migrations feesTaken checkedGuards) = s := by
+  simp [h, atomic]
+
 /-- Accepted checked note units and actual freeze reserve jointly bound all
-exodus credits plus the pending/owed amounts protected at the freeze. -/
-theorem exodus_credits_keep_pending_and_owed (balance pendingUnits oldOwed pool rest : Nat)
-    (units : List Nat) (covered : pendingUnits * ContractRefinement.unit + oldOwed ≤ balance)
+exodus credits plus the pending/owed amounts protected at the freeze. `escrow`
+is the live `force` escrow at the freeze (0 for every asset but ETH, per
+`freezeHeld`'s own ETH-only convention). -/
+theorem exodus_credits_keep_pending_and_owed (balance pendingUnits oldOwed escrow pool rest : Nat)
+    (units : List Nat)
+    (covered : pendingUnits * ContractRefinement.unit + oldOwed + escrow ≤ balance)
     (accepted : ContractRefinement.takeUnits pool units = some rest) :
     (units.map (ContractRefinement.payout pool
-      (ContractRefinement.freezeHeld balance pendingUnits oldOwed pool))).sum +
-      pendingUnits * ContractRefinement.unit + oldOwed ≤ balance := by
+      (ContractRefinement.freezeHeld balance pendingUnits oldOwed escrow pool))).sum +
+      pendingUnits * ContractRefinement.unit + oldOwed + escrow ≤ balance := by
   have aggregate := ContractRefinement.aggregate_exodus_le_held pool
-    (ContractRefinement.freezeHeld balance pendingUnits oldOwed pool) rest units accepted
-  have kept := ContractRefinement.freezeHeld_preserves_kept balance pendingUnits oldOwed pool covered
+    (ContractRefinement.freezeHeld balance pendingUnits oldOwed escrow pool) rest units accepted
+  have kept := ContractRefinement.freezeHeld_preserves_kept balance pendingUnits oldOwed escrow pool covered
   omega
 
 /-- Per-note checked source scaling derives the currency model's reserve

@@ -242,6 +242,7 @@
 'Tacit.ContractRefinement.withdraw_record_refines' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.freezeHeld_bounds' depends on axioms: [propext]
 'Tacit.ContractRefinement.freezeHeld_preserves_kept' depends on axioms: [propext, Quot.sound]
+'Tacit.ContractRefinement.freezeHeld_zero_escrow_is_unchanged' depends on axioms: [propext]
 'Tacit.ContractRefinement.payout_le_reserved' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.takeUnits_conservation' depends on axioms: [propext, Quot.sound]
 'Tacit.ContractRefinement.payouts_weighted_bound' depends on axioms: [propext, Quot.sound]
@@ -264,6 +265,7 @@
 'Tacit.CurrencySolvency.reclaim_balanced' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.donate_balanced' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.switch_balanced' depends on axioms: [propext]
+'Tacit.CurrencySolvency.force_balanced' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.step_preserves_currency_accounting' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.step_preserves_solvency' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.owed_is_payable' depends on axioms: [propext, Quot.sound]
@@ -352,6 +354,9 @@
 'Tacit.EntryPoints.reclaimCall_refines' does not depend on any axioms
 'Tacit.EntryPoints.depositCall_refines' does not depend on any axioms
 'Tacit.EntryPoints.forceCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.refundForcedCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.failed_force_rolls_back' depends on axioms: [propext]
+'Tacit.EntryPoints.failed_refund_forced_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.switchCall_refines' does not depend on any axioms
 'Tacit.EntryPoints.failed_transfer_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.rejected_receipt_rolls_back' depends on axioms: [propext]
@@ -363,6 +368,11 @@
 'Tacit.EntryPoints.landCall_refines' depends on axioms: [propext]
 'Tacit.EntryPoints.landCall_keeps_solvency' depends on axioms: [propext, Quot.sound]
 'Tacit.EntryPoints.land_failure_rolls_back' depends on axioms: [propext]
+'Tacit.EntryPoints.pushMany_refines' depends on axioms: [propext]
+'Tacit.EntryPoints.pushMany_failure_rolls_back' depends on axioms: [propext]
+'Tacit.EntryPoints.landPaidCall_refines' depends on axioms: [propext]
+'Tacit.EntryPoints.landPaidCall_keeps_solvency' depends on axioms: [propext, Quot.sound]
+'Tacit.EntryPoints.landPaidCall_failure_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.exodus_credits_keep_pending_and_owed' depends on axioms: [propext, Quot.sound]
 'Tacit.EntryPoints.scaled_note_refines' depends on axioms: [propext, Quot.sound]
 'Tacit.EntryPoints.exitOne_skips_already_exited' depends on axioms: [propext, Quot.sound]
@@ -383,6 +393,20 @@
 'Tacit.EntryPoints.unserved_queue_age_necessary' does not depend on any axioms
 'Tacit.EntryPoints.recent_landing_can_remain_freezable' depends on axioms: [propext]
 'Tacit.EntryPoints.fourth_skip_wait_exceeds_exodus' does not depend on any axioms
+'Tacit.HouseTransfer.retire_keeps_house' depends on axioms: [propext]
+'Tacit.HouseTransfer.house_never_becomes_zero' depends on axioms: [propext]
+'Tacit.HouseTransfer.only_named_address_can_accept' depends on axioms: [propext]
+'Tacit.HouseTransfer.accept_clears_the_proposal' does not depend on any axioms
+'Tacit.HouseTransfer.house_changes_only_on_accept' depends on axioms: [propext, Quot.sound]
+'Tacit.HouseTransfer.propose_does_not_move_house' does not depend on any axioms
+'Tacit.HouseTransfer.cancel_does_not_move_house' does not depend on any axioms
+'Tacit.HouseTransfer.retire_does_not_move_house' does not depend on any axioms
+'Tacit.HouseTransfer.retire_is_permanent' depends on axioms: [propext]
+'Tacit.HouseTransfer.retire_cannot_repeat' does not depend on any axioms
+'Tacit.HouseTransfer.propose_replaces_any_prior_proposal' does not depend on any axioms
+'Tacit.HouseTransfer.execution_preserves_liveness' depends on axioms: [propext]
+'Tacit.HouseTransfer.execution_retire_is_permanent' depends on axioms: [propext]
+'Tacit.HouseTransfer.house_history_is_a_chain_of_accepts' depends on axioms: [propext, Quot.sound]
 'Tacit.KoalaBear.modulus_formula' does not depend on any axioms
 'Tacit.KoalaBear.trial_certificate_checked' does not depend on any axioms
 'Tacit.KoalaBear.no_small_divisor' depends on axioms: [propext, Quot.sound]

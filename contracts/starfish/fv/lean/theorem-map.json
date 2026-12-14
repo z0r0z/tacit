@@ -3330,5 +3330,101 @@
   "Tacit.SpendShape.fixed_field_elements_32_queries": {
     "source": "[shape dimensions, guards and encoded_len](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/shape.rs#L30-L179), [lib.rs](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/spend/src/lib.rs)",
     "statement": "The source-shaped 32-query payload census has exactly 19,319 base-field elements, counting extension coordinates, salts, and every grinding witness, and excluding digest bytes."
+  },
+  "Tacit.ContractRefinement.freezeHeld_zero_escrow_is_unchanged": {
+    "statement": "When the live escrow is 0 (every asset but ETH), the freeze reserve formula is exactly the pre-escrow one.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.CurrencySolvency.force_balanced": {
+    "statement": "`force`'s own payment is received into the active token's cash book exactly like a deposit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.refundForcedCall_refines": {
+    "statement": "A successful `refundForced` call refines the currency model's `refundForced` step.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.failed_force_rolls_back": {
+    "statement": "A reverted `force` call leaves state unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.failed_refund_forced_rolls_back": {
+    "statement": "A reverted `refundForced` call leaves state unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.pushMany_refines": {
+    "statement": "Land's escrow-payout loop over the entries a block took is an execution of one `escrowPay` step per entry.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.pushMany_failure_rolls_back": {
+    "statement": "A reverted escrow payout loop leaves state unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.landPaidCall_refines": {
+    "statement": "A successful whole `land` call (deposits, exits, migrations, then the escrow payout) is the concatenated execution of all four.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.landPaidCall_keeps_solvency": {
+    "statement": "A successful whole `land` call, escrow payout included, preserves solvency.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.landPaidCall_failure_rolls_back": {
+    "statement": "A reverted whole `land` call leaves state unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.HouseTransfer.retire_keeps_house": {
+    "statement": "Every step either leaves `house` exactly as it was or is the `accept` that just set it.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.house_never_becomes_zero": {
+    "statement": "No step in this surface can ever set `house` to the zero address.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.only_named_address_can_accept": {
+    "statement": "`accept` only ever hands the house to the address the current proposal names.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.accept_clears_the_proposal": {
+    "statement": "After `accept`, the proposal slot is empty.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.house_changes_only_on_accept": {
+    "statement": "If `house` changed across one step, that step was an `accept`.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.propose_does_not_move_house": {
+    "statement": "`propose` never changes who the house is.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.cancel_does_not_move_house": {
+    "statement": "`cancel` never changes who the house is.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.retire_does_not_move_house": {
+    "statement": "`retire` never changes who the house is, only when its standing seats end.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.retire_is_permanent": {
+    "statement": "Once retirement is set, no step in this surface ever clears it.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.retire_cannot_repeat": {
+    "statement": "`retire` cannot be called a second time once it has already taken effect.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.propose_replaces_any_prior_proposal": {
+    "statement": "A fresh `propose` always replaces whatever was proposed before it, regardless of its value.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.execution_preserves_liveness": {
+    "statement": "Across any finite history, `house` never becomes the zero address.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.execution_retire_is_permanent": {
+    "statement": "Across any finite history, a retirement already set is never cleared.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.HouseTransfer.house_history_is_a_chain_of_accepts": {
+    "statement": "Across any finite history, if `house` ends up different from where it started, some event along the way was an `accept`.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
   }
 }

@@ -39,9 +39,9 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+      "commit": "093227ae2d39cbdfb18beb770e0515c117a490cd",
       "path": "contracts/starfish/src/TacitBlocksV2.sol",
-      "sha256": "fb326480d98043b026255263aa53671309987476fdb99e26d3e94d98c9ad31b3",
+      "sha256": "8d014262aac49a60d84e36b8e8258f5465198182eaa78ea3b829a72dfc9b2703",
       "role": "current source"
     },
     {
@@ -81,9 +81,9 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+      "commit": "093227ae2d39cbdfb18beb770e0515c117a490cd",
       "path": "contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol",
-      "sha256": "ccc45b3d8c61c58a574e53fb3dfdcf4bf82a504b048889e7c62b47e2653807a1",
+      "sha256": "00d514cbdce24db0a88b25af6e6fe9b6dab524debb125adb3a184d64ec0f89a2",
       "role": "current source"
     },
     {
@@ -284,9 +284,9 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+      "commit": "093227ae2d39cbdfb18beb770e0515c117a490cd",
       "path": "contracts/starfish/programs/pins.json",
-      "sha256": "7dda810c73aaaaa89903d020faa4a300514ad781aec50f7702fe948cd9ca0d4d",
+      "sha256": "df5f2e4504d267d24f75c5b08b40946edea0d7aca0d44117d567f0bdda62d670",
       "role": "observed pending release artifact"
     },
     {

@@ -32,5 +32,6 @@ import Tacit.ResolverFixtures
 import Tacit.SecurityComposition
 import Tacit.Memo
 import Tacit.Obligations
+import Tacit.HouseTransfer
 
 /-! Entry point for the Tacit V2 round-five source-directed proof package. -/

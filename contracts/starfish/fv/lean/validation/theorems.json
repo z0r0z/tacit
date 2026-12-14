@@ -1,5 +1,5 @@
 {
-  "theorem_count": 833,
+  "theorem_count": 857,
   "custom_axioms": 0,
   "logical_axioms_used": [
     "Classical.choice",
@@ -815,117 +815,117 @@
     {
       "name": "Tacit.Contract.accounting_preserved",
       "file": "Tacit/Contract.lean",
-      "line": 105
+      "line": 139
     },
     {
       "name": "Tacit.Contract.accounting_implies_solvency",
       "file": "Tacit/Contract.lean",
-      "line": 109
+      "line": 143
     },
     {
       "name": "Tacit.Contract.solvency_preserved",
       "file": "Tacit/Contract.lean",
-      "line": 114
+      "line": 148
     },
     {
       "name": "Tacit.Contract.reachable_accounting",
       "file": "Tacit/Contract.lean",
-      "line": 122
+      "line": 156
     },
     {
       "name": "Tacit.Contract.reachable_solvency",
       "file": "Tacit/Contract.lean",
-      "line": 128
+      "line": 162
     },
     {
       "name": "Tacit.Contract.exits_never_exceed_deposits",
       "file": "Tacit/Contract.lean",
-      "line": 133
+      "line": 170
     },
     {
       "name": "Tacit.Contract.paid_never_exceeds_deposits",
       "file": "Tacit/Contract.lean",
-      "line": 139
+      "line": 176
     },
     {
       "name": "Tacit.Contract.freeze_is_monotone",
       "file": "Tacit/Contract.lean",
-      "line": 149
+      "line": 190
     },
     {
       "name": "Tacit.Contract.freeze_closes_live_entries",
       "file": "Tacit/Contract.lean",
-      "line": 153
+      "line": 194
     },
     {
       "name": "Tacit.Contract.freeze_persists_for_entire_execution",
       "file": "Tacit/Contract.lean",
-      "line": 162
+      "line": 203
     },
     {
       "name": "Tacit.Contract.consume_clears_slot",
       "file": "Tacit/Contract.lean",
-      "line": 182
+      "line": 223
     },
     {
       "name": "Tacit.Contract.consume_pays_recorded_amount",
       "file": "Tacit/Contract.lean",
-      "line": 192
+      "line": 233
     },
     {
       "name": "Tacit.Contract.reclaim_cannot_pay_twice",
       "file": "Tacit/Contract.lean",
-      "line": 202
+      "line": 243
     },
     {
       "name": "Tacit.Contract.consume_keeps_other_slots",
       "file": "Tacit/Contract.lean",
-      "line": 206
+      "line": 247
     },
     {
       "name": "Tacit.Contract.bind_only_replaces_with_earlier",
       "file": "Tacit/Contract.lean",
-      "line": 230
+      "line": 271
     },
     {
       "name": "Tacit.Contract.bind_refuses_ties_or_later",
       "file": "Tacit/Contract.lean",
-      "line": 239
+      "line": 280
     },
     {
       "name": "Tacit.Contract.keepEarliest_agrees_with_bind",
       "file": "Tacit/Contract.lean",
-      "line": 246
+      "line": 287
     },
     {
       "name": "Tacit.Contract.keepEarliest_no_later",
       "file": "Tacit/Contract.lean",
-      "line": 250
+      "line": 291
     },
     {
       "name": "Tacit.Contract.bindRun_no_later_than_initial",
       "file": "Tacit/Contract.lean",
-      "line": 260
+      "line": 301
     },
     {
       "name": "Tacit.Contract.bindRun_honours_earliest",
       "file": "Tacit/Contract.lean",
-      "line": 272
+      "line": 313
     },
     {
       "name": "Tacit.Contract.landRefund_moves_exactly_paid",
       "file": "Tacit/Contract.lean",
-      "line": 288
+      "line": 329
     },
     {
       "name": "Tacit.Contract.landRefund_no_external_payment",
       "file": "Tacit/Contract.lean",
-      "line": 297
+      "line": 338
     },
     {
       "name": "Tacit.Contract.landRefund_credits_exact_excess",
       "file": "Tacit/Contract.lean",
-      "line": 304
+      "line": 345
     },
     {
       "name": "Tacit.ContractDelta.virtual_bounded",
@@ -1210,262 +1210,272 @@
     {
       "name": "Tacit.ContractRefinement.freezeHeld_bounds",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 238
+      "line": 242
     },
     {
       "name": "Tacit.ContractRefinement.freezeHeld_preserves_kept",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 245
+      "line": 251
+    },
+    {
+      "name": "Tacit.ContractRefinement.freezeHeld_zero_escrow_is_unchanged",
+      "file": "Tacit/ContractRefinement.lean",
+      "line": 260
     },
     {
       "name": "Tacit.ContractRefinement.payout_le_reserved",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 257
+      "line": 271
     },
     {
       "name": "Tacit.ContractRefinement.takeUnits_conservation",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 273
+      "line": 287
     },
     {
       "name": "Tacit.ContractRefinement.payouts_weighted_bound",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 286
+      "line": 300
     },
     {
       "name": "Tacit.ContractRefinement.aggregate_exodus_le_held",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 300
+      "line": 314
     },
     {
       "name": "Tacit.ContractRefinement.scaled_exit_refines_exodus",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 324
+      "line": 338
     },
     {
       "name": "Tacit.ContractRefinement.commit_keeps_first_nonzero",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 345
+      "line": 359
     },
     {
       "name": "Tacit.ContractRefinement.commit_new_then_repeat",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 348
+      "line": 362
     },
     {
       "name": "Tacit.ContractRefinement.bindCall_success_guards",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 362
+      "line": 376
     },
     {
       "name": "Tacit.ContractRefinement.bindCall_refines_earliest",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 372
+      "line": 386
     },
     {
       "name": "Tacit.ContractRefinement.bindCall_replacement_is_earlier",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 382
+      "line": 396
     },
     {
       "name": "Tacit.ContractRefinement.stuck_has_demand_and_skip_age",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 400
+      "line": 414
     },
     {
       "name": "Tacit.ContractRefinement.capped_skip_waits",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 408
+      "line": 422
     },
     {
       "name": "Tacit.ContractRefinement.fourth_wait_after_exodus",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 414
+      "line": 428
     },
     {
       "name": "Tacit.ContractRefinement.switchTac_preserves_liabilities",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 431
+      "line": 445
     },
     {
       "name": "Tacit.ContractRefinement.switchTac_once",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 442
+      "line": 456
     },
     {
       "name": "Tacit.ContractRefinement.switched_supply_exact_backing",
       "file": "Tacit/ContractRefinement.lean",
-      "line": 455
+      "line": 469
     },
     {
       "name": "Tacit.CurrencySolvency.put_balanced",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 141
+      "line": 172
     },
     {
       "name": "Tacit.CurrencySolvency.deposit_balanced",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 148
+      "line": 179
     },
     {
       "name": "Tacit.CurrencySolvency.withdraw_balanced",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 156
+      "line": 187
     },
     {
       "name": "Tacit.CurrencySolvency.reclaim_balanced",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 161
+      "line": 192
     },
     {
       "name": "Tacit.CurrencySolvency.donate_balanced",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 166
+      "line": 197
     },
     {
       "name": "Tacit.CurrencySolvency.switch_balanced",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 171
+      "line": 202
+    },
+    {
+      "name": "Tacit.CurrencySolvency.force_balanced",
+      "file": "Tacit/CurrencySolvency.lean",
+      "line": 208
     },
     {
       "name": "Tacit.CurrencySolvency.step_preserves_currency_accounting",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 175
+      "line": 215
     },
     {
       "name": "Tacit.CurrencySolvency.step_preserves_solvency",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 193
+      "line": 235
     },
     {
       "name": "Tacit.CurrencySolvency.owed_is_payable",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 201
+      "line": 243
     },
     {
       "name": "Tacit.CurrencySolvency.pending_is_refundable",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 206
+      "line": 248
     },
     {
       "name": "Tacit.CurrencySolvency.switch_preserves_old_book",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 211
+      "line": 253
     },
     {
       "name": "Tacit.CurrencySolvency.switch_exact_active_backing",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 216
+      "line": 262
     },
     {
       "name": "Tacit.CurrencySolvency.switch_keeps_liabilities",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 221
+      "line": 267
     },
     {
       "name": "Tacit.CurrencySolvency.switch_never_mints_for_pending",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 224
+      "line": 270
     },
     {
       "name": "Tacit.CurrencySolvency.switch_cannot_repeat",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 230
+      "line": 276
     },
     {
       "name": "Tacit.CurrencySolvency.replacement_stays_active",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 242
+      "line": 288
     },
     {
       "name": "Tacit.CurrencySolvency.retired_book_unchanged",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 247
+      "line": 294
     },
     {
       "name": "Tacit.CurrencySolvency.step_payout_bounded_by_liabilities",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 259
+      "line": 308
     },
     {
       "name": "Tacit.CurrencySolvency.step_payout_has_cash_backing",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 264
+      "line": 313
     },
     {
       "name": "Tacit.CurrencySolvency.step_paid_counter_exact",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 271
+      "line": 320
     },
     {
       "name": "Tacit.CurrencySolvency.step_paid_counter_monotone",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 280
+      "line": 329
     },
     {
       "name": "Tacit.CurrencySolvency.execution_preserves_currency_accounting",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 292
+      "line": 341
     },
     {
       "name": "Tacit.CurrencySolvency.execution_preserves_solvency",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 299
+      "line": 348
     },
     {
       "name": "Tacit.CurrencySolvency.retired_book_fixed_for_history",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 306
+      "line": 355
     },
     {
       "name": "Tacit.CurrencySolvency.genesis_balanced",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 317
+      "line": 366
     },
     {
       "name": "Tacit.CurrencySolvency.genesis_solvent",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 321
+      "line": 370
     },
     {
       "name": "Tacit.CurrencySolvency.per_currency_payouts_bounded",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 326
+      "line": 375
     },
     {
       "name": "Tacit.CurrencySolvency.all_history_liabilities_backed",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 335
+      "line": 384
     },
     {
       "name": "Tacit.CurrencySolvency.freeze_is_permanent",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 340
+      "line": 389
     },
     {
       "name": "Tacit.CurrencySolvency.donation_switch_example",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 346
+      "line": 396
     },
     {
       "name": "Tacit.CurrencySolvency.landRefund_liabilities_exact",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 354
+      "line": 404
     },
     {
       "name": "Tacit.CurrencySolvency.landRefund_books_unchanged",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 360
+      "line": 410
     },
     {
       "name": "Tacit.CurrencySolvency.landRefund_excess_credit_exact",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 363
+      "line": 413
     },
     {
       "name": "Tacit.CurrencySolvency.landRefund_exact_cost_is_land",
       "file": "Tacit/CurrencySolvency.lean",
-      "line": 368
+      "line": 418
     },
     {
       "name": "Tacit.CurrentParameters.all_geometry_valid",
@@ -1750,177 +1760,287 @@
     {
       "name": "Tacit.EntryPoints.withdrawCall_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 49
+      "line": 55
     },
     {
       "name": "Tacit.EntryPoints.reclaimCall_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 60
+      "line": 66
     },
     {
       "name": "Tacit.EntryPoints.depositCall_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 71
+      "line": 77
     },
     {
       "name": "Tacit.EntryPoints.forceCall_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 82
+      "line": 88
+    },
+    {
+      "name": "Tacit.EntryPoints.refundForcedCall_refines",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 98
+    },
+    {
+      "name": "Tacit.EntryPoints.failed_force_rolls_back",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 108
+    },
+    {
+      "name": "Tacit.EntryPoints.failed_refund_forced_rolls_back",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 113
     },
     {
       "name": "Tacit.EntryPoints.switchCall_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 92
+      "line": 118
     },
     {
       "name": "Tacit.EntryPoints.failed_transfer_rolls_back",
       "file": "Tacit/EntryPoints.lean",
-      "line": 102
+      "line": 128
     },
     {
       "name": "Tacit.EntryPoints.rejected_receipt_rolls_back",
       "file": "Tacit/EntryPoints.lean",
-      "line": 107
+      "line": 133
     },
     {
       "name": "Tacit.EntryPoints.solvent_withdraw_needs_no_extra_cash_guard",
       "file": "Tacit/EntryPoints.lean",
-      "line": 111
+      "line": 137
     },
     {
       "name": "Tacit.EntryPoints.solvent_reclaim_needs_no_extra_cash_guard",
       "file": "Tacit/EntryPoints.lean",
-      "line": 117
+      "line": 143
     },
     {
       "name": "Tacit.EntryPoints.execution_append",
       "file": "Tacit/EntryPoints.lean",
-      "line": 158
+      "line": 184
     },
     {
       "name": "Tacit.EntryPoints.landInputs_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 166
+      "line": 192
     },
     {
       "name": "Tacit.EntryPoints.creditMany_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 182
+      "line": 208
     },
     {
       "name": "Tacit.EntryPoints.landCall_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 198
+      "line": 224
     },
     {
       "name": "Tacit.EntryPoints.landCall_keeps_solvency",
       "file": "Tacit/EntryPoints.lean",
-      "line": 225
+      "line": 251
     },
     {
       "name": "Tacit.EntryPoints.land_failure_rolls_back",
       "file": "Tacit/EntryPoints.lean",
-      "line": 232
+      "line": 258
+    },
+    {
+      "name": "Tacit.EntryPoints.pushMany_refines",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 271
+    },
+    {
+      "name": "Tacit.EntryPoints.pushMany_failure_rolls_back",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 287
+    },
+    {
+      "name": "Tacit.EntryPoints.landPaidCall_refines",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 298
+    },
+    {
+      "name": "Tacit.EntryPoints.landPaidCall_keeps_solvency",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 314
+    },
+    {
+      "name": "Tacit.EntryPoints.landPaidCall_failure_rolls_back",
+      "file": "Tacit/EntryPoints.lean",
+      "line": 321
     },
     {
       "name": "Tacit.EntryPoints.exodus_credits_keep_pending_and_owed",
       "file": "Tacit/EntryPoints.lean",
-      "line": 240
+      "line": 331
     },
     {
       "name": "Tacit.EntryPoints.scaled_note_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 253
+      "line": 345
     },
     {
       "name": "Tacit.EntryPoints.exitOne_skips_already_exited",
       "file": "Tacit/EntryPoints.lean",
-      "line": 312
+      "line": 404
     },
     {
       "name": "Tacit.EntryPoints.exitOne_financial_step",
       "file": "Tacit/EntryPoints.lean",
-      "line": 317
+      "line": 409
     },
     {
       "name": "Tacit.EntryPoints.exitOne_marks_new_nullifier",
       "file": "Tacit/EntryPoints.lean",
-      "line": 340
+      "line": 432
     },
     {
       "name": "Tacit.EntryPoints.exitOne_cannot_credit_same_nullifier_twice",
       "file": "Tacit/EntryPoints.lean",
-      "line": 355
+      "line": 447
     },
     {
       "name": "Tacit.EntryPoints.exitNotes_refines",
       "file": "Tacit/EntryPoints.lean",
-      "line": 363
+      "line": 455
     },
     {
       "name": "Tacit.EntryPoints.exitCall_preserves_solvency",
       "file": "Tacit/EntryPoints.lean",
-      "line": 392
+      "line": 484
     },
     {
       "name": "Tacit.EntryPoints.already_exited_notes_pay_nothing",
       "file": "Tacit/EntryPoints.lean",
-      "line": 412
+      "line": 504
     },
     {
       "name": "Tacit.EntryPoints.all_duplicate_exit_batch_reverts",
       "file": "Tacit/EntryPoints.lean",
-      "line": 424
+      "line": 516
     },
     {
       "name": "Tacit.EntryPoints.failed_exit_batch_rolls_back_nullifiers_and_books",
       "file": "Tacit/EntryPoints.lean",
-      "line": 430
+      "line": 522
     },
     {
       "name": "Tacit.EntryPoints.landing_clock_exact",
       "file": "Tacit/EntryPoints.lean",
-      "line": 452
+      "line": 544
     },
     {
       "name": "Tacit.EntryPoints.freeze_ignores_last_landed",
       "file": "Tacit/EntryPoints.lean",
-      "line": 458
+      "line": 550
     },
     {
       "name": "Tacit.EntryPoints.landing_preserves_unserved_exodus",
       "file": "Tacit/EntryPoints.lean",
-      "line": 464
+      "line": 556
     },
     {
       "name": "Tacit.EntryPoints.empty_queue_shuts_exodus",
       "file": "Tacit/EntryPoints.lean",
-      "line": 468
+      "line": 560
     },
     {
       "name": "Tacit.EntryPoints.freeze_demands_unserved_queue_age",
       "file": "Tacit/EntryPoints.lean",
-      "line": 474
+      "line": 566
     },
     {
       "name": "Tacit.EntryPoints.unserved_queue_deadline_suffices",
       "file": "Tacit/EntryPoints.lean",
-      "line": 482
+      "line": 574
     },
     {
       "name": "Tacit.EntryPoints.unserved_queue_age_necessary",
       "file": "Tacit/EntryPoints.lean",
-      "line": 487
+      "line": 579
     },
     {
       "name": "Tacit.EntryPoints.recent_landing_can_remain_freezable",
       "file": "Tacit/EntryPoints.lean",
-      "line": 495
+      "line": 587
     },
     {
       "name": "Tacit.EntryPoints.fourth_skip_wait_exceeds_exodus",
       "file": "Tacit/EntryPoints.lean",
-      "line": 503
+      "line": 595
+    },
+    {
+      "name": "Tacit.HouseTransfer.retire_keeps_house",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 48
+    },
+    {
+      "name": "Tacit.HouseTransfer.house_never_becomes_zero",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 52
+    },
+    {
+      "name": "Tacit.HouseTransfer.only_named_address_can_accept",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 59
+    },
+    {
+      "name": "Tacit.HouseTransfer.accept_clears_the_proposal",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 64
+    },
+    {
+      "name": "Tacit.HouseTransfer.house_changes_only_on_accept",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 70
+    },
+    {
+      "name": "Tacit.HouseTransfer.propose_does_not_move_house",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 75
+    },
+    {
+      "name": "Tacit.HouseTransfer.cancel_does_not_move_house",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 80
+    },
+    {
+      "name": "Tacit.HouseTransfer.retire_does_not_move_house",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 85
+    },
+    {
+      "name": "Tacit.HouseTransfer.retire_is_permanent",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 92
+    },
+    {
+      "name": "Tacit.HouseTransfer.retire_cannot_repeat",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 98
+    },
+    {
+      "name": "Tacit.HouseTransfer.propose_replaces_any_prior_proposal",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 108
+    },
+    {
+      "name": "Tacit.HouseTransfer.execution_preserves_liveness",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 118
+    },
+    {
+      "name": "Tacit.HouseTransfer.execution_retire_is_permanent",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 124
+    },
+    {
+      "name": "Tacit.HouseTransfer.house_history_is_a_chain_of_accepts",
+      "file": "Tacit/HouseTransfer.lean",
+      "line": 133
     },
     {
       "name": "Tacit.KoalaBear.modulus_formula",
