@@ -209,8 +209,26 @@ contract AdvHandler is Test {
                 mstore8(add(payload, 96), flags)
             }
         }
+        // the escrow `force` asks: the least of the day (the base fee moves from the floor up past the cap), at it or above it
+        vm.fee((len % 6) * 0.5 gwei);
+        uint256 value = chain.forceFeeNow() + (kind % 3 == 0 ? 0 : (len % 4) * UNIT);
+        vm.deal(caller, caller.balance + value);
         vm.prank(caller);
-        try chain.force(payload) {} catch {}
+        try chain.force{value: value}(payload) {} catch {}
+    }
+
+    /// After the freeze, an entry no block took gives its escrow back to whoever posted it (credited, then `withdraw` pays it).
+    function refundForcedEntry(uint256 i) external {
+        uint256 q = chain.queued();
+        if (q == 0) return;
+        try chain.refundForced(i % q) {} catch {}
+    }
+
+    function _post(address who) internal {
+        uint256 value = chain.forceFeeNow();
+        vm.deal(who, who.balance + value);
+        vm.prank(who);
+        chain.force{value: value}(new bytes(65));
     }
 
     // ── landing: every word, list and verifier answer is the caller's ──
@@ -576,8 +594,7 @@ contract AdvHandler is Test {
     /// The chain held up: an entry queued if none waits, then time enough to pass it over (`skipWait`) or to freeze.
     function stall(uint256 seed) external {
         if (chain.queueDone() == chain.queued()) {
-            vm.prank(actors[seed % 4]);
-            chain.force(new bytes(65));
+            _post(actors[seed % 4]);
         }
         time += seed % 2 == 0 ? chain.skipWait() + FORCE_DELAY + 1 hours : 30 days + FORCE_DELAY + 1;
         vm.warp(time);
@@ -587,8 +604,7 @@ contract AdvHandler is Test {
     function forceMany(uint256 n) external {
         n = 17 + n % 8;
         for (uint256 i; i < n; ++i) {
-            vm.prank(actors[i % 4]);
-            chain.force(new bytes(65));
+            _post(actors[i % 4]);
         }
     }
 
@@ -847,14 +863,15 @@ contract TacitBlocksV2AdversarialTest is Test {
         uint256[4] memory caps = [uint256(50 ether), type(uint256).max, 1e30, type(uint256).max];
         bytes memory args = abi.encode(
             set, address(0x60F), bytes32(uint256(0x5bd)), ITurns(address(new FVTurns())), uint256(600), uint256(10 minutes), address(tac), address(dai),
-            address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(hasher)), uint256(0), uint256(0)
+            address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(hasher)), uint256(0), uint256(0.001 ether)
         );
         chain = TacitBlocksV2(payable(fvDeploy(vm, args)));
         re.setChain(address(chain));
         h = new AdvHandler(chain, v0, v1, tac, dai, wst, hasher, re, T0);
         targetContract(address(h));
-        bytes4[] memory s = new bytes4[](18);
+        bytes4[] memory s = new bytes4[](19);
         (s[15], s[16], s[17]) = (h.forceMany.selector, h.capsNeverStopAWayOut.selector, h.livenessHolds.selector);
+        s[18] = h.refundForcedEntry.selector;
         (s[12], s[13], s[14]) = (h.stall.selector, h.commitAndWait.selector, h.landB.selector);
         (s[0], s[1], s[2], s[3], s[4], s[5]) =
             (h.deposit.selector, h.reclaim.selector, h.force.selector, h.land.selector, h.withdraw.selector, h.donate.selector);
@@ -872,6 +889,8 @@ contract TacitBlocksV2AdversarialTest is Test {
         for (uint256 a; a < 4; ++a) {
             bytes32 asset = bytes32(a + 1);
             uint256 owes = (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + chain.totalOwed(asset);
+            // the forced entries' escrow is ETH the chain holds for the block that takes them (or their posters, after the freeze)
+            if (a == 0) owes += uint256(chain.forcedEscrow()) * UNIT;
             assertGe(h.bal(h.token(a), address(chain)), owes, "C1: the balance covers what the chain owes");
         }
     }
@@ -916,6 +935,8 @@ contract TacitBlocksV2AdversarialTest is Test {
     function test_reach() public {
         h.deposit(0, 0, 1000, 1, 2);
         h.force(0, 0, 0, 100);
+        assertGt(chain.forcedEscrow(), 0, "a forced entry escrowed its fee");
+        assertGe(address(chain).balance, uint256(chain.forcedEscrow()) * UNIT, "the chain holds it");
         AdvHandler.LandArgs memory x;
         x.reach = 1;
         x.exitSeed = 1;
