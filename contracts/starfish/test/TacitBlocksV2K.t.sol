@@ -413,6 +413,35 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         assertEq(stubborn.balance, 2e8 * UNIT);
     }
 
+    /// The freeze holds the exits to what the chain counted, as landing held the pools to it: a state that names a larger pool than the
+    /// last block's (the block program's words and its state agree, so only a state its proofs did not mean can) has the excess counted
+    /// as taken already, and a state of the same pool counts none.
+    function test_aFrozenStateIsHeldToTheCountTheChainKept() public {
+        _seed();
+        uint256 counted = chain.inChain(ETH);
+        assertEq(counted, 5e8);
+        uint256 snap = vm.snapshotState();
+        for (uint256 k; k < 2; ++k) {
+            // an overdue entry for the freeze to find
+            chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), new bytes(10)));
+            vm.warp(chain.queuedAt(0) + chain.FORCE_DELAY() + chain.EXODUS_AFTER());
+            // the state's bytes: the genesis state with ETH's pool set (pool, then shares, u64 each at the bytes' end)
+            bytes memory s = _genesisState();
+            uint256 named = k == 0 ? counted : counted + 777;
+            uint256 at = s.length - 64;
+            for (uint256 j; j < 8; ++j) {
+                s[at + 7 - j] = bytes1(uint8(named >> (8 * j)));
+            }
+            vm.store(address(chain), bytes32(uint256(0)), sha256(abi.encodePacked("tacit-v2-state", s)));
+            chain.freeze(s);
+            (uint64 pool,) = chain.pools(ETH);
+            assertEq(pool, named, "the pool is the state's");
+            assertEq(chain.inChain(ETH), counted, "what the chain holds for the notes is what it counted");
+            assertEq(chain.exodusTaken(ETH), named - counted, "the excess is counted as taken");
+            vm.revertToState(snap);
+        }
+    }
+
     /// What the gate costs on the alpha's real streaming calls (begin with 61 KB of calldata, step 1 with 75 KB, step 2 with 96 KB):
     /// the same three calls straight to an entry that does no work, and through the gate, each billed the way a transaction is (the
     /// larger of intrinsic + standard calldata + execution and the EIP-7623 floor). The entry's own work is the same either way, so

@@ -244,7 +244,8 @@ contract TacitBlocksV2 {
     mapping(bytes32 => mapping(address => uint256)) public owed;
     /// @notice Every asset's `owed`, summed: what exits have credited and `withdraw` has not paid, in base units.
     mapping(bytes32 => uint256) public totalOwed;
-    /// @notice What the exodus's exits have taken out of each asset's pool, in value units: zero until the freeze.
+    /// @notice What the exodus's exits have taken out of each asset's pool, in value units: zero until the freeze (and after it, for a
+    ///         state whose pool is the one the chain counted, as every honest one is, until the first exit).
     mapping(bytes32 => uint256) public exodusTaken;
     /// @notice Value units behind each asset's notes: its share pool's worth, which is the pool the last block named (words 13 and 14;
     ///         a landing holds them to the contract's own count of what came in and went out), less what the exodus has taken.
@@ -1237,12 +1238,22 @@ contract TacitBlocksV2 {
         exodusNotes = uint64(bytes8(s[32:40]));
         exodusNfRoot = bytes32(s[STATE_NF:STATE_NF + 32]);
         exodusNfSize = uint64(bytes8(s[STATE_NF + 32:STATE_NF + 40]));
+        // what the chain counted for each asset's notes up to the freeze: the pools the last block named, which a landing holds to the
+        // chain's own count of what came in and went out
+        uint256[4] memory counted;
+        for (uint256 a; a < ASSETS; ++a) {
+            counted[a] = _pool(bytes32(a + 1)).pool;
+        }
         // the state's pools, pool ‖ shares (u64 each) per asset in asset order, are words 13 and 14 as a block names them
         poolWords[0] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);
         poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);
         for (uint256 a; a < ASSETS; ++a) {
             bytes32 asset = bytes32(a + 1);
             uint64 pool = uint64(bytes8(s[STATE_POOLS + 16 * a:STATE_POOLS + 16 * a + 8]));
+            // the exits never take more than the chain counted, as before the freeze: a state naming a larger pool than the chain's
+            // count (which the block program's words and the chain's count make the same, so a state that is not the one the proofs
+            // meant) has the excess counted as taken already
+            if (pool > counted[a]) exodusTaken[asset] = pool - counted[a];
             address token = tokenOf(asset);
             uint256 balance = token == address(0) ? address(this).balance : _heldOf(token);
             uint256 kept = pendingIn[asset] * UNIT + totalOwed[asset] + (a == 0 ? uint256(forcedEscrow) * UNIT : 0);
