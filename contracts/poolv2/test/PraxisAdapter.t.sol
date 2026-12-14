@@ -176,6 +176,35 @@ contract PraxisAdapterTest is Test {
         assertEq(pool.root(), _rootOfOne(hasher.h3(3, TXBTC, SIZE, INNER)));
     }
 
+    function test_depositWithTooLittleGasRevertsInsteadOfLeavingItPending() public {
+        _book(K1, 1);
+        bytes memory call_ = _depositCall(K1, SIZE);
+        bytes memory memo = _memo(1);
+        // a stingy caller (an estimate that stopped at the mint, a third party): the whole call reverts, nothing is minted
+        vm.prank(keeper);
+        (bool ok, bytes memory ret) = address(adapter).call{gas: 700_000}(abi.encodeCall(adapter.deposit, (call_, memo)));
+        assertFalse(ok);
+        assertEq(bytes4(ret), PraxisAdapter.LowGas.selector);
+        assertEq(txbtc.balanceOf(address(adapter)), 0);
+        assertFalse(_done(K1));
+        // with the gas it shields in the same call
+        vm.prank(keeper);
+        (ok, ret) = address(adapter).call{gas: 2_500_000}(abi.encodeCall(adapter.deposit, (call_, memo)));
+        assertTrue(ok);
+        assertTrue(_done(K1));
+        assertEq(pool.held(TXBTC), SIZE);
+    }
+
+    function test_aWrongMemoNeedsNoGasFloor() public {
+        _book(K1, 1);
+        // the memo does not match: nothing is tried, so there is nothing to run out of gas in; it stays pending as before
+        vm.prank(keeper);
+        (bool ok, bytes memory ret) = address(adapter).call{gas: 700_000}(abi.encodeCall(adapter.deposit, (_depositCall(K1, SIZE), _memo(2))));
+        assertTrue(ok);
+        assertFalse(abi.decode(ret, (bool)));
+        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
+    }
+
     function test_wrongMemoLeavesItPending() public {
         _book(K1, 1);
         vm.prank(keeper);

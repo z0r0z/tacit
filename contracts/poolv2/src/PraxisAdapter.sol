@@ -66,6 +66,11 @@ contract PraxisAdapter {
     /// exitData kind (section 8.6 of the harmonization doc; SwapShieldRouter is kind 1)
     uint8 public constant PRAXIS_REDEEM = 2;
     uint256 internal constant MEMO_BYTES = 1152;
+    /// Gas that must be left when the shield is tried (measured at about 500k for the shield and its approval; a margin on top, as the
+    /// insert gets dearer with the tree's index). `deposit` swallows a failed shield, and so also one that ran out of gas: a call sent
+    /// with too little (an estimate, a third party) would mint the txBTC and leave it public in the adapter until `settle`. Under this
+    /// floor `deposit` reverts instead, so the mint and the shield go together or not at all.
+    uint256 internal constant SHIELD_GAS = 800_000;
 
     ShieldedPoolV2 public immutable pool;
     IPraxisPool public immutable praxis;
@@ -109,6 +114,7 @@ contract PraxisAdapter {
     error BadKind();
     error ShortArrival();
     error BadCall();
+    error LowGas();
 
     modifier oneAtATime() {
         if (_busy) revert Busy();
@@ -174,6 +180,7 @@ contract PraxisAdapter {
             emit Pending(outputKey);
             return false;
         }
+        if (gasleft() < SHIELD_GAS) revert LowGas();
         token.safeApprove(address(pool), amount);
         try pool.shield(asset, size, i.inner, memo) returns (uint256 leafIndex) {
             i.done = true;

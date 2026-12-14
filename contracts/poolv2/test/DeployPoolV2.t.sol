@@ -6,9 +6,23 @@ import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoo
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
 import {MockToken, FlagVerifier} from "./PoolV2Mocks.sol";
 import {DeployPoolV2} from "../script/DeployPoolV2.s.sol";
+import {TransactVerifierDEV} from "./TransactVerifierDEV.sol";
 
 /// The deploy script's checks: the V2 address has no default, only test chains take a development verifier, and a rerun holds every
 /// landed contract to this build's code.
+/// The script with a pin of the test's choosing.
+contract PinnedDeploy is DeployPoolV2 {
+    bytes32 public pin;
+
+    function setPin(bytes32 p) external {
+        pin = p;
+    }
+
+    function ceremonyVerifierHash() public view override returns (bytes32) {
+        return pin;
+    }
+}
+
 contract DeployPoolV2Test is Test {
     uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
@@ -85,5 +99,56 @@ contract DeployPoolV2Test is Test {
         code[1] = bytes1(uint8(code[1]) ^ 0x01);
         vm.etch(address(a), code);
         assertFalse(script.sameCode(address(a), "ShieldedPoolV2.sol", "ShieldedPoolV2"));
+    }
+
+    // ─────────── the verifier pin and the smoke proof ───────────
+
+    function test_aCeremonyDeployNeedsAPinInTheScript() public {
+        PinnedDeploy d = new PinnedDeploy();
+        bytes memory init = hex"60016000";
+        // nothing pinned yet: refused, whatever the env says
+        vm.setEnv("POOL_V2_VERIFIER_INITCODE_HASH", vm.toString(keccak256(init)));
+        vm.expectRevert(bytes("no ceremony verifier is pinned in this script yet (CEREMONY_VERIFIER_INITCODE_HASH)"));
+        d.checkPin(init);
+        // the shipped script has no pin until the ceremony is final
+        vm.expectRevert(bytes("no ceremony verifier is pinned in this script yet (CEREMONY_VERIFIER_INITCODE_HASH)"));
+        script.checkPin(init);
+        d.setPin(keccak256(init));
+        d.checkPin(init); // the pin, and the env saying the same
+        vm.expectRevert(bytes("verifier is not the pinned ceremony verifier"));
+        d.checkPin(hex"60026000");
+        // the env cannot stand in for the pin, only repeat it
+        vm.setEnv("POOL_V2_VERIFIER_INITCODE_HASH", vm.toString(keccak256(hex"60026000")));
+        vm.expectRevert(bytes("POOL_V2_VERIFIER_INITCODE_HASH is not the pin in the script"));
+        d.checkPin(init);
+        vm.setEnv("POOL_V2_VERIFIER_INITCODE_HASH", vm.toString(bytes32(0)));
+        d.checkPin(init); // unset (zero) is fine
+    }
+
+    function test_theSmokeProofPassesOnItsOwnVerifier() public {
+        vm.setEnv("POOL_V2_SMOKE_PROOF", "test/fixtures/smoke-dev.json");
+        script.smoke(address(new TransactVerifierDEV()));
+    }
+
+    function test_theSmokeRefusesAVerifierThatCannotVerify() public {
+        vm.setEnv("POOL_V2_SMOKE_PROOF", "test/fixtures/smoke-dev.json");
+        // a verifier that says no to everything (a wrong circuit, curve or a chain without the precompiles)
+        verifier.set(false);
+        vm.expectRevert(bytes("the verifier rejects its own smoke proof"));
+        script.smoke(address(verifier));
+        // and one that says yes to everything
+        verifier.set(true);
+        vm.expectRevert(bytes("verifier accepts an empty proof"));
+        script.smoke(address(verifier));
+    }
+
+    function test_noSmokeProofIsOnlyForTestChains() public {
+        vm.setEnv("POOL_V2_SMOKE_PROOF", "test/fixtures/no-such-proof.json");
+        verifier.set(false);
+        vm.chainId(11155111);
+        script.smoke(address(verifier)); // a test chain may go without
+        vm.chainId(1);
+        vm.expectRevert(bytes("no smoke proof (POOL_V2_SMOKE_PROOF): a real proof made with this verifier's key is required"));
+        script.smoke(address(verifier));
     }
 }

@@ -39,6 +39,16 @@ interface ICreateX {
 ///         fails the run instead of standing at the address the wallet uses (the fix is a new tag).
 contract DeployPoolV2 is Script {
     ICreateX internal constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
+    /// The ceremony verifier's init code hash, committed here once the phase-2 key is final, so the pin is part of the reviewed source and not
+    /// something the person deploying types in. Zero until then: a deploy that is not on the development verifier refuses to run.
+    /// (An env var may only repeat it: POOL_V2_VERIFIER_INITCODE_HASH must equal it when set.)
+    bytes32 internal constant CEREMONY_VERIFIER_INITCODE_HASH = bytes32(0);
+
+    /// Where the pin is read from (virtual so a test can stand in a verifier of its own).
+    function ceremonyVerifierHash() public view virtual returns (bytes32) {
+        return CEREMONY_VERIFIER_INITCODE_HASH;
+    }
+
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = 0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f;
 
     address internal constant SEPOLIA_PRAXIS = 0xcdcc309831cEFBF3C0Cb91D18012f35432d503F2;
@@ -135,7 +145,7 @@ contract DeployPoolV2 is Script {
             verifierInit = vm.getCode(artifact);
             require(keccak256(verifierInit) != keccak256(type(TransactVerifierDEV).creationCode), "the development verifier is for test networks only");
             verifierRuntime = vm.getDeployedCode(artifact);
-            require(keccak256(verifierInit) == vm.envBytes32("POOL_V2_VERIFIER_INITCODE_HASH"), "verifier is not the pinned ceremony verifier");
+            checkPin(verifierInit);
         }
 
         ShieldedPoolV2.AssetConfig[] memory assets = new ShieldedPoolV2.AssetConfig[](s.praxis == address(0) ? 1 : 2);
@@ -175,6 +185,15 @@ contract DeployPoolV2 is Script {
 
         _check(s, verifierRuntime, assets);
         _print(s, assets);
+    }
+
+    /// @notice The ceremony verifier's init code must be the one pinned in this script (and the env var, when set, must say the same).
+    function checkPin(bytes memory verifierInit) public view {
+        bytes32 pin = ceremonyVerifierHash();
+        require(pin != bytes32(0), "no ceremony verifier is pinned in this script yet (CEREMONY_VERIFIER_INITCODE_HASH)");
+        require(keccak256(verifierInit) == pin, "verifier is not the pinned ceremony verifier");
+        bytes32 said = vm.envOr("POOL_V2_VERIFIER_INITCODE_HASH", bytes32(0));
+        require(said == bytes32(0) || said == pin, "POOL_V2_VERIFIER_INITCODE_HASH is not the pin in the script");
     }
 
     /// @notice The chains a development verifier may land on: Sepolia, Holesky, Hoodi and a local anvil.
@@ -220,11 +239,12 @@ contract DeployPoolV2 is Script {
         return keccak256(got) == keccak256(want);
     }
 
-    function _check(Suite memory s, bytes memory verifierRuntime, ShieldedPoolV2.AssetConfig[] memory assets) internal {
+    function _check(Suite memory s, bytes memory verifierRuntime, ShieldedPoolV2.AssetConfig[] memory assets) internal view {
         // every contract of the suite is this build's code (a rerun after a partial deploy finds what an earlier run landed, and this
         // holds it to the suite): the hasher and the verifier exactly (they have no immutables), the rest with their immutables left out
         require(keccak256(s.hasher.code) == keccak256(type(Poseidon2Hasher).runtimeCode), "hasher code");
         require(keccak256(s.verifier.code) == keccak256(verifierRuntime), "verifier code");
+        smoke(s.verifier);
         require(sameCode(s.pool, "ShieldedPoolV2.sol", "ShieldedPoolV2"), "pool code");
         require(sameCode(s.escrow, "SwapEscrow.sol", "SwapEscrow"), "escrow code");
         require(sameCode(s.swapRouter, "SwapShieldRouter.sol", "SwapShieldRouter"), "swap router code");
@@ -256,6 +276,30 @@ contract DeployPoolV2 is Script {
             require(address(r.pool()) == s.pool && address(r.v2()) == s.tacitBlocks, "v2 router wiring");
             require(r.POOL_ETH() == ETH, "v2 router eth");
         }
+    }
+
+    /// The verifier can verify, on this chain: the EIP-2537 precompiles answer, it refuses garbage without reverting, and a real proof made with
+    /// the key it was built from passes. Matching code hashes say nothing about a wrong circuit, a wrong curve or a chain without the
+    /// precompiles, and the pool is immutable: a verifier that can never accept leaves a pool that takes deposits and never pays out.
+    /// The proof is a JSON file {proof, pub[8]} (POOL_V2_SMOKE_PROOF, default smoke/transact-proof.json); a test chain may leave it out,
+    /// every other chain must have it.
+    function smoke(address verifier) public view {
+        (bool ok, bytes memory r) = address(0x0b).staticcall(new bytes(256)); // G1ADD of two points at infinity
+        require(ok && r.length == 128, "this chain has no EIP-2537 precompiles");
+        uint256[8] memory zero;
+        require(!IPoolV2Verifier(verifier).verifyProof(new bytes(512), zero), "verifier accepts an empty proof");
+        string memory path = vm.envOr("POOL_V2_SMOKE_PROOF", string("smoke/transact-proof.json"));
+        if (!vm.exists(path)) {
+            require(isTestChain(block.chainid), "no smoke proof (POOL_V2_SMOKE_PROOF): a real proof made with this verifier's key is required");
+            return;
+        }
+        string memory json = vm.readFile(path);
+        bytes memory proof = vm.parseJsonBytes(json, ".proof");
+        uint256[] memory p = vm.parseJsonUintArray(json, ".pub");
+        require(p.length == 8, "smoke proof: pub must have 8 inputs");
+        uint256[8] memory pub;
+        for (uint256 i; i < 8; ++i) pub[i] = p[i];
+        require(IPoolV2Verifier(verifier).verifyProof(proof, pub), "the verifier rejects its own smoke proof");
     }
 
     function _print(Suite memory s, ShieldedPoolV2.AssetConfig[] memory assets) internal view {

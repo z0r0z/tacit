@@ -51,6 +51,8 @@ const MUTANTS = [
   { id: 'escrow/both-secret-kinds-allowed', file: 'SwapEscrow.sol', from: '|| (terms.adaptor == address(0)) == (terms.hashlock == bytes32(0)) ||', to: '||' },
   { id: 'escrow/point-claim-on-hashlock', file: 'SwapEscrow.sol', from: 'if (terms.adaptor == address(0)) revert WrongLockType();', to: '' },
   { id: 'escrow/preimage-claim-on-adaptor', file: 'SwapEscrow.sol', from: 'if (terms.hashlock == bytes32(0)) revert WrongLockType();', to: '' },
+  { id: 'adapter/no-shield-gas-floor', file: 'PraxisAdapter.sol', from: 'if (gasleft() < SHIELD_GAS) revert LowGas();', to: '' },
+  { id: 'adapter/shield-gas-floor-too-low', file: 'PraxisAdapter.sol', from: 'uint256 internal constant SHIELD_GAS = 800_000;', to: 'uint256 internal constant SHIELD_GAS = 300_000;' },
   { id: 'pool/frontier-wrong-side', file: 'ShieldedPoolV2.sol', from: 'if ((index >> l) & 1 == 0) _frontier[l] = nodes[l - 1];', to: 'if ((index >> l) & 1 == 1) _frontier[l] = nodes[l - 1];' },
   // Poseidon2Hasher
   { id: 'hasher/odd-index', file: 'Poseidon2Hasher.sol', from: 'index & 1 != 0', to: 'false' },
