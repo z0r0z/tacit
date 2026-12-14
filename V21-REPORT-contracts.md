@@ -1,0 +1,437 @@
+# V2.1 contracts report (class K core, plus a periphery router)
+
+Branch `successor/v21-contracts`, cut from origin/starfish-spec 84865cc34. Everything is local: nothing pushed, no transaction sent,
+no deploy. Compiler solc 0.8.39 (prague, via_ir), forge 1.5.1 (the version CI pins). Class K means a new deployment: the core's
+ABI gains functions and one constructor argument, and the code pin moves.
+
+Read first:
+
+* The core's runtime is 24,418 bytes against EIP-170's 24,576: 158 bytes of room (the alpha: 23,742). Forge tests do not enforce the
+  limit, so `test_theCodeFitsTheContractSizeLimit` does. The first V2.1 build was 27,093 bytes and could not have been deployed.
+* Governance is kept as live: same functions, same selectors, same conditions. The diff against origin/starfish-spec is NOT literally
+  empty, only mechanically different in four functions (section 2.8). `switchTac()` keeps its live signature (0x3be5e48c) and
+  conditions, but the SwitchedTac creation code now comes from storage (`tacCode`, slot 26) instead of being embedded in the runtime.
+* The source of `TacitBlocksV2.sol` and `TacitSeatsV2.sol` is frozen as of the commits named in section 7 (the FV session needs a stable
+  layout). Only the gate (unpinned) changed after that.
+* Not run: any fork test, the FV tools, JS/anvil tests, a real Groth16 + real Ziren entry landing. Section 6.
+
+## 1. What changed, in short
+
+| | Alpha | V2.1 |
+|---|---|---|
+| A landing whose parent was overtaken | the ~20.5M gas of streaming txs is spent before `land` says `NotOnTop` | `check` (a free `eth_call`) and `ZirenStreamGate` (atomic check on every streaming tx) refuse it first |
+| Forced entry (`force`) | free; an overdue entry must be included | needs `FORCE_FEE` ETH (deploy-time constant, 0.001 ETH default), held, and paid to whoever lands the block that takes the entry |
+| Exits, tips, deposit overpay, successor totals | credited; someone pays a `withdraw` tx (48-65k gas, 1-2 a block) for each | pushed inside `land`; credited only when the receiver refuses (`withdraw` stays for those) |
+| `inChain(asset)` | a mapping, written whenever a landing moves a pool | a view: the pool word the last landing wrote minus `exodusTaken` (no extra writes) |
+| Deploy script | needs exactly as many kernel places as the entry has kernels (40 vs 38 fails closed) | `ZirenKernelCount` in the places file picks how many are used |
+| Seats `HOUSE` | immutable | storage `house`, two-step handover (`proposeHouse`, `acceptHouse`) |
+| Runtime size | 23,742 B | 24,418 B (limit 24,576), held by a test |
+
+Measured (same four fixture blocks, alpha code and V2.1 code side by side, section 3): settlement gas including every `withdraw` tx
+the alpha needed fell from 1,873,762 to 1,105,688 (-41.0%). On a live block this is small against the whole: the ~20.5M of streaming
+and the ~0.2M Groth16 check dominate, so the contract-side saving is roughly 0.1M of about 21M (about 0.5%). The value of the package is
+robustness (a loser stops cheaply, forced entries pay the leader, users get paid without a pull), not gas.
+
+## 2. The six items: what I found, what I did, why
+
+### 2.1 Loser pays the full settlement
+
+Finding (read in the code): `land` already checks `NotOnTop`, `BadTime`, `BadQueue` and the rest BEFORE it calls any verifier, so a
+loser's own `land` reverts cheaply. The waste is the streaming transactions before `land`: the entry (`begin`/`step`, the generated
+Ziren shrink verifier, not mine) records segments and knows nothing about the chain's head.
+
+Considered and rejected: an on-chain claim/lease of a block (a free claim lets a squatter hold off honest leaders for one cheap tx per
+lease, a bond is out by design, and it adds state and a liveness argument); a head check inside the entry (the verifier agent's scope).
+Cheap early reverts for already-landed blocks already exist and do not touch the real cost.
+
+Done: a stateless view `check(lander, publicValues)` on the chain that runs exactly the pre-verification admission `land` runs (the same
+internal `_admit`, the same errors in the same order; the turn check is included when `turn()` can be read without writing, by an
+assembly `staticcall` that skips the check when it fails), and `ZirenStreamGate(chain, entry)`, stateless and ownerless:
+
+* `begin(address lander, bytes publicValues, bytes chunk)` calls `chain.check(lander, publicValues)`, stops with `AlreadyVerified` when
+  the entry already holds the digest (`verify("", digest)`; an entry whose `verify` reverts counts as not holding it), then
+  `entry.begin(chunk, sha256(publicValues))`.
+* `step(address lander, bytes publicValues, uint256 index, bytes state, bytes chunk)` calls `check`, then `entry.step`.
+
+The gate judges the `lander` it is told of, never `msg.sender` (see the finding below). It is optional and cannot block anyone: the
+entry (no CALLER or ORIGIN opcode in the live entry's runtime, scanned) takes the same calls from anyone, the gate records nothing, and
+the chain does not know it exists.
+
+Finding from the evaluation agent (2.10 of the eval note), CONFIRMED in my first version and FIXED: the gate judged `msg.sender` as the
+lander, so a worker wallet with no seat would have got `NotYourTurn` inside WINDOW even when streaming for the leader. Now any wallet
+may stream for the lander it names; naming a lander that is not on turn only makes the call fail (so the choice costs nobody else
+anything); `land` is unchanged (its turn rule applies to the sender of `land`). Tests: a worker wallet streams for the leader inside
+WINDOW, the gate judges the named lander and not the sender, after WINDOW any wallet streams and lands.
+
+What it saves, honestly: a refused tx still pays its calldata (EIP-7623 floor), so a refused `begin` costs about 2.5M instead of
+11.65M, a refused `step 1` costs what it costs anyway, a refused `step 2` about 3.9M instead of 5.35M. A loser overtaken before its
+`begin` is mined pays about 2.5M instead of 20.5M. The better lever is the leader calling `check` as an `eth_call` before each
+streaming tx; the gate protects the txs already in flight (about 12 s). The gate costs gas when the leader is alone (stub entry, the
+alpha's real call sizes): +28,064 (begin), +51,047 (step 1), +41,946 (step 2) execution and about +640 bytes of calldata per call
+(the public values and the `lander` word). Roughly 0.10-0.14M of the 20.5M (0.5-0.7%); a leader with no rival can skip the gate.
+
+The gate does not read the entry's state layout (I could not confirm it for the alpha's generated entry). Against the real generated
+entry's runtime (etched, immutables blank) `verify("", digest)` answers without reverting and not true for an unstreamed digest
+(`test_theRealEntryDoesNotSayDoneForAnUnstreamedDigest`); `begin`/`step` of the real entry were not run (they need its kernels).
+
+### 2.2 Forced entries
+
+What the block program enforces (guest code, read only, `contracts/starfish/block/src/lib.rs`): a spend of notes must pay a fee of
+at least `MIN_FEE` (ETH 1000 units = 1e-5 ETH, TAC 1,000,000, DAI 2,000,000, wstETH 1000), and that minimum STAYS IN THE POOL (it goes
+to the share holders); only the part above it is a tip, paid by the block as one exit per asset to the word-12 `fee_to` address (or left
+in the pools when `fee_to` is zero). A spend with no live notes (a deposit alone) has minimum 0, so its whole fee, a tip, can be 0. So a
+forced spend can carry a zero tip and the leader that must include it earns nothing. The guest cannot change, so the fix is in the
+contract.
+
+Done: `force(bytes payload)` is `payable` and needs `msg.value >= FORCE_FEE`, a whole number of value units (1e10 wei). `FORCE_FEE` is
+a constructor argument (immutable); the deploy script defaults it to 0.001 ETH (`FORCE_FEE` env) and refuses more than 0.01 ETH. The
+value is held per entry (packed in the entry's existing `forcedAt` slot with the post time and the poster: no extra storage write) and
+a landing pays the sum of the entries it took (`queueDone` to `done`, passed-over entries included) to the block's `fee_to`, or to
+`msg.sender` when `fee_to` is zero (a copy of the landing cannot steal it). `ForcedPaid(height, to, amount)` is emitted; a payee that
+cannot take it in `PUSH_GAS` is credited. No bond, no admin, nothing that can change. The no-censorship guarantee is untouched: any
+user that pays the fee can force, an overdue entry must still be included. If the chain freezes, `refundForced(i)` credits an entry no
+block took to its poster (the freeze counts the escrow as kept, so it never enters the exodus pool).
+
+Two judgement calls to review: (1) the escrow goes to the lander that passes an entry over (skip) as to one that includes it (a skip
+needs the chain stuck for `skipWait`, 7 days or more, and the entry overdue all of it; an honest leader prefers to include: same payout
+plus tips; refunding skipped entries would make junk entries free). (2) The sum is a loop of one cold read per entry taken, only when
+any escrow is held (about 2.3k gas each); posting an entry costs at least `MIN_FORCED_LEN` bytes of calldata, about 450 times more.
+
+### 2.3 Withdraw payouts
+
+Measured: in the fixture world the alpha's payouts needed 425,399 gas of `withdraw` txs after block 2 and 180,996 after block 4.
+Options: pay in `land`, let recipients pull (the alpha, with the leader paying to push), or let anyone call with an incentive (needs a
+rule and state). Decision: pay in `land`.
+
+Exits, deposit overpay, successor totals (moves) and the escrow are paid when the block lands, after every book is settled
+(`land`, `withdraw`, `deposit`, `force`, `reclaim` are `nonReentrant`). All payouts are written into one memory list (3 words each)
+while the block's lists are checked and paid in one loop (`_payOrCredit`): ETH by `trySafeTransferETH` with `PUSH_GAS` = 10,000 gas in
+the receiver, tokens by an assembly `_tryTransfer` (a revert, a false, or no code is a refusal). A payee that is a dead end, refuses
+or needs more gas is credited exactly as before (`owed`, `totalOwed`) and `withdraw` pays it. `Withdrawn` is emitted for a pushed
+payout too. Order of writes: every book (state, roots, pools, queue, escrow) is written before the first push; the only writes after a
+push are a refusing receiver's `owed`/`totalOwed` credit.
+
+Consequences: a refusing or gas-burning receiver costs the lander at most `PUSH_GAS` plus a credit write (tested); a token that calls
+back into the chain cannot re-enter (tested for `withdraw`, `force`, `reclaim`, `deposit`, `land`); a receiver that is a fresh account
+costs the lander the 25k new-account charge (why the worst-case heavy block rose); contract wallets that need more than about 12k gas in
+`receive` are credited and pull. The leader can no longer skip dust exits, since landing pays every exit.
+
+### 2.4 Gas of `land`
+
+* `inChain` is the pool word the previous landing wrote (no mapping, no extra SSTOREs): a landing keeps the four counts in memory and
+  checks the block's pool words against them. `freeze` keeps the old semantics (a frozen state naming a larger pool than the chain
+  counted has the excess counted as `exodusTaken` at once, so exits stay held to the chain's own count; the repo's adversarial solvency
+  invariant caught the first version of this).
+* Pushed payouts: no `owed`/`totalOwed` SSTOREs on the common path; one memory list and one loop (this also took 602 bytes of code out).
+* The packed `forcedAt` slot (post time, escrow, poster); `check`/`_admit` split so the admission code exists once.
+
+Looked at and not done: the `Published` event (25-30k for a 1-spend block) is the wallets' data availability and stays; `_listHash`
+copies a list twice (a few hundred gas per nullifier, not worth the complexity); the `knownRoot` write is needed for forced anchors;
+the clock fields already share two slots.
+
+### 2.5 Streaming interface, and the 40-vs-38 kernels
+
+* The Ziren leg is one external call to the entry's `verify`, which reads what `begin`/`step` recorded; a landing whose proof was
+  recorded costs the same as any other, nothing to save there. The gate removes a duplicate `begin` of a digest the entry holds.
+* `script/create3.json` holds 40 kernel places, the R33 candidate build has 38, and the deploy script required the two to agree.
+  `readPlaces` now counts only keys of the form `ZirenKernelNN` and, when the places file has `"ZirenKernelCount": N`, uses the first N
+  (1 up to the number of places). The entry's `kernelCount()` and each kernel's address are still checked on deploy and on verify, so a
+  wrong N is refused there. The committed `create3.json` is NOT changed: whoever deploys R33 adds `"ZirenKernelCount": 38`. Tested.
+
+### 2.6 Hardening
+
+Reviewed (read in the current code): the new payout paths; `land` ordering; reentrancy; griefing and liveness (turn, WINDOW, backlog,
+overdue and skip rules, queue skipping, freeze, exodus accounting); caps; Seats `turn()` and the leader draw; Boxes; Zap.
+
+Found and fixed: the freeze count mismatch above (adversarial FV invariant C1); the gate's `msg.sender` flaw (2.1); `FORCE_FEE` is
+bounded in the deploy script; the gate no longer depends on the entry's state layout or on `verify("")` not reverting; the invariant
+handler exercises the escrow; a token-hook test shows no entry point re-enters while a landing pays. No exploitable issue found in the
+unchanged code. Seats, Boxes and Zap were read, not re-audited in depth (the 12-07 audit stands).
+
+Suspicions I could not confirm or close:
+
+* The state layout of the alpha's generated entry (does it begin with the digest): unverified; the gate does not need it.
+* The cost of a real Seats `turn()` read inside the gate's check: not measured with the real entry.
+* A live exit to a contract wallet needing more than ~12k gas is credited, not paid; the wallet/leader should say so.
+* `FORCE_FEE` is a policy number (0.001 ETH), chosen from block costs, not from live forced-entry data.
+* The FV artifacts (halmos, lean, kani, kontrol, certora, apalache) describe the alpha; see 2.11 for what the new code breaks in them.
+
+### 2.7 Contract size (EIP-170)
+
+| step | core runtime bytes |
+|---|---|
+| first V2.1 build | 27,093 |
+| `switchTac(bytes)` with the creation code in calldata | 25,125 |
+| all payouts in one list and one payout loop | 24,523 |
+| `_tryTransfer` in assembly | 24,416 |
+| `freeze` reads each asset's count in its loop | 24,341 |
+| `check` reads `turn()` with an assembly `staticcall` (still the calldata `switchTac(bytes)`; abandoned, see 2.8) | 24,278 |
+| stored-code `switchTac()` (governance-preserving) | **24,418 (final)** |
+
+Runtimes now (from the build artifacts): core 24,418 (margin 158); Seats 5,719; stream gate 1,570; router 3,413; router box 1,645;
+Boxes 5,982; Zap 3,257; ZirenBlockVerifier 619; SP1BlockVerifier 739. Anything added to the core must watch the 158 bytes. I tried
+replacing the CREATE2 revert bubbling by a `BadToken` check: 24,465 bytes, worse, so not used.
+
+### 2.8 Governance: what is the same and what is not
+
+Per z's call the beta core keeps live governance exactly: the ops multisig, `switchTac`, `scheduleDrop`/`cancelDrop`/`drop`, `setCaps`,
+`retire`; `drop()` is unchanged (no extra guard for index 1). Checked:
+
+* Constructor `governance` = the live ops multisig: live core `0x0000000000000c9e1d42cbd694a1dd3715e22d83` `GOVERNANCE()` =
+  `0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2` = the script's `OPS_MULTISIG` = `contracts/deployments/1.json` `engineAdmin`
+  (compared byte for byte, `cast call`, read only, earlier session).
+* Initial caps = the live `caps()` values: 10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH (= the script defaults and `PILOT_CAP_*`).
+* Diff against origin/starfish-spec, function by function, comments and whitespace ignored (a throwaway script, re-run on the final
+  source): IDENTICAL: `onlyGovernance, scheduleDrop, cancelDrop, _cancelDrop, drop, skipWait, setCaps, capsAt, capOf, retire, verifierAt,
+  _enabledCount, _capIn, _packCaps, _units, _deadEnd, _delegated, tokenOf`. DIFFERENT, mechanically, same semantics: `switchTac`
+  (`inChain[TAC_ASSET]` -> `inChain(TAC_ASSET)`, and `new SwitchedTac{salt: TAC_SALT}()` -> `_newTac()`, a CREATE2 of the stored code
+  that reverts with the create failure's returndata), `stuck` and `_skipRun` (`queuedAt[queueDone]` -> `queuedAt(queueDone)`),
+  `_pastCaps` (`inChain[asset]` -> `inChain(asset)`). So the diff is NOT empty. Why: a literally identical `switchTac` body embeds
+  SwitchedTac's creation code in the runtime (+2 KB), which does not fit EIP-170 together with this package. Options were: A, the
+  creation code stored at construction in `tacCode` (chosen; the selector and every condition are the live ones; covered by the code pin,
+  `checkCode` and `_sameGenesisSlots`; costs about 1.44M gas once at deploy); B, calldata `switchTac(bytes)` (changes the multisig's
+  call, abandoned); C, drop K features (see section 8: cutting pushed payouts and the `inChain` removal would probably free enough
+  room for the literal body, not measured).
+* Test: `test_switchTacMakesTheTokenFromTheCodeTheChainKept`.
+
+### 2.9 Seats: two-step handover of the house
+
+`HOUSE` was an immutable. Now `address public house; uint64 public houseGoneFrom; address public proposedHouse;` (house shares a
+slot with `houseGoneFrom`). Functions: `proposeHouse(address next)` (only the house; `next` nonzero else `BadTerms`; a new proposal
+overwrites), `cancelHouseProposal()` (only the house; `Nothing()` if none), `acceptHouse()` (only `proposedHouse`). Events:
+`HouseProposed(house indexed, next indexed)` (next zero = withdrawn) and `HouseChanged(from, to)`. There is no owner, admin or pause;
+`HOUSE_SEATS`, `SEAT`, `SLOT_BLOCKS`, `EPOCH_SLOTS` stay immutable. The constructor argument is now `house_`. The `HOUSE()` getter is
+REMOVED (no alias): readers must call `house()`. `retire`, `announce` and `leaderAt` read `house`; `leaderAt` follows the new house at once
+including past blocks (no history); retirement and the standing seats pass with the role; the new house must `announce` its endpoint.
+Because `house` is storage, the code pin cannot see it, so `checkGenesis` now requires `house() == given house`, `proposedHouse() == 0`
+and `houseGoneFrom() == 0`. Gas: `turn()` costs +148 to +154 gas in the three cases measured (first turn in the seed window 29,715 ->
+29,869; after the seed is kept 8,779 -> 8,927; past the seed window with the house leading 9,108 -> 9,259), because the second read is
+warm (the eval note guessed about 2.1k, wrong for this packing). The only fork test that read `HOUSE()` now reads `house()`. 22 tests.
+
+### 2.10 Exit-and-call router (periphery, class PERI)
+
+`src/TacitV2Calls.sol`: no core change, no hook in `land`. A user exits (spends notes in a block) to the escrow of an intent; whoever
+runs the intent makes the calls it names (a swap, a zap, a repayment) with what the exit paid. A block never fails for a user's call.
+
+Types (file level): `Call{target, value, token, amount, push, data}` and `Intent{asset (1..ASSETS, bytes32), amount (base units),
+bounty, calls[], outTokens[], minOuts[], to, refund, deadline (uint64), nonce}`. The escrow is a PUSH0 clone (`LibClone`) of one box code
+at a CREATE2 address salted by `keccak256(abi.encode(INTENT_TAG, chainid, intent))`; the exit's proof binds the destination (the escrow)
+and the exact amount, so a relayer cannot change a call, an output or a recipient (any change is another escrow, with nothing in it).
+The box takes payments before and after it exists.
+
+Interface (selectors from the build artifacts; `I` = the Intent tuple):
+
+* `escrowOf(I) view returns (address)` 0x88e2d3a8: where the exit must pay.
+* `announce(I)` 0x1ddf640c: logs `Announced(escrow indexed, intent)` for discovery/recovery; moves nothing, anyone may publish any.
+* `execute(I)` 0x737158ef: anyone, until `deadline` (`Expired` after). Needs the escrow to hold `amount` of the exit's token, after
+  pulling the core's credit with `core.withdraw` if the exit was credited rather than pushed (else `NotFunded`). Pays the `bounty` (in
+  the exit's asset) to the caller FIRST, runs `calls` in order (forbidden targets: core, router, the escrow itself, `BadTarget`; a
+  call's token is pushed or approved, the approval reset to 0 after; a failing call reverts the whole run with its own revert data),
+  then sweeps the whole balance of each `outTokens[i]` to `to` (at least `minOuts[i]`, else `ShortOutput`) and the leftover exit asset
+  to `refund`. Emits `Executed(escrow, keeper, bounty)`. A failed run leaves the funds in the escrow to be run again until the deadline.
+* `refund(I, address token)` 0x857afb85: anyone, after the deadline (`NotExpired` at or before); sends the escrow's whole balance of
+  `token` to `intent.refund`, repeatable whenever something more arrives; pulls the core's credit first when `token` is the exit's
+  token. Emits `Refunded`. `NothingToRefund` when empty.
+* Views: `CORE()` 0x6b6c0774, `BOX_IMPL()` 0xad9b3776, `INTENT_TAG()` 0x5fb9571d. Reentrancy guard on `execute`/`refund` (transient).
+* Who pays: the keeper pays the gas and earns the bounty; the user pays the bounty out of the exit. Nothing is held between txs but escrows.
+* Leader/keeper protocol: the wallet builds the whole intent (random `nonce`), derives `escrowOf`, makes its spend exit to it, and
+  keeps the intent (or `announce`s it); a keeper (the leader, or anyone) calls `execute` after the exit lands (`land` pushes the exit,
+  so the escrow is funded inside the landing). The user's output can go to the user's V2 deposit box (`TacitV2Boxes.boxOf`), and a
+  `Complete` deposit then puts it back into the pool.
+
+Limitations: the calls cannot name the escrow itself (its address is the hash of the intent), so a protocol must pay `msg.sender` (and
+`outTokens` sweeps it) or name the final receiver; non-fungible outputs need the call to deliver them; the escrow address is 160 bits
+(the wallet builds the whole intent with a random nonce); this is public composability, not privacy (calls, outputs and executor are
+public); a lost intent cannot be refunded (keep it or `announce`); if TAC is switched between exit and run, old TAC stays refundable by
+`refund(intent, oldToken)`; the router is not in the deploy script or the pins (a wallet's dead-end list must add its address).
+
+Gas (forge, mock DEX and core): `execute` ETH exit pushed + 1 swap + 1 output + bounty + box created 187,750; same intent with the box
+existing 60,726; DAI exit credited and pulled + approve + swap + bounty + box created 229,977; ETH exit no calls no bounty box created
+59,122; `refund` 60,090 (box created) / 16,949 (box exists); `announce` 14,821; `escrowOf` 4,960. With the real core and real Boxes:
+pushed ETH exit + swap + DAI into the owner's box + ETH change + bounty + box created 191,295; credited DAI exit pulled by a real
+`withdraw`, no calls, bounty, box created 117,105. Whole loop tested end to end: exit lands, keeper `execute`s a swap, the output lands in
+the owner's `TacitV2Boxes` DAI box, the owner-signed `complete` deposit is taken into a block (pool +1e8 units).
+
+Tests: 35 mock-core unit tests (`TacitV2Calls.t.sol`), 7 against the real core and Boxes (`TacitV2CallsCore.t.sol`), and a fork test
+(`TacitV2CallsFork.t.sol`: live core + Uniswap V2) that is WRITTEN BUT NOT RUN (disk rule; it skips unless chainid 1). Command, for when
+the coordinator allows it, from `contracts/starfish`: `forge test --match-contract TacitV2CallsForkTest --fork-url
+https://ethereum-rpc.publicnode.com -vv` (the fork cache grows under `~/.foundry/cache`). Not verified: a sender forwarding only the
+2,300 stipend to an existing clone (EIP-2929 cold delegatecall); forge's EVM did not reproduce a failure, so nothing relies on it.
+
+### 2.11 What the new code does to the FV material (for its owner; I did not run any FV tool)
+
+* Storage layout versus the alpha (checked with `forge inspect`): slot 7 is `forcedAt` (was `queuedAt`; the value is now packed: time,
+  then fee in units `<< 40`, then poster `<< 96`; `queuedAt(i)` is a view returning the time); slot 10 is `exodusTaken` (where the alpha's
+  `inChain` was); `forcedEscrow` is a `uint64` in slot 3 at offset 22; slot 14 `poolWords` carries the counts `inChain(asset)` reads;
+  `tacCode` is slot 26. All other slots are as the alpha. The Halmos fixtures' `S_IN_CHAIN` (10) now names `exodusTaken`.
+* `mutate.py`: of its 46 anchors, 42 still match once; M01, M14, M15 and M20 match zero times (checked by evaluating the anchors read
+  only against the source).
+* The Lean models are hash-pinned and hand-transcribed against the alpha; the ETH solvency formula now includes `forcedEscrow * UNIT`.
+
+## 3. Gas, before and after
+
+All numbers come from forge tests in this branch (`test/gasprop/V21Gas.t.sol`, `LandGas.t.sol`, `TacitBlocksV2Gas.t.sol`,
+`TacitBlocksV2K.t.sol`, `TacitSeatsV2.t.sol`); the alpha is `test/gasprop/TacitBlocksV2Alpha.sol`, a renamed copy from 84865cc34, used
+only for comparison (never deploy it). "land" is gas used inside the call; "withdraw txs" is what the alpha needed to pay the same
+payouts as separate transactions (21,000 intrinsic + calldata + execution each).
+
+Four fixture blocks, same world, both contracts (`test_gas_v21AgainstTheAlpha`, non-isolated):
+
+| block | alpha land | alpha + withdraw txs | V2.1 land (all payouts inside) |
+|---|---|---|---|
+| 1 (deposits in every asset) | 369,004 | 369,004 | 288,775 |
+| 2 (spends, exits, tips to the leader) | 453,046 | 878,445 | 421,808 |
+| 3 (passes over two queue entries, no payout) | 107,103 | 107,103 | 100,955 |
+| 4 (after the caps change) | 338,214 | 519,210 | 294,150 |
+| total | 1,267,367 | 1,873,762 | 1,105,688 (-41.0%) |
+
+Cold storage per call (`--isolate`): alpha 2,151,062 (land 404,504 / 492,546 / 132,603 / 374,914 + withdraw txs 522,599 + 223,896)
+against V2.1 1,258,788 (319,275 / 472,008 / 126,455 / 341,050): -41.5%.
+
+The repo's own fixture test (`LandGasTest`, a slightly different world): V2.1 blocks 279,775 / 421,808 / 100,955 / 294,150, total
+1,096,688; the alpha, measured at the start: 365,004 / 453,046 / 107,103 / 278,514, total 1,203,667. (Block 4 is higher in V2.1
+because it pays its exits; the alpha left them to `withdraw` txs.)
+
+Heavy landing (16 forced entries each as heavy as a spend gets, a tip in every asset to a fresh address; `TacitBlocksV2GasTest`, stub
+verifiers; Groth16 check 214,205 and calldata 45,924 B unchanged): land execution 1,223,539 -> 1,293,037 (+5.7%); whole tx with both
+legs 2,141,900 -> 2,211,398 (+3.2%), well under the 16.7M cap. The extra is about 20 payouts to never-seen accounts (about 35-40k each,
+25k of it the new-account charge) that the alpha left to up to 20 `withdraw` txs.
+
+Gate (stub entry, the alpha's real call sizes): +28,064 / +51,047 / +41,946 execution for begin / step 1 / step 2, +640 B of calldata each.
+Seats `turn()`: +148 to +154 gas (2.9). Router: 2.10.
+
+For the live 1-spend blocks the brief gives 0.48-0.62M for `land` (214k of it Groth16) and 48-65k for each of 1-2 `withdraw` txs. I did not
+land a live-like block with the real Groth16 leg and real entry through both contracts; my estimate for such a block is about 10-20k less
+inside `land` plus the `withdraw` txs gone (roughly 10-20% of a landing's own cost, about 0.5% of the whole settlement). An estimate.
+
+## 4. Interface for the leader (and wallet) agent
+
+New and changed on `TacitBlocksV2` (selectors from the build artifacts):
+
+* Constructor: one more argument at the end, `uint256 forceFee` (wei, a multiple of 1e10; 16 arguments).
+* `FORCE_FEE()` 0x67561b06; `PUSH_GAS()` 0x2b68f2a5 (10,000).
+* `force(bytes payload) payable` 0x4965c9d5: needs `msg.value >= FORCE_FEE()` and a multiple of 1e10; the poster pays. The dapp wallet's
+  `force` must send the fee (`dapp/starfish-v2-wallet.js` is not in this worktree).
+* `check(address lander, bytes publicValues) view` 0xe2b24085: reverts with the error `land` would give before it verifies anything
+  (`Frozen`, `NotYourTurn` when `turn()` can be read without writing, `BadPublicValues`, `NotOnTop`, `BadTime`, `BadFeeTo`,
+  `WrongRelation`, `BadQueue`, `BadSkip`, `WrongCaps`, `QueueOverdue`); returns nothing when the block could land from `lander` now.
+  Use it as an `eth_call` before every streaming tx and before `land`. It does not look at proofs or lists, and writes nothing.
+* `forcedEscrow()` 0x8e43725d (units held for entries no block has taken), `forcedFee(uint256 i)` 0xecab9b5d (units), `forcedBy(uint256 i)`
+  0x04dc98f0, `queuedAt(uint256 i)` 0x9ac498de (same ABI), `refundForced(uint256 i)` 0x26153147 (after the freeze only; credits an
+  untaken entry to its poster).
+* `inChain(bytes32)` 0x72245946 (same ABI, now a function), `exodusTaken(bytes32)` 0x945d1224.
+* Events: new `ForcedPaid(uint256 indexed height, address indexed to, uint256 amount)`, `ForcedRefunded(uint256 indexed index, address
+  indexed to, uint256 amount)`; `Withdrawn(asset, to, amount)` is also emitted when `land` pushes a payout.
+* `switchTac()` 0x3be5e48c: unchanged signature and conditions (2.8).
+* `starfish-leader/abi.json` is regenerated for the 5 contracts it holds (the core now has 178 entries, alpha 168). It does not hold
+  Seats, the gate or the router.
+
+`ZirenStreamGate` (new, `src/ZirenStreamGate.sol`, constructor `(address blocks, address entry)`, deploy one at any address; it is harmless
+anywhere):
+
+* `begin(address lander, bytes publicValues, bytes chunk) returns (bytes)` 0x64e0f2b9; `step(address lander, bytes publicValues, uint256
+  index, bytes state, bytes chunk) returns (bytes)` 0x8cf6831c. `BLOCKS()` 0xfc5fe8f8, `SHRINK()` 0x2d40ddcc. Error `AlreadyVerified()`.
+* ANY wallet may send them (a worker wallet); `lander` is the wallet that will send the `land`. The caller pays everything, as with the
+  entry directly; the entry sees the gate as its caller. Reverts carry the chain's errors above.
+
+`TacitSeatsV2`: new `house()` 0xff9b3acf (replaces `HOUSE()`, removed), `proposedHouse()` 0xe38ace85, `houseGoneFrom()` 0x74042823,
+`proposeHouse(address)` 0x7030be36, `cancelHouseProposal()` 0x2eabb132, `acceptHouse()` 0xf57f2bc0; events `HouseProposed` topic
+0x9abe327e..., `HouseChanged` topic 0x0294c503.... Wallets/dapp read `house()` and follow `HouseChanged`.
+
+Router: 2.10 (`escrowOf`, `announce`, `execute`, `refund`).
+
+Payout semantics the leader must know: after `land` the exits, the leader's tips, deposit overpays and successor totals have already
+been sent; `owed(asset, to)` is nonzero only for receivers that refused, and `withdraw(asset, to)` stays as their pull. `exits.mjs`'s pass
+will mostly read zero and should treat a zero as done. The leader's fee model should count forced-entry escrow as income (`forcedFee(i)`
+for the entries it will take), and land gas estimates should include the pushes (no separate `withdraw` tx). A leader naming a contract
+wallet as `fee_to` needs a `receive` under about 12k gas or its tips are credited.
+
+Other consumers: `tests/starfish-leader-anvil.mjs` and `tests/starfish-stack-lib.mjs` deploy the chain and post forced entries without
+value and need the extra constructor argument and a `value` on `force` (not in this worktree, not changed); the docs also say exits are
+credited and `force` is free (not in this worktree). `script/create3.json` places are the live alpha's: a V2.1 deployment needs new places
+and salts and a re-mined `TAC_SALT_MAINNET`.
+
+Deploy script: `FORCE_FEE` env (default 0.001 ether, at most 0.01 ether, a multiple of 1e10), optional `ZirenKernelCount`, the Seats
+genesis check (`house`, no proposal, not gone), pins in `programs/pins.json` for the core (`0x495729af...c565`) and Seats (`0x525dbe96...18d9`);
+the other pins did not move. The gate and the router are not in the script or the pins.
+
+## 5. Tests run
+
+All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`, no RPC and no fork on the final tree.
+
+* CI's command, `forge test --no-match-test invariant --no-match-contract Fork`, on the final tree (head 4d3d16322): **28 suites, 363
+  passed, 0 failed, 0 skipped.** Suites worth naming: `TacitBlocksV2KTest` 26 (the new core features, the gate, `check`, the size test),
+  `TacitSeatsV2Test` 22, `DeployTacitBlocksV2Test` 34, `TacitV2CallsTest` 35, `TacitV2CallsCoreTest` 7, `V21GasTest` 4, `LandGasTest` 4,
+  and the existing `TacitBlocksV2Test` 62, Exodus 29, Fuzz 32, Boxes 29, Zap 10, adversarial 1, replay 1, fixture 3, E2E 2, ReviewFixes 3,
+  hasher 9, ZirenBlockVerifier 2, SP1 3+5, ZkShrinkStream 4, StarfishPool 35. Existing tests pass; the ones that touch an ABI that
+  changed were adjusted (`HOUSE()` -> `house()`, the constructor argument, `force` value).
+* Invariants (`FOUNDRY_INVARIANT_RUNS=128 FOUNDRY_INVARIANT_DEPTH=100 forge test --match-test invariant --no-match-contract Fork`):
+  `invariant_theBooksHold` 128 runs x 12,800 calls pass (the handler now posts, lands and skips with escrow); adversarial `invariant_C1_solvency`
+  and `invariant_properties` pass; exodus `everyPayoutIsExact`, `everythingOwedIsHeld`, `exitsStayWithinWhatWasSetAside` (64 runs) pass.
+* Adversarial tests added: a refusing, a gas-burning and a re-entering payee/token; a forged `lander`; an overtaken block; a worker wallet
+  streaming; a `verify` that reverts; the two-step house handover with wrong callers and replaced proposals; the freeze with an oversized
+  state.
+* Earlier in the work (a previous session, on earlier commits, not repeated on the final tree): `TacitV2PeripheryFork` 8/8 pass and
+  `DeployTacitBlocksV2Fork` 2 pass / 4 fail for a reason that predates this work (the committed live places no longer match a fresh fork).
+  Those used `https://ethereum-rpc.publicnode.com`.
+
+## 6. Risks and what was not verified
+
+* Not run: any fork test on the final tree, including the router's (written, not run); the FV tools; the repo's JS/anvil tests; the
+  deploy script on a mainnet fork.
+* Not exercised: a real Groth16 proof plus the real generated entry through both contracts and the gate (gate gas measured with a stub
+  on real-sized calldata; the real entry's `begin`/`step` need its kernels); the real Seats `turn()` read inside the gate's check; a
+  mined `TAC_SALT_MAINNET` for the new chain address.
+* The size margin is 158 bytes: any later change to the core can push it over EIP-170 (the test catches it).
+* The governance diff is not literally empty (2.8), and the core stores 2 KB of creation code at deploy (about 1.44M gas once).
+* Behaviour changes for consumers: `force` without value reverts, the constructor has one more argument, `owed` is zero for most exits,
+  Seats `HOUSE()` is gone, the gate's calls take a `lander`. Anything built against the alpha's ABI needs section 4.
+* The escrow policy (who is paid for a skipped entry, the 0.001 ETH default, the 0.01 ETH ceiling) is a judgement call.
+* Router: public composability only; the stipend-only payment to a clone and the router's fork test are unverified.
+* The Halmos fixtures, four mutation anchors and the Lean models need rework by their owner (2.11).
+
+## 7. Commits (all local, netspek lines; oldest first, on top of 84865cc34)
+
+`git log --format='%h %s' 84865cc34..HEAD` prints them whole. Hashes and areas:
+
+```
+bca1da382 K  check + ZirenStreamGate + forced-entry escrow + exits paid as the block lands
+6b60ef82c K  gas test of the new contract against the alpha, with the withdraw txs it saves
+78216eb70 K  inChain read from the last block's pool words
+d214825d0 K  deposit overpay and successor totals paid as the block lands too
+2f9e279d5 K  readPlaces reads ZirenKernelCount
+97e6868ef K  gate gas test on real-sized calls
+cca5b96f0 test  invariant books hold the forced-entry fee
+45b6f9f11 K  gate does not read the entry's state layout
+b3284b6a7 K  deploy script bounds FORCE_FEE
+4f411697b K  freeze holds exits to the chain's count
+0dbfbed81 test  token-hook re-entry while a landing pays
+498d7d573 K  code pin
+484d3e55e K  size fix (calldata switchTac variant, superseded)
+965bd016b K  switchTac keeps the live signature and conditions, stored creation code, size, tests, pin
+919b1e0ef K  TacitSeatsV2 two-step house handover, genesis check, pin
+8dbf119f7 K  gate judges the lander it is told of, not msg.sender
+d30f442e9 PERI  TacitV2Calls router + mock-core tests
+77ce7b72b PERI  router tests against the real core and Boxes
+89fb814e4 PERI  router fork test (written, not run)
+4d3d16322 K  gate tolerates an entry whose verify reverts; test with the real generated entry
+```
+
+The report's own commit follows these. Core source frozen at 965bd016b, Seats at 919b1e0ef.
+
+## 8. Scope ranking, if z wants a smaller proof surface (value per FV cost)
+
+The measured gas gain is small (about 0.5% of a live settlement); the value is robustness. In order of what to keep:
+
+1. `check` + `ZirenStreamGate`: KEEP. The biggest waste item (a loser pays up to 20M); `check` is a view reusing land's admission and the gate is
+   outside the chain's trust base. Near-zero FV cost beyond the `_admit` split.
+2. Forced-entry fee and escrow: KEEP. The only contract-level answer to a zero-tip forced spend. Real FV cost (the escrow-sum invariant,
+   `refundForced`, the ETH solvency formula), moderate value.
+3. Seats two-step house and the router: outside the core's FV scope (Seats is small; the router is periphery with no core hook).
+4. Pushed payouts in `land`: OPTIONAL. Saves about 0.1M a block, mostly as 1-2 `withdraw` txs, and users get funds without a pull; but it is
+   the biggest FV addition (external calls in `land`, `PUSH_GAS`, credit on refusal) and the biggest size pressure. First to cut after 5.
+5. `inChain` removal: LOWEST value (at most 10-20k a landing), real FV cost (slot 10 changes meaning, `freeze` rewritten with
+   `exodusTaken`, it caused the one bug the adversarial suite found, three mutation anchors break). Cut first.
+
+Cutting 4 and 5 would probably also free room for the alpha's literal `switchTac` (a governance diff that is literally empty); that is a
+guess until a build shows it.
