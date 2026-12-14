@@ -3,9 +3,9 @@
 //
 //   node tests/praxis-tools.test.mjs
 import assert from 'node:assert/strict';
-import { assertMine, assertDeposit, verifyShare } from '../tools/praxis-signet.mjs';
+import { assertMine, assertDeposit, verifyShare, paymentOutputs } from '../tools/praxis-signet.mjs';
 import { hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
-import { SELECTOR, claimPlan, sharedHeight, reverseHex } from '../dapp/praxis/signet/gate.js';
+import { SELECTOR, claimPlan, sharedHeight, reverseHex, mintScript, mintOf } from '../dapp/praxis/signet/gate.js';
 
 const word = (v) => BigInt(v).toString(16).padStart(64, '0');
 const POOL = '0x' + '11'.repeat(20), GATE = '0x' + '22'.repeat(20), RELAY = '0x' + '33'.repeat(20);
@@ -14,14 +14,15 @@ const KEY = 'cd'.repeat(32), TIP = 'ab'.repeat(31) + 'cd';
 const lock = ({ holder = NONE, reserver = POOL, deposit = 0, redeem = 0 } = {}) => '0x' + word(holder) + word(0) + word(reserver) + word(deposit) + word(redeem);
 
 // a node whose answers depend on the block tag
-function node({ chainId = 11155111, booker = ME, final = lock(), latest = final, tip = TIP, size = 10000 } = {}) {
+function node({ chainId = 11155111, final = lock(), latest = final, tip = TIP, size = 10000, minted = 0, redeemKey = 0, listClose = 2_000_000_000 } = {}) {
   return async (_url, { body }) => {
     const { method, params } = JSON.parse(body);
     let result = '0x' + chainId.toString(16);
     if (method === 'eth_call') {
       const [{ data }, tag] = params, selector = data.slice(2, 10);
       result = {
-        [SELECTOR.poolLocks]: '0x' + word(GATE), [SELECTOR.size]: '0x' + word(size), [SELECTOR.bookedBy]: '0x' + word(tag === 'finalized' ? booker : ME),
+        [SELECTOR.poolLocks]: '0x' + word(GATE), [SELECTOR.size]: '0x' + word(size), [SELECTOR.listClose]: '0x' + word(listClose),
+        [SELECTOR.mintedOn]: '0x' + word(minted), [SELECTOR.seedOf]: '0x' + word(7), [SELECTOR.redeemKeyOf]: '0x' + word(redeemKey),
         [SELECTOR.locks]: tag === 'finalized' ? final : latest, [SELECTOR.relay]: '0x' + word(RELAY),
         [SELECTOR.tipHeight]: '0x' + word(100), [SELECTOR.tip]: '0x' + tip,
       }[selector];
@@ -34,18 +35,43 @@ let passed = 0;
 const test = async (name, run) => { await run(); passed++; console.log('  ok  ', name); };
 
 const signet = { hashAt: async (height) => (height === 100 ? reverseHex(TIP) : 'ee'.repeat(32)) };
-const deposit = (over = {}, args = {}) => assertDeposit({ rpc: 'x', pool: POOL, account: ME, outputKey: KEY, sats: 10000, chain: signet, fetchImpl: node(over), ...args });
+const deposit = (over = {}, args = {}) => assertDeposit({ rpc: 'x', pool: POOL, account: ME, outputKey: KEY, sats: 10000, chain: signet, fetchImpl: node(over), now: 1_800_000_000, ...args });
 
-await test('a final booking of an open lock is paid', () => deposit());
+await test('a listed lock nothing has been paid to is paid, naming the account', () => deposit());
 await test('a deposit is refused when', async () => {
   await assert.rejects(deposit({ chainId: 1 }), /not Sepolia/);
-  await assert.rejects(deposit({}, { sats: 9000 }), /10000 sats/);
-  await assert.rejects(deposit({ booker: OTHER }), /booking/);
-  await assert.rejects(deposit({ booker: NONE }, { account: NONE }), /booking/);
-  await assert.rejects(deposit({ final: lock({ reserver: OTHER }) }), /not reserved/);
-  await assert.rejects(deposit({ final: lock(), latest: lock({ deposit: 1 }) }), /already minted/);
+  await assert.rejects(deposit({}, { sats: 9000 }), /10000 sats or more/);
+  await assert.rejects(deposit({}, { account: NONE }), /account to mint to/);
+  await assert.rejects(deposit({}, { account: 'nobody' }), /account to mint to/);
+  await assert.rejects(deposit({ final: lock({ reserver: OTHER }), latest: lock({ reserver: OTHER }) }), /not listed/);
+  await assert.rejects(deposit({ minted: 1 }), /minted for a payment already/);
+  await assert.rejects(deposit({ redeemKey: 5 }), /redeemed/);
+  await assert.rejects(deposit({ listClose: 1_700_000_000 }), /listClose/);
   await assert.rejects(deposit({ tip: 'ff'.repeat(32) }), /relay/);
   await assert.rejects(deposit({}, { chain: { hashAt: async () => { throw new Error('404'); } } }), /relay/);
+});
+await test('more than the size is paid: every payment mints what it pays', () => deposit({}, { sats: 12000 }));
+
+// the script the pool reads, byte for byte as praxis/tests/pay.rs and PraxisPool.t.sol have it
+const ACCOUNT = '0x' + '00'.repeat(17) + '0a11ce';
+await test('the mint script is the one the pool reads', () => {
+  assert.equal(mintScript(ACCOUNT), '6a1a50584d494e5400000000000000000000000000000000000a11ce');
+  assert.equal(mintScript(ACCOUNT, '11'.repeat(32)), '6a3a50584d494e5400000000000000000000000000000000000a11ce' + '11'.repeat(32));
+  assert.throws(() => mintScript('0x' + '00'.repeat(20)), /not zero/);
+  assert.throws(() => mintScript('0x1234'), /20 bytes/);
+});
+await test('a payment names its account in one OP_RETURN, and mintOf reads what the pool reads', () => {
+  const hex = (b) => Buffer.from(b).toString('hex');
+  const lockScript = hexToBytes('5120' + KEY), homeScript = hexToBytes('0014' + '99'.repeat(20)), memo = hexToBytes(mintScript(ACCOUNT, '22'.repeat(32)));
+  const outs = paymentOutputs({ lockScript, sats: 10000, memo, change: 500, homeScript });
+  assert.deepEqual(outs.map((o) => o.value), [10000, 0, 500]);
+  const vout = outs.map((o) => ({ scriptpubkey: hex(o.script), value: o.value }));
+  assert.deepEqual(mintOf(vout), { to: ACCOUNT, reference: '22'.repeat(32) });
+  // a payment of another kind (a wallet's own) names nobody; two names are not one; a zero account is not one
+  assert.equal(mintOf(paymentOutputs({ lockScript, sats: 1, change: 1, homeScript }).map((o) => ({ scriptpubkey: hex(o.script) }))), null);
+  assert.equal(mintOf([...vout, vout[1]]), null);
+  assert.equal(mintOf([{ scriptpubkey: '6a1a50584d494e54' + '00'.repeat(20) }]), null);
+  assert.equal(mintOf([{ scriptpubkey: '6a1a50584d494e55' + '11'.repeat(20) }]), null);
 });
 
 const mine = (over) => assertMine({ rpc: 'x', gate: GATE, account: ME, outputKey: KEY, fetchImpl: node(over) });

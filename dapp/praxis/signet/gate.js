@@ -15,6 +15,8 @@ export const SELECTOR = {
   // depth and wait fixed at deploy on PraxisLocks (praxis/sol/src/PraxisLocks.sol), and the pool's booking window and dates
   confirmations: '0438b0a4', delay: '69b41170', reserver: '06198f6a', seenAt: '8a6acff3', note: '9c546a64', advance: 'b5183257',
   bookedAt: '1d3b7b0f', listClose: '68562c50', redeemClose: '87a7bcfa', perDay: '959cf2ac',
+  // the pay-first pool (praxis/sol/src/PraxisPool.sol): nothing is booked; a payment names who it mints to
+  mintedOn: '64187e92', lastDepositAt: 'fa6c2f21', paymentOf: 'f25a0a89', redeemWait: 'ce4bab0f', shown: '4f2779ac',
   // the pool's canonical token
   token: 'fc0c546a', minter: 'fe6d8124', decimals: '313ce567',
 };
@@ -31,6 +33,7 @@ export const CONFIRMATIONS = 1;
 // headers in one advanceTip. Each costs Sepolia about 700k gas, where new storage is dear, and one transaction
 // gets 16,777,216 (EIP-7825)
 const BATCH = 20;
+export const BATCH_SIZE = BATCH;
 
 const strip0x = (h) => String(h).replace(/^0x/, '').toLowerCase();
 export const reverseHex = (h) => strip0x(h).match(/../g).reverse().join('');
@@ -88,6 +91,7 @@ export function returnedBytes(result) {
   const len = Number(BigInt('0x' + x.slice(at, at + 64))) * 2;
   return x.slice(at + 64, at + 64 + len);
 }
+// The pool before pay-first booked a lock for an account (book, bookedBy, bookedAt): the Sepolia pool that is live now.
 export const bookData = (outputKey) => encodeCall(SELECTOR.book, [['bytes32', outputKey]]);
 export const redeemData = (outputKey, redeemKey) => encodeCall(SELECTOR.redeem, [['bytes32', outputKey], ['bytes32', redeemKey]]);
 
@@ -253,4 +257,36 @@ export async function claimPlan({ chain, relay, txid, outputKey, confirmations =
       vout,
     },
   };
+}
+
+// ---- pay-first: the OP_RETURN of a payment names who the pool mints to (praxis/src/pay.rs, PraxisLocks.show) ----
+
+/** the first six bytes of the OP_RETURN's data: "PXMINT" */
+export const MINT_TAG = '50584d494e54';
+
+/**
+ * The OP_RETURN script of a payment: 6a, a push of 26 bytes (58 with a reference), PXMINT, the 20 bytes of the account
+ * that is minted to, and optionally 32 bytes the pool stores for an integrator. Hex in, hex out.
+ */
+export function mintScript(to, reference) {
+  const account = strip0x(to);
+  if (!/^[0-9a-f]{40}$/.test(account) || /^0{40}$/.test(account)) throw new Error('the account to mint to is 20 bytes and not zero: ' + to);
+  const ref = reference ? fixed(reference) : '';
+  return '6a' + (26 + ref.length / 2).toString(16) + MINT_TAG + account + ref;
+}
+
+/**
+ * Who a payment mints to: the one output of `vout` (an explorer's list, each with `scriptpubkey` hex) that is a mint
+ * script. Null when there is none, or two, or a zero account: the pool mints nothing for such a payment.
+ */
+export function mintOf(vout) {
+  const found = [];
+  for (const o of vout) {
+    const s = String(o.scriptpubkey || '').toLowerCase();
+    if ((s.length === 56 || s.length === 120) && s.startsWith('6a') && parseInt(s.slice(2, 4), 16) === s.length / 2 - 2 && s.slice(4, 16) === MINT_TAG) {
+      found.push({ to: '0x' + s.slice(16, 56), reference: s.length === 120 ? s.slice(56) : '' });
+    }
+  }
+  if (found.length !== 1 || /^0x0{40}$/.test(found[0].to)) return null;
+  return found[0];
 }

@@ -30,10 +30,10 @@
 //                (a maker, which is the account of --key: the proof must be that account's, `praxis share <maker>`;
 //                the last maker's share lists the lock when it names the key)
 //   pool-list    --pool 0x.. --seed <32 bytes> --output-key <32 bytes>  (anyone, once every maker shared)
-//   pool-book    --pool 0x.. --output-key <32 bytes>                     (the depositor, before paying; run advance
-//                first: the booking's payment window starts at the relay's tip)
-//   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account that booked)
-//   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>
+//   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account the payment's
+//                OP_RETURN names: praxis-signet `fund --pool .. --account ..` makes such a payment; nothing is booked)
+//   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>  (burns all the lock minted, REDEEM_WAIT after its
+//                last deposit)
 //   pool-state   --pool 0x.. [--of 0x..] [--output-key <32 bytes>]
 //
 // Common: --rpc <url> --key <file> [--key-name <NAME>] [--esplora <url>] [--chain-id 11155111]
@@ -44,8 +44,8 @@ import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes, concatBytes } f
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import {
   SELECTOR, encodeCall, reverseHex, reserveData, burnData, advanceData, publishData, claimData, claimPlan, parseLock, esplora,
-  sharedHeight, headerBatches, depositData, bookData, redeemData, relayView as relayViewOf,
-  shareData, listSeedData, headerData, returnedBytes, witnessAddress,
+  sharedHeight, headerBatches, depositData, redeemData, relayView as relayViewOf,
+  shareData, listSeedData, headerData, returnedBytes, witnessAddress, mintOf, BATCH_SIZE,
 } from '../dapp/praxis/signet/gate.js';
 import { taprootAddress, verifyShare } from './praxis-signet.mjs';
 
@@ -360,23 +360,32 @@ async function poolList() {
 async function poolDeposit() {
   const pool = arg('pool'), key = keyArg(), gate = await poolGate(pool);
   // checked before any header is paid for
-  if (BigInt(await call(pool, encodeCall(SELECTOR.bookedBy, [['bytes32', key]]))) === 0n) throw new Error('nobody has booked this lock');
-  if ((await lockOf(gate, key)).claimed) throw new Error('this lock has already minted');
+  const word = async (selector, ...args) => BigInt(await call(pool, encodeCall(selector, args)));
+  const seed = await call(pool, encodeCall(SELECTOR.seedOf, [['bytes32', key]]));
+  if (BigInt(seed) === 0n || (await lockOf(gate, key)).reserver.toLowerCase() !== pool.toLowerCase()) throw new Error('this pool has not listed the lock');
+  if (await word(SELECTOR.redeemKeyOf, ['bytes32', seed])) throw new Error('this lock was redeemed: its key is named and a payment now mints nothing');
   const size = BigInt(await call(pool, '0x' + SELECTOR.size));
   const tx = await chain.tx(arg('txid'));
   if (!tx.vout.some((o) => o.scriptpubkey === PREFIX + key && BigInt(o.value) >= size)) throw new Error(`that payment has no output of ${size} sats to the lock`);
+  // the pool mints to the account the payment's own OP_RETURN names, and to nobody if it names none or two
+  const mint = mintOf(tx.vout);
+  if (!mint) throw new Error('that payment has no OP_RETURN naming the account to mint to (one, tag PXMINT): it would mint nothing');
+  console.log(`mints to ${mint.to}${mint.reference ? `, reference ${mint.reference}` : ''}`);
   await show('deposit', pool, depositData, gate);
 }
 
 async function poolRedeem() {
   const pool = arg('pool'), key = keyArg(), redeem = redeemKey();
   // the burn cannot be undone, and the record says only what the relay was once shown: ask Bitcoin
-  const lock = await lockOf(await poolGate(pool), key);
-  if (!lock.claimed) throw new Error('nothing was deposited in this lock');
-  const txid = reverseHex(lock.deposit);
-  const tx = await chain.tx(txid).catch(() => null);
-  if (!tx?.status.confirmed) throw new Error(`signet does not show the deposit ${txid}: pick another lock`);
+  const word = async (selector, ...args) => BigInt(await call(pool, encodeCall(selector, args)));
+  const minted = await word(SELECTOR.mintedOn, ['bytes32', key]);
+  if (!minted) throw new Error('nothing was deposited in this lock');
+  const waitsUntil = (await word(SELECTOR.lastDepositAt, ['bytes32', key])) + BigInt(await call(pool, '0x' + SELECTOR.redeemWait));
+  if (BigInt(Math.floor(Date.now() / 1000)) < waitsUntil) throw new Error(`this lock was deposited into lately: it can be redeemed after ${new Date(Number(waitsUntil) * 1000).toISOString()}`);
+  const token = await poolToken(pool), me = account().address;
+  if (BigInt(await call(token, encodeCall(SELECTOR.balanceOf, [['address', me]]))) < minted) throw new Error(`redeeming burns all that this lock minted, ${minted} units: ${me} holds less`);
   const seen = await history(key);
+  if (!(seen.chain_stats.funded_txo_count)) throw new Error('signet shows no confirmed payment to this lock: pick another');
   if (seen.chain_stats.spent_txo_count + seen.mempool_stats.spent_txo_count) throw new Error('this lock has been spent from: pick another');
   await send('redeem', pool, redeemData(key, redeem));
 }
@@ -392,7 +401,10 @@ async function poolState() {
     size: await read(pool, '0x' + SELECTOR.size),
     totalSupply: await read(token, '0x' + SELECTOR.totalSupply),
     ...(of ? { balance: await read(token, encodeCall(SELECTOR.balanceOf, [['address', of]])) } : {}),
-    ...(outputKey ? { bookedBy: lastAddress(await call(pool, encodeCall(SELECTOR.bookedBy, [['bytes32', outputKey]]))) } : {}),
+    ...(outputKey ? {
+      mintedOn: await read(pool, encodeCall(SELECTOR.mintedOn, [['bytes32', outputKey]])),
+      lastDepositAt: await read(pool, encodeCall(SELECTOR.lastDepositAt, [['bytes32', outputKey]])),
+    } : {}),
   }, null, 1));
 }
 
@@ -411,8 +423,8 @@ async function advance() {
   const above = await sharedHeight({ chain, relay: view, from: Math.min(await view.tipHeight(), tip) });
   // a locks contract with a wait notes the headers as it extends the relay
   const { delay } = await depthOf(gate);
-  for (const headers of await headerBatches({ chain, above, to: tip })) {
-    await send('headers', delay ? gate : relay, delay ? noteData('advance', headers) : advanceData(headers));
+  for (const [i, headers] of (await headerBatches({ chain, above, to: tip })).entries()) {
+    await send('headers', delay ? gate : relay, delay ? noteData('advance', headers, above + 1 + i * BATCH_SIZE) : advanceData(headers));
   }
   console.log(`relay at ${await view.tipHeight()}, signet at ${tip}`);
 }
@@ -435,7 +447,6 @@ const commands = {
   'pool-list': poolList,
   'pool-header': poolHeader,
   'pool-share': poolShare,
-  'pool-book': () => send('book', arg('pool'), bookData(arg('output-key'))),
   'pool-deposit': poolDeposit,
   'pool-redeem': poolRedeem,
   'pool-state': poolState,
