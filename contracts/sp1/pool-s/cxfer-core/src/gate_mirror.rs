@@ -121,6 +121,8 @@ pub struct GateAssembler {
     pub gate_address: [u8; 20],
     pub chain_binding: [u8; 32],
     pub eth_genesis_committee: [u8; 32],
+    /// The `finalizedSlot` the assembler's next eth proof attests (a real cycle takes it from the proven light client).
+    pub eth_slot: u64,
     /// The state the guest will hold after the cycles assembled so far (advanced through the guest's own folds).
     pub state: GateScan,
     notes: KeccakTreeAccumulator,
@@ -142,6 +144,7 @@ impl GateAssembler {
             gate_address,
             chain_binding: gate_chain_binding(gate_chain_id, &gate_address),
             eth_genesis_committee,
+            eth_slot: 1,
             state: GateScan::genesis_at(start_height),
             notes: KeccakTreeAccumulator::new(),
             note_leaves: Vec::new(),
@@ -174,7 +177,7 @@ impl GateAssembler {
         let mut count_word = [0u8; 32];
         count_word[24..].copy_from_slice(&self.eth_count.to_be_bytes());
         let mut slot_word = [0u8; 32];
-        slot_word[24..].copy_from_slice(&1u64.to_be_bytes());
+        slot_word[24..].copy_from_slice(&self.eth_slot.to_be_bytes());
         let mut pv = Vec::with_capacity(9 * 32);
         for w in [&prior, &new, &gate_word, &self.eth_set.root(), &count_word, &slot_word, &[0x5e; 32], next_committee, &committee] {
             pv.extend_from_slice(w);
@@ -257,6 +260,7 @@ impl GateAssembler {
             &self.state.pool_root,
             &self.state.burn_root,
             eth.crossout_count,
+            self.state.eth_finalized_slot,
         )
     }
 
@@ -681,6 +685,28 @@ mod tests {
         assert_eq!(k, [0x50; 32]);
         assert!(utxo_membership(&burns.root(), &[0x50; 32], &next, &value, idx, &path));
         assert_eq!(value, [0xde; 32]);
+    }
+
+    #[test]
+    fn the_relay_commits_the_ethereum_finalized_slot_as_its_last_word() {
+        let mut sc = minted();
+        let before = sc.asm.state.eth_finalized_slot;
+        assert_eq!(before, 1, "the first cycle attested slot 1");
+        sc.asm.eth_slot = 9_876_543;
+        let (blk, _t) = block(sc.tip, 102, vec![]);
+        let mut w = StreamWriter::new();
+        let pv = sc.asm.assemble_relay(&mut w, &[0xc2; 32], 102, &[blk]);
+        // the guest, replayed from the stream, commits exactly these bytes
+        replay_relay(w.items, &pv);
+        assert_eq!(pv.len(), 10 * 32, "ReflectionPV is ten static words");
+        let mut want = [0u8; 32];
+        want[24..].copy_from_slice(&9_876_543u64.to_be_bytes());
+        assert_eq!(&pv[9 * 32..], &want, "the last word is the attested finalized slot, big-endian");
+        assert_eq!(sc.asm.state.eth_finalized_slot, 9_876_543, "and it is the scan's slot");
+        // the nine earlier words keep their positions
+        assert_eq!(&pv[6 * 32..7 * 32], &sc.asm.state.pool_root);
+        assert_eq!(&pv[7 * 32..8 * 32], &sc.asm.state.burn_root);
+        assert_eq!(&pv[8 * 32..9 * 32][24..], &sc.asm.eth_count.to_be_bytes(), "crossOutCount stays word 8");
     }
 
     #[test]

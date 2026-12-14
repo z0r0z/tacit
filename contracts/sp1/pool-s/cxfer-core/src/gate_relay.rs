@@ -14,7 +14,9 @@ use crate::{
     verify_cxfer_conservation, LiveUtxoSet, Point, BURN_SOURCE_REFLECTED,
 };
 
-/// `BridgeGate.ReflectionPV`, 9 static ABI words (no offset: a static struct encodes as its words).
+/// `BridgeGate.ReflectionPV`, 10 static ABI words (no offset: a static struct encodes as its words). The tenth, appended
+/// last so the first nine keep their positions, is the Ethereum `finalizedSlot` this cycle's attested eth proof carried
+/// (a u64, big-endian in the low 8 bytes): the gate bounds it against `block.timestamp`.
 pub fn encode_reflection_pv(
     chain_binding: &[u8; 32],
     prior_digest: &[u8; 32],
@@ -25,13 +27,14 @@ pub fn encode_reflection_pv(
     bitcoin_pool_root: &[u8; 32],
     bitcoin_burn_root: &[u8; 32],
     cross_out_count: u64,
+    eth_finalized_slot: u64,
 ) -> Vec<u8> {
     fn word_u64(v: u64) -> [u8; 32] {
         let mut w = [0u8; 32];
         w[24..].copy_from_slice(&v.to_be_bytes());
         w
     }
-    let mut out = Vec::with_capacity(9 * 32);
+    let mut out = Vec::with_capacity(10 * 32);
     out.extend_from_slice(chain_binding);
     out.extend_from_slice(prior_digest);
     out.extend_from_slice(new_digest);
@@ -41,6 +44,7 @@ pub fn encode_reflection_pv(
     out.extend_from_slice(bitcoin_pool_root);
     out.extend_from_slice(bitcoin_burn_root);
     out.extend_from_slice(&word_u64(cross_out_count));
+    out.extend_from_slice(&word_u64(eth_finalized_slot));
     out
 }
 
@@ -313,5 +317,6 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
         &state.pool_root,
         &state.burn_root,
         eth.crossout_count,
+        state.eth_finalized_slot,
     )
 }
