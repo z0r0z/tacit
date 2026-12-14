@@ -2,8 +2,9 @@
 //!
 //! A mint is the way a Bitcoin note comes back to Ethereum: the holder burns the note with a 0x2B reflected burn, the relay
 //! guest records `burnId -> destCommitment` in the burn set (`GateScan::fold_burn`), and this proves, for each burn:
-//!   1. the burn is in the attested burn set, with a destination commitment that pins the pool note (`inner`) and the
-//!      amount delivered (`unitsOut`), so a relayer cannot redirect it or skim more than the burner allowed;
+//!   1. the burn is in the attested burn set, with a destination commitment that pins the pool note (`inner`), the
+//!      amount delivered (`unitsOut`) and the hash of the discovery memo the pool note travels with (`memoHash`), so a
+//!      relayer cannot redirect it, skim more than the burner allowed, or strip or swap the memo;
 //!   2. the burned note is a member of the attested Bitcoin note tree (the gate marks pool roots it has seen);
 //!   3. the burned note's secp256k1 commitment OPENS to `unitsOut + fee`, revealing the units publicly because the pool's
 //!      `shield` takes a public amount.
@@ -19,16 +20,24 @@ use crate::{
     utxo_membership, BURN_SOURCE_REFLECTED,
 };
 
-/// Domain for the destination commitment a mint burn pins: `keccak(DOMAIN || inner || unitsOut_be8)`.
-pub const GATE_DEST_DOMAIN: &[u8] = b"tacit-gate-dest-v1";
+/// Domain for the destination commitment a mint burn pins: `keccak(DOMAIN || inner || unitsOut_be8 || memoHash)`.
+pub const GATE_DEST_DOMAIN: &[u8] = b"tacit-gate-dest-v2";
 /// `MintPV.version`: the gate reverts on anything else.
 pub const MINT_VERSION: u16 = 1;
 
+/// The hash of a mint's discovery memo: `keccak256(memo)`. An EMPTY memo is allowed; its hash is `keccak256("")`. The gate
+/// recomputes this over the memo calldata it is handed and requires it to equal the `memoHash` this proof commits, so the
+/// memo cannot be dropped or replaced by whoever submits the mint.
+pub fn memo_hash(memo: &[u8]) -> [u8; 32] {
+    crate::keccak_bytes(memo)
+}
+
 /// The destination commitment a burner puts in the 0x2B envelope for a mint into pool v2. It pins the pool note's secret
-/// commitment (`inner`, a field element the pool re-checks) and the units delivered, so the relay fee
-/// (`total - unitsOut`) is the burner's choice and cannot be changed by whoever submits the mint.
-pub fn gate_dest_commitment(inner: &[u8; 32], units_out: u64) -> [u8; 32] {
-    kn(&[GATE_DEST_DOMAIN, inner, &units_out.to_be_bytes()])
+/// commitment (`inner`, a field element the pool re-checks), the units delivered and the memo hash, so the relay fee
+/// (`total - unitsOut`) is the burner's choice and the memo (which a recipient needs to ever find and spend the note) is the
+/// burner's: neither can be changed by whoever submits the mint.
+pub fn gate_dest_commitment(inner: &[u8; 32], units_out: u64, memo_hash: &[u8; 32]) -> [u8; 32] {
+    kn(&[GATE_DEST_DOMAIN, inner, &units_out.to_be_bytes(), memo_hash])
 }
 
 /// Everything the mint proof needs about one burn (witnessed; every field is bound by a check below).
@@ -52,6 +61,8 @@ pub struct MintWitness {
     /// What the burner pinned through the destination commitment.
     pub units_out: u64,
     pub inner: [u8; 32],
+    /// `keccak256(memo)` of the discovery memo the burner pinned (`keccak256("")` for none).
+    pub memo_hash: [u8; 32],
     /// Note-tree membership of the burned note's leaf.
     pub note_index: u64,
     pub note_path: Vec<[u8; 32]>,
@@ -69,6 +80,7 @@ pub struct Minted {
     pub units_out: u64,
     pub fee: u64,
     pub inner: [u8; 32],
+    pub memo_hash: [u8; 32],
 }
 
 /// Verifies one burn against the attested roots. `chain_binding` is the gate's CHAIN_BINDING.
@@ -95,10 +107,11 @@ pub fn verify_mint(
         _ => return Err("mint: unknown note generation domain"),
     };
     let burn_id = bridge_burn_id(BURN_SOURCE_REFLECTED, &w.spent_txid, w.spent_vout, &src_leaf, &w.target);
-    // 1. The burn is in the burn set, with a value that is exactly the destination commitment for (inner, unitsOut).
-    let dest = gate_dest_commitment(&w.inner, w.units_out);
+    // 1. The burn is in the burn set, with a value that is exactly the destination commitment for
+    //    (inner, unitsOut, memoHash).
+    let dest = gate_dest_commitment(&w.inner, w.units_out, &w.memo_hash);
     if !utxo_membership(burn_root, &burn_id, &w.burn_next, &dest, w.burn_index, &w.burn_path) {
-        return Err("mint: burn is not in the burn set with this destination (inner / unitsOut)");
+        return Err("mint: burn is not in the burn set with this destination (inner / unitsOut / memoHash)");
     }
     // 2. The burned note is in the attested note tree.
     if !keccak_merkle_verify(&src_leaf, w.note_index, &w.note_path, pool_root) {
@@ -114,6 +127,7 @@ pub fn verify_mint(
         units_out: w.units_out,
         fee: w.total_units - w.units_out,
         inner: w.inner,
+        memo_hash: w.memo_hash,
     })
 }
 
@@ -141,7 +155,7 @@ pub fn verify_mints(
 
 /// `abi.encode(MintPV)` for `BridgeGate.bridgeMint`'s `abi.decode(publicValues, (MintPV))`, byte for byte. `MintPV` has a
 /// dynamic array, so it is a dynamic tuple: one leading offset word, then the head (version, chainBinding, burnRoot,
-/// poolRoot, offset-to-mints), then the array (length, then each static 5-word `Mint` inline). Hand-rolled in the tested
+/// poolRoot, offset-to-mints), then the array (length, then each static 6-word `Mint` inline). Hand-rolled in the tested
 /// core so the guest needs no ABI crate and the layout is pinned by a test and a Foundry decode of the same bytes.
 pub fn encode_mint_pv(chain_binding: &[u8; 32], burn_root: &[u8; 32], pool_root: &[u8; 32], mints: &[Minted]) -> Vec<u8> {
     fn word_u64(v: u64) -> [u8; 32] {
@@ -149,7 +163,7 @@ pub fn encode_mint_pv(chain_binding: &[u8; 32], burn_root: &[u8; 32], pool_root:
         w[24..].copy_from_slice(&v.to_be_bytes());
         w
     }
-    let mut out = Vec::with_capacity(32 * (7 + 5 * mints.len()));
+    let mut out = Vec::with_capacity(32 * (7 + 6 * mints.len()));
     out.extend_from_slice(&word_u64(32)); // offset of the tuple
     out.extend_from_slice(&word_u64(MINT_VERSION as u64)); // uint16 version, left-padded
     out.extend_from_slice(chain_binding);
@@ -163,6 +177,7 @@ pub fn encode_mint_pv(chain_binding: &[u8; 32], burn_root: &[u8; 32], pool_root:
         out.extend_from_slice(&word_u64(m.units_out));
         out.extend_from_slice(&word_u64(m.fee));
         out.extend_from_slice(&m.inner); // uint256 inner, big-endian: the 32 bytes as they are
+        out.extend_from_slice(&m.memo_hash); // bytes32 memoHash
     }
     out
 }
@@ -181,13 +196,14 @@ pub fn read_mint_witness<I: crate::gate_stream::GuestIo>(io: &mut I) -> MintWitn
     let blinding = io.r32();
     let units_out = io.u64();
     let inner = io.r32();
+    let memo_hash = io.r32();
     let note_index = io.u64();
     let note_path = io.path();
     let burn_next = io.r32();
     let burn_index = io.u64();
     let burn_path = io.path();
     MintWitness {
-        spent_txid, spent_vout, asset, cx, cy, auth_key, bound, target, total_units, blinding, units_out, inner,
+        spent_txid, spent_vout, asset, cx, cy, auth_key, bound, target, total_units, blinding, units_out, inner, memo_hash,
         note_index, note_path, burn_next, burn_index, burn_path,
     }
 }
@@ -208,7 +224,7 @@ pub fn run_mint<I: crate::gate_stream::GuestIo>(io: &mut I) -> Vec<u8> {
 /// Writes one burn's witness, in exactly the order `read_mint_witness` reads it.
 pub fn write_mint_witness(w: &mut crate::gate_stream::StreamWriter, m: &MintWitness) {
     w.r32(&m.spent_txid).u32(m.spent_vout).r32(&m.asset).r32(&m.cx).r32(&m.cy).r32(&m.auth_key).u8(m.bound).r32(&m.target);
-    w.u64(m.total_units).r32(&m.blinding).u64(m.units_out).r32(&m.inner);
+    w.u64(m.total_units).r32(&m.blinding).u64(m.units_out).r32(&m.inner).r32(&m.memo_hash);
     w.u64(m.note_index).path(&m.note_path).r32(&m.burn_next).u64(m.burn_index).path(&m.burn_path);
 }
 
@@ -257,8 +273,18 @@ mod tests {
         path
     }
 
+    /// The discovery memo note `i` travels with: note 0 has NONE (an empty memo is allowed), the others a distinct
+    /// 1,152-byte one.
+    fn memo_of(i: usize) -> Vec<u8> {
+        if i == 0 {
+            Vec::new()
+        } else {
+            vec![0xa0 + i as u8; 1152]
+        }
+    }
+
     /// A world with `n` burned notes. Note i: value `1000 + i`, blinding `i` (0 = the transparent cross-out note),
-    /// delivering `units_out = 900 + i` (a fee of 100) into pool note `inner = [0x40 + i; 32]`.
+    /// delivering `units_out = 900 + i` (a fee of 100) into pool note `inner = [0x40 + i; 32]`, with the memo `memo_of(i)`.
     struct World {
         burn_root: [u8; 32],
         pool_root: [u8; 32],
@@ -283,7 +309,7 @@ mod tests {
             leaves.push(leaf);
             ws.push(MintWitness {
                 spent_txid: txid, spent_vout: 0, asset: ASSET, cx, cy, auth_key: AUTH, bound, target: CB,
-                total_units: total, blinding, units_out: units_out(i), inner: [0x40 + i as u8; 32],
+                total_units: total, blinding, units_out: units_out(i), inner: [0x40 + i as u8; 32], memo_hash: memo_hash(&memo_of(i)),
                 note_index: i as u64, note_path: vec![], burn_next: [0; 32], burn_index: 0, burn_path: vec![],
             });
         }
@@ -302,7 +328,7 @@ mod tests {
         let mut burns = UtxoAccumulator::new();
         for (i, w) in ws.iter().enumerate() {
             let burn_id = bridge_burn_id(BURN_SOURCE_REFLECTED, &w.spent_txid, w.spent_vout, &leaves[i], &CB);
-            burns.insert(&burn_id, &gate_dest_commitment(&w.inner, w.units_out));
+            burns.insert(&burn_id, &gate_dest_commitment(&w.inner, w.units_out, &w.memo_hash));
         }
         let burn_root = burns.root();
         let burn_leaves = burns.leaves();
@@ -312,7 +338,7 @@ mod tests {
             w.burn_next = next;
             w.burn_index = idx as u64;
             w.burn_path = merkle_path(&burn_leaves, idx as u64);
-            assert!(utxo_membership(&burn_root, &burn_id, &w.burn_next, &gate_dest_commitment(&w.inner, w.units_out), w.burn_index, &w.burn_path));
+            assert!(utxo_membership(&burn_root, &burn_id, &w.burn_next, &gate_dest_commitment(&w.inner, w.units_out, &w.memo_hash), w.burn_index, &w.burn_path));
         }
         let _ = utxo_leaf; // (imported for the membership leaf shape; used inside utxo_membership)
         World { burn_root, pool_root, ws }
@@ -325,17 +351,49 @@ mod tests {
     }
 
     #[test]
-    fn dest_commitment_binds_inner_and_units_and_is_domain_separated() {
-        let d = gate_dest_commitment(&[1; 32], 900);
-        assert_eq!(d, gate_dest_commitment(&[1; 32], 900));
-        assert_ne!(d, gate_dest_commitment(&[2; 32], 900), "inner is bound");
-        assert_ne!(d, gate_dest_commitment(&[1; 32], 901), "units out is bound");
+    fn dest_commitment_binds_inner_units_and_memo_hash_and_is_domain_separated() {
+        let m = memo_hash(b"discovery ciphertext");
+        let d = gate_dest_commitment(&[1; 32], 900, &m);
+        assert_eq!(d, gate_dest_commitment(&[1; 32], 900, &m));
+        assert_ne!(d, gate_dest_commitment(&[2; 32], 900, &m), "inner is bound");
+        assert_ne!(d, gate_dest_commitment(&[1; 32], 901, &m), "units out is bound");
+        assert_ne!(d, gate_dest_commitment(&[1; 32], 900, &memo_hash(b"other ciphertext")), "the memo hash is bound");
+        assert_ne!(d, gate_dest_commitment(&[1; 32], 900, &memo_hash(b"")), "a stripped (empty) memo is a different commitment");
         // the exact layout the dapp encoder must reproduce
         let mut raw = Vec::new();
-        raw.extend_from_slice(b"tacit-gate-dest-v1");
+        raw.extend_from_slice(b"tacit-gate-dest-v2");
         raw.extend_from_slice(&[1; 32]);
         raw.extend_from_slice(&900u64.to_be_bytes());
+        raw.extend_from_slice(&m);
         assert_eq!(d, crate::keccak_bytes(&raw));
+    }
+
+    #[test]
+    fn the_memo_hash_is_keccak256_of_the_memo_and_an_empty_memo_hashes_to_keccak256_of_nothing() {
+        assert_eq!(memo_hash(b""), crate::keccak_bytes(&[]));
+        let empty: String = memo_hash(b"").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(empty, "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "keccak256(\"\")");
+        assert_ne!(memo_hash(b"a"), memo_hash(b"b"));
+    }
+
+    #[test]
+    fn a_submitter_cannot_strip_or_swap_the_memo_the_burner_pinned() {
+        let w = world(2, 0);
+        // note 1 was burned with a 1,152-byte memo; note 0 with none (an empty memo is a legitimate pin)
+        verify_mints(&CB, &w.burn_root, &w.pool_root, &w.ws).expect("honest batch, empty and non-empty memos");
+        let check1 = |mutate: &dyn Fn(&mut MintWitness)| {
+            let mut x = w.ws[1].clone();
+            mutate(&mut x);
+            verify_mint(&CB, &w.burn_root, &w.pool_root, &x)
+        };
+        assert!(check1(&|x| x.memo_hash = memo_hash(b"")).is_err(), "stripped: the empty memo is not what was pinned");
+        assert!(check1(&|x| x.memo_hash = memo_hash(&vec![0x11u8; 1152])).is_err(), "swapped for another memo");
+        // and the reverse: a burn that pinned NO memo cannot be minted with one attached
+        assert!(check(&w, |x| x.memo_hash = memo_hash(&[0xaa; 1152])).is_err(), "a memo added to a burn that pinned none");
+        // the committed hash is the burner's pin, ready for the gate's keccak256(memos[i]) == memoHash check
+        let m = verify_mints(&CB, &w.burn_root, &w.pool_root, &w.ws).unwrap();
+        assert_eq!(m[0].memo_hash, memo_hash(b""));
+        assert_eq!(m[1].memo_hash, memo_hash(&memo_of(1)));
     }
 
     #[test]
@@ -349,6 +407,7 @@ mod tests {
                 assert_eq!(x.units_out, 900 + i as u64);
                 assert_eq!(x.fee, 100, "fee = value - unitsOut, set by the burner via the destination commitment");
                 assert_eq!(x.inner, [0x40 + i as u8; 32]);
+                assert_eq!(x.memo_hash, memo_hash(&memo_of(i)));
             }
             assert_ne!(m[0].burn_id, m[1].burn_id);
         }
@@ -439,8 +498,8 @@ mod tests {
     #[test]
     fn the_public_values_encoding_is_the_solidity_abi_layout() {
         let ms = vec![
-            Minted { bridge_id: [1; 32], burn_id: [2; 32], units_out: 900, fee: 100, inner: [3; 32] },
-            Minted { bridge_id: [4; 32], burn_id: [5; 32], units_out: 7, fee: 0, inner: [6; 32] },
+            Minted { bridge_id: [1; 32], burn_id: [2; 32], units_out: 900, fee: 100, inner: [3; 32], memo_hash: [7; 32] },
+            Minted { bridge_id: [4; 32], burn_id: [5; 32], units_out: 7, fee: 0, inner: [6; 32], memo_hash: memo_hash(b"") },
         ];
         let e = encode_mint_pv(&[0xaa; 32], &[0xbb; 32], &[0xcc; 32], &ms);
         let w = |i: usize| &e[32 * i..32 * (i + 1)];
@@ -448,14 +507,14 @@ mod tests {
             assert!(w(i)[..24].iter().all(|b| *b == 0), "word {i} is a small number");
             u64::from_be_bytes(w(i)[24..].try_into().unwrap())
         };
-        assert_eq!(e.len(), 32 * (7 + 5 * 2));
+        assert_eq!(e.len(), 32 * (7 + 6 * 2), "7 head words, then 6 static words per Mint");
         assert_eq!(n(0), 32, "offset of the tuple");
         assert_eq!(n(1), 1, "version");
         assert_eq!((w(2), w(3), w(4)), (&[0xaa; 32][..], &[0xbb; 32][..], &[0xcc; 32][..]));
         assert_eq!(n(5), 160, "offset of the mints array, from the tuple start");
         assert_eq!(n(6), 2, "array length");
-        assert_eq!((w(7), w(8), n(9), n(10), w(11)), (&[1; 32][..], &[2; 32][..], 900, 100, &[3; 32][..]));
-        assert_eq!((w(12), w(13), n(14), n(15), w(16)), (&[4; 32][..], &[5; 32][..], 7, 0, &[6; 32][..]));
+        assert_eq!((w(7), w(8), n(9), n(10), w(11), w(12)), (&[1; 32][..], &[2; 32][..], 900, 100, &[3; 32][..], &[7; 32][..]));
+        assert_eq!((w(13), w(14), n(15), n(16), w(17), w(18)), (&[4; 32][..], &[5; 32][..], 7, 0, &[6; 32][..], &memo_hash(b"")[..]));
         // emitted for the Foundry cross-check (test/fixtures/mint-pv.hex is generated from this, never hand-copied)
         if let Ok(path) = std::env::var("EMIT_MINT_PV_HEX") {
             let hex: String = e.iter().map(|b| format!("{b:02x}")).collect();

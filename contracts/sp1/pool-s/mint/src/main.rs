@@ -1,8 +1,9 @@
 //! Pool S mint guest: the proof `BridgeGate.bridgeMint` consumes.
 //!
 //! For each Bitcoin burn (0x2B), proves what `cxfer_core::gate_mint::verify_mint` checks: the burn is in the attested burn
-//! set with a destination commitment that pins the pool note and the amount delivered; the burned note is in the attested
-//! note tree; and its secp256k1 commitment opens to `unitsOut + fee`, so the units are revealed publicly for `pool.shield`.
+//! set with a destination commitment that pins the pool note, the amount delivered and the hash of the memo it travels
+//! with (so the submitter can neither strip nor swap the memo); the burned note is in the attested note tree; and its
+//! secp256k1 commitment opens to `unitsOut + fee`, so the units are revealed publicly for `pool.shield`.
 //! No recursion over the relay proof: the gate itself checks that the committed burn root is the LATEST attested one and the
 //! pool root a known one, and caps every mint at the units escrowed for that asset.
 //!
@@ -11,7 +12,7 @@
 //!   r32 burn_root, r32 pool_root                  (committed; the gate enforces knownBitcoinBurnRoot / known pool root)
 //!   u32 n, then n x:
 //!     r32 spent_txid, u32 spent_vout, r32 asset, r32 cx, r32 cy, r32 auth_key, u8 bound, r32 target,
-//!     u64 total_units, r32 blinding, u64 units_out, r32 inner,
+//!     u64 total_units, r32 blinding, u64 units_out, r32 inner, r32 memo_hash (keccak256 of the memo, keccak256("") for none),
 //!     u64 note_index, path note_path, r32 burn_next, u64 burn_index, path burn_path
 //! (a `path` is 32 x r32).
 //!
