@@ -444,11 +444,10 @@ contract V2Handler is Test {
             Dep storage d = deps[taken[k]];
             d.live = false;
             pendingIn[uint256(d.asset) - 1] -= d.amount;
-            // what was paid above the shares' cost (at the counts before the block) is credited to the refund address
+            // what was paid above the shares' cost (at the counts before the block) is sent to the refund address
             uint256 ai = uint256(d.asset) - 1;
             uint256 back = d.amount - costBefore[k];
-            owed[ai][d.refund] += back * UNIT;
-            owedSum[ai] += back * UNIT;
+            left[token(ai)] += back * UNIT; // sent to the refund address as the block lands
         }
         _credit(b.exits);
         inChain = b.pool;
@@ -466,13 +465,18 @@ contract V2Handler is Test {
         assertEq(chain.lastTime(), b.t);
     }
 
-    /// Every exit in `exits` credits its address.
+    /// Every exit in `exits` is paid to its address as the block lands, or credited to a dead end for good.
     function _credit(bytes memory exits) internal {
         for (uint256 k; k < exits.length / 96; ++k) {
             (bytes32 asset, uint256 out, uint256 to) = abi.decode(_slice(exits, 96 * k, 96), (bytes32, uint256, uint256));
             uint256 a = uint256(asset) - 1;
-            owed[a][address(uint160(to))] += out * UNIT;
-            owedSum[a] += out * UNIT;
+            if (_deadEnd(address(uint160(to)))) {
+                owed[a][address(uint160(to))] += out * UNIT;
+                owedSum[a] += out * UNIT;
+            } else {
+                // paid as the block lands: the receivers are accounts that take it, so nothing is credited
+                left[token(a)] += out * UNIT;
+            }
         }
     }
 

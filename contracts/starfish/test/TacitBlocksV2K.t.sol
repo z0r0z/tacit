@@ -363,6 +363,61 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
 
     // ── payouts as the block lands ──
 
+    /// A successor that cannot take its totals as the block lands is credited them, and `withdraw` passes them on, as the alpha
+    /// always did; one that can is paid at once.
+    function test_aSuccessorThatRefusesIsCreditedItsTotals() public {
+        _seed();
+        address next = address(0x2e47);
+        address kind = address(0x2e48);
+        Blk memory b = _still();
+        b.moves = bytes.concat(_move(next, TAC, bytes32("n1"), 3e10), _move(kind, ETH, bytes32("n2"), 1e8));
+        b.totals = bytes.concat(_total(next, TAC, 3e10), _total(kind, ETH, 1e8));
+        (b.pool[1], b.shares[1]) = (b.pool[1] - 3e10, b.shares[1] - 3e10 - 3e7);
+        (b.pool[0], b.shares[0]) = (b.pool[0] - 1e8, b.shares[0] - 1e8 - 1e5);
+        tac.setRefuses(next, true);
+        _land(b);
+        assertEq(chain.owed(TAC, next), 3e10 * UNIT, "refused: credited");
+        assertEq(chain.totalOwed(TAC), 3e10 * UNIT);
+        assertEq(tac.balanceOf(next), 0);
+        assertEq(kind.balance, 1e8 * UNIT, "the other is paid at once");
+        assertEq(chain.migrated(2, next, TAC), 3e10);
+        tac.setRefuses(next, false);
+        chain.withdraw(TAC, next);
+        assertEq(tac.balanceOf(next), 3e10 * UNIT);
+    }
+
+    /// What a deposit paid above its shares' cost is sent back to its refund address as the block lands (a refund address that
+    /// refuses is credited).
+    function test_aDepositsOverpayIsSentBackAsTheBlockLands() public {
+        _seed();
+        bytes32 body = bytes32(uint256(0xfeed));
+        _deposit(ETH, 1e8, 3e8, body); // pays 3 units for 1 unit's shares at rate 1: 2 back
+        Blk memory b = _still();
+        b.deposits = _dep(ETH, 1e8, 3e8, body);
+        b.pool[0] += 1e8;
+        b.shares[0] += 1e8;
+        uint256 had = alice.balance;
+        _land(b);
+        assertEq(alice.balance - had, 2e8 * UNIT);
+        assertEq(chain.owed(ETH, alice), 0);
+        // the same for a refund address that refuses
+        bytes32 body2 = bytes32(uint256(0xfeee));
+        address stubborn = address(0x57b);
+        vm.deal(address(this), 10 ether);
+        chain.deposit{value: 3e8 * UNIT}(ETH, 1e8, 3e8, body2, stubborn);
+        vm.etch(stubborn, hex"fe");
+        Blk memory c = _still();
+        c.deposits = _dep(ETH, 1e8, 3e8, body2);
+        c.refunds = new address[](1);
+        c.refunds[0] = stubborn;
+        c.pool[0] += 1e8;
+        c.shares[0] += 1e8;
+        _land(c);
+        assertEq(chain.owed(ETH, stubborn), 2e8 * UNIT);
+        chain.withdraw(ETH, stubborn);
+        assertEq(stubborn.balance, 2e8 * UNIT);
+    }
+
     /// The escrow and the tips leave in the same landing as the exits, whatever the gas a receiver takes: a block of many exits to
     /// receivers that burn gas stays within what PUSH_GAS leaves each.
     function test_gasABurningReceiverCanCostIsBounded() public {

@@ -17,9 +17,11 @@ contract TacitBlocksV2ReviewFixesTest is TacitBlocksV2Base {
         b.deposits = _dep(TAC, 1e8, 4e8, body);
         b.exits = _exit(TAC, 5e8, bob);
         (b.pool[1], b.shares[1]) = (1e11 + 1e8 - 5e8, 1e11 + 1e8 - 5e8);
-        tac.setRefuses(bob, true); // TAC cannot be paid to bob as the block lands: credited
+        tac.setRefuses(bob, true); // TAC cannot be paid to bob, nor the refund to alice, as the block lands: credited
+        tac.setRefuses(alice, true);
         _land(b);
         tac.setRefuses(bob, false);
+        tac.setRefuses(alice, false);
         assertEq(chain.owed(TAC, bob), 5e8 * UNIT, "an exit's credit");
         assertEq(chain.owed(TAC, alice), 3e8 * UNIT, "a deposit's refund credit");
         assertEq(chain.totalOwed(TAC), 8e8 * UNIT);

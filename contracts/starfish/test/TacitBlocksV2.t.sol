@@ -587,11 +587,9 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(chain.migrated(2, next, DAI), 0);
         assertEq(chain.inChain(TAC), 1e11 - 4e10);
         assertEq(chain.inChain(DAI), 2e11 - 5e10);
-        assertEq(chain.owed(TAC, next), 4e10 * UNIT);
-        assertEq(chain.totalOwed(TAC), 4e10 * UNIT);
-        chain.withdraw(TAC, next);
-        chain.withdraw(ETH, next);
-        chain.withdraw(DAI, other);
+        // each successor is paid its totals as the block lands (a successor that refuses is credited: tested apart)
+        assertEq(chain.owed(TAC, next), 0);
+        assertEq(chain.totalOwed(TAC), 0);
         assertEq(tac.balanceOf(next), 4e10 * UNIT);
         assertEq(next.balance, 1 ether);
         assertEq(dai.balanceOf(other), 5e10 * UNIT);

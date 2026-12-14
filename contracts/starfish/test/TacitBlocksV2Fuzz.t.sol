@@ -252,12 +252,14 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         b.pool[0] = p0 + cost;
         b.shares[0] = s0 + shares;
         uint256 before = _balance(asset, address(chain));
+        uint256 aliceBefore = _balance(asset, alice);
         _land(b);
         assertEq(chain.inChain(asset), p0 + cost, "the pool takes in only the cost");
-        assertEq(chain.owed(asset, alice), (paid - cost) * UNIT, "the rest is the refund address's");
-        assertEq(chain.totalOwed(asset), (paid - cost) * UNIT);
+        assertEq(_balance(asset, alice) - aliceBefore, (paid - cost) * UNIT, "the rest is sent to the refund address as the block lands");
+        assertEq(chain.owed(asset, alice), 0);
+        assertEq(chain.totalOwed(asset), 0);
         assertEq(chain.pendingIn(asset), 0);
-        assertEq(_balance(asset, address(chain)), before, "the balance did not move: the credit is owed, not paid");
+        assertEq(before - _balance(asset, address(chain)), (paid - cost) * UNIT, "and leaves the chain");
         // a block that took the deposit in for the whole of what was paid does not match the pool its words state
         _depositAs(bob, asset, shares, paid, _body("again"), alice);
         Blk memory c = _still(T0);

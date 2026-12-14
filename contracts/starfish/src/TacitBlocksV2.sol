@@ -983,6 +983,8 @@ contract TacitBlocksV2 {
         if (deposits.length % DEPOSIT_LEN != 0) revert BadList(4);
         uint256 nDeposits = deposits.length / DEPOSIT_LEN;
         if (_listHash(4, nDeposits, deposits) != w[7] || lists.refunds.length != nDeposits) revert BadList(4);
+        // what each deposit paid above its shares' cost, in base units: sent back to its refund address as the block lands
+        uint256[] memory back = new uint256[](nDeposits);
         for (uint256 i; i < nDeposits; ++i) {
             bytes calldata d = deposits[DEPOSIT_LEN * i:DEPOSIT_LEN * (i + 1)];
             // the deposit kept for this record and the refund address the landing names for it
@@ -994,15 +996,11 @@ contract TacitBlocksV2 {
             pendingIn[asset] -= amount;
             // the pool takes in what the deposit's shares are worth at the rate before the block, as the block program counts it
             // (`Pool::cost`: shares × (pool + VIRTUAL) / (shares count + VIRTUAL), rounded up); what the depositor paid above it is
-            // theirs again, owed to the deposit's refund address like an exit's payout. A deposit pays at least its cost (the block
+            // theirs again, sent to the deposit's refund address like an exit's payout. A deposit pays at least its cost (the block
             // program checks `covers`); a block that took one in for less than it costs would not match the pool its words state.
             uint256 taken = _cost(asset, uint256(bytes32(d[32:64])));
             if (taken > amount) revert Insolvent();
-            if (taken < amount) {
-                uint256 back = amount - taken;
-                owed[asset][lists.refunds[i]] += back * UNIT;
-                totalOwed[asset] += back * UNIT;
-            }
+            if (taken < amount) back[i] = (amount - taken) * UNIT;
             // what the chain holds for the asset's notes stays within its cap, counted as the block program counts its pool (what
             // comes in, exits aside), whatever a block says
             uint256 a = uint256(asset) - 1;
@@ -1050,8 +1048,10 @@ contract TacitBlocksV2 {
         }
         // the escrow of the entries this block took, to whom its tips go (or to the lander when it names no one)
         uint256 escrow;
-        for (uint256 i = queueDone; i < done; ++i) {
-            escrow += forcedFee(i);
+        if (forcedEscrow != 0) {
+            for (uint256 i = queueDone; i < done; ++i) {
+                escrow += forcedFee(i);
+            }
         }
         queueDone = uint64(done);
         height = h;
@@ -1065,6 +1065,15 @@ contract TacitBlocksV2 {
             bytes32 asset = bytes32(exits[EXIT_LEN * i:EXIT_LEN * i + 32]);
             address to = address(uint160(uint256(bytes32(exits[EXIT_LEN * i + 64:EXIT_LEN * (i + 1)]))));
             _payOrCredit(asset, to, uint256(bytes32(exits[EXIT_LEN * i + 32:EXIT_LEN * i + 64])) * UNIT);
+        }
+        for (uint256 i; i < nDeposits; ++i) {
+            if (back[i] != 0) _payOrCredit(bytes32(bytes(deposits[DEPOSIT_LEN * i:DEPOSIT_LEN * i + 32])), lists.refunds[i], back[i]);
+        }
+        bytes calldata totals = lists.migrationTotals;
+        for (uint256 i; i < totals.length / MIGRATION_TOTAL_LEN; ++i) {
+            address to = address(uint160(uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i:MIGRATION_TOTAL_LEN * i + 32]))));
+            bytes32 asset = bytes32(totals[MIGRATION_TOTAL_LEN * i + 32:MIGRATION_TOTAL_LEN * i + 64]);
+            _payOrCredit(asset, to, uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i + 64:MIGRATION_TOTAL_LEN * (i + 1)])) * UNIT);
         }
         if (escrow != 0) {
             forcedEscrow -= uint64(escrow);
@@ -1155,7 +1164,7 @@ contract TacitBlocksV2 {
     }
 
     /// @dev A block's moves (words 15 and 16): the lists checked against the words, the hash of the moves kept for successors, and
-    ///      each successor's total in each asset credited to it as an exit is and recorded for the block. A total to this contract or
+    ///      each successor's total in each asset recorded for the block (and paid to it as an exit is, by `land`). A total to this contract or
     ///      a token it holds stays with the chain, as an exit's would, which only the movers who named it chose.
     function _migrate(bytes calldata moves, bytes calldata totals, bytes32 movesHash, bytes32 totalsHash, uint256 h, uint256[4] memory held)
         internal
@@ -1173,8 +1182,6 @@ contract TacitBlocksV2 {
             if (!_isAsset(asset)) revert BadAsset(asset);
             if (out > held[uint256(asset) - 1]) revert Insolvent();
             held[uint256(asset) - 1] -= out;
-            owed[asset][address(uint160(to))] += out * UNIT;
-            totalOwed[asset] += out * UNIT;
             migrated[h][address(uint160(to))][asset] += out;
             emit Migrated(h, address(uint160(to)), asset, out);
         }
