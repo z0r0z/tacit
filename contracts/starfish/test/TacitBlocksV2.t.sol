@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, stdStorage, StdStorage} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {TacitBlocksV2, IBlockVerifier, ITurns, SwitchedTac} from "../src/TacitBlocksV2.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
@@ -22,6 +22,28 @@ contract BlockVerifierStub is IBlockVerifier {
 contract GasBurner {
     receive() external payable {
         while (true) {}
+    }
+}
+
+/// A payee that, paid ETH with the gas it is given (`withdraw` pays so), tries to reach `freeze` and `refundForced` from inside the call.
+contract ReenteringPayee {
+    TacitBlocksV2 public chain;
+    bytes public freezeError;
+    bytes public refundError;
+    uint256 public paid;
+
+    constructor(TacitBlocksV2 c) {
+        chain = c;
+    }
+
+    receive() external payable {
+        paid += msg.value;
+        try chain.freeze(new bytes(0)) {} catch (bytes memory e) {
+            freezeError = e;
+        }
+        try chain.refundForced(0) {} catch (bytes memory e) {
+            refundError = e;
+        }
     }
 }
 
@@ -305,6 +327,8 @@ abstract contract TacitBlocksV2Base is Test {
 }
 
 contract TacitBlocksV2Test is TacitBlocksV2Base {
+    using stdStorage for StdStorage;
+
     // ── tests ──
 
     function test_genesis() public view {
@@ -1715,6 +1739,60 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         _check(alice, _skipping(b, 1, 1), b, TacitBlocksV2.QueueOverdue.selector);
         _check(alice, _skipping(b, 2, 2), b, bytes4(0));
         assertEq(chain.queueDone(), 2);
+    }
+
+    /// `freeze` and `refundForced` stand behind the same lock as every other entry that moves value: reached from inside a call the
+    /// chain makes (here the ETH of a `withdraw`, sent with the receiver's whole gas), each reverts `Reentered`, before it reads a thing.
+    function test_freezeAndRefundForcedAreLockedWhileTheChainCalls() public {
+        ReenteringPayee payee = new ReenteringPayee(chain);
+        vm.deal(address(chain), 1 ether);
+        stdstore.target(address(chain)).sig("owed(bytes32,address)").with_key(ETH).with_key(address(payee)).checked_write(1 ether);
+        stdstore.target(address(chain)).sig("totalOwed(bytes32)").with_key(ETH).checked_write(1 ether);
+        chain.withdraw(ETH, address(payee));
+        assertEq(payee.paid(), 1 ether, "paid, with the reentry tried");
+        assertEq(bytes4(payee.freezeError()), TacitBlocksV2.Reentered.selector, "freeze");
+        assertEq(bytes4(payee.refundError()), TacitBlocksV2.Reentered.selector, "refundForced");
+        // and outside a call each answers as before
+        vm.expectRevert(TacitBlocksV2.NotStuck.selector);
+        chain.freeze(new bytes(0));
+        vm.expectRevert(TacitBlocksV2.NotFrozen.selector);
+        chain.refundForced(0);
+    }
+
+    /// The escrow of the entries a block passes over unread is paid like the others': to the block's payee, once, with the escrow of the
+    /// entry it reads after them. The poster of an entry passed over loses its place and its escrow, nothing is left in the chain, and
+    /// no one can have it back afterwards (the freeze's refund reaches only entries no block took).
+    function test_theEscrowOfEntriesPassedOverIsPaidToTheBlocksPayeeWithTheRest() public {
+        uint256 t = T0;
+        vm.deal(bob, 10 ether);
+        vm.prank(bob);
+        chain.force{value: 1 ether}(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"01"));
+        vm.warp(t + 6 days);
+        vm.prank(bob);
+        chain.force{value: 2 ether}(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"02"));
+        uint256 edge = t + 7 days + 10 minutes;
+        vm.warp(edge);
+        vm.prank(alice);
+        chain.force{value: 4 ether}(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"03"));
+        assertEq(uint256(chain.forcedEscrow()) * UNIT, 7 ether);
+        assertEq(address(chain).balance, 7 ether);
+        Blk memory b;
+        b.time = edge;
+        b.feeTo = carol;
+        uint256 before = carol.balance;
+        // passes the first two over and reads the third
+        bytes32[18] memory w = abi.decode(_skipping(b, 3, 2), (bytes32[18]));
+        vm.expectEmit(address(chain));
+        emit TacitBlocksV2.ForcedPaid(1, carol, 7 ether);
+        vm.prank(alice);
+        chain.land(abi.encode(w), _proofs(), _lists(b));
+        assertEq(chain.queueDone(), 3);
+        assertEq(carol.balance - before, 7 ether, "every entry's escrow, the two passed over and the one read");
+        assertEq(chain.forcedEscrow(), 0);
+        assertEq(address(chain).balance, 0);
+        // paid is paid: neither the freeze nor a refund reaches an entry the queue is past
+        vm.expectRevert(TacitBlocksV2.NotFrozen.selector);
+        chain.refundForced(0);
     }
 
     /// An idle chain is no stuck one: a month with no landing lets no block pass over an entry posted at its end, which must wait
