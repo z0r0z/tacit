@@ -4,7 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {TacitBlocksV2, ITurns} from "../../src/TacitBlocksV2.sol";
 import {ITacitV2Hasher} from "../../src/TacitV2Hasher.sol";
-import {FVVerifier, FVTurns, FVToken, FVHasher, FVReenterer, fvDeploy} from "./FVMocks.sol";
+import {FVVerifier, FVTurns, FVToken, FVHasher, FVReenterer, FVBurner, fvDeploy} from "./FVMocks.sol";
 
 /// Stateful fuzzing of TacitBlocksV2's contract properties (C1 to C8, C12, C13 of docs/V2-FV-BRIEF.md) against a caller who
 /// controls every verifier's answer, every word and list of a block, the exodus state bytes and the exodus hash checks. This is
@@ -30,6 +30,7 @@ contract AdvHandler is Test {
     FVHasher public hasher;
     FVReenterer public re;
     address[] public actors;
+    FVBurner public burner;
     uint256 public time;
 
     /// The first property seen broken, and a note on where.
@@ -91,6 +92,8 @@ contract AdvHandler is Test {
             actors.push(address(uint160(0xAC70 + i)));
         }
         actors.push(address(r));
+        burner = new FVBurner();
+        actors.push(address(burner));
     }
 
     function _break(bytes32 p, string memory w) internal {
@@ -293,6 +296,8 @@ contract AdvHandler is Test {
         v1.set(pre.acc1, pinned, want);
         bool ok0 = pre.acc0 && (!pinned || want == keccak256(pv));
         bool ok1 = pre.acc1 && (!pinned || want == keccak256(pv));
+        Snap memory books0 = _snap();
+        uint256 burnerBefore = address(burner).balance;
         try chain.land(pv, new bytes[](2), l) {
             ++lands;
             if (x.poolMode % 8 == 1 || x.poolMode % 8 == 2 || x.stateMode % 3 == 1) ++forgedLands;
@@ -302,6 +307,8 @@ contract AdvHandler is Test {
                 mShares[a] = uint64(b.shares[a]);
             }
             _checkPools("C1", "pools not as the landed block named them");
+            _conserved(books0, _snap());
+            if (address(burner).balance != burnerBefore) _break("C12", "a push reached a receiver that needs more than PUSH_GAS");
             _afterLand(pre, b, ok0, ok1);
         } catch (bytes memory err) {
             bytes4 e = bytes4(err);
@@ -632,6 +639,7 @@ contract AdvHandler is Test {
         uint256[4] totalOwed;
         uint256[4] inChain;
         uint256[4] pendingIn;
+        uint256 forced;
         bytes32 state;
         uint64 height;
     }
@@ -647,8 +655,21 @@ contract AdvHandler is Test {
             s.inChain[a] = chain.inChain(bytes32(a + 1));
             s.pendingIn[a] = chain.pendingIn(bytes32(a + 1));
         }
+        s.forced = chain.forcedEscrow();
         s.state = chain.state();
         s.height = chain.height();
+    }
+
+    /// A landing creates and destroys no value: for each asset, what the books owe (the pool and the pending deposits, the
+    /// credited balances, and for ETH the forced entries' escrow) moves by exactly what the chain's balance moves, whether a
+    /// payout is pushed, credited (a refusing receiver, a dead end, a token that refuses) or kept as a pool.
+    function _conserved(Snap memory p, Snap memory q) internal {
+        for (uint256 a; a < 4; ++a) {
+            uint256 i = (a == 1 && switched) ? 4 : a;
+            uint256 bp = (p.inChain[a] + p.pendingIn[a]) * UNIT + p.totalOwed[a] + (a == 0 ? p.forced * UNIT : 0);
+            uint256 bq = (q.inChain[a] + q.pendingIn[a]) * UNIT + q.totalOwed[a] + (a == 0 ? q.forced * UNIT : 0);
+            if (bq + p.chainBal[i] != bp + q.chainBal[i]) _break("C1", "a landing moved the books other than as it moved the balance");
+        }
     }
 
     function _same(Snap memory p, Snap memory q, bool tacSwitch) internal {
@@ -895,6 +916,16 @@ contract TacitBlocksV2AdversarialTest is Test {
         }
     }
 
+    /// The forced-entry escrow book is the sum of the fees of the entries not yet taken.
+    function invariant_forced_escrow_books() public view {
+        _broken();
+        uint256 sum;
+        for (uint256 i = chain.queueDone(); i < chain.queued(); ++i) {
+            sum += chain.forcedFee(i);
+        }
+        assertEq(sum, uint256(chain.forcedEscrow()), "the escrow book is the sum of the pending entries' fees");
+    }
+
     /// C3 to C8, C12, C13: the per-call checks (recorded in `broken`) and the standing ones.
     function invariant_properties() public view {
         _broken();
@@ -965,6 +996,77 @@ contract TacitBlocksV2AdversarialTest is Test {
         }
         assertEq(h.exits(), 1, "an exit");
         assertEq(h.broken(), bytes32(0), h.why());
+    }
+
+    uint256 constant FEE_GAS = 4_500_000;
+    uint256 constant FEE_CAP = 0.01 ether;
+
+    /// `forceFeeNow` is the stated formula at any base fee: min(cap, max(floor, base fee x FEE_GAS rounded up to a value unit)),
+    /// so never below the floor, never above the cap, always a whole value unit.
+    function testFuzz_force_fee_formula(uint256 basefee) public {
+        basefee = bound(basefee, 0, type(uint64).max);
+        vm.fee(basefee);
+        uint256 rounded = (basefee * FEE_GAS + UNIT - 1) / UNIT * UNIT;
+        uint256 want = rounded > FEE_CAP ? FEE_CAP : rounded;
+        if (want < chain.FORCE_FEE()) want = chain.FORCE_FEE();
+        assertEq(chain.forceFeeNow(), want, "forceFeeNow is the stated formula");
+        assertGe(chain.forceFeeNow(), chain.FORCE_FEE(), "never below the floor");
+        assertLe(chain.forceFeeNow(), FEE_CAP, "never above the cap");
+        assertEq(chain.forceFeeNow() % UNIT, 0, "a whole value unit");
+    }
+
+    /// `force` refuses less than the floor of the day (by one value unit or by all of it), takes exactly the floor, and books
+    /// what it was paid.
+    function testFuzz_force_below_the_floor_reverts(uint256 basefee, uint256 short) public {
+        vm.fee(bound(basefee, 0, 5 gwei));
+        uint256 need = chain.forceFeeNow();
+        assertGe(need, UNIT);
+        uint256 pay = need - UNIT * (1 + bound(short, 0, need / UNIT - 1));
+        address who = address(0xF0CE);
+        vm.deal(who, 1 ether);
+        vm.prank(who);
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        chain.force{value: pay}(new bytes(65));
+        uint256 before = chain.forcedEscrow();
+        vm.prank(who);
+        chain.force{value: need}(new bytes(65));
+        assertEq(uint256(chain.forcedEscrow()) - before, need / UNIT, "the escrow books what was paid");
+    }
+
+    /// After the freeze an entry no block took gives its escrow back once: credited to its poster, the book down by its fee, and
+    /// a second `refundForced` of the same entry refused.
+    function test_refund_forced_pays_once() public {
+        h.deposit(0, 0, 1000, 1, 2);
+        h.force(0, 0, 0, 100);
+        AdvHandler.LandArgs memory x;
+        x.reach = 1;
+        x.exitSeed = 1;
+        h.land(x);
+        h.warp(35 days);
+        x.stateMode = 1;
+        x.skip = 5;
+        x.back = 0;
+        h.land(x);
+        h.force(0, 0, 0, 100);
+        h.commit(0, 0, 0);
+        h.warp(35 days);
+        h.freeze(1);
+        assertTrue(chain.frozen(), "frozen");
+        uint256 refunded;
+        for (uint256 i = chain.queueDone(); i < chain.queued(); ++i) {
+            uint256 fee = chain.forcedFee(i);
+            if (fee == 0) continue;
+            address poster = chain.forcedBy(i);
+            uint256 owedBefore = chain.owed(bytes32(uint256(1)), poster);
+            uint256 bookBefore = chain.forcedEscrow();
+            chain.refundForced(i);
+            assertEq(chain.owed(bytes32(uint256(1)), poster) - owedBefore, fee * UNIT, "credited to the poster once");
+            assertEq(bookBefore - chain.forcedEscrow(), fee, "the book is down by the fee");
+            vm.expectRevert(TacitBlocksV2.NotPending.selector);
+            chain.refundForced(i);
+            ++refunded;
+        }
+        assertGt(refunded, 0, "an entry no block took reached the freeze, or this test proves nothing");
     }
 
     /// How far the runs reached (printed with -vv on the last run's afterInvariant).
