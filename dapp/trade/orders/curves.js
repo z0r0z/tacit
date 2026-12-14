@@ -19,6 +19,11 @@ export function niceSpan(values, floor = 5) {
   for (const s of [5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300]) if (m * 1.12 <= s) return s;
   return Math.ceil((m * 1.12) / 100) * 100;
 }
+// A crowded book has a few far-off prices; scale to where most orders sit and let the rest ride the edge (they are clamped when drawn).
+export function robustSpan(values, floor = 5, q = 0.85) {
+  const a = values.filter(Number.isFinite).map(Math.abs).sort((x, y) => x - y);
+  return niceSpan(a.length > 6 ? [a[Math.min(a.length - 1, Math.floor(a.length * q))]] : a, floor);
+}
 export const pctFrom = (p, amm) => (amm > 0 && Number.isFinite(p) ? (p / amm - 1) * 100 : 0);
 
 export function durText(s) {
@@ -45,7 +50,7 @@ export function drawCurves(host, opts) {
   const L = mini ? 2 : 44, R = mini ? 2 : 14, T = mini ? 3 : 14, B = mini ? 3 : 28;
   const horizon = opts.horizon || horizonFor(series);
   const pts = series.flatMap((s) => [pctFrom(s.p0, amm), pctFrom(s.p1, amm)]);
-  const span = opts.span || niceSpan(pts, mini ? 2 : 5);
+  const span = opts.span || (mini ? niceSpan(pts, 2) : robustSpan(pts, 10));
   const x = (t) => L + (Math.min(Math.max(t, 0), horizon) / horizon) * (W - L - R);
   const y = (pc) => T + ((span - Math.max(-span, Math.min(span, pc))) / (2 * span)) * (H - T - B);
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: '100%', role: mini ? 'img' : 'group', 'aria-label': opts.label || 'Order curves against the pool price', preserveAspectRatio: 'none' });
