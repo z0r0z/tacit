@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use crate::eth_reflection::{eth_crossout_leaf, EthCrossOut, DEST_CHAIN_BITCOIN};
 use crate::gate_mint::{write_mint_stream, MintWitness};
 use crate::gate_reflection::{gate_eth_refl_digest, gate_eth_refl_genesis_digest};
-use crate::gate_relay::{bound_output_auths, encode_reflection_pv};
+use crate::gate_relay::{bound_output_auths, burn_envelope_authorized, encode_reflection_pv};
 use crate::gate_scan::{admit_gate_eth_proof, gate_chain_binding, GateScan};
 use crate::gate_stream::StreamWriter;
 use crate::{
@@ -276,7 +276,9 @@ impl GateAssembler {
             self.openings.remove(&s.outpoint);
         }
 
-        let env = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope(tx) } else { None };
+        let keyed_env = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope_keyed(tx) } else { None };
+        let env_key: [u8; 32] = keyed_env.as_ref().map(|(k, _)| *k).unwrap_or([0u8; 32]);
+        let env: Option<Vec<u8>> = keyed_env.map(|(_, e)| e);
         let burn = env.as_ref().and_then(|e| bitcoin::parse_burn_envelope(e));
         let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope(e));
 
@@ -290,7 +292,7 @@ impl GateAssembler {
         }
 
         if let Some((b_asset, env_nu, env_dest, env_target)) = &burn {
-            if spends.len() == 1 && &spends[0].nu == env_nu && &spends[0].asset == b_asset {
+            if spends.len() == 1 && &spends[0].nu == env_nu && &spends[0].asset == b_asset && burn_envelope_authorized(&spends[0], &env_key) {
                 let s = &spends[0];
                 let src_leaf = match s.bound {
                     1 => btc_note_leaf_bound(&s.asset, &s.cx, &s.cy, &s.auth_key, cb),
@@ -1038,5 +1040,70 @@ mod tests {
         let mut w4 = bound_world();
         let t4 = bound_tx(&w4, &[(546, p2tr(&[0x61; 32])), (546, p2tr(&[0u8; 32]))]);
         assert_eq!(run_bound_block(&mut w4, t4), (0, 0), "a zero key is not a spend authority");
+    }
+
+    // ── 0x2B: the burn envelope must be authorized by whoever can spend the note it burns. ──
+
+    /// A reveal in the wallet layout: vin[0] is a commit output whose script (and so whose signing key) is `script_key`,
+    /// vin[1] is the minted note, and the envelope is a burn of that note naming `dest`.
+    fn burn_at_vin1(sc: &Scenario, script_key: &[u8; 32], dest: &[u8; 32]) -> Vec<u8> {
+        let src_leaf = btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH);
+        let env = burn_env(&nullifier(&src_leaf), dest, &sc.asm.chain_binding);
+        tx_keyed(&[([0xcc; 32], 0), (sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&env), script_key)
+    }
+
+    fn fold_one(sc: &mut Scenario, t: Vec<u8>) {
+        let (blk, _t) = block(sc.tip, 102, vec![t]);
+        let mut w = StreamWriter::new();
+        let pv = sc.asm.assemble_relay(&mut w, &[0xc2; 32], 102, &[blk]);
+        replay_relay(w.items, &pv);
+    }
+
+    #[test]
+    fn a_burn_envelope_planted_by_a_co_input_does_not_burn_someone_elses_note() {
+        // Alice's note is at vin[1]; the envelope at vin[0] is signed by Bob's key, names her note's nullifier and a
+        // destination of Bob's. Her signature on vin[1] does not cover Bob's witness, so this is not her burn.
+        let mut sc = minted();
+        let bobs_dest = gate_dest_commitment(&[0xb0; 32], 900);
+        let t = burn_at_vin1(&sc, &[0xb0; 32], &bobs_dest);
+        fold_one(&mut sc, t);
+        assert_eq!(sc.asm.state.burn_count, 1, "no burn is recorded for an envelope the note's owner did not sign");
+        assert_eq!(sc.asm.state.live.len(), 0, "the note is still retired by the spend (fail-closed)");
+        assert_eq!(sc.asm.state.spent_count, 2);
+    }
+
+    #[test]
+    fn a_burn_envelope_signed_by_the_notes_own_key_at_another_input_is_honoured() {
+        // The wallet's reveal: the commit output's script key is the note's own authority, the note rides at vin[1].
+        let mut sc = minted();
+        let mine = gate_dest_commitment(&[0x2a; 32], 900);
+        let t = burn_at_vin1(&sc, &AUTH, &mine);
+        fold_one(&mut sc, t);
+        assert_eq!(sc.asm.state.burn_count, 2, "the owner's burn is recorded");
+        assert_eq!(sc.asm.state.live.len(), 0);
+    }
+
+    #[test]
+    fn a_burn_envelope_in_the_notes_own_input_is_honoured_whatever_its_script_key() {
+        // vin[0] IS the note: the envelope sits in the witness Bitcoin only accepted from whoever could spend the note.
+        let mut sc = minted();
+        let src_leaf = btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH);
+        let env = burn_env(&nullifier(&src_leaf), &gate_dest_commitment(&[0x2a; 32], 900), &sc.asm.chain_binding);
+        let t = tx_keyed(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&env), &[0x01; 32]);
+        fold_one(&mut sc, t);
+        assert_eq!(sc.asm.state.burn_count, 2);
+    }
+
+    #[test]
+    fn the_burn_source_rule_is_the_one_the_guest_and_the_assembler_share() {
+        use crate::gate_relay::burn_envelope_authorized;
+        let spend = |vin_index: usize, auth: [u8; 32]| crate::DetectedSpend {
+            outpoint: [0; 32], nu: [0; 32], prev_txid: [0; 32], prev_vout: 0, cx: [0; 32], cy: [0; 32], asset: ASSET, auth_key: auth,
+            bound: 0, vin_index,
+        };
+        assert!(burn_envelope_authorized(&spend(0, AUTH), &[0x01; 32]), "the note's own input carries the envelope");
+        assert!(burn_envelope_authorized(&spend(1, AUTH), &AUTH), "another input, signed by the note's key");
+        assert!(!burn_envelope_authorized(&spend(1, AUTH), &[0x01; 32]), "another input, someone else's key");
+        assert!(!burn_envelope_authorized(&spend(1, [0; 32]), &[0; 32]), "a keyless note cannot be matched by a zero key");
     }
 }

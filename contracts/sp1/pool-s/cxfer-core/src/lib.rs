@@ -3513,6 +3513,9 @@ pub struct DetectedSpend {
     // Generation-binding of the spent note (from the live set): 0 = legacy `btc_note_leaf` domain, 1 = bound
     // `btc_note_leaf_bound` domain. The bridge-out burn reconstructs the source leaf under the matching domain.
     pub bound: u8,
+    // The position of the spending input in the tx's vin. The Taproot envelope is read from input 0 only, so this is
+    // what says whether the envelope sits in the very input that spends this note.
+    pub vin_index: usize,
 }
 
 /// Full-scan vin detection — the spent-set completeness primitive. EVERY input of `tx_data` is resolved
@@ -3533,7 +3536,7 @@ pub fn scan_tx_spends(
 ) -> Option<Vec<DetectedSpend>> {
     let inputs = bitcoin::extract_inputs(tx_data)?;
     let mut spends = Vec::new();
-    for (txid, vout) in &inputs {
+    for (vin_index, (txid, vout)) in inputs.iter().enumerate() {
         let key = outpoint_key(txid, *vout);
         if let Some((stored, asset, auth_key)) = live.get(&key) {
             let bound = live.bound_tag(&key).unwrap_or(0);
@@ -3546,7 +3549,7 @@ pub fn scan_tx_spends(
                 bind_spent_note(&stored, &asset, &cx, &cy, &auth_key)?
             };
             live.remove(&key);
-            spends.push(DetectedSpend { outpoint: key, nu, prev_txid: *txid, prev_vout: *vout, cx, cy, asset, auth_key, bound });
+            spends.push(DetectedSpend { outpoint: key, nu, prev_txid: *txid, prev_vout: *vout, cx, cy, asset, auth_key, bound, vin_index });
         }
     }
     Some(spends)

@@ -2645,6 +2645,13 @@ pub fn note_spends_bind_outputs(tx_data: &[u8], note_outpoints: &[([u8; 32], u32
 /// Matches the format PUSH(32) xonly OP_CHECKSIG OP_FALSE OP_IF [pushes] OP_ENDIF,
 /// strips the "TACIT"||v1 frame, returns the payload starting at the opcode byte.
 pub fn extract_taproot_envelope(tx_data: &[u8]) -> Option<Vec<u8>> {
+    extract_taproot_envelope_keyed(tx_data).map(|(_key, payload)| payload)
+}
+
+/// [`extract_taproot_envelope`] plus the x-only key its tapscript commits to (`PUSH(32) <key> OP_CHECKSIG ...`). Bitcoin
+/// consensus only accepts the script-path spend if that key signed the input (the tapleaf hash is in the sighash), so the
+/// key names who authorized the envelope; it carries no authority over any OTHER input. Always from input 0's witness.
+pub fn extract_taproot_envelope_keyed(tx_data: &[u8]) -> Option<([u8; 32], Vec<u8>)> {
     if tx_data.len() < 6 || tx_data[4] != 0x00 || tx_data[5] != 0x01 { return None; }
     let mut pos = 6;
     let (input_count, vi_len) = read_varint(tx_data, pos)?;
@@ -2675,7 +2682,8 @@ pub fn extract_taproot_envelope(tx_data: &[u8]) -> Option<Vec<u8>> {
     if script.len() < 36 { return None; }
     let mut sp = 0;
     if script[sp] != 32 { return None; } sp += 1; // PUSH(32)
-    sp += 32; // skip xonly pubkey
+    let signer: [u8; 32] = script[sp..sp + 32].try_into().ok()?;
+    sp += 32; // the xonly pubkey
     if sp >= script.len() || script[sp] != 0xac { return None; } sp += 1; // OP_CHECKSIG
     if sp + 1 >= script.len() || script[sp] != 0x00 || script[sp + 1] != 0x63 { return None; } sp += 2; // OP_FALSE OP_IF
     let mut payload = Vec::new();
@@ -2712,7 +2720,7 @@ pub fn extract_taproot_envelope(tx_data: &[u8]) -> Option<Vec<u8>> {
     }
     const FRAME: [u8; 6] = [0x54, 0x41, 0x43, 0x49, 0x54, 0x01]; // "TACIT" || v1
     if payload.len() <= FRAME.len() || payload[..FRAME.len()] != FRAME { return None; }
-    Some(payload[FRAME.len()..].to_vec())
+    Some((signer, payload[FRAME.len()..].to_vec()))
 }
 
 // Total (never panics): returns None on a truncated varint, so a malformed (attacker-supplied) tx is a
