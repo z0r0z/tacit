@@ -16,7 +16,7 @@ const CHAIN = '31337';
 const ETH = ASSET.ETH;
 assert.equal(ETH_ASSET, String(ETH), "the relayer's ETH asset is the wallet's"); // two copies of v1's tETH id: the worker's decimal string, the dapp's bigint
 const POOL = '0x' + '70'.repeat(20), ESCROW = '0x' + '71'.repeat(20), ROUTER = '0x' + '72'.repeat(20);
-const VENUE = '0x' + '73'.repeat(20), OTHER_VENUE = '0x' + '74'.repeat(20);
+const VENUE = '0x' + '73'.repeat(20), OTHER_VENUE = '0x' + '74'.repeat(20), GATE = '0x' + '75'.repeat(20);
 const PLAIN = '0x' + 'ab'.repeat(20), CONTRACT = '0x' + 'cd'.repeat(20);
 const ZERO = '0x' + '00'.repeat(20);
 const q = (x) => '0x' + BigInt(x).toString(16);
@@ -118,7 +118,7 @@ let jobReads = 0;
 const countedKv = { ...kv, get: (k, ty) => { if (String(k).startsWith(jobPrefix(CHAIN))) jobReads++; return kv.get(k, ty); }, put: (...a) => kv.put(...a), list: (...a) => kv.list(...a), delete: (...a) => kv.delete(...a) };
 const priv = bytesToHex(secp.utils.randomPrivateKey());
 const sender = makePoolV2Relay({
-  kv: countedKv, chainId: CHAIN, contracts: { pool: POOL, escrow: ESCROW, swapRouter: ROUTER }, venues: [VENUE],
+  kv: countedKv, chainId: CHAIN, contracts: { pool: POOL, escrow: ESCROW, swapRouter: ROUTER, gate: GATE }, venues: [VENUE],
   assets: { [ETH]: { weiPerUnit: String(UNIT) }, 5: { weiPerUnit: '333333333300' } }, priv, rpc: makeEthRpc([RPC]), secp, keccak256: keccak_256,
 });
 const relayer = sender.address;
@@ -261,6 +261,22 @@ await t('a swap through the router goes only to a venue the relayer lists', asyn
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   const no = await submit(via(OTHER_VENUE, 6), { to: ROUTER });
   assert.equal(no.status, 400); assert.match(no.body.error, /venues it lists/);
+  await sender.tick(); mine(); await sender.tick();
+});
+
+await t('a cross-out to the bridge gate: its own function, the gate named as recipient and caller, and a destination in the canonical 32 bytes', async () => {
+  const dest = exitData.crossOut('0x' + '5d'.repeat(32));
+  const out = (over = {}, salt = 20) => spend({ fn: 'crossOut', recipient: GATE, caller: GATE, xd: dest, salt, ...over });
+  const ok = await submit(out(), { to: GATE });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const elsewhere = await submit(out({ recipient: PLAIN }, 21), { to: GATE });
+  assert.equal(elsewhere.status, 400); assert.match(elsewhere.body.error, /recipient and caller/);
+  const otherCaller = await submit(out({ caller: ZERO }, 22), { to: GATE });
+  assert.equal(otherCaller.status, 400); assert.match(otherCaller.body.error, /recipient and caller/);
+  const wrongFn = await submit(spend({ fn: 'transact', recipient: GATE, caller: GATE, xd: dest, salt: 23 }), { to: GATE });
+  assert.equal(wrongFn.status, 400); assert.match(wrongFn.body.error, /a gate takes crossOut/);
+  assert.throws(() => exitData.crossOut(0n), /non-zero/);
+  assert.equal(exitData.crossOut('0x' + '5d'.repeat(32)).length, 32);
   await sender.tick(); mine(); await sender.tick();
 });
 

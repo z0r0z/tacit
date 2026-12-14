@@ -8,11 +8,11 @@
 //   GET  /pool-v2/relay/info?chain=<id>                -> the sender's terms, and whether it is ready
 //   POST /pool-v2/relay/quote  { chainId, to, asset, outs? } -> { relayer, fee, fees, until, gas }  fee in the asset's units, for a proof
 //                                                       made now with `outs` (0-2, default 2) notes out; `fees[k]` for k notes out
-//   POST /pool-v2/relay/submit { chainId, to, data }   -> { id, state }                    data: transact / run / lock / redeem calldata
+//   POST /pool-v2/relay/submit { chainId, to, data }   -> { id, state }                    data: transact / run / lock / redeem / crossOut calldata
 //   GET  /pool-v2/relay/status?chain=<id>&id=<id>      -> { id, state, txHash?, error? }
 //
 // A submission's id is keccak256(data): the same calldata sent twice is one job. A spend is checked before it is kept: the contract and the
-// function it calls (the pool's `transact`, a router's `run`, the escrow's `lock`, the adapter's `redeem`), that it pays this relayer at least
+// function it calls (the pool's `transact`, a router's `run`, the escrow's `lock`, the adapter's `redeem`, the bridge gate's `crossOut`), that it pays this relayer at least
 // the fee its gas costs now, that an ETH exit goes to an account without code, and an eth_call from the relayer's address at the fees it
 // signs with (a spend that would revert is refused, not queued). Its nullifiers are held while it is open, so a second spend of the same note
 // is refused until the first is settled; a note whose spend reverted on chain is refused for HELD_S after.
@@ -51,13 +51,13 @@ export const INFO_FRESH_MS = 2 * 60e3;
 export const MAX_DATA = 16_384; // bytes of calldata: a spend with two memos and a 352-byte exitData is about 3.6 KB
 
 // What each contract kind takes.
-export const KIND_FN = Object.freeze({ pool: 'transact', escrow: 'lock', v2Router: 'run', swapRouter: 'run', adapter: 'redeem' });
+export const KIND_FN = Object.freeze({ pool: 'transact', escrow: 'lock', v2Router: 'run', swapRouter: 'run', adapter: 'redeem', gate: 'crossOut' });
 // Gas to price a quote with, before the proof exists: each kind's spend with no notes out, and OUT_GAS more for one or two notes out (one pair
 // inserted in the tree and a memo each). A pool spend's table is set by Sepolia, whose new storage slots cost more than mainnet's today: a
 // withdrawal with change measured 1,010,779 there and a two-note send 1,125,985 (on anvil, mainnet's schedule: 2 in 0 out 0.39M, 2 in 1 out
 // 0.80M, 1 in 2 out 0.91M; a router's swap and shield 1.35M; design sections 5.3 and 12.4). A sender's `gas` ({ pool, ..., out: [0, a, b] })
 // replaces any of them for its chain.
-export const DEFAULT_GAS = Object.freeze({ pool: 550_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 450_000 });
+export const DEFAULT_GAS = Object.freeze({ pool: 550_000, escrow: 900_000, v2Router: 900_000, swapRouter: 1_400_000, adapter: 450_000, gate: 900_000 });
 export const OUT_GAS = Object.freeze([0, 500_000, 600_000]);
 export const LIMIT_BPS = 12_000n; // a spend's gas limit: its gas (the table's, or the sender's estimate) x 1.2
 const BPS = 10_000n;
