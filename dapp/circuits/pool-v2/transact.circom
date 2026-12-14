@@ -1,7 +1,7 @@
 pragma circom 2.1.6;
 
 // Pool v2 spend relation over BLS12-381 Fr (compile with --prime bls12381): private transfer and exit, 2 inputs and
-// 2 outputs. Design: /Users/z/praxis-notes/designs/confidential-pool-v2.md §3-§4. Deposits do not use this circuit:
+// 2 outputs. Design: confidential pool v2, sections 3-4. Deposits do not use this circuit:
 // the contract builds a deposit's leaf itself (`shield`).
 //
 // Note model (tags in the hash's last lane, poseidon2.circom):
