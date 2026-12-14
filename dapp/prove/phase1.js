@@ -24,13 +24,13 @@ export function cleanHead(h) {
 
 // The tool's release (ceremony-phase1/release.sh builds it reproducibly) and its SHA256SUMS, pinned here as tacit-prover pins them
 // (device-prover/src/ceremony.rs TOOLS): the line checks the download against this page's hash, not only against a file from the same release.
-export const RELEASE = 'https://github.com/z0r0z/tacit/releases/download/ceremony1-v1.1.0';
+export const RELEASE = 'https://github.com/z0r0z/tacit/releases/download/ceremony1-v1.2.0';
 export const TOOL_SHA256 = {
-  'darwin-arm64': '773f9513be4d195e31d1ff07ced00a7c4e83d3142c5240469be1f26f956dc626',
-  'darwin-amd64': '6c0792c56009a9a82e85adb2487d6c9b37205f9476207e283a19bf06aa92e58c',
-  'linux-amd64': '4f654f930241fe27070fcc9880248331c169645ebbd3a296a45e579e2d9194b6',
-  'linux-arm64': '350a1d8862f585cf613d5f1587e643e9949887a38e33617f394ac166b7ff0daf',
-  'windows-amd64': '9d170d2a8bdfe084f01f576c2fcf07c5759be73de795992c1170d69503d222d3',
+  'darwin-arm64': 'c570e911ca510ce7a80a5aee8c4e95ec97b42642f1bed68fb955412aa70c5c52',
+  'darwin-amd64': '82a53ddbcf72c7f6f9729b83f9103e065dc1f527b2bc6d5cb4dc0ce9c0f4bb37',
+  'linux-amd64': 'b6e15f3070547d49978ae15bb8b4192d62bba3c02a52eef23c31c394e01b525d',
+  'linux-arm64': 'c267c1faeb4ed8ce10121aacfe8eb9b963fb88740e35d88f227d4648bfabee73',
+  'windows-amd64': '3370a85230a7ea4d212d0b6af76d8dc4a80220bc4b1bec9bc0f834d53ed77913',
 };
 // the computers the card has a line for, as its switch names them; 'source' builds the tool from the repo with Go
 export const PLATFORMS = [['darwin-arm64', 'Mac'], ['darwin-amd64', 'Intel Mac'], ['linux-amd64', 'Linux'], ['linux-arm64', 'Linux ARM'], ['windows-amd64', 'Windows'], ['source', 'Go']];
