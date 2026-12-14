@@ -51,48 +51,55 @@ pub fn header(system: &System<Fr>, p: &Params, seed: [u8; 32], public: [Fr; 5]) 
     Header { unknowns: system.n, n: p.n, k1: p.k1, k2: p.k2, jq: p.jq, jr, k: p.k, d_r: p.d_r, g: p.g, seed, public }
 }
 
+/// the Ethereum account of the maker who puts a share into a pool (`PraxisPool.share` is sent by it)
+pub type Maker = [u8; 20];
+
 /// what a maker publishes beside the encrypted share
 #[derive(Clone, Debug, PartialEq)]
 pub struct Share {
     /// the share's point, compressed
     pub point: [u8; 33],
-    /// BIP340 signature by the share over the header and the point
+    /// BIP340 signature by the share over the header, the maker and the point
     pub proof: [u8; 64],
 }
 
-fn challenge(h: &Header, point: &[u8; 33]) -> [u8; 32] {
-    let mut bytes = b"tacit-praxis/share/v1".to_vec();
+/// sha256("tacit-praxis/share/v2" ‖ header ‖ maker (20 bytes) ‖ point): the maker is in it, so a proof made for one
+/// maker's share is not a proof for another's (`PraxisPool.share` builds the same bytes)
+fn challenge(h: &Header, maker: &Maker, point: &[u8; 33]) -> [u8; 32] {
+    let mut bytes = b"tacit-praxis/share/v2".to_vec();
     write_header(&mut bytes, h).expect("a vector takes every write");
+    bytes.extend_from_slice(maker);
     bytes.extend_from_slice(point);
     Sha256::digest(&bytes).into()
 }
 
 impl Share {
-    /// whoever published the point knows its scalar (so no maker can cancel another's point)
-    pub fn verify(&self, h: &Header) -> bool {
+    /// whoever published the point for this maker knows its scalar (so no maker can cancel another's point, or
+    /// publish another's share as its own)
+    pub fn verify(&self, h: &Header, maker: &Maker) -> bool {
         let Ok(key) = VerifyingKey::from_bytes(&self.point[1..]) else { return false };
         let Ok(sig) = Signature::try_from(&self.proof[..]) else { return false };
-        PublicKey::from_sec1_bytes(&self.point).is_ok() && key.verify_prehash(&challenge(h, &self.point), &sig).is_ok()
+        PublicKey::from_sec1_bytes(&self.point).is_ok() && key.verify_prehash(&challenge(h, maker, &self.point), &sig).is_ok()
     }
 }
 
-/// the share's point and its proof of possession over the header, as a pool checks it before taking the share
-pub fn sign_share(h: &Header, secret: &SecretKey, aux: &[u8; 32]) -> Share {
+/// the share's point and its proof of possession over the header and the maker, as a pool checks it before taking the share
+pub fn sign_share(h: &Header, maker: &Maker, secret: &SecretKey, aux: &[u8; 32]) -> Share {
     let mut point = [0u8; 33];
     point.copy_from_slice(secret.public_key().to_encoded_point(true).as_bytes());
     let scalar: [u8; 32] = secret.to_bytes().into();
     let signer = SigningKey::from_bytes(&scalar).expect("a nonzero scalar");
-    let sig = signer.sign_prehash_with_aux_rand(&challenge(h, &point), aux).expect("signing");
+    let sig = signer.sign_prehash_with_aux_rand(&challenge(h, maker, &point), aux).expect("signing");
     Share { point, proof: sig.to_bytes() }
 }
 
 /// draw a share and encrypt it; the scalar and the encryption coins do not leave this function
-pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bls12>) {
+pub fn make(system: &System<Fr>, h: &Header, maker: &Maker) -> (Share, Ciphertext<Fr, Bls12>) {
     // from the operating system: whoever can guess these can open the lock
     let mut rng = StdRng::from_entropy();
     let secret = SecretKey::random(&mut rng);
     let scalar: [u8; 32] = secret.to_bytes().into();
-    let share = sign_share(h, &secret, &rng.gen());
+    let share = sign_share(h, maker, &secret, &rng.gen());
 
     let q = Qap::setup_cosets(system);
     let ext = Ext::new(h.n, Fr::from(EXT_C0));
@@ -103,11 +110,11 @@ pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bls12>) {
 }
 
 /// `make`, written straight to `w` as `file::write` would write it, without the lock's points ever all in memory
-pub fn make_to(system: &System<Fr>, h: &Header, w: &mut impl std::io::Write) -> std::io::Result<Share> {
+pub fn make_to(system: &System<Fr>, h: &Header, maker: &Maker, w: &mut impl std::io::Write) -> std::io::Result<Share> {
     let mut rng = StdRng::from_entropy();
     let secret = SecretKey::random(&mut rng);
     let scalar: [u8; 32] = secret.to_bytes().into();
-    let share = sign_share(h, &secret, &rng.gen());
+    let share = sign_share(h, maker, &secret, &rng.gen());
 
     let q = Qap::setup_cosets(system);
     let ext = Ext::new(h.n, Fr::from(EXT_C0));
@@ -138,8 +145,8 @@ pub fn make_seed_to(system: &System<Fr>, h: &Header, w: &mut impl std::io::Write
 }
 
 /// the share's scalar, if the witness opens the file and the result matches the published point
-pub fn open(system: &System<Fr>, values: &[Fr], h: &Header, share: &Share, ct: &Ciphertext<Fr, Bls12>) -> Result<Scalar, &'static str> {
-    if !share.verify(h) { return Err("the share's signature is wrong"); }
+pub fn open(system: &System<Fr>, values: &[Fr], h: &Header, maker: &Maker, share: &Share, ct: &Ciphertext<Fr, Bls12>) -> Result<Scalar, &'static str> {
+    if !share.verify(h, maker) { return Err("the share's signature is wrong"); }
     let witness: Vec<bool> = values.iter().map(|v| *v == Fr::ONE).collect();
     let q = Qap::setup_cosets(system);
     let ext = Ext::new(h.n, Fr::from(EXT_C0));
@@ -187,11 +194,13 @@ pub fn open_seed(system: &System<Fr>, values: &[Fr], h: &Header, commitment: &[u
     Ok(seed)
 }
 
-/// the lock's public point: the sum of the shares' points (None if a share does not verify)
-pub fn lock_point(h: &Header, shares: &[Share]) -> Option<[u8; 33]> {
+/// the lock's public point: the sum of the shares' points, each with the maker that made it (None if a share does not
+/// verify for its maker, or two shares have the same x, which a pool refuses and which the sum cannot take)
+pub fn lock_point(h: &Header, shares: &[(Maker, Share)]) -> Option<[u8; 33]> {
     let mut sum = ProjectivePoint::IDENTITY;
-    for s in shares {
-        if !s.verify(h) { return None; }
+    for (i, (maker, s)) in shares.iter().enumerate() {
+        if !s.verify(h, maker) { return None; }
+        if shares[..i].iter().any(|(_, t)| t.point[1..] == s.point[1..]) { return None; }
         sum += PublicKey::from_sec1_bytes(&s.point).ok()?.to_projective();
     }
     sum.to_affine().to_encoded_point(true).as_bytes().try_into().ok()

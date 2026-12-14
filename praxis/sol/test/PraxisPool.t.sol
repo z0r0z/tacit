@@ -218,15 +218,16 @@ contract PraxisPoolTest {
         return abi.encodePacked(r.publicKeyX, addmod(k, mulmod(e, d, N), N));
     }
 
-    function challenge(bytes memory head, bytes memory point) internal pure returns (bytes32) {
-        return sha256(abi.encodePacked("tacit-praxis/share/v1", head, point));
+    /// what a share's proof signs: the header, the maker that sends it and the point
+    function challenge(bytes memory head, address by, bytes memory point) internal pure returns (bytes32) {
+        return sha256(abi.encodePacked("tacit-praxis/share/v2", head, by, point));
     }
 
     /// the share maker i puts into `seed`: its point, and its proof over this pool's header
     function shareOf(bytes32 seed, uint256 i) internal returns (bytes memory point, bytes memory proof) {
         uint256 d = scalar(seed, i);
         point = pointOf(d);
-        proof = sign(d, challenge(pool.header(seed), point));
+        proof = sign(d, challenge(pool.header(seed), maker(i), point));
     }
 
     function shareAs(uint256 i, bytes32 seed, bytes32 key) internal {
@@ -630,16 +631,16 @@ contract PraxisPoolTest {
         bytes memory point = pointOf(d);
         bytes memory head = pool.header(seed);
         // signed over another seed's header
-        refuseShare(seed, point, sign(d, challenge(pool.header(SEED_ONE), point)), PraxisPool.BadShare.selector);
+        refuseShare(seed, point, sign(d, challenge(pool.header(SEED_ONE), maker(0), point)), PraxisPool.BadShare.selector);
         // over the same header with another gate program: the first public input sits after prefix and seed
         bytes memory other = bytes.concat(head);
         other[80 + 32] = bytes1(uint8(other[80 + 32]) ^ 1);
-        refuseShare(seed, point, sign(d, challenge(other, point)), PraxisPool.BadShare.selector);
+        refuseShare(seed, point, sign(d, challenge(other, maker(0), point)), PraxisPool.BadShare.selector);
         // over another pool's header: the digest names the pool
         PraxisPool elsewhere = deployPool(makerList());
-        refuseShare(seed, point, sign(d, challenge(elsewhere.header(seed), point)), PraxisPool.BadShare.selector);
+        refuseShare(seed, point, sign(d, challenge(elsewhere.header(seed), maker(0), point)), PraxisPool.BadShare.selector);
         // and the right one is taken
-        bytes memory proof = sign(d, challenge(head, point));
+        bytes memory proof = sign(d, challenge(head, maker(0), point));
         vm.prank(maker(0));
         pool.share(seed, point, proof, "", 0);
     }
@@ -648,7 +649,7 @@ contract PraxisPoolTest {
         bytes32 seed = keccak256("three");
         // someone else's point with a proof by another key: as a point picked to cancel the others would be
         bytes memory point = pointOf(scalar(seed, 1));
-        bytes memory proof = sign(scalar(seed, 0), challenge(pool.header(seed), point));
+        bytes memory proof = sign(scalar(seed, 0), challenge(pool.header(seed), maker(0), point));
         refuseShare(seed, point, proof, PraxisPool.BadShare.selector);
         // a broken signature
         (bytes memory good, bytes memory sig) = shareOf(seed, 0);
@@ -657,6 +658,42 @@ contract PraxisPoolTest {
         // not a compressed point, and not on the curve
         refuseShare(seed, abi.encodePacked(bytes1(0x04), bytes32(good)), sig, PraxisPool.BadShare.selector);
         refuseShare(seed, abi.encodePacked(bytes1(0x02), bytes32(uint256(5))), sig, Secp256k1.NotOnCurve.selector);
+    }
+
+    function test_a_share_is_its_maker_s_alone() public {
+        bytes32 seed = keccak256("three");
+        (bytes memory point, bytes memory proof) = shareOf(seed, 0);
+        vm.prank(maker(0));
+        pool.share(seed, point, proof, "", 0);
+        // another maker sends the same point and proof: the proof names maker 0
+        vm.prank(maker(1));
+        vm.expectRevert(PraxisPool.BadShare.selector);
+        pool.share(seed, point, proof, "", 0);
+        // the proof is for this seed's header, this pool and this maker: the same bytes mean nothing elsewhere
+        require(pool.shareCount(seed) == 1, "only the first");
+    }
+
+    function test_two_shares_never_have_one_x() public {
+        bytes32 seed = keccak256("three");
+        (bytes memory point, bytes memory proof) = shareOf(seed, 0);
+        vm.prank(maker(0));
+        pool.share(seed, point, proof, "", 0);
+        // someone who holds the first share's scalar signs for the second maker: the proof is good, the x is not new
+        bytes memory again = sign(scalar(seed, 0), challenge(pool.header(seed), maker(1), point));
+        vm.prank(maker(1));
+        vm.expectRevert(PraxisPool.DuplicateShare.selector);
+        pool.share(seed, point, again, "", 0);
+        // and the negated point has the same x
+        bytes32 px;
+        assembly {
+            px := mload(add(point, 33))
+        }
+        bytes memory flipped = abi.encodePacked(point[0] == 0x02 ? bytes1(0x03) : bytes1(0x02), px);
+        bytes memory flippedProof = sign(N - scalar(seed, 0), challenge(pool.header(seed), maker(2), flipped));
+        vm.prank(maker(2));
+        vm.expectRevert(PraxisPool.DuplicateShare.selector);
+        pool.share(seed, flipped, flippedProof, "", 0);
+        require(pool.shareCount(seed) == 1, "the second and third were refused");
     }
 
     function refuseShare(bytes32 seed, bytes memory point, bytes memory proof, bytes4 why) internal {
@@ -825,7 +862,7 @@ contract PraxisPoolTest {
     /// that crate read from this pool
     function test_a_share_made_in_rust() public {
         bytes memory point = hex"02e04639fbdefe87aa4fae9da6a3dfc3d902c1b14f63c1f0ea604b5ae7f2f8d8e9";
-        bytes memory proof = hex"cd582492c2976f9eab94469f29acc2edd5a815318dc0acb962b2d0c72bac148190ea6eb1e835d6d246adca53f41bede1cd9c4e7f6bf3f3483a634e69672fd567";
+        bytes memory proof = hex"6a761274e9fab1f8e24ebabadb979375ab46245fe0f9974a8e25ac73e3ccbb26a47c633711677d1b6f37043729b571949f71420f38c91c5f011bbf631cc795e5";
         vm.prank(maker(0));
         pool.share(SEED_RUST, point, proof, "ipfs://ciphertext", 0);
         require(pool.shareCount(SEED_RUST) == 1, "taken");

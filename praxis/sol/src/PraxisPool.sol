@@ -44,7 +44,8 @@ interface ICanonicalToken {
 /// - every share is for this pool's own statement: the header is built here from the pinned encoder words, the lock's
 ///   seed and SP1's five public inputs for `gateVkey` over `gateDigest(seed)` (praxis/STATEMENT-v2.md: BLS12-381), which
 ///   names this chain, this pool and the seed, with the proof nonce that file derives from the header;
-/// - every share carries a BIP-340 proof of possession over that header and its point, so no maker can cancel another;
+/// - every share carries a BIP-340 proof of possession over that header, the maker that sends it and its point, so no
+///   maker can cancel another, nor send another's share as its own; no two shares of a seed have the same x;
 /// - every maker put in a share, and the shares' points add up to the lock's taproot key (no script tree);
 /// - the seed was never listed, and the key was never reserved.
 ///
@@ -150,6 +151,7 @@ contract PraxisPool {
 
     error NotMaker();
     error AlreadyShared();
+    error DuplicateShare();
     error BadShare();
     error Incomplete();
     error SeedListed();
@@ -257,7 +259,9 @@ contract PraxisPool {
     }
 
     /// Put your share into the lock with this seed, once. `point` is the share's compressed point and `proof` its
-    /// BIP-340 signature over sha256("tacit-praxis/share/v1" ‖ header(seed) ‖ point), as `lock::Share` makes them.
+    /// BIP-340 signature over sha256("tacit-praxis/share/v2" ‖ header(seed) ‖ sender (20 bytes) ‖ point), as
+    /// `lock::Share` makes them: the sender is in it, so a proof made for one maker's share is no proof for another's.
+    /// A point whose x is already one of this seed's shares is refused (the sum of the points cannot take it).
     /// `uri` says where the ciphertext is. If this is the last maker's share and `outputKey` is not zero, the lock is
     /// listed in the same call, so nobody sees its key before it is the pool's.
     function share(bytes32 seed, bytes calldata point, bytes calldata proof, string calldata uri, bytes32 outputKey)
@@ -272,8 +276,12 @@ contract PraxisPool {
         uint256 x = uint256(bytes32(point[1:]));
         // on the curve, and its maker knows its scalar
         Secp256k1.lift(x, point[0] == 0x03);
-        bytes32 challenge = sha256(abi.encodePacked("tacit-praxis/share/v1", header(seed), point));
+        bytes32 challenge = sha256(abi.encodePacked("tacit-praxis/share/v2", header(seed), msg.sender, point));
         if (!Secp256k1.verify(x, challenge, proof)) revert BadShare();
+        for (uint256 i; i < makers.length; ++i) {
+            Share storage other = shares[seed][i];
+            if (other.prefix != 0 && uint256(other.x) == x) revert DuplicateShare();
+        }
         s.x = bytes32(x);
         s.prefix = uint8(point[0]);
         uint256 count = ++shareCount[seed];

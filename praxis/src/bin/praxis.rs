@@ -1,7 +1,8 @@
 //! Make a share of a lock, or open a lock. Both need a large machine at full size (hundreds of GB of memory).
 //!
-//!   praxis share <export.txt> <statement.json> <seed: 64 hex> <out.lock>
-//!       writes out.lock (the encrypted share) and out.lock.share (its point and signature)
+//!   praxis share <export.txt> <statement.json> <seed: 64 hex> <maker: 40 hex> <out.lock>
+//!       writes out.lock (the encrypted share) and out.lock.share (its point, signature and maker); the maker is the
+//!       Ethereum account that will send the share to the pool, which the signature names
 //!   praxis open [--wait | --wait-proof] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
 //!       opens every share with one proof and writes the lock's private key to a.lock.key; --wait-proof reads the
 //!       locks first and then waits for the proof files
@@ -43,7 +44,7 @@ fn stage<T>(name: &str, f: impl FnOnce() -> T) -> T {
 }
 
 fn share(args: &[String]) -> Result<()> {
-    let [export, statement, seed, out] = args else { return Err("share takes four arguments".into()) };
+    let [export, statement, seed, maker, out] = args else { return Err("share takes five arguments".into()) };
     let vk = vk_from_export(&std::fs::read_to_string(export)?);
     let public = public_from_json(&std::fs::read_to_string(statement)?);
     let mut b = Builder::<Fr>::new(p_big(), 8);
@@ -51,9 +52,10 @@ fn share(args: &[String]) -> Result<()> {
     let (system, _) = b.finish();
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
+    let maker = unhex::<20>(maker)?;
     // encrypted and written a row at a time (`lock::make_to`): the lock's points are never all in memory
-    let share = stage("encrypt and write the share", || make_to(&system, &h, &mut BufWriter::new(std::fs::File::create(out)?)))?;
-    std::fs::write(format!("{out}.share"), format!("{}\n{}\n", hex(&share.point), hex(&share.proof)))?;
+    let share = stage("encrypt and write the share", || make_to(&system, &h, &maker, &mut BufWriter::new(std::fs::File::create(out)?)))?;
+    std::fs::write(format!("{out}.share"), format!("{}\n{}\n{}\n", hex(&share.point), hex(&share.proof), hex(&maker)))?;
     println!("share {}", hex(&share.point));
     Ok(())
 }
@@ -140,7 +142,7 @@ fn open_all(args: &[String]) -> Result<()> {
         while wait && !std::path::Path::new(&format!("{path}.share")).exists() {
             std::thread::sleep(std::time::Duration::from_secs(10));
         }
-        // the .share file is two short lines written in one call: give it a moment to land whole
+        // the .share file is three short lines written in one call: give it a moment to land whole
         if wait { std::thread::sleep(std::time::Duration::from_secs(5)); }
         let (h, ct) = match read_first.get_mut(i).and_then(Option::take) {
             Some(done) => done,
@@ -150,8 +152,9 @@ fn open_all(args: &[String]) -> Result<()> {
         let text = std::fs::read_to_string(format!("{path}.share"))?;
         let mut lines = text.lines();
         let share = Share { point: unhex(lines.next().unwrap_or(""))?, proof: unhex(lines.next().unwrap_or(""))? };
-        scalars.push(stage("open", || open(&system, &values, &h, &share, &ct))?);
-        shares.push(share);
+        let maker = unhex::<20>(lines.next().unwrap_or(""))?;
+        scalars.push(stage("open", || open(&system, &values, &h, &maker, &share, &ct))?);
+        shares.push((maker, share));
     }
     let point = lock_point(&first.expect("at least one lock"), &shares).ok_or("a share does not verify")?;
     let out = format!("{}.key", locks[0]);

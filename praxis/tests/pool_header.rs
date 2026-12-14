@@ -81,14 +81,20 @@ fn the_nonce_follows_statement_md() {
 
 /// the share `test_a_share_made_in_rust` hands the pool
 const RUST_POINT: &str = "02e04639fbdefe87aa4fae9da6a3dfc3d902c1b14f63c1f0ea604b5ae7f2f8d8e9";
-const RUST_PROOF: &str = "cd582492c2976f9eab94469f29acc2edd5a815318dc0acb962b2d0c72bac148190ea6eb1e835d6d246adca53f41bede1cd9c4e7f6bf3f3483a634e69672fd567";
+const RUST_PROOF: &str = "6a761274e9fab1f8e24ebabadb979375ab46245fe0f9974a8e25ac73e3ccbb26a47c633711677d1b6f37043729b571949f71420f38c91c5f011bbf631cc795e5";
+/// the account that sends it: the test's first maker, address(0xa0), which the proof names
+const RUST_MAKER: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xa0];
 
 #[test]
 fn a_share_made_here_for_the_pool() {
     let h = read_header(&mut &hex(POOL_HEADER)[..]).unwrap();
     let d: [u8; 32] = Sha256::digest(b"tacit-praxis rust maker").into();
-    let share = sign_share(&h, &SecretKey::from_bytes(&d.into()).unwrap(), &[7u8; 32]);
-    assert!(share.verify(&h));
+    let share = sign_share(&h, &RUST_MAKER, &SecretKey::from_bytes(&d.into()).unwrap(), &[7u8; 32]);
+    assert!(share.verify(&h, &RUST_MAKER));
+    // the proof is the maker's: under another maker's name it is no proof
+    let mut other = RUST_MAKER;
+    other[19] = 0xa1;
+    assert!(!share.verify(&h, &other));
     let enc = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     println!("RUST_POINT {}\nRUST_PROOF {}", enc(&share.point), enc(&share.proof));
     assert_eq!(enc(&share.point), RUST_POINT);

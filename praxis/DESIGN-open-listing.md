@@ -68,8 +68,10 @@ ceremony itself.
 **`share(seed, point, proof, uri)`**, by a maker, once per seed. The pool:
 - builds the header itself from the pinned words, the seed and the five inputs above, so a share for some other
   statement, or for toy parameters, cannot be put in;
-- checks the BIP-340 proof of possession over `sha256("tacit-praxis/share/v1" ‖ header ‖ point)`, the challenge
-  `lock::Share::verify` uses, so no maker can pick its point to cancel the others';
+- checks the BIP-340 proof of possession over `sha256("tacit-praxis/share/v2" ‖ header ‖ maker ‖ point)` (`maker` the
+  20-byte sender), the challenge `lock::Share::verify` uses, so no maker can pick its point to cancel the others', and
+  no proof made for one maker's share is taken for another's;
+- refuses a point whose x a maker already shared into this seed;
 - stores the point, write-once.
 
 **`list(seed, outputKey)`**, by anyone, or inside the last maker's `share` when it passes the output key. The pool:
