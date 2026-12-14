@@ -171,3 +171,17 @@ contract FVSP1ZeroHash {
 
     function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
 }
+
+/// A receiver that needs more gas than the chain's push allows (PUSH_GAS = 10_000) but finishes if given more: a push that is
+/// not bounded reaches it, a bounded one is refused and credited.
+contract FVBurner {
+    bytes32 internal x;
+
+    receive() external payable {
+        bytes32 h = x;
+        for (uint256 i; i < 1000; ++i) {
+            h = keccak256(abi.encode(h, i));
+        }
+        x = h;
+    }
+}
