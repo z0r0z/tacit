@@ -47809,6 +47809,25 @@ function _renderClaimMsgPreview() {
   }
 }
 
+// What the worker needs to see that a queued claim is the holder's own: the leaf (address, amount, index) and its proof under the drop's root.
+// The proof is checked here first, so a snapshot that does not hash to the root fails on this page and not at the worker.
+function _claimLeafFields() {
+  const snap = _claimSnapshot, row = _claimEligibleRow;
+  if (!snap || !row || !_claimEthAddr) throw new Error('not ready to submit');
+  if (!snap._layers) snap._layers = buildAirdropMerkle(snap._reconstructedRows.map(r => airdropLeafHash(r.ethAddrBytes, r.amount, r.index))).layers;
+  const proof = airdropMerkleProof(snap._layers, row.index);
+  if (!verifyAirdropMerkleProof(airdropLeafHash(row.ethAddrBytes, row.amount, row.index), proof, hexToBytes(snap.merkle_root))) {
+    throw new Error('your leaf does not verify under this drop\'s root: reload the snapshot');
+  }
+  return {
+    eth_address: '0x' + _claimEthAddr,
+    amount: row.amount.toString(),
+    ticker: snap.asset_ticker || '?',
+    decimals: Number.isInteger(snap.asset_decimals) ? snap.asset_decimals : 0,
+    proof: proof.map(bytesToHex),
+  };
+}
+
 async function _claimSign() {
   if (!_claimSnapshot || !_claimEthAddr || !_claimEligibleRow || !wallet.pub) {
     throw new Error('not ready to sign');
@@ -47973,6 +47992,7 @@ function _renderClaimResult() {
           leaf_index: _claimEligibleRow.index,
           tacit_pubkey: _claimSigned.tacitPubHex,
           eth_sig: _claimSigned.sigHex,
+          ..._claimLeafFields(),
         };
         if (_claimFundingTxids.length > 0) body.funding_txids = _claimFundingTxids.slice();
         const resp = await fetch(url, {
@@ -48217,6 +48237,7 @@ async function _renderClaimTreasuryFundPanel() {
           leaf_index: _claimEligibleRow.index,
           tacit_pubkey: _claimSigned.tacitPubHex,
           eth_sig: _claimSigned.sigHex,
+          ..._claimLeafFields(),
         }),
       });
       if (!r.ok) throw new Error(`worker returned ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
@@ -48336,6 +48357,7 @@ async function _renderClaimTreasuryFundPanel() {
               leaf_index: _claimEligibleRow.index,
               tacit_pubkey: _claimSigned.tacitPubHex,
               eth_sig: _claimSigned.sigHex,
+              ..._claimLeafFields(),
               funding_txids: _claimFundingTxids.slice(),
             }),
           });
