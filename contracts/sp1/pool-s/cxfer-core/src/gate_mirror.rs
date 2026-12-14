@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use crate::eth_reflection::{eth_crossout_leaf, EthCrossOut, DEST_CHAIN_BITCOIN};
 use crate::gate_mint::{write_mint_stream, MintWitness};
 use crate::gate_reflection::{gate_eth_refl_digest, gate_eth_refl_genesis_digest};
-use crate::gate_relay::encode_reflection_pv;
+use crate::gate_relay::{bound_output_auths, encode_reflection_pv};
 use crate::gate_scan::{admit_gate_eth_proof, gate_chain_binding, GateScan};
 use crate::gate_stream::StreamWriter;
 use crate::{
@@ -312,16 +312,17 @@ impl GateAssembler {
             let in_points: Vec<Point> = spends.iter().map(|s| from_affine_xy(&s.cx, &s.cy).expect("input xy")).collect();
             let in_assets: Vec<[u8; 32]> = spends.iter().map(|s| s.asset).collect();
             let canon_vouts: Option<Vec<u32>> = (0..commitments.len()).map(|i| canonical_output_vout(0x39, i, commitments.len())).collect();
+            let output_auths: Option<Vec<[u8; 32]>> = canon_vouts.as_ref().and_then(|v| bound_output_auths(tx, v));
             if !spends.is_empty()
                 && in_assets.iter().all(|a| a == asset)
                 && target == cb
                 && canon_vouts.is_some()
+                && output_auths.is_some()
                 && bitcoin::note_spends_bind_outputs(tx, &in_outpoints)
                 && verify_cxfer_conservation(asset, &in_outpoints, &in_points, commitments, range_proof, kernel_sig)
             {
                 let vouts = canon_vouts.unwrap();
-                let output_auths: Vec<[u8; 32]> =
-                    vouts.iter().map(|v| bitcoin::output_p2tr_xonly(tx, *v as usize).unwrap_or([0u8; 32])).collect();
+                let output_auths = output_auths.unwrap();
                 let mut paths: Vec<Vec<[u8; 32]>> = Vec::new();
                 for (i, c) in commitments.iter().enumerate() {
                     let leaf = reflected_note_leaf_bound(asset, c, &output_auths[i], cb).expect("output commitment on curve");
@@ -434,6 +435,12 @@ mod tests {
     /// A segwit tx spending `inputs` (no scriptSig), paying `outputs`, whose first input carries a Taproot script-path
     /// witness holding `payload` as a TACIT envelope (or a plain 1-item witness when there is none).
     fn tx(inputs: &[([u8; 32], u32)], outputs: &[(u64, Vec<u8>)], payload: Option<&[u8]>) -> Vec<u8> {
+        tx_keyed(inputs, outputs, payload, &[0u8; 32])
+    }
+
+    /// [`tx`] with the x-only key the first input's envelope script commits to (`<key> OP_CHECKSIG OP_FALSE OP_IF ...`),
+    /// i.e. the key that must have signed that input for the tx to be valid on Bitcoin.
+    fn tx_keyed(inputs: &[([u8; 32], u32)], outputs: &[(u64, Vec<u8>)], payload: Option<&[u8]>, script_key: &[u8; 32]) -> Vec<u8> {
         let mut t = vec![0x02, 0, 0, 0, 0x00, 0x01];
         t.extend(varint(inputs.len()));
         for (txid, vout) in inputs {
@@ -452,7 +459,7 @@ mod tests {
             match (i, payload) {
                 (0, Some(p)) => {
                     let mut script = vec![0x20];
-                    script.extend_from_slice(&[0u8; 32]);
+                    script.extend_from_slice(script_key);
                     script.extend_from_slice(&[0xac, 0x00, 0x63, 0x05]);
                     script.extend_from_slice(b"TACIT");
                     script.extend_from_slice(&[0x01, 0x01, 0x4d, (p.len() & 0xff) as u8, (p.len() >> 8) as u8]);
@@ -919,5 +926,117 @@ mod tests {
         let pv = sc.asm.assemble_relay(&mut w, &[0xc2; 32], 102, &[blk]);
         replay_relay(w.items, &pv);
         assert_eq!(sc.asm.state.burn_count, 1, "a declared-asset mismatch is skipped, never aborted and never folded");
+    }
+
+    // ── 0x39 bound transfers, driven by the REAL conserving vector (kernel + BP+ range) the v1 fold tests use. ──
+
+    fn bound_env(target: &[u8; 32], asset: &[u8; 32], sig: &[u8; 64], outs: &[[u8; 33]], rp: &[u8]) -> Vec<u8> {
+        let mut e = vec![0x39];
+        e.extend_from_slice(target);
+        e.extend_from_slice(asset);
+        e.extend_from_slice(sig);
+        e.push(outs.len() as u8);
+        for c in outs {
+            e.extend_from_slice(c);
+            e.extend_from_slice(&[0u8; 8]); // amount ciphertext (not read by the fold)
+        }
+        e.extend_from_slice(&(rp.len() as u16).to_le_bytes());
+        e.extend_from_slice(rp);
+        e
+    }
+
+    struct BoundWorld {
+        asm: GateAssembler,
+        asset: [u8; 32],
+        /// The note inputs of the vector, in kernel order.
+        notes: Vec<([u8; 32], u32)>,
+        outs: Vec<[u8; 33]>,
+        sig: [u8; 64],
+        rp: Vec<u8>,
+    }
+
+    /// A gate whose live set already holds the two notes the `conserving_m2` vector spends (asset = the vector's), each
+    /// bound-tagged and homed at `AUTH`, with their openings known to the assembler.
+    fn bound_world() -> BoundWorld {
+        let f: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/cxfer_conservation_diff.json")).unwrap();
+        let v = f["vectors"].as_array().unwrap().iter().find(|x| x["name"].as_str() == Some("conserving_m2")).expect("vector");
+        let unhex = |s: &str| hex_bytes(s);
+        let asset: [u8; 32] = unhex(v["asset"].as_str().unwrap()).try_into().unwrap();
+        let mut asm = GateAssembler::new(CHAIN, GATE, GENESIS_COMMITTEE, 100);
+        let mut notes = Vec::new();
+        for i in v["inputs"].as_array().unwrap() {
+            let txid: [u8; 32] = unhex(i["txid"].as_str().unwrap()).try_into().unwrap();
+            let vout = i["vout"].as_u64().unwrap() as u32;
+            let c: [u8; 33] = unhex(i["commitment"].as_str().unwrap()).try_into().unwrap();
+            let (cx, cy) = compressed_xy(&c).expect("on curve");
+            let key = outpoint_key(&txid, vout);
+            asm.state.live.insert_tagged(&key, &crate::commitment_hash(&cx, &cy), &asset, &AUTH, 1);
+            asm.openings.insert(key, (cx, cy));
+            notes.push((txid, vout));
+        }
+        let outs: Vec<[u8; 33]> = v["outsCompressed"].as_array().unwrap().iter().map(|c| unhex(c.as_str().unwrap()).try_into().unwrap()).collect();
+        let sig: [u8; 64] = unhex(v["kernelSig"].as_str().unwrap()).try_into().unwrap();
+        let rp = unhex(v["rangeProof"].as_str().unwrap());
+        BoundWorld { asm, asset, notes, outs, sig, rp }
+    }
+
+    fn hex_bytes(s: &str) -> Vec<u8> {
+        hex::decode(s.trim_start_matches("0x")).unwrap()
+    }
+
+    /// Replays a block holding `tx` through the assembler and the guest; returns the guest-state facts.
+    fn run_bound_block(w: &mut BoundWorld, t: Vec<u8>) -> (u64, usize) {
+        let (blk, _tip) = block([0xaa; 32], 101, vec![t]);
+        let mut sw = StreamWriter::new();
+        let pv = w.asm.assemble_relay(&mut sw, &[0xc1; 32], 101, &[blk]);
+        replay_relay(sw.items, &pv);
+        (w.asm.state.note_count, w.asm.state.live.len())
+    }
+
+    fn bound_tx(w: &BoundWorld, outputs: &[(u64, Vec<u8>)]) -> Vec<u8> {
+        // vin[0] is the commit output carrying the envelope, the note inputs follow (the wallet's reveal layout).
+        let mut ins = vec![([0xee; 32], 0u32)];
+        ins.extend(w.notes.iter().cloned());
+        let env = bound_env(&w.asm.chain_binding, &w.asset, &w.sig, &w.outs, &w.rp);
+        tx(&ins, outputs, Some(&env))
+    }
+
+    #[test]
+    fn a_bound_transfer_with_p2tr_outputs_onboards_both_notes_with_their_keys() {
+        let mut w = bound_world();
+        let (k1, k2) = ([0x61u8; 32], [0x62u8; 32]);
+        let t = bound_tx(&w, &[(546, p2tr(&k1)), (546, p2tr(&k2))]);
+        let (notes, live) = run_bound_block(&mut w, t);
+        assert_eq!((notes, live), (2, 2), "both outputs onboarded; the two spent notes retired");
+        let auths: Vec<[u8; 32]> = w.asm.state.live.entries().iter().map(|e| e.3).collect();
+        assert!(auths.contains(&k1) && auths.contains(&k2), "each note carries the x-only key of its own output");
+    }
+
+    #[test]
+    fn a_bound_transfer_whose_output_cannot_carry_a_key_onboards_nothing_and_the_stream_stays_in_sync() {
+        // vout 1 is an OP_RETURN: the second commitment has no key to be homed at.
+        let mut w = bound_world();
+        let t = bound_tx(&w, &[(546, p2tr(&[0x61; 32])), (0, vec![0x6a, 0x01, 0x00])]);
+        let (notes, live) = run_bound_block(&mut w, t);
+        assert_eq!(notes, 0, "no note is onboarded when any output cannot carry a spend key");
+        assert_eq!(live, 0, "no keyless note enters the live set; the spent inputs are retired regardless");
+        assert_eq!(w.asm.state.spent_count, 3, "the two spent notes' nullifiers are in the spent set (sentinel + 2)");
+
+        // a P2WPKH output (non-P2TR) is the same
+        let mut w2 = bound_world();
+        let mut p2wpkh = vec![0x00, 0x14];
+        p2wpkh.extend_from_slice(&[0x77; 20]);
+        let t2 = bound_tx(&w2, &[(546, p2tr(&[0x61; 32])), (546, p2wpkh)]);
+        assert_eq!(run_bound_block(&mut w2, t2), (0, 0), "a non-P2TR output onboards nothing");
+
+        // more commitments than outputs: the missing vout has no script at all
+        let mut w3 = bound_world();
+        let t3 = bound_tx(&w3, &[(546, p2tr(&[0x61; 32]))]);
+        assert_eq!(run_bound_block(&mut w3, t3), (0, 0), "a commitment with no output onboards nothing");
+
+        // a P2TR program whose key is all zero cannot be spent either
+        let mut w4 = bound_world();
+        let t4 = bound_tx(&w4, &[(546, p2tr(&[0x61; 32])), (546, p2tr(&[0u8; 32]))]);
+        assert_eq!(run_bound_block(&mut w4, t4), (0, 0), "a zero key is not a spend authority");
     }
 }

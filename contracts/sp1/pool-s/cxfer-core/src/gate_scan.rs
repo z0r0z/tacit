@@ -205,6 +205,11 @@ impl GateScan {
         if input_assets.len() != input_commitments.len() {
             return Err("cxfer-bound fold: input asset length mismatch");
         }
+        // A note needs a real spend authority: a zero key (a missing or non-P2TR output) has no owner. Refused BEFORE
+        // anything is appended, so a refusal leaves the state untouched.
+        if output_auths.iter().any(|k| k == &[0u8; 32]) {
+            return Err("cxfer-bound fold: zero spend key (output is missing or not P2TR)");
+        }
         if input_assets.iter().any(|a| a != asset) {
             return Err("cxfer-bound fold: non-asset-preserving (input asset != envelope asset)");
         }
@@ -477,5 +482,32 @@ mod tests {
         admit_gate_eth_proof(&mut st, &ok, &GENESIS_COMMITTEE, &GATE).unwrap();
         let rollback = pv(prior, word(0x13), addr_word(&GATE), word(0x22), 3, word(0xd3), GENESIS_COMMITTEE);
         assert!(admit_gate_eth_proof(&mut st, &rollback, &GENESIS_COMMITTEE, &GATE).is_err(), "no rollback to genesis");
+    }
+
+
+    #[test]
+    fn fold_cxfer_bound_refuses_a_zero_spend_key_and_changes_nothing() {
+        let f: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/cxfer_conservation_diff.json")).unwrap();
+        let v = f["vectors"].as_array().unwrap().iter().find(|x| x["name"].as_str() == Some("conserving_m1")).expect("vector");
+        let unhex = |s: &str| hex::decode(s.trim_start_matches("0x")).unwrap();
+        let asset: [u8; 32] = unhex(v["asset"].as_str().unwrap()).try_into().unwrap();
+        let in_txid: [u8; 32] = unhex(v["inputs"][0]["txid"].as_str().unwrap()).try_into().unwrap();
+        let in_vout = v["inputs"][0]["vout"].as_u64().unwrap() as u32;
+        let in_pt = crate::decompress(&unhex(v["inputs"][0]["commitment"].as_str().unwrap()).try_into().unwrap()).unwrap();
+        let out_c: [u8; 33] = unhex(v["outsCompressed"][0].as_str().unwrap()).try_into().unwrap();
+        let sig: [u8; 64] = unhex(v["kernelSig"].as_str().unwrap()).try_into().unwrap();
+        let rp = unhex(v["rangeProof"].as_str().unwrap());
+        let note_path = crate::KeccakTreeAccumulator::new().append_path();
+        let fold = |st: &mut GateScan, auth: [u8; 32]| {
+            st.fold_cxfer_bound(
+                &asset, &[0x7c; 32], &[(in_txid, in_vout)], &[in_pt], &[asset], &[0x99; 32], &[out_c], &[note_path.clone()], &[0u32], &[auth], &rp, &sig,
+            )
+        };
+        let mut st = GateScan::genesis();
+        let before = st.digest();
+        assert!(fold(&mut st, [0u8; 32]).is_err(), "a zero key is not a spend authority");
+        assert_eq!(st.digest(), before, "a refused fold leaves the state untouched");
+        fold(&mut st, [0x44; 32]).expect("the same transfer with a real key folds");
+        assert_eq!(st.note_count, 1);
     }
 }

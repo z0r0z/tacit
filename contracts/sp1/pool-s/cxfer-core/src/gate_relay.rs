@@ -44,6 +44,14 @@ pub fn encode_reflection_pv(
     out
 }
 
+/// The spend authority (x-only P2TR key) of every output a 0x39 declares, at the canonical `vouts`; `None` when any of them
+/// cannot carry one: no such output, not a P2TR program, or an all-zero key. A note homed at such an output would have no
+/// owner, and (a keyless output being free to create) would only bloat the live set, so a transfer with one onboards
+/// NOTHING. The relay guest and the host assembler both decide with this, so they cannot disagree about it.
+pub fn bound_output_auths(tx: &[u8], vouts: &[u32]) -> Option<Vec<[u8; 32]>> {
+    vouts.iter().map(|v| bitcoin::output_p2tr_xonly(tx, *v as usize).filter(|k| *k != [0u8; 32])).collect()
+}
+
 /// One spent-set (or consumed-claim) IMT insert witness: low leaf value + next + index, its path, the new leaf's path.
 fn read_spent_insert<I: GuestIo>(io: &mut I) -> ([u8; 32], [u8; 32], u64, Vec<[u8; 32]>, Vec<[u8; 32]>) {
     let low_value = io.r32();
@@ -231,17 +239,20 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
                 let canon_vouts: Option<Vec<u32>> =
                     (0..commitments.len()).map(|i| crate::canonical_output_vout(0x39, i, commitments.len())).collect();
                 let dest_bound = bitcoin::note_spends_bind_outputs(tx, &in_outpoints);
+                // Every output must be able to carry a key (see `bound_output_auths`); otherwise the whole transfer is a
+                // failed 0x39 like any other: nothing onboarded, no output witnesses read.
+                let output_auths: Option<Vec<[u8; 32]>> = canon_vouts.as_ref().and_then(|v| bound_output_auths(tx, v));
                 if !spends.is_empty()
                     && asset_preserving
                     && target_ok
                     && canon_vouts.is_some()
+                    && output_auths.is_some()
                     && dest_bound
                     && verify_cxfer_conservation(asset, &in_outpoints, &in_points, commitments, range_proof, kernel_sig)
                 {
                     let vouts = canon_vouts.expect("canon_vouts is_some checked");
+                    let output_auths = output_auths.expect("output_auths is_some checked");
                     let paths: Vec<Vec<[u8; 32]>> = (0..commitments.len()).map(|_| io.path()).collect();
-                    let output_auths: Vec<[u8; 32]> =
-                        vouts.iter().map(|v| bitcoin::output_p2tr_xonly(tx, *v as usize).unwrap_or([0u8; 32])).collect();
                     state
                         .fold_cxfer_bound(
                             asset, &chain_binding, &in_outpoints, &in_points, &in_assets, &txid, commitments, &paths, &vouts,
