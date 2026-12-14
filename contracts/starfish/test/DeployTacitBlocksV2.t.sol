@@ -83,6 +83,8 @@ contract KernelEntry is StreamingEntry {
 /// What the deploy script checks before it deploys: the Ziren entry is the pinned code and the streaming build, and every program
 /// pin comes from `programs/pins.json`, none missing or zero.
 contract DeployTacitBlocksV2Test is Test {
+    /// The alpha's places (the live deployment's), kept as a fixture: the structure tests read it, the new deployment's file is the script's.
+    string constant ALPHA_PLACES = "test/fixtures/create3-alpha.json";
     DeployTacitBlocksV2 d;
 
     function setUp() public {
@@ -120,7 +122,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// 40): `ZirenKernelCount` names how many of the first are the build's, the count key is not itself a kernel place, a count that
     /// is zero or past the slots is refused, and without the key every slot is a kernel as it always was.
     function test_theKernelPlacesFollowTheirCountKey() public {
-        string memory file = vm.readFile("script/create3.json");
+        string memory file = vm.readFile(ALPHA_PLACES);
         DeployTacitBlocksV2.Places memory all = d.readPlaces(file);
         assertEq(all.zirenKernels.length, 40, "the committed file holds forty kernel slots");
 
@@ -158,7 +160,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// address and it is the same on every chain), the chain, the zap and the boxes behind six zero bytes and the rest behind five,
     /// no two alike, and the three the UI wires in and the exodus hasher as recorded.
     function test_theCommittedPlacesAreTheDeployers() public view {
-        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile(ALPHA_PLACES));
         assertEq(p.deployer, 0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7, "the protocol's deployer");
         DeployTacitBlocksV2.Place[8] memory all = [p.chain, p.zap, p.boxes, p.turns, p.sp1, p.zirenLeg, p.sp1Leg, p.hasher];
         for (uint256 i; i < 8; ++i) {
@@ -208,14 +210,35 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(have.box, keccak256(type(TacitV2Box).creationCode));
     }
 
-    /// The mined mainnet TAC salt gives the vanity address from the chain's own CREATE3 address and the SwitchedTac creation code
-    /// of this compile; it fails if SwitchedTac, its imports, the compiler or foundry.toml move the creation code.
-    function test_theMainnetTacSaltGivesItsAddress() public view {
-        address chain = vm.parseJsonAddress(vm.readFile("script/create3.json"), ".TacitBlocksV2.address");
+    /// The mined mainnet TAC pair is a PLACEHOLDER (zero) until z's values for the new chain place arrive: mainnet refuses by name while it
+    /// is, and never passes silently. Once set, the salt must give the vanity address from the chain's own CREATE3 address in the places
+    /// file and the SwitchedTac creation code of this compile (it fails if SwitchedTac, its imports, the compiler or foundry.toml move the
+    /// creation code).
+    function test_theMainnetTacSaltGivesItsAddress() public {
+        if (d.SWITCHED_TAC_MAINNET() == address(0)) {
+            assertEq(d.TAC_SALT_MAINNET(), bytes32(0), "the placeholders come as a pair");
+            vm.expectRevert(bytes("TAC_SALT_MAINNET and SWITCHED_TAC_MAINNET: placeholders, set the values mined for the new chain place"));
+            d.requireTacMined();
+            return;
+        }
+        d.requireTacMined();
+        address chain = vm.parseJsonAddress(vm.readFile(d.placesFile()), ".TacitBlocksV2.address");
         bytes32 h = keccak256(type(SwitchedTac).creationCode);
         address a = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), chain, d.TAC_SALT_MAINNET(), h)))));
         assertEq(a, d.SWITCHED_TAC_MAINNET());
         assertEq(uint160(a) >> 112, 0, "twelve leading zero hex digits");
+    }
+
+    /// The places file is an input: CREATE3_PLACES names it (the new deployment's), else `script/create3.json` (the environment is not set
+    /// here, process-wide as it is: the fork suite runs the script with a places file of its own); the alpha's file is a fixture, whose
+    /// places hold the live alpha's code on mainnet.
+    function test_thePlacesFileIsAnInput() public view {
+        assertEq(d.placesFile(), "script/create3.json");
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile(ALPHA_PLACES));
+        assertEq(p.chain.addr, 0x0000000000000C9e1D42cBD694a1DD3715e22D83, "the alpha fixture is the alpha's chain place");
+        DeployTacitBlocksV2.Places memory now_ = d.readPlaces(vm.readFile(d.placesFile()));
+        assertEq(now_.zirenKernels.length, p.zirenKernels.length, "the Ziren places stay for the new deployment");
+        assertEq(now_.zirenEntry.addr, p.zirenEntry.addr);
     }
 
     function test_anotherCompileIsRefused() public {
@@ -245,7 +268,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// are required of them).
     function test_theZirenPlacesAreCreateXsAndTheDeployers() public {
         vm.etch(d.CREATEX(), vm.parseBytes(vm.readFile("test/fixtures/createx.hex")));
-        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile(ALPHA_PLACES));
         assertEq(p.zirenKernels.length, 40, "the entry's 40 kernels");
         assertEq(p.zirenEntry.addr, 0x00000000000142412d89F92d9bB215f96Cf8741d, "the entry's place is the one recorded");
         d.checkZirenPlaces(p, true);
@@ -272,7 +295,7 @@ contract DeployTacitBlocksV2Test is Test {
 
     /// The entry given must be the entry's place and list the kernel places in order.
     function test_theZirenEntryListsTheKernelPlaces() public {
-        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile(ALPHA_PLACES));
         address[] memory ks = new address[](40);
         for (uint256 i; i < 40; ++i) {
             ks[i] = p.zirenKernels[i].addr;
@@ -296,7 +319,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// The entry's other parts (tail, closing module, cache module, closing driver) must be plain code too, and its kernel table
     /// the STOP and the kernel places in order.
     function test_theZirenPartsAreScannedAndTheTableIsThePlaces() public {
-        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile(ALPHA_PLACES));
         address plain = address(new Plain());
         vm.etch(p.zirenTail.addr, plain.code);
         vm.etch(p.zirenClosing.addr, plain.code);
@@ -337,7 +360,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// pinned block program (its baked application key is `program_vkey`).
     function test_thePinnedEntryIsTheDeployedEntryAtItsPlace() public {
         string memory json = vm.readFile("programs/pins.json");
-        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile("script/create3.json"));
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(vm.readFile(ALPHA_PLACES));
         bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
         vm.etch(p.zirenEntry.addr, code);
         assertEq(keccak256(code), vm.parseJsonBytes32(json, ".ziren.entry_codehash"), "the pin is the deployed entry's code");
@@ -586,7 +609,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// and the place's salt, passes; other code, another sender, another target, value, or another place's salt each fail.
     function test_theCreationCheckAcceptsOnlyThePinnedCreation() public view {
         DeployTacitBlocksV2.Config memory c;
-        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        c.places = d.readPlaces(vm.readFile(ALPHA_PLACES));
         address deployer = c.places.deployer;
         address createx = d.CREATEX();
         bytes memory good = abi.encodeWithSignature("deployCreate3(bytes32,bytes)", c.places.hasher.salt, type(TacitV2Hasher).creationCode);
@@ -644,7 +667,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// only for that one: it fails for another place, another transaction hash, and a deployer that is not the sender.
     function test_theCreationCheckAcceptsTheRealMainnetReceipt() public view {
         DeployTacitBlocksV2.Config memory c;
-        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        c.places = d.readPlaces(vm.readFile(ALPHA_PLACES));
         string memory real = vm.readFile("test/fixtures/createx-hasher-creation-receipt.json");
         d.requireReceipt(c, "hasher", REAL_TX, real);
         try d.requireReceipt(c, "sp1", REAL_TX, real) { revert("another place passed on the real receipt"); } catch {}
@@ -658,7 +681,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// text is another's (a receipt for another transaction, a transaction of another place).
     function test_theCreationCheckAcceptsTheRealMainnetTransaction() public {
         DeployTacitBlocksV2.Config memory c;
-        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        c.places = d.readPlaces(vm.readFile(ALPHA_PLACES));
         string memory txJson = vm.readFile("test/fixtures/createx-hasher-creation-tx.json");
         string memory receiptJson = vm.readFile("test/fixtures/createx-hasher-creation-receipt.json");
         d.requireCreationJson(c, "hasher", txJson, receiptJson);
@@ -673,7 +696,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// `ContractCreation(address)` (two topics: the event, the place), and no `ContractCreation(address,bytes32)` (that is `deployCreate2`'s).
     function test_theRealCreationReceiptHasTheShapesTheCheckReads() public view {
         DeployTacitBlocksV2.Config memory c;
-        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        c.places = d.readPlaces(vm.readFile(ALPHA_PLACES));
         string memory real = vm.readFile("test/fixtures/createx-hasher-creation-receipt.json");
         address createx = d.CREATEX();
         bytes32 guarded = _guardedSalt(c.places.deployer, c.places.hasher.salt);
@@ -700,7 +723,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// `deployCreate2`, which `deployCreate3` never emits; only the successful creation of the place passes.
     function test_theCreationCheckReadsTheReceipt() public view {
         DeployTacitBlocksV2.Config memory c;
-        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        c.places = d.readPlaces(vm.readFile(ALPHA_PLACES));
         address deployer = c.places.deployer;
         address createx = d.CREATEX();
         bytes32 tx1 = keccak256("the creation");
@@ -730,7 +753,7 @@ contract DeployTacitBlocksV2Test is Test {
     /// A receipt's CreateX logs may stand alone, come first or last among other logs, and must hold exactly one of each for the place.
     function test_theReceiptNeedsExactlyOneCreationLogForThePlace() public view {
         DeployTacitBlocksV2.Config memory c;
-        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        c.places = d.readPlaces(vm.readFile(ALPHA_PLACES));
         address deployer = c.places.deployer;
         address createx = d.CREATEX();
         bytes32 tx1 = keccak256("the creation");
@@ -760,7 +783,7 @@ contract DeployTacitBlocksV2Test is Test {
     function test_theCreationCheckCoversTheZirenContracts() public {
         vm.setEnv("ZIREN_BUILD", "test/creation-fixture");
         DeployTacitBlocksV2.Config memory c;
-        c.places = d.readPlaces(vm.readFile("script/create3.json"));
+        c.places = d.readPlaces(vm.readFile(ALPHA_PLACES));
         address deployer = c.places.deployer;
         address createx = d.CREATEX();
         string memory native = vm.readFile("test/creation-fixture/native.json");

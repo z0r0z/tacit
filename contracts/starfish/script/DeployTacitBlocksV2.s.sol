@@ -74,9 +74,12 @@ interface ICreateX {
 ///           leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed); on mainnet, with none set, HOUSE is the
 ///           protocol's leader (`HOUSE_LEADER`);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
-///         - TAC_SALT (default zero off mainnet; on mainnet fixed to `TAC_SALT_MAINNET`, which gives 0x000000000000def8...253f): the CREATE2 salt of the TAC `switchTac` would make, which fixes its address now
-///           (`SWITCHED_TAC`); mine it against `keccak256(type(SwitchedTac).creationCode)` and the chain's address for a short one;
-///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of `script/create3.json`;
+///         - TAC_SALT (default zero off mainnet; on mainnet fixed to `TAC_SALT_MAINNET`, whose address is `SWITCHED_TAC_MAINNET`; both are
+///           PLACEHOLDERS (zero) until the new chain place's values are mined, and mainnet refuses with a named message while they are): the
+///           CREATE2 salt of the TAC `switchTac` would make, which fixes its address now (`SWITCHED_TAC`); mine it against
+///           `keccak256(type(SwitchedTac).creationCode)` and the chain's own CREATE3 address for a short one;
+///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of the places file, `script/create3.json` or the file
+///           CREATE3_PLACES names (the new deployment's places: drop its file in, no code to edit);
 ///         - DAI, WSTETH, PERMIT2 and LIVE_CHAIN may stand in for the mainnet ones on another chain only (LIVE_CHAIN defaults to
 ///           none there: no TAC box then collects a live-chain credit).
 interface ITacitSeatsTerms {
@@ -116,13 +119,43 @@ contract DeployTacitBlocksV2 is Script {
     bytes32 internal constant CREATE3_PROXY_CREATION = keccak256("Create3ProxyContractCreation(address,bytes32)");
     /// @dev The init code of the proxy CreateX makes with CREATE2 (guarded salt) to create the contract at a CREATE3 place.
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = keccak256(hex"67363d3d37363d34f03d5260086018f3");
-    /// @notice The mined CREATE2 salt of the TAC a switch would make on mainnet, and the address it gives from the chain's own address
-    ///         (`script/create3.json`): twelve leading zero hex digits. It holds only for this exact `SwitchedTac` creation code
-    ///         (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`); `test_theMainnetTacSaltGivesItsAddress` fails when it moves.
-    bytes32 public constant TAC_SALT_MAINNET = 0x4000000018ed000000000000000000000000000000000000000000d1b0756300;
-    address public constant SWITCHED_TAC_MAINNET = 0x000000000000dEF829229AbAa65fFB6E469D253f;
+    /// @notice PLACEHOLDERS, zero until z's values for the NEW chain place arrive: the CREATE2 salt of the TAC a switch would make on
+    ///         mainnet (`TAC_SALT_MAINNET`) and the address it gives from the chain's own CREATE3 address in the places file
+    ///         (`SWITCHED_TAC_MAINNET`). The alpha's pair (0x4000000018ed...0756300 and 0x000000000000dEF8...253f) belongs to the alpha's chain
+    ///         address and gives another address from any other, so it is not carried over. The pair holds only for this exact `SwitchedTac`
+    ///         creation code (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`). While they are zero, mainnet
+    ///         `config`, `deploy` and `check` revert with a message naming them (`requireTacMined`), and
+    ///         `test_theMainnetTacSaltGivesItsAddress` checks the pair against the places file once they are set (and the refusal until then).
+    bytes32 public constant TAC_SALT_MAINNET = bytes32(0);
+    address public constant SWITCHED_TAC_MAINNET = address(0);
+    /// @notice The live alpha TacitBlocksV2 (the first V2, whose places `test/fixtures/create3-alpha.json` keeps): never a place of a new deployment.
+    address public constant ALPHA_CHAIN_MAINNET = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;
     string constant PINS = "programs/pins.json";
     string constant PLACES = "script/create3.json";
+
+    /// @notice The mined TAC salt mainnet takes (`TAC_SALT_MAINNET`); a test script may stand in for the placeholder.
+    function tacSaltMainnet() public view virtual returns (bytes32) {
+        return TAC_SALT_MAINNET;
+    }
+
+    /// @notice The address that salt gives from the chain's place (`SWITCHED_TAC_MAINNET`); a test script may stand in for the placeholder.
+    function switchedTacMainnet() public view virtual returns (address) {
+        return SWITCHED_TAC_MAINNET;
+    }
+
+    /// @notice Reverts while the mined TAC pair is still the placeholder: a mainnet deployment never goes out without the pair of its own
+    ///         chain place.
+    function requireTacMined() public view {
+        require(
+            switchedTacMainnet() != address(0),
+            "TAC_SALT_MAINNET and SWITCHED_TAC_MAINNET: placeholders, set the values mined for the new chain place"
+        );
+    }
+
+    /// @notice The places file this run reads: CREATE3_PLACES, else `script/create3.json`.
+    function placesFile() public view returns (string memory) {
+        return vm.envOr("CREATE3_PLACES", PLACES);
+    }
 
     /// Where CREATE3 puts one contract: CreateX's salt (the deployer's address, a zero byte, then the mined bytes) and the address
     /// it gives.
@@ -247,7 +280,7 @@ contract DeployTacitBlocksV2 is Script {
             vm.envOr("CAP_DAI", uint256(25_000 ether)),
             vm.envOr("CAP_WSTETH", uint256(10 ether))
         ];
-        c.tacSalt = vm.envOr("TAC_SALT", block.chainid == 1 ? TAC_SALT_MAINNET : bytes32(0));
+        c.tacSalt = vm.envOr("TAC_SALT", block.chainid == 1 ? tacSaltMainnet() : bytes32(0));
         c.window = vm.envOr("WINDOW", uint256(600));
         c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
         c.minForcedLen = vm.envOr("MIN_FORCED_LEN", uint256(65_536));
@@ -267,10 +300,13 @@ contract DeployTacitBlocksV2 is Script {
             c.slotBlocks = vm.envOr("SLOT_BLOCKS", uint256(50));
         }
         c.create3 = vm.envOr("CREATE3", block.chainid == 1);
-        if (c.create3) c.places = readPlaces(vm.readFile(PLACES));
+        if (c.create3) c.places = readPlaces(vm.readFile(placesFile()));
         c.seatsChain = c.create3 ? c.places.chain.addr : address(0);
         // whatever the environment says, mainnet takes the canonical inputs only (`run`, `check` and `checkCreation` all read them here)
-        if (block.chainid == 1) checkMainnetConfig(c);
+        if (block.chainid == 1) {
+            requireTacMined();
+            checkMainnetConfig(c);
+        }
     }
 
     /// @notice The root of the empty note tree (32 levels, each node the hasher's `compress` of the two below, the empty leaf zero).
@@ -293,10 +329,14 @@ contract DeployTacitBlocksV2 is Script {
         // the chain's FORCE_FEE_CAP is 0.01 ether too (its constructor refuses a floor above it): the escrow `force` asks follows the base fee between the two
         require(c.forceFee <= 0.01 ether, "FORCE_FEE: above what forcing a spend should cost");
         if (block.chainid == 1) {
+            // the places file of the NEW deployment: its chain place is not the live alpha's (the alpha's file is a fixture, and its places
+            // hold code)
+            require(!c.create3 || c.places.chain.addr != ALPHA_CHAIN_MAINNET, "places: the chain's place is the live alpha's, give CREATE3_PLACES the new deployment's file");
             // `config()` is not the only way in: a direct `deploy(c)` takes the same canonical inputs, pins and code pins
             checkCanonical(c);
             require(c.create3, "mainnet deploys to the CREATE3 addresses");
-            require(c.tacSalt == TAC_SALT_MAINNET, "mainnet takes the mined TAC salt");
+            require(c.tacSalt == tacSaltMainnet(), "mainnet takes the mined TAC salt");
+
             require(c.ops.code.length == 45, "ops multisig: not the 45-byte multisig clone");
             require(c.tac.code.length != 0, "TAC: no code");
             require(IERC20Metadata(c.tac).decimals() == 18, "TAC: not 18 decimals");
@@ -411,6 +451,7 @@ contract DeployTacitBlocksV2 is Script {
     ///         `verifyDeployment` and `requireCreation` all run it.
     function checkCanonical(Config memory c) public view {
         if (block.chainid != 1) return;
+        requireTacMined();
         checkMainnetConfig(c);
         string memory json = vm.readFile(PINS);
         require(keccak256(abi.encode(c.pins)) == keccak256(abi.encode(readPins(json))), "pins: not those of programs/pins.json");
@@ -615,7 +656,10 @@ contract DeployTacitBlocksV2 is Script {
         );
         require(ch.TAC() == c.tac && ch.DAI() == c.dai && ch.WSTETH() == c.wsteth, "chain: not the tokens given");
         require(ch.TAC_SALT() == c.tacSalt, "chain: not the TAC salt given");
-        if (block.chainid == 1) require(ch.SWITCHED_TAC() == SWITCHED_TAC_MAINNET, "chain: not the mined TAC address");
+        if (block.chainid == 1) {
+            requireTacMined();
+            require(ch.SWITCHED_TAC() == switchedTacMainnet(), "chain: not the mined TAC address");
+        }
         require(
             ch.EMPTY_NOTE_ROOT() == c.emptyRoot && c.emptyRoot == emptyNoteRoot(address(d.hasher)), "chain: not the empty note tree's root"
         );
@@ -1004,7 +1048,7 @@ contract DeployTacitBlocksV2 is Script {
     ///         code hash and the kernel list's hash must be those of `programs/pins.json`; the hashes are logged either way.
     function deployZiren() external {
         string memory dir = vm.envOr("ZIREN_BUILD", string("ziren-build"));
-        Places memory p = readPlaces(vm.readFile(PLACES));
+        Places memory p = readPlaces(vm.readFile(placesFile()));
         checkZirenPlaces(p, true);
         string memory native = vm.readFile(string.concat(dir, "/native.json"));
         uint256 n = p.zirenKernels.length;
@@ -1057,7 +1101,7 @@ contract DeployTacitBlocksV2 is Script {
 
     /// @notice `checkZirenEntryEmpty` on the entry of `script/create3.json`, for use before its first `begin`.
     function checkZirenEntryUnused() external view {
-        checkZirenEntryEmpty(readPlaces(vm.readFile(PLACES)).zirenEntry.addr);
+        checkZirenEntryEmpty(readPlaces(vm.readFile(placesFile())).zirenEntry.addr);
         console2.log("the Ziren entry's first storage slots and balance are empty (valid before its first use only)");
     }
 
