@@ -16,14 +16,14 @@ sp1_zkvm::entrypoint!(main);
 
 use alloy_primitives::{Address, FixedBytes, B256};
 use alloy_sol_types::{sol, SolValue};
-use helios_consensus_core::types::{Fork, Forks};
+use helios_consensus_core::types::{Fork, Forks, LightClientHeader};
 use helios_consensus_core::{apply_finality_update, apply_update, verify_finality_update, verify_update};
 use serde::{Deserialize, Serialize};
 use sp1_helios_primitives::types::ProofInputs;
 use tree_hash::TreeHash;
 
 use cxfer_core::gate_reflection::{
-    check_finalized_head, fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot, MAINNET_FORK_SCHEDULE,
+    check_finalized_head, fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot, MAINNET_FORK_SCHEDULE, MAINNET_GLOAS_FORK,
 };
 
 /// Ethereum mainnet's fork schedule, from the natively tested `MAINNET_FORK_SCHEDULE`. The `forks` field of the CBOR
@@ -35,7 +35,30 @@ fn mainnet_forks() -> Forks {
         let (epoch, version) = MAINNET_FORK_SCHEDULE[i];
         Fork { epoch, fork_version: FixedBytes::<4>::from(version) }
     };
-    Forks { genesis: fork(0), altair: fork(1), bellatrix: fork(2), capella: fork(3), deneb: fork(4), electra: fork(5), fulu: fork(6) }
+    let (gloas_epoch, gloas_version) = MAINNET_GLOAS_FORK;
+    Forks {
+        genesis: fork(0),
+        altair: fork(1),
+        bellatrix: fork(2),
+        capella: fork(3),
+        deneb: fork(4),
+        electra: fork(5),
+        fulu: fork(6),
+        gloas: Fork { epoch: gloas_epoch, fork_version: FixedBytes::<4>::from(gloas_version) },
+    }
+}
+
+/// The finalized execution state root. Up to `fulu` the light-client header carries the execution payload header, so the
+/// root is read from it. A `gloas` header commits only to the execution BLOCK HASH, so the prover supplies the execution
+/// header and it must hash to exactly that committed block hash (the hash is authenticated by the sync-committee
+/// signature and the SSZ branch; the header is then fixed by keccak, so its `state_root` is the finalized one).
+fn exec_state_root(header: &LightClientHeader, execution: Option<&alloy_consensus::Header>) -> B256 {
+    if let LightClientHeader::Gloas(h) = header {
+        let e = execution.expect("eth-reflection: a gloas header needs its execution header");
+        assert_eq!(e.hash_slow(), h.execution_block_hash, "eth-reflection: the execution header is not the finalized block");
+        return e.state_root;
+    }
+    *header.execution().expect("execution payload missing").state_root()
 }
 
 sol! {
@@ -61,6 +84,10 @@ struct GateReflInputs {
     prior_set_root: B256,
     prior_count: u64,
     crossouts: Vec<CrossOutWitness>,
+    /// Gloas only: the execution header the finalized header's block hash commits to (None while the finalized header
+    /// still carries its execution payload header).
+    #[serde(default)]
+    execution_header: Option<alloy_consensus::Header>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -211,8 +238,10 @@ pub fn main() {
     // authenticated the header (sync-committee signature + SSZ finality branch); see `check_finalized_head`.
     check_finalized_head(prev_head, head).expect("eth-reflection: finalized head");
 
-    let execution = store.finalized_header.execution().expect("execution payload missing");
-    let exec_state_root: B256 = *execution.state_root();
+    // The gate inputs ride the second CBOR input; they are read here so the Gloas execution-header witness is at hand
+    // (the read ORDER of the two inputs is unchanged).
+    let ethr: GateReflInputs = serde_cbor::from_slice(&sp1_zkvm::io::read_vec()).unwrap();
+    let exec_state_root: B256 = exec_state_root(&store.finalized_header, ethr.execution_header.as_ref());
     let sync_committee_hash: B256 = store.current_sync_committee.tree_hash_root();
 
     // 2. Verify the contract storage-slot MPT proofs against the finalized execution state root.
@@ -223,7 +252,6 @@ pub fn main() {
 
     // 3. Fold the gate's proven cross-out slots. All the per-slot checks (log order, commitment, UNITS,
     //    claimId binding, completeness against crossOutCount) live in the natively tested pure fold.
-    let ethr: GateReflInputs = serde_cbor::from_slice(&sp1_zkvm::io::read_vec()).unwrap();
     // The gate address is witnessed and becomes `ethGate`; the zero address is reserved as the "no eth-state"
     // marker on the Bitcoin side, so a real proof must never emit it.
     assert!(ethr.gate != Address::ZERO, "eth-reflection: zero gate address (reserved sentinel)");

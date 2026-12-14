@@ -14,8 +14,11 @@ path = "src/main.rs"
 
 [dependencies]
 sp1-zkvm = "6.2"
-# Audited beacon light-client verification (helios 0.11.1 parses live `fulu` LC objects — confirmed).
-helios-consensus-core = { git = "https://github.com/a16z/helios", tag = "0.11.1" }
+# Audited beacon light-client verification. 0.12.1 parses live `fulu` objects AND the `gloas` header variant (which commits
+# only to the execution block HASH, so the state root needs the execution-header witness read in `exec_state_root`).
+helios-consensus-core = { git = "https://github.com/a16z/helios", tag = "0.12.1" }
+# The Gloas execution-header witness type (same crate version the beacon light client uses).
+alloy-consensus = { version = "2.1.0", default-features = false, features = ["serde"] }
 # ProofInputs + verify_storage_slot_proofs + StorageSlot. Vendored (not git-pinned) with the slot-120
 # zero-value exclusion-proof fix applied -- see vendor/sp1-helios-primitives/Cargo.toml's header and
 # SLOT120-EXCLUSION-FIX.md. The upstream rev alone rejects a genuinely-zero storage slot (the

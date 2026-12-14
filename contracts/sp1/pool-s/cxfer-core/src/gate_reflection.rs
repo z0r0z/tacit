@@ -117,6 +117,12 @@ pub const MAINNET_FORK_SCHEDULE: [(u64, [u8; 4]); 7] = [
     (411_392, [0x06, 0x00, 0x00, 0x00]),
 ];
 
+/// The `gloas` fork on mainnet: NOT scheduled yet, so the epoch is `u64::MAX` (never reached) and every header is still
+/// read under the earlier rules. When mainnet schedules it, the real epoch is set HERE and the guest rebuilt BEFORE the
+/// fork activates: the epoch selects the branch depth of the execution-block-hash proof, and the version enters the
+/// sync-committee signing domain.
+pub const MAINNET_GLOAS_FORK: (u64, [u8; 4]) = (u64::MAX, [0x07, 0x00, 0x00, 0x00]);
+
 /// Folds the gate's proven cross-out slots into the cross-out IMT.
 ///
 /// `slots` is EVERY proven slot of the gate this cycle. They must be exactly: the count slot (freshness anchor), and for each
@@ -223,6 +229,9 @@ mod tests {
         // the two forks whose epoch selects the branch depth / index of the finality and committee proofs
         assert_eq!(s[5].0, 364_032, "electra");
         assert_eq!(s[6].0, 411_392, "fulu");
+        // gloas: unscheduled (never reached), version 0x07000000, strictly after fulu
+        assert_eq!(MAINNET_GLOAS_FORK, (u64::MAX, [7, 0, 0, 0]));
+        assert!(MAINNET_GLOAS_FORK.0 > s[6].0);
     }
 
     fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
