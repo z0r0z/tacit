@@ -568,18 +568,19 @@ pub fn parse_burn_envelope(env: &[u8]) -> Option<([u8; 32], [u8; 32], [u8; 32], 
     Some((asset, nullifier, dest, target))
 }
 
-/// Parse a T_CROSSOUT_MINT envelope (opcode 0x65) → (assetId, claimId, Cx, Cy, owner, units). Layout (pool S):
+/// Parse a T_GATE_CROSSOUT_MINT envelope (opcode 0x6F, pool S) → (assetId, claimId, Cx, Cy, owner, units). Layout:
 /// opcode(1) ‖ assetId(32) ‖ claimId(32) ‖ Cx(32) ‖ Cy(32) ‖ owner(32) ‖ units(8, big-endian) = 169 bytes.
 /// `units` is the PUBLIC value the Ethereum gate recorded for the cross-out. It rides the envelope (not a prover
 /// witness) so the cross-out set leaf, which commits to it, is rebuilt from tx-controlled data: a witness a
-/// prover could pick would let it claim non-membership for a real cross-out and skip its mint. v1's 161-byte
-/// layout has no units and is NOT accepted here; v1 in turn rejects this 169-byte layout (it requires exactly 161). The Ethereum→Bitcoin cross-out: a note burned for Bitcoin on the
+/// prover could pick would let it claim non-membership for a real cross-out and skip its mint. It has its OWN opcode
+/// (0x6F, free in SPEC.md) rather than reusing v1's 0x65 (161 bytes, no units), so the two lineages' mints can never be
+/// confused: S ignores a 0x65 and v1 ignores a 0x6F (an unknown type spends its inputs and onboards nothing). The Ethereum→Bitcoin cross-out: a note burned for Bitcoin on the
 /// ConfidentialPool, re-minted here as a Bitcoin pool note. The reflection prover folds it ONLY if
 /// the cross-out is a member of the eth-reflection crossOutSet (Mode B), so a fabricated mint enters
 /// no value. `owner` is carried for completeness; a Bitcoin-destined cross-out's reflected leaf uses
 /// the zero owner sentinel (see `ScanReflection::fold_crossout`). None if malformed.
 pub fn parse_crossout_mint_envelope(env: &[u8]) -> Option<([u8; 32], [u8; 32], [u8; 32], [u8; 32], [u8; 32], u64)> {
-    if env.len() != 169 || env[0] != 0x65 {
+    if env.len() != 169 || env[0] != 0x6F {
         return None;
     }
     let asset: [u8; 32] = env[1..33].try_into().ok()?;
@@ -2745,7 +2746,7 @@ fn read_varint(data: &[u8], pos: usize) -> Option<(usize, usize)> {
 mod tests {
     #[test]
     fn crossout_mint_envelope_carries_units_and_is_exactly_169_bytes() {
-        let mut env = vec![0x65u8];
+        let mut env = vec![0x6Fu8];
         env.extend_from_slice(&[0xA1; 32]); // asset
         env.extend_from_slice(&[0xB2; 32]); // claim id
         env.extend_from_slice(&[0xC3; 32]); // Cx
@@ -2763,6 +2764,8 @@ mod tests {
         assert!(super::parse_crossout_mint_envelope(&long).is_none(), "trailing byte");
         let mut other = env.clone(); other[0] = 0x2B;
         assert!(super::parse_crossout_mint_envelope(&other).is_none(), "wrong opcode");
+        let mut v1 = env.clone(); v1[0] = 0x65;
+        assert!(super::parse_crossout_mint_envelope(&v1).is_none(), "v1's 0x65 is not an S cross-out mint");
     }
 
     use super::*;
