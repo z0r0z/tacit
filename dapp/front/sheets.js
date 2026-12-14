@@ -3356,8 +3356,10 @@ function wireRedeem(el, status) {
   const poll = () => { if (!REDEEM.op || !$('#sheet-borrow')?.open) return; if (document.hidden) REDEEM.poll = setTimeout(poll, 60e3); else redeemRefresh(); };
   if ($('#bw-redeem', el) && r && !REDEEM.err && (step === 'arriving' || (l && redeemSent(l) && r.step !== 'done'))) REDEEM.poll = setTimeout(poll, 60e3);
 }
-function bondsBlock() {
-  const locks = (bondsNow()?.locks || []).filter((l) => l.total > 0n || l.bonds.length);
+function bondsBlock(claimsOnly = false) {
+  const locks = (bondsNow()?.locks || []).filter((l) => claimsOnly
+    ? l.bonds.some((b) => b.take && bondVia(b.account))
+    : l.total > 0n || l.bonds.length);
   if (!locks.length) return '';
   const what = { pending: 'not minted yet, can come back', backing: 'backs your cBTC until you redeem', free: 'can come back', forfeit: 'forfeit', slashed: 'in the insurance reserve' };
   const link = (l) => (l.txid ? html`<a href="${MEMPOOL}/tx/${l.txid}" target="_blank" rel="noopener">${short(l.txid, 6)} ↗</a>` : html`<span class="mono">${short(l.op, 6)}</span>`);
@@ -3366,7 +3368,7 @@ function bondsBlock() {
   return html`<div class="blk" id="bw-bonds">
     <div class="lbl"><span>Your bonds</span></div>
     ${locks.filter((l) => l.state === 'forfeit').map((l) => html`<div class="callout bad"><span>Lock ${link(l)} was spent on Bitcoin before its cBTC was redeemed, so its ${fmt(l.total, 18, 5)} wstETH bond cannot come back. It goes to the insurance reserve, which backs the ${fmt(l.vBtc, 8, 8)} cBTC minted on it.</span></div>`)}
-    ${locks.filter((l) => l.health && !l.health.healthy).map((l) => html`<div class="callout bad"><span>Lock ${link(l)}: its bond is ${fmt(l.health.want - l.health.have, 18, 5)} wstETH short of what the engine asks for. Top it up${l.health.due ? ` by ${bondDue(l.health.due)}` : ''}, or it can go to the insurance reserve.</span><button class="btn ghost" type="button" data-bond-topup="${l.op}">Top up</button></div>`)}
+    ${locks.filter((l) => !claimsOnly && l.health && !l.health.healthy).map((l) => html`<div class="callout bad"><span>Lock ${link(l)}: its bond is ${fmt(l.health.want - l.health.have, 18, 5)} wstETH short of what the engine asks for. Top it up${l.health.due ? ` by ${bondDue(l.health.due)}` : ''}, or it can go to the insurance reserve.</span><button class="btn ghost" type="button" data-bond-topup="${l.op}">Top up</button></div>`)}
     ${locks.map((l) => html`<div class="kv"><span>${l.vBtc ? `${fmt(l.vBtc, 8, 8)} BTC` : 'Lock'} · ${link(l)}${l.everyday ? ' · everyday address' : ''}</span><b class="${l.state === 'forfeit' ? 'err' : ''}">${fmt(l.total, 18, 5)} wstETH${l.par ? ` · ${fmt(l.total * 100n / l.par, 2, 2)}× the BTC` : ''} · ${sentOf(l) ? 'redeem sent, can come back once Bitcoin’s proof on Ethereum holds it' : what[l.state]}</b></div>
       ${l.state === 'backing' && l.par && !sentOf(l) ? html`<button class="btn ghost" type="button" data-bond-add="${l.op}">Add 0.25× to this bond</button>` : ''}
       ${l.state === 'backing' && l.txid && redeemOn() ? html`<button class="btn ghost" type="button" data-redeem="${l.op}">${sentOf(l) ? 'See the redeem' : 'Redeem this lock'}</button>` : ''}
@@ -3374,7 +3376,7 @@ function bondsBlock() {
       ${bondElsewhere(l) ? html`<button class="btn ghost" type="button" data-bond-conn>Connect the wallet that posted it</button>` : ''}`)}
     ${everyday ? html`<p class="note">${everyday === 1 ? 'One lock holds its' : `${everyday} locks hold their`} BTC at your everyday Bitcoin address, where early locks put it. This app never spends it, but another Bitcoin wallet using this key would see it as spendable, and spending it gives up its bond. Keep this key out of other Bitcoin wallets until you redeem.</p>` : ''}
     <p class="note">A bond is held as wstETH, which keeps earning staking yield, and comes back as wstETH to the account that posted it, before its lock is minted against or once the lock is redeemed. It must be at least 1.5× the BTC when the lock is minted against, then moves with the price of ETH in BTC; adding to it keeps the lock well covered. Spending a lock’s BTC any other way gives its bond to the insurance reserve.</p>
-    ${redeemPanel()}
+    ${claimsOnly ? '' : redeemPanel()}
   </div>`;
 }
 // The cUSD a person holds privately is often several notes (taking liquidity out returns two, a loan's change another), and a note leaves the pool
@@ -3434,6 +3436,9 @@ render.borrow = () => {
   const st = LOCK.state, rec = st?.rec;
   const intro = html`<p class="lede-s">Borrow cUSD against your bitcoin, which never leaves an address only your key can spend. A refundable wstETH bond stands behind the lock.</p>`;
   const wireBwFinish = () => wireFinish(el, 'borrow', 'bw-finish', 'bw-status');
+  const wireBondClaims = (status) => {
+    $$('[data-bond-take]', el).forEach((btn) => btn.onclick = () => busy(btn, (run) => takeBond(run, btn.dataset.bondTake, status)));
+  };
   if (!st) {
     const blanks = [
       ['Lock BTC', 'Send BTC to an output only your key can spend, then lock it.'],
@@ -3443,8 +3448,10 @@ render.borrow = () => {
     ];
     mount(el, html`${intro}${depositCallout('borrow', 'bw-finish')}
       <ol class="steps">${blanks.map(([h, d], i) => html`<li class="step"><span class="n">${i + 1}</span><div><h3>${h}</h3><div class="d">${d}</div></div></li>`)}</ol>
+      ${bondsBlock(true)}
       <div class="status" role="status" id="bw-status">${FLASH['bw-status'] ? '' : html`<span class="sk ln" style="--w:40%"></span>`}</div>`);
     wireBwFinish();
+    wireBondClaims($('#bw-status'));
     loadBorrow().then(() => rerender('borrow')).catch((e) => sayRetry($('#bw-status'), e, 'borrow'));
     return;
   }
@@ -3599,7 +3606,7 @@ render.borrow = () => {
   const unlock = $('#bw-unlock');
   if (unlock) unlock.onclick = () => busy(unlock, (run) => { only($('#bw-s2u')); return BWX.unlock(run, () => $('#bw-s2u') || status); });
   wireBwFinish();
-  $$('[data-bond-take]', el).forEach((btn) => btn.onclick = () => busy(btn, (run) => takeBond(run, btn.dataset.bondTake, status)));
+  wireBondClaims(status);
   $$('[data-bond-conn]', el).forEach((btn) => btn.onclick = () => busy(btn, () => connect({ key: false }).then(() => loadBonds(true), (e) => sayErr(status, e))));
   $$('[data-bond-topup]', el).forEach((btn) => btn.onclick = () => busy(btn, async (run) => {
     const l = bondsNow()?.locks.find((x) => x.op === btn.dataset.bondTopup);
