@@ -831,15 +831,15 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   const _topic = (sig) => '0x' + _hex(keccak256(new TextEncoder().encode(sig)));
   const _addrTopic = (a) => '0x' + '0'.repeat(24) + String(a).replace(/^0x/, '').toLowerCase();
   let _btcScripts = null;
-  async function cbtcBonds(walletPriv, { accounts = [], btcHistory = null } = {}) {
+  async function cbtcBonds(walletPriv, { accounts = [], btcHistory = null, outpoints = [] } = {}) {
     const engine = lc(cfg.collateralEngine);
     if (!engine || !cfg.pool) return { maintenanceBps: 0n, graceWindow: 0n, locks: [] };
     const id = identity(walletPriv);
     const helpers = [[cfg.cbtcEscrowHelper, 'helper'], ...(cfg.cbtcEscrowHelpersRetired || []).map((a) => [a, 'retired'])].filter(([a]) => a).map(([a, src]) => [lc(a), src]);
     const accts = [...new Set([account(walletPriv).address, ...accounts].filter(Boolean).map(lc))];
     const history = typeof btcHistory === 'function' ? btcHistory(id.priv) : Promise.resolve(btcHistory || _defaultBtcHistory(id.priv));
-    const [hist, posts] = await Promise.all([
-      history.catch(() => null),
+    const [hist, postings] = await Promise.allSettled([
+      history,
       headBlock().then((to) => getLogsChunked({
         address: [engine, ...helpers.map(([a]) => a)],
         topics: [[_topic('EscrowPosted(bytes32,address,uint256)'), _topic('HelperEscrowPosted(bytes32,address,uint256)')], null, accts.map(_addrTopic)],
@@ -848,8 +848,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     _btcScripts ||= makeBtcHistoryProvider({ fetchImpl: _fetch, sha256, hrp: Number(cfg.chainId) === 1 ? 'bc' : 'tb' });
     const everydaySpk = _hex(_btcScripts.walletScripts(id.priv).funding).toLowerCase();
     const outputs = new Map();
-    for (const o of hist?.lockOutputs || []) outputs.set(lc(pool.outpointKey('0x' + _rev(o.txid), o.vout)), o);
-    const ops = [...new Set([...outputs.keys(), ...posts.map((l) => lc(l.topics[1]))])];
+    for (const o of hist.value?.lockOutputs || []) outputs.set(lc(pool.outpointKey('0x' + _rev(o.txid), o.vout)), o);
+    const known = [...outputs.keys(), ...outpoints.filter((op) => /^0x[0-9a-f]{64}$/i.test(op)).map(lc)];
+    if (postings.status === 'rejected' && !known.length) throw postings.reason;
+    // A saved redemption identifies the outpoint even when history discovery is unavailable.
+    // Eligibility and the depositor's share still come from the contracts below.
+    const ops = [...new Set([...known, ...(postings.value || []).map((l) => lc(l.topics[1]))])];
     const own = [[cfg.pool, 'cbtcLockVBtc(bytes32)'], [cfg.pool, 'cbtcMinted(bytes32)'], [cfg.pool, 'cbtcLockSpent(bytes32)'], [cfg.pool, 'cbtcLockRedeemed(bytes32)'],
       [engine, 'escrowTotal(bytes32)'], [engine, 'escrowSlashed(bytes32)']];
     const shares = [...helpers.flatMap(([contract, src]) => accts.map((acct) => ({ contract, src, acct, sig: 'helperEscrowOf(bytes32,address)' }))),
@@ -902,7 +906,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
     }
     const rank = { forfeit: 0, free: 1, pending: 2, backing: 3, slashed: 4 };
     locks.sort((a, b) => rank[a.state] - rank[b.state] || (b.health && !b.health.healthy) - (a.health && !a.health.healthy));
-    return { maintenanceBps, graceWindow, locks };
+    return { maintenanceBps, graceWindow, locks, discoveryIncomplete: postings.status === 'rejected' };
   }
 
   const _knownAssets = (notes) => [...new Set([..._poolAssets.map((a) => a.assetId), ...notes.map((n) => n.asset)].map(lc))];

@@ -22,9 +22,10 @@ const w = (v) => BigInt(v).toString(16).padStart(64, '0');
 const lc = (s) => String(s).toLowerCase();
 const PRIV = '0x' + '5a'.repeat(32);
 
-function world(ux) {
+function world(ux, { redeemedFromTacit = false } = {}) {
   const cfg = ux.cfg, ENGINE = lc(cfg.collateralEngine), POOL = lc(cfg.pool), HELPER = lc(cfg.cbtcEscrowHelper), RETIRED = lc(cfg.cbtcEscrowHelpersRetired[0]);
   const TACIT = lc(ux.account(PRIV).address), WALLET = '0x' + '77'.repeat(20);
+  const redeemedDepositor = redeemedFromTacit ? TACIT : WALLET;
   const scripts = makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: async () => { throw new Error('no network'); } }).walletScripts(ux.identity(PRIV).priv);
   const everyday = hex(scripts.funding), lockSpk = hex(scripts.lock);
   const tx = (c) => c.repeat(64 / c.length);
@@ -44,13 +45,13 @@ function world(ux) {
     [op.everyday]: { vBtc: 700, minted: 1, total: 3n * 10n ** 14n, helper: { [HELPER]: { [TACIT]: 3n * 10n ** 14n } } },
     [op.pending]: { vBtc: 0, total: 2n * 10n ** 15n, helper: { [HELPER]: { [TACIT]: 2n * 10n ** 15n } } },
     [op.forfeit]: { vBtc: 2000, minted: 1, spent: 1, total: 8n * 10n ** 14n, helper: { [RETIRED]: { [TACIT]: 8n * 10n ** 14n } } },
-    [op.redeemed]: { vBtc: 900, minted: 1, redeemed: 1, total: 4n * 10n ** 14n, helper: { [HELPER]: { [WALLET]: 4n * 10n ** 14n } } },
+    [op.redeemed]: { vBtc: 900, minted: 1, redeemed: 1, total: 4n * 10n ** 14n, helper: { [HELPER]: { [redeemedDepositor]: 4n * 10n ** 14n } } },
     [op.theirs]: { vBtc: 1200, minted: 1, redeemed: 1, total: 5n * 10n ** 14n, engineOf: { [WALLET]: 5n * 10n ** 14n } },
   };
   const E = { maintenanceBps: 0n, grace: 7n * 86400n, unhealthy: {} };
   const posts = [
     [HELPER, 'HelperEscrowPosted(bytes32,address,uint256)', op.everyday, TACIT], [HELPER, 'HelperEscrowPosted(bytes32,address,uint256)', op.pending, TACIT],
-    [RETIRED, 'HelperEscrowPosted(bytes32,address,uint256)', op.forfeit, TACIT], [HELPER, 'HelperEscrowPosted(bytes32,address,uint256)', op.redeemed, WALLET],
+    [RETIRED, 'HelperEscrowPosted(bytes32,address,uint256)', op.forfeit, TACIT], [HELPER, 'HelperEscrowPosted(bytes32,address,uint256)', op.redeemed, redeemedDepositor],
     [ENGINE, 'EscrowPosted(bytes32,address,uint256)', op.theirs, WALLET],
   ].map(([address, sig, o, who], i) => ({ address, topics: [topic(sig), o, '0x' + w(who)], data: '0x' + w(1), blockNumber: '0x' + (Number(cfg.deployBlock) + 10 + i).toString(16), logIndex: '0x0', transactionHash: '0x' + w(i + 1) }));
   const read = (to, data) => {
@@ -133,6 +134,48 @@ test('cbtcBonds: every lock of the key and every bond its accounts posted, each 
   assert.equal(t.state, 'free');
   assert.equal(t.txid, null, 'a lock this key did not make has no txid here');
   assert.deepEqual(t.bonds[0].take, { to: x.ENGINE, data: '0x' + sel('claimEscrow(bytes32)') + x.op.theirs.slice(2) }, 'an engine bond comes back from the engine');
+});
+
+test('cbtcBonds: a fresh session discovers a redeemed bond from the derived account’s escrow events', async () => {
+  const probe = makeConfidentialPoolUx({ ...deps, fetchImpl: async () => { throw new Error('unused'); } });
+  const x = world(probe, { redeemedFromTacit: true });
+  const ux = makeConfidentialPoolUx({ ...deps, fetchImpl: x.fetchImpl });
+  const result = await ux.cbtcBonds(PRIV, { btcHistory: { lockOutputs: [] } });
+  const redeemed = result.locks.find((lock) => lock.op === x.op.redeemed);
+  assert.equal(result.discoveryIncomplete, false);
+  assert.equal(redeemed.state, 'free');
+  assert.equal(redeemed.bonds[0].account, x.TACIT);
+  assert.equal(redeemed.bonds[0].share, x.S[x.op.redeemed].total);
+  assert.deepEqual(redeemed.bonds[0].take, {
+    to: x.HELPER, data: '0x' + sel('reclaimEscrow(bytes32)') + x.op.redeemed.slice(2),
+  });
+});
+
+test('cbtcBonds: a saved redemption still exposes the derived account’s claim when history reads fail', async () => {
+  const probe = makeConfidentialPoolUx({ ...deps, fetchImpl: async () => { throw new Error('unused'); } });
+  const x = world(probe);
+  const amount = x.S[x.op.redeemed].total;
+  x.S[x.op.redeemed].helper[x.HELPER] = { [x.TACIT]: amount };
+  const ux = makeConfidentialPoolUx({
+    ...deps,
+    fetchImpl: (url, opts) => {
+      if (JSON.parse(opts.body).method === 'eth_getLogs') throw new Error('escrow logs unavailable');
+      return x.fetchImpl(url, opts);
+    },
+  });
+  const result = await ux.cbtcBonds(PRIV, {
+    btcHistory: async () => { throw new Error('Bitcoin history unavailable'); },
+    outpoints: [x.op.redeemed, x.op.forfeit, x.op.redeemed.toUpperCase(), 'invalid'],
+  });
+  assert.equal(result.discoveryIncomplete, true);
+  assert.equal(result.locks.length, 2);
+  const redeemed = result.locks.find((lock) => lock.op === x.op.redeemed);
+  assert.equal(redeemed.state, 'free');
+  assert.deepEqual(redeemed.bonds.map(({ account, share, take }) => ({ account, share, take })), [{
+    account: x.TACIT, share: amount,
+    take: { to: x.HELPER, data: '0x' + sel('reclaimEscrow(bytes32)') + x.op.redeemed.slice(2) },
+  }]);
+  assert.equal(result.locks.find((lock) => lock.op === x.op.forfeit).bonds[0].take, null);
 });
 
 test('cbtcBonds: once the margin call is armed, each backing bond carries its health and when a flag runs out', async () => {
