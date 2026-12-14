@@ -86,6 +86,12 @@ impl GateScan {
         }
     }
 
+    /// Genesis at a chosen Bitcoin height: the deployment's resume state. The relay's first batch must start at
+    /// `height + 1` (strict append-only), and the gate is deployed with `digest()` of this and the matching block hash.
+    pub fn genesis_at(height: u64) -> Self {
+        Self { height, ..Self::genesis() }
+    }
+
     /// Cross-out mints folded into the pool so far (the replay set holds a sentinel at index 0).
     pub fn crossouts_folded(&self) -> u64 {
         self.consumed_crossout_count - 1
@@ -394,6 +400,14 @@ mod tests {
         let prior = if st.eth_refl_digest == [0u8; 32] { gate_eth_refl_genesis_digest(&GATE) } else { st.eth_refl_digest };
         let prev = if st.eth_sync_committee == [0u8; 32] { GENESIS_COMMITTEE } else { st.eth_sync_committee };
         pv(prior, word(0x11), addr_word(&GATE), word(0x22), 3, word(0xd1), prev)
+    }
+
+    #[test]
+    fn genesis_at_pins_the_start_height() {
+        assert_eq!(GateScan::genesis_at(0).digest(), GateScan::genesis().digest());
+        assert_ne!(GateScan::genesis_at(900_000).digest(), GateScan::genesis().digest(), "the start height is in the resume digest");
+        assert_eq!(GateScan::genesis_at(900_000).height, 900_000);
+        assert_eq!(GateScan::genesis_at(900_000).live.len(), 0, "a deploy resume state has an empty live set");
     }
 
     #[test]

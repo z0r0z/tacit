@@ -1,0 +1,28 @@
+# Pool S relay guest: proves the Bitcoin-side reflection BridgeGate.attestReflection consumes.
+# Forked from the v1 reflection prover and cut down to what the gate's Bitcoin lane does (vin scan + spent set,
+# reflected burn 0x2B, bound transfer 0x39, cross-out mint 0x6F). No BN254, no swap-batch verifier, no cBTC, no AMM,
+# no farms, no burn-deposit, no fast lane: the state is `cxfer_core::gate_scan::GateScan`, not `ScanReflection`.
+# NOT COMPILED in the session that wrote it: the SP1 crates are not available offline there.
+[package]
+name = "pool-s-relay-program"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "pool_s_relay"
+path = "src/main.rs"
+
+[dependencies]
+sp1-zkvm = { version = "6.2", features = ["verify"] } # syscall_verify_sp1_proof (recursion over the gate eth proof)
+sp1-lib = { version = "6.2", features = ["verify"] }  # verify_sp1_proof
+cxfer-core = { path = "../cxfer-core" }
+alloy-sol-types = "0.8"
+
+[workspace]
+
+[profile.release]
+overflow-checks = true
+
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.8-sp1-6.2.0" }
+k256 = { git = "https://github.com/sp1-patches/elliptic-curves", package = "k256", tag = "patch-k256-13.4-sp1-6.2.0" }
