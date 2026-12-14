@@ -427,6 +427,28 @@ contract DeployTacitBlocksV2Test is Test {
         d.verifyDeployment(c, dep);
     }
 
+    /// The forced entry's escrow is a deploy-time constant the deployment passes to the chain and checks there: a fee the chain takes
+    /// is the one it holds, and one past what forcing a spend should cost, or that is not whole value units, is refused.
+    function test_aDeploymentTakesTheForceFee() public {
+        DeployTacitBlocksV2.Config memory c = _config();
+        c.forceFee = 0.001 ether;
+        DeployTacitBlocksV2.Deployed memory dep = d.deploy(c);
+        assertEq(dep.chain.FORCE_FEE(), 0.001 ether, "the chain holds the fee");
+        d.verifyDeployment(c, dep);
+        DeployTacitBlocksV2.Config memory bad = _copy(c);
+        bad.forceFee = 0.002 ether;
+        vm.expectRevert(bytes("chain: not the pinned code run with the inputs given"));
+        d.verifyDeployment(bad, dep);
+        bad = _copy(c);
+        bad.forceFee = 0.02 ether;
+        vm.expectRevert(bytes("FORCE_FEE: above what forcing a spend should cost"));
+        d.deploy(bad);
+        bad = _copy(c);
+        bad.forceFee = 0.001 ether + 1;
+        vm.expectRevert();
+        d.deploy(bad);
+    }
+
     /// What a deployer's init code could write beyond the constructor's own storage (it passes the code check, as a CREATE3 address
     /// commits to no init code) is found at genesis: a slot written, value held, or a caps change past the constructor's.
     function test_aPlantedGenesisStorageIsRefused() public {
