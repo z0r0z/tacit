@@ -110,6 +110,11 @@ contract BridgeGateForkTest is Test {
         script = new ForkGateScript();
     }
 
+    /// The genesis digest at the height of block 3 of a mock relay (the anchor these tests use).
+    function _dg(MockGateRelay r) internal view returns (bytes32) {
+        return script.genesisDigestAt(r.blockHeight(r.at(3)));
+    }
+
     /// Mock mode on a test chain: the script lands the mocks and the gate, and the gate stands wired to the pool.
     function test_landsTheGateWithMocksOnASepoliaFork() public {
         script.configure(deployer, "fork-gate-a", true, address(pool), address(0), bytes32(0), bytes32(0));
@@ -150,9 +155,10 @@ contract BridgeGateForkTest is Test {
     /// Pinned mode on the fork: the pins name a verifier and keys, the env names a relay and an anchor it knows; the gate lands wired to them.
     function test_landsTheGateWithPinsOnASepoliaFork() public {
         MockSP1 sp1 = new MockSP1();
+        sp1.setRefuse(true); // a real verifier refuses an empty proof, and the script checks that
         MockGateRelay relay = new MockGateRelay(40);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
-        script.configure(deployer, "fork-gate-c", false, address(pool), address(relay), relay.at(3), keccak256("genesis digest"));
+        script.configure(deployer, "fork-gate-c", false, address(pool), address(relay), relay.at(3), _dg(relay));
 
         (address gate, DeployBridgeGate.Wiring memory w) = script.run();
         BridgeGate g = BridgeGate(payable(gate));
@@ -163,15 +169,16 @@ contract BridgeGateForkTest is Test {
         assertEq(address(g.HEADER_RELAY()), address(relay));
         assertEq(g.REFLECTION_CONFIRMATIONS(), 6);
         assertEq(g.lastReflectionBlockHash(), relay.at(3));
-        assertEq(g.knownReflectionDigest(), keccak256("genesis digest"));
+        assertEq(g.knownReflectionDigest(), _dg(relay));
     }
 
     /// A rerun holds a landed gate to every value it was wired to: change any one of them and the run refuses.
     function test_aRerunHoldsTheGateToItsWiring() public {
         MockSP1 sp1 = new MockSP1();
+        sp1.setRefuse(true); // a real verifier refuses an empty proof, and the script checks that
         MockGateRelay relay = new MockGateRelay(40);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
-        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), keccak256("genesis digest"));
+        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), _dg(relay));
         (address gate,) = script.run();
         (address again,) = script.run(); // the same wiring passes
         assertEq(again, gate);
@@ -191,10 +198,10 @@ contract BridgeGateForkTest is Test {
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
 
         MockGateRelay relay2 = new MockGateRelay(40);
-        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay2), relay2.at(3), keccak256("genesis digest"));
+        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay2), relay2.at(3), _dg(relay));
         vm.expectRevert(bytes("gate HEADER_RELAY"));
         script.run();
-        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), keccak256("genesis digest"));
+        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), _dg(relay));
 
         script.setConfirmations(7);
         vm.expectRevert(bytes("gate REFLECTION_CONFIRMATIONS"));
@@ -204,10 +211,10 @@ contract BridgeGateForkTest is Test {
         ShieldedPoolV2.AssetConfig[] memory a = new ShieldedPoolV2.AssetConfig[](1);
         a[0] = ShieldedPoolV2.AssetConfig(0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34, address(0), 1e10);
         ShieldedPoolV2 pool2 = new ShieldedPoolV2(IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), a);
-        script.configure(deployer, "fork-gate-f", false, address(pool2), address(relay), relay.at(3), keccak256("genesis digest"));
+        script.configure(deployer, "fork-gate-f", false, address(pool2), address(relay), relay.at(3), _dg(relay));
         vm.expectRevert(bytes("gate POOL"));
         script.run();
-        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), keccak256("genesis digest"));
+        script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), _dg(relay));
 
         // the same landed gate read on another chain id: its binding is to the chain it was deployed on
         vm.chainId(10);
@@ -225,6 +232,7 @@ contract BridgeGateForkTest is Test {
     /// The anchor must be a block the relay knows, even on a fork.
     function test_refusesAnAnchorTheRelayDoesNotKnow() public {
         MockSP1 sp1 = new MockSP1();
+        sp1.setRefuse(true); // a real verifier refuses an empty proof, and the script checks that
         MockGateRelay relay = new MockGateRelay(40);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
         script.configure(deployer, "fork-gate-e", false, address(pool), address(relay), keccak256("unknown block"), keccak256("d"));

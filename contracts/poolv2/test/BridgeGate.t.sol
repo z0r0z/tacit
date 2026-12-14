@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
 import {BridgeGate, IGateSP1Verifier, IGateRelay} from "../src/BridgeGate.sol";
@@ -43,6 +43,7 @@ contract BridgeGateTest is Test {
     bytes32 constant MINT_KEY = keccak256("mint-vkey");
     bytes32 constant GENESIS_DIGEST = keccak256("genesis");
     bytes32 constant DEST = keccak256("bitcoin-note-leaf");
+    bytes32 constant EMPTY_MEMO_HASH = keccak256("");
 
     Poseidon2Hasher hasher;
     FlagVerifier verifier;
@@ -70,6 +71,7 @@ contract BridgeGateTest is Test {
         gate = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST);
         ethId = gate.list(address(0));
         tokId = gate.list(address(token));
+        _settle(gate); // the matured anchor (block 33) has stood on the relay for the dwell
         vm.deal(alice, 100 ether);
         token.mint(alice, 1000 ether);
         vm.startPrank(alice);
@@ -80,6 +82,13 @@ contract BridgeGateTest is Test {
     }
 
     // ───────── helpers ─────────
+
+    /// Notes the relay's matured anchor, lets the dwell pass, and notes again: the anchor is then the settled one.
+    function _settle(BridgeGate g) internal {
+        g.noteAnchor();
+        vm.roll(block.number + g.ANCHOR_DWELL());
+        g.noteAnchor();
+    }
 
     function _tx(uint256 asset, uint256 nf, uint64 units, bytes32 dest)
         internal
@@ -126,7 +135,16 @@ contract BridgeGateTest is Test {
         view
         returns (BridgeGate.Mint memory m)
     {
-        m = BridgeGate.Mint(bridgeId, burnId, unitsOut, fee, inner);
+        m = BridgeGate.Mint(bridgeId, burnId, unitsOut, fee, inner, EMPTY_MEMO_HASH);
+    }
+
+    /// A mint whose burn committed to a specific memo.
+    function _mintWithMemo(bytes32 bridgeId, bytes32 burnId, uint64 unitsOut, uint64 fee, uint256 inner, bytes memory memo)
+        internal
+        pure
+        returns (BridgeGate.Mint memory m)
+    {
+        m = BridgeGate.Mint(bridgeId, burnId, unitsOut, fee, inner, keccak256(memo));
     }
 
     function _mintPV(BridgeGate.Mint[] memory ms) internal view returns (bytes memory) {
@@ -401,6 +419,7 @@ contract BridgeGateTest is Test {
     function _laggingGate() internal returns (BridgeGate g, MockGateRelay r) {
         r = new MockGateRelay(5000);
         g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, r.at(100), GENESIS_DIGEST);
+        _settle(g);
     }
 
     function _attestOn(BridgeGate g, MockGateRelay r, bytes32 prior, uint256 prevIdx, uint256 tipIdx, uint64 height)
@@ -529,7 +548,11 @@ contract BridgeGateTest is Test {
         );
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.attestReflection(abi.encode(p), "");
-        // a fresh walk from the new matured anchor restores a usable checkpoint
+        // the settled anchor went with the reorg: a walk refuses until the new matured anchor has stood its dwell
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.advanceReflectionAncestry();
+        _settle(g);
+        // a fresh walk from the new settled anchor restores a usable checkpoint
         g.advanceReflectionAncestry();
         g.advanceReflectionAncestry();
         (cp, anchor,,) = g.ancestry();
@@ -545,6 +568,7 @@ contract BridgeGateTest is Test {
         assertEq(cur, r.at(2977));
         assertEq(curAnchor, r.at(4993));
         r.setTip(r.fork(r.at(4900), 100, 3));
+        _settle(g);
         g.advanceReflectionAncestry(); // the cursor's anchor is gone: restart from the new matured anchor, no checkpoint yet
         (bytes32 cp,, bytes32 cur2, bytes32 curAnchor2) = g.ancestry();
         assertEq(cp, bytes32(0), "a walk anchored to an orphaned block must not promote a checkpoint");
@@ -557,6 +581,157 @@ contract BridgeGateTest is Test {
         BridgeGate g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, keccak256("not on the relay"), GENESIS_DIGEST);
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.advanceReflectionAncestry();
+    }
+
+    // ───────── dwell: a fork the relay adopted a moment ago is never attestable ─────────
+
+    /// The relay is stale, an attacker extends its tip with a private fork the relay accepts (a few blocks, so the fork's first
+    /// block is the matured anchor), and attests to it in the same transaction. Without the dwell that pins the gate's cursor
+    /// to a block the honest chain then orphans, and no canonical batch can ever follow.
+    function test_aForkTheRelayJustAdoptedCannotBeAttestedAtOnce() public {
+        bytes32 forkHead = relay.fork(relay.at(39), 7, 9);
+        relay.setTip(forkHead); // the relay's matured anchor is now the fork's first block
+        bytes32 forkAnchor = relay.parentOf(relay.parentOf(relay.parentOf(relay.parentOf(relay.parentOf(relay.parentOf(forkHead))))));
+        assertEq(relay.heightOf(forkAnchor), relay.BASE() + 40);
+
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), forkAnchor, 100, 0);
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+        gate.noteAnchor(); // noting it in the same transaction as the attest changes nothing: the dwell has not passed
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+        assertEq(gate.lastReflectionBlockHash(), relay.at(10));
+    }
+
+    /// The honest chain overtakes the fork inside the dwell: the fork never settles and the lane continues on the honest chain.
+    function test_aForkTheHonestChainOvertakesNeverSettles() public {
+        bytes32 forkHead = relay.fork(relay.at(39), 7, 9);
+        relay.setTip(forkHead);
+        gate.noteAnchor();
+        bytes32 forkAnchor = gate.pendingAnchor();
+        assertTrue(forkAnchor != relay.at(33));
+
+        bytes32 honestHead = relay.fork(relay.at(39), 12, 77); // heavier: the relay follows it
+        relay.setTip(honestHead);
+        vm.roll(block.number + gate.ANCHOR_DWELL());
+        gate.noteAnchor(); // the pending fork block is no longer canonical: dropped, not settled
+        assertEq(gate.settledAnchor(), relay.at(33));
+        assertTrue(gate.pendingAnchor() != forkAnchor);
+
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), forkAnchor, 100, 0);
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0); // the honest chain's ancestor still lands
+        gate.attestReflection(abi.encode(r), "");
+        assertEq(gate.lastReflectionBlockHash(), relay.at(33));
+    }
+
+    /// A fork that is still the relay's canonical chain after the whole dwell is accepted: only the relay's fork choice decides.
+    function test_aBlockThatStaysCanonicalForTheDwellSettles() public {
+        bytes32 forkHead = relay.fork(relay.at(39), 7, 9);
+        relay.setTip(forkHead);
+        gate.noteAnchor();
+        bytes32 anchor = gate.pendingAnchor();
+        vm.roll(block.number + gate.ANCHOR_DWELL() - 1);
+        gate.noteAnchor();
+        assertEq(gate.settledAnchor(), relay.at(33), "one block short of the dwell: not settled yet");
+        vm.roll(block.number + 1);
+        gate.noteAnchor();
+        assertEq(gate.settledAnchor(), anchor);
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), anchor, 100, 0);
+        gate.attestReflection(abi.encode(r), "");
+        assertEq(gate.lastReflectionBlockHash(), anchor);
+    }
+
+    /// Nobody can keep a pending anchor from ageing by noting again as the relay advances.
+    function test_theDwellClockCannotBeRestarted() public {
+        relay.setTip(relay.fork(relay.at(39), 1, 5)); // the honest chain grows one block: the matured anchor is block 34
+        gate.noteAnchor();
+        bytes32 pending = gate.pendingAnchor();
+        uint64 since = gate.pendingSince();
+        assertEq(pending, relay.at(34));
+        vm.roll(block.number + 10);
+        relay.setTip(relay.fork(relay.tip(), 1, 6)); // and another: the matured anchor is block 35
+        gate.noteAnchor();
+        assertEq(gate.pendingAnchor(), pending, "a later note does not replace a pending anchor that is still canonical");
+        assertEq(gate.pendingSince(), since);
+        vm.roll(since + gate.ANCHOR_DWELL());
+        gate.noteAnchor();
+        assertEq(gate.settledAnchor(), pending);
+        assertEq(gate.pendingAnchor(), relay.at(35));
+    }
+
+    /// A settled anchor the relay later orphans, or one that trails the matured anchor by more than a day, attests nothing.
+    function test_aSettledAnchorMustStayCanonicalAndRecent() public {
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        // reorg from block 30: the settled anchor (33) is no longer canonical
+        bytes32 head = relay.fork(relay.at(30), 20, 4);
+        relay.setTip(head);
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+        // the honest chain wins back; then it runs a day and a half ahead with nobody noting
+        relay.setTip(relay.fork(relay.at(39), 200, 8));
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+        _settle(gate); // renewed by a note pair
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    /// An attestation notes the matured anchor itself, so a relayer that attests regularly keeps the clock running.
+    function test_anAttestationNotesTheMaturedAnchor() public {
+        relay.setTip(relay.fork(relay.at(39), 3, 5));
+        assertEq(gate.pendingAnchor(), relay.at(33));
+        _attest(0); // lands against the settled block 33; the relay's matured anchor is now block 36
+        assertEq(gate.pendingAnchor(), relay.at(36));
+    }
+
+    // ───────── bounded ancestry steps and worst-case gas ─────────
+
+    function test_ancestryStepsCanBeBoundedAndStillArrive() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        vm.expectRevert(BridgeGate.ZeroSteps.selector);
+        g.advanceReflectionAncestry(0);
+        // 500 parents a call from block 4993 toward 2116: 2877 to go
+        g.advanceReflectionAncestry(500);
+        (, , bytes32 cur, bytes32 curAnchor) = g.ancestry();
+        assertEq(cur, r.at(4493));
+        assertEq(curAnchor, r.at(4993));
+        for (uint256 i; i < 5; ++i) {
+            g.advanceReflectionAncestry(500);
+        }
+        (bytes32 cp, bytes32 anchor,,) = g.ancestry();
+        assertEq(cp, r.at(2116), "the same checkpoint a full walk reaches");
+        assertEq(anchor, r.at(4993));
+        // a bound above the maximum is the maximum
+        (BridgeGate g2, MockGateRelay r2) = _laggingGate();
+        g2.advanceReflectionAncestry(type(uint256).max);
+        (,, cur,) = g2.ancestry();
+        assertEq(cur, r2.at(2977));
+    }
+
+    /// Worst cases the contract can be made to walk, measured (logged) against the 16,777,216 per-transaction cap.
+    function test_worstCaseWalksFitFarInsideThePerTransactionGasCap() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        uint256 g0 = gasleft();
+        g.advanceReflectionAncestry(); // 144 + 2016 parents
+        uint256 firstWalk = g0 - gasleft();
+        g0 = gasleft();
+        g.advanceReflectionAncestry(); // arrives and sets the checkpoint
+        uint256 secondWalk = g0 - gasleft();
+        // the deepest tip the checkpoint path can be made to check: 144 + 2016 parents to find it
+        BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("w"), r.at(100), r.at(100), 1, keccak256("pool-root"), keccak256("burn-root"), 0
+        );
+        g0 = gasleft();
+        g.attestReflection(abi.encode(p), "");
+        uint256 attest = g0 - gasleft();
+        emit log_named_uint("gas, advanceReflectionAncestry first walk (2016 steps)", firstWalk);
+        emit log_named_uint("gas, advanceReflectionAncestry arrival", secondWalk);
+        emit log_named_uint("gas, attestReflection, deepest checkpoint tip", attest);
+        assertLt(firstWalk, 12_000_000);
+        assertLt(secondWalk, 12_000_000);
+        assertLt(attest, 12_000_000);
     }
 
     // ───────── bridgeMint ─────────
@@ -666,6 +841,77 @@ contract BridgeGateTest is Test {
         gate.bridgeMint(good, "", _memos(1)); // and the untouched proof still works
     }
 
+    // ───────── memo binding ─────────
+
+    function _memo(uint8 fill) internal pure returns (bytes memory m) {
+        m = new bytes(1152);
+        for (uint256 i; i < 1152; ++i) {
+            m[i] = bytes1(fill);
+        }
+    }
+
+    function _oneMemo(bytes memory memo) internal pure returns (bytes[] memory b) {
+        b = new bytes[](1);
+        b[0] = memo;
+    }
+
+    /// The memo the burn committed is the only one the gate hands to the pool: it reaches the pool event untouched.
+    function test_mintPassesTheCommittedMemoToThePool() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        bytes memory memo = _memo(0x5a);
+        bytes memory pv = _mintPV(_one(_mintWithMemo(ethId, keccak256("burn-m1"), 1e7, 0, 790, memo)));
+        vm.recordLogs();
+        gate.bridgeMint(pv, "", _oneMemo(memo));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bool seen;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(pool) && logs[i].topics[0] == ShieldedPoolV2.Shielded.selector) {
+                (,,,, bytes memory got) = abi.decode(logs[i].data, (uint256, uint256, uint64, uint256, bytes));
+                assertEq(keccak256(got), keccak256(memo));
+                seen = true;
+            }
+        }
+        assertTrue(seen);
+    }
+
+    /// A submitter who copies the proof but drops the memo (to save calldata, or to snipe the fee) is refused, and so is one who swaps it.
+    function test_mintRefusesAStrippedOrSwappedMemo() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        bytes memory memo = _memo(0x5a);
+        bytes memory pv = _mintPV(_one(_mintWithMemo(ethId, keccak256("burn-m2"), 1e7, 1e6, 791, memo)));
+        vm.prank(relayer);
+        vm.expectRevert(BridgeGate.BadMemo.selector);
+        gate.bridgeMint(pv, "", _memos(1)); // stripped to empty
+        vm.prank(relayer);
+        vm.expectRevert(BridgeGate.BadMemo.selector);
+        gate.bridgeMint(pv, "", _oneMemo(_memo(0x5b))); // a different memo of the right length
+        assertFalse(gate.minted(keccak256("burn-m2")));
+        assertEq(relayer.balance, 0);
+        vm.prank(relayer);
+        gate.bridgeMint(pv, "", _oneMemo(memo)); // the committed memo still lands
+        assertTrue(gate.minted(keccak256("burn-m2")));
+    }
+
+    /// A burn that committed an empty memo cannot have one attached either.
+    function test_mintRefusesAMemoThatWasNotCommitted() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        bytes memory pv = _mintPV(_one(_mint(ethId, keccak256("burn-m3"), 1e7, 0, 792)));
+        vm.expectRevert(BridgeGate.BadMemo.selector);
+        gate.bridgeMint(pv, "", _oneMemo(_memo(0x01)));
+        gate.bridgeMint(pv, "", _memos(1));
+    }
+
+    /// TODO(memo-hash guest vectors): once the Rust guest commits the memo hash inside the burn's destination commitment it writes
+    /// /private/tmp/claude-501/s/025202951695/scratchpad/mint-vectors-memohash.json. Copy that file into test/fixtures/ (never hand-copy
+    /// the hex), allow the read, and replace this skip with a decode of the real mint public values plus a check that
+    /// keccak256(memo) equals each mint's memoHash.
+    function test_TODO_mintVectorsFromTheMemoHashGuest() public {
+        vm.skip(true, "waiting for the Rust guest's memo-hash vectors");
+    }
+
     function test_failedMintLeavesNoTrace() public {
         _out(ETH, 11, 1e8);
         _attest(1);
@@ -694,6 +940,8 @@ contract BridgeGateTest is Test {
 
     /// The Rust mint guest commits these exact bytes (generated by `cxfer-core`'s `the_public_values_encoding_is_the_solidity_abi_layout`
     /// into test/fixtures/mint-pv.hex, never hand-copied). The gate must decode them to the same values.
+    /// NOTE: the file now holds the six-field layout (memoHash last), re-encoded from the earlier guest output with `cast abi-encode`
+    /// and two memo hashes added, until the guest's own test rewrites it; the decode and the byte-identical re-encode are what is checked.
     function test_mintPublicValuesFromTheGuestEncoderDecode() public view {
         bytes memory raw = vm.parseBytes(string.concat("0x", vm.readFile("test/fixtures/mint-pv.hex")));
         BridgeGate.MintPV memory p = abi.decode(raw, (BridgeGate.MintPV));
@@ -710,14 +958,18 @@ contract BridgeGateTest is Test {
         assertEq(p.mints[1].unitsOut, 7);
         assertEq(p.mints[1].fee, 0);
         assertEq(p.mints[1].inner, uint256(0x0606060606060606060606060606060606060606060606060606060606060606));
+        assertEq(p.mints[0].memoHash, bytes32(hex"0707070707070707070707070707070707070707070707070707070707070707"));
+        assertEq(p.mints[1].memoHash, keccak256(""), "an empty memo hashes to keccak256 of nothing");
         // and re-encoding is byte-identical (no trailing or padded-differently words)
         assertEq(abi.encode(p), raw);
     }
 
-    /// REAL guest outputs from the Rust round trip (cross-out mint -> burn -> mint proof), generated by
+    /// Guest outputs from the Rust round trip (cross-out mint -> burn -> mint proof), generated by
     /// `cxfer-core`'s `the_whole_round_trip_...` test into test/fixtures/{relay-pv,mint-pv-roundtrip}.hex, never hand-copied.
     /// The gate's structs must decode both, the chain binding must be the gate's own formula, and the mint proof's roots must
     /// be exactly the roots the relay proof committed (the two checks `bridgeMint` makes on-chain against attested state).
+    /// NOTE: relay-pv.hex is guest output. mint-pv-roundtrip.hex is the earlier guest output re-encoded (`cast abi-encode`) into the
+    /// six-field layout with memoHash = keccak256(""), a stand-in until the guest's own test rewrites it with the real burn id and roots.
     function test_roundTripPublicValuesFromTheRustGuestsDecodeAndAgree() public view {
         BridgeGate.ReflectionPV memory r = abi.decode(
             vm.parseBytes(string.concat("0x", vm.readFile("test/fixtures/relay-pv.hex"))), (BridgeGate.ReflectionPV)

@@ -29,7 +29,8 @@ interface IGateRelay {
 ///
 ///         `attestReflection` advances the Bitcoin state the mints are proven against: an SP1 proof from the relay
 ///         guest, chained digest to digest, anchored to the header relay's canonical chain `REFLECTION_CONFIRMATIONS`
-///         deep. A lane that falls more than REFLECTION_MAX_LAG blocks behind recovers through
+///         deep and only to a block that has stood there for `ANCHOR_DWELL` Ethereum blocks (`noteAnchor`), so a fork
+///         the relay briefly adopts cannot be attested in the same transaction that put it there. A lane that falls more than REFLECTION_MAX_LAG blocks behind recovers through
 ///         `advanceReflectionAncestry` (ported from v1's `advanceAncestry`), so a lagging lane never halts for good.
 contract BridgeGate {
     using SafeTransferLib for address;
@@ -42,7 +43,7 @@ contract BridgeGate {
         bytes32 priorDigest; // must equal knownReflectionDigest
         bytes32 newDigest;
         bytes32 bitcoinPrevHash; // must equal lastReflectionBlockHash
-        bytes32 bitcoinTipHash; // must be the matured relay anchor or an ancestor within REFLECTION_MAX_LAG
+        bytes32 bitcoinTipHash; // must be the settled relay anchor or an ancestor within REFLECTION_MAX_LAG
         uint64 bitcoinHeight;
         bytes32 bitcoinPoolRoot; // marked canonical: a mint proves burned-note membership against a known pool root
         bytes32 bitcoinBurnRoot; // the bridge-burn set a mint proves membership against
@@ -55,6 +56,7 @@ contract BridgeGate {
         uint64 unitsOut; // units shielded into the pool
         uint64 fee; // units paid to the submitter (pinned by the burner through destCommitment)
         uint256 inner; // the pool note's secret commitment (below R; the pool re-checks)
+        bytes32 memoHash; // keccak256 of the pool memo that must travel with the note (the burner pins it through destCommitment)
     }
 
     struct MintPV {
@@ -82,6 +84,11 @@ contract BridgeGate {
     /// How far below the matured anchor a batch tip may sit (about two weeks of Bitcoin blocks).
     uint256 public constant REFLECTION_MAX_LAG = 2016;
     uint256 public constant MAX_REFLECTION_CONFIRMATIONS = 144;
+    /// Ethereum blocks (about twenty minutes) a matured anchor must stand on the relay's canonical chain before a batch may
+    /// anchor to it: the window in which anyone can put the heavier honest chain on the relay if a fork got there first.
+    uint256 public constant ANCHOR_DWELL = 100;
+    /// How far (in Bitcoin blocks, a day) the settled anchor may trail the matured one. Past it a `noteAnchor` pair renews it.
+    uint256 public constant ANCHOR_MAX_AGE = 144;
 
     // ─────────────────────────── immutables ───────────────────────────
 
@@ -122,6 +129,14 @@ contract BridgeGate {
     mapping(bytes32 => bool) public knownBurnRoot;
     /// cross-outs the latest attested reflection covers. Only claims below this have been folded into the Bitcoin pool.
     uint64 public attestedCrossOutCount;
+    /// The anchor batches are checked against: a matured relay anchor that stood on the canonical chain for ANCHOR_DWELL
+    /// Ethereum blocks (the genesis anchor until the first `noteAnchor` pair). It counts only while it is still the
+    /// matured anchor or an ancestor of it within ANCHOR_MAX_AGE.
+    bytes32 public settledAnchor;
+    /// The matured anchor waiting out its dwell, and the Ethereum block it was first seen at. Nothing replaces it while it
+    /// waits on the canonical chain, so a caller cannot restart its clock.
+    bytes32 public pendingAnchor;
+    uint64 public pendingSince;
 
     bool transient _locked;
 
@@ -131,6 +146,8 @@ contract BridgeGate {
     event CrossOutRecorded(bytes32 indexed claimId, bytes32 destCommitment, bytes32 indexed bridgeId, uint64 units);
     event Minted(bytes32 indexed burnId, bytes32 indexed bridgeId, uint64 unitsOut, uint64 fee, uint256 inner);
     event ReflectionAttested(bytes32 newDigest, uint64 bitcoinHeight, bytes32 tip);
+    event AnchorNoted(bytes32 indexed anchor);
+    event AnchorSettled(bytes32 indexed anchor);
 
     error Locked();
     error ZeroAddress();
@@ -154,6 +171,8 @@ contract BridgeGate {
     error AlreadyMinted();
     error InsufficientEscrow();
     error BadMemos();
+    error BadMemo();
+    error ZeroSteps();
 
     modifier locked() {
         if (_locked) revert Locked();
@@ -186,6 +205,7 @@ contract BridgeGate {
         CHAIN_BINDING = keccak256(abi.encodePacked(block.chainid, address(this)));
         lastReflectionBlockHash = genesisAnchor_;
         knownReflectionDigest = genesisDigest_;
+        settledAnchor = genesisAnchor_;
     }
 
     /// The pool pays exits (ETH) and nothing else may send ETH here.
@@ -258,7 +278,8 @@ contract BridgeGate {
         // landed since are not in it. It covers a prefix of the log: never fewer than the last attestation (the lane
         // does not go backwards) and never more than exist.
         if (r.crossOutCount < attestedCrossOutCount || r.crossOutCount > crossOutCount) revert CrossOutCountMismatch();
-        _anchor(r.bitcoinPrevHash, r.bitcoinTipHash);
+        bytes32 matured = _maturedAnchor();
+        _anchor(r.bitcoinPrevHash, r.bitcoinTipHash, _settledAnchor(matured));
 
         lastReflectionBlockHash = r.bitcoinTipHash;
         lastRelayHeight = r.bitcoinHeight;
@@ -268,64 +289,106 @@ contract BridgeGate {
         attestedCrossOutCount = r.crossOutCount;
         knownReflectionDigest = r.newDigest;
         emit ReflectionAttested(r.newDigest, r.bitcoinHeight, r.bitcoinTipHash);
+        _note(matured);
+    }
+
+    /// @notice Starts, or completes, the dwell of the relay's current matured anchor. Permissionless and idempotent: the
+    ///         first call records the anchor and the Ethereum block it was seen at; a later call, once ANCHOR_DWELL
+    ///         blocks have passed with that anchor still on the canonical chain, settles it. A pending anchor the relay
+    ///         has since orphaned (or that trails the matured one by more than ANCHOR_MAX_AGE) is dropped and the current one
+    ///         starts over. Every attestation also calls this.
+    function noteAnchor() external {
+        _note(_maturedAnchor());
+    }
+
+    function _note(bytes32 matured) internal {
+        bytes32 p = pendingAnchor;
+        if (p != 0 && _isAncestorWithin(p, matured, ANCHOR_MAX_AGE)) {
+            if (block.number < uint256(pendingSince) + ANCHOR_DWELL) return;
+            settledAnchor = p;
+            emit AnchorSettled(p);
+        }
+        if (p != matured) {
+            pendingAnchor = matured;
+            pendingSince = uint64(block.number);
+            emit AnchorNoted(matured);
+        }
+    }
+
+    /// The settled anchor, valid only while it is still the matured anchor or an ancestor of it within ANCHOR_MAX_AGE.
+    function _settledAnchor(bytes32 matured) internal view returns (bytes32 s) {
+        s = settledAnchor;
+        if (!_isAncestorWithin(s, matured, ANCHOR_MAX_AGE)) revert UnanchoredReflection();
     }
 
     /// Anchors a reflection batch to canonical Bitcoin. Two independent gates:
     ///   * CONTINUITY: `prev` must equal the last attested tip EXACTLY. This is the append-only cursor: no skipping,
     ///     reordering or replay.
-    ///   * CANONICALITY + MATURITY: `tip` must be the matured relay anchor (the relay tip walked back
-    ///     REFLECTION_CONFIRMATIONS) or an ancestor of it within REFLECTION_MAX_LAG, so only the relay's own fork
-    ///     choice decides which chain is canonical and every folded effect is buried. A lane further behind
-    ///     anchors to the recovery checkpoint instead (see `advanceReflectionAncestry`).
-    function _anchor(bytes32 prev, bytes32 tip) internal view {
+    ///   * CANONICALITY + MATURITY + DWELL: `tip` must be the settled anchor (a matured relay anchor, the relay tip walked
+    ///     back REFLECTION_CONFIRMATIONS, that has stood on the canonical chain for ANCHOR_DWELL Ethereum blocks) or an
+    ///     ancestor of it within REFLECTION_MAX_LAG, so only the relay's own fork choice decides which chain is
+    ///     canonical, every folded effect is buried, and a fork the relay adopted a moment ago is never attestable.
+    ///     A lane further behind anchors to the recovery checkpoint instead (see `advanceReflectionAncestry`).
+    function _anchor(bytes32 prev, bytes32 tip, bytes32 settled) internal view {
         if (prev != lastReflectionBlockHash || tip == 0) revert UnanchoredReflection();
-        bytes32 matured = _maturedAnchor();
         bytes32 checkpoint = ancestry.checkpoint;
         if (checkpoint == 0) {
-            if (_isAnchorOrAncestor(tip, matured)) return;
+            if (_isAnchorOrAncestor(tip, settled)) return;
             revert UnanchoredReflection();
         }
         // With a checkpoint set, heights pick the one walk that can succeed, so a recovering attest never pays for
         // a bounded walk that was always going to miss.
-        uint256 hMatured = HEADER_RELAY.blockHeight(matured);
+        uint256 hSettled = HEADER_RELAY.blockHeight(settled);
         uint256 hTip = HEADER_RELAY.blockHeight(tip);
         if (hTip == 0) revert UnanchoredReflection();
-        if (_within(hTip, hMatured)) {
-            if (_isAnchorOrAncestor(tip, matured)) return;
+        if (_within(hTip, hSettled)) {
+            if (_isAnchorOrAncestor(tip, settled)) return;
             revert UnanchoredReflection();
         }
         bytes32 anchor = ancestry.anchor;
         if (
-            _within(hTip, HEADER_RELAY.blockHeight(checkpoint)) && _within(HEADER_RELAY.blockHeight(anchor), hMatured)
-                && _isAnchorOrAncestor(anchor, matured) && _isAnchorOrAncestor(tip, checkpoint)
+            _within(hTip, HEADER_RELAY.blockHeight(checkpoint)) && _within(HEADER_RELAY.blockHeight(anchor), hSettled)
+                && _isAnchorOrAncestor(anchor, settled) && _isAnchorOrAncestor(tip, checkpoint)
         ) return;
         revert UnanchoredReflection();
     }
 
-    /// @notice Recovery for a lane more than REFLECTION_MAX_LAG blocks behind the matured anchor, where a batch from
+    /// @notice Recovery for a lane more than REFLECTION_MAX_LAG blocks behind the settled anchor, where a batch from
     ///         the last reflected block could otherwise land only by spanning the whole excess in one proof. The
     ///         checkpoint is the canonical block at height(lastReflected) + REFLECTION_MAX_LAG, the deepest one a
     ///         batch starting there can still reach, and batch tips are checked against it instead of the anchor.
-    ///         Each call walks at most REFLECTION_MAX_LAG parents from the matured anchor toward that height, keeping
+    ///         Each call walks at most REFLECTION_MAX_LAG parents from the settled anchor toward that height, keeping
     ///         its progress in `cursor`, and promotes the block it reaches to the checkpoint only on arrival, so the
     ///         usable checkpoint changes only to the best one for the lane's position and a caller can never swap it
     ///         for a worse one. The target is fixed by chain state, so any caller moves the walk the same way.
-    ///         Canonicality is unchanged: every step is a parent walk from a matured anchor, and a checkpoint or
-    ///         cursor counts only while that anchor is still the matured anchor or an ancestor of it. Permissionless.
+    ///         Canonicality is unchanged: every step is a parent walk from a settled anchor, and a checkpoint or
+    ///         cursor counts only while that anchor is still the settled anchor or an ancestor of it. Permissionless.
     function advanceReflectionAncestry() external {
+        _advanceAncestry(REFLECTION_MAX_LAG);
+    }
+
+    /// @notice The same walk, taking at most `maxSteps` (1..REFLECTION_MAX_LAG) parents this call, for a caller who wants
+    ///         a cheaper transaction (the full walk reads about two thousand relay slots). The target is fixed by chain
+    ///         state and the cursor keeps the progress, so smaller steps only take more calls to arrive at the same place.
+    function advanceReflectionAncestry(uint256 maxSteps) external {
+        if (maxSteps == 0) revert ZeroSteps();
+        _advanceAncestry(maxSteps > REFLECTION_MAX_LAG ? REFLECTION_MAX_LAG : maxSteps);
+    }
+
+    function _advanceAncestry(uint256 maxSteps) internal {
         uint256 lastHeight = HEADER_RELAY.blockHeight(lastReflectionBlockHash);
         if (lastHeight == 0) revert UnanchoredReflection();
         uint256 target = lastHeight + REFLECTION_MAX_LAG;
-        bytes32 matured = _maturedAnchor();
-        uint256 maturedHeight = HEADER_RELAY.blockHeight(matured);
+        bytes32 settled = _settledAnchor(_maturedAnchor());
+        uint256 settledHeight = HEADER_RELAY.blockHeight(settled);
         (bytes32 walk, bytes32 anchor) = (ancestry.cursor, ancestry.cursorAnchor);
         if (
             walk == 0 || HEADER_RELAY.blockHeight(walk) < target
-                || !_within(HEADER_RELAY.blockHeight(anchor), maturedHeight) || !_isAnchorOrAncestor(anchor, matured)
-        ) (walk, anchor) = (matured, matured);
+                || !_within(HEADER_RELAY.blockHeight(anchor), settledHeight) || !_isAnchorOrAncestor(anchor, settled)
+        ) (walk, anchor) = (settled, settled);
         uint256 height = HEADER_RELAY.blockHeight(walk);
         uint256 steps = height > target ? height - target : 0;
-        if (steps > REFLECTION_MAX_LAG) steps = REFLECTION_MAX_LAG;
+        if (steps > maxSteps) steps = maxSteps;
         for (uint256 i; i < steps; ++i) {
             walk = HEADER_RELAY.blockParent(walk);
             if (walk == 0) revert UnanchoredReflection();
@@ -352,14 +415,18 @@ contract BridgeGate {
         if (matured == 0) revert UnanchoredReflection();
     }
 
-    /// True iff `h == anchor` or `h` is within REFLECTION_MAX_LAG parents of `anchor`. The walk only descends the
-    /// relay's canonical chain, so an orphaned block is never reachable however large the bound is, and a block at or
-    /// above `anchor` is never reachable at all, which keeps the maturity (upper) bound absolute.
     function _isAnchorOrAncestor(bytes32 h, bytes32 anchor) internal view returns (bool) {
+        return _isAncestorWithin(h, anchor, REFLECTION_MAX_LAG);
+    }
+
+    /// True iff `h == anchor` or `h` is within `limit` parents of `anchor`. The walk only descends the relay's canonical
+    /// chain, so an orphaned block is never reachable however large the bound is, and a block at or above `anchor` is
+    /// never reachable at all, which keeps the maturity (upper) bound absolute.
+    function _isAncestorWithin(bytes32 h, bytes32 anchor, uint256 limit) internal view returns (bool) {
         if (h == 0) return false;
         if (h == anchor) return true;
         bytes32 walk = anchor;
-        for (uint256 i; i < REFLECTION_MAX_LAG; ++i) {
+        for (uint256 i; i < limit; ++i) {
             walk = HEADER_RELAY.blockParent(walk);
             if (walk == 0) return false;
             if (walk == h) return true;
@@ -369,8 +436,10 @@ contract BridgeGate {
 
     // ─────────────────────────── Bitcoin -> ETH ───────────────────────────
 
-    /// @notice Mints private notes for Bitcoin burns. `memos[i]` is the pool memo for `mints[i]` (empty or MEMO_BYTES).
-    ///         Anyone may submit; the proof fixes the destination note, and the burner fixes the fee.
+    /// @notice Mints private notes for Bitcoin burns. `memos[i]` is the pool memo for `mints[i]` (empty or MEMO_BYTES) and
+    ///         must hash to the `memoHash` the burn committed, so a submitter can neither strip nor swap the memo that
+    ///         lets the recipient find and spend the note. Anyone may submit; the proof fixes the destination note and
+    ///         the memo, and the burner fixes the fee.
     function bridgeMint(bytes calldata publicValues, bytes calldata proof, bytes[] calldata memos) external locked {
         SP1_VERIFIER.verifyProof(MINT_VKEY, publicValues, proof);
         MintPV memory p = abi.decode(publicValues, (MintPV));
@@ -382,6 +451,7 @@ contract BridgeGate {
 
         for (uint256 i; i < p.mints.length; ++i) {
             Mint memory m = p.mints[i];
+            if (keccak256(memos[i]) != m.memoHash) revert BadMemo();
             if (minted[m.burnId]) revert AlreadyMinted();
             minted[m.burnId] = true;
             if (m.unitsOut == 0) revert ZeroUnits();
