@@ -29,7 +29,7 @@ const caller = ({ booked = NONE, final = booked, locks = lock(), supply = 0n, ba
     const selector = data.slice(2, 10);
     const answers = {
       [SELECTOR.size]: word(SIZE), [SELECTOR.token]: word(TOKEN), [SELECTOR.poolLocks]: word(GATE),
-      [SELECTOR.relay]: word(RELAY), [SELECTOR.curator]: word(OTHER),
+      [SELECTOR.relay]: word(RELAY),
       [SELECTOR.bookedBy]: word(tag === 'finalized' ? final : booked),
       [SELECTOR.locks]: locks.replace(/^0x/, ''), [SELECTOR.totalSupply]: word(supply), [SELECTOR.balanceOf]: word(balance),
     };

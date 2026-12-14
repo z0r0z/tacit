@@ -6,14 +6,14 @@ export const SELECTOR = {
   locks: 'ed5e8437', advanceTip: 'b09e9e05', tipHeight: '1fd4827a', tip: '2755cd2d', blockHeight: '59a53331',
   initTestnetGenesis: 'adb2360e',
   // PraxisPool
-  list: '13d49a8b', book: '67cdfcaa', bookedBy: '8a1964b5', deposit: '197e9c95', redeem: 'b31597ad', poolLocks: 'f557ab03', size: '949d225d',
-  totalSupply: '18160ddd', balanceOf: '70a08231', curator: 'e66f53b7', relay: 'b59589d1',
+  book: '67cdfcaa', bookedBy: '8a1964b5', deposit: '197e9c95', redeem: 'b31597ad', poolLocks: 'f557ab03', size: '949d225d',
+  totalSupply: '18160ddd', balanceOf: '70a08231', relay: 'b59589d1',
   // the open-listing pool (praxis/DESIGN-open-listing.md): makers share, anyone lists by seed
   share: '8f765dbe', listSeed: 'eb8f70fb', header: '24e3047b', gateValues: '0bacc524', gateDigest: 'ef43d3b5', proofNonce: '003caae5',
   redeemKeyOf: '6fb0e625', seedOf: '6deec857', shareCount: 'e1cbca69', makers: '33f02fa2', makerCount: '471e2414', gateVkey: 'a3d4d7d1',
   outputKeyOf: '256ce221',
   // depth and wait fixed at deploy on PraxisLocks (praxis/sol/src/PraxisLocks.sol), and the pool's booking window and dates
-  confirmations: '0438b0a4', delay: '69b41170', reserver: '06198f6a', seenAt: '8a6acff3', note: '4bc007c3', advance: '8227531f',
+  confirmations: '0438b0a4', delay: '69b41170', reserver: '06198f6a', seenAt: '8a6acff3', note: '9c546a64', advance: 'b5183257',
   bookedAt: '1d3b7b0f', listClose: '68562c50', redeemClose: '87a7bcfa', perDay: '959cf2ac',
   // the pool's canonical token
   token: 'fc0c546a', minter: 'fe6d8124', decimals: '313ce567',
@@ -76,8 +76,6 @@ const shown = (selector, c) => encodeCall(selector, [
 export const claimData = (c) => shown(SELECTOR.claim, c);
 // the pool takes the same proof of a payment
 export const depositData = (c) => shown(SELECTOR.deposit, c);
-// the curator's list, on a pool deployed before open listing
-export const listData = (outputKey) => encodeCall(SELECTOR.list, [['bytes32', outputKey]]);
 // open listing: a maker's share (an outputKey of 0 leaves the listing to `list`), and the listing anyone may send
 export const shareData = ({ seed, point, proof, uri, outputKey = '0'.repeat(64) }) =>
   encodeCall(SELECTOR.share, [['bytes32', seed], ['bytes', point], ['bytes', proof], ['string', uri], ['bytes32', outputKey]]);
@@ -220,7 +218,7 @@ export async function headerBatches({ chain, above, to }) {
  * relay: { tipHeight(): Promise<number>, knows(hashInternal): Promise<boolean> }
  * Returns { wait } while the payment lacks blocks, else { advances: [headers], claim } where each of `advances`
  * is sent first with advanceTip and `claim` is the argument of claimData. `prefix` is the two script bytes before the
- * lock's name: '5120' for a taproot lock, '0020' for a P2WSH one (PraxisWshLocks).
+ * lock's name: '5120', a taproot lock.
  */
 export async function claimPlan({ chain, relay, txid, outputKey, confirmations = CONFIRMATIONS, prefix = '5120' }) {
   const key = fixed(outputKey);
@@ -241,6 +239,9 @@ export async function claimPlan({ chain, relay, txid, outputKey, confirmations =
   if (proof.block_height !== height) throw new Error('the payment moved to another block, try again');
   return {
     advances: advances.slice(0, -1),
+    // the height of the first header of the first batch, and the batch size: the locks contract notes headers by height
+    advancesFrom: from + 1,
+    batch: BATCH,
     claim: {
       outputKey: key,
       newHeaders: advances.at(-1) || '',

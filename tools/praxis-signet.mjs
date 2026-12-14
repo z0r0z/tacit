@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Bitcoin end of a one-share Praxis lock (praxis/) on signet.
 //
-//   check <header file> <share file>           verify the share's signature and print the lock's address and output key
+//   check <header file> <share file>           verify the share's signature (it names its maker) and print the lock's address and output key
 //   fund  <share file> <sats> [--send]         pay the lock
 //         with --gate <PraxisLocks> --account <your address> [--rpc <url>]: it pays only a lock that account's
 //         reservation holds in a finalized Sepolia block, with no claim moved on or burned. --no-claim skips the
@@ -9,7 +9,6 @@
 //         with --pool <PraxisPool> --account <your address> [--rpc <url>]: a deposit. It pays only a lock that account
 //         booked in a finalized block, that has not minted or already been paid, with the pool's size.
 //   spend <share file> <key file> [--send]     spend the lock back with the opened key
-//   fund-wsh <0020 script pubkey> <sats> [--send]   pay a seed lock's PQSB P2WSH output (praxis/pqsb/); prints the hex
 //   broadcast <hex file> [--send]               send a transaction made elsewhere (a PQSB spend)
 //
 // Common: --key <file holding the hex private key of the paying and receiving signet wallet>
@@ -40,12 +39,16 @@ export function schnorrVerify(sig, msg, xonly) {
   return rb[0] === 2 && bytesToHex(rb.slice(1)) === bytesToHex(r);
 }
 
+// a share file is three lines: the point (33 bytes), the proof of possession (64) and the maker's address (20), in hex
 export function readShare(path) {
-  const [point, proof] = readFileSync(path, 'utf8').trim().split('\n');
-  return { point: hexToBytes(point), proof: hexToBytes(proof) };
+  const [point, proof, maker] = readFileSync(path, 'utf8').trim().split('\n');
+  return { point: hexToBytes(point), proof: hexToBytes(proof), maker: maker ? hexToBytes(maker.replace(/^0x/, '')) : undefined };
 }
-export const verifyShare = (header, { point, proof }) =>
-  schnorrVerify(proof, sha256(concatBytes(new TextEncoder().encode('tacit-praxis/share/v1'), header, point)), point.slice(1));
+// the proof signs sha256("tacit-praxis/share/v2" || header || maker || point): it is the maker's alone
+export function verifyShare(header, { point, proof, maker }) {
+  if (!maker || maker.length !== 20) throw new Error('a share needs its maker: 20 bytes');
+  return schnorrVerify(proof, sha256(concatBytes(new TextEncoder().encode('tacit-praxis/share/v2'), header, maker, point)), point.slice(1));
+}
 
 // BIP-86 style: the lock's point is the internal key, no script tree
 export function lockOutput(prims, point) {
@@ -187,28 +190,11 @@ async function main() {
     tx.inputs[0].witness = prims.signTaprootKeypathInput(tx, 0, [{ value: u.value, script: lock.script }], priv);
     console.log(`spend ${u.value} sats from ${lock.address} back to ${home}, fee ${fee}`);
     await finish(tx);
-  } else if (cmd === 'fund-wsh') {
-    // a seed lock's PQSB output (praxis/pqsb/seedlock.py): pay `0020 || sha256(witness script)`, which names no key
-    const spk = hexToBytes(a[0].replace(/^0x/, '')), sats = Number(a[1]);
-    if (spk.length !== 34 || spk[0] !== 0 || spk[1] !== 32) throw new Error('a P2WSH script pubkey is 0020 and 32 bytes');
-    if (!Number.isInteger(sats) || sats < 1000 || sats > 20000) throw new Error('between 1000 and 20000 sats');
-    const utxos = (await prims.getUtxos(home)).sort((x, y) => y.value - x.value);
-    const rate = await prims.getFeeRate();
-    const picked = []; let total = 0, fee = 0;
-    for (const u of utxos) { picked.push(u); total += u.value; fee = prims.feeFor(prims.estCommitVb(picked.length), rate); if (total >= sats + fee + 546) break; }
-    if (total < sats + fee + 546) throw new Error(`not enough: ${total} sats`);
-    const tx = { version: 2, locktime: 0,
-      inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, sequence: 0xfffffffd })),
-      outputs: [{ value: sats, script: spk }, { value: total - sats - fee, script: homeScript }] };
-    picked.forEach((u, i) => { tx.inputs[i].witness = prims.signP2wpkhInput(tx, i, u.value); });
-    console.log(`fund the P2WSH output ${a[0]} with ${sats} sats (vout 0), fee ${fee}, change ${total - sats - fee} to ${home}`);
-    console.log('hex', bytesToHex(prims.serializeTx(tx)));
-    await finish(tx);
   } else if (cmd === 'broadcast') {
     // a transaction made elsewhere (a PQSB spend from `qsb2 p2wsh spend`)
     const hex = readFileSync(a[0], 'utf8').trim();
     if (!/^[0-9a-f]+$/i.test(hex)) throw new Error('the file holds no transaction hex');
     if (send) { const txid = await prims.broadcast(hex); console.log('sent', txid || ''); } else console.log(`${hex.length / 2} bytes, not sent (add --send)`);
-  } else throw new Error('check | fund | spend | fund-wsh | broadcast');
+  } else throw new Error('check | fund | spend | broadcast');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(e => { console.error(e.message); process.exit(1); });

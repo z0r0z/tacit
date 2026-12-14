@@ -12,28 +12,27 @@
 //           DELAY, so that the headers are noted and their wait starts
 //   publish --gate 0x.. --output-key <32 bytes> --header <hex> --shares <hex> --uri <text>
 //   reserve --gate 0x.. --output-key <32 bytes>
-//   claim   --gate 0x.. --output-key <32 bytes> --txid <signet txid> [--wsh: a P2WSH lock, the key its script's hash]
+//   claim   --gate 0x.. --output-key <32 bytes> --txid <signet txid>
 //   burn    --gate 0x.. --output-key <32 bytes> --redeem <32 bytes>
 //   state   --gate 0x.. --output-key <32 bytes>
 //
 // The pool over the locks (praxis/sol/src/PraxisPool.sol):
 //   pool-deploy  --pool-artifact <forge json> --factory <CanonicalAssetFactory> --gate 0x..
-//                --makers 0x..,0x.. --gate-vkey <32 bytes> --words <9 numbers, comma-separated>   (open listing)
-//                or --curator 0x..                                       (a pool from before open listing)
+//                --makers 0x..,0x.. --gate-vkey <32 bytes> --words <9 numbers, comma-separated>
 //                [--size <sats, 10000>] [--salt <32 bytes>] [--etch-first <the pool's token symbol>: a canonical
 //                factory's token in a transaction of its own first, as a pool and that token pass the per-transaction gas cap]
-//                --list-close <unix time> --horizon <unix time> --per-day <deposits>: the open pool's dates and cap
+//                --list-close <unix time> --horizon <unix time> --per-day <deposits>: the pool's dates and cap (horizon is at least
+//                67 days after list-close: 7 days to deposit, 30 to redeem, 30 before the horizon)
 //                --new-locks --relay 0x.. --locks-artifact <forge json> [--confirmations n] [--delay blocks]: first make
 //                the pool its own locks contract, on which only the pool reserves (--gate is then not given)
 //   pool-header  --pool 0x.. --seed <32 bytes>       the header every maker of that seed encrypts to, and its five inputs
 //   pool-share   --pool 0x.. --seed <32 bytes> --point <33 bytes> --proof <64 bytes> --uri <text> [--output-key <32 bytes>]
-//                (a maker; the last maker's share lists the lock when it names the key)
+//                (a maker, which is the account of --key: the proof must be that account's, `praxis share <maker>`;
+//                the last maker's share lists the lock when it names the key)
 //   pool-list    --pool 0x.. --seed <32 bytes> --output-key <32 bytes>  (anyone, once every maker shared)
-//                without --seed: the curator's list on a pool from before open listing
 //   pool-book    --pool 0x.. --output-key <32 bytes>                     (the depositor, before paying; run advance
 //                first: the booking's payment window starts at the relay's tip)
 //   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account that booked)
-//                (claim, pool-deposit, pool-list and pool-redeem take --wsh for a P2WSH lock: PraxisSeedPool)
 //   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>
 //   pool-state   --pool 0x.. [--of 0x..] [--output-key <32 bytes>]
 //
@@ -45,7 +44,7 @@ import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes, concatBytes } f
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import {
   SELECTOR, encodeCall, reverseHex, reserveData, burnData, advanceData, publishData, claimData, claimPlan, parseLock, esplora,
-  sharedHeight, headerBatches, depositData, listData, bookData, redeemData, relayView as relayViewOf,
+  sharedHeight, headerBatches, depositData, bookData, redeemData, relayView as relayViewOf,
   shareData, listSeedData, headerData, returnedBytes, witnessAddress,
 } from '../dapp/praxis/signet/gate.js';
 import { taprootAddress, verifyShare } from './praxis-signet.mjs';
@@ -199,16 +198,19 @@ async function show(label, to, data, gate) {
   const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key'), prefix: PREFIX, confirmations });
   if (plan.wait) { console.log(`the payment needs ${plan.wait} more block(s)`); process.exitCode = 2; return; }
   // with a wait, every header goes in ahead of the claim, noted: headers the claim brings along would not count yet
-  const batches = delay ? [...plan.advances, plan.claim.newHeaders].filter(Boolean) : plan.advances;
+  const batches = delay ? [...plan.advances, plan.claim.newHeaders] : plan.advances;
   if (delay) plan.claim.newHeaders = '';
-  for (const headers of batches) await send('headers', delay ? gate : relay, delay ? noteData('advance', headers) : advanceData(headers));
+  for (const [i, headers] of batches.entries()) {
+    if (!headers) continue;
+    await send('headers', delay ? gate : relay, delay ? noteData('advance', headers, plan.advancesFrom + i * plan.batch) : advanceData(headers));
+  }
   if (delay) {
     // the confirming header, the `confirmations`-th on the payment's, must have been noted `delay` blocks before
     const confirming = plan.claim.headers.replace(/^0x/, '').slice(160 * confirmations, 160 * (confirmations + 1));
     const hash = bytesToHex(sha256(sha256(hexToBytes(confirming))));
     let seen = BigInt(await call(gate, encodeCall(SELECTOR.seenAt, [['bytes32', hash]])));
     if (!seen) {
-      await send('note', gate, noteData('note', plan.claim.headers));
+      await send('note', gate, noteData('note', plan.claim.headers, plan.claim.height));
       seen = BigInt(await call(gate, encodeCall(SELECTOR.seenAt, [['bytes32', hash]])));
     }
     const now = BigInt(await rpc('eth_blockNumber'));
@@ -216,7 +218,8 @@ async function show(label, to, data, gate) {
   }
   await send(label, to, data(plan.claim));
 }
-const noteData = (which, headers) => encodeCall(which === 'note' ? SELECTOR.note : SELECTOR.advance, [['bytes', headers]]);
+// the locks contract notes headers by the height of the first: note(bytes,uint256), advance(bytes,uint256)
+const noteData = (which, headers, height) => encodeCall(which === 'note' ? SELECTOR.note : SELECTOR.advance, [['bytes', headers], ['uint', height]]);
 const claim = () => show('claim', arg('gate'), claimData, arg('gate'));
 
 const lastAddress = (word) => '0x' + word.slice(-40);
@@ -237,15 +240,12 @@ function createAddress(from, nonce) {
 async function poolDeploy() {
   const code = JSON.parse(readFileSync(arg('pool-artifact'), 'utf8')).bytecode.object;
   const size = BigInt(arg('size', '10000'));
-  const open = has('makers');
-  const curator = open ? '' : arg('curator');
-  if (!open && !/^0x[0-9a-fA-F]{40}$/.test(curator)) throw new Error('--curator is not an address');
   const word = (v) => BigInt(v).toString(16).padStart(64, '0');
   // the pool has the factory issue its token
   const factory = arg('factory');
   if ((await codeAt(factory)) === '0x') throw new Error('there is no factory at --factory on this chain');
   let initCode, makers, vkey, words;
-  if (open) {
+  {
     makers = arg('makers').split(',').map((m) => m.trim().toLowerCase());
     if (!makers.length || makers.some((m) => !/^0x[0-9a-f]{40}$/.test(m)) || new Set(makers).size !== makers.length) {
       throw new Error('--makers is a comma-separated list of distinct addresses');
@@ -259,8 +259,6 @@ async function poolDeploy() {
     if (dates[0] * 1000n <= BigInt(Date.now()) || dates[1] <= dates[0] || dates[2] < 1n) throw new Error('--list-close, --horizon and --per-day do not fit');
     initCode = code + word(factory) + 'LOCKS' + word(size) + word(32 * 17) + word(vkey) + words.map(word).join('')
       + dates.map(word).join('') + word(makers.length) + makers.map(word).join('');
-  } else {
-    initCode = code + word(factory) + 'LOCKS' + word(size) + word(curator);
   }
   // --new-locks: the pool's own locks contract, on which only the pool reserves, made first at the signer's next nonce
   const newLocks = has('new-locks');
@@ -304,14 +302,12 @@ async function poolDeploy() {
   for (let i = 0; i < 10 && (await call(pool, '0x' + SELECTOR.size)) === '0x'; i++) await new Promise((r) => setTimeout(r, 4000));
   const got = [await poolGate(pool), BigInt(await call(pool, '0x' + SELECTOR.size))];
   if (got[0] !== gate.toLowerCase() || got[1] !== size) throw new Error('the pool does not read back as asked: ' + got.join(' '));
-  if (open) {
+  {
     const set = [];
     for (let i = 0; i < makers.length; i++) set.push(lastAddress(await call(pool, encodeCall(SELECTOR.makers, [['uint', i]]))));
     if (BigInt(await call(pool, '0x' + SELECTOR.makerCount)) !== BigInt(makers.length) || set.join() !== makers.join()
       || BigInt(await call(pool, '0x' + SELECTOR.gateVkey)) !== vkey) throw new Error('the pool does not read back its makers and gate as asked');
     console.log('makers', makers.join(' '));
-  } else if (lastAddress(await call(pool, '0x' + SELECTOR.curator)) !== curator.toLowerCase()) {
-    throw new Error('the pool does not read back its curator');
   }
   const token = await poolToken(pool);
   if (lastAddress(await call(token, '0x' + SELECTOR.minter)) !== pool.toLowerCase() || BigInt(await call(token, '0x' + SELECTOR.decimals)) !== 18n) {
@@ -322,9 +318,9 @@ async function poolDeploy() {
 
 const lockOf = async (gate, key) => parseLock(await call(gate, encodeCall(SELECTOR.locks, [['bytes32', key]])));
 const keyArg = () => arg('output-key').replace(/^0x/, '').toLowerCase();
-// --wsh: a P2WSH lock (PraxisWshLocks), named by its witness script's hash, not a taproot key
-const PREFIX = has('wsh') ? '0020' : '5120';
-const history = async (key) => chain.address(witnessAddress('tb', has('wsh') ? 0 : 1, hexToBytes(key)));
+// a lock is a taproot output: OP_1 PUSH32 <output key>
+const PREFIX = '5120';
+const history = async (key) => chain.address(witnessAddress('tb', 1, hexToBytes(key)));
 
 const seedArg = () => {
   const s = arg('seed').replace(/^0x/, '').toLowerCase();
@@ -345,8 +341,10 @@ async function poolShare() {
   if (!/^0[23][0-9a-f]{64}$/.test(point) || !/^[0-9a-f]{128}$/.test(proof)) throw new Error('--point is 33 bytes, --proof 64');
   // the pool would refuse a proof over any other header: check it here before paying gas
   const header = returnedBytes(await call(pool, headerData(seed)));
-  if (!verifyShare(hexToBytes(header), { point: hexToBytes(point), proof: hexToBytes(proof) })) {
-    throw new Error("the proof is not by the point over this pool's header for that seed");
+  // the proof names its maker, and the pool takes the sender for it: this account
+  const maker = hexToBytes(account().address.slice(2));
+  if (!verifyShare(hexToBytes(header), { point: hexToBytes(point), proof: hexToBytes(proof), maker })) {
+    throw new Error("the proof is not by the point over this pool's header for that seed and this account");
   }
   await send('share', pool, shareData({ seed, point, proof, uri: arg('uri'), outputKey: has('output-key') ? keyArg() : undefined }));
 }
@@ -356,7 +354,7 @@ async function poolList() {
   // a lock that was ever paid may already be spoken for, or its key known
   const seen = await history(key);
   if (seen.chain_stats.funded_txo_count + seen.mempool_stats.funded_txo_count) throw new Error('that lock has been paid before: list only a new one');
-  await send('list', arg('pool'), has('seed') ? listSeedData(seedArg(), key) : listData(key));
+  await send('list', arg('pool'), listSeedData(seedArg(), key));
 }
 
 async function poolDeposit() {

@@ -17,7 +17,6 @@ export function poolView(call, pool) {
     token: async () => addressOf(await call(pool, '0x' + SELECTOR.token)),
     locks: async () => addressOf(await call(pool, '0x' + SELECTOR.poolLocks)),
     relay: async () => addressOf(await call(pool, '0x' + SELECTOR.relay)),
-    curator: async () => addressOf(await call(pool, '0x' + SELECTOR.curator)),
     bookedBy: async (outputKey, tag) => addressOf(await call(pool, encodeCall(SELECTOR.bookedBy, [['bytes32', outputKey]]), tag)),
     lock: async (locks, outputKey) => parseLock(await call(locks, encodeCall(SELECTOR.locks, [['bytes32', outputKey]]))),
     balanceOf: (token, who) => read(token, encodeCall(SELECTOR.balanceOf, [['address', who]])),

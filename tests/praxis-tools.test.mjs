@@ -3,7 +3,8 @@
 //
 //   node tests/praxis-tools.test.mjs
 import assert from 'node:assert/strict';
-import { assertMine, assertDeposit } from '../tools/praxis-signet.mjs';
+import { assertMine, assertDeposit, verifyShare } from '../tools/praxis-signet.mjs';
+import { hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { SELECTOR, claimPlan, sharedHeight, reverseHex } from '../dapp/praxis/signet/gate.js';
 
 const word = (v) => BigInt(v).toString(16).padStart(64, '0');
@@ -78,6 +79,19 @@ await test('the payment proven is the largest output to the lock', async () => {
   };
   const plan = await claimPlan({ chain, relay: relayAt(101, 101), txid: 'x', outputKey: KEY });
   assert.equal(plan.claim.vout, 2);
+});
+
+// the share `praxis/tests/pool_header.rs` (a_share_made_here_for_the_pool) makes, which the pool's
+// test_a_share_made_in_rust takes: its proof is the maker's, address(0xa0), over this header
+await test('a share verifies for its maker and for nobody else', async () => {
+  const header = hexToBytes('50584c4f434b303164000000000000008000000000000000080000000000000008000000000000000300000000000000010000000000000001000000000000004000000000000000400000000000000074c59be22ab30bdd03fb63a11013185138bb17b3464540ef8b82c02f84658cc0e5d4c3f2e1a3b1d0c2d0c7e3f2a3d6161e4b1cbab3a1d0a20ece46cd8b5daa0094b0bd335ba64dc4bf13c1382cd0455d50ba836976bd466de993abde30798f1400000000000000000000000000000000000000000000000000000000000000005253f257d0403257286d46defa5bc098b01408cd500ec06c4d9798e90e852f00b2f833708a6c3893b67f1c007fb4450e00000000000000000000000000000000');
+  const point = hexToBytes('02e04639fbdefe87aa4fae9da6a3dfc3d902c1b14f63c1f0ea604b5ae7f2f8d8e9');
+  const proof = hexToBytes('6a761274e9fab1f8e24ebabadb979375ab46245fe0f9974a8e25ac73e3ccbb26a47c633711677d1b6f37043729b571949f71420f38c91c5f011bbf631cc795e5');
+  const maker = hexToBytes('00'.repeat(19) + 'a0'), other = hexToBytes('00'.repeat(19) + 'a1');
+  assert.equal(verifyShare(header, { point, proof, maker }), true);
+  assert.equal(verifyShare(header, { point, proof, maker: other }), false);
+  // a share with no maker (the two-line file of the first proof) is refused, not checked against nothing
+  assert.throws(() => verifyShare(header, { point, proof }), /maker/);
 });
 
 console.log(`\n${passed} passed`);
