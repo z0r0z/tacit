@@ -27,6 +27,7 @@ The deployed entry rebuilt from the pinned sources has runtime code hash `0xebda
 Cut variants on the baseline proof (`--step-bytes`): 126000 gives the same single cut as baseline, 19,996,153; 98000/100000 (3 steps, rounds 1-3 | 4) 20,542,123 (+545,970); 94000/96000 (3 steps, rounds 1-2 | 3-4) 20,518,315 (+522,162); 90000 and below do not build (round 0 alone exceeds the budget). Every extra step costs about +0.52..0.55M; the single cut after round 0 is the best buildable one. Gas-aware cut: nothing to gain, DROPPED.
 
 What p2 changed (MEASURED from the compiled program): row cube 2^20 -> 2^17 (the tallest preprocessed table, ExtAlu, has 70,048 rows, above 65,536, so the key's cube is 17, not upstream's 16); operations 30,647 -> 28,581 (GKR 13,402 -> 11,485, zerocheck 7,945 -> 7,812, jagged 8,501 -> 8,506); fields 27,922 -> 26,152; main-round padding columns 2 -> 9; WHIR trees and Merkle paths unchanged (heights 24/21/19/17/15), so no path calldata is saved. Step 0 stays EIP-7623 floor-bound; `shrink.bin` 414,653 -> 406,575 B.
+Reproducibility of p2 (MEASURED): two clean builds (no compiler cache) give byte-identical `entry-creation.bin`, `whir-creation.bin`, `closing-creation.bin`, `native.json` and the three artifact JSONs, and identical gas.
 Verification of p2: the Rust verifier accepts the proof (`native verification passed`), the on-chain entry accepts it (`verified True`), and section 6 for the tampered corpus.
 Upstream's own number for #624 is -4.4% (-711,237 gas) on its Fibonacci fixture; ours is -3.73% (2^17 cube). A 2^16 cube would need ExtAlu to drop 6.4% (70,048 -> at most 65,536 rows): not tried.
 
@@ -65,4 +66,4 @@ The successor `c58fe358` is the final fork but I could not produce its shrink pr
 - Hardening suspicions not confirmed (code read only): record flooding costs the attacker a full valid begin; `verified[digest]` is never cleared (its binding to the statement is on the TacitBlocksV2 side, not reviewed here); `_runsOnlyItself` completeness not tested.
 
 ## 9. Risks / not verified
-Successor chain (section 4); the new entry's code hash; step-5 identity for #623; depth-first gas (estimate); kernel compile timeouts under load can split kernels (determinism risk; a second clean build of p2 is compared in the bundle if present); all measurements are on a local capped-Osaka node, no live-chain transaction; the stand-in program is not the final guest.
+Successor chain (section 4); the new entry's code hash; step-5 identity for #623; depth-first gas (estimate); kernel compile timeouts under load can split kernels (determinism risk; the two clean p2 builds above were identical); all measurements are on a local capped-Osaka node, no live-chain transaction; the stand-in program is not the final guest.
