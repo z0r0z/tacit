@@ -3,9 +3,10 @@ pragma solidity 0.8.37;
 
 /// @title Secp256k1
 /// @notice The few secp256k1 checks the pool needs to take a Praxis share and list a lock: a BIP-340 proof of
-/// possession, the sum of the shares' points and its BIP-341 tweak. Scalar multiplication is never done here: each
-/// product is checked through `ecrecover`, which compares points by address. Square roots and inverses go through the
-/// modexp precompile.
+/// possession, the sum of the shares' points and its BIP-341 tweak. Scalar multiplication is never done here: a product
+/// is checked through `ecrecover`, either as an address (the proof of possession, whose challenge ties the point to the
+/// signature) or as the point at infinity (the tweak, where an address would compare only 160 bits). Square roots and
+/// inverses go through the modexp precompile.
 library Secp256k1 {
     uint256 internal constant P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F;
     uint256 internal constant N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
@@ -43,14 +44,6 @@ library Secp256k1 {
         return address(uint160(uint256(keccak256(abi.encodePacked(x, y)))));
     }
 
-    /// address of t·G. ecrecover(z, v, r, s) is r⁻¹(s·R − z·G); with R = G and z = 1 that is (s − 1)/Gx · G.
-    function mulGAddr(uint256 t) internal pure returns (address a) {
-        uint256 s = addmod(mulmod(t % N, GX, N), 1, N);
-        if (s == 0) revert BadPoint();
-        a = ecrecover(bytes32(uint256(1)), 27, bytes32(GX), bytes32(s));
-        if (a == address(0)) revert BadPoint();
-    }
-
     function tagged(string memory tag, bytes memory m) internal pure returns (bytes32) {
         bytes32 t = sha256(bytes(tag));
         return sha256(abi.encodePacked(t, t, m));
@@ -82,18 +75,31 @@ library Secp256k1 {
         return got != address(0) && got == addr(r, ry);
     }
 
-    /// BIP-341 output key of an internal point with no script tree: x(lift_x(x(P)) + H_TapTweak(x(P))·G)
+    /// Whether the point (x, y) is exactly t·G. ecrecover(z, v, r, s) is r⁻¹(s·R − z·G) for the point R at x = r with y of
+    /// parity v; with R = (x, y), s = 1 and z = t that is r⁻¹(R − t·G), the point at infinity, which ecrecover reports
+    /// as an empty result, exactly when R = t·G. Every other way ecrecover has to give no result is excluded here (r and
+    /// s in 1..N−1, v 27 or 28, R on the curve), so an empty result can only mean equality. This compares the whole
+    /// point, where comparing the addresses ecrecover gives for two points would compare 160 bits of a hash.
+    function isMulG(uint256 x, uint256 y, uint256 t) internal view returns (bool) {
+        if (x == 0 || x >= N || t == 0 || t >= N) return false;
+        if (mulmod(y, y, P) != addmod(mulmod(mulmod(x, x, P), x, P), 7, P)) return false;
+        (bool ok, bytes memory out) = address(1).staticcall(abi.encode(bytes32(t), 27 + (y & 1), bytes32(x), bytes32(uint256(1))));
+        // a call that failed (out of gas) is not an answer
+        if (!ok) revert BadPoint();
+        return out.length == 0;
+    }
+
+    /// BIP-341 output key of an internal point with no script tree: x(lift_x(x(P)) + H_TapTweak(x(P))·G). For each
+    /// point Q at x = outputKey, Q − P must be exactly t·G (`isMulG`): the whole point, not an address of it.
     function isTweak(uint256 px, uint256 outputKey) internal view returns (bool) {
         uint256 py = lift(px, false);
         uint256 t = uint256(tagged("TapTweak", abi.encodePacked(px)));
         if (t >= N) return false;
-        address tg = mulGAddr(t);
-        // Q − P must be t·G for one of the two points at x = outputKey
+        uint256 qy = lift(outputKey, false);
+        if (outputKey == px) return false;
         for (uint256 odd; odd < 2; ++odd) {
-            uint256 qy = lift(outputKey, odd == 1);
-            if (outputKey == px) return false;
-            (uint256 dx, uint256 dy) = add(outputKey, qy, px, P - py);
-            if (addr(dx, dy) == tg) return true;
+            (uint256 dx, uint256 dy) = add(outputKey, odd == 0 ? qy : P - qy, px, P - py);
+            if (isMulG(dx, dy, t)) return true;
         }
         return false;
     }
