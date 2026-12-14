@@ -22,7 +22,7 @@ impl<F: PrimeField> Bilinear<F> for MockPairing {
     fn pair(a: Mock<F>, b: Mock<F>) -> Mock<F> { Mock(a.0 * b.0) }
 }
 
-// ── BN254 ──
+// ── BLS12-381 ──
 fn ser<T: ark_serialize::CanonicalSerialize>(t: &T) -> Vec<u8> { let mut v = vec![]; t.serialize_compressed(&mut v).unwrap(); v }
 type Fr = ark_bls12_381::Fr;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct G1(pub ark_bls12_381::G1Projective);

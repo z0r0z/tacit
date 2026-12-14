@@ -6,9 +6,9 @@ Status: design. Nothing is built. It follows `DESIGN-open-listing.md`, whose poo
 
 Every share of a lock is encrypted to: a valid SP1 Groth16 proof, under the ceremony's key, exists for the public
 inputs `[gateVkey, gateDigest(seed), 0, VK_ROOT, proofNonce(seed)]` (`DESIGN-open-listing.md` §2, from
-`ceremony-phase2/STATEMENT.md` v1). So the gate program commits exactly the statement bytes
+`STATEMENT-v2.md`, the BLS12-381 key; `ceremony-phase2/STATEMENT.md` is its BN254 predecessor, v1). So the gate program commits exactly the statement bytes
 
-    S = "tacit-praxis-statement-v1" ‖ u32 1 ‖ u32 60 ‖ u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes)
+    S = "tacit-praxis-statement-v2" ‖ u32 1 ‖ u32 60 ‖ u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes)
 
 and nothing else. Whoever holds an accepting proof for those values can decrypt every share and take the lock's
 coins. The gate must therefore accept only when, from its private inputs:

@@ -49,11 +49,23 @@ pub fn proof_from_export(text: &str) -> Proof {
     Proof { a: g1(&numbers(text, "a", 0)), b: g2(&numbers(text, "b", 0)), c: g1(&numbers(text, "c", 0)) }
 }
 
-/// the five public inputs, which fix what a lock encrypts to
+/// the five public inputs, which fix what a lock encrypts to: the `public_inputs` member of the proof's JSON, which
+/// must be an array of exactly five decimal strings. Anything else is a panic, not a shorter or shifted list: the
+/// inputs are what a lock is encrypted to, so a misread one makes a lock nobody can open.
 pub fn public_from_json(json: &str) -> Vec<Fr> {
-    let list = &json[json.find("\"public_inputs\"").expect("no public_inputs")..];
-    list[list.find('[').unwrap() + 1..list.find(']').unwrap()]
+    let key = "\"public_inputs\"";
+    let after = &json[json.find(key).expect("no public_inputs") + key.len()..];
+    let after = after.trim_start().strip_prefix(':').expect("public_inputs is not followed by ':'").trim_start();
+    let list = after.strip_prefix('[').expect("public_inputs is not an array");
+    let list = &list[..list.find(']').expect("public_inputs array is not closed")];
+    let inputs: Vec<Fr> = list
         .split(',')
-        .map(|x| Fr::from_str(x.trim().trim_matches('"')).ok().unwrap())
-        .collect()
+        .map(|x| {
+            let x = x.trim().trim_matches('"');
+            assert!(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()), "public input is not a decimal number: {x:?}");
+            Fr::from_str(x).unwrap_or_else(|_| panic!("public input is not a field element: {x}"))
+        })
+        .collect();
+    assert_eq!(inputs.len(), 5, "SP1's verifier has five public inputs");
+    inputs
 }
