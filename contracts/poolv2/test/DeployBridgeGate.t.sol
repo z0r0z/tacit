@@ -8,6 +8,17 @@ import {MockToken, FlagVerifier} from "./PoolV2Mocks.sol";
 import {MockSP1, MockGateRelay} from "./BridgeGateMocks.sol";
 import {DeployBridgeGate} from "../script/DeployBridgeGate.s.sol";
 
+/// A verifier that refuses an empty proof, as a real one does, and reports an owner (as the Succinct gateway does).
+contract OwnedVerifier {
+    function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {
+        revert("bad proof");
+    }
+
+    function owner() external pure returns (address) {
+        return address(0x0123);
+    }
+}
+
 /// The script with pins of the test's choosing.
 contract PinnedGate is DeployBridgeGate {
     address public sp;
@@ -78,6 +89,7 @@ contract DeployBridgeGateTest is Test {
         a[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), a);
         sp1 = new MockSP1();
+        sp1.setRefuse(true); // a real verifier refuses an empty proof; the script checks that
         relay = new MockGateRelay(50);
         vm.chainId(31337);
         _env(address(pool), false, address(0), bytes32(0), bytes32(0), address(relay), relay.at(0), keccak256("digest"), 6);
@@ -103,6 +115,10 @@ contract DeployBridgeGateTest is Test {
         script.put("GATE_MINT_VKEY", saidMintKey);
         script.put("GATE_HEADER_RELAY", bytes32(uint256(uint160(headerRelay))));
         script.put("GATE_GENESIS_ANCHOR", anchor);
+        // keccak256("digest") stands for "the genesis digest at this anchor's height", which the script requires
+        if (digest == keccak256("digest") && headerRelay.code.length != 0) {
+            digest = script.genesisDigestAt(MockGateRelay(headerRelay).blockHeight(anchor));
+        }
         script.put("GATE_GENESIS_DIGEST", digest);
         script.put("GATE_CONFIRMATIONS", bytes32(confirmations));
     }
@@ -115,7 +131,7 @@ contract DeployBridgeGateTest is Test {
         assertEq(w.mintVKey, keccak256("mint-vkey"));
         assertEq(w.headerRelay, address(relay));
         assertEq(w.anchor, relay.at(0));
-        assertEq(w.digest, keccak256("digest"));
+        assertEq(w.digest, script.genesisDigestAt(relay.BASE()));
         assertEq(w.confirmations, 6);
         assertFalse(w.mocks);
     }
@@ -217,7 +233,114 @@ contract DeployBridgeGateTest is Test {
         vm.expectRevert(bytes("GATE_CONFIRMATIONS must be 1..144"));
         script.wiringFor(deployer, "v1");
 
+        MockGateRelay big = new MockGateRelay(200); // 144 confirmations need a relay at least that long
+        _env(address(pool), false, address(0), 0, 0, address(big), big.at(0), keccak256("digest"), 144);
+        script.wiringFor(deployer, "v1");
         _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 144);
+        vm.expectRevert(bytes("the header relay is shorter than GATE_CONFIRMATIONS"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    // ───────── the genesis digest is the one the Rust tool prints ─────────
+
+    /// Values printed by cxfer-core's `GateScan::genesis_at(height).digest()` (the same functions, run natively): the script's recomputation
+    /// from the genesis state's fixed roots must give the same words.
+    function test_theGenesisDigestMatchesTheRustTool() public view {
+        assertEq(script.genesisDigestAt(880000), bytes32(hex"ac4fbd90211b8e89c0ffc51e6e810d074e26be86abf7059564240d4b840e8f3d"));
+        assertEq(script.genesisDigestAt(0), bytes32(hex"8c31c0295e019386360670a6aacc36ef897b90d1eeee781544a7dcb07c350343"));
+    }
+
+    function test_aDigestForAnotherHeightOrNoneIsRefused() public {
+        // the digest at the anchor's height is taken (the setUp's); one for the next block's height, or an arbitrary word, is not
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), script.genesisDigestAt(relay.BASE() + 1), 6);
+        vm.expectRevert(bytes("GATE_GENESIS_DIGEST is not the genesis digest at the height of GATE_GENESIS_ANCHOR"));
+        script.wiringFor(deployer, "v1");
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), bytes32(uint256(7)), 6);
+        vm.expectRevert(bytes("GATE_GENESIS_DIGEST is not the genesis digest at the height of GATE_GENESIS_ANCHOR"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    // ───────── the anchor is canonical and matured ─────────
+
+    /// A relay stores the height of a side-branch block as it does a canonical one, so "the relay knows it" is not "it is canonical".
+    function test_theAnchorMustBeOnTheCanonicalChain() public {
+        bytes32 side = relay.fork(relay.at(20), 3, 1); // a stored side branch; its blocks have heights
+        assertTrue(relay.blockHeight(side) != 0);
+        _env(address(pool), false, address(0), 0, 0, address(relay), side, keccak256("digest"), 6);
+        vm.expectRevert(bytes("GATE_GENESIS_ANCHOR is not on the relay's canonical chain"));
+        script.wiringFor(deployer, "v1");
+        // a block at the height of a canonical one, one step off it
+        bytes32 sibling = relay.fork(relay.at(29), 1, 2);
+        _env(address(pool), false, address(0), 0, 0, address(relay), sibling, keccak256("digest"), 6);
+        vm.expectRevert(bytes("GATE_GENESIS_ANCHOR is not on the relay's canonical chain"));
+        script.wiringFor(deployer, "v1");
+        // the canonical block at that height is taken
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(30), keccak256("digest"), 6);
+        script.wiringFor(deployer, "v1");
+    }
+
+    function test_theAnchorMustBeBuriedByTheConfirmations() public {
+        // 50 blocks, 6 confirmations: the matured anchor is block 43
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(43), keccak256("digest"), 6);
+        script.wiringFor(deployer, "v1");
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(44), keccak256("digest"), 6);
+        vm.expectRevert(bytes("GATE_GENESIS_ANCHOR is not buried by GATE_CONFIRMATIONS on the relay's canonical chain"));
+        script.wiringFor(deployer, "v1");
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(49), keccak256("digest"), 6); // the tip itself
+        vm.expectRevert(bytes("GATE_GENESIS_ANCHOR is not buried by GATE_CONFIRMATIONS on the relay's canonical chain"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    function test_theAnchorMustBeWithinTheLagTheGateWalks() public {
+        MockGateRelay long_ = new MockGateRelay(2100);
+        // matured = 2093; block 77 is 2016 below it, block 76 is 2017
+        _env(address(pool), false, address(0), 0, 0, address(long_), long_.at(77), keccak256("digest"), 6);
+        script.wiringFor(deployer, "v1");
+        _env(address(pool), false, address(0), 0, 0, address(long_), long_.at(76), keccak256("digest"), 6);
+        vm.expectRevert(bytes("GATE_GENESIS_ANCHOR is more than 2016 blocks below the matured anchor"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    // ───────── confirmations floor on a live chain ─────────
+
+    function test_aLiveChainHasAConfirmationsFloorAndADefault() public {
+        vm.chainId(1);
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 6);
+        vm.expectRevert(bytes("GATE_CONFIRMATIONS is below the floor for a live chain (12)"));
+        script.wiringFor(deployer, "v1");
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 11);
+        vm.expectRevert(bytes("GATE_CONFIRMATIONS is below the floor for a live chain (12)"));
+        script.wiringFor(deployer, "v1");
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 12);
+        assertEq(script.wiringFor(deployer, "v1").confirmations, 12);
+        // none said: 24 on a live chain, 6 on a test chain
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 0);
+        assertEq(script.wiringFor(deployer, "v1").confirmations, 24);
+        vm.chainId(11155111);
+        assertEq(script.wiringFor(deployer, "v1").confirmations, 6);
+        // a test chain takes any value
+        _env(address(pool), false, address(0), 0, 0, address(relay), relay.at(0), keccak256("digest"), 1);
+        assertEq(script.wiringFor(deployer, "v1").confirmations, 1);
+    }
+
+    // ───────── the SP1 verifier is a verifier, and not an owned one ─────────
+
+    function test_aVerifierThatAcceptsAnEmptyProofIsRefused() public {
+        sp1.setRefuse(false); // the mock accepts every proof
+        vm.expectRevert(bytes("the SP1 verifier accepted an empty proof"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    function test_anOwnedVerifierGatewayIsRefused() public {
+        OwnedVerifier gw = new OwnedVerifier();
+        script.setPins(address(gw), keccak256("relay-vkey"), keccak256("mint-vkey"));
+        vm.expectRevert(bytes("the SP1 verifier has an owner: pin a concrete, immutable verifier, not a gateway"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    function test_anUpgradeableProxyVerifierIsRefused() public {
+        vm.store(address(sp1), 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc, bytes32(uint256(uint160(address(0xabc)))));
+        vm.expectRevert(bytes("the SP1 verifier is an upgradeable proxy"));
         script.wiringFor(deployer, "v1");
     }
 

@@ -21,8 +21,17 @@ import {ICreateX} from "./DeployPoolV2.s.sol";
 ///           header relay  GATE_HEADER_RELAY (the Bitcoin header relay; mainnet's is deployments/1.json headerRelay). No default.
 ///           anchor        GATE_GENESIS_ANCHOR: a Bitcoin block hash the relay already knows; the lane resumes from it.
 ///           digest        GATE_GENESIS_DIGEST: GateScan::genesis_at(height of the anchor).digest(), from the Rust tool in cxfer-core
-///                         (examples/gate_genesis.rs). No default.
-///           confirmations GATE_CONFIRMATIONS (default 6, at most MAX_REFLECTION_CONFIRMATIONS).
+///                         (examples/gate_genesis.rs). No default. The script recomputes it (genesisDigestAt) from the genesis state's fixed
+///                         roots and the anchor's height on the relay, and refuses a different value.
+///           confirmations GATE_CONFIRMATIONS (at most MAX_REFLECTION_CONFIRMATIONS). On a test chain the default is 6 and any value is
+///                         taken; anywhere else the default is 24 and the floor is 12, because the gate's cursor never moves back: a
+///                         Bitcoin reorg deeper than the confirmations, after an attestation landed on the losing branch, halts it for good.
+///
+///         Before a gate that is not on mocks is built, the script reads the chain it is wired to and refuses what it can see is wrong:
+///         the anchor must be on the header relay's canonical chain, buried by the confirmations and within the lag the gate walks (an
+///         orphaned block has a height too, so a height alone proves nothing); the SP1 verifier must refuse an empty proof (a verifier
+///         that accepts one is a mock) and must have no owner and no proxy slot (the Succinct gateway is ownable: its owner can add or
+///         freeze routes, which an immutable gate must not depend on, so pin a concrete verifier).
 ///
 ///         A TEST CHAIN (the same list as DeployPoolV2: Sepolia, Holesky, Hoodi, anvil) may use mocks (GATE_MOCKS=true): an SP1 verifier
 ///         that accepts every proof and a header relay with a built-in chain, so the contract's own paths can be driven end to end
@@ -38,7 +47,7 @@ import {ICreateX} from "./DeployPoolV2.s.sol";
 contract DeployBridgeGate is Script {
     ICreateX internal constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
 
-    /// The SP1 verifier gateway for the BLS12-381 wrap. Zero until that wrap exists and its verifier is deployed and reviewed.
+    /// The concrete (not gateway, not proxy) SP1 verifier for the BLS12-381 wrap. Zero until that wrap exists and its verifier is deployed and reviewed.
     address internal constant SP1_VERIFIER_PIN = address(0);
     /// The relay guest's program key (reflection batches). Zero until the guest is built for SP1.
     bytes32 internal constant RELAY_VKEY_PIN = bytes32(0);
@@ -49,6 +58,22 @@ contract DeployBridgeGate is Script {
     bytes32 internal constant MOCK_RELAY_VKEY = keccak256("tacit.bridge-gate.mock.relay-vkey");
     bytes32 internal constant MOCK_MINT_VKEY = keccak256("tacit.bridge-gate.mock.mint-vkey");
     bytes32 internal constant MOCK_GENESIS_DIGEST = keccak256("tacit.bridge-gate.mock.genesis-digest");
+    /// Outside the test chains: the least GATE_CONFIRMATIONS the script takes, and what it uses when none is said.
+    uint256 internal constant LIVE_MIN_CONFIRMATIONS = 12;
+    uint256 internal constant LIVE_DEFAULT_CONFIRMATIONS = 24;
+    /// The most blocks below the matured anchor the genesis anchor may sit (the gate's REFLECTION_MAX_LAG).
+    uint256 internal constant MAX_ANCHOR_DEPTH = 2016;
+    /// ERC-1967 implementation slot: nonzero on an upgradeable proxy.
+    bytes32 internal constant ERC1967_IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+    /// GateScan::genesis().digest() is keccak256(GENESIS_HEAD ‖ uint256(height) ‖ GENESIS_TAIL): everything but the Bitcoin start height is a
+    /// constant of the genesis state (an empty note tree, the sentinel-seeded spent, burn and consumed sets, an empty live set, no Ethereum
+    /// chaining values). HEAD is the domain tag "tacit-gate-scan-v1", the empty-tree root, note count 0, the empty spent-set root, spent count 1,
+    /// the empty-tree root, live count 0, the sentinel burn-set root and burn count 1. TAIL is two zero words (the Ethereum digest and sync
+    /// committee), the empty consumed-cross-out root and its count 1. Checked against the Rust tool's output in DeployBridgeGate.t.sol.
+    bytes internal constant GENESIS_HEAD =
+        hex"74616369742d676174652d7363616e2d763127ae5ba08d7291c96c8cbddcc148bf48a6d68c7974b94356f53754ef6171d75700000000000000000000000000000000000000000000000000000000000000005f3e94ca833807f1196d5ebe6d8f764b8dbc4edd0f473ff628fb4fd9abd17eb0000000000000000000000000000000000000000000000000000000000000000127ae5ba08d7291c96c8cbddcc148bf48a6d68c7974b94356f53754ef6171d7570000000000000000000000000000000000000000000000000000000000000000ae277ba2588457dbaf81ba23ca8cf28373074420e4dccce0fde1eeeb901fc2410000000000000000000000000000000000000000000000000000000000000001";
+    bytes internal constant GENESIS_TAIL =
+        hex"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005f3e94ca833807f1196d5ebe6d8f764b8dbc4edd0f473ff628fb4fd9abd17eb00000000000000000000000000000000000000000000000000000000000000001";
     uint256 internal constant MOCK_CHAIN_LENGTH = 400; // blocks in the mock relay (the gate needs the anchor plus CONFIRMATIONS and lag headroom)
 
     /// Where the pins are read from (virtual so a test can stand in values of its own).
@@ -199,8 +224,10 @@ contract DeployBridgeGate is Script {
         require(w.pool.code.length != 0, "the pool is not on this chain (deploy pool v2 first, or set GATE_POOL)");
         require(ShieldedPoolV2(w.pool).assetOfToken(address(0)) != 0, "the pool does not list ETH: not a pool v2");
 
-        w.confirmations = envNum("GATE_CONFIRMATIONS", 6);
+        bool live = !isTestChain(block.chainid);
+        w.confirmations = envNum("GATE_CONFIRMATIONS", live ? LIVE_DEFAULT_CONFIRMATIONS : 6);
         require(w.confirmations != 0 && w.confirmations <= 144, "GATE_CONFIRMATIONS must be 1..144");
+        require(!live || w.confirmations >= LIVE_MIN_CONFIRMATIONS, "GATE_CONFIRMATIONS is below the floor for a live chain (12)");
 
         if (w.mocks) {
             // the mocks are landed by run(); these placeholders only keep the argument shape and are replaced there
@@ -217,6 +244,7 @@ contract DeployBridgeGate is Script {
         w.relayVKey = _pinnedKey("GATE_RELAY_VKEY", relayVKeyPin());
         w.mintVKey = _pinnedKey("GATE_MINT_VKEY", mintVKeyPin());
         require(w.sp1Verifier.code.length != 0, "the pinned SP1 verifier has no code on this chain");
+        _checkVerifier(w.sp1Verifier, w.relayVKey);
 
         w.headerRelay = envAddr("GATE_HEADER_RELAY", address(0));
         require(w.headerRelay.code.length != 0, "GATE_HEADER_RELAY has no code");
@@ -225,6 +253,51 @@ contract DeployBridgeGate is Script {
         require(w.anchor != 0 && w.digest != 0, "GATE_GENESIS_ANCHOR and GATE_GENESIS_DIGEST must be set");
         // the lane resumes from a block the relay already holds
         require(IGateRelay(w.headerRelay).blockHeight(w.anchor) != 0, "the header relay does not know GATE_GENESIS_ANCHOR");
+        _checkAnchor(IGateRelay(w.headerRelay), w.anchor, w.confirmations);
+        require(
+            w.digest == genesisDigestAt(IGateRelay(w.headerRelay).blockHeight(w.anchor)),
+            "GATE_GENESIS_DIGEST is not the genesis digest at the height of GATE_GENESIS_ANCHOR"
+        );
+    }
+
+    /// GateScan::genesis_at(height).digest() as the Rust guests compute it.
+    function genesisDigestAt(uint256 height) public pure returns (bytes32) {
+        return keccak256(bytes.concat(GENESIS_HEAD, bytes32(height), GENESIS_TAIL));
+    }
+
+    /// The anchor is on the relay's canonical chain: the relay's tip walked back `confirmations` is the matured anchor, and the anchor is it
+    /// or one of its ancestors at most MAX_ANCHOR_DEPTH below (exactly the blocks the gate's own first attestation can reach). The walk
+    /// follows parents from the matured anchor and meets the anchor at the height it claims, so a block the relay stored on a side branch
+    /// (it keeps their heights too) is refused.
+    function _checkAnchor(IGateRelay rel, bytes32 anchor, uint256 confirmations) internal view {
+        bytes32 matured = rel.tip();
+        for (uint256 i; i < confirmations; ++i) {
+            require(matured != 0, "the header relay is shorter than GATE_CONFIRMATIONS");
+            matured = rel.blockParent(matured);
+        }
+        require(matured != 0, "the header relay is shorter than GATE_CONFIRMATIONS");
+        uint256 hMatured = rel.blockHeight(matured);
+        uint256 hAnchor = rel.blockHeight(anchor);
+        require(hAnchor <= hMatured, "GATE_GENESIS_ANCHOR is not buried by GATE_CONFIRMATIONS on the relay's canonical chain");
+        require(hMatured - hAnchor <= MAX_ANCHOR_DEPTH, "GATE_GENESIS_ANCHOR is more than 2016 blocks below the matured anchor");
+        bytes32 walk = matured;
+        for (uint256 i; i < hMatured - hAnchor; ++i) {
+            walk = rel.blockParent(walk);
+            require(walk != 0, "GATE_GENESIS_ANCHOR is not on the relay's canonical chain");
+        }
+        require(walk == anchor, "GATE_GENESIS_ANCHOR is not on the relay's canonical chain");
+    }
+
+    /// The SP1 verifier is a verifier, and one the gate can rely on to stay what it is.
+    function _checkVerifier(address verifier, bytes32 vkey) internal view {
+        // A verifier that accepts an empty proof accepts anything (the test mock does): refuse it. A real one reverts.
+        try IGateSP1Verifier(verifier).verifyProof(vkey, "", "") {
+            revert("the SP1 verifier accepted an empty proof");
+        } catch {}
+        // The Succinct SP1VerifierGateway is Ownable: its owner can add or freeze routes, so the gate's proofs would depend on a key.
+        (bool ok, bytes memory ret) = verifier.staticcall(abi.encodeWithSignature("owner()"));
+        require(!(ok && ret.length >= 32 && abi.decode(ret, (address)) != address(0)), "the SP1 verifier has an owner: pin a concrete, immutable verifier, not a gateway");
+        require(uint256(vm.load(verifier, ERC1967_IMPLEMENTATION_SLOT)) == 0, "the SP1 verifier is an upgradeable proxy");
     }
 
     /// An address that is pinned in this script; an env var may only repeat the pin, and a deploy refuses while the pin is zero.
