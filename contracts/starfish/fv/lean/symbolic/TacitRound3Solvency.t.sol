@@ -220,10 +220,11 @@ contract TacitRound3Solvency {
         vm.assume(units > 0 && exitUnits > 0 && exitUnits <= units);
         _deposit(units);
         _landDeposit(units);
-        _credit(units, exitUnits);
         uint256 amount = uint256(exitUnits) * UNIT;
         uint256 cash = tac.balanceOf(address(chain));
+        // `land` pays the exit as it lands; a token that refuses the push leaves it credited, which is what `withdraw` pays
         tac.setRefuse(true);
+        _credit(units, exitUnits);
         try chain.withdraw(TAC_ASSET, PAYEE) { assert(false); } catch { }
         assert(chain.owed(TAC_ASSET, PAYEE) == amount);
         assert(chain.totalOwed(TAC_ASSET) == amount);
@@ -247,10 +248,31 @@ contract TacitRound3Solvency {
         _landDeposit(units);
         assert(_liabilities() <= tac.balanceOf(address(chain)));
         _credit(units, exitUnits);
+        // the landing paid the exit itself: nothing is owed, and a `withdraw` after it pays nothing more
+        assert(tac.balanceOf(PAYEE) == uint256(exitUnits) * UNIT);
+        assert(chain.owed(TAC_ASSET, PAYEE) == 0 && chain.totalOwed(TAC_ASSET) == 0);
         assert(_liabilities() <= tac.balanceOf(address(chain)));
         chain.withdraw(TAC_ASSET, PAYEE);
         assert(_liabilities() <= tac.balanceOf(address(chain)));
         assert(tac.balanceOf(PAYEE) == uint256(exitUnits) * UNIT);
+    }
+
+    /// A payout the token refuses at the landing is credited, backed, and paid once by `withdraw`.
+    function check_land_credits_a_refused_payout_and_keeps_backing(uint64 units, uint64 exitUnits, uint128 donation) public {
+        vm.assume(units > 0 && exitUnits > 0 && exitUnits <= units);
+        _deposit(units);
+        tac.mint(address(chain), donation);
+        _landDeposit(units);
+        tac.setRefuse(true);
+        _credit(units, exitUnits);
+        assert(tac.balanceOf(PAYEE) == 0);
+        assert(chain.owed(TAC_ASSET, PAYEE) == uint256(exitUnits) * UNIT);
+        assert(_liabilities() <= tac.balanceOf(address(chain)));
+        tac.setRefuse(false);
+        chain.withdraw(TAC_ASSET, PAYEE);
+        assert(tac.balanceOf(PAYEE) == uint256(exitUnits) * UNIT);
+        assert(chain.totalOwed(TAC_ASSET) == 0);
+        assert(_liabilities() <= tac.balanceOf(address(chain)));
     }
 
     /// A young new queue head still prevents freeze because of its age.
@@ -287,14 +309,33 @@ contract TacitRound3Solvency {
         assert(chain.frozen());
     }
 
-    /// Deposit cost is the initial 1:1 share price. Funded excess becomes owed
-    /// to the authenticated refund address and is withdrawn exactly once.
-    function check_overfunded_land_refund(uint64 shares, uint64 excess) public {
+    /// Deposit cost is the initial 1:1 share price. Funded excess is paid to the authenticated refund address as the block lands
+    /// (nothing is owed after it, and a `withdraw` pays nothing more).
+    function check_overfunded_land_refund_is_pushed(uint64 shares, uint64 excess) public {
         vm.assume(shares > 0 && excess > 0 && uint256(shares) + excess <= type(uint64).max);
         uint64 funded = shares + excess;
         _depositFunded(shares, funded);
         uint256 cash = tac.balanceOf(address(chain));
         _landFunded(shares, funded);
+        assert(chain.pendingIn(TAC_ASSET) == 0);
+        assert(chain.inChain(TAC_ASSET) == shares);
+        assert(chain.owed(TAC_ASSET, address(this)) == 0 && chain.totalOwed(TAC_ASSET) == 0);
+        assert(tac.balanceOf(address(this)) == uint256(excess) * UNIT);
+        assert(tac.balanceOf(address(chain)) == cash - uint256(excess) * UNIT);
+        assert(_liabilities() == tac.balanceOf(address(chain)));
+        chain.withdraw(TAC_ASSET, address(this));
+        assert(tac.balanceOf(address(this)) == uint256(excess) * UNIT);
+    }
+
+    /// The same refund when the token refuses the push: it becomes owed to the refund address and is withdrawn exactly once.
+    function check_overfunded_land_refund(uint64 shares, uint64 excess) public {
+        vm.assume(shares > 0 && excess > 0 && uint256(shares) + excess <= type(uint64).max);
+        uint64 funded = shares + excess;
+        _depositFunded(shares, funded);
+        uint256 cash = tac.balanceOf(address(chain));
+        tac.setRefuse(true);
+        _landFunded(shares, funded);
+        tac.setRefuse(false);
         assert(chain.pendingIn(TAC_ASSET) == 0);
         assert(chain.inChain(TAC_ASSET) == shares);
         assert(chain.owed(TAC_ASSET, address(this)) == uint256(excess) * UNIT);
@@ -331,7 +372,9 @@ contract TacitRound3Solvency {
         _tacCap(shares);
         _landFunded(shares, funded);
         assert(chain.pendingIn(TAC_ASSET) == 0 && chain.inChain(TAC_ASSET) == shares);
-        assert(chain.totalOwed(TAC_ASSET) == uint256(excess) * UNIT);
+        // exactly one refund, paid as the retry landed
+        assert(chain.totalOwed(TAC_ASSET) == 0);
+        assert(tac.balanceOf(address(this)) == uint256(excess) * UNIT);
     }
 
     /// fea9b022: excess funding must not authorize early reclaim when the
@@ -350,7 +393,8 @@ contract TacitRound3Solvency {
         assert(chain.totalOwed(TAC_ASSET) == 0);
         _landFunded(shares, funded);
         assert(chain.inChain(TAC_ASSET) == shares);
-        assert(chain.totalOwed(TAC_ASSET) == uint256(excess) * UNIT);
+        assert(chain.totalOwed(TAC_ASSET) == 0);
+        assert(tac.balanceOf(address(this)) == uint256(excess) * UNIT);
     }
 
     /// The old cap protects a pending deposit until TIME_WINDOW after its
