@@ -338,7 +338,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (stage === 'landed' && card?.stage === 'accepted' && id && id === card.id &&
           receipt?.status === 'landed' && receipt.id === id) landed = receipt;
     };
-    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
+    let indexOk;
+    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.({ onDepositIndex: ok => { indexOk = ok; } }))]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
@@ -354,6 +355,13 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
           ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
           ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
         }
+      }
+      if (wallet === binding()) {
+        ui.depositCoverage = indexOk === false || pending.status === 'rejected' || incoming.status === 'rejected'
+          ? 'Could not check all pending deposits. Check your Ethereum wallet activity before depositing again.'
+          : indexOk && !ui.pending.some(row => row.kind === 'deposit')
+            ? 'No pending deposits are saved in this browser. Deposits from another device or before a reset may still be pending. Check your Ethereum wallet activity.'
+            : '';
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
       // the node's fee and state are what the tile shows first: when either read failed, the next try is soon (3 s, then slower while it keeps failing)
@@ -415,7 +423,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
       : !hasRoot() ? (resignable() ? '<p class="v2-note">Your v2 account opens with one signature of its own message in your wallet. This page does not keep the v2 key between visits. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
       : binding() ? '' : '<p class="v2-note">Your v2 wallet will build and prove this on your device once it is loaded.</p>';
-    const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to v2' : action, ui.progress) : '';
+    const cardPanel = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to v2' : action, ui.progress) : '';
+    const progress = cardPanel + (ui.mode === 'deposit' && signed && hasRoot() && ui.depositCoverage
+      ? `<p class="v2-note" data-coverage>${esc(ui.depositCoverage)}</p>` : '');
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;

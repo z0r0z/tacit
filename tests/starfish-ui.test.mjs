@@ -149,6 +149,32 @@ function mount(options = {}, { nodeUp = true } = {}) {
   return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
 }
 
+// A local list can be empty even when Ethereum still holds a deposit.
+{
+  const wallet = { v2Root: new Uint8Array(32).fill(1) };
+  let indexOk = true, rows = [];
+  const binding = {
+    pending: async () => rows,
+    pendingIncoming: async ({ onDepositIndex }) => { onDepositIndex(indexOk); return []; },
+  };
+  const m = mount({ getWallet: () => wallet, getBinding: () => binding });
+  const refresh = async () => { m.ui.state.readAt = 0; await m.ui.refresh(); };
+  try {
+    await m.ui.refresh();
+    assert.match(m.html(), /data-coverage>No pending deposits are saved in this browser/);
+    indexOk = false;
+    await refresh();
+    assert.match(m.html(), /data-coverage>Could not check all pending deposits/);
+    assert.doesNotMatch(m.html(), /No pending deposits are saved/);
+    rows = [{ id: 'saved', kind: 'deposit', status: 'refused' }];
+    await refresh();
+    assert.match(m.html(), /data-coverage>Could not check all pending deposits/);
+    indexOk = true;
+    await refresh();
+    assert.doesNotMatch(m.html(), /data-coverage/, 'a saved deposit and a successful read clear the notice');
+  } finally { m.end(); }
+}
+
 // A refresh can reconcile a deposit after the sending page was closed.
 {
   const timers = new Set(), start = globalThis.setTimeout, stop = globalThis.clearTimeout;

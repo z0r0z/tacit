@@ -594,7 +594,7 @@ function scannedSpend(wallet, p) {
 
 // Every block is fetched and checked against the chain BEFORE the wallet takes any of them: a failed check leaves the wallet as it was
 // (counters are the only thing the page saves, and nothing is saved after a failed scan).
-async function scanWallet(wallet) {
+async function scanWallet(wallet, onDepositIndex) {
   const state = await readV2State();
   const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
   const fetched = [];
@@ -623,7 +623,11 @@ async function scanWallet(wallet) {
     for (let i = 0; i < deposits.length; i += 128) seen.add('deposit:' + hex(deposits.subarray(i + 64, i + 96)));
   }
   const pending = await v2Fetch('/deposits').catch(() => null);
-  for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
+  let indexOk = Array.isArray(pending?.deposits);
+  if (indexOk) for (const d of pending.deposits) {
+    try { wallet.pending(bytes(d.record, 128)); } catch { indexOk = false; }
+  }
+  onDepositIndex?.(indexOk);
   const notes = await readV2PendingNotes().catch(() => null);
   let incoming = [];
   if (notes?.leaves?.length && notes?.memos?.length && typeof wallet.pendingNotes === 'function') {
@@ -631,8 +635,8 @@ async function scanWallet(wallet) {
   }
   return { state, incoming };
 }
-async function pendingIncoming(wallet) {
-  const { incoming } = await scanWallet(wallet);
+async function pendingIncoming(wallet, onDepositIndex) {
+  const { incoming } = await scanWallet(wallet, onDepositIndex);
   const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend')));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));
@@ -976,7 +980,7 @@ function adapter(root) {
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
     // goes, and the spend, if it lands after all, is read from the blocks as any other
     clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
-    pendingIncoming: async () => pendingIncoming(await use()),
+    pendingIncoming: async ({ onDepositIndex } = {}) => pendingIncoming(await use(), onDepositIndex),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
     force: async (payload, options) => force(await use(), payload, options),
     reclaim: async (id) => reclaim(await use(), id),
