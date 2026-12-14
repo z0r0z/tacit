@@ -6,6 +6,7 @@ import { secp, keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 import { makePoolV2Relay, btcRateFeed, weiPerUnitOf } from '../fulfiller/pool-v2-relay.mjs';
 import { quoteOf, checkSubmit, RelayError } from '../worker/src/pool-v2-relay.js';
 import { txCall, exitData } from '../dapp/pool-v2/abi.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
 
 let n = 0;
 const t = async (name, f) => { await f(); n++; console.log(`ok - ${name}`); };
@@ -38,7 +39,7 @@ const logs = [];
 const feed = btcRateFeed({ call, fetchImpl, now: () => secs });
 const priv = bytesToHex(secp.utils.randomPrivateKey());
 const sender = makePoolV2Relay({
-  kv, chainId: '1', contracts: { pool: POOL }, assets: { 1: { weiPerUnit: String(10n ** 10n) } }, rates: { 5: feed },
+  kv, chainId: '1', contracts: { pool: POOL }, assets: { [ASSET.ETH]: { weiPerUnit: String(10n ** 10n) } }, rates: { 5: feed },
   priv, rpc, secp, keccak256: keccak_256, log: (m) => logs.push(m), now: () => secs * 1000,
 });
 const tick = async (dt = 0) => { secs += dt; await sender.tick(); return sender.terms(); };
@@ -63,7 +64,7 @@ await t('agreeing, fresh sources: txBTC fees quoted in sats at the feed\'s rate'
   const q = quote(info, 5);
   assert.equal(q.fee, String((1_380_000n * BigInt(info.gasPriceWei) * 12_500n + 333_333_333_300n * 10_000n - 1n) / (333_333_333_300n * 10_000n)));
   assert.equal(q.fee, '12544');
-  assert.equal(quote(info, 1).fee, String((1_380_000n * BigInt(info.gasPriceWei) * 12_500n + 10n ** 14n - 1n) / (10n ** 10n * 10_000n)));
+  assert.equal(quote(info, ASSET.ETH).fee, String((1_380_000n * BigInt(info.gasPriceWei) * 12_500n + 10n ** 14n - 1n) / (10n ** 10n * 10_000n)));
   // the API and the sender take a spend whose fee covers the gas at the rate, and refuse one under it
   assert.equal(checkSubmit(info, { chainId: '1', to: POOL, data: spend(12_544n) }).asset, '5');
   const low = refusal(() => checkSubmit(info, { chainId: '1', to: POOL, data: spend(8_000n) }));
@@ -84,7 +85,7 @@ await t('two sources more than 1 % from their median (5 % apart): no txBTC quote
   assert.equal(info.assets['5'], undefined);
   assert.match(refusal(() => quote(info, 5)).message, /no fee in that asset/);
   assert.match(refusal(() => checkSubmit(info, { chainId: '1', to: POOL, data: spend(20_000n) })).message, /no fee in that asset/);
-  assert.ok(BigInt(quote(info, 1).fee) > 0n);
+  assert.ok(BigInt(quote(info, ASSET.ETH).fee) > 0n);
   assert.ok(logs.some((m) => /no agreed, fresh BTC\/ETH rate/.test(m)));
   price.chainlink = 0.03; price.kraken = 0.03;
   assert.equal((await tick(31)).assets['5'].weiPerUnit, '333333333300');

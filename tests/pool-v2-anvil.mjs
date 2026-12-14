@@ -1,5 +1,5 @@
-// A pool v2 on a fresh anvil --hardfork prague, for the wallet tests: the hasher, the DEV verifier, a pool with ETH (asset 1, flat cap
-// 10 ETH) and SwapEscrow, deployed from forge's artifacts (contracts/poolv2/out) by anvil's account 0. And the relayer as it runs in production:
+// A pool v2 on a fresh anvil --hardfork prague, for the wallet tests: the hasher, the DEV verifier, a pool with ETH (v1's tETH id, no cap)
+// and SwapEscrow, deployed from forge's artifacts (contracts/poolv2/out) by anvil's account 0. And the relayer as it runs in production:
 // the API (worker/src/index.js on the Node harness, server/harness.mjs, with an in-memory store) takes spends at /pool-v2/relay/*, and the
 // sender (fulfiller/pool-v2-relay.mjs, the hosted watchtower's loop) sends them from its own key, the two sharing REGISTRY_KV.
 import { spawn } from 'node:child_process';
@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { makeRpc } from '../dapp/pool-v2/scan.js';
 import { word } from '../dapp/pool-v2/abi.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
 import { secp, keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,8 +46,7 @@ export async function startPool({ port = 18547 } = {}) {
   const deploy = async (file, name, args = '') => (await send(accounts[0], null, code(file, name) + args)).contractAddress.toLowerCase();
   const hasher = await deploy('Poseidon2Hasher.sol', 'Poseidon2Hasher');
   const verifier = await deploy('TransactVerifierDEV.sol', 'TransactVerifierDEV');
-  const cap = 10n ** 9n;
-  const pool = await deploy('ShieldedPoolV2.sol', 'ShieldedPoolV2', word(verifier) + word(hasher) + word(96) + word(1) + [1n, 0n, UNIT, cap, 0n, 0n, cap].map(word).join(''));
+  const pool = await deploy('ShieldedPoolV2.sol', 'ShieldedPoolV2', word(verifier) + word(hasher) + word(96) + word(1) + [ASSET.ETH, 0n, UNIT].map(word).join(''));
   const escrow = await deploy('SwapEscrow.sol', 'SwapEscrow', word(pool));
   const deployBlock = BigInt(await rpc('eth_blockNumber'));
   const balanceOf = async (a) => BigInt(await rpc('eth_getBalance', [a, 'latest']));
@@ -77,7 +77,7 @@ export async function startRelay(P, { tickMs = 300, priv: givenKey = null } = {}
   const api = `http://127.0.0.1:${server.address().port}`;
   const priv = givenKey ?? bytesToHex(secp.utils.randomPrivateKey());
   const sender = makePoolV2Relay({
-    kv: env.REGISTRY_KV, chainId, contracts: { pool: P.pool, escrow: P.escrow }, assets: { 1: { weiPerUnit: String(UNIT) } },
+    kv: env.REGISTRY_KV, chainId, contracts: { pool: P.pool, escrow: P.escrow }, assets: { [ASSET.ETH]: { weiPerUnit: String(UNIT) } },
     priv, rpc: makeEthRpc([P.url]), secp, keccak256: keccak_256, log: (m) => console.log(`  ${m}`),
   });
   if (!givenKey) await P.send(P.accounts[0], sender.address, '0x', 10n ** 19n);

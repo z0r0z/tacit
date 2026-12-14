@@ -64,6 +64,9 @@ const MUTANTS = [
   // V2DepositRouter
   { id: 'v2/no-amount-check', file: 'V2DepositRouter.sol', from: 'if (amount != t.exit) revert WrongAmount();', to: '' },
   { id: 'v2/no-asset-check', file: 'V2DepositRouter.sol', from: 'if (pool.unitOf(t.asset) != unit || v2.tokenOf(v2Asset) != token) revert WrongAsset();', to: '' },
+  { id: 'v2/no-mapping', file: 'V2DepositRouter.sol', from: 'if (v2Asset != v2AssetOf(t.asset)) revert WrongAsset();', to: '' },
+  { id: 'v2/eth-is-id-1', file: 'V2DepositRouter.sol', from: 'if (poolAsset == POOL_ETH) return V2_ETH;', to: 'if (poolAsset == 1) return V2_ETH;' },
+  { id: 'v2/unmapped-guesses-eth', file: 'V2DepositRouter.sol', from: '        revert UnmappedAsset();', to: '        return V2_ETH;' },
   { id: 'v2/not-only-caller', file: 'V2DepositRouter.sol', from: 'if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisRouter();', to: 'if (t.recipient != address(this)) revert NotForThisRouter();' },
   // SwapEscrow
   { id: 'escrow/claim-after-deadline', file: 'SwapEscrow.sol', from: 'if (block.timestamp > terms.deadline) revert TooLate();', to: '' },

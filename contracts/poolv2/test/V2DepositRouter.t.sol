@@ -10,7 +10,7 @@ import {FlagVerifier, MockToken, MockTacitBlocksV2} from "./PoolV2Mocks.sol";
 /// V2DepositRouter against a stand-in for TacitBlocksV2.deposit (its checks copied) and the pool with a stub verifier.
 /// The deployed V2 on a mainnet fork: V2DepositRouterFork.t.sol.
 contract V2DepositRouterTest is Test {
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
     bytes32 constant V2_ETH = bytes32(uint256(1));
@@ -19,6 +19,8 @@ contract V2DepositRouterTest is Test {
     Poseidon2Hasher hasher;
     FlagVerifier verifier;
     MockToken txbtc;
+    MockToken dai; // V2's DAI (asset 3), also listed in pool v2 with `register`
+    uint256 daiId;
     ShieldedPoolV2 pool;
     MockTacitBlocksV2 v2;
     V2DepositRouter router;
@@ -34,7 +36,9 @@ contract V2DepositRouterTest is Test {
         cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
         cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
-        v2 = new MockTacitBlocksV2(address(new MockToken()), address(new MockToken()), address(new MockToken()));
+        dai = new MockToken();
+        v2 = new MockTacitBlocksV2(address(new MockToken()), address(dai), address(new MockToken()));
+        daiId = pool.register(address(dai));
         router = new V2DepositRouter(pool, ITacitBlocksV2(address(v2)));
         vm.deal(alice, 100 ether);
         vm.prank(alice);
@@ -43,6 +47,9 @@ contract V2DepositRouterTest is Test {
         vm.startPrank(alice);
         txbtc.approve(address(pool), type(uint256).max);
         pool.shield(TXBTC, 1e6, 43, "");
+        dai.mint(alice, 1e8 * UNIT);
+        dai.approve(address(pool), type(uint256).max);
+        pool.shield(daiId, 1e8, 44, "");
         vm.stopPrank();
     }
 
@@ -55,8 +62,12 @@ contract V2DepositRouterTest is Test {
     }
 
     function _tx(uint256 nf, uint64 amount, uint64 fee) internal view returns (ShieldedPoolV2.Transaction memory t) {
+        t = _txOf(ETH, nf, amount, fee);
+    }
+
+    function _txOf(uint256 asset, uint256 nf, uint64 amount, uint64 fee) internal view returns (ShieldedPoolV2.Transaction memory t) {
         t.root = pool.root();
-        t.asset = ETH;
+        t.asset = asset;
         t.nf = [nf, uint256(0)];
         t.recipient = address(router);
         t.caller = address(router);
@@ -81,17 +92,68 @@ contract V2DepositRouterTest is Test {
         assertTrue(pool.spent(11));
     }
 
-    function test_tokenAssetMustBeV2sToken() public {
+    /// Pool v2's ETH (v1's tETH id) is V2's ETH (1); a listed ERC-20 is the V2 asset whose token it is. Nothing else maps.
+    function test_poolAssetsMapToV2sExplicitly() public {
+        assertEq(router.POOL_ETH(), ETH); // the id the pool is deployed with
+        assertEq(router.v2AssetOf(ETH), V2_ETH);
+        assertEq(router.v2AssetOf(daiId), bytes32(uint256(3)));
         // pool v2's txBTC is no V2 asset's token
+        vm.expectRevert(V2DepositRouter.UnmappedAsset.selector);
+        router.v2AssetOf(TXBTC);
+        // V2's ETH id is not a pool v2 asset (the pool's ETH used to be 1); nor is 0, V2's other ids, or one nobody listed
+        for (uint256 id = 0; id <= 6; ++id) {
+            vm.expectRevert(ShieldedPoolV2.UnknownAsset.selector); // the pool refuses an id it does not list
+            router.v2AssetOf(id == 5 ? type(uint256).max : id); // 5 is txBTC: tried above
+        }
+        // a token V2 does not take, listed in the pool, is unmapped; a token V2 takes maps once the pool lists it
+        MockToken other = new MockToken();
+        uint256 otherId = pool.register(address(other));
+        vm.expectRevert(V2DepositRouter.UnmappedAsset.selector);
+        router.v2AssetOf(otherId);
+        MockToken tac = MockToken(v2.TAC());
+        MockToken wsteth = MockToken(v2.WSTETH());
+        assertEq(router.v2AssetOf(pool.register(address(tac))), bytes32(uint256(2)));
+        assertEq(router.v2AssetOf(pool.register(address(wsteth))), bytes32(uint256(4)));
+    }
+
+    /// An unmapped pool asset reverts the spend, and so does naming a V2 asset the pool asset does not map to.
+    function test_runRefusesAnUnmappedAssetAndAWrongV2Asset() public {
         ShieldedPoolV2.Transaction memory t = _tx(11, 1000, 0);
         t.asset = TXBTC;
-        vm.expectRevert(V2DepositRouter.WrongAsset.selector);
+        vm.expectRevert(V2DepositRouter.UnmappedAsset.selector);
         router.run(t);
-        // ETH out of pool v2 into V2's DAI
+        t = _tx(11, 1000, 0);
+        t.asset = 1; // pool v2's old ETH id: not listed
+        vm.expectRevert(ShieldedPoolV2.UnknownAsset.selector);
+        router.run(t);
+        // pool ETH into V2's DAI, V2's DAI-less ETH asset named by the pool's id, DAI into V2's ETH
         t = _tx(11, 1000, 0);
         t.exitData = _exitData(bytes32(uint256(3)), 1000, 1000, BODY, refund);
         vm.expectRevert(V2DepositRouter.WrongAsset.selector);
         router.run(t);
+        t = _tx(11, 1000, 0);
+        t.exitData = _exitData(bytes32(ETH), 1000, 1000, BODY, refund);
+        vm.expectRevert(V2DepositRouter.WrongAsset.selector);
+        router.run(t);
+        t = _txOf(daiId, 11, 1000, 0);
+        t.exitData = _exitData(V2_ETH, 1000, 1000, BODY, refund);
+        vm.expectRevert(V2DepositRouter.WrongAsset.selector);
+        router.run(t);
+        assertFalse(pool.spent(11));
+    }
+
+    /// An ERC-20 goes through the same way: pool v2's DAI is V2's asset 3.
+    function test_depositsAnErc20IntoV2() public {
+        ShieldedPoolV2.Transaction memory t = _txOf(daiId, 11, 0.5e8, 0.001e8);
+        t.exitData = _exitData(bytes32(uint256(3)), 0.5e8, 0.5e8, BODY, refund);
+        vm.prank(relayer);
+        router.run(t);
+        assertEq(dai.balanceOf(address(v2)), 0.5e8 * UNIT);
+        assertEq(v2.pendingIn(bytes32(uint256(3))), 0.5e8);
+        assertEq(dai.balanceOf(address(router)), 0);
+        assertEq(dai.balanceOf(relayer), 0.001e8 * UNIT);
+        assertEq(pool.held(daiId), 1e8 - 0.501e8);
+        assertTrue(pool.spent(11));
     }
 
     function test_refusals() public {

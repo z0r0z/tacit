@@ -25,11 +25,12 @@ import { createPoolV2Wallet } from '../dapp/pool-v2/wallet.js';
 import { makeRelay } from '../dapp/pool-v2/relay.js';
 import { makeProver } from '../dapp/pool-v2/spend.js';
 import { POOL_V2_DEPLOYMENTS } from '../dapp/pool-v2/deployments.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import { makeEthRpc } from '../fulfiller/pool-v2-relay.mjs';
 import { startRelay, WASM, ZKEY, UNIT } from './pool-v2-anvil.mjs';
 
-const CHAIN = 11155111, ETH = 1n;
+const CHAIN = 11155111, ETH = ASSET.ETH;
 const SHIELD_UNITS = 100_000n, SEND_UNITS = 60_000n, WITHDRAW_UNITS = 40_000n; // 0.001, 0.0006, 0.0004 ETH
 const home = (f) => f.replace(/^~/, homedir());
 const url = process.env.POOL_V2_SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com';

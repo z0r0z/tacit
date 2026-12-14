@@ -10,7 +10,7 @@ import { createPoolV2Wallet } from './wallet.js';
 import { makeRpc } from './scan.js';
 import { makeRelay } from './relay.js';
 import { makeProver } from './spend.js';
-import { ETH_UNIT } from './model.js';
+import { ASSET, ETH_UNIT } from './model.js';
 import { SEL } from './abi.js';
 import { WIDE_GAP } from './scan.js';
 import { deploymentConfig } from './deployments.js';
@@ -38,7 +38,7 @@ export function idbStore(dbName, storeName) {
 }
 
 export const FLAG = 'tacit-pool-v2';
-const ETH = 1n;
+const ETH = ASSET.ETH;
 const DECIMALS = 8; // one unit is 1e10 wei: 8 decimals of ETH
 
 export function poolV2Enabled() {

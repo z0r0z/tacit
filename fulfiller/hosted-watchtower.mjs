@@ -110,8 +110,8 @@ if (RELAY_SK_HEX) {
 
 // ---- Tacit's relayer for pool v2 (fulfiller/pool-v2-relay.mjs): on when its key is set; its own loop, every POOL_V2_RELAY_TICK_SEC (5) ----
 // POOL_V2_RELAY_PRIV (hex64: the relayer's Ethereum key, funded with the gas it pays), POOL_V2_RELAY_CHAIN (chain id), POOL_V2_RELAY_CONTRACTS
-// ({"pool":"0x…","escrow":"0x…","v2Router":"0x…","swapRouter":"0x…","adapter":"0x…"}, pool required), POOL_V2_RELAY_ASSETS ({"1":{"weiPerUnit":
-// "10000000000"}}: the assets it takes fees in, and what one unit is worth in wei; ETH only by default), POOL_V2_RELAY_ETH_RPCS (comma-separated).
+// ({"pool":"0x…","escrow":"0x…","v2Router":"0x…","swapRouter":"0x…","adapter":"0x…"}, pool required), POOL_V2_RELAY_ASSETS ({"27468190434191089122397859715919305722396035144419626902916412447041940254516":{"weiPerUnit":
+// "10000000000"}}: pool asset id (decimal; ETH is v1's tETH id) -> what one unit is worth in wei; ETH only by default), POOL_V2_RELAY_ETH_RPCS (comma-separated).
 // POOL_V2_RELAY_RATES ({"5":{"sources":["chainlink","coinbase","kraken"],"minSources":2,"maxSpreadBps":100,"maxAgeSecs":180}}): assets priced
 // from the fast-bridge BTC/ETH feed, txBTC in sats (unset: none); POOL_V2_RELAY_PRICE_RPCS (Ethereum MAINNET nodes for Chainlink; default the
 // feed's PRICE_NODES). POOL_V2_RELAY_VENUES (comma-separated addresses): the venues it sends swaps through the swap router to (unset: none).
@@ -152,7 +152,7 @@ if (POOL_V2_PRIV) {
   }
   poolV2Relay = makePoolV2Relay({
     kv, chainId, rates, contracts: Object.fromEntries(Object.entries(contracts).map(([k, v]) => [k, String(v).toLowerCase()])),
-    assets: JSON.parse(process.env.POOL_V2_RELAY_ASSETS || '{"1":{"weiPerUnit":"10000000000"}}'),
+    assets: JSON.parse(process.env.POOL_V2_RELAY_ASSETS || '{"27468190434191089122397859715919305722396035144419626902916412447041940254516":{"weiPerUnit":"10000000000"}}'),
     venues: String(process.env.POOL_V2_RELAY_VENUES || '').split(',').map((v) => v.trim()).filter((v) => /^0x[0-9a-fA-F]{40}$/.test(v)),
     gas: poolV2Gas(process.env.POOL_V2_RELAY_GAS),
     priv: POOL_V2_PRIV, rpc: makeEthRpc(rpcs), secp: deps.secp, keccak256: deps.keccak_256, log: (m) => log('info', m),

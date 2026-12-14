@@ -25,11 +25,12 @@ import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes } from '../dapp/
 import { v2IdentityMessage } from '../dapp/identity-message.js';
 import { createPoolV2Wallet } from '../dapp/pool-v2/wallet.js';
 import { POOL_V2_DEPLOYMENTS } from '../dapp/pool-v2/deployments.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
 import { formatUnits } from '../dapp/pool-v2/card.js';
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import { makeEthRpc } from '../fulfiller/pool-v2-relay.mjs';
 
-const CHAIN = 11155111, ETH = 1n, UNIT = 10n ** 10n;
+const CHAIN = 11155111, ETH = ASSET.ETH, UNIT = 10n ** 10n;
 const URL_ = process.env.POOL_V2_LIVE_URL || 'https://tacit.finance/?poolv2=1';
 const home = (f) => f.replace(/^~/, homedir());
 const enc = (s) => new TextEncoder().encode(s);

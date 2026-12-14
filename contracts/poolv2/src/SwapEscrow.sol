@@ -39,7 +39,7 @@ contract SwapEscrow {
     uint256 internal constant MEMO_BYTES = 1152;
 
     struct Terms {
-        uint256 asset; // pool v2 asset of the locked funds (ETH = 1)
+        uint256 asset; // pool v2 asset of the locked funds (ETH: v1's tETH id)
         uint64 units; // the exit locked
         address adaptor; // address of T = t·G: keccak256(Tx ‖ Ty)[12:], as ecrecover gives it
         uint64 deadline; // unix seconds: claim up to it, refund after it

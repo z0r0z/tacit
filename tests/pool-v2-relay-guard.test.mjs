@@ -6,12 +6,15 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { txCall, exitData, word } from '../dapp/pool-v2/abi.js';
-import { jobKey, jobPrefix, nfKey, heldKey, simGas, gasOf, limitOf, pricesOf, signFees, bumpFees, checkSubmit } from '../worker/src/pool-v2-relay.js';
+import { jobKey, jobPrefix, nfKey, heldKey, simGas, gasOf, limitOf, pricesOf, signFees, bumpFees, checkSubmit, ETH_ASSET } from '../worker/src/pool-v2-relay.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
 
 let n = 0;
 const t = async (name, f) => { await f(); n++; console.log(`ok - ${name}`); };
 const GWEI = 10n ** 9n, UNIT = 10n ** 10n;
 const CHAIN = '31337';
+const ETH = ASSET.ETH;
+assert.equal(ETH_ASSET, String(ETH), "the relayer's ETH asset is the wallet's"); // two copies of v1's tETH id: the worker's decimal string, the dapp's bigint
 const POOL = '0x' + '70'.repeat(20), ESCROW = '0x' + '71'.repeat(20), ROUTER = '0x' + '72'.repeat(20);
 const VENUE = '0x' + '73'.repeat(20), OTHER_VENUE = '0x' + '74'.repeat(20);
 const PLAIN = '0x' + 'ab'.repeat(20), CONTRACT = '0x' + 'cd'.repeat(20);
@@ -116,7 +119,7 @@ const countedKv = { ...kv, get: (k, ty) => { if (String(k).startsWith(jobPrefix(
 const priv = bytesToHex(secp.utils.randomPrivateKey());
 const sender = makePoolV2Relay({
   kv: countedKv, chainId: CHAIN, contracts: { pool: POOL, escrow: ESCROW, swapRouter: ROUTER }, venues: [VENUE],
-  assets: { 1: { weiPerUnit: String(UNIT) }, 5: { weiPerUnit: '333333333300' } }, priv, rpc: makeEthRpc([RPC]), secp, keccak256: keccak_256,
+  assets: { [ETH]: { weiPerUnit: String(UNIT) }, 5: { weiPerUnit: '333333333300' } }, priv, rpc: makeEthRpc([RPC]), secp, keccak256: keccak_256,
 });
 const relayer = sender.address;
 await sender.tick();
@@ -135,7 +138,7 @@ const job = async (id) => kv.get(jobKey(CHAIN, id), 'json');
 // a spend as the wallet would submit it (no proof: the chain here does not check one). `salt` changes the calldata, not the note.
 let nfNext = 1000n;
 const newNf = () => ++nfNext;
-function spend({ fn = 'transact', nf = newNf(), asset = 1n, exit = 5_000n, recipient = PLAIN, fee = 1_000_000n, caller = ZERO, xd = exitData.none(), salt = 0 } = {}) {
+function spend({ fn = 'transact', nf = newNf(), asset = ETH, exit = 5_000n, recipient = PLAIN, fee = 1_000_000n, caller = ZERO, xd = exitData.none(), salt = 0 } = {}) {
   const proof = new Uint8Array(512); proof[0] = salt;
   return txCall(fn, {
     proof, root: 1n, asset, nf: [nf, 0n], out: [3n, 4n], recipient, exit, relayer, fee, caller,
@@ -215,7 +218,7 @@ await t('a spend the chain reverts: its note is refused after, by the API and by
   await sender.tick();
   const sentRec = await job(r.body.id);
   assert.equal(sentRec.state, 'sent');
-  await kv.put(jobKey(CHAIN, racedId), JSON.stringify({ id: racedId, chainId: CHAIN, kind: 'pool', to: POOL, data: racedData.toLowerCase(), nfs: [String(nf)], fee: '1000000', asset: '1', state: 'queued', at: Date.now() }));
+  await kv.put(jobKey(CHAIN, racedId), JSON.stringify({ id: racedId, chainId: CHAIN, kind: 'pool', to: POOL, data: racedData.toLowerCase(), nfs: [String(nf)], fee: '1000000', asset: String(ETH), state: 'queued', at: Date.now() }));
   mine((h) => h === sentRec.txHash);
   const sends = asked('eth_sendRawTransaction').length;
   await sender.tick();
@@ -314,7 +317,7 @@ await t('the sender reads only open job records (a settled one is skipped by its
   // an old record without metadata is still read, and an open one is sent
   const data = spend();
   const id = '0x' + bytesToHex(keccak_256(hexToBytes(data.slice(2))));
-  await kv.put(jobKey(CHAIN, id), JSON.stringify({ id, chainId: CHAIN, kind: 'pool', to: POOL, data: data.toLowerCase(), nfs: [], fee: '1000000', asset: '1', state: 'queued', at: Date.now() }));
+  await kv.put(jobKey(CHAIN, id), JSON.stringify({ id, chainId: CHAIN, kind: 'pool', to: POOL, data: data.toLowerCase(), nfs: [], fee: '1000000', asset: String(ETH), state: 'queued', at: Date.now() }));
   jobReads = 0;
   await sender.tick();
   assert.equal(jobReads, 1);
@@ -354,7 +357,7 @@ const submitS = (data, o = {}) => submit(data, { ip: `fd00:${(++asker).toString(
 await t('a quote prices the spend\'s shape (fewer notes out, a lower fee), and the API checks a spend against its own shape', async () => {
   const info = sender.terms();
   const ask = async (body) => {
-    const r = await fetch(`${API}/pool-v2/relay/quote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chainId: CHAIN, to: POOL, asset: '1', ...body }) });
+    const r = await fetch(`${API}/pool-v2/relay/quote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chainId: CHAIN, to: POOL, asset: String(ETH), ...body }) });
     return { status: r.status, body: await r.json() };
   };
   const [q0, q1, q2, qd, bad] = await Promise.all([ask({ outs: 0 }), ask({ outs: 1 }), ask({ outs: 2 }), ask({}), ask({ outs: 3 })]);
@@ -371,7 +374,7 @@ await t('a quote prices the spend\'s shape (fewer notes out, a lower fee), and t
   assert.equal(bad.status, 400);
   // a spend with no notes out is taken at the no-notes quote; a two-note spend at that fee is refused (402) with what it needs
   const noOut = txCall('transact', {
-    proof: new Uint8Array(512), root: 1n, asset: 1n, nf: [newNf(), 0n], out: [0n, 0n], recipient: PLAIN, exit: 5_000n, relayer,
+    proof: new Uint8Array(512), root: 1n, asset: ETH, nf: [newNf(), 0n], out: [0n, 0n], recipient: PLAIN, exit: 5_000n, relayer,
     fee: BigInt(q0.body.fee), caller: ZERO, memo0: new Uint8Array(), memo1: new Uint8Array(), exitData: exitData.none(),
   });
   const r0 = await submitS(noOut);
@@ -411,7 +414,7 @@ await t('for any base fee, tip, estimate and fee the checks take: the first fees
   for (let i = 0; i < 400; i++) {
     const b = 1n + rnd(300n * GWEI), tipNow = rnd(3n * GWEI), p = pricesOf(b, tipNow);
     const info = { ...base, gasPriceWei: String(p.gasPriceWei), needPriceWei: String(p.needPriceWei), maxFeeWei: String(p.maxFeeWei), baseFee: String(b), tip: String(tipNow) };
-    const asset = i % 2 ? 5n : 1n, per = BigInt(info.assets[String(asset)].weiPerUnit);
+    const asset = i % 2 ? 5n : ETH, per = BigInt(info.assets[String(asset)].weiPerUnit);
     const limit = limitOf(300_000n + rnd(1_500_000n));
     const fee = (limit * p.needPriceWei + per - 1n) / per + rnd(2_000_000n);
     const job = checkSubmit(info, { chainId: CHAIN, to: POOL, data: spend({ fee, asset, recipient: asset === 5n ? PLAIN : PLAIN }) }, { gasLimit: limit });
@@ -439,7 +442,7 @@ await t('for any base fee, tip, estimate and fee the checks take: the first fees
 let clock = Date.now();
 const sender2 = makePoolV2Relay({
   kv: countedKv, chainId: CHAIN, contracts: { pool: POOL, escrow: ESCROW, swapRouter: ROUTER }, venues: [VENUE],
-  assets: { 1: { weiPerUnit: String(UNIT) }, 5: { weiPerUnit: '333333333300' } }, priv, rpc: makeEthRpc([RPC]), secp, keccak256: keccak_256, now: () => clock,
+  assets: { [ETH]: { weiPerUnit: String(UNIT) }, 5: { weiPerUnit: '333333333300' } }, priv, rpc: makeEthRpc([RPC]), secp, keccak256: keccak_256, now: () => clock,
 });
 
 await t('a sent spend the base fee outgrew is replaced at its nonce, within its fee, and the replacement lands', async () => {

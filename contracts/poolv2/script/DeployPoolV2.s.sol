@@ -15,7 +15,7 @@ interface ICreateX {
     function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
 }
 
-/// @notice Deploys pool v2: the Poseidon2 hasher, the transact verifier, the pool (ETH = asset 1, and txBTC = asset 5 when a PraxisPool
+/// @notice Deploys pool v2: the Poseidon2 hasher, the transact verifier, the pool (ETH = v1's tETH id, and txBTC = asset 5 when a PraxisPool
 ///         is named), SwapEscrow, SwapShieldRouter, ShieldBoxes, the PraxisAdapter for that PraxisPool, and V2DepositRouter when the chain
 ///         has TacitBlocksV2. Every contract lands through CreateX's CREATE3 on a salt permissioned to the deployer (bytes 0..19 = the
 ///         deployer, byte 20 = 0x00), so only the deployer can land these addresses, and it lands the same ones on every chain whatever the
@@ -43,7 +43,7 @@ contract DeployPoolV2 is Script {
 
     address internal constant SEPOLIA_PRAXIS = 0xcdcc309831cEFBF3C0Cb91D18012f35432d503F2;
 
-    uint256 internal constant ETH = 1;
+    uint256 internal constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 internal constant TXBTC = 5;
     uint256 internal constant UNIT = 1e10;
 
@@ -237,6 +237,7 @@ contract DeployPoolV2 is Script {
         if (s.v2Router != address(0)) {
             V2DepositRouter r = V2DepositRouter(payable(s.v2Router));
             require(address(r.pool()) == s.pool && address(r.v2()) == s.tacitBlocks, "v2 router wiring");
+            require(r.POOL_ETH() == ETH, "v2 router eth");
         }
     }
 

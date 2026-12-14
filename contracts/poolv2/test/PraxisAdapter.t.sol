@@ -11,7 +11,7 @@ import {FlagVerifier, MockToken, MockPraxisPool, MockPraxisToken, MockPraxisLock
 /// stub verifier. The real PraxisPool, relay and a real proof: PraxisAdapterFork.t.sol.
 contract PraxisAdapterTest is Test {
     uint256 constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
     uint64 constant SIZE = 10_000;

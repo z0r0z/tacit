@@ -2,6 +2,7 @@
 // tampering, the scan over events, input selection, and the escrow window the wallet enforces because SwapEscrow cannot.
 //   node tests/pool-v2-wallet.test.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { secp, sha256, bytesToHex, keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
 import { ml_kem768 } from '../dapp/vendor/tacit-pq.min.js';
 import { seal, open, prf, prf64, scalar, rhoOf, MEMO_LEN } from '../dapp/pool-v2/memo.js';
@@ -14,13 +15,30 @@ import {
 } from '../dapp/pool-v2/exits.js';
 import { encodeTx, exitData, TOPIC, decodeLog, SEL } from '../dapp/pool-v2/abi.js';
 const SEL_ROOT = SEL.root;
-import { innerOf, leafOf, R } from '../dapp/pool-v2/model.js';
+import { innerOf, leafOf, R, ASSET } from '../dapp/pool-v2/model.js';
+import { ETH_ASSET } from '../worker/src/pool-v2-relay.js';
+const ETH = ASSET.ETH;
+
 
 // rootA's deposit 0 in AT (Sepolia, pool 0x2222…22): a change to the derivation changes this
 const DEPOSIT0_VECTOR = '0x6928e785518a96bfcb700b8ccb5060e57550840e7677a86984ee1135c839b02d';
 let n = 0;
 const t = (name, f) => { f(); n++; };
 const G = secp.ProjectivePoint.BASE;
+
+// pool v2's ETH asset id is v1's tETH id, written in several places (this wallet, the relayer, the contracts, their tests): they must all agree with
+// what v1's deployment records (contracts/deployments/1.json, checked against the live pool's TETH_BITCOIN_LINK by tools/verify-live.mjs)
+t('ETH asset id: the wallet, the relayer and the contracts all carry v1\'s tETH id, below R; txBTC is 5', () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  const v1 = JSON.parse(read('contracts/deployments/1.json')).tethBitcoinId;
+  assert.match(v1, /^0x[0-9a-f]{64}$/);
+  assert.equal(read('contracts/deployments/launch-v1-final.env').match(/^export TETH_BITCOIN_ID=(0x[0-9a-f]{64})$/m)[1], v1);
+  assert.equal(ASSET.ETH, BigInt(v1)); assert.ok(ASSET.ETH < R); assert.equal(ASSET.TXBTC, 5n);
+  assert.equal(ETH_ASSET, String(BigInt(v1)));
+  const lit = (f) => [...read(f).matchAll(/0x[0-9a-fA-F]{64}\b/g)].map((m) => m[0].toLowerCase());
+  for (const f of ['contracts/poolv2/src/V2DepositRouter.sol', 'contracts/poolv2/script/DeployPoolV2.s.sol', 'contracts/poolv2/script/PoolV2Scenario.s.sol']) assert.ok(lit(f).includes(v1), f);
+  for (const f of ['contracts/poolv2/test/V2DepositRouter.t.sol', 'contracts/poolv2/test/ShieldedPoolV2.t.sol', 'contracts/poolv2/test/PraxisAdapter.t.sol']) assert.ok(lit(f).includes(v1), f);
+});
 
 // ── V2's memo, from V2's fixed vectors (contracts/starfish/wallet/src/tests.rs `fixed_vectors`, contracts/starfish/wallet/vectors.mjs) ──
 t('memo: V2 fixed vectors', () => {
@@ -115,13 +133,13 @@ const empty = new Uint8Array();
 t('scan: deposits by number, outputs by memo, spends by nullifier, window grows', () => {
   const sc = new Scanner(A);
   let index = 0n;
-  const shield = (inner, units, memo = empty, asset = 1n) => sc.apply({ kind: 'Shielded', asset, leaf: leafOf(asset, units, inner), index: (index += 2n) - 2n, units, inner, memo });
+  const shield = (inner, units, memo = empty, asset = ETH) => sc.apply({ kind: 'Shielded', asset, leaf: leafOf(asset, units, inner), index: (index += 2n) - 2n, units, inner, memo });
   shield(A.depositInner(0), 100n);
   shield(B.depositInner(0), 50n); // someone else's
   shield(A.depositInner(GAP - 1), 7n); // the far end of the window
   shield(A.depositInner(GAP + 5), 9n); // found only because the last one widened the window
   assert.equal(sc.nextDeposit, GAP + 6);
-  assert.equal(sc.balance(1n), 116n);
+  assert.equal(sc.balance(ETH), 116n);
   // a shield whose memo opens to the wallet (a box intent made with a memo) counts by the event's units
   const { s } = seal(asTo(A), 0n, new Uint8Array(32).fill(4));
   const viaMemo = innerOf(A.npk, rhoOf(s));
@@ -129,16 +147,16 @@ t('scan: deposits by number, outputs by memo, spends by nullifier, window grows'
   assert.equal(sc.balance(5n), 11n);
   // a transfer: one output to A, one to B; it spends A's deposit 0
   const m0 = seal(asTo(A), 30n, new Uint8Array(32).fill(5)), m1 = seal(asTo(B), 70n, new Uint8Array(32).fill(6));
-  const out0 = leafOf(1n, 30n, innerOf(A.npk, rhoOf(m0.s))), out1 = leafOf(1n, 70n, innerOf(B.npk, rhoOf(m1.s)));
+  const out0 = leafOf(ETH, 30n, innerOf(A.npk, rhoOf(m0.s))), out1 = leafOf(ETH, 70n, innerOf(B.npk, rhoOf(m1.s)));
   const nfSpent = sc.notes[0].nf;
-  sc.apply({ kind: 'Transacted', asset: 1n, nf: [nfSpent, 0n], out: [out0, out1], index, memos: [m0.memo, m1.memo] });
+  sc.apply({ kind: 'Transacted', asset: ETH, nf: [nfSpent, 0n], out: [out0, out1], index, memos: [m0.memo, m1.memo] });
   index += 2n;
-  assert.equal(sc.balance(1n), 116n - 100n + 30n);
+  assert.equal(sc.balance(ETH), 116n - 100n + 30n);
   assert.equal(sc.notes.at(-1).index, index - 2n);
   // a memo that opens to A but names a different leaf is ignored
-  sc.apply({ kind: 'Transacted', asset: 1n, nf: [123n, 0n], out: [out0 + 1n, 0n], index, memos: [m0.memo, empty] });
-  assert.equal(sc.balance(1n), 46n);
-  assert.throws(() => sc.apply({ kind: 'Shielded', asset: 1n, leaf: 1n, index: 0n, units: 1n, inner: 1n, memo: empty }), /expected/);
+  sc.apply({ kind: 'Transacted', asset: ETH, nf: [123n, 0n], out: [out0 + 1n, 0n], index, memos: [m0.memo, empty] });
+  assert.equal(sc.balance(ETH), 46n);
+  assert.throws(() => sc.apply({ kind: 'Shielded', asset: ETH, leaf: 1n, index: 0n, units: 1n, inner: 1n, memo: empty }), /expected/);
   assert.equal(sc.tree.next, index + 2n);
 });
 
@@ -146,11 +164,11 @@ t('scan: a deposit past the gap is found only by the wider look', () => {
   const events = [{ inner: A.depositInner(2), units: 5n }, { inner: A.depositInner(2 + GAP + 1), units: 8n }]; // numbers 3 .. 22 left unused
   const run = (gap) => {
     const sc = new Scanner(A, { gap });
-    events.forEach((e, i) => sc.apply({ kind: 'Shielded', asset: 1n, leaf: leafOf(1n, e.units, e.inner), index: BigInt(2 * i), units: e.units, inner: e.inner, memo: empty }));
+    events.forEach((e, i) => sc.apply({ kind: 'Shielded', asset: ETH, leaf: leafOf(ETH, e.units, e.inner), index: BigInt(2 * i), units: e.units, inner: e.inner, memo: empty }));
     return sc;
   };
-  assert.equal(run().balance(1n), 5n, 'the usual window stops 20 past number 2');
-  assert.equal(run(WIDE_GAP).balance(1n), 13n, 'the wider look finds number 23');
+  assert.equal(run().balance(ETH), 5n, 'the usual window stops 20 past number 2');
+  assert.equal(run(WIDE_GAP).balance(ETH), 13n, 'the wider look finds number 23');
   assert.equal(run(WIDE_GAP).nextDeposit, 2 + GAP + 2);
   assert.equal(new Scanner(A, { gap: 3 }).gap, GAP, 'never narrower than the usual window');
 });
@@ -194,19 +212,19 @@ t('scan: a deposit past the gap is found only by the wider look', () => {
 
 t('fee by shape: no change note when the notes cover the spend and that fee exactly; else one more note out', () => {
   const sc = new Scanner(A);
-  sc.apply({ kind: 'Shielded', asset: 1n, leaf: leafOf(1n, 1000n, A.depositInner(0)), index: 0n, units: 1000n, inner: A.depositInner(0), memo: empty });
+  sc.apply({ kind: 'Shielded', asset: ETH, leaf: leafOf(ETH, 1000n, A.depositInner(0)), index: 0n, units: 1000n, inner: A.depositInner(0), memo: empty });
   const fees = [100n, 300n, 400n];
-  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, exit: 900n, fees }), { outs: 0, fee: 100n }, 'a withdrawal of everything');
-  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, exit: 800n, fees }), { outs: 1, fee: 300n }, 'change');
-  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, pay: [{ v: 700n }], fees }), { outs: 1, fee: 300n }, 'a payment of everything');
-  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, pay: [{ v: 600n }], fees }), { outs: 2, fee: 400n });
-  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, pay: [{ v: 1n }, { v: 1n }], fees }), { outs: 2, fee: 400n });
-  assert.deepEqual(shapeOf({ scanner: sc, asset: 1n, exit: 900n, fees, exclude: new Set([sc.notes[0].nf]) }), { outs: 1, fee: 300n }, 'a held note is not counted');
+  assert.deepEqual(shapeOf({ scanner: sc, asset: ETH, exit: 900n, fees }), { outs: 0, fee: 100n }, 'a withdrawal of everything');
+  assert.deepEqual(shapeOf({ scanner: sc, asset: ETH, exit: 800n, fees }), { outs: 1, fee: 300n }, 'change');
+  assert.deepEqual(shapeOf({ scanner: sc, asset: ETH, pay: [{ v: 700n }], fees }), { outs: 1, fee: 300n }, 'a payment of everything');
+  assert.deepEqual(shapeOf({ scanner: sc, asset: ETH, pay: [{ v: 600n }], fees }), { outs: 2, fee: 400n });
+  assert.deepEqual(shapeOf({ scanner: sc, asset: ETH, pay: [{ v: 1n }, { v: 1n }], fees }), { outs: 2, fee: 400n });
+  assert.deepEqual(shapeOf({ scanner: sc, asset: ETH, exit: 900n, fees, exclude: new Set([sc.notes[0].nf]) }), { outs: 1, fee: 300n }, 'a held note is not counted');
 });
 
 t('memo entropy: the same spend gives the same bytes; any change to the spend gives fresh ones', () => {
   const base = {
-    nf: [11n, 0n], slot: 0, asset: 1n, v: 500n, to: asTo(B), chainId: 11155111n, pool: AT.pool, exit: 0n, fee: 900n,
+    nf: [11n, 0n], slot: 0, asset: ETH, v: 500n, to: asTo(B), chainId: 11155111n, pool: AT.pool, exit: 0n, fee: 900n,
     recipient: '0x' + '00'.repeat(20), relayer: '0x' + '33'.repeat(20), caller: '0x' + '00'.repeat(20), exitData: new Uint8Array(),
   };
   const e0 = bytesToHex(memoEntropy(A, base));
@@ -238,7 +256,7 @@ t('inputs: one note if it covers, else the tightest pair', () => {
 const tPriv = 0x1234567890abcdefn;
 const T = G.multiply(tPriv).toRawBytes(true);
 const base = {
-  asset: 1n, units: 1000n, T, claimInner: 7n, claimMemoHash: '0x' + bytesToHex(keccak_256(empty)), claimFallback: '0x00000000000000000000000000000000000000c1',
+  asset: ETH, units: 1000n, T, claimInner: 7n, claimMemoHash: '0x' + bytesToHex(keccak_256(empty)), claimFallback: '0x00000000000000000000000000000000000000c1',
   refundInner: 8n, refundMemoHash: '0x' + bytesToHex(keccak_256(empty)), refundFallback: '0x00000000000000000000000000000000000000f1',
 };
 const now = 1_800_000_000;
@@ -340,7 +358,7 @@ t('escrow, ETH first: one timeline passes every step, and a walk-away costs the 
 
 // ── ABI ──
 t('abi: the Transaction tuple and exitData layouts', () => {
-  const tx = { proof: new Uint8Array(512).fill(1), root: 2n, asset: 1n, nf: [3n, 0n], out: [4n, 5n], recipient: '0x' + '11'.repeat(20), exit: 6n, relayer: '0x' + '22'.repeat(20), fee: 7n, caller: '0x' + '00'.repeat(20), memo0: new Uint8Array(1152).fill(8), memo1: new Uint8Array(1152).fill(9), exitData: exitData.none() };
+  const tx = { proof: new Uint8Array(512).fill(1), root: 2n, asset: ETH, nf: [3n, 0n], out: [4n, 5n], recipient: '0x' + '11'.repeat(20), exit: 6n, relayer: '0x' + '22'.repeat(20), fee: 7n, caller: '0x' + '00'.repeat(20), memo0: new Uint8Array(1152).fill(8), memo1: new Uint8Array(1152).fill(9), exitData: exitData.none() };
   const h = encodeTx(tx);
   assert.equal(h.length / 2, 15 * 32 + (32 + 512) + 2 * (32 + 1152) + 32);
   assert.equal(BigInt('0x' + h.slice(0, 64)), 480n);
@@ -427,15 +445,15 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   let answer = false;
   const w = createPoolV2Wallet({ root: new Uint8Array(32).fill(3), chainId: 11155111n, pool: '0x' + '77'.repeat(20), rpc, relay, prove: async () => { proved++; throw new Error('not here'); },
     relayers: [R1], confirm: async (c) => { asked.push(c); return answer; } });
-  await assert.rejects(w.withdraw({ recipient: R1, asset: 1n, units: 5_000_000n }), (e) => e.cancelled === true);
+  await assert.rejects(w.withdraw({ recipient: R1, asset: ETH, units: 5_000_000n }), (e) => e.cancelled === true);
   assert.equal(asked.length, 1); assert.equal(asked[0].fee, 400000n); assert.equal(asked[0].relayer, R1.toLowerCase()); assert.equal(asked[0].amount, 5_000_000n);
   // at a 1 gwei base fee the ceiling is 1.5M x 6 gwei x 1.25 = 0.01125 ETH, 1,125,000 units
   quote = { ...quote, fee: '1125001' };
-  await assert.rejects(w.withdraw({ recipient: R1, asset: 1n, units: 5_000_000n }), /more than this wallet will pay/);
+  await assert.rejects(w.withdraw({ recipient: R1, asset: ETH, units: 5_000_000n }), /more than this wallet will pay/);
   quote = { ...quote, fee: '400000', relayer: '0x' + '22'.repeat(20) };
-  await assert.rejects(w.withdraw({ recipient: R1, asset: 1n, units: 5_000_000n }), /not a relayer this page knows/);
+  await assert.rejects(w.withdraw({ recipient: R1, asset: ETH, units: 5_000_000n }), /not a relayer this page knows/);
   await assert.rejects(w.withdraw({ recipient: R1, asset: 5n, units: 5_000n }), /maxFee/);
-  assert.throws(() => w.withdraw({ recipient: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD', asset: 1n, units: 1n }), /checksum/);
+  assert.throws(() => w.withdraw({ recipient: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD', asset: ETH, units: 1n }), /checksum/);
   assert.equal(asked.length, 1); assert.equal(proved, 0); assert.equal(submitted, 0);
   n++;
 }
@@ -464,7 +482,7 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   const P = '0x' + '77'.repeat(20), DEPLOY = 3n, root = new Uint8Array(32).fill(3);
   const me = poolKeys(root, { chainId: 11155111n, pool: P });
   const w32 = (x) => BigInt(x).toString(16).padStart(64, '0');
-  const shieldLog = (block, index, units, inner, asset = 1n) => ({ block, index, leaf: leafOf(asset, units, inner),
+  const shieldLog = (block, index, units, inner, asset = ETH) => ({ block, index, leaf: leafOf(asset, units, inner),
     raw: { topics: [TOPIC.Shielded, '0x' + w32(asset), '0x' + '0'.repeat(24) + '44'.repeat(20)], blockNumber: '0x' + block.toString(16), logIndex: '0x0', transactionHash: '0x00',
       data: '0x' + [leafOf(asset, units, inner), index, units, inner, 160n, 0n].map(w32).join('') } });
   // the chain: logs by block; root() at a block is the tree of the logs up to it (or what a lying node says)
@@ -480,29 +498,29 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   const w = createPoolV2Wallet({ root, chainId: 11155111n, pool: P, deployBlock: DEPLOY, rpc, relay: {}, prove: async () => { throw new Error('no'); } });
   logs = [shieldLog(5n, 0n, 100n, me.depositInner(0)), shieldLog(7n, 2n, 40n, me.depositInner(1))];
   await w.sync();
-  assert.equal(w.balance(1n), 140n); assert.equal(w.block, 10n);
+  assert.equal(w.balance(ETH), 140n); assert.equal(w.block, 10n);
   // block 7 is reorganised away and its deposit mined again in block 11 at the same index, with a third in 12: the new logs do not follow the
   // tree (index 2 again), so the scan starts over and finds both deposits once
   logs = [logs[0], { ...shieldLog(11n, 2n, 40n, me.depositInner(1)) }, shieldLog(12n, 4n, 5n, me.depositInner(2))];
   head = 12n; reads.length = 0;
   await w.sync();
-  assert.equal(w.balance(1n), 145n);
+  assert.equal(w.balance(ETH), 145n);
   assert.deepEqual(reads, [[11n, 12n], [DEPLOY, 12n]], 'the batch that did not follow, then a fresh scan from the deploy block');
   // a reorganised block with as many insertions: block 12's deposit becomes someone else's. Nothing after it fails to follow, but the root
   // at the next block is not the scan's: a fresh scan drops the note that is no longer there
   logs = [logs[0], logs[1], shieldLog(12n, 4n, 5n, B.depositInner(0)), shieldLog(13n, 6n, 1n, me.depositInner(3))];
   head = 13n; reads.length = 0;
   await w.sync();
-  assert.equal(w.balance(1n), 141n);
+  assert.equal(w.balance(ETH), 141n);
   assert.deepEqual(reads, [[13n, 13n], [DEPLOY, 13n]]);
   // a node whose root is not the logs' twice over: an error, and a spend proves nothing
   lie = 12345n;
   await assert.rejects(w.sync(), /do not match the pool/);
-  await assert.rejects(w.withdraw({ recipient: '0x' + '55'.repeat(20), asset: 1n, units: 1n, maxFee: 1n }), /do not match the pool/);
+  await assert.rejects(w.withdraw({ recipient: '0x' + '55'.repeat(20), asset: ETH, units: 1n, maxFee: 1n }), /do not match the pool/);
   // a node that cannot answer for the block leaves the check to the next sync
   lie = null; behind = true; head = 14n; reads.length = 0;
   await w.sync();
-  assert.equal(w.balance(1n), 141n); assert.equal(w.block, 14n);
+  assert.equal(w.balance(ETH), 141n); assert.equal(w.block, 14n);
   assert.deepEqual(reads, [[14n, 14n]]);
   behind = false;
   await w.sync();
@@ -510,7 +528,7 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   const sc = new Scanner(me, { fromBlock: DEPLOY });
   logs = [shieldLog(5n, 0n, 100n, me.depositInner(0)), shieldLog(6n, 4n, 9n, me.depositInner(1))];
   await assert.rejects(sc.sync(rpc, P, 6n), (e) => e.diverged === true);
-  assert.equal(sc.tree.next, 0n); assert.equal(sc.balance(1n), 0n); assert.equal(sc.block, DEPLOY - 1n);
+  assert.equal(sc.tree.next, 0n); assert.equal(sc.balance(ETH), 0n); assert.equal(sc.block, DEPLOY - 1n);
   n++;
 }
 
@@ -521,9 +539,9 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   const P = '0x' + '78'.repeat(20), DEPLOY = 3n, root = new Uint8Array(32).fill(4);
   const me = poolKeys(root, { chainId: 11155111n, pool: P });
   const w32 = (x) => BigInt(x).toString(16).padStart(64, '0');
-  const shieldLog = (block, index, units, inner) => ({ block, leaf: leafOf(1n, units, inner),
-    raw: { topics: [TOPIC.Shielded, '0x' + w32(1n), '0x' + '0'.repeat(24) + '44'.repeat(20)], blockNumber: '0x' + block.toString(16), logIndex: '0x0', transactionHash: '0x00',
-      data: '0x' + [leafOf(1n, units, inner), index, units, inner, 160n, 0n].map(w32).join('') } });
+  const shieldLog = (block, index, units, inner) => ({ block, leaf: leafOf(ETH, units, inner),
+    raw: { topics: [TOPIC.Shielded, '0x' + w32(ETH), '0x' + '0'.repeat(24) + '44'.repeat(20)], blockNumber: '0x' + block.toString(16), logIndex: '0x0', transactionHash: '0x00',
+      data: '0x' + [leafOf(ETH, units, inner), index, units, inner, 160n, 0n].map(w32).join('') } });
   let logs = [shieldLog(5n, 0n, 100n, me.depositInner(0)), shieldLog(6n, 2n, 7n, B.depositInner(0)), shieldLog(8n, 4n, 40n, me.depositInner(1))], head = 10n;
   const reads = [];
   const rpc = async (m, p) => {
@@ -545,7 +563,7 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   const again = open();
   await again.sync();
   assert.deepEqual(reads, [11n]);
-  assert.equal(again.balance(1n), 143n); assert.equal(again.nextDeposit(), 3);
+  assert.equal(again.balance(ETH), 143n); assert.equal(again.nextDeposit(), 3);
   // another wallet in the same store: a copy of its own, none of the first's
   reads.length = 0;
   const other = open(new Uint8Array(32).fill(5));
@@ -556,18 +574,18 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   reads.length = 0;
   const w3 = open();
   await w3.sync();
-  assert.deepEqual(reads, [DEPLOY]); assert.equal(w3.balance(1n), 143n);
+  assert.deepEqual(reads, [DEPLOY]); assert.equal(w3.balance(ETH), 143n);
   // a kept copy from a chain since reorganised (block 12's deposit is someone else's now): its root is not the pool's, so a fresh scan
   logs[3] = shieldLog(12n, 6n, 3n, B.depositInner(1)); head = 14n; reads.length = 0;
   const w4 = open();
   await w4.sync();
-  assert.deepEqual(reads, [14n, DEPLOY]); assert.equal(w4.balance(1n), 140n);
+  assert.deepEqual(reads, [14n, DEPLOY]); assert.equal(w4.balance(ETH), 140n);
   // a kept copy no node can check yet (a chain begun again, or a node behind it): a fresh scan, not the kept notes
   const was = head; head = 9n; reads.length = 0;
   const behind = async (m, p) => (m === 'eth_call' && BigInt(p[1]) > head ? Promise.reject(new Error('header not found')) : rpc(m, p));
   const w6 = createPoolV2Wallet({ root, chainId: 11155111n, pool: P, deployBlock: DEPLOY, rpc: behind, relay: {}, prove: async () => { throw new Error('no'); }, scanStore });
   await w6.sync();
-  assert.deepEqual(reads, [DEPLOY]); assert.equal(w6.balance(1n), 140n); assert.equal(w6.block, 9n);
+  assert.deepEqual(reads, [DEPLOY]); assert.equal(w6.balance(ETH), 140n); assert.equal(w6.block, 9n);
   head = was;
   // "Look further" scans from the deploy block whatever is kept
   reads.length = 0;
@@ -578,7 +596,7 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   const sc = new Scanner(me, { fromBlock: DEPLOY });
   await sc.sync(rpc, P, 14n);
   const back = Scanner.restore(me, JSON.parse(JSON.stringify(sc.snapshot())), { fromBlock: DEPLOY });
-  assert.equal(back.tree.root(), sc.tree.root()); assert.equal(back.block, sc.block); assert.equal(back.balance(1n), sc.balance(1n));
+  assert.equal(back.tree.root(), sc.tree.root()); assert.equal(back.block, sc.block); assert.equal(back.balance(ETH), sc.balance(ETH));
   assert.deepEqual(back.notes.map((x) => x.nf), sc.notes.map((x) => x.nf));
   const snap = sc.snapshot(); snap.notes[0].leaf = '1';
   assert.throws(() => Scanner.restore(me, snap), /not in the kept tree/);

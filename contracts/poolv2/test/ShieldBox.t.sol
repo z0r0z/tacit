@@ -39,7 +39,7 @@ contract StipendPayer {
 }
 
 contract ShieldBoxTest is Test {
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 

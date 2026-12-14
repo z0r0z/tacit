@@ -12,7 +12,7 @@ import {MockToken, FlagVerifier} from "./PoolV2Mocks.sol";
 /// Its dishonest ones (double spends, overdraws, a spend past held) must be refused by the contract alone.
 contract PoolHandler is Test {
     uint256 constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 
@@ -197,7 +197,7 @@ contract PoolHandler is Test {
 }
 
 contract ShieldedPoolV2InvariantTest is Test {
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 

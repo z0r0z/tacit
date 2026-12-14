@@ -43,7 +43,8 @@ export const heldKey = (chainId, nf) => `pool-v2-relay-held:${chainId}:${BigInt(
 export const OPEN = new Set(['queued', 'signed', 'sent']);
 export const JOB_TTL_S = 7 * 86400;
 export const HELD_S = JOB_TTL_S;
-export const ETH_ASSET = '1';
+// pool v2's ETH asset id, decimal: v1's tETH id (dapp/pool-v2/model.js ASSET.ETH, tests/pool-v2-relay-guard.test.mjs checks they agree)
+export const ETH_ASSET = '27468190434191089122397859715919305722396035144419626902916412447041940254516';
 /** A job record's KV options: kept JOB_TTL_S, its state and time as metadata (so the sender lists open jobs without reading every record). */
 export const jobPutOpts = (rec, nowMs = Date.now()) => ({ expiration: Math.floor(nowMs / 1e3) + JOB_TTL_S, metadata: { state: rec.state, at: rec.at } });
 export const INFO_FRESH_MS = 2 * 60e3;

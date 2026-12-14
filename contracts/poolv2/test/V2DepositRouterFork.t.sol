@@ -26,7 +26,7 @@ interface ITacitBlocksV2Live {
 contract V2DepositRouterForkTest is Test {
     address constant V2 = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;
     bytes32 constant V2_ETH = bytes32(uint256(1));
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant UNIT = 1e10;
     uint256 constant VIRTUAL_ETH = 1e5; // TacitBlocksV2._virtual(ETH)
     uint64 constant AMOUNT = 1e6; // 0.01 ETH

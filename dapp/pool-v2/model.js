@@ -14,7 +14,9 @@ import { R, h2, h3, TAG } from './poseidon2-bls.js';
 
 export { R, TAG };
 export const DEPTH = 32;
-export const ASSET = Object.freeze({ ETH: 1n, TXBTC: 5n }); // shared with Starfish V2; 2-4 are V2's TAC, DAI, wstETH
+// ETH is v1's tETH id (contracts/deployments/1.json tethBitcoinId, the TETH_BITCOIN_LINK immutable of the live ConfidentialPool; below R), txBTC is 5.
+// Starfish V2 keeps its own ids (ETH 1, TAC 2, DAI 3, wstETH 4): V2DepositRouter maps a pool asset to V2's.
+export const ASSET = Object.freeze({ ETH: 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34n, TXBTC: 5n });
 export const ETH_UNIT = 10n ** 10n; // wei per unit (V2's UNIT); txBTC: 1 unit = 1 sat = 1e10 base units
 export const MEMO_BYTES = 1152; // V2's hybrid memo
 export const MAX_UNITS = (1n << 64n) - 1n;

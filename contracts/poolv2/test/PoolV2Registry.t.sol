@@ -36,7 +36,7 @@ contract DecToken is ERC20 {
 /// asset like ETH and txBTC. The proof is stubbed (FlagVerifier): this is the contract's own job.
 contract PoolV2RegistryTest is Test {
     uint256 constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 
@@ -86,6 +86,27 @@ contract PoolV2RegistryTest is Test {
         assertEq(ids[0], ETH);
         assertEq(ids[1], TXBTC);
         assertEq(ids[2], _v1Id(address(usdc)));
+    }
+
+    /// The id is v1's sha256 only when that is below R; otherwise it is v1's id mod R, a different number (about 55% of tokens).
+    function test_theIdIsV1sIdModRNotV1sIdWhenTheHashIsAtLeastR() public {
+        uint256 below;
+        uint256 above;
+        for (uint256 i; i < 24 && (below == 0 || above == 0); ++i) {
+            DecToken t = new DecToken(18);
+            uint256 h = uint256(sha256(abi.encodePacked("tacit-evm-token-v1", uint64(block.chainid), address(t))));
+            uint256 a = pool.register(address(t));
+            assertEq(a, h % R);
+            if (h < R) {
+                assertEq(a, h);
+                ++below;
+            } else {
+                assertTrue(a != h);
+                ++above;
+            }
+        }
+        assertGt(below, 0);
+        assertGt(above, 0);
     }
 
     function test_anyoneRegistersAndTheIdDoesNotDependOnTheCaller() public {

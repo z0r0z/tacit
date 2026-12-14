@@ -15,11 +15,12 @@ import { createPoolV2Wallet } from '../dapp/pool-v2/wallet.js';
 import { makeRelay } from '../dapp/pool-v2/relay.js';
 import { makeProver } from '../dapp/pool-v2/spend.js';
 import { escrowLockExit } from '../dapp/pool-v2/exits.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
 import { selector, word, escrowTerms, topicOf } from '../dapp/pool-v2/abi.js';
 import { startPool, startRelay, missing, WASM, ZKEY, UNIT } from './pool-v2-anvil.mjs';
 
 if (missing().length) { console.log(`skip: ${missing().join(', ')} missing (see the header for the build steps)`); process.exit(0); }
-const ETH = 1n;
+const ETH = ASSET.ETH;
 const P = await startPool({ port: Number(process.env.PORT || 18547) });
 const R = await startRelay(P);
 const { rpc, send, accounts, chainId, pool, escrow, deployBlock, balanceOf } = P;

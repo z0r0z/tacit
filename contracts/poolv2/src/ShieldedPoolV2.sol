@@ -20,9 +20,9 @@ interface IPoolV2Verifier {
 
 /// @title ShieldedPoolV2
 /// @notice A shielded pool with no owner: no admin, pause, upgrade or retire. Design: confidential pool v2 (§4-§5).
-///         ETH and txBTC are fixed at deploy. Any other plain ERC-20 is listed by anyone with `register`, the way v1's
-///         `registerWrappedAuto` lists one: its id and unit are derived from the token, never chosen by the caller,
-///         and a listing can never be changed or removed.
+///         ETH and txBTC are fixed at deploy (ETH is v1's tETH id, txBTC is 5). Any other plain ERC-20 is listed by anyone with
+///         `register`, the way v1's `registerWrappedAuto` lists one: its id and unit are derived from the token, never chosen
+///         by the caller, and a listing can never be changed or removed.
 ///
 ///         A note is a leaf h3(LEAF; asset, v, inner) in one depth-32 tree shared by every asset, v in units (< 2^64).
 ///         `shield` takes units of an asset from anyone, any contract included, and inserts the leaf it computes from
@@ -47,7 +47,7 @@ contract ShieldedPoolV2 {
     uint256 internal constant TAG_LEAF = 3;
 
     struct AssetConfig {
-        uint256 id; // shared with Starfish V2: ETH = 1, txBTC = 5 (2-4 are V2's TAC, DAI, wstETH); below R
+        uint256 id; // ETH: v1's tETH id (0x3cba71e1...126f34), txBTC: 5; below R. Starfish V2 has its own ids (V2DepositRouter maps them)
         address token; // address(0) = ETH
         uint256 unit; // base units (wei) per note unit; ETH and txBTC: 1e10; below 2^64
     }
@@ -160,9 +160,11 @@ contract ShieldedPoolV2 {
     }
 
     /// @notice Lists an ERC-20 as an asset. Anyone may call it; nothing is chosen by the caller. The id is v1's
-    ///         `sha256("tacit-evm-token-v1" || chainid_be8 || token)` reduced into the field, so a token has one id in
-    ///         v1, here and on the Bitcoin side; the unit is `10^(decimals - min(decimals, 8))`, so a note is worth
-    ///         at most 8 decimals of the token and a shield or exit moves whole units.
+    ///         `sha256("tacit-evm-token-v1" || chainid_be8 || token)` reduced into the field. That is v1's id only when the
+    ///         hash is below R (about 45% of tokens): otherwise v1's 32-byte id is >= R and does not fit, so the id here is
+    ///         v1's id mod R, a different number. Do not match ids across v1, v2 and the Bitcoin side: key a cross-reference
+    ///         by the token address. The unit is `10^(decimals - min(decimals, 8))`, so a note is worth at most 8 decimals
+    ///         of the token and a shield or exit moves whole units.
     function register(address token) external locked returns (uint256 asset) {
         if (token == address(0) || token.code.length == 0) revert BadToken();
         if (assetOfToken[token] != 0) revert AlreadyListed();

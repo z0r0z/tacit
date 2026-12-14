@@ -12,7 +12,7 @@ import {TransactVerifierDEV} from "../test/TransactVerifierDEV.sol";
 /// (cold storage, 21,000 base, calldata). Only for a fresh anvil --hardfork prague with its dev account 0, whose first
 /// six deploys land on the fixture's addresses. Run by tools/pool-v2/anvil-pool-check.sh.
 contract PoolV2Scenario is Script {
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
     string json;

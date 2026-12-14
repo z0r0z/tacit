@@ -2,8 +2,8 @@
 // person's Ethereum account, and spends proven here and sent through a relayer on the private route.
 //
 //   const w = createPoolV2Wallet({ root, chainId, pool, deployBlock, rpc, relay, prove, store })
-//   await w.sync(); w.balance(1n)
-//   w.shieldCall(1n, units, unitWei) -> { to, data, value }   for the connected account to send (a deposit is public)
+//   await w.sync(); w.balance(ASSET.ETH)
+//   w.shieldCall(ASSET.ETH, units, unitWei) -> { to, data, value }   for the connected account to send (a deposit is public)
 //   await w.send({ to: 'tacitp2:…', asset, units })          a private transfer; the relayer's fee comes out of the same notes
 //   await w.withdraw({ recipient: '0x…', asset, units })      a public payout to an Ethereum address
 //
@@ -201,7 +201,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     shieldCall(asset, units, unitWei) {
       const k = this.nextDeposit();
       store?.set(key, String(k + 1));
-      const call = { to: pool, data: shieldCall(asset, units, keys.depositInner(k)), value: BigInt(asset) === 1n ? BigInt(units) * BigInt(unitWei) : 0n };
+      const call = { to: pool, data: shieldCall(asset, units, keys.depositInner(k)), value: BigInt(asset) === ASSET.ETH ? BigInt(units) * BigInt(unitWei) : 0n };
       return { ...call, deposit: k };
     },
     /** The inner for a deposit made by someone else for this wallet (a box intent, the adapter, an escrow side); reserves its number. */

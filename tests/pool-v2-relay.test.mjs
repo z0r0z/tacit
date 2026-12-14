@@ -13,11 +13,12 @@ import * as snarkjs from 'snarkjs';
 import { createPoolV2Wallet } from '../dapp/pool-v2/wallet.js';
 import { makeRelay } from '../dapp/pool-v2/relay.js';
 import { makeProver } from '../dapp/pool-v2/spend.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
 import { startPool, startRelay, missing, WASM, ZKEY, UNIT } from './pool-v2-anvil.mjs';
 import { gasOf, limitOf } from '../worker/src/pool-v2-relay.js';
 
 if (missing().length) { console.log(`skip: ${missing().join(', ')} missing (see the header for the build steps)`); process.exit(0); }
-const ETH = 1n;
+const ETH = ASSET.ETH;
 const P = await startPool({ port: Number(process.env.PORT || 18549) });
 const R = await startRelay(P);
 const { rpc, send, accounts, chainId, pool, escrow, deployBlock, balanceOf } = P;
@@ -57,14 +58,14 @@ async function account(st, fee) {
 {
   const [s, info] = await call('GET', `/pool-v2/relay/info?chain=${chain}`);
   assert.equal(s, 200); assert.equal(info.ready, true); assert.equal(info.relayer, R.relayer);
-  assert.deepEqual(info.assets, ['1']);
-  const [qs, q] = await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: pool, asset: '1' });
+  assert.deepEqual(info.assets, [String(ETH)]);
+  const [qs, q] = await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: pool, asset: String(ETH) });
   assert.equal(qs, 200); assert.equal(q.relayer, R.relayer); assert.ok(BigInt(q.fee) > 0n);
   const terms = R.sender.terms();
   const want = (k) => (limitOf(gasOf(terms, 'pool', k)) * BigInt(terms.gasPriceWei) * 12_500n + UNIT * 10_000n - 1n) / (UNIT * 10_000n);
   assert.equal(BigInt(q.fee), want(2), 'the fee is a two-note pool spend\'s gas limit at the quoted price, with 25% margin, rounded up');
   assert.deepEqual(q.fees, [0, 1, 2].map((k) => String(want(k))), 'and one for each shape');
-  assert.equal((await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: accounts[5], asset: '1' }))[0], 400);
+  assert.equal((await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: accounts[5], asset: String(ETH) }))[0], 400);
   assert.equal((await call('POST', '/pool-v2/relay/quote', { chainId: chain, to: pool, asset: '2' }))[0], 400);
   assert.equal((await call('POST', '/pool-v2/relay/submit', { chainId: '1', to: pool, data: '0x00' }))[0], 503, 'no relayer on mainnet here');
   assert.equal((await call('POST', '/pool-v2/relay/submit', { chainId: chain, to: pool, data: '0x1234' }))[0], 400);
