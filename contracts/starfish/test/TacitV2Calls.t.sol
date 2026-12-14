@@ -1,0 +1,928 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Test} from "forge-std/Test.sol";
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+import {TacitV2Calls, TacitV2CallBox, ICallsCore, Intent, Call} from "../src/TacitV2Calls.sol";
+
+/// A token with what the router touches: balances, allowances, and an optional demand that an allowance is zero before it is set (as
+/// USDT has).
+contract CallsToken {
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+    bool public zeroFirst;
+
+    function setZeroFirst(bool z) external {
+        zeroFirst = z;
+    }
+
+    function mint(address to, uint256 a) external {
+        balanceOf[to] += a;
+    }
+
+    function approve(address s, uint256 a) external returns (bool) {
+        require(!zeroFirst || a == 0 || allowance[msg.sender][s] == 0, "zero first");
+        allowance[msg.sender][s] = a;
+        return true;
+    }
+
+    function transfer(address to, uint256 a) external returns (bool) {
+        balanceOf[msg.sender] -= a;
+        balanceOf[to] += a;
+        return true;
+    }
+
+    function transferFrom(address f, address to, uint256 a) external returns (bool) {
+        allowance[f][msg.sender] -= a;
+        balanceOf[f] -= a;
+        balanceOf[to] += a;
+        return true;
+    }
+}
+
+/// The part of the core the router reads: assets 1 to 4 (ETH, TAC, DAI, wstETH), what an exit credited and the pull of it.
+contract CallsCoreMock {
+    uint256 public constant ASSETS = 4;
+    mapping(bytes32 => address) public tokenOf;
+    mapping(bytes32 => mapping(address => uint256)) public owed;
+    uint256 public pulls;
+
+    constructor(address tac, address dai, address wst) {
+        tokenOf[bytes32(uint256(2))] = tac;
+        tokenOf[bytes32(uint256(3))] = dai;
+        tokenOf[bytes32(uint256(4))] = wst;
+    }
+
+    receive() external payable {}
+
+    function setToken(bytes32 asset, address t) external {
+        tokenOf[asset] = t;
+    }
+
+    /// An exit the core credited `to` (the test funds the core with it).
+    function credit(bytes32 asset, address to, uint256 amount) external {
+        owed[asset][to] += amount;
+    }
+
+    function withdraw(bytes32 asset, address to) external {
+        uint256 a = owed[asset][to];
+        require(a != 0, "nothing owed");
+        owed[asset][to] = 0;
+        ++pulls;
+        address t = tokenOf[asset];
+        if (t == address(0)) SafeTransferLib.safeTransferETH(to, a);
+        else SafeTransferLib.safeTransfer(t, to, a);
+    }
+}
+
+/// An exchange that pays whoever called it, or a named receiver, at two out for one in, and one that always fails.
+contract CallsDex {
+    receive() external payable {}
+
+    function buyWithEth(CallsToken out) external payable {
+        out.mint(msg.sender, msg.value * 2);
+    }
+
+    function buyWithEthTo(CallsToken out, address to) external payable {
+        out.mint(to, msg.value * 2);
+    }
+
+    function sellForEth(CallsToken tokenIn, uint256 amountIn) external {
+        tokenIn.transferFrom(msg.sender, address(this), amountIn);
+        SafeTransferLib.safeTransferETH(msg.sender, amountIn / 2);
+    }
+
+    /// Pays for what it was sent (its whole balance of `tokenIn`), as a router that is pushed its input does.
+    function sellPushed(CallsToken tokenIn, CallsToken tokenOut) external {
+        uint256 b = tokenIn.balanceOf(address(this));
+        tokenOut.mint(msg.sender, b * 2);
+    }
+
+    function pay() external payable {}
+
+    function boom() external pure {
+        revert("boom");
+    }
+
+    function reenter(TacitV2Calls router, Intent calldata other) external {
+        router.execute(other);
+    }
+
+    function reenterRefund(TacitV2Calls router, Intent calldata other, address token) external {
+        router.refund(other, token);
+    }
+}
+
+/// A keeper that tries to run another intent when it is paid its bounty (it is paid in ETH here, with 100,000 gas).
+contract CallsKeeper {
+    TacitV2Calls internal router;
+    Intent internal other;
+    bytes public lastError;
+    uint256 public attempts;
+
+    function arm(TacitV2Calls r, Intent calldata o) external {
+        router = r;
+        other = o;
+    }
+
+    function go(Intent calldata i) external {
+        router.execute(i);
+    }
+
+    receive() external payable {
+        if (address(router) == address(0)) return;
+        ++attempts;
+        try router.execute(other) {} catch (bytes memory e) {
+            lastError = e;
+        }
+    }
+}
+
+contract CallsBase is Test {
+    bytes32 constant ETH = bytes32(uint256(1));
+    bytes32 constant TAC = bytes32(uint256(2));
+    bytes32 constant DAI = bytes32(uint256(3));
+    bytes32 constant WST = bytes32(uint256(4));
+
+    CallsToken tac;
+    CallsToken dai;
+    CallsToken wst;
+    CallsToken out; // a token the core does not know
+    CallsCoreMock core;
+    TacitV2Calls router;
+    CallsDex dex;
+
+    address user = address(0xAA11);
+    address keeper = address(0xBEE);
+    address other = address(0xC0FFEE);
+
+    function setUp() public virtual {
+        tac = new CallsToken();
+        dai = new CallsToken();
+        wst = new CallsToken();
+        out = new CallsToken();
+        core = new CallsCoreMock(address(tac), address(dai), address(wst));
+        router = new TacitV2Calls(ICallsCore(address(core)));
+        dex = new CallsDex();
+        vm.deal(address(core), 1_000 ether);
+        vm.deal(address(dex), 1_000 ether);
+        dai.mint(address(core), 1_000_000e18);
+        tac.mint(address(core), 1_000_000e18);
+        vm.warp(1_000_000);
+    }
+
+    function _token(bytes32 asset) internal view returns (address) {
+        return core.tokenOf(asset);
+    }
+
+    function _intent(bytes32 asset, uint256 amount) internal view returns (Intent memory i) {
+        i.asset = asset;
+        i.amount = amount;
+        i.to = user;
+        i.refund = user;
+        i.deadline = uint64(block.timestamp + 1 hours);
+        i.nonce = 1;
+    }
+
+    function _calls(Call memory a) internal pure returns (Call[] memory cs) {
+        cs = new Call[](1);
+        cs[0] = a;
+    }
+
+    function _call(address target, uint256 value, bytes memory data) internal pure returns (Call memory) {
+        return Call({target: target, value: value, token: address(0), amount: 0, push: false, data: data});
+    }
+
+    function _outs(address t, uint256 min) internal pure returns (address[] memory ts, uint256[] memory ms) {
+        ts = new address[](1);
+        ms = new uint256[](1);
+        ts[0] = t;
+        ms[0] = min;
+    }
+
+    /// The core credits the escrow of `i` (an exit it could not push), the router pulls it.
+    function _credit(Intent memory i) internal {
+        core.credit(i.asset, router.escrowOf(i), i.amount);
+    }
+
+    /// The exit is paid straight to the escrow, as a push payout does inside the landing.
+    function _push(Intent memory i) internal {
+        address box = router.escrowOf(i);
+        address t = _token(i.asset);
+        if (t == address(0)) vm.deal(box, box.balance + i.amount);
+        else CallsToken(t).mint(box, i.amount);
+    }
+
+    function _bal(address t, address who) internal view returns (uint256) {
+        return t == address(0) ? who.balance : CallsToken(t).balanceOf(who);
+    }
+}
+
+contract TacitV2CallsTest is CallsBase {
+    // ──────────────────── the escrow ────────────────────
+
+    function test_theEscrowCommitsToEveryFieldOfTheIntent() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.bounty = 0.01 ether;
+        (i.outTokens, i.minOuts) = _outs(address(out), 5);
+        i.calls = _calls(_call(address(dex), 0.1 ether, abi.encodeCall(CallsDex.pay, ())));
+        address e = router.escrowOf(i);
+        assertEq(router.escrowOf(i), e, "stable");
+
+        Intent memory m = _intent(ETH, 1 ether);
+        m.bounty = i.bounty;
+        m.outTokens = i.outTokens;
+        m.minOuts = i.minOuts;
+        m.calls = i.calls;
+        assertEq(router.escrowOf(m), e, "equal fields, equal escrow");
+
+        m.asset = TAC;
+        assertTrue(router.escrowOf(m) != e, "asset");
+        m.asset = ETH;
+        m.amount += 1;
+        assertTrue(router.escrowOf(m) != e, "amount");
+        m.amount = i.amount;
+        m.bounty += 1;
+        assertTrue(router.escrowOf(m) != e, "bounty");
+        m.bounty = i.bounty;
+        m.to = other;
+        assertTrue(router.escrowOf(m) != e, "to");
+        m.to = i.to;
+        m.refund = other;
+        assertTrue(router.escrowOf(m) != e, "refund");
+        m.refund = i.refund;
+        m.deadline += 1;
+        assertTrue(router.escrowOf(m) != e, "deadline");
+        m.deadline = i.deadline;
+        m.nonce += 1;
+        assertTrue(router.escrowOf(m) != e, "nonce");
+        m.nonce = i.nonce;
+        m.minOuts = new uint256[](1);
+        m.minOuts[0] = 6;
+        assertTrue(router.escrowOf(m) != e, "minOuts");
+        m.minOuts = i.minOuts;
+        m.outTokens = new address[](1);
+        m.outTokens[0] = address(dai);
+        assertTrue(router.escrowOf(m) != e, "outTokens");
+        m.outTokens = i.outTokens;
+        // each field of a call
+        Call memory k = i.calls[0];
+        m.calls = _calls(Call(address(core), k.value, k.token, k.amount, k.push, k.data));
+        assertTrue(router.escrowOf(m) != e, "call target");
+        m.calls = _calls(Call(k.target, k.value + 1, k.token, k.amount, k.push, k.data));
+        assertTrue(router.escrowOf(m) != e, "call value");
+        m.calls = _calls(Call(k.target, k.value, address(dai), k.amount, k.push, k.data));
+        assertTrue(router.escrowOf(m) != e, "call token");
+        m.calls = _calls(Call(k.target, k.value, k.token, k.amount + 1, k.push, k.data));
+        assertTrue(router.escrowOf(m) != e, "call amount");
+        m.calls = _calls(Call(k.target, k.value, k.token, k.amount, !k.push, k.data));
+        assertTrue(router.escrowOf(m) != e, "call push");
+        m.calls = _calls(Call(k.target, k.value, k.token, k.amount, k.push, hex"01"));
+        assertTrue(router.escrowOf(m) != e, "call data");
+        m.calls = new Call[](2);
+        m.calls[0] = k;
+        m.calls[1] = k;
+        assertTrue(router.escrowOf(m) != e, "another call count");
+        m.calls = new Call[](0);
+        assertTrue(router.escrowOf(m) != e, "no calls");
+    }
+
+    function test_theEscrowFollowsTheChainAndTheRouter() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        address e = router.escrowOf(i);
+        uint256 id = vm.getChainId(); // not block.chainid: under via_ir it may be read again after the change
+        vm.chainId(id + 1);
+        assertTrue(router.escrowOf(i) != e, "another chain");
+        vm.chainId(id);
+        assertEq(router.escrowOf(i), e);
+        TacitV2Calls second = new TacitV2Calls(ICallsCore(address(core)));
+        assertTrue(second.escrowOf(i) != e, "another router");
+        assertTrue(second.BOX_IMPL() != router.BOX_IMPL());
+    }
+
+    function test_theEscrowTakesPaymentBeforeItExistsAndAfter() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        address box = router.escrowOf(i);
+        vm.deal(address(this), 10 ether);
+        (bool ok,) = box.call{value: 1 ether}("");
+        assertTrue(ok, "a plain send to the counterfactual address");
+        assertEq(box.code.length, 0);
+        router.execute(i);
+        assertEq(box.code.length, 45, "a PUSH0 clone");
+        (ok,) = box.call{value: 1 ether}(""); // after: through the clone's receive
+        assertTrue(ok, "a plain send to the box");
+        assertEq(box.balance, 1 ether);
+        // what the core's push payout gives (10,000 gas, and the stipend) is enough for the clone's delegation to a cold implementation
+        // (a sender that forwards only the 2,300 stipend may not manage it, as with any proxy: EIP-2929 prices that delegation at
+        // 2,600; forge's EVM did not show it, so nothing here relies on it)
+        vm.cool(router.BOX_IMPL());
+        (ok,) = box.call{value: 1, gas: 10_000}("");
+        assertTrue(ok, "10,000 gas, the core's push payout limit, can");
+    }
+
+    // ──────────────────── exit and call ────────────────────
+
+    /// An ETH exit the core credited: the keeper's call pulls it, swaps half of it for a token through the exchange (which pays the
+    /// escrow), and the router sweeps the token to the receiver, the keeper's bounty out of the exit and the rest of the ETH back.
+    function test_anEthExitIsPulledSwappedAndSwept() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.bounty = 0.01 ether;
+        i.calls = _calls(_call(address(dex), 0.5 ether, abi.encodeCall(CallsDex.buyWithEth, (out))));
+        (i.outTokens, i.minOuts) = _outs(address(out), 1 ether);
+        i.to = other;
+        _credit(i);
+        address box = router.escrowOf(i);
+        assertEq(box.balance, 0);
+        vm.expectEmit(true, true, false, true, address(router));
+        emit TacitV2Calls.Executed(box, keeper, 0.01 ether);
+        vm.prank(keeper);
+        router.execute(i);
+        assertEq(core.pulls(), 1, "the credit was pulled");
+        assertEq(keeper.balance, 0.01 ether, "the bounty");
+        assertEq(out.balanceOf(other), 1 ether, "the swap's output, swept to the receiver");
+        assertEq(user.balance, 1 ether - 0.01 ether - 0.5 ether, "the rest of the exit, to the refund address");
+        assertEq(box.balance, 0);
+        assertEq(out.balanceOf(box), 0);
+        assertEq(address(router).balance, 0);
+        assertEq(box.code.length, 45);
+    }
+
+    /// A token exit, the exchange pulls what the escrow approved; the approval is back to zero after.
+    function test_aTokenExitIsApprovedSwappedAndSwept() public {
+        Intent memory i = _intent(DAI, 1_000e18);
+        i.bounty = 10e18;
+        Call memory k = _call(address(dex), 0, abi.encodeCall(CallsDex.sellForEth, (dai, 600e18)));
+        k.token = address(dai);
+        k.amount = 600e18;
+        i.calls = _calls(k);
+        (i.outTokens, i.minOuts) = _outs(address(0), 300e18);
+        _credit(i);
+        vm.prank(keeper);
+        router.execute(i);
+        address box = router.escrowOf(i);
+        assertEq(dai.balanceOf(keeper), 10e18, "the bounty in the exit's token");
+        assertEq(dai.balanceOf(address(dex)), 600e18);
+        assertEq(user.balance, 300e18, "the swap's ETH to the receiver");
+        assertEq(dai.balanceOf(user), 390e18, "what the swap left of the exit");
+        assertEq(dai.allowance(box, address(dex)), 0, "no approval left");
+        assertEq(dai.balanceOf(box), 0);
+    }
+
+    /// A token handed over by transfer instead of approval.
+    function test_aTokenCanBePushedToTheTarget() public {
+        Intent memory i = _intent(DAI, 1_000e18);
+        Call memory k = _call(address(dex), 0, abi.encodeCall(CallsDex.sellPushed, (dai, out)));
+        k.token = address(dai);
+        k.amount = 400e18;
+        k.push = true;
+        i.calls = _calls(k);
+        (i.outTokens, i.minOuts) = _outs(address(out), 800e18);
+        _push(i);
+        vm.prank(keeper);
+        router.execute(i);
+        assertEq(core.pulls(), 0, "funded by the payout: nothing to pull");
+        assertEq(out.balanceOf(user), 800e18);
+        assertEq(dai.balanceOf(user), 600e18, "the rest of the exit");
+        assertEq(dai.balanceOf(address(dex)), 400e18);
+    }
+
+    /// A push payout funds the escrow inside the landing: `execute` then pulls nothing.
+    function test_aPushFundedEscrowPullsNothing() public {
+        Intent memory i = _intent(ETH, 2 ether);
+        i.calls = _calls(_call(address(dex), 1 ether, abi.encodeCall(CallsDex.pay, ())));
+        _push(i);
+        vm.prank(keeper);
+        router.execute(i);
+        assertEq(core.pulls(), 0);
+        assertEq(address(dex).balance, 1_001 ether);
+        assertEq(user.balance, 1 ether);
+    }
+
+    /// Dust at the address does not start a run (`amount` must be there), and a credit that covers the shortfall is pulled.
+    function test_dustDoesNotStartARunAndACreditCoversTheShortfall() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(address(dex), 0.4 ether, abi.encodeCall(CallsDex.pay, ())));
+        address box = router.escrowOf(i);
+        vm.deal(box, 0.9 ether);
+        vm.expectRevert(TacitV2Calls.NotFunded.selector);
+        router.execute(i);
+        assertEq(box.balance, 0.9 ether, "nothing moved");
+        assertEq(box.code.length, 0, "and no box was made");
+        // 0.9 ether here and a credit of 0.1 ether: pulled, and it runs
+        core.credit(ETH, box, 0.1 ether);
+        router.execute(i);
+        assertEq(core.pulls(), 1);
+        assertEq(user.balance, 0.6 ether);
+    }
+
+    function test_aCreditThatDoesNotCoverTheAmountStillFails() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        address box = router.escrowOf(i);
+        core.credit(ETH, box, 0.5 ether);
+        vm.expectRevert(TacitV2Calls.NotFunded.selector);
+        router.execute(i);
+        assertEq(core.owed(ETH, box), 0.5 ether, "the pull reverted with the rest");
+        assertEq(box.balance, 0);
+    }
+
+    /// No calls at all: the exit goes to the refund address less the bounty (a payment forwarder).
+    function test_anIntentWithNoCallsForwardsTheExit() public {
+        Intent memory i = _intent(WST, 4e18);
+        i.bounty = 1e17;
+        i.refund = other;
+        _credit(i);
+        wst.mint(address(core), 4e18);
+        vm.prank(keeper);
+        router.execute(i);
+        assertEq(wst.balanceOf(keeper), 1e17);
+        assertEq(wst.balanceOf(other), 4e18 - 1e17);
+    }
+
+    function test_theWholeAmountMayBeTheBounty() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.bounty = 1 ether;
+        _push(i);
+        vm.prank(keeper);
+        router.execute(i);
+        assertEq(keeper.balance, 1 ether);
+        assertEq(user.balance, 0);
+    }
+
+    /// A zero `to` is fine with no outputs, and the box keeps working for a second payment of the same intent.
+    function test_aSecondPaymentRunsTheSameIntentAgain() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.to = address(0);
+        i.calls = _calls(_call(address(dex), 0.25 ether, abi.encodeCall(CallsDex.pay, ())));
+        address box = router.escrowOf(i);
+        _push(i);
+        router.execute(i);
+        assertEq(user.balance, 0.75 ether);
+        bytes32 h = box.codehash;
+        vm.expectRevert(TacitV2Calls.NotFunded.selector);
+        router.execute(i); // spent
+        _push(i); // paid again
+        router.execute(i);
+        assertEq(user.balance, 1.5 ether);
+        assertEq(box.codehash, h);
+    }
+
+    // ──────────────────── what an intent must be ────────────────────
+
+    function test_anIntentMustBeWellFormed() public {
+        Intent memory good = _intent(ETH, 1 ether);
+        _push(good);
+        Intent memory i = _intent(ETH, 1 ether);
+        i.asset = bytes32(0);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i.asset = bytes32(uint256(5));
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i = _intent(ETH, 0);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i = _intent(ETH, 1 ether);
+        i.bounty = 1 ether + 1;
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i = _intent(ETH, 1 ether);
+        i.outTokens = new address[](1);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector); // outputs without floors
+        router.execute(i);
+        i = _intent(ETH, 1 ether);
+        i.refund = address(0);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i.refund = address(router);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i.refund = address(core);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i = _intent(ETH, 1 ether);
+        (i.outTokens, i.minOuts) = _outs(address(out), 0);
+        i.to = address(0);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i.to = address(router);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        i.to = address(core);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.execute(i);
+        // the good one runs
+        router.execute(good);
+    }
+
+    function test_theDeadlineIsInclusiveAndEndsExecution() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        _push(i);
+        vm.warp(i.deadline);
+        router.execute(i); // at the deadline
+        _push(i);
+        vm.warp(i.deadline + 1);
+        vm.expectRevert(TacitV2Calls.Expired.selector);
+        router.execute(i);
+    }
+
+    function test_theConstructorTakesACoreWithCode() public {
+        vm.expectRevert(TacitV2Calls.BadCore.selector);
+        new TacitV2Calls(ICallsCore(address(0xdead)));
+        assertEq(address(router.CORE()), address(core));
+    }
+
+    // ──────────────────── calls that fail, targets that are refused ────────────────────
+
+    function test_theCoreTheRouterAndTheEscrowAreNotTargets() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        _push(i);
+        address[2] memory refused = [address(core), address(router)];
+        for (uint256 n; n < 2; ++n) {
+            i.calls = _calls(_call(refused[n], 0, ""));
+            _push(i);
+            vm.expectRevert(TacitV2CallBox.BadTarget.selector);
+            router.execute(i);
+        }
+        // the escrow itself cannot be named in its own intent (its address is the hash of the intent), but the box refuses it all the
+        // same: a clone made for a first intent, named by a second whose escrow it is not, is just another address
+        Intent memory first = _intent(ETH, 1 ether);
+        first.nonce = 77;
+        address firstBox = router.escrowOf(first);
+        i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(firstBox, 0, ""));
+        _push(i);
+        router.execute(i); // an empty call to another escrow is just a call to an address
+    }
+
+    function test_aFailingCallRevertsWholeWithItsOwnReasonAndTheFundsStay() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.bounty = 0.1 ether;
+        Call[] memory cs = new Call[](2);
+        cs[0] = _call(address(dex), 0.2 ether, abi.encodeCall(CallsDex.pay, ()));
+        cs[1] = _call(address(dex), 0, abi.encodeCall(CallsDex.boom, ()));
+        i.calls = cs;
+        _push(i);
+        address box = router.escrowOf(i);
+        vm.prank(keeper);
+        vm.expectRevert(bytes("boom"));
+        router.execute(i);
+        assertEq(box.balance, 1 ether, "nothing moved");
+        assertEq(keeper.balance, 0, "no bounty for a run that failed");
+        assertEq(address(dex).balance, 1_000 ether);
+        assertEq(box.code.length, 0, "and the box was not made");
+    }
+
+    function test_anOutputBelowItsFloorRevertsWhole() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(address(dex), 0.5 ether, abi.encodeCall(CallsDex.buyWithEth, (out))));
+        (i.outTokens, i.minOuts) = _outs(address(out), 1 ether + 1); // the swap gives 1 ether
+        _push(i);
+        vm.expectRevert(TacitV2CallBox.ShortOutput.selector);
+        router.execute(i);
+        assertEq(out.balanceOf(user), 0);
+        assertEq(router.escrowOf(i).balance, 1 ether);
+    }
+
+    /// A call to a contract that fails with no data, and one that sends value to an address with no code, behave as a call does.
+    function test_aCallToNothingIsACallToNothing() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(other, 0.3 ether, ""));
+        _push(i);
+        router.execute(i);
+        assertEq(other.balance, 0.3 ether);
+        assertEq(user.balance, 0.7 ether);
+        Intent memory j = _intent(ETH, 1 ether);
+        j.nonce = 2;
+        j.calls = _calls(_call(address(dex), 0, hex"deadbeef")); // no such function, no fallback, no data back
+        _push(j);
+        vm.expectRevert();
+        router.execute(j);
+    }
+
+    /// An approval is set back to zero after the call, so a token that wants it zero before it is set can be approved again by the next
+    /// call, and a target cannot spend what was approved after the call returns.
+    function test_anApprovalIsResetEvenForATokenThatWantsZeroFirst() public {
+        dai.setZeroFirst(true);
+        Intent memory i = _intent(DAI, 1_000e18);
+        Call[] memory cs = new Call[](2);
+        for (uint256 n; n < 2; ++n) {
+            cs[n] = _call(address(dex), 0, abi.encodeCall(CallsDex.sellForEth, (dai, 100e18)));
+            cs[n].token = address(dai);
+            cs[n].amount = 100e18;
+        }
+        i.calls = cs;
+        _push(i);
+        router.execute(i);
+        assertEq(dai.allowance(router.escrowOf(i), address(dex)), 0);
+        assertEq(dai.balanceOf(address(dex)), 200e18);
+        assertEq(dai.balanceOf(user), 800e18);
+    }
+
+    // ──────────────────── refund ────────────────────
+
+    function test_refundWaitsForTheDeadlineThenSendsWhatIsThere() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.refund = other;
+        i.calls = _calls(_call(address(dex), 0, abi.encodeCall(CallsDex.boom, ())));
+        _push(i);
+        address box = router.escrowOf(i);
+        vm.expectRevert(bytes("boom"));
+        router.execute(i); // keeps failing
+        vm.expectRevert(TacitV2Calls.NotExpired.selector);
+        router.refund(i, address(0));
+        vm.warp(i.deadline); // at the deadline: still not
+        vm.expectRevert(TacitV2Calls.NotExpired.selector);
+        router.refund(i, address(0));
+        vm.warp(i.deadline + 1);
+        vm.expectRevert(TacitV2Calls.Expired.selector);
+        router.execute(i);
+        vm.expectEmit(true, true, true, true, address(router));
+        emit TacitV2Calls.Refunded(box, address(0), other, 1 ether);
+        vm.prank(keeper); // anyone sends it
+        router.refund(i, address(0));
+        assertEq(other.balance, 1 ether);
+        assertEq(box.balance, 0);
+        assertEq(box.code.length, 45);
+        vm.expectRevert(TacitV2Calls.NothingToRefund.selector);
+        router.refund(i, address(0));
+    }
+
+    /// A payout that comes late (after the first refund) is never stranded: the escrow is persistent and refund works again, for any
+    /// token the escrow came to hold, the exit's asset included, whether it was pushed or credited.
+    function test_aLatePaymentIsRefundedAgainAndAnyTokenIs() public {
+        Intent memory i = _intent(DAI, 100e18);
+        i.refund = other;
+        address box = router.escrowOf(i);
+        vm.warp(i.deadline + 1);
+        vm.expectRevert(TacitV2Calls.NothingToRefund.selector);
+        router.refund(i, address(dai));
+        assertEq(box.code.length, 0, "an empty refund makes no box");
+        dai.mint(box, 5e18); // a late push
+        router.refund(i, address(dai));
+        assertEq(dai.balanceOf(other), 5e18);
+        core.credit(DAI, box, 100e18); // a late credit, pulled by the refund of the exit's asset
+        router.refund(i, address(dai));
+        assertEq(dai.balanceOf(other), 105e18);
+        assertEq(core.pulls(), 1);
+        out.mint(box, 7); // a token nobody asked for
+        router.refund(i, address(out));
+        assertEq(out.balanceOf(other), 7);
+        vm.deal(box, 3 wei);
+        router.refund(i, address(0));
+        assertEq(other.balance, 3);
+    }
+
+    /// A refund of another token does not pull the exit's credit.
+    function test_refundOfAnotherTokenLeavesTheCreditAlone() public {
+        Intent memory i = _intent(DAI, 100e18);
+        address box = router.escrowOf(i);
+        core.credit(DAI, box, 100e18);
+        out.mint(box, 1);
+        vm.warp(i.deadline + 1);
+        router.refund(i, address(out));
+        assertEq(core.pulls(), 0);
+        assertEq(core.owed(DAI, box), 100e18);
+    }
+
+    function test_refundGoesToAValidRefundAddressOnly() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.refund = address(router);
+        vm.warp(i.deadline + 1);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        router.refund(i, address(0));
+    }
+
+    /// An exit that landed after the deadline is still the user's: nothing runs, the refund sends it.
+    function test_anExitThatLandedTooLateIsRefunded() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        vm.warp(i.deadline + 10);
+        _push(i);
+        vm.expectRevert(TacitV2Calls.Expired.selector);
+        router.execute(i);
+        router.refund(i, address(0));
+        assertEq(user.balance, 1 ether);
+    }
+
+    /// The core's TAC changed between the exit and the run (governance switched it): the run finds none of the new token and waits, and the
+    /// refund still returns the old one.
+    function test_aTokenSwitchedBeforeTheRunIsRefundedInTheOldOne() public {
+        Intent memory i = _intent(TAC, 10e18);
+        _push(i);
+        CallsToken fresh = new CallsToken();
+        core.setToken(TAC, address(fresh));
+        vm.expectRevert(TacitV2Calls.NotFunded.selector);
+        router.execute(i);
+        vm.warp(i.deadline + 1);
+        router.refund(i, address(tac)); // the old one the escrow holds
+        assertEq(tac.balanceOf(user), 10e18);
+    }
+
+    // ──────────────────── who can do what ────────────────────
+
+    function test_aRelayerCannotChangeWhatTheExitPaysFor() public {
+        Intent memory honest = _intent(ETH, 1 ether);
+        honest.bounty = 0.01 ether;
+        _push(honest);
+        Intent memory swapped = _intent(ETH, 1 ether);
+        swapped.bounty = 0.01 ether;
+        swapped.to = address(0xE711);
+        swapped.refund = address(0xE711);
+        vm.expectRevert(TacitV2Calls.NotFunded.selector);
+        router.execute(swapped); // another escrow: nothing there
+        assertEq(router.escrowOf(honest).balance, 1 ether);
+        vm.prank(keeper);
+        router.execute(honest);
+        assertEq(user.balance, 1 ether - 0.01 ether);
+        assertEq(address(0xE711).balance, 0);
+    }
+
+    function test_onlyTheRouterMovesAnEscrow() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        _push(i);
+        router.execute(i);
+        address box = router.escrowOf(i);
+        vm.deal(box, 1 ether);
+        vm.expectRevert(TacitV2CallBox.NotRouter.selector);
+        TacitV2CallBox(payable(box)).release(address(0), address(this), 1 ether);
+        vm.expectRevert(TacitV2CallBox.NotRouter.selector);
+        TacitV2CallBox(payable(box)).run(i, address(0), address(this));
+        // nor the code the clones delegate to
+        address impl = router.BOX_IMPL();
+        vm.expectRevert(TacitV2CallBox.NotRouter.selector);
+        TacitV2CallBox(payable(impl)).release(address(0), address(this), 1);
+        assertEq(box.balance, 1 ether);
+    }
+
+    function test_theRouterTakesNoPaymentAndHoldsNothing() public {
+        vm.deal(address(this), 1 ether);
+        (bool ok,) = address(router).call{value: 1 wei}("");
+        assertFalse(ok, "no receive");
+        Intent memory i = _intent(ETH, 1 ether);
+        i.bounty = 1;
+        i.calls = _calls(_call(address(dex), 0.1 ether, abi.encodeCall(CallsDex.buyWithEth, (out))));
+        (i.outTokens, i.minOuts) = _outs(address(out), 1);
+        _push(i);
+        router.execute(i);
+        assertEq(address(router).balance, 0);
+        assertEq(out.balanceOf(address(router)), 0);
+        assertEq(router.CORE().ASSETS(), 4);
+    }
+
+    function test_announcePublishesTheIntentAndMovesNothing() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(address(dex), 0, abi.encodeCall(CallsDex.pay, ())));
+        address box = router.escrowOf(i);
+        vm.expectEmit(true, false, false, true, address(router));
+        emit TacitV2Calls.Announced(box, i);
+        vm.prank(other); // anyone
+        router.announce(i);
+        assertEq(box.code.length, 0);
+        assertEq(address(router).balance, 0);
+    }
+
+    // ──────────────────── reentrancy ────────────────────
+
+    function test_aCallCannotReenterTheRouter() public {
+        Intent memory second = _intent(ETH, 1 ether);
+        second.nonce = 9;
+        _push(second);
+        Intent memory i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(address(dex), 0, abi.encodeCall(CallsDex.reenter, (router, second))));
+        _push(i);
+        vm.expectRevert(TacitV2Calls.Reentered.selector);
+        router.execute(i);
+        // nor the refund
+        i.calls = _calls(_call(address(dex), 0, abi.encodeCall(CallsDex.reenterRefund, (router, second, address(0)))));
+        vm.warp(i.deadline + 1);
+        vm.warp(i.deadline); // inside the window: execute runs, and its call tries refund
+        _push(i);
+        vm.expectRevert(TacitV2Calls.Reentered.selector);
+        router.execute(i);
+    }
+
+    function test_aKeeperPaidItsBountyCannotReenterEither() public {
+        CallsKeeper k = new CallsKeeper();
+        Intent memory second = _intent(ETH, 1 ether);
+        second.nonce = 9;
+        _push(second);
+        Intent memory i = _intent(ETH, 1 ether);
+        i.bounty = 0.1 ether;
+        _push(i);
+        k.arm(router, second);
+        k.go(i);
+        assertEq(k.attempts(), 1, "it was paid");
+        assertEq(address(k).balance, 0.1 ether);
+        assertEq(bytes4(k.lastError()), TacitV2Calls.Reentered.selector, "and could not re-enter");
+        assertEq(router.escrowOf(second).balance, 1 ether, "the other escrow is untouched");
+    }
+
+    // ──────────────────── conservation ────────────────────
+
+    /// Whatever the amounts, an ETH exit is split between the keeper, the target and the refund address exactly, and nothing stays.
+    function testFuzz_anExitIsSplitExactly(uint96 amount, uint96 bounty, uint96 value) public {
+        amount = uint96(bound(amount, 1, 1_000 ether));
+        bounty = uint96(bound(bounty, 0, amount));
+        value = uint96(bound(value, 0, amount - bounty));
+        Intent memory i = _intent(ETH, amount);
+        i.bounty = bounty;
+        i.calls = _calls(_call(address(dex), value, abi.encodeCall(CallsDex.pay, ())));
+        _push(i);
+        address box = router.escrowOf(i);
+        uint256 dexBefore = address(dex).balance;
+        vm.prank(keeper);
+        router.execute(i);
+        assertEq(keeper.balance, bounty);
+        assertEq(address(dex).balance - dexBefore, value);
+        assertEq(user.balance, amount - bounty - value);
+        assertEq(box.balance, 0);
+        assertEq(address(router).balance, 0);
+    }
+
+    /// Whatever a run does, only the intent's receivers and its targets gain: the escrow ends empty of the exit's asset.
+    function testFuzz_aTokenExitIsSplitExactly(uint96 amount, uint96 bounty, uint96 pushed) public {
+        amount = uint96(bound(amount, 1, 1_000_000e18));
+        bounty = uint96(bound(bounty, 0, amount));
+        pushed = uint96(bound(pushed, 0, amount - bounty));
+        Intent memory i = _intent(DAI, amount);
+        i.bounty = bounty;
+        Call memory k = _call(address(dex), 0, abi.encodeCall(CallsDex.sellPushed, (dai, out)));
+        k.token = address(dai);
+        k.amount = pushed;
+        k.push = true;
+        i.calls = _calls(k);
+        (i.outTokens, i.minOuts) = _outs(address(out), 0);
+        _push(i);
+        vm.prank(keeper);
+        router.execute(i);
+        assertEq(dai.balanceOf(keeper), bounty);
+        assertEq(dai.balanceOf(address(dex)), pushed);
+        assertEq(dai.balanceOf(user), amount - bounty - pushed);
+        assertEq(dai.balanceOf(router.escrowOf(i)), 0);
+        assertEq(out.balanceOf(user), uint256(pushed) * 2);
+    }
+
+    // ──────────────────── gas ────────────────────
+
+    function test_gas_executeAndRefund() public {
+        // an ETH exit with one swap call, a token output, a bounty, the box made by this run
+        Intent memory i = _intent(ETH, 1 ether);
+        i.bounty = 0.01 ether;
+        i.calls = _calls(_call(address(dex), 0.5 ether, abi.encodeCall(CallsDex.buyWithEth, (out))));
+        (i.outTokens, i.minOuts) = _outs(address(out), 1 ether);
+        _push(i);
+        uint256 g = gasleft();
+        vm.prank(keeper);
+        router.execute(i);
+        emit log_named_uint("execute: ETH exit pushed, 1 swap call, 1 output, bounty, box created", g - gasleft());
+        // the same again with the box there
+        Intent memory j = _intent(ETH, 1 ether);
+        j.nonce = 1; // same intent: the same escrow
+        j.bounty = 0.01 ether;
+        j.calls = i.calls;
+        j.outTokens = i.outTokens;
+        j.minOuts = i.minOuts;
+        _push(j);
+        g = gasleft();
+        vm.prank(keeper);
+        router.execute(j);
+        emit log_named_uint("execute: the same, box already there", g - gasleft());
+        // a token exit credited by the core: the pull, an approval, a swap to ETH
+        Intent memory t = _intent(DAI, 1_000e18);
+        t.bounty = 10e18;
+        Call memory k = _call(address(dex), 0, abi.encodeCall(CallsDex.sellForEth, (dai, 600e18)));
+        k.token = address(dai);
+        k.amount = 600e18;
+        t.calls = _calls(k);
+        (t.outTokens, t.minOuts) = _outs(address(0), 1);
+        _credit(t);
+        g = gasleft();
+        vm.prank(keeper);
+        router.execute(t);
+        emit log_named_uint("execute: DAI exit credited (core withdraw), approve, swap to ETH, bounty, box created", g - gasleft());
+        // no calls, no outputs: the cheapest run
+        Intent memory n = _intent(ETH, 1 ether);
+        n.nonce = 5;
+        _push(n);
+        g = gasleft();
+        router.execute(n);
+        emit log_named_uint("execute: ETH exit pushed, no calls, no bounty, box created", g - gasleft());
+        // a refund that makes the box
+        Intent memory r = _intent(ETH, 1 ether);
+        r.nonce = 6;
+        _push(r);
+        vm.warp(r.deadline + 1);
+        g = gasleft();
+        router.refund(r, address(0));
+        emit log_named_uint("refund: ETH, box created", g - gasleft());
+        vm.deal(router.escrowOf(r), 1 ether);
+        g = gasleft();
+        router.refund(r, address(0));
+        emit log_named_uint("refund: ETH, box there", g - gasleft());
+        g = gasleft();
+        router.announce(i);
+        emit log_named_uint("announce: the swap intent", g - gasleft());
+        g = gasleft();
+        router.escrowOf(i);
+        emit log_named_uint("escrowOf: the swap intent (a view)", g - gasleft());
+    }
+}
