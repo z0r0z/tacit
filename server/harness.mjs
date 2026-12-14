@@ -17,6 +17,7 @@ import { createKVNamespace } from './kv-store.mjs';
 import { makeGuard, isMicro, snapshot, replayConditional } from './guard.mjs';
 import { makeDiskGuard } from './disk-guard.mjs';
 import { ipBucket } from '../worker/src/ip-bucket.js';
+import { workerOf } from '../worker/src/prover-board.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_TOML = path.join(__dirname, '..', 'worker', 'wrangler.toml');
@@ -166,6 +167,19 @@ function carriesBoxToken(nodeReq, env) {
   const a = Buffer.from(m[1]);
   return [env?.CONFIDENTIAL_BOX_TOKEN ?? process.env.CONFIDENTIAL_BOX_TOKEN, env?.DEBUG_TOKEN ?? process.env.DEBUG_TOKEN]
     .some((t) => typeof t === 'string' && t.length >= 16 && Buffer.byteLength(t) === a.length && crypto.timingSafeEqual(a, Buffer.from(t)));
+}
+
+// The secrets a caller can show as `Authorization: Bearer ...`: the boxes and the operator, the Discord bot, the executor of passed proposals, the two watchers.
+// (The prover workers' own tokens are a list in PROVER_WORKER_TOKENS.) Each of them is 16 characters or more where the worker takes it.
+const BEARER_SECRETS = ['CONFIDENTIAL_BOX_TOKEN', 'DEBUG_TOKEN', 'DISCORD_BOT_SECRET', 'GOV_EXEC_TOKEN', 'MOD_WATCH_SECRET', 'NUDGER_SECRET'];
+// Does this request carry one of them? A header alone is not enough: anyone can write `Authorization: x`. What the disk guard lets through is the caller that proves it is ours.
+export function carriesCredential(nodeReq, env) {
+  const m = String(nodeReq.headers.authorization || '').match(/^Bearer (.+)$/);
+  if (!m) return false;
+  const a = Buffer.from(m[1]);
+  const secret = (k) => env?.[k] ?? process.env[k];
+  const same = (t) => typeof t === 'string' && t.length >= 16 && Buffer.byteLength(t) === a.length && crypto.timingSafeEqual(a, Buffer.from(t));
+  return BEARER_SECRETS.some((k) => same(secret(k))) || !!workerOf(nodeReq.headers.authorization, secret('PROVER_WORKER_TOKENS'));
 }
 
 export function maxRequestBytes(env, nodeReq) {
@@ -354,8 +368,8 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
         return;
       }
       // a poll the service can do without while it is behind: told to come back later, ahead of any work
-      // an anonymous write that would grow a database near its disk is turned away, before any work (a request with an Authorization header is not anonymous)
-      const full = disk.check(nodeReq.method, nodeReq.url, { authed: !!nodeReq.headers.authorization });
+      // an anonymous write that would grow a database near its disk is turned away, before any work (a request that carries one of our secrets is not anonymous; the secrets are only compared once the disk is nearly full)
+      const full = disk.check(nodeReq.method, nodeReq.url, { authed: disk.state !== 'ok' && carriesCredential(nodeReq, env) });
       if (full) {
         nodeReq.resume();
         nodeRes.writeHead(full.status, { ...CORS_HEAD, 'Content-Type': 'application/json', 'Retry-After': String(full.retryAfter), 'Cache-Control': 'no-store' });
