@@ -102,6 +102,21 @@ pub fn check_finalized_head(prev_head: u64, head: u64) -> Result<(), &'static st
     Ok(())
 }
 
+/// Ethereum MAINNET's consensus fork schedule `(activation epoch, fork version)`, genesis first, in the order the light
+/// client's `Forks` lists them (genesis, altair, bellatrix, capella, deneb, electra, fulu): the values helios 0.11.1 ships for
+/// mainnet. The eth-reflection guest uses THESE, never a schedule the prover hands it: the epochs pick the Merkle depth and
+/// index of the finality / committee branches and the fork versions enter the sync-committee signing domain, so a
+/// prover-chosen schedule is a prover-chosen verification rule.
+pub const MAINNET_FORK_SCHEDULE: [(u64, [u8; 4]); 7] = [
+    (0, [0x00, 0x00, 0x00, 0x00]),
+    (74_240, [0x01, 0x00, 0x00, 0x00]),
+    (144_896, [0x02, 0x00, 0x00, 0x00]),
+    (194_048, [0x03, 0x00, 0x00, 0x00]),
+    (269_568, [0x04, 0x00, 0x00, 0x00]),
+    (364_032, [0x05, 0x00, 0x00, 0x00]),
+    (411_392, [0x06, 0x00, 0x00, 0x00]),
+];
+
 /// Folds the gate's proven cross-out slots into the cross-out IMT.
 ///
 /// `slots` is EVERY proven slot of the gate this cycle. They must be exactly: the count slot (freshness anchor), and for each
@@ -194,6 +209,20 @@ mod tests {
         assert!(check_finalized_head(prev, prev).is_err(), "no advance: the bootstrap header would survive");
         assert!(check_finalized_head(prev, prev - 1).is_err());
         assert!(check_finalized_head(0, 0).is_err());
+    }
+
+    #[test]
+    fn the_pinned_mainnet_fork_schedule_is_ordered_and_matches_the_known_forks() {
+        let s = MAINNET_FORK_SCHEDULE;
+        assert_eq!(s.len(), 7, "genesis, altair, bellatrix, capella, deneb, electra, fulu");
+        for i in 1..s.len() {
+            assert!(s[i].0 > s[i - 1].0, "activation epochs strictly increase");
+            assert_eq!(s[i].1, [i as u8, 0, 0, 0], "mainnet fork versions are 0x0N000000");
+        }
+        assert_eq!(s[0], (0, [0; 4]));
+        // the two forks whose epoch selects the branch depth / index of the finality and committee proofs
+        assert_eq!(s[5].0, 364_032, "electra");
+        assert_eq!(s[6].0, 411_392, "fulu");
     }
 
     fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {

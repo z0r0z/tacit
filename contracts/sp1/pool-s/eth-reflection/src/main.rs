@@ -14,16 +14,29 @@
 #![no_main]
 sp1_zkvm::entrypoint!(main);
 
-use alloy_primitives::{Address, B256};
+use alloy_primitives::{Address, FixedBytes, B256};
 use alloy_sol_types::{sol, SolValue};
+use helios_consensus_core::types::{Fork, Forks};
 use helios_consensus_core::{apply_finality_update, apply_update, verify_finality_update, verify_update};
 use serde::{Deserialize, Serialize};
 use sp1_helios_primitives::types::ProofInputs;
 use tree_hash::TreeHash;
 
 use cxfer_core::gate_reflection::{
-    check_finalized_head, fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot,
+    check_finalized_head, fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot, MAINNET_FORK_SCHEDULE,
 };
+
+/// Ethereum mainnet's fork schedule, from the natively tested `MAINNET_FORK_SCHEDULE`. The `forks` field of the CBOR
+/// `ProofInputs` is NOT read: the epochs select the Merkle depth/index of the finality and committee branches and the
+/// fork versions enter the sync-committee signing domain, so a schedule the prover chose would be a verification rule the
+/// prover chose.
+fn mainnet_forks() -> Forks {
+    let fork = |i: usize| {
+        let (epoch, version) = MAINNET_FORK_SCHEDULE[i];
+        Fork { epoch, fork_version: FixedBytes::<4>::from(version) }
+    };
+    Forks { genesis: fork(0), altair: fork(1), bellatrix: fork(2), capella: fork(3), deneb: fork(4), electra: fork(5), fulu: fork(6) }
+}
 
 sol! {
     /// Public values: the gate's cross-out set @ a finalized Ethereum slot. The Bitcoin reflection guest
@@ -118,9 +131,10 @@ pub fn main() {
         expected_current_slot,
         mut store,
         genesis_root,
-        forks,
+        forks: _prover_forks,
         contract_storage,
     } = serde_cbor::from_slice(&sp1_zkvm::io::read_vec()).unwrap();
+    let forks = mainnet_forks();
 
     // Chain binding + weak-subjectivity on the witnessed `store`. Without these the resumed store (raw
     // CBOR) admits two forgeries that the recursion + on-chain address gate do not catch: (1) a store

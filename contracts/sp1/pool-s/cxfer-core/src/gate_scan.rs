@@ -58,6 +58,10 @@ pub struct GateScan {
     /// Cross-out replay gate: IMT of every claimId already minted on Bitcoin ({0->0} sentinel, count starts at 1).
     pub consumed_crossout_root: [u8; 32],
     pub consumed_crossout_count: u64,
+    /// The beacon slot the last eth proof finalized at (0 until the first). A later proof may not end on an EARLIER
+    /// slot: the light client accepts any finalized header of the committee's period, so without this a prover could
+    /// replay an older snapshot of the gate's storage over a newer one.
+    pub eth_finalized_slot: u64,
 }
 
 impl Default for GateScan {
@@ -83,6 +87,7 @@ impl GateScan {
             eth_sync_committee: [0u8; 32],
             consumed_crossout_root: imt_empty_root(),
             consumed_crossout_count: 1,
+            eth_finalized_slot: 0,
         }
     }
 
@@ -106,7 +111,7 @@ impl GateScan {
             a
         };
         kn(&[
-            b"tacit-gate-scan-v1".as_slice(),
+            b"tacit-gate-scan-v2".as_slice(),
             &self.pool_root, &u64b(self.note_count),
             &self.spent_root, &u64b(self.spent_count),
             &self.live.root(), &u64b(self.live.len() as u64),
@@ -115,6 +120,7 @@ impl GateScan {
             &self.eth_refl_digest,
             &self.eth_sync_committee,
             &self.consumed_crossout_root, &u64b(self.consumed_crossout_count),
+            &u64b(self.eth_finalized_slot),
         ])
     }
 
@@ -327,7 +333,8 @@ pub struct GateEthAdmit {
 ///   * the proof chains FROM the committee the last cycle ended on (the pinned genesis committee for the first), and
 ///     ends on a non-zero one, which becomes the next anchor (weak subjectivity);
 ///   * its priorDigest continues the digest the last cycle committed (the genesis digest for the first), which bars a
-///     witnessed forged prior accumulator. The new digest is carried forward.
+///     witnessed forged prior accumulator. The new digest is carried forward;
+///   * its `finalizedSlot` is a u64 no earlier than the last cycle's, so an older snapshot cannot replace a newer one.
 pub fn admit_gate_eth_proof(
     state: &mut GateScan,
     eth_pv: &[u8],
@@ -367,8 +374,17 @@ pub fn admit_gate_eth_proof(
     if count_word[..24].iter().any(|&b| b != 0) {
         return Err("gate eth public values: crossOutCount exceeds u64");
     }
+    let slot_word = word(5);
+    if slot_word[..24].iter().any(|&b| b != 0) {
+        return Err("gate eth public values: finalizedSlot exceeds u64");
+    }
+    let finalized_slot = u64::from_be_bytes(slot_word[24..].try_into().unwrap());
+    if finalized_slot < state.eth_finalized_slot {
+        return Err("gate eth public values: finalizedSlot moved backwards");
+    }
     state.eth_refl_digest = new_digest;
     state.eth_sync_committee = next_committee;
+    state.eth_finalized_slot = finalized_slot;
     Ok(GateEthAdmit {
         gate,
         crossout_set_root: word(3),
@@ -509,5 +525,34 @@ mod tests {
         assert_eq!(st.digest(), before, "a refused fold leaves the state untouched");
         fold(&mut st, [0x44; 32]).expect("the same transfer with a real key folds");
         assert_eq!(st.note_count, 1);
+    }
+
+
+    /// [`pv`] with the finalized slot chosen (`pv` fixes it at 64), continuing `st` exactly.
+    fn pv_at_slot(st: &GateScan, slot_word: [u8; 32]) -> Vec<u8> {
+        let prior = if st.eth_refl_digest == [0u8; 32] { gate_eth_refl_genesis_digest(&GATE) } else { st.eth_refl_digest };
+        let prev = if st.eth_sync_committee == [0u8; 32] { GENESIS_COMMITTEE } else { st.eth_sync_committee };
+        [prior, word(0x11), addr_word(&GATE), word(0x22), u64_word(3), slot_word, word(0xee), word(0xd1), prev].concat()
+    }
+
+    #[test]
+    fn the_eth_finalized_slot_is_carried_forward_and_never_moves_backwards() {
+        let mut st = GateScan::genesis();
+        assert_eq!(st.eth_finalized_slot, 0);
+        { let b = pv_at_slot(&st, u64_word(64)); admit_gate_eth_proof(&mut st, &b, &GENESIS_COMMITTEE, &GATE) }.expect("first cycle at slot 64");
+        assert_eq!(st.eth_finalized_slot, 64, "the slot is carried into the resume state");
+        let digest_at_64 = st.digest();
+        // an OLDER snapshot of the same chain (still a valid light-client result) is refused and changes nothing
+        let back = pv_at_slot(&st, u64_word(63));
+        assert_eq!(admit_gate_eth_proof(&mut st, &back, &GENESIS_COMMITTEE, &GATE), Err("gate eth public values: finalizedSlot moved backwards"));
+        assert_eq!(st.digest(), digest_at_64, "a refused proof must not advance the chain");
+        // the same slot and a later one are fine (a cycle may land on an unchanged finalized head)
+        { let b = pv_at_slot(&st, u64_word(64)); admit_gate_eth_proof(&mut st, &b, &GENESIS_COMMITTEE, &GATE) }.expect("same slot");
+        { let b = pv_at_slot(&st, u64_word(65)); admit_gate_eth_proof(&mut st, &b, &GENESIS_COMMITTEE, &GATE) }.expect("later slot");
+        assert_eq!(st.eth_finalized_slot, 65);
+        // a slot word wider than u64 is not a slot
+        let mut wide = u64_word(70);
+        wide[0] = 1;
+        assert!({ let b = pv_at_slot(&st, wide); admit_gate_eth_proof(&mut st, &b, &GENESIS_COMMITTEE, &GATE) }.is_err(), "a wider-than-u64 slot is refused");
     }
 }

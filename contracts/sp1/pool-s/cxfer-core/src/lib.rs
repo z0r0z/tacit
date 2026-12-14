@@ -11837,6 +11837,7 @@ mod tests {
         m!("eth_sync_committee", |x: &mut GateScan| x.eth_sync_committee = h(5));
         m!("consumed_crossout_root", |x: &mut GateScan| x.consumed_crossout_root = h(6));
         m!("consumed_crossout_count", |x: &mut GateScan| x.consumed_crossout_count = 2);
+        m!("eth_finalized_slot", |x: &mut GateScan| x.eth_finalized_slot = 7);
         for (name, x) in &muts {
             assert_ne!(x.digest(), d0, "the digest must pin {name}");
         }

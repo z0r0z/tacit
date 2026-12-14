@@ -186,7 +186,7 @@ impl GateAssembler {
             w.r32(k).r32(v).r32(a).r32(ak).u8(*b);
         }
         w.r32(&s.burn_root).u64(s.burn_count).u64(s.height).r32(&s.eth_refl_digest).r32(&s.eth_sync_committee);
-        w.r32(&s.consumed_crossout_root).u64(s.consumed_crossout_count);
+        w.r32(&s.consumed_crossout_root).u64(s.consumed_crossout_count).u64(s.eth_finalized_slot);
     }
 
     fn append_note(&mut self, leaf: [u8; 32]) {

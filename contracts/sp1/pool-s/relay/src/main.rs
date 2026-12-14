@@ -16,7 +16,7 @@
 //!   resume state: r32 pool_root, u64 note_count, r32 spent_root, u64 spent_count, u32 n_live then n_live x
 //!                 (r32 key, r32 commitment_hash, r32 asset, r32 auth_key, u8 bound), r32 burn_root, u64 burn_count,
 //!                 u64 height, r32 eth_refl_digest, r32 eth_sync_committee, r32 consumed_crossout_root,
-//!                 u64 consumed_crossout_count
+//!                 u64 consumed_crossout_count, u64 eth_finalized_slot
 //!   Vec<u8> eth_pv (9 ABI words; the inner proof comes via SP1Stdin::write_proof)
 //!   u64 anchor_height, u32 num_headers, num_headers x Vec<u8> header
 //!   per block: u32 n_tx, n_tx x Vec<u8> tx; then per tx in order:

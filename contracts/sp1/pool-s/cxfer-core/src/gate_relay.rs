@@ -109,6 +109,7 @@ pub fn read_prior_state<I: GuestIo>(io: &mut I) -> GateScan {
     let eth_sync_committee = io.r32();
     let consumed_crossout_root = io.r32();
     let consumed_crossout_count = io.u64();
+    let eth_finalized_slot = io.u64();
     GateScan {
         pool_root,
         note_count,
@@ -122,6 +123,7 @@ pub fn read_prior_state<I: GuestIo>(io: &mut I) -> GateScan {
         eth_sync_committee,
         consumed_crossout_root,
         consumed_crossout_count,
+        eth_finalized_slot,
     }
 }
 
