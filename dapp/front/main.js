@@ -2530,7 +2530,8 @@ async function ensureChain(id) {
   }
   if (Number(await S.provider.request({ method: 'eth_chainId' })) !== id) throw new Error(`Switch your wallet to ${CHAIN_META[id].chainName}, then try again.`);
 }
-async function sendTx({ to, data, value = 0n, chainId = 1, via = payer(), label, nest = null, finishes = null, sweep = false, protect = false }) {
+async function sendTx({ onWalletPhase, to, data, value = 0n, chainId = 1, via = payer(), label, nest = null, finishes = null, sweep = false, protect = false }) {
+  onWalletPhase?.('prepare');
   assertNotPausedDeposit({ to, data });
   if (via === 'tacit') return actTx(await sendFromTacit({ to, data, value: BigInt(value), chainId, sweep, protect }), { label, chainId, nest, finishes });
   if (!S.provider || !S.wallet) await connect();
@@ -2540,7 +2541,10 @@ async function sendTx({ to, data, value = 0n, chainId = 1, via = payer(), label,
   const waiting = stillWaiting(() => toast('Waiting for your wallet. Nothing there? It may still hold an earlier request: open it and close that one, or reload this page.', false, Infinity));
   const n0 = rpc('eth_getTransactionCount', [S.wallet, 'pending'], rpcsOf(chainId)).then(BigInt, () => null);
   try {
-    const h = actTx(await S.provider.request({ method: 'eth_sendTransaction', params: [tx] }), { label, chainId, nest, finishes });
+    onWalletPhase?.('submit');
+    const hash = await S.provider.request({ method: 'eth_sendTransaction', params: [tx] });
+    onWalletPhase?.('submitted');
+    const h = actTx(hash, { label, chainId, nest, finishes });
     guessFor(h, chainId, n0, { from: S.wallet, to, value, data: tx.data });
     return h;
   } catch (e) { throw await lowFunds(e, BigInt(value), S.wallet, chainId); } finally { waiting(); }
@@ -3361,7 +3365,7 @@ configureV2Wallet({
   readAt: (to, data, block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => ethCall(to, data, {}, block, rpcsOf(Number(chainId))),
   getBlock: (block = 'latest', chainId = Number(globalThis.__tacitV2?.chainId || 1)) => rpc('eth_getBlockByNumber', [block, false], rpcsOf(Number(chainId))),
   getLogs: (filter, chainId = Number(globalThis.__tacitV2?.chainId || 1)) => rpc('eth_getLogs', [filter], Number(chainId) === 1 ? ETH_LOG_NODES : rpcsOf(Number(chainId))),
-  sendTx: ({ to, data, value = 0n, chainId = Number(globalThis.__tacitV2?.chainId || 1), label }) => sendTx({ to, data, value, chainId, via: 'wallet', label }),
+  sendTx: ({ onWalletPhase, to, data, value = 0n, chainId = Number(globalThis.__tacitV2?.chainId || 1), label }) => sendTx({ onWalletPhase, to, data, value, chainId, via: 'wallet', label }),
   waitTx: (hash, chainId) => waitTx(hash, { chainId: Number(chainId) }),
   signErc2612: (p) => evm.signErc2612({ ...p, provider: S.provider }),
   signTypedData: (typed, who) => {

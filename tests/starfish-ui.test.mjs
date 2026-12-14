@@ -308,6 +308,44 @@ assert.equal(feeShown(feeBody.assets[0], 'send'), 18168n, 'a spend of notes pays
   m.end();
 }
 
+// Losing a wallet response must not turn a pre-announced proof into a success card.
+{
+  const row = { id: 'lost', kind: 'deposit', asset: 3, amount: '30000000000', acceptedAt: 1700000000000, uncertain: true, payload: '0x01', status: 'queued' };
+  let rows = [], landed = false;
+  const binding = {
+    pending: async options => {
+      if (landed) options.onStage('landed', { ...row, receipt: { status: 'landed', id: row.id, height: 7 } });
+      return rows;
+    },
+    deposit: async (_, amount, options) => {
+      options.onStage('wallet', row);
+      rows = [row];
+      throw Object.assign(new Error('Your deposit may have been sent.'), { said: true, uncertain: row });
+    },
+  };
+  const open = () => mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  const m = open();
+  await m.ui.refresh();
+  m.ui.state.amount = '1';
+  m.press('data-v2-go'); await tick(30);
+  assert.match(m.html(), /Deposit unconfirmed/);
+  m.end();
+  const n = open();
+  await n.ui.refresh();
+  assert.match(n.html(), /300 DAI deposit started at/);
+  assert.ok(n.html().includes(new Date(row.acceptedAt).toLocaleString()));
+  assert.match(n.html(), /Check your wallet activity/);
+  assert.doesNotMatch(n.html(), /Accepted, landing|Send it yourself|Nothing was sent/);
+  rows = []; landed = true;
+  n.ui.state.readAt = 0; await n.ui.refresh();
+  assert.match(n.html(), /Final on Ethereum in block 7/);
+  n.end();
+  const cold = open();
+  await cold.ui.refresh();
+  assert.match(cold.html(), /Final on Ethereum in block 7/, 'already landed when the tab reopens');
+  cold.end();
+}
+
 // D7: a deposit whose send failed leaves no card, no record in the list, and says why in plain words
 {
   const root32 = new Uint8Array(32);

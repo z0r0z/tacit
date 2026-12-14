@@ -1,5 +1,5 @@
 // The wallet's deposit, end to end with the real wasm terms and a stand-in node, Ethereum and wallet: the calldata the page asks its wallet to sign
-// (byte for byte), the order of the stages, and what a failed send leaves behind (nothing).
+// (byte for byte), the order of the stages, and what a refused or interrupted send leaves behind.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initSync, AssetTerms } from '../dapp/tacit_wallet_v2.js';
@@ -39,11 +39,11 @@ const wallet = {
   shortAddress: () => SHORT, counters: () => [1n, 0],
   deposit: (t, shares, amount, fee, refund) => { built = { shares, amount, fee, refund: Buffer.from(refund).toString('hex') }; return spentFor(shares, amount); },
 };
-let sent = [], sendError = null, confirms = 0;
+let phase = 'prepare', sent = [], sendError = null, confirms = 0;
 T.configure({
   owner: OWNER, chainId: 1,
   read: async (to, data) => { const sel = data.slice(2, 10); return sel === 'b5217bb4' ? `0x${word(POOL)}${word(SHARES)}` : sel === '6cc6a48c' ? `0x${word(CAP)}` : `0x${'00'.repeat(32)}`; },
-  sendTx: async (tx) => { calls.push('SEND'); sent.push(tx); if (sendError) throw sendError; return `0x${'ee'.repeat(32)}`; },
+  sendTx: async (tx) => { calls.push('SEND'); sent.push(tx); tx.onWalletPhase(phase); if (sendError) throw sendError; return `0x${'ee'.repeat(32)}`; },
 });
 const run = async (amountUnits, extra = {}) => {
   const stages = [];
@@ -73,17 +73,18 @@ reset();
   assert.equal(confirms, 1, 'confirmed once');
 }
 
-// ---- 2. a failed send leaves nothing: no record, no polling, no second post, plain words
+// ---- 2. a definite refusal leaves nothing: no record, no polling, no second post, plain words
 const failures = [
+  [{ code: 4100 }, /Reconnect/],
+  [{ code: 4200 }, /does not support/],
+  [new Error('Failed to fetch'), /could not prepare/],
   [Object.assign(new Error('User rejected the request.'), { code: 4001 }), /You cancelled the deposit/],
   [new Error('eth_estimateGas: failed to get storage for 0x0000000000000C9e1D42cBD694a1DD3715e22D83 at 97998732114: HTTP error 403 with body: {"jsonrpc":"2.0","error":{"code":-32602,"message":"Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode"},"id":1654}'), /could not reach Ethereum/],
   [Object.assign(new Error('insufficient funds for gas * price + value'), { code: -32000 }), /Not enough ETH for this deposit and its network fee/],
   [new Error('execution reverted: 0x3c8046cf'), /Ethereum refused this deposit/],
-  [new TypeError('Failed to fetch'), /could not reach Ethereum/],
-  [{ weird: true }, /could not send the deposit/],
 ];
 for (const [err, plain] of failures) {
-  reset(); sendError = err;
+  reset(); phase = err.code > 0 ? 'submit' : 'prepare'; sendError = err;
   const stages = [];
   const caught = await T.deposit(wallet, 1, 300_000n, { confirm: async () => true, onStage: (s) => stages.push(s) }).then(() => null, (e) => e);
   assert.ok(caught, 'it fails');
@@ -98,7 +99,7 @@ for (const [err, plain] of failures) {
 }
 // the page's own words for a contract's known refusal come first
 {
-  reset(); sendError = new Error('execution reverted'); T.configure({ revertText: () => 'It is too late to post this one.' });
+  reset(); phase = 'prepare'; sendError = new Error('execution reverted'); T.configure({ revertText: () => 'It is too late to post this one.' });
   const caught = await T.deposit(wallet, 1, 300_000n, {}).then(() => null, (e) => e);
   assert.equal(caught.message, 'It is too late to post this one. Nothing was sent.');
   T.configure({ revertText: undefined });
@@ -128,6 +129,100 @@ for (const [err, plain] of failures) {
   reset();
   const caught = await T.deposit(wallet, 1, CAP, { confirm: async () => { confirms++; return true; } }).then(() => null, (e) => e);
   assert.match(caught.message, /over the live ETH cap/); assert.equal(confirms, 0);
+}
+
+// The proof is announced first, but Ethereum dispatch requires a verified local write.
+for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
+  reset();
+  const storage = globalThis.localStorage, key = 'tacit-v2-pending:' + SHORT;
+  const prior = mode === 'corrupt' ? '{' : JSON.stringify([{ id: 'prior', payload: '0xaa', uncertain: true }]);
+  store.set(key, prior);
+  globalThis.localStorage = {
+    ...storage,
+    getItem(k) {
+      if (k === key && mode === 'blocked') throw Error('blocked');
+      return storage.getItem(k);
+    },
+    setItem(k, v) {
+      if (k === key && mode === 'quota') throw Error('quota');
+      if (k !== key || mode !== 'silent') storage.setItem(k, v);
+    },
+  };
+  try {
+    await assert.rejects(run(300_000n), /Could not save the deposit recovery details/);
+    assert.equal(sent.length, 0);
+    assert.ok(!calls.includes('stage:wallet'));
+    assert.equal(store.get(key), prior);
+  } finally { globalThis.localStorage = storage; }
+}
+
+// Exercise real pending writes through announcement. Neither kind of reclaim row
+// counts towards the 16 ordinary rows, even after more announcements and reload.
+{
+  reset(); phase = 'submit'; sendError = new Error('offline');
+  await assert.rejects(run(300_000n), /may have been sent/);
+  const [lost] = T.pendingRead(SHORT);
+  const waiting = { ...lost, id: 'ab'.repeat(32), uncertain: false };
+  store.set('tacit-v2-pending:' + SHORT, JSON.stringify([lost, waiting]));
+  const fetch = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = async (url, init) => {
+    const response = await fetch(url, init);
+    return { ...response, json: async () => ({ id: word(++n), status: 'queued' }) };
+  };
+  try {
+    for (let i = 0; i < 18; i++) await T.announce(spentFor(1n, 1n), { short: SHORT, pending: { kind: 'send' } }, false);
+  } finally { globalThis.fetch = fetch; }
+  const rows = T.pendingRead(SHORT);
+  assert.deepEqual(rows.slice(0, 2), [lost, waiting]);
+  assert.deepEqual(rows.slice(2).map(x => x.id), Array.from({ length: 16 }, (_, i) => word(i + 3)));
+  receipts = [{ status: 'queued' }];
+  assert.deepEqual((await T.reconcilePending(wallet))[0], lost);
+}
+
+// A wallet can broadcast and then lose its reply. A queued proof alone says nothing
+// about the transaction. Only the exact receipt may clear this row on refresh.
+for (const failure of [new TypeError('Failed to fetch'), new Error('Network request cancelled'), { code: 4900 }, { code: 4901 },
+  new Error('eth_estimateGas timeout'), new Error('execution reverted'), new Error('insufficient funds'),
+  new Error('user cancelled'), { code: 4001, after: true }, { weird: true }, null]) {
+  reset();
+  const broadcasts = [];
+  const original = [];
+  T.configure({ sendTx: async tx => {
+    original.push(...T.pendingRead(SHORT));
+    tx.onWalletPhase('submit');
+    broadcasts.push(tx);
+    if (failure?.after) tx.onWalletPhase('submitted');
+    if (failure) throw failure;
+    return null; // malformed success
+  } });
+  const caught = await run(300_000n).then(() => null, e => e);
+  assert.match(caught.message, /may have been sent/);
+  assert.equal(caught.uncertain.id, ID);
+  assert.equal(original[0].uncertain, true);
+  assert.equal(original[0].reclaim.amount, '300000');
+  assert.ok(!calls.includes('stage:accepted'));
+  for (const receipt of [
+    null, { status: 'queued' }, { status: 'missing' }, { status: 'refused', error: 'mempool is full' },
+    { status: 'refused' }, { status: 'landed', id: 'other' }, { status: 'landed', id: ID, matched: 'effects' },
+  ]) {
+    receipts = [receipt];
+    assert.deepEqual(await T.reconcilePending(wallet), original);
+    assert.deepEqual(T.pendingRead(SHORT), original);
+  }
+  let review;
+  await assert.rejects(run(300_000n, { confirm: async i => { review = i; return false; } }), /Cancelled/);
+  assert.equal(review.uncertain.amount, '300000');
+  assert.equal(review.uncertain.acceptedAt, original[0].acceptedAt);
+  receipts = [{ status: 'landed', id: ID, height: 9 }];
+  assert.deepEqual(await T.reconcilePending(wallet, { startup: true }), original);
+  assert.deepEqual(T.pendingRead(SHORT), original);
+  const events = [];
+  assert.deepEqual(await T.reconcilePending(wallet, { onStage: s => events.push(s) }), []);
+  assert.deepEqual(events, ['landed']);
+  assert.deepEqual(T.pendingRead(SHORT), []);
+  assert.equal(broadcasts.length, 1);
+  assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
 }
 
 console.log('starfish v2 deposit flow: ok');

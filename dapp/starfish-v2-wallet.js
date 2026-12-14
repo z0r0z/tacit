@@ -9,7 +9,7 @@ import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from 
 import {
   V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
-  postV2Forced,
+  postV2Forced, UNCERTAIN_DEPOSIT,
 } from './starfish-v2.js';
 
 const UNIT = 10n ** 10n;
@@ -162,25 +162,35 @@ function saveCounters(wallet, short) {
   try { const c = wallet.counters(); storageSet(countersKey(short), JSON.stringify([String(c[0]), String(c[1])])); } catch {}
 }
 function pendingKey(short) { return `tacit-v2-pending:${short}`; }
-function pendingRead(short) {
-  try {
-    const rows = JSON.parse(storageGet(pendingKey(short)) || '[]');
-    return Array.isArray(rows) ? rows.filter((x) => x && x.id && x.payload) : [];
-  } catch { return []; }
+// A failed read must never turn into a write over an apparently empty history.
+function pendingRows(short) {
+  const rows = JSON.parse(globalThis.localStorage.getItem(pendingKey(short)) ?? '[]');
+  if (!Array.isArray(rows)) throw new Error('Invalid pending history');
+  return rows.filter(x => x && x.id && x.payload);
 }
-function pendingWrite(short, rows) { return storageSet(pendingKey(short), JSON.stringify(rows.slice(-16))); }
+function pendingRead(short) {
+  try { return pendingRows(short); } catch { return []; }
+}
+function pendingWrite(short, rows) {
+  // Keep the newest 16 ordinary records in addition to every unresolved deposit.
+  const protectedRow = row => row.uncertain || row.reclaim;
+  const recent = new Set(rows.filter(row => !protectedRow(row)).slice(-16));
+  const raw = JSON.stringify(rows.filter(row => protectedRow(row) || recent.has(row)));
+  const key = pendingKey(short);
+  return storageSet(key, raw) && storageGet(key) === raw;
+}
 function pendingPut(short, row) {
-  const rows = pendingRead(short), key = String(row.id);
-  const at = rows.findIndex((x) => String(x.id) === key);
+  let rows;
+  try { rows = pendingRows(short); } catch { return false; }
+  const at = rows.findIndex(x => String(x.id) === String(row.id));
   if (at >= 0) rows[at] = { ...rows[at], ...row };
   else rows.push(row);
-  pendingWrite(short, rows);
-  return rows;
+  return pendingWrite(short, rows);
 }
 function pendingDrop(short, id) {
-  const rows = pendingRead(short).filter((x) => String(x.id) !== String(id));
-  pendingWrite(short, rows);
-  return rows;
+  let rows;
+  try { rows = pendingRows(short); } catch { return false; }
+  return pendingWrite(short, rows.filter(x => String(x.id) !== String(id)));
 }
 function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), BigInt(pool), BigInt(shares)); }
 // The pool's rate is read from several endpoints (`cfg.readEach(to, data)`: each endpoint's answer, those that failed left out), and which rate the page
@@ -484,8 +494,17 @@ async function waitReceipt(recordOrId, options = {}) {
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
   for (const row of rows) {
+    // Startup has no UI listener. Let the first visible refresh report a late landing.
+    if (options.startup && row.uncertain) { out.push(row); continue; }
     const record = { ...row, short };
     const receipt = await readReceipt(record.id);
+    // A proof can already be queued without an Ethereum transaction. Until an exact
+    // landing, keep the original reclaim bytes and never repost on refresh.
+    if (record.uncertain && (receipt?.status !== 'landed' || receipt.id !== record.id || receipt.matched === 'effects')) {
+      const current = pendingRead(short).find(x => x.id === record.id);
+      if (current) out.push(current);
+      continue;
+    }
     if (receipt?.status === 'landed') {
       pendingDrop(short, record.id);
       options.onStage?.('landed', { ...record, receipt });
@@ -528,11 +547,11 @@ async function announce(spent, options = {}, wait = true) {
   const posted = await postV2Spend(payload, options.announce);
   const short = options.short || null;
   const record = { id: statusId(posted?.id), payload, announce: options.announce || null, acceptedAt: Date.now(), short, ...(options.pending || {}) };
-  if (record.id && short) {
-    pendingPut(short, pendingInfo(record, posted));
-    // the browser's storage is full or blocked: the spend's bytes (the only copy for a forced send) are NOT saved
-    if (!pendingRead(short).some((x) => String(x.id) === String(record.id))) options.onStage?.('warning', { message: 'This browser could not save the spend for later: if the node drops it, "Send it yourself" will not be available after you leave this page. Keep this tab open until it lands.' });
+  const saved = record.id && short && pendingPut(short, pendingInfo(record, posted));
+  if (!saved && record.kind === 'deposit') {
+    throw said('Could not save the deposit recovery details. No Ethereum transaction was requested. Check browser storage before trying again.');
   }
+  if (record.id && short && !saved) options.onStage?.('warning', { message: 'This browser could not save the spend for later: if the node drops it, "Send it yourself" will not be available after you leave this page. Keep this tab open until it lands.' });
   options.onStage?.('accepted', { ...record, receipt: posted });
   const receipt = wait ? await waitReceipt(record, options) : null;
   return { ...posted, receipt, payload, pending: record };
@@ -694,15 +713,21 @@ function feeEntry(fee, asset) { return fee?.assets?.find((x) => Number(x.asset) 
 const said = (message, extra = {}) => Object.assign(new Error(message), { said: true }, extra);
 // What a failed Ethereum send says, in plain words and never the wallet's own raw text (a JSON-RPC body, a node's URL, a storage slot).
 // `cfg.revertText(e)` (the page's own words for a contract's known refusals) is asked first.
-function sendFailureText(e, asset) {
+function sendFailureText(e, asset, phase) {
+  if (phase === 'submitted') return null;
+  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') return 'You cancelled the deposit in your wallet. Nothing was sent.';
+  if (e?.code === 4100) return 'Reconnect your wallet to this site. Nothing was sent.';
+  if (e?.code === 4200) return 'Your wallet does not support this request. Nothing was sent.';
+  // Only the host knows whether it reached eth_sendTransaction. Never infer that from prose.
+  if (phase !== 'prepare') return null;
   const m = String(e?.shortMessage || e?.message || e || '');
-  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /user (rejected|denied|cancel)|rejected the request|denied transaction|request (was )?rejected|cancell?ed|declined/i.test(m)) return 'You cancelled the deposit in your wallet. Nothing was sent.';
+  if (/user (rejected|denied|cancel|declined)|rejected by (the )?user/i.test(m)) return 'You cancelled the deposit in your wallet. Nothing was sent.';
   if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
   let known = ''; try { known = typeof cfg.revertText === 'function' ? cfg.revertText(e) || '' : ''; } catch {}
   if (known) return `${String(known).replace(/\s+$/, '')} Nothing was sent.`;
   if (/revert|out of gas|intrinsic gas|unpredictable_gas_limit|always failing/i.test(m)) return 'Ethereum refused this deposit when your wallet checked it, so nothing moved. The pool rate or the cap may have just changed. Press again for a fresh quote.';
-  if (/failed to fetch|network|load failed|timed? ?out|timeout|rate.?limit|too many requests|\b[45]\d\d\b|rpc|archive|storage|estimate ?gas|gas required|econn|offline/i.test(m)) return 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.';
-  return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
+  if (/eth_estimateGas/i.test(m)) return 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.';
+  return 'Your wallet could not prepare this deposit. Nothing was sent.';
 }
 // The refund address is the account that pays the deposit, never a fresh box: `force` takes a deposit's spend only from its refund address
 // (TacitBlocksV2.force), and a box can send nothing, so a deposit refunded to one could never be forced into a block. The account is already public
@@ -721,7 +746,8 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
-  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the v2 zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined });
+  const uncertain = pendingRead(wallet.shortAddress()).findLast(row => row.uncertain && row.asset === Number(asset));
+  await confirmSpend(options, { kind: 'deposit', uncertain: uncertain && { amount: uncertain.amount, acceptedAt: uncertain.acceptedAt }, asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the v2 zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined });
   const refund = refundAddress();
   const spent = wallet.deposit(terms, shares, value, fee, refund);
   return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind };
@@ -768,16 +794,22 @@ async function deposit(wallet, asset, amount, options = {}) {
   // hour, then it is refused, so one that is never followed by its transaction costs nothing.) The page is told 'accepted' only once the transaction is out.
   const short = wallet.shortAddress();
   const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
-  const posted = await announce(built.spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(amount), kind: 'deposit', reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
+  // Mark the record before dispatch in case the tab closes during approval.
+  const posted = await announce(built.spent, { ...quiet, short, pending: { asset: Number(asset), amount: String(amount), kind: 'deposit', uncertain: true, reclaim: { asset: assetWord(built.asset), shares: String(spent_shares(built.spent)), amount: String(built.spent.depositAmount()), body: hex(body), refund: hex(built.refund) } } }, false);
   options.onStage?.('wallet', { ...posted.pending });
-  let txHash;
-  try { txHash = await sendTx({ to: built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap, data, value, label: `Shield ${tokenName(built.asset)} into v2` }); }
-  catch (e) {
-    // Whatever stopped it (a refused prompt, a gas estimate that failed, a revert, the network), nothing went to Ethereum: the spend's record goes at once,
-    // so it is never posted again, and the page gets plain words, never the wallet's raw text.
+  let txHash, phase;
+  try {
+    txHash = await sendTx({ onWalletPhase: value => { phase = value; }, to: built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap, data, value, label: `Shield ${tokenName(built.asset)} into v2` });
+    phase = 'submitted';
+    if (typeof txHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(txHash)) throw new Error('Missing transaction hash');
+  } catch (e) {
+    const message = sendFailureText(e, built.asset, phase);
+    if (!message) throw said(UNCERTAIN_DEPOSIT, { uncertain: posted.pending, cause: e });
     pendingDrop(short, posted.pending.id);
-    throw said(sendFailureText(e, built.asset), { dropped: true, droppedId: posted.pending.id, cause: e });
+    throw said(message, { dropped: true, droppedId: posted.pending.id, cause: e });
   }
+  posted.pending.uncertain = false;
+  if (pendingRead(short).some(row => row.id === posted.pending.id)) pendingPut(short, posted.pending);
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
@@ -915,7 +947,7 @@ function adapter(root) {
     restoreCounters(wallet, short);
     // Opening the tile does not hand the node the whole address: it learns it only when the page asks for it (adapter.register), so a spend cannot be tied to an address by what the page sent at start.
     if (cfg.registerAtStart === true) await register(wallet).catch((e) => { if (cfg.requireRegistration) throw e; });
-    await reconcilePending(wallet).catch(() => {});
+    await reconcilePending(wallet, { startup: true }).catch(() => {});
     return { wallet, info, short };
   });
   const use = async () => { await ready; return wallet; };
@@ -994,7 +1026,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, announce, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   return { forRoot(root) { const k = keyOf(root); if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };

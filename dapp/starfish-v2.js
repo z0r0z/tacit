@@ -231,11 +231,20 @@ function forceButtons(progress) {
   return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">Posting it yourself costs Ethereum gas.</small>`;
 }
 
+export const UNCERTAIN_DEPOSIT = 'Your deposit may have been sent. Check your wallet activity before depositing again.';
+function depositWarning(row, symbol) {
+  if (!row?.amount || !symbol || !Number.isFinite(row.acceptedAt)) return UNCERTAIN_DEPOSIT;
+  const when = new Date(row.acceptedAt).toLocaleString();
+  return `The ${formatValue(row.amount)} ${symbol} deposit started at ${when} may have been sent. Check your wallet activity before depositing again.`;
+}
 const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
 const EFFECTS = 'The node found matching activity on Ethereum. It could not confirm the exact submission.';
 
 function progressPanel(label, progress) {
   if (!progress) return '';
+  if (progress.stage === 'uncertain') {
+    return '<div class="v2-progress-card"><p class="v2-progress-title">Deposit unconfirmed</p><p class="v2-progress-detail">Refresh to check whether it landed. A second deposit could move funds twice.</p></div>';
+  }
   const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds);
   let title = 'Sending';
   let detail = 'Your wallet is proving the spend on this device.';
@@ -287,6 +296,7 @@ function confirmV2Spend(i) {
   }
   lines.push(i.exit ? `Additional node fee: ${value(i.fee)} (from your private balance)` : `Node fee: ${value(i.fee)}`);
   if (i.recipient) lines.push(`To: ${i.recipient}`);
+  if (i.uncertain) lines.push('', depositWarning(i.uncertain, i.asset), 'Continuing creates a separate deposit.');
   if (i.note) lines.push('', i.note);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
@@ -334,9 +344,11 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // Reconciliation removes landed rows. A missing row alone proves nothing.
     const card = ui.progress, wallet = binding();
     let landed;
-    const onStage = (stage, { id, receipt }) => {
-      if (stage === 'landed' && card?.stage === 'accepted' && id && id === card.id &&
-          receipt?.status === 'landed' && receipt.id === id) landed = receipt;
+    const onStage = (stage, { id, receipt, uncertain }) => {
+      if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
+      // An uncertain deposit may already have landed when a fresh page first reads it.
+      const tracked = card ? card.id === id && ['accepted', 'uncertain'].includes(card.stage) : uncertain;
+      if (tracked && !(uncertain && receipt.matched === 'effects')) landed = receipt;
     };
     readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
@@ -348,10 +360,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
         const next = current || (!ui.busy && ui.pending[0]);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
-          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          if (next.uncertain) {
+            ui.progress = { ...next, stage: 'uncertain' };
+            ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
+          } else {
+            ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          }
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
-          ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
+          ui.progress = { ...card, id: landed.id, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
           ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
         }
       }
@@ -524,10 +541,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       notify?.(result.receipt?.matched === 'effects' ? EFFECTS : result.id ? 'Your v2 spend is accepted.' : 'Your v2 action is ready.');
     } catch (e) {
       if (!live()) return;
-      // a send that failed left nothing waiting: the card of it goes, and so does its record (a read that began earlier must not bring it back)
+      if (e?.uncertain) ui.progress = { ...e.uncertain, stage: 'uncertain' };
+      // A definite refusal should not reappear on a late refresh.
       if (e?.dropped) { ui.dropped.add(String(e.droppedId)); ui.pending = ui.pending.filter((x) => String(x.id) !== String(e.droppedId)); }
       if (e?.dropped || ui.progress?.stage === 'sending') ui.progress = null;
-      ui.status = `error:${explain(e, 'The v2 action stopped before anything was sent.')}`;
+      ui.status = e?.uncertain ? 'error:' + depositWarning(e.uncertain, V2_ASSETS.find(a => a.id === e.uncertain.asset)?.symbol)
+        : `error:${explain(e, 'The v2 action stopped before anything was sent.')}`;
     } finally { if (live()) { ui.busy = false; render(); } }
   };
   const forcePending = async (review = false) => {
