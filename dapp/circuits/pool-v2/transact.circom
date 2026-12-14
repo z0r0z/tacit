@@ -19,7 +19,8 @@ pragma circom 2.1.6;
 //   uint64, and binds both through extHash).
 //   Input slot i is empty iff nf[i] = 0, and then carries value 0. A non-empty input with v = 0 skips membership
 //   (a dummy that only publishes a nullifier). Output slot k is empty iff out[k] = 0, and then carries value 0.
-//   The same note in both slots gives equal nullifiers, which the contract refuses.
+//   The same note in both slots gives equal nullifiers: the circuit refuses it (two non-empty inputs must have
+//   different nullifiers), and the contract refuses it too.
 //   An output's inner is a private input: the sender computes it from the recipient's npk; a wrong one only burns
 //   the sender's own value.
 //   extHash (keccak of the transaction's public fields, mod R, computed by the contract) is only carried: squaring
@@ -154,6 +155,17 @@ template PoolV2Transact(depth, nIn, nOut) {
         (nfh[i].out - nf[i]) * (1 - inEmpty[i].out) === 0;
 
         sumIn += inV[i];
+    }
+
+    // Two non-empty inputs must have different nullifiers: one note cannot fill both slots (it would be counted
+    // twice in the sum). A slot-0 nullifier of 0 is an empty slot, so nothing is required of the pair then.
+    component nfSame[nIn][nIn];
+    for (var i = 0; i < nIn; i++) {
+        for (var j = i + 1; j < nIn; j++) {
+            nfSame[i][j] = IsZeroAny();
+            nfSame[i][j].in <== nf[i] - nf[j];
+            nfSame[i][j].out * (1 - inEmpty[i].out) === 0;
+        }
     }
 
     component outEmpty[nOut];
