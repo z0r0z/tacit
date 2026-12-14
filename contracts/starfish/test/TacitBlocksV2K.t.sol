@@ -178,7 +178,14 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
         gate.step(address(this), words, 1, next, hex"bb");
         uint256 refused = g - gasleft();
-        assertLt(refused, 60_000, "a refused step costs a call");
+        emit log_named_uint("refused step, gas (calldata copies and cheatcode included)", refused);
+        // What this protects: a loser pays a reverted call, not the stream. Two bounds, so neither depends on the gas schedule the test runs under:
+        // (1) against the streamed work (a stub that weighs 2M here, 20M and more for the real entry): the refusal is a small fraction of it;
+        // (2) an absolute one. This figure is a gasleft delta INSIDE one test, so it depends on whether EIP-2929 access costs are charged
+        // cold: forge 1.5.1 without `--isolate` keeps everything `setUp` touched warm, while forge 1.10.1 (and 1.5.1 with
+        // `--isolate`) charge accounts and slots cold, as a real transaction pays them (61,422 measured that way). The bound is the cold figure plus headroom, the one a leader really pays; the warm run is far below it.
+        assertLt(refused * 20, streamed, "a refused step is a small fraction of the stream");
+        assertLt(refused, 75_000, "a refused step costs a call");
         vm.expectRevert(TacitBlocksV2.NotOnTop.selector);
         gate.begin(address(this), words, hex"aa", hex"a1");
         assertEq(stub.calls(), 1, "the entry did not run again");

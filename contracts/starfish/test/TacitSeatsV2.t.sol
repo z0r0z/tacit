@@ -467,7 +467,12 @@ contract TacitSeatsV2Test is Test {
         seats.turn();
         uint256 used = g - gasleft();
         emit log_named_uint("turn() gas, the house leading, empty draw", used);
-        assertLt(used, 20_000);
+        // The bound says this turn is a handful of storage reads: no seed write (that alone is a 22,100 SSTORE) and no loop over seats.
+        // The figure is a gasleft delta inside one test, so it depends on the EIP-2929 schedule the test runs under: forge 1.5.1 without
+        // `--isolate` keeps what `setUp` touched warm (13,784), forge 1.10.1 (and 1.5.1 with `--isolate`) charge the account and each slot
+        // cold, as a real transaction does (34,836 to 34,848; the alpha's Seats measures 34,685 the same way). 40,000 is the cold figure plus
+        // headroom, so the bound holds under either and still fails on a seed write or a loop.
+        assertLt(used, 40_000);
     }
 
     function testFuzz_turnNeverReverts(uint256 b, bytes32 r, uint8 joins) public {
