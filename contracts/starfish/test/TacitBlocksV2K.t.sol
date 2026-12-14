@@ -5,6 +5,7 @@ import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
 import {ZirenStreamGate, IZirenStream, IBlocksCheck} from "../src/ZirenStreamGate.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {TacitBlocksV2Base, BlockVerifierStub} from "./TacitBlocksV2.t.sol";
+import {console} from "forge-std/Test.sol";
 
 /// A stand-in for the streaming entry: `begin` and `step` record what ran, the last step marks the digest verified. The calls
 /// burn `weight` gas, so a test can see what a refused call saved.
@@ -416,6 +417,76 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         assertEq(chain.owed(ETH, stubborn), 2e8 * UNIT);
         chain.withdraw(ETH, stubborn);
         assertEq(stubborn.balance, 2e8 * UNIT);
+    }
+
+    /// What the gate costs on the alpha's real streaming calls (begin with 61 KB of calldata, step 1 with 75 KB, step 2 with 96 KB):
+    /// the same three calls straight to an entry that does no work, and through the gate, each billed the way a transaction is (the
+    /// larger of intrinsic + standard calldata + execution and the EIP-7623 floor). The entry's own work is the same either way, so
+    /// the difference is the gate's.
+    function test_gas_theGateOverheadOnTheAlphasRealSizedCalls() public {
+        _seed();
+        bytes memory words = _words(_still());
+        bytes32 digest = sha256(words);
+        uint256[3] memory sizes = [uint256(61_000), 75_000, 96_000];
+        uint256 sumDirect;
+        uint256 sumGate;
+        for (uint256 k; k < 3; ++k) {
+            bytes memory direct;
+            bytes memory gated;
+            if (k == 0) {
+                bytes memory chunk = _noise(sizes[0] - 100, 1);
+                direct = abi.encodeCall(IZirenStream.begin, (chunk, digest));
+                gated = abi.encodeCall(ZirenStreamGate.begin, (words, chunk));
+            } else {
+                // the state a step is given is the entry's last answer, led by the block's digest; about one eighth of the bytes
+                bytes memory state = bytes.concat(digest, _noise(sizes[k] / 8, k + 10));
+                bytes memory chunk = _noise(sizes[k] - state.length - 150, k + 20);
+                direct = abi.encodeCall(IZirenStream.step, (k - 1, state, chunk));
+                gated = abi.encodeCall(ZirenStreamGate.step, (words, k - 1, state, chunk));
+            }
+            (uint256 execD, uint256 billedD) = _bill(address(stub), direct, alice);
+            (uint256 execG, uint256 billedG) = _bill(address(gate), gated, alice);
+            console.log(string.concat("call ", vm.toString(k), ": calldata ", vm.toString(direct.length), " -> ", vm.toString(gated.length)));
+            console.log(string.concat("   execution ", vm.toString(execD), " -> ", vm.toString(execG), ", billed ", vm.toString(billedD), " -> ", vm.toString(billedG)));
+            sumDirect += billedD;
+            sumGate += billedG;
+        }
+        console.log(string.concat("three calls billed: direct ", vm.toString(sumDirect), ", through the gate ", vm.toString(sumGate), ", overhead ", vm.toString(sumGate - sumDirect)));
+        assertLt(sumGate - sumDirect, 400_000, "the gate adds under 400k to a settlement of about 20M");
+    }
+
+    /// A transaction's bill for `data` sent to `to` by `from`, and the execution gas it took (all of the touched accounts cold).
+    function _bill(address to, bytes memory data, address from) internal returns (uint256 exec, uint256 billed) {
+        uint256 zeros;
+        for (uint256 i; i < data.length; ++i) {
+            if (data[i] == 0) ++zeros;
+        }
+        uint256 standard = 21_000 + 4 * zeros + 16 * (data.length - zeros);
+        uint256 floor = 21_000 + 10 * (zeros + 4 * (data.length - zeros));
+        vm.cool(address(stub));
+        vm.cool(address(gate));
+        vm.cool(address(chain));
+        vm.cool(address(turns));
+        vm.prank(from);
+        uint256 g = gasleft();
+        (bool ok,) = to.call(data);
+        exec = g - gasleft();
+        assertTrue(ok, "the call goes through");
+        billed = standard + exec > floor ? standard + exec : floor;
+    }
+
+    /// `n` bytes of noise (nearly all nonzero, as a proof's field elements are), the same for the same `salt`.
+    function _noise(uint256 n, uint256 salt) internal pure returns (bytes memory out) {
+        out = new bytes(n);
+        bytes32 h = keccak256(abi.encode(salt));
+        assembly {
+            for { let i := 0 } lt(i, n) { i := add(i, 32) } {
+                h := keccak256(0, 0)
+                mstore(0, h)
+                h := keccak256(0, 32)
+                mstore(add(add(out, 32), i), h)
+            }
+        }
     }
 
     /// The escrow and the tips leave in the same landing as the exits, whatever the gas a receiver takes: a block of many exits to
