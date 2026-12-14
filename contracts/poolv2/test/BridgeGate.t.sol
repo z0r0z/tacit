@@ -538,22 +538,12 @@ contract BridgeGateTest is Test {
         return abi.encode(r);
     }
 
-    /// While `attestReflection` is verifying a proof the gate takes no other lane call (as every other entry point).
+    /// While `attestReflection` is verifying a proof the gate takes no other call into the lane (as every other entry point that
+    /// calls out). The ancestry walk only reads the relay and writes its own cursor, so it needs no lock of its own.
     function test_attestTakesTheLockAgainstAReentrantVerifier() public {
         (BridgeGate g, ReentrantSP1 rsp1) = _reentrantGate();
         bytes memory pv = _pvFor(g);
         rsp1.arm(address(g), abi.encodeWithSelector(g.attestReflection.selector, pv, bytes("")));
-        vm.expectRevert(BridgeGate.Locked.selector);
-        g.attestReflection(pv, "");
-    }
-
-    function test_theAncestryWalkTakesTheLockAgainstAReentrantVerifier() public {
-        (BridgeGate g, ReentrantSP1 rsp1) = _reentrantGate();
-        bytes memory pv = _pvFor(g);
-        rsp1.arm(address(g), abi.encodeWithSignature("advanceReflectionAncestry()"));
-        vm.expectRevert(BridgeGate.Locked.selector);
-        g.attestReflection(pv, "");
-        rsp1.arm(address(g), abi.encodeWithSignature("advanceReflectionAncestry(uint256)", uint256(10)));
         vm.expectRevert(BridgeGate.Locked.selector);
         g.attestReflection(pv, "");
     }

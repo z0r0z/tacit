@@ -410,14 +410,14 @@ contract BridgeGate {
     ///         for a worse one. The target is fixed by chain state, so any caller moves the walk the same way.
     ///         Canonicality is unchanged: every step is a parent walk from a settled anchor, and a checkpoint or
     ///         cursor counts only while that anchor is still the settled anchor or an ancestor of it. Permissionless.
-    function advanceReflectionAncestry() external locked {
+    function advanceReflectionAncestry() external {
         _advanceAncestry(REFLECTION_MAX_LAG);
     }
 
     /// @notice The same walk, taking at most `maxSteps` (1..REFLECTION_MAX_LAG) parents this call, for a caller who wants
     ///         a cheaper transaction (the full walk reads about two thousand relay slots). The target is fixed by chain
     ///         state and the cursor keeps the progress, so smaller steps only take more calls to arrive at the same place.
-    function advanceReflectionAncestry(uint256 maxSteps) external locked {
+    function advanceReflectionAncestry(uint256 maxSteps) external {
         if (maxSteps == 0) revert ZeroSteps();
         _advanceAncestry(maxSteps > REFLECTION_MAX_LAG ? REFLECTION_MAX_LAG : maxSteps);
     }
