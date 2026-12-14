@@ -304,6 +304,37 @@ contract BridgeGateTest is Test {
         assertFalse(pool.spent(31)); // the revert rolled the pool spend back: the note is not lost
     }
 
+    /// A plain pool spend that names the gate as recipient (or as relayer) must not be able to push ETH here: the gate
+    /// has no way to return it. Only the exit `crossOut` itself asked for is accepted.
+    function test_ethFromAPlainPoolSpendIsRefusedNotStranded() public {
+        ShieldedPoolV2.Transaction memory t = _tx(ETH, 31, 1e8, DEST);
+        t.caller = address(0); // anyone may submit it: not a `crossOut`
+        uint256 held = pool.held(ETH);
+        vm.prank(alice);
+        vm.expectRevert();
+        pool.transact(t);
+        assertEq(address(gate).balance, 0);
+        assertEq(pool.held(ETH), held);
+        // the same with the gate as the relayer taking the fee
+        t = _tx(ETH, 32, 0, DEST);
+        t.exit = 0;
+        t.recipient = alice;
+        t.caller = address(0);
+        t.fee = 1e8;
+        t.relayer = address(gate);
+        vm.prank(alice);
+        vm.expectRevert();
+        pool.transact(t);
+        assertEq(address(gate).balance, 0);
+        // and the flag is closed again after a real cross-out
+        _out(ETH, 33, 1e8);
+        assertEq(address(gate).balance, 1 ether);
+        vm.deal(address(pool), 1);
+        vm.prank(address(pool));
+        (bool ok,) = address(gate).call{value: 1}("");
+        assertFalse(ok, "the pool may not push ETH outside a cross-out");
+    }
+
     function test_onlyThePoolMaySendEth() public {
         vm.deal(alice, 1 ether);
         vm.prank(alice);

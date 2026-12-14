@@ -158,6 +158,9 @@ contract BridgeGate {
     uint64 public lastAttestBlock;
 
     bool transient _locked;
+    /// True only while `crossOut` has the pool paying this gate its exit, so ETH the pool sends for any other spend
+    /// (a plain transaction that names the gate as recipient or relayer) is refused instead of stranded here.
+    bool transient _expectingEth;
 
     // ─────────────────────────── events / errors ───────────────────────────
 
@@ -232,9 +235,9 @@ contract BridgeGate {
         settledAnchor = genesisAnchor_;
     }
 
-    /// The pool pays exits (ETH) and nothing else may send ETH here.
+    /// The pool pays this gate an ETH exit only inside `crossOut`; any other ETH is refused, so none can be stranded.
     receive() external payable {
-        if (msg.sender != address(POOL)) revert OnlyPool();
+        if (msg.sender != address(POOL) || !_expectingEth) revert OnlyPool();
     }
 
     // ─────────────────────────── listing ───────────────────────────
@@ -277,7 +280,9 @@ contract BridgeGate {
         address token = POOL.tokenOf(t.asset);
         uint256 amount = uint256(t.exit) * POOL.unitOf(t.asset);
         uint256 before = _balance(token);
+        _expectingEth = true;
         POOL.transact(t);
+        _expectingEth = false;
         if (_balance(token) - before != amount) revert ShortArrival();
 
         escrowUnits[bridgeId] += t.exit;
