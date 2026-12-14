@@ -19,7 +19,7 @@ interface ICreateX {
 ///         is named), SwapEscrow, SwapShieldRouter, ShieldBoxes, the PraxisAdapter for that PraxisPool, and V2DepositRouter when the chain
 ///         has TacitBlocksV2. Every contract lands through CreateX's CREATE3 on a salt permissioned to the deployer (bytes 0..19 = the
 ///         deployer, byte 20 = 0x00), so only the deployer can land these addresses, and it lands the same ones on every chain whatever the
-///         bytecode or arguments. Nothing here has an owner: the pool's assets are fixed by this deploy and there is no deposit cap (design D2).
+///         bytecode or arguments. Nothing here has an owner: ETH and txBTC are fixed by this deploy (any other plain ERC-20 is listed by anyone with `register`) and there is no deposit cap (design D2).
 ///
 ///         The verifier is the ceremony's, pinned by its init code hash (POOL_V2_VERIFIER_INITCODE_HASH; artifact POOL_V2_VERIFIER_ARTIFACT,
 ///         default TransactVerifier.sol:TransactVerifier), or on a test network the development key's (POOL_V2_DEV_VERIFIER=true:
@@ -221,9 +221,11 @@ contract DeployPoolV2 is Script {
         ShieldedPoolV2 pool = ShieldedPoolV2(s.pool);
         require(address(pool.verifier()) == s.verifier && address(pool.hasher()) == s.hasher, "pool wiring");
         uint256[] memory ids = pool.assetIds();
-        require(ids.length == assets.length, "pool assets");
+        // the core assets are the first ids, in order; anyone may have listed more tokens since (register), so only a floor is checked
+        require(ids.length >= assets.length, "pool assets");
         for (uint256 i; i < assets.length; ++i) {
             require(ids[i] == assets[i].id && pool.tokenOf(ids[i]) == assets[i].token && pool.unitOf(ids[i]) == assets[i].unit, "pool asset");
+            require(pool.assetOfToken(assets[i].token) == assets[i].id, "pool asset token");
         }
         require(address(SwapEscrow(payable(s.escrow)).pool()) == s.pool, "escrow wiring");
         require(address(SwapShieldRouter(payable(s.swapRouter)).pool()) == s.pool, "swap router wiring");

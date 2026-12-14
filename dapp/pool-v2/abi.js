@@ -27,11 +27,13 @@ export const SEL = Object.freeze({
   shield: selector('shield(uint256,uint64,uint256,bytes)'),
   root: selector('root()'), nextIndex: selector('nextIndex()'), unitOf: selector('unitOf(uint256)'),
   spent: selector('spent(uint256)'), knownRoot: selector('knownRoot(uint256)'),
+  register: selector('register(address)'), assetOfToken: selector('assetOfToken(address)'), // the open ERC-20 registry
 });
 export const TOPIC = Object.freeze({
   Shielded: topicOf('Shielded(uint256,address,uint256,uint256,uint64,uint256,bytes)'),
   Transacted: topicOf('Transacted(uint256,uint256,uint256,uint256,uint256,uint256,bytes,bytes)'),
   Exited: topicOf('Exited(uint256,address,uint64,address,uint64,address,bytes)'),
+  AssetListed: topicOf('AssetListed(uint256,address,uint256)'),
 });
 
 /** The Transaction tuple (ShieldedPoolV2.Transaction) as ABI hex, without a selector or the leading offset. */

@@ -19,8 +19,10 @@ interface IPoolV2Verifier {
 }
 
 /// @title ShieldedPoolV2
-/// @notice A shielded pool for a fixed list of assets, fixed at deploy, with no owner: no admin, pause, upgrade,
-///         listing or retire. Design: confidential pool v2 (§4-§5).
+/// @notice A shielded pool with no owner: no admin, pause, upgrade or retire. Design: confidential pool v2 (§4-§5).
+///         ETH and txBTC are fixed at deploy. Any other plain ERC-20 is listed by anyone with `register`, the way v1's
+///         `registerWrappedAuto` lists one: its id and unit are derived from the token, never chosen by the caller,
+///         and a listing can never be changed or removed.
 ///
 ///         A note is a leaf h3(LEAF; asset, v, inner) in one depth-32 tree shared by every asset, v in units (< 2^64).
 ///         `shield` takes units of an asset from anyone, any contract included, and inserts the leaf it computes from
@@ -43,10 +45,9 @@ contract ShieldedPoolV2 {
     uint256 public constant DEPTH = 32;
     uint256 public constant MEMO_BYTES = 1152;
     uint256 internal constant TAG_LEAF = 3;
-    uint256 internal constant MAX_ASSETS = 8;
 
     struct AssetConfig {
-        uint256 id; // shared with Starfish V2: ETH = 1, txBTC = 5 (2-4 are V2's TAC, DAI, wstETH); below 2^32
+        uint256 id; // shared with Starfish V2: ETH = 1, txBTC = 5 (2-4 are V2's TAC, DAI, wstETH); below R
         address token; // address(0) = ETH
         uint256 unit; // base units (wei) per note unit; ETH and txBTC: 1e10; below 2^64
     }
@@ -54,6 +55,12 @@ contract ShieldedPoolV2 {
     struct Asset {
         address token;
         uint256 unit;
+    }
+
+    /// One slot per listed asset: unit 0 means not listed.
+    struct Stored {
+        address token;
+        uint64 unit;
     }
 
     struct Transaction {
@@ -74,17 +81,11 @@ contract ShieldedPoolV2 {
 
     IPoolV2Verifier public immutable verifier;
     IPoolV2Hasher public immutable hasher;
-    // The assets, fixed at deploy, in code rather than storage (no cold storage read on a shield or a spend): asset i is two words,
-    // _idUnitToken (id << 224 | unit << 160 | token).
-    uint256 internal immutable _count;
-    uint256 internal immutable _a0;
-    uint256 internal immutable _a1;
-    uint256 internal immutable _a2;
-    uint256 internal immutable _a3;
-    uint256 internal immutable _a4;
-    uint256 internal immutable _a5;
-    uint256 internal immutable _a6;
-    uint256 internal immutable _a7;
+    /// asset id -> its token and unit (unit 0 = not listed).
+    mapping(uint256 => Stored) internal _assets;
+    /// token -> its asset id (0 = not listed); ETH is address(0).
+    mapping(address => uint256) public assetOfToken;
+    uint256[] internal _ids;
 
     /// Units of each asset the pool holds for its notes: shields in, exits and fees out.
     mapping(uint256 => uint256) public held;
@@ -103,12 +104,15 @@ contract ShieldedPoolV2 {
     event Transacted(
         uint256 indexed asset, uint256 nf0, uint256 nf1, uint256 out0, uint256 out1, uint256 index, bytes memo0, bytes memo1
     );
+    event AssetListed(uint256 indexed asset, address indexed token, uint256 unit);
     event Exited(
         uint256 indexed asset, address indexed recipient, uint64 exit, address relayer, uint64 fee, address caller, bytes exitData
     );
 
     error BadConfig();
     error UnknownAsset();
+    error BadToken();
+    error AlreadyListed();
     error Locked();
     error NotField();
     error ZeroUnits();
@@ -131,41 +135,57 @@ contract ShieldedPoolV2 {
         _locked = false;
     }
 
-    /// @dev The pool takes any ERC-20 it is deployed with, but only plain ones are safe: exact transfers, no rebasing,
-    ///      no pause or blocklist, no upgrade. A token that can change a balance or freeze the pool's address leaves
-    ///      `held` above the real balance (the last to exit is short) or freezes every exit of that asset. ETH and
-    ///      txBTC are the intended list.
+    /// @dev Only plain ERC-20s are safe to list: exact transfers, no rebasing, no pause or blocklist, no upgrade. A token
+    ///      that can change a balance or freeze the pool's address leaves `held` above the real balance (the last to
+    ///      exit is short) or freezes every exit of that asset. The accounting is per asset, so a bad token harms only
+    ///      the holders of its own notes, never another asset. A token that pays out less than it was sent is refused at
+    ///      `shield` (ShortArrival). ETH and txBTC are the intended core list.
     constructor(IPoolV2Verifier verifier_, IPoolV2Hasher hasher_, AssetConfig[] memory assets) {
         if (address(verifier_).code.length == 0 || address(hasher_).code.length == 0) revert BadConfig();
-        if (assets.length == 0 || assets.length > MAX_ASSETS) revert BadConfig();
+        if (assets.length == 0) revert BadConfig();
         uint256[33] memory z = Poseidon2BLS.zeros();
         // The hasher must be pool v2's Poseidon2: its top node of two empty halves is the empty tree's root.
         if (hasher_.h2(0, z[DEPTH - 1], z[DEPTH - 1]) != z[DEPTH]) revert BadConfig();
         verifier = verifier_;
         hasher = hasher_;
-        uint256[MAX_ASSETS] memory w;
         for (uint256 i; i < assets.length; ++i) {
             AssetConfig memory a = assets[i];
-            if (a.id == 0 || a.id >= 2 ** 32 || a.unit == 0 || a.unit >= 2 ** 64) revert BadConfig();
+            if (a.id == 0 || a.id >= R || a.unit == 0 || a.unit >= 2 ** 64) revert BadConfig();
             if (a.token != address(0) && a.token.code.length == 0) revert BadConfig();
-            for (uint256 j; j < i; ++j) {
-                if (assets[j].id == a.id || assets[j].token == a.token) revert BadConfig();
-            }
-            w[i] = (a.id << 224) | (a.unit << 160) | uint256(uint160(a.token));
+            if (_assets[a.id].unit != 0 || assetOfToken[a.token] != 0) revert BadConfig();
+            _list(a.id, a.token, a.unit);
         }
-        _count = assets.length;
-        (_a0, _a1, _a2, _a3, _a4, _a5, _a6, _a7) = (w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
         root = z[DEPTH];
         knownRoot[root] = true;
     }
 
+    /// @notice Lists an ERC-20 as an asset. Anyone may call it; nothing is chosen by the caller. The id is v1's
+    ///         `sha256("tacit-evm-token-v1" || chainid_be8 || token)` reduced into the field, so a token has one id in
+    ///         v1, here and on the Bitcoin side; the unit is `10^(decimals - min(decimals, 8))`, so a note is worth
+    ///         at most 8 decimals of the token and a shield or exit moves whole units.
+    function register(address token) external locked returns (uint256 asset) {
+        if (token == address(0) || token.code.length == 0) revert BadToken();
+        if (assetOfToken[token] != 0) revert AlreadyListed();
+        (bool ok, bytes memory ret) = token.staticcall(abi.encodeWithSignature("decimals()"));
+        if (!ok || ret.length < 32) revert BadToken();
+        uint256 d = abi.decode(ret, (uint256));
+        if (d > 27) revert BadToken(); // the unit must stay below 2^64
+        asset = uint256(sha256(abi.encodePacked("tacit-evm-token-v1", uint64(block.chainid), token))) % R;
+        if (asset == 0 || _assets[asset].unit != 0) revert AlreadyListed(); // never happens for a real token
+        _list(asset, token, 10 ** (d > 8 ? d - 8 : 0));
+    }
+
+    function _list(uint256 asset, address token, uint256 unit) internal {
+        _assets[asset] = Stored(token, uint64(unit));
+        assetOfToken[token] = asset;
+        _ids.push(asset);
+        emit AssetListed(asset, token, unit);
+    }
+
     // ─────────────────────────── views ───────────────────────────
 
-    function assetIds() external view returns (uint256[] memory ids) {
-        ids = new uint256[](_count);
-        for (uint256 i; i < ids.length; ++i) {
-            ids[i] = _word(i) >> 224;
-        }
+    function assetIds() external view returns (uint256[] memory) {
+        return _ids;
     }
 
     function unitOf(uint256 asset) public view returns (uint256) {
@@ -273,34 +293,15 @@ contract ShieldedPoolV2 {
 
     // ─────────────────────────── internals ───────────────────────────
 
-    /// Asset i's first word: id << 224 | unit << 160 | token.
-    function _word(uint256 i) internal view returns (uint256) {
-        if (i < 4) {
-            if (i < 2) return i == 0 ? _a0 : _a1;
-            return i == 2 ? _a2 : _a3;
-        }
-        if (i < 6) return i == 4 ? _a4 : _a5;
-        return i == 6 ? _a6 : _a7;
-    }
-
     function _asset(uint256 asset) internal view returns (Asset memory a) {
-        for (uint256 i; i < _count; ++i) {
-            uint256 w = _word(i);
-            if (w >> 224 == asset) {
-                return Asset(address(uint160(w)), uint64(w >> 160));
-            }
-        }
-        revert UnknownAsset();
+        Stored memory st = _assets[asset];
+        if (st.unit == 0) revert UnknownAsset();
+        a = Asset(st.token, st.unit);
     }
 
-    /// Where a payout could never move again: this pool and the tokens it holds.
+    /// Where a payout could never move again: this pool and every token it lists.
     function _deadEnd(address to) internal view returns (bool) {
-        if (to == address(this)) return true;
-        for (uint256 i; i < _count; ++i) {
-            address token = address(uint160(_word(i)));
-            if (token != address(0) && to == token) return true;
-        }
-        return false;
+        return to == address(this) || (to != address(0) && assetOfToken[to] != 0);
     }
 
     function _pay(address token, address to, uint256 amount) internal {
