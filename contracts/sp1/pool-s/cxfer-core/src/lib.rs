@@ -1027,15 +1027,25 @@ pub fn protofee_blind(
 /// DETERMINISTIC from public context (the swap protocol-fee lock): the fee amount is already public (it is
 /// the reserve cut), so a public, recipient-recomputable blinding lets the fee recipient reconstruct the
 /// opening from public swap data and always claim the note — no dependence on a sender-supplied memo.
+///
+/// Panics if the commitment is the group identity (value 0 with a blinding that reduces to 0), which has no affine
+/// coordinates; use `pedersen_commit_xy_checked` where the value or blinding comes from a witness.
 pub fn pedersen_commit_xy(value: u64, blinding: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
+    pedersen_commit_xy_checked(value, blinding).expect("pedersen commitment is the identity: no affine coordinates")
+}
+
+/// `pedersen_commit_xy`, or None when the commitment is the group identity (no affine coordinates), instead of a
+/// panic on the missing coordinates.
+pub fn pedersen_commit_xy_checked(value: u64, blinding: &[u8; 32]) -> Option<([u8; 32], [u8; 32])> {
     let c = gen_h() * Scalar::from(value) + ProjectivePoint::generator() * scalar_reduce_be(blinding);
+    if c == ProjectivePoint::identity() { return None; }
     let enc = c.to_affine().to_encoded_point(false);
     let b = enc.as_bytes();
     let mut cx = [0u8; 32];
     let mut cy = [0u8; 32];
     cx.copy_from_slice(&b[1..33]);
     cy.copy_from_slice(&b[33..65]);
-    (cx, cy)
+    Some((cx, cy))
 }
 
 /// FS challenge for the cross-curve (secp256k1 ↔ BabyJubJub) Camenisch-Stadler sigma: the low 16 bytes of
@@ -1298,6 +1308,11 @@ pub fn verify_range(commitments: &[ProjectivePoint], proof: &[u8]) -> bool {
     }
 }
 
+/// True iff every scalar is non-zero.
+fn all_nonzero(cs: &[Scalar]) -> bool {
+    cs.iter().all(|c| *c != Scalar::ZERO)
+}
+
 /// Classic-Bulletproofs aggregated range verifier — a deterministic port of
 /// dapp/bulletproofs.js / tests/bulletproofs.mjs `bpRangeAggBatchVerify` for a
 /// single proof. The JS batches the two verification relations (t-polynomial and
@@ -1363,6 +1378,10 @@ fn verify_range_classic(commitments: &[ProjectivePoint], proof: &[u8]) -> bool {
         t.append(b"R", &compress(&rvec[k]));
         u.push(t.challenge(b"u"));
     }
+
+    // The transcript never yields a zero challenge (it rehashes), so this cannot trigger for a honest replay; it
+    // fails closed instead of folding a degenerate challenge into the equations.
+    if !all_nonzero(&[z, x, w]) || !all_nonzero(&u) { return false; }
 
     // ---- IPA s-vector + inverses ----
     let u_inv = match batch_inv(&u) { Some(v) => v, None => return false };
@@ -1486,6 +1505,9 @@ fn verify_range_bpp(commitments: &[ProjectivePoint], proof: &[u8]) -> bool {
     t.append(b"B", &compress(&b_pt));
     let e = t.challenge(b"e");
     let esq = e * e;
+    // Never zero out of the transcript (it rehashes); rejected explicitly so no degenerate challenge reaches the
+    // equations.
+    if !all_nonzero(&[y, z, e]) || !all_nonzero(&challenges) { return false; }
 
     // ---- inverses ---- (reject, don't panic, on a zero scalar: the transcript avoids a zero challenge,
     // but a hostile proof shouldn't be able to panic the guest — a non-invertible scalar is just invalid)
@@ -2906,9 +2928,12 @@ pub fn keccak_merkle_verify(leaf: &[u8; 32], index: u64, path: &[[u8; 32]], root
 /// `keccak_merkle_verify` (which compares the result to a claimed root). The witnessed
 /// accumulator transitions use it to derive the NEW root after replacing/appending a leaf:
 /// the same path that proved the old leaf re-folds the new leaf to the post-update root.
-/// Returns None on a malformed (non-depth-32) path.
+/// Returns None on a malformed (non-depth-32) path or an index outside the tree (>= 2^32).
 pub fn merkle_root_from(leaf: &[u8; 32], mut index: u64, path: &[[u8; 32]]) -> Option<[u8; 32]> {
     if path.len() != KECCAK_TREE_DEPTH { return None; }
+    // Only the low KECCAK_TREE_DEPTH bits of `index` pick a side while folding: a larger index would alias
+    // the position it is congruent to mod 2^depth, so it is not a position in this tree.
+    if index >> KECCAK_TREE_DEPTH != 0 { return None; }
     let mut h = *leaf;
     for sib in path {
         h = if index & 1 == 0 { k2(&h, sib) } else { k2(sib, &h) };
@@ -3163,6 +3188,7 @@ impl KeccakTreeAccumulator {
 
     /// Append one leaf, updating the filled subtrees + root exactly as _insertLeaf does.
     pub fn append(&mut self, leaf: &[u8; 32]) {
+        assert!(self.next_index >> KECCAK_TREE_DEPTH == 0, "note tree is full (2^32 leaves)");
         let mut idx = self.next_index;
         let mut h = *leaf;
         for i in 0..KECCAK_TREE_DEPTH {
@@ -3318,6 +3344,7 @@ impl UtxoAccumulator {
     /// Spend an outpoint: unlink it (predecessor skips it) and tombstone it. Panics if the
     /// outpoint is not a live UTXO (a double-spend / unknown input).
     pub fn remove(&mut self, key: &[u8; 32]) {
+        assert!(*key != [0u8; 32], "outpoint key 0 is the sentinel and is never spent");
         let i = self.find(key).expect("outpoint not in the UTXO set");
         let p = self.pred_of(key).expect("predecessor missing");
         self.nodes[p].1 = self.nodes[i].1; // predecessor → removed.next
@@ -11866,5 +11893,81 @@ mod nk_js_parity {
     #[test]
     fn native_nullifier_matches_js_mirror() {
         assert_eq!(hex_of(&native_nullifier(&NK, &LEAF)), NU_HEX);
+    }
+}
+
+/// Edge cases at the shared primitives' boundaries.
+#[cfg(test)]
+mod boundary_checks {
+    use super::*;
+
+    #[test]
+    fn a_merkle_index_outside_the_tree_is_not_a_position() {
+        let leaf = [7u8; 32];
+        let path = vec![[0u8; 32]; KECCAK_TREE_DEPTH];
+        let root = merkle_root_from(&leaf, 5, &path).expect("a position inside the tree");
+        // 5 + 2^32 would fold the same sides as 5 (only the low 32 bits are read): it must not verify as position 5.
+        assert_eq!(merkle_root_from(&leaf, 5 + (1u64 << KECCAK_TREE_DEPTH), &path), None);
+        assert!(!keccak_merkle_verify(&leaf, 5 + (1u64 << KECCAK_TREE_DEPTH), &path, &root));
+        assert!(keccak_merkle_verify(&leaf, 5, &path, &root));
+        // the last position is still inside
+        assert!(merkle_root_from(&leaf, (1u64 << KECCAK_TREE_DEPTH) - 1, &path).is_some());
+    }
+
+    #[test]
+    #[should_panic(expected = "note tree is full")]
+    fn the_note_tree_refuses_a_leaf_past_its_capacity() {
+        let mut t = KeccakTreeAccumulator::new();
+        t.next_index = 1u64 << KECCAK_TREE_DEPTH;
+        t.append(&[1u8; 32]);
+    }
+
+    #[test]
+    fn the_note_tree_takes_its_last_slot() {
+        let mut t = KeccakTreeAccumulator::new();
+        t.next_index = (1u64 << KECCAK_TREE_DEPTH) - 1;
+        t.append(&[1u8; 32]);
+        assert_eq!(t.next_index(), 1u64 << KECCAK_TREE_DEPTH);
+    }
+
+    #[test]
+    fn a_pedersen_commitment_that_is_the_identity_has_no_coordinates() {
+        // value 0 with blinding 0 is the identity point
+        assert_eq!(pedersen_commit_xy_checked(0, &[0u8; 32]), None);
+        // a blinding equal to the group order reduces to 0 too
+        let n: [u8; 32] = {
+            let mut a = [0u8; 32];
+            a.copy_from_slice(&hex::decode("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141").unwrap());
+            a
+        };
+        assert_eq!(pedersen_commit_xy_checked(0, &n), None);
+        // an ordinary commitment is the same as the unchecked one
+        let b = [3u8; 32];
+        assert_eq!(pedersen_commit_xy_checked(11, &b), Some(pedersen_commit_xy(11, &b)));
+        let (cx, cy) = pedersen_commit_xy(11, &[0u8; 32]);
+        assert!(from_affine_xy(&cx, &cy).is_some());
+    }
+
+    #[test]
+    #[should_panic(expected = "sentinel")]
+    fn the_utxo_sentinel_cannot_be_spent() {
+        let mut u = UtxoAccumulator::new();
+        u.insert(&[9u8; 32], &[1u8; 32]);
+        u.remove(&[0u8; 32]);
+    }
+
+    #[test]
+    fn a_real_outpoint_is_still_spendable() {
+        let mut u = UtxoAccumulator::new();
+        u.insert(&[9u8; 32], &[1u8; 32]);
+        u.remove(&[9u8; 32]);
+        assert_eq!(u.get(&[9u8; 32]), None);
+    }
+
+    #[test]
+    fn a_zero_challenge_is_rejected() {
+        assert!(all_nonzero(&[Scalar::ONE, Scalar::from(2u64)]));
+        assert!(!all_nonzero(&[Scalar::ONE, Scalar::ZERO]));
+        assert!(all_nonzero(&[]));
     }
 }
