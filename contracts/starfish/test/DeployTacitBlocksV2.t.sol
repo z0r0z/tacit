@@ -210,10 +210,10 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(have.box, keccak256(type(TacitV2Box).creationCode));
     }
 
-    /// The mined mainnet TAC pair is a PLACEHOLDER (zero) until z's values for the new chain place arrive: mainnet refuses by name while it
-    /// is, and never passes silently. Once set, the salt must give the vanity address from the chain's own CREATE3 address in the places
-    /// file and the SwitchedTac creation code of this compile (it fails if SwitchedTac, its imports, the compiler or foundry.toml move the
-    /// creation code).
+    /// The mined mainnet TAC pair (CANDIDATE, pending z's confirmation of the core place 0x000000000000001a8f86d612db457d7c0252a282):
+    /// the salt gives the vanity address from the chain's own CREATE3 address in the places file and the SwitchedTac creation code of this
+    /// compile. It fails if the places file's chain place, SwitchedTac, its imports, the compiler or foundry.toml move; if the pair were ever
+    /// the zero placeholder again, mainnet refuses by name, never silently.
     function test_theMainnetTacSaltGivesItsAddress() public {
         if (d.SWITCHED_TAC_MAINNET() == address(0)) {
             assertEq(d.TAC_SALT_MAINNET(), bytes32(0), "the placeholders come as a pair");
@@ -223,10 +223,38 @@ contract DeployTacitBlocksV2Test is Test {
         }
         d.requireTacMined();
         address chain = vm.parseJsonAddress(vm.readFile(d.placesFile()), ".TacitBlocksV2.address");
+        assertEq(chain, 0x000000000000001a8f86d612db457d7c0252a282, "the planned core place (pending z's confirmation)");
         bytes32 h = keccak256(type(SwitchedTac).creationCode);
+        assertEq(h, 0xea629bb9671e53ad9db4128be130aa42dae77cec1c84f4c5978ffc24a2a6b947, "the creation code the salt was mined for");
         address a = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), chain, d.TAC_SALT_MAINNET(), h)))));
         assertEq(a, d.SWITCHED_TAC_MAINNET());
-        assertEq(uint160(a) >> 112, 0, "twelve leading zero hex digits");
+        assertEq(d.TAC_SALT_MAINNET(), 0xfa605ce73b390917ed735f9229b8ca4ad8310e20e695669e000005126501dea5);
+        assertEq(a, 0x00000000000032A8b4B1cC7f99b5403Ae705715e);
+        assertEq(uint160(a) >> 110, 0, "fifty leading zero bits");
+    }
+
+    /// The new deployment's places file (`script/create3.json`, made by `script/gen-create3-places.py` from the salt bank): eight core places
+    /// distinct from each other and from the alpha's, the Ziren places the alpha's (they stay), and a chain place that is not the alpha's.
+    function test_theNewPlacesFileIsNotTheAlphas() public view {
+        DeployTacitBlocksV2.Places memory n = d.readPlaces(vm.readFile("script/create3.json"));
+        DeployTacitBlocksV2.Places memory a = d.readPlaces(vm.readFile(ALPHA_PLACES));
+        DeployTacitBlocksV2.Place[8] memory core = [n.chain, n.zap, n.boxes, n.turns, n.sp1, n.zirenLeg, n.sp1Leg, n.hasher];
+        DeployTacitBlocksV2.Place[8] memory old = [a.chain, a.zap, a.boxes, a.turns, a.sp1, a.zirenLeg, a.sp1Leg, a.hasher];
+        for (uint256 i; i < 8; ++i) {
+            for (uint256 j; j < 8; ++j) {
+                assertTrue(core[i].addr != old[j].addr && core[i].salt != old[j].salt, "a core place is the alpha's");
+                if (i != j) assertTrue(core[i].addr != core[j].addr && core[i].salt != core[j].salt, "two core places alike");
+            }
+            assertTrue(bytes20(core[i].salt) == bytes20(n.deployer) && core[i].salt[20] == 0, "a salt not the deployer's");
+        }
+        assertEq(n.deployer, a.deployer);
+        assertEq(n.zirenKernels.length, a.zirenKernels.length);
+        assertEq(n.zirenEntry.addr, a.zirenEntry.addr, "the Ziren places stay");
+        assertEq(n.zirenTail.addr, a.zirenTail.addr);
+        assertEq(n.zirenClosing.addr, a.zirenClosing.addr);
+        assertTrue(n.chain.addr != d.ALPHA_CHAIN_MAINNET());
+        // the script makes its addresses for the chain, so its seats link to it (the chain place is where `check` looks)
+        assertEq(n.chain.addr, 0x000000000000001a8f86d612db457d7c0252a282);
     }
 
     /// The places file is an input: CREATE3_PLACES names it (the new deployment's), else `script/create3.json` (the environment is not set

@@ -74,8 +74,8 @@ interface ICreateX {
 ///           leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed); on mainnet, with none set, HOUSE is the
 ///           protocol's leader (`HOUSE_LEADER`);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
-///         - TAC_SALT (default zero off mainnet; on mainnet fixed to `TAC_SALT_MAINNET`, whose address is `SWITCHED_TAC_MAINNET`; both are
-///           PLACEHOLDERS (zero) until the new chain place's values are mined, and mainnet refuses with a named message while they are): the
+///         - TAC_SALT (default zero off mainnet; on mainnet fixed to `TAC_SALT_MAINNET`, whose address is `SWITCHED_TAC_MAINNET`; both are a
+///           CANDIDATE pair pending z's confirmation of the core place, and mainnet refuses with a named message while either is zero): the
 ///           CREATE2 salt of the TAC `switchTac` would make, which fixes its address now (`SWITCHED_TAC`); mine it against
 ///           `keccak256(type(SwitchedTac).creationCode)` and the chain's own CREATE3 address for a short one;
 ///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of the places file, `script/create3.json` or the file
@@ -119,15 +119,17 @@ contract DeployTacitBlocksV2 is Script {
     bytes32 internal constant CREATE3_PROXY_CREATION = keccak256("Create3ProxyContractCreation(address,bytes32)");
     /// @dev The init code of the proxy CreateX makes with CREATE2 (guarded salt) to create the contract at a CREATE3 place.
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = keccak256(hex"67363d3d37363d34f03d5260086018f3");
-    /// @notice PLACEHOLDERS, zero until z's values for the NEW chain place arrive: the CREATE2 salt of the TAC a switch would make on
-    ///         mainnet (`TAC_SALT_MAINNET`) and the address it gives from the chain's own CREATE3 address in the places file
-    ///         (`SWITCHED_TAC_MAINNET`). The alpha's pair (0x4000000018ed...0756300 and 0x000000000000dEF8...253f) belongs to the alpha's chain
-    ///         address and gives another address from any other, so it is not carried over. The pair holds only for this exact `SwitchedTac`
-    ///         creation code (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`). While they are zero, mainnet
-    ///         `config`, `deploy` and `check` revert with a message naming them (`requireTacMined`), and
-    ///         `test_theMainnetTacSaltGivesItsAddress` checks the pair against the places file once they are set (and the refusal until then).
-    bytes32 public constant TAC_SALT_MAINNET = bytes32(0);
-    address public constant SWITCHED_TAC_MAINNET = address(0);
+    /// @notice CANDIDATE, PENDING z's CONFIRMATION of the core's place: the CREATE2 salt of the TAC a switch would make on mainnet
+    ///         (`TAC_SALT_MAINNET`) and the address it gives from the chain's own CREATE3 address in the places file (`SWITCHED_TAC_MAINNET`,
+    ///         50 leading zero bits). Mined 2026-12-14 (`vanity/TAC-SALT-REPORT.txt`) for the PLANNED core place
+    ///         0x000000000000001a8f86d612db457d7c0252a282 (the 59-bit banked salt, which `script/create3.json` gives the chain) and this
+    ///         exact `SwitchedTac` creation code (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`, optimizer
+    ///         runs 200). If z picks another core place, or the creation code moves (the optimizer setting, the compiler, SwitchedTac),
+    ///         the pair is wrong and must be mined again: `test_theMainnetTacSaltGivesItsAddress` fails then, and mainnet `check` refuses.
+    ///         The alpha's own pair (0x4000000018ed...0756300, 0x000000000000dEF8...253f) belongs to the alpha's chain address. While
+    ///         either value is zero, mainnet `config`, `deploy` and `check` refuse with a message naming them (`requireTacMined`).
+    bytes32 public constant TAC_SALT_MAINNET = 0xfa605ce73b390917ed735f9229b8ca4ad8310e20e695669e000005126501dea5;
+    address public constant SWITCHED_TAC_MAINNET = 0x00000000000032A8b4B1cC7f99b5403Ae705715e;
     /// @notice The live alpha TacitBlocksV2 (the first V2, whose places `test/fixtures/create3-alpha.json` keeps): never a place of a new deployment.
     address public constant ALPHA_CHAIN_MAINNET = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;
     string constant PINS = "programs/pins.json";

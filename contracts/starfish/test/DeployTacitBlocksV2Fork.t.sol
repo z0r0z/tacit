@@ -47,6 +47,17 @@ contract KernelStubbedScript is DeployTacitBlocksV2 {
     }
 }
 
+/// The script with the mined TAC pair back at its zero placeholder: mainnet must refuse, by name.
+contract PlaceholderTacScript is DeployTacitBlocksV2 {
+    function tacSaltMainnet() public pure override returns (bytes32) {
+        return bytes32(0);
+    }
+
+    function switchedTacMainnet() public pure override returns (address) {
+        return address(0);
+    }
+}
+
 /// The deploy script run whole on a mainnet fork (`--fork-url`, skipped without one): against Ethereum's own ops multisig, TAC,
 /// DAI, wstETH, Permit2 and the live Tacit chain, with the real generated streaming Ziren entry (its runtime code from
 /// `test/fixtures/ziren-streaming-entry.hex`) as the hash leg's verifier. Everything is wired as the script says, a deposit goes
@@ -152,6 +163,22 @@ contract DeployTacitBlocksV2ForkTest is Test {
         require(p.addr.code.length == 0, "scratch place: taken");
     }
 
+    /// The NEW deployment's places file (`script/create3.json`, from `script/gen-create3-places.py`) on the live CreateX: every core place is
+    /// the deployer's, is where CreateX's CREATE3 puts its salt and holds no code yet; the Ziren places hold their code; no two places are
+    /// alike. And the candidate TAC pair (pending z's confirmation of the chain place) gives its address from the chain place.
+    function test_fork_theNewPlacesFileIsFreeAndItsSaltsGiveItsAddresses() public {
+        DeployTacitBlocksV2 plain = new DeployTacitBlocksV2();
+        DeployTacitBlocksV2.Places memory p = plain.readPlaces(vm.readFile(plain.placesFile()));
+        plain.checkPlaces(p, true);
+        plain.checkZirenPlaces(p, false);
+        assertEq(p.chain.addr, 0x000000000000001a8f86d612db457d7c0252a282, "the planned core place");
+        plain.requireTacMined();
+        address tac = address(
+            uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), p.chain.addr, plain.tacSaltMainnet(), keccak256(type(SwitchedTac).creationCode)))))
+        );
+        assertEq(tac, plain.switchedTacMainnet(), "the TAC pair is the chain place's");
+    }
+
     function test_fork_mainnetTurnsDefaultToSeatsWithTheHouse() public {
         // the canonical config on mainnet deploys TacitSeatsV2 on the live seats' terms
         DeployTacitBlocksV2.Deployed memory d = script.deploy(c);
@@ -239,8 +266,8 @@ contract DeployTacitBlocksV2ForkTest is Test {
         vm.expectRevert(bytes("places: the chain's place is the live alpha's, give CREATE3_PLACES the new deployment's file"));
         script.deploy(bad);
 
-        // while the mined TAC pair is the placeholder (as it is in the committed script), mainnet refuses by name
-        DeployTacitBlocksV2 plain = new DeployTacitBlocksV2();
+        // while the mined TAC pair is a placeholder (zero), mainnet refuses by name
+        PlaceholderTacScript plain = new PlaceholderTacScript();
         vm.expectRevert(bytes("TAC_SALT_MAINNET and SWITCHED_TAC_MAINNET: placeholders, set the values mined for the new chain place"));
         plain.checkCanonical(c);
         vm.expectRevert(bytes("TAC_SALT_MAINNET and SWITCHED_TAC_MAINNET: placeholders, set the values mined for the new chain place"));
