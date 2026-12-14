@@ -204,6 +204,48 @@ impl GateScan {
         range_proof: &[u8],
         kernel_sig: &[u8; 64],
     ) -> Result<(), &'static str> {
+        self.fold_cxfer_bound_inner(asset, target_chain_binding, input_outpoints, input_commitments, input_assets, txid, output_commitments_compressed, output_paths, output_vouts, output_auths, range_proof, kernel_sig, false)
+    }
+
+    /// `fold_cxfer_bound` for a caller that has ALREADY run `verify_cxfer_conservation` on exactly these arguments (the
+    /// relay guest and the assembler gate on it to decide whether to read the output witnesses): it does not run the
+    /// kernel and range verification a second time, which would double the proving cycles of every 0x39 transfer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fold_cxfer_bound_conservation_checked(
+        &mut self,
+        asset: &[u8; 32],
+        target_chain_binding: &[u8; 32],
+        input_outpoints: &[([u8; 32], u32)],
+        input_commitments: &[Point],
+        input_assets: &[[u8; 32]],
+        txid: &[u8; 32],
+        output_commitments_compressed: &[[u8; 33]],
+        output_paths: &[Vec<[u8; 32]>],
+        output_vouts: &[u32],
+        output_auths: &[[u8; 32]],
+        range_proof: &[u8],
+        kernel_sig: &[u8; 64],
+    ) -> Result<(), &'static str> {
+        self.fold_cxfer_bound_inner(asset, target_chain_binding, input_outpoints, input_commitments, input_assets, txid, output_commitments_compressed, output_paths, output_vouts, output_auths, range_proof, kernel_sig, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fold_cxfer_bound_inner(
+        &mut self,
+        asset: &[u8; 32],
+        target_chain_binding: &[u8; 32],
+        input_outpoints: &[([u8; 32], u32)],
+        input_commitments: &[Point],
+        input_assets: &[[u8; 32]],
+        txid: &[u8; 32],
+        output_commitments_compressed: &[[u8; 33]],
+        output_paths: &[Vec<[u8; 32]>],
+        output_vouts: &[u32],
+        output_auths: &[[u8; 32]],
+        range_proof: &[u8],
+        kernel_sig: &[u8; 64],
+        conservation_checked: bool,
+    ) -> Result<(), &'static str> {
         let n = output_commitments_compressed.len();
         if output_paths.len() != n || output_vouts.len() != n || output_auths.len() != n {
             return Err("cxfer-bound fold: output witness length mismatch");
@@ -219,7 +261,9 @@ impl GateScan {
         if input_assets.iter().any(|a| a != asset) {
             return Err("cxfer-bound fold: non-asset-preserving (input asset != envelope asset)");
         }
-        if !verify_cxfer_conservation(asset, input_outpoints, input_commitments, output_commitments_compressed, range_proof, kernel_sig) {
+        if !conservation_checked
+            && !verify_cxfer_conservation(asset, input_outpoints, input_commitments, output_commitments_compressed, range_proof, kernel_sig)
+        {
             return Err("cxfer-bound fold: tx does not conserve value (kernel/range)");
         }
         for i in 0..n {

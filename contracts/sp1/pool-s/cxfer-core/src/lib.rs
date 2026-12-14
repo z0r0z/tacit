@@ -3578,6 +3578,12 @@ pub fn verify_cxfer_conservation(
     )
 }
 
+/// Test-only: how many times this thread has run the kernel + range verification (the cost that is proven per 0x39).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CONSERVATION_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// CBURN-aware conservation: identical to `verify_cxfer_conservation` but for a step that DESTROYS
 /// `burned_amount` of supply (a Bitcoin `CBURN`). The kernel proves `Σ C_in = burned·H + Σ C_out`, so the
 /// change outputs carry the inputs' value MINUS the public burn, range-bounded. A pure transfer is
@@ -3594,6 +3600,8 @@ pub fn verify_cxfer_conservation_burned(
     range_proof: &[u8],
     kernel_sig: &[u8; 64],
 ) -> bool {
+    #[cfg(test)]
+    CONSERVATION_CHECKS.with(|c| c.set(c.get() + 1));
     let mut out_pts: Vec<Point> = Vec::with_capacity(output_commitments_compressed.len());
     for c in output_commitments_compressed {
         match decompress(c) {

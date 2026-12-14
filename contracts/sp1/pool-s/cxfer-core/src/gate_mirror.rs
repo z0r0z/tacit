@@ -338,7 +338,7 @@ impl GateAssembler {
                     self.append_note(leaf);
                 }
                 self.state
-                    .fold_cxfer_bound(asset, cb, &in_outpoints, &in_points, &in_assets, &txid, commitments, &paths, &vouts, &output_auths, range_proof, kernel_sig)
+                    .fold_cxfer_bound_conservation_checked(asset, cb, &in_outpoints, &in_points, &in_assets, &txid, commitments, &paths, &vouts, &output_auths, range_proof, kernel_sig)
                     .expect("cxfer-bound fold");
                 for (i, c) in commitments.iter().enumerate() {
                     let _ = commitment_hash_compressed(c).expect("on curve");
@@ -1026,6 +1026,19 @@ mod tests {
         assert_eq!((notes, live), (2, 2), "both outputs onboarded; the two spent notes retired");
         let auths: Vec<[u8; 32]> = w.asm.state.live.entries().iter().map(|e| e.3).collect();
         assert!(auths.contains(&k1) && auths.contains(&k2), "each note carries the x-only key of its own output");
+    }
+
+    /// The kernel and range proofs of a 0x39 transfer are verified once per path (assembler, relay guest), not
+    /// twice: they are the most expensive thing the guest does per transfer.
+    #[test]
+    fn a_bound_transfer_is_verified_once_per_path() {
+        let mut w = bound_world();
+        let t = bound_tx(&w, &[(546, p2tr(&[0x61; 32])), (546, p2tr(&[0x62; 32]))]);
+        crate::CONSERVATION_CHECKS.with(|c| c.set(0));
+        let (notes, _) = run_bound_block(&mut w, t);
+        assert_eq!(notes, 2);
+        // assemble_relay runs the guest logic once itself and replay_relay runs it again from the stream
+        assert_eq!(crate::CONSERVATION_CHECKS.with(|c| c.get()), 2, "one verification in the assembler, one in the replayed guest");
     }
 
     #[test]

@@ -273,7 +273,7 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
                     let output_auths = output_auths.expect("output_auths is_some checked");
                     let paths: Vec<Vec<[u8; 32]>> = (0..commitments.len()).map(|_| io.path()).collect();
                     state
-                        .fold_cxfer_bound(
+                        .fold_cxfer_bound_conservation_checked(
                             asset, &chain_binding, &in_outpoints, &in_points, &in_assets, &txid, commitments, &paths, &vouts,
                             &output_auths, range_proof, kernel_sig,
                         )
