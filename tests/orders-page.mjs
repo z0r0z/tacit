@@ -127,7 +127,7 @@ try {
   const p = r.page;
   await until(p, () => document.querySelectorAll('.oc').length >= 4, null, 240000);
   ok(/\$|0\./.test(await text(p, '#px')), `the price shows (${(await text(p, '#px')).trim()})`);
-  ok(/ETH per TAC at the pool/.test(await text(p, '#px-sub')), 'the pool price sits in the line under it');
+  ok(/Pool price .*ETH per TAC/.test(await text(p, '#px-sub')), 'the pool price sits in the line under it');
   await p.click('#wallet-chip');
   await until(p, () => !/^Connect/.test(document.querySelector('#wallet-label')?.textContent || 'Connect'), null, 60000);
   await until(p, () => [...document.querySelectorAll('.oc-t.pv')].length >= 1, null, 60000);
@@ -138,17 +138,25 @@ try {
   if (cards.filter((c) => /Private/.test(c.t)).length !== 1) console.log('cards:', JSON.stringify(cards));
   ok(cards.filter((c) => /Private/.test(c.t)).length === 1, 'one private offer shows: the one for this wallet, not the one for someone else');
   ok(/for you/.test(cards.find((c) => /Private/.test(c.t)).t), 'and it says it is for you');
+  // prices lead in dollars, distance from the pool is words, and colour says who it favours (a sell below the pool is cheap for its taker)
+  const states = await p.$$eval('.oc.sell:not(.mine) .oc-e', (els) => els.map((e) => ({ t: e.textContent, c: e.className })));
+  ok(states.length > 0 && states.every((x) => /(above|below) the pool|at the pool|× the pool/.test(x.t) && !/worse|better|−|\+/.test(x.t)), `distance from the pool is said in words (${states.slice(0, 3).map((x) => x.t).join(' / ')})`);
+  ok(states.filter((x) => /below/.test(x.t)).every((x) => /good/.test(x.c)) && states.filter((x) => /above/.test(x.t)).every((x) => /bad/.test(x.c)), 'a sell below the pool is green for its taker, above it red');
+  ok((await p.$$eval('.oc .oc-p b', (els) => els.every((e) => /^\$/.test(e.textContent)))), 'every card leads with its dollar price');
+  ok(/\$/.test(await text(p, '#map')), 'the map axis is in dollars');
   const lines = await p.$$eval('#map .cv-s', (els) => els.length);
   ok(lines >= cards.length, `every order is a line on the map (${lines})`);
   ok(await p.$$eval('#map .cv-s.slide', (e) => e.length) >= 2 && await p.$$eval('#map .cv-s.fixed', (e) => e.length) >= 2, 'moving orders and fixed ones are drawn differently');
   ok(await p.$$eval('.oc-s svg', (e) => e.length) === cards.length, 'each card has its own curve');
-  const order = await p.$$eval('.oc.sell .oc-p b', (els) => els.map((e) => Number(e.textContent.replace(/,/g, ''))));
+  const order = await p.$$eval('.oc.sell .oc-p b', (els) => els.map((e) => Number(e.textContent.replace(/[$,]/g, ''))));
   ok(order.length > 1 && order.every((v, i) => i === 0 || v >= order[i - 1]), `asks run cheapest first (${order.join(', ')})`);
   if (SHOTS) await p.screenshot({ path: SHOTS + '/orders-desktop-light.png', fullPage: true });
 
   // ── a fixed sell, nudged from the pool ──────────────────────────────────────
   await p.fill('[data-f="amt"]', '1000');
   ok(Math.abs(Number(await p.inputValue('[data-f="price"]')) / pool - 1) < 0.01, 'the fixed price starts at the pool price');
+  ok(/\$[0-9.]+/.test(await text(p, '#price-h')) && /the pool/.test(await text(p, '#price-h')), `the price reads back in dollars and against the pool (${(await text(p, '#price-h')).trim()})`);
+  ok((await p.inputValue('[data-f="price"]')).length <= 12, 'the typed price is short enough to read');
   await p.click('[data-chips="price"] [data-band="5"]');
   const typed = Number(await p.inputValue('[data-f="price"]'));
   ok(Math.abs(typed / pool - 1.05) < 0.002, `+5% moves it to the pool's price plus five percent (${typed})`);
@@ -238,7 +246,7 @@ try {
   await until(p, () => document.querySelectorAll('#plan tbody tr').length >= 1, null, 60000);
   const legs = await p.$$eval('#plan tbody tr', (rows) => rows.map((r) => r.textContent));
   ok(legs.length >= 2, `the plan takes ${legs.length} orders`);
-  const unit = legs.map((t) => Number((t.match(/([0-9.]+) ETH/) || [])[1]));
+  const unit = legs.map((t) => Number((t.match(/\$([0-9.]+)/) || t.match(/([0-9.]+) ETH ·/) || [])[1]));
   ok(unit.every((v, i) => v > 0 && (i === 0 || v >= unit[i - 1])), `the plan runs cheapest first (${unit.join(', ')})`);
   ok(legs.every((t) => /Fixed|Descending|Private/.test(t)), 'each leg says which kind of order it is');
   await until(p, () => /pool (gives|pays)|orders pay|The pool gives|did not answer/.test(document.querySelector('#poolcmp')?.textContent || ''), null, 90000);
