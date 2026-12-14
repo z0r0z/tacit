@@ -46,7 +46,7 @@ contract BridgeGate {
         uint64 bitcoinHeight;
         bytes32 bitcoinPoolRoot; // marked canonical: a mint proves burned-note membership against a known pool root
         bytes32 bitcoinBurnRoot; // the bridge-burn set a mint proves membership against
-        uint64 crossOutCount; // cross-outs the reflection folded: must equal this gate's live count
+        uint64 crossOutCount; // cross-outs the reflection folded (a prefix of the gate's log): at most the live count, never below the last attested one
     }
 
     struct Mint {
@@ -60,7 +60,7 @@ contract BridgeGate {
     struct MintPV {
         uint16 version;
         bytes32 chainBinding;
-        bytes32 bitcoinBurnRoot; // must equal knownBitcoinBurnRoot
+        bytes32 bitcoinBurnRoot; // must be a burn root an attested reflection recorded (knownBurnRoot)
         bytes32 bitcoinPoolRoot; // must be a known pool root
         Mint[] mints;
     }
@@ -117,6 +117,11 @@ contract BridgeGate {
     bytes32 public lastReflectionBlockHash;
     uint64 public lastRelayHeight;
     Ancestry public ancestry;
+    /// every burn root an attested reflection has recorded. The burn set only grows (the reflection digest chain is
+    /// append-only), so a mint proved against an earlier root stays valid; `minted[burnId]` is the replay guard.
+    mapping(bytes32 => bool) public knownBurnRoot;
+    /// cross-outs the latest attested reflection covers. Only claims below this have been folded into the Bitcoin pool.
+    uint64 public attestedCrossOutCount;
 
     bool transient _locked;
 
@@ -144,7 +149,7 @@ contract BridgeGate {
     error CrossOutCountMismatch();
     error UnanchoredReflection();
     error BadVersion();
-    error StaleBurnRoot();
+    error UnknownBurnRoot();
     error UnknownPoolRoot();
     error AlreadyMinted();
     error InsufficientEscrow();
@@ -249,13 +254,18 @@ contract BridgeGate {
         if (r.newDigest == 0) revert StaleReflectionDigest();
         if (r.bitcoinHeight < lastRelayHeight) revert StaleRelayProof();
         if (r.bitcoinPoolRoot == 0 || r.bitcoinBurnRoot == 0) revert ZeroRoot();
-        if (r.crossOutCount != crossOutCount) revert CrossOutCountMismatch();
+        // The proof folds the cross-outs recorded as of an Ethereum slot that is already finalized, so cross-outs that
+        // landed since are not in it. It covers a prefix of the log: never fewer than the last attestation (the lane
+        // does not go backwards) and never more than exist.
+        if (r.crossOutCount < attestedCrossOutCount || r.crossOutCount > crossOutCount) revert CrossOutCountMismatch();
         _anchor(r.bitcoinPrevHash, r.bitcoinTipHash);
 
         lastReflectionBlockHash = r.bitcoinTipHash;
         lastRelayHeight = r.bitcoinHeight;
         knownBitcoinRoot[r.bitcoinPoolRoot] = true;
         knownBitcoinBurnRoot = r.bitcoinBurnRoot;
+        knownBurnRoot[r.bitcoinBurnRoot] = true;
+        attestedCrossOutCount = r.crossOutCount;
         knownReflectionDigest = r.newDigest;
         emit ReflectionAttested(r.newDigest, r.bitcoinHeight, r.bitcoinTipHash);
     }
@@ -366,7 +376,7 @@ contract BridgeGate {
         MintPV memory p = abi.decode(publicValues, (MintPV));
         if (p.version != MINT_VERSION) revert BadVersion();
         if (p.chainBinding != CHAIN_BINDING) revert ChainMismatch();
-        if (p.bitcoinBurnRoot == 0 || p.bitcoinBurnRoot != knownBitcoinBurnRoot) revert StaleBurnRoot();
+        if (!knownBurnRoot[p.bitcoinBurnRoot]) revert UnknownBurnRoot();
         if (!knownBitcoinRoot[p.bitcoinPoolRoot]) revert UnknownPoolRoot();
         if (memos.length != p.mints.length) revert BadMemos();
 

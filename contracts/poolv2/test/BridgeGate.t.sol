@@ -292,6 +292,51 @@ contract BridgeGateTest is Test {
         assertEq(gate.knownReflectionDigest(), keccak256(abi.encode("digest", uint64(100))));
     }
 
+    function _attestNext(uint64 count, bytes32 burnRoot) internal {
+        BridgeGate.ReflectionPV memory r =
+            _reflection(gate.knownReflectionDigest(), gate.lastReflectionBlockHash(), relay.at(33), 101, count);
+        r.bitcoinBurnRoot = burnRoot;
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    /// A proof covers the cross-outs of an already-finalized Ethereum slot; later ones must not void it.
+    function test_attestAcceptsAPrefixOfTheCrossOutLog() public {
+        _out(ETH, 11, 1e8);
+        _out(ETH, 12, 1e8);
+        assertEq(gate.crossOutCount(), 2);
+        _attest(1); // the proof folded one; a second landed after its slot
+        assertEq(gate.attestedCrossOutCount(), 1);
+        _out(ETH, 13, 1e8); // another lands while the next proof is made
+        _attestNext(2, keccak256("burn-root-2"));
+        assertEq(gate.attestedCrossOutCount(), 2);
+        assertEq(gate.crossOutCount(), 3);
+    }
+
+    function test_attestRefusesACountBelowTheLastAttested() public {
+        _out(ETH, 11, 1e8);
+        _out(ETH, 12, 1e8);
+        _attest(2);
+        BridgeGate.ReflectionPV memory r =
+            _reflection(gate.knownReflectionDigest(), gate.lastReflectionBlockHash(), relay.at(33), 101, 1);
+        vm.expectRevert(BridgeGate.CrossOutCountMismatch.selector);
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    /// A mint proved against an earlier burn root stays valid after a later attestation records a new one.
+    function test_mintAgainstAnEarlierBurnRoot() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        BridgeGate.Mint memory m = _mint(ethId, keccak256("burn-early"), 1e7, 0, 784);
+        bytes memory early = _mintPV(_one(m)); // proved against "burn-root"
+        _attestNext(1, keccak256("burn-root-2"));
+        assertEq(gate.knownBitcoinBurnRoot(), keccak256("burn-root-2"));
+        assertTrue(gate.knownBurnRoot(keccak256("burn-root")));
+        gate.bridgeMint(early, "", _memos(1));
+        assertTrue(gate.minted(keccak256("burn-early")));
+        vm.expectRevert(BridgeGate.AlreadyMinted.selector);
+        gate.bridgeMint(early, "", _memos(1));
+    }
+
     function test_attestAcceptsAnAncestorOfTheMaturedAnchor() public {
         BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(20), 100, 0);
         gate.attestReflection(abi.encode(r), "");
@@ -322,7 +367,7 @@ contract BridgeGateTest is Test {
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         gate.attestReflection(abi.encode(r), "");
 
-        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 1); // a cross-out the reflection has not folded
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 1); // more cross-outs than the gate has recorded
         vm.expectRevert(BridgeGate.CrossOutCountMismatch.selector);
         gate.attestReflection(abi.encode(r), "");
 
@@ -583,9 +628,9 @@ contract BridgeGateTest is Test {
         );
         vm.expectRevert(BridgeGate.ChainMismatch.selector);
         gate.bridgeMint(pv, "", _memos(1));
-        // stale burn root
+        // a burn root no attestation recorded
         pv = abi.encode(BridgeGate.MintPV(1, gate.CHAIN_BINDING(), keccak256("old"), keccak256("pool-root"), _one(m)));
-        vm.expectRevert(BridgeGate.StaleBurnRoot.selector);
+        vm.expectRevert(BridgeGate.UnknownBurnRoot.selector);
         gate.bridgeMint(pv, "", _memos(1));
         // pool root never attested
         pv = abi.encode(
