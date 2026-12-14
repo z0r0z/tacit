@@ -13,7 +13,7 @@ export PATH=$FOUNDRY:$PATH PYTHONDONTWRITEBYTECODE=1 GEN=$OP/contracts/ziren-shr
 . "$VENV/bin/activate"
 mkdir -p "$WORK"; rm -rf "$WORK/build"; cp -r "$BUILD" "$WORK/build"
 nice -n 15 anvil --hardfork osaka --enable-tx-gas-limit --port "$PORT" --gas-limit 2000000000 --code-size-limit 10000000 \
-  --no-request-size-limit > "$WORK/anvil.log" 2>&1 & AP=$!
+  --no-request-size-limit --silent > /dev/null 2>&1 & AP=$!   # a verbose node log grows to tens of GB on the long checks
 trap 'kill $AP 2>/dev/null || true' EXIT
 sleep 4
 # Deploys every module and measures the honest flow (streaming build, every transaction at the cap).
