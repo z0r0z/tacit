@@ -72,6 +72,11 @@
      "name": "minForcedLen",
      "type": "uint256",
      "internalType": "uint256"
+    },
+    {
+     "name": "forceFee",
+     "type": "uint256",
+     "internalType": "uint256"
     }
    ],
    "stateMutability": "nonpayable"
@@ -221,6 +226,19 @@
   },
   {
    "type": "function",
+   "name": "FORCE_FEE",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "GOVERNANCE",
    "inputs": [],
    "outputs": [
@@ -339,6 +357,19 @@
   {
    "type": "function",
    "name": "OVERDUE_SLACK",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "PUSH_GAS",
    "inputs": [],
    "outputs": [
     {
@@ -708,6 +739,24 @@
   },
   {
    "type": "function",
+   "name": "check",
+   "inputs": [
+    {
+     "name": "lander",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "publicValues",
+     "type": "bytes",
+     "internalType": "bytes"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "commit",
    "inputs": [
     {
@@ -1000,6 +1049,25 @@
   },
   {
    "type": "function",
+   "name": "exodusTaken",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "force",
    "inputs": [
     {
@@ -1009,7 +1077,58 @@
     }
    ],
    "outputs": [],
-   "stateMutability": "nonpayable"
+   "stateMutability": "payable"
+  },
+  {
+   "type": "function",
+   "name": "forcedBy",
+   "inputs": [
+    {
+     "name": "i",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "address"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "forcedEscrow",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "forcedFee",
+   "inputs": [
+    {
+     "name": "i",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -1055,7 +1174,7 @@
    "name": "inChain",
    "inputs": [
     {
-     "name": "",
+     "name": "asset",
      "type": "bytes32",
      "internalType": "bytes32"
     }
@@ -1423,7 +1542,7 @@
    "name": "queuedAt",
    "inputs": [
     {
-     "name": "",
+     "name": "i",
      "type": "uint256",
      "internalType": "uint256"
     }
@@ -1465,6 +1584,19 @@
      "name": "refund",
      "type": "address",
      "internalType": "address"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "refundForced",
+   "inputs": [
+    {
+     "name": "i",
+     "type": "uint256",
+     "internalType": "uint256"
     }
    ],
    "outputs": [],
@@ -1926,6 +2058,56 @@
      "type": "bytes",
      "indexed": false,
      "internalType": "bytes"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "ForcedPaid",
+   "inputs": [
+    {
+     "name": "height",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "to",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    },
+    {
+     "name": "amount",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "ForcedRefunded",
+   "inputs": [
+    {
+     "name": "index",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "to",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    },
+    {
+     "name": "amount",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
     }
    ],
    "anonymous": false

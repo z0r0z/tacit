@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
-import {TacitBlocksV2, ITurns, SwitchedTac} from "../../src/TacitBlocksV2.sol";
+import {TacitBlocksV2, ITurns} from "../../src/TacitBlocksV2.sol";
 import {ITacitV2Hasher} from "../../src/TacitV2Hasher.sol";
 import {FVVerifier, FVTurns, FVToken, FVHasher, FVReenterer, fvDeploy} from "./FVMocks.sol";
 
@@ -681,7 +681,7 @@ contract AdvHandler is Test {
                 okCall = true;
             } catch {}
         } else if (op == 4) {
-            try chain.switchTac(type(SwitchedTac).creationCode) {
+            try chain.switchTac() {
                 okCall = true;
                 if (switched) _break("C8", "TAC switched twice");
                 switched = true;

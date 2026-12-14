@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test, Vm, console2} from "forge-std/Test.sol";
-import {TacitBlocksV2, SwitchedTac} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitBlocksV2Base, TokenV2} from "./TacitBlocksV2.t.sol";
 
@@ -1053,7 +1053,7 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         _bindSettled(0, aliceOut);
         chain.exit(ownerOf(0), one(exitOf(4)));
         vm.startPrank(gov);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         chain.retire(address(v1)); // any contract that is no dead end
         chain.scheduleDrop(1);
         vm.stopPrank();

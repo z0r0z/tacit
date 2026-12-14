@@ -61,27 +61,30 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         assertLe(address(gate).code.length, 24_576);
     }
 
-    /// `switchTac` takes `SwitchedTac`'s creation code in the call (the chain's own code has no room to carry it): only that code lands
-    /// at SWITCHED_TAC, so no other code, no extra byte and no code at all makes the TAC, and a refused call changes nothing.
-    function test_switchTacMakesTheTokenOnlyFromSwitchedTacsOwnCode() public {
+    /// The chain's code does not carry `SwitchedTac`'s creation code (with it the runtime would pass EIP-170's limit): the constructor keeps
+    /// it, and `switchTac` makes the token from it. The token is where the chain said at deployment and is the very code
+    /// `new SwitchedTac()` makes, with the supply the chain owes.
+    function test_switchTacMakesTheTokenFromTheCodeTheChainKept() public {
         _seed();
         uint256 held = tac.balanceOf(address(chain));
-        bytes memory right = type(SwitchedTac).creationCode;
-        assertEq(vm.computeCreate2Address(chain.TAC_SALT(), keccak256(right), address(chain)), chain.SWITCHED_TAC());
-        vm.startPrank(gov);
-        vm.expectRevert(TacitBlocksV2.BadToken.selector);
-        chain.switchTac("");
-        vm.expectRevert(TacitBlocksV2.BadToken.selector);
-        chain.switchTac(abi.encodePacked(right, uint8(0)));
-        vm.expectRevert(TacitBlocksV2.BadToken.selector);
-        chain.switchTac(type(StreamStub).creationCode);
-        assertEq(chain.tacToken(), address(tac), "nothing switched");
-        assertEq(chain.switchingSupply(), 0);
-        assertEq(chain.SWITCHED_TAC().code.length, 0);
-        chain.switchTac(right);
-        vm.stopPrank();
-        assertEq(chain.tacToken(), chain.SWITCHED_TAC());
-        assertEq(SwitchedTac(chain.tacToken()).balanceOf(address(chain)), held, "the new TAC is backed by every old TAC held");
+        assertEq(vm.computeCreate2Address(chain.TAC_SALT(), keccak256(type(SwitchedTac).creationCode), address(chain)), chain.SWITCHED_TAC());
+        vm.prank(gov);
+        chain.switchTac();
+        address made = chain.tacToken();
+        assertEq(made, chain.SWITCHED_TAC());
+        assertEq(SwitchedTac(made).totalSupply(), held, "the supply is what the chain owes");
+        assertEq(SwitchedTac(made).balanceOf(address(chain)), held);
+        SwitchedTac own = new SwitchedTac();
+        assertEq(made.codehash, address(own).codehash, "the same code as SwitchedTac's own");
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.Switched.selector);
+        chain.switchTac();
+        assertEq(chain.switchTac.selector, bytes4(0x3be5e48c), "the lever keeps the live selector");
+    }
+
+    /// `SwitchedTac`'s constructor reads the supply from the contract that makes it: this test contract makes one, with nothing to mint.
+    function switchingSupply() external pure returns (uint256) {
+        return 0;
     }
 
     // ── the pre-check ──

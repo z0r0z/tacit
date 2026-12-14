@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
-import {TacitBlocksV2, SwitchedTac} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Boxes, TacitV2Box, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {AcceptingVerifier, NoTurns, PermitToken, MockWstEth, MockDai, MockLiveChain, EthPayout} from "./TacitV2PeripheryMocks.sol";
@@ -645,7 +645,7 @@ contract TacitV2BoxesTest is BoxSigning {
         MockLiveChain other = new MockLiveChain(address(liveTac));
         TacitV2Boxes b = new TacitV2Boxes(chain, ILiveTacitChain(address(other)));
         vm.prank(gov);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         address[9] memory dead = [
             address(0), address(b), address(chain), address(other), address(tac), chain.tacToken(), address(liveTac), address(dai),
             address(wst)
@@ -808,7 +808,7 @@ contract TacitV2BoxesOnAChainTest is TacitBlocksV2Base, BoxSigning {
         Completion memory c = _completion(TAC, 1e9, 1e9);
         bytes memory sig = _signed(boxes, ownerPk, c);
         vm.prank(gov);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         vm.expectRevert(); // the box holds none of the new TAC
         _send(boxes, c, sig);
         Reclaim memory r = Reclaim(TAC, vm.addr(ownerPk), address(tac), carol, uint64(T0));

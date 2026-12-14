@@ -37,7 +37,7 @@ contract TacitBlocksV2ReviewFixesTest is TacitBlocksV2Base {
 
         // what the old run book left open: the switch mints for the credits too, and withdraw then pays the NEW TAC
         vm.prank(gov);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         assertEq(SwitchedTac(chain.tacToken()).totalSupply(), notes + 8e8 * UNIT, "credits are switched into new TAC");
         vm.revertToState(snap);
 
@@ -65,7 +65,7 @@ contract TacitBlocksV2ReviewFixesTest is TacitBlocksV2Base {
         assertEq(chain.totalOwed(TAC), 0, "no credit is left to switch");
         // 6. the switch mints the notes alone
         vm.prank(gov);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         assertEq(SwitchedTac(chain.tacToken()).totalSupply(), notes, "only the notes are switched");
         assertEq(chain.owed(TAC, bob), 0);
     }

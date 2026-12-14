@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {TacitBlocksV2, ITurns, SwitchedTac} from "../../../src/TacitBlocksV2.sol";
+import {TacitBlocksV2, ITurns} from "../../../src/TacitBlocksV2.sol";
 import {ITacitV2Hasher} from "../../../src/TacitV2Hasher.sol";
 
 interface R3Vm {
@@ -193,14 +193,14 @@ contract TacitRound3Solvency {
         tac.mint(address(chain), donation);
         uint256 oldCash = tac.balanceOf(address(chain));
         uint256 liabilities = _liabilities();
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         address replacement = chain.tacToken();
         assert(replacement == chain.SWITCHED_TAC() && replacement != address(tac));
         assert(tac.balanceOf(address(chain)) == oldCash);
         assert(R3Balance(replacement).balanceOf(address(chain)) == liabilities);
         assert(_liabilities() == liabilities);
         assert(chain.pendingIn(TAC_ASSET) == 0);
-        try chain.switchTac(type(SwitchedTac).creationCode) { assert(false); } catch { }
+        try chain.switchTac() { assert(false); } catch { }
     }
 
     /// CurrencySolvency.switch_never_mints_for_pending.
@@ -208,7 +208,7 @@ contract TacitRound3Solvency {
         vm.assume(units > 0);
         _deposit(units);
         uint256 cash = tac.balanceOf(address(chain));
-        try chain.switchTac(type(SwitchedTac).creationCode) { assert(false); } catch { }
+        try chain.switchTac() { assert(false); } catch { }
         assert(chain.tacToken() == address(tac));
         assert(chain.pendingIn(TAC_ASSET) == units);
         assert(tac.balanceOf(address(chain)) == cash);

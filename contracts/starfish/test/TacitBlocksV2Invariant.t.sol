@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
-import {TacitBlocksV2, SwitchedTac} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
@@ -698,15 +698,15 @@ contract V2Handler is Test {
         vm.prank(gov);
         if (oldTac != address(0)) {
             vm.expectRevert(TacitBlocksV2.Switched.selector);
-            chain.switchTac(type(SwitchedTac).creationCode);
+            chain.switchTac();
             return;
         }
         if (pendingIn[1] != 0) {
             vm.expectRevert(TacitBlocksV2.PendingTac.selector);
-            chain.switchTac(type(SwitchedTac).creationCode);
+            chain.switchTac();
             return;
         }
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         oldTac = address(tac);
         address next = chain.tacToken();
         assertTrue(next != address(tac));

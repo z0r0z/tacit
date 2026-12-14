@@ -319,6 +319,9 @@ contract TacitBlocksV2 {
     mapping(bytes32 => bytes32) public nullifierKeyOf;
     /// @notice Nullifiers of the notes that have exited.
     mapping(bytes32 => bool) public exited;
+    /// @dev `SwitchedTac`'s creation code, written once by the constructor: `switchTac` makes the token from it. Kept in storage and
+    ///      not in this contract's code, which with the code of `new SwitchedTac` in it would pass EIP-170's limit.
+    bytes internal tacCode;
 
     bool private transient locked;
     /// @notice The supply `switchTac` mints, while it runs (zero otherwise): `SwitchedTac`'s constructor reads it.
@@ -515,6 +518,7 @@ contract TacitBlocksV2 {
         TAC = tac;
         tacToken = tac;
         TAC_SALT = tacSalt;
+        tacCode = type(SwitchedTac).creationCode;
         SWITCHED_TAC = address(
             uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), tacSalt, keccak256(type(SwitchedTac).creationCode)))))
         );
@@ -685,10 +689,7 @@ contract TacitBlocksV2 {
     ///         an unreadable entry for a TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the
     ///         chain). The remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (after `skipWait`, 7, 14 or
     ///         28 days) or the exodus freeze (the fourth pass-over). Minting for pending deposits was refused: it is unbacked supply.
-    /// @param code `SwitchedTac`'s creation code (`type(SwitchedTac).creationCode`), sent with the call and not kept in this contract,
-    ///        whose own code would pass EIP-170's limit with it. The CREATE2 address it makes must be `SWITCHED_TAC`, which fixes the
-    ///        code's hash: any other code reverts the call.
-    function switchTac(bytes calldata code) external onlyGovernance nonReentrant {
+    function switchTac() external onlyGovernance nonReentrant {
         if (tacToken != TAC) revert Switched();
         // pending TAC counts nothing against any cap, so a supply that covered it would mint what a forger parked there ahead of
         // the switch, and every reclaim of it would pay the new token: the switch waits until none is pending (set the TAC cap to
@@ -696,19 +697,25 @@ contract TacitBlocksV2 {
         if (pendingIn[TAC_ASSET] != 0) revert PendingTac();
         uint256 supply = inChain(TAC_ASSET) * UNIT + totalOwed[TAC_ASSET];
         switchingSupply = supply;
-        bytes32 salt = TAC_SALT;
-        address token;
-        assembly ("memory-safe") {
-            let m := mload(0x40)
-            calldatacopy(m, code.offset, code.length)
-            token := create2(0, m, code.length, salt)
-        }
-        // only `SwitchedTac`'s own creation code lands at SWITCHED_TAC (the address fixes the code's hash): anything else, or no
-        // code, reverts the whole call
-        if (token != SWITCHED_TAC) revert BadToken();
+        address token = _newTac();
         switchingSupply = 0;
         tacToken = token;
         emit TacSwitched(token, supply);
+    }
+
+    /// @dev Makes `SwitchedTac` at SWITCHED_TAC, as `new SwitchedTac{salt: TAC_SALT}()` would, from the creation code the constructor kept
+    ///      (`tacCode`): this contract's own code could not carry it and stay within EIP-170's limit. A creation that fails reverts with
+    ///      what the token's constructor reverted with, as `new` does.
+    function _newTac() internal returns (address token) {
+        bytes memory code = tacCode;
+        bytes32 salt = TAC_SALT;
+        assembly ("memory-safe") {
+            token := create2(0, add(code, 32), mload(code), salt)
+            if iszero(token) {
+                returndatacopy(0, 0, returndatasize())
+                revert(0, returndatasize())
+            }
+        }
     }
 
     // ──────────────────── deposits ────────────────────

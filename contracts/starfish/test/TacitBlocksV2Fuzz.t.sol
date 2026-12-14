@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
-import {TacitBlocksV2, SwitchedTac} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
 import {TacitV2Hasher, ITacitV2Hasher} from "../src/TacitV2Hasher.sol";
 import {TacitV2Boxes, ILiveTacitChain} from "../src/TacitV2Boxes.sol";
 import {BlockVerifierStub, TurnsStub, TokenV2} from "./TacitBlocksV2.t.sol";
@@ -713,7 +713,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
         chain.retire(address(v0));
         vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         vm.stopPrank();
         vm.startPrank(gov);
         if (i >= 2) {
@@ -725,9 +725,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         chain.retire(address(v1));
         vm.expectRevert(TacitBlocksV2.Retired_.selector);
         chain.retire(address(v0));
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         vm.expectRevert(TacitBlocksV2.Switched.selector);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         vm.stopPrank();
         assertEq(chain.successor(), address(v1));
         vm.expectRevert(TacitBlocksV2.BadVerifierIndex.selector);
@@ -1215,7 +1215,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         tac.setRefuses(carol, false);
         tac.mint(address(chain), 7); // sent outside a deposit
         vm.prank(gov);
-        chain.switchTac(type(SwitchedTac).creationCode);
+        chain.switchTac();
         address next = chain.tacToken();
         assertTrue(next != address(tac));
         uint256 owes = (3e8 - 5e7) * UNIT + 5e7 * UNIT;
@@ -1324,7 +1324,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             TokenV2(token).mint(box, paid);
         } else if (why == 4) {
             vm.prank(gov);
-            chain.switchTac(type(SwitchedTac).creationCode);
+            chain.switchTac();
         }
         uint256 at = T0 + bound(c.at, 0, 400 days);
         vm.warp(at);
@@ -1354,7 +1354,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         TacitV2Boxes boxes = _boxes();
         if (switched) {
             vm.prank(gov);
-            chain.switchTac(type(SwitchedTac).creationCode);
+            chain.switchTac();
         }
         address owner = vm.addr(BOX_KEY);
         address[7] memory bad = [address(0), address(boxes), address(chain), address(tac), chain.tacToken(), address(dai), address(wst)];
