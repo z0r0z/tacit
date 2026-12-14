@@ -2102,6 +2102,13 @@ contract ConfidentialPoolS is ReentrancyGuardTransient {
         return _assets[_resolveAsset(assetId)];
     }
 
+    /// @notice The reflection digest this pool holds: Bitcoin's Tacit state taken in, ending at this digest. S has no successor to
+    ///         hand off to, so this is only the read side `TacitHeaders` chains into its header record (the same value v1 returns);
+    ///         the reflection guests read the same word straight from storage (slot 81).
+    function attestedReflectionDigest() external view returns (bytes32) {
+        return knownReflectionDigest;
+    }
+
     /// @notice The canonical ERC20 this pool recognizes for `assetId` — resolving a cross-chain shared
     ///         id to its local entry — or `address(0)` if the pool backs no token for it. This is the
     ///         source of truth for "is `token` the real one?": an impostor ERC20 (same asset id / symbol,
