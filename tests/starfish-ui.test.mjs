@@ -292,7 +292,7 @@ assert.equal(feeShown(feeBody.assets[0], 'send'), 18168n, 'a spend of notes pays
   assert.match(m.html(), /Waiting for your wallet/);
   await tick(40);
   assert.equal(m.goDisabled(), false, 'accepted: the button is back');
-  assert.match(m.html(), /Accepted, landing in ~\d+ min/, 'and the card stays');
+  assert.match(m.html(), /Accepted · less than 1 min so far/, 'and the card stays');
   m.press('data-v2-go'); await tick(2);
   assert.equal(calls.length, 2, 'a second deposit may be made while the first waits');
   assert.equal(m.goDisabled(), true);
@@ -301,7 +301,26 @@ assert.equal(feeShown(feeBody.assets[0], 'send'), 18168n, 'a spend of notes pays
   assert.match(m.html(), /Waiting for your wallet/, 'nor take its card');
   accepts[0](); await tick(10);
   assert.equal(m.goDisabled(), false, 'the second one accepted: the button is back');
-  assert.match(m.html(), /Accepted, landing in/);
+  assert.match(m.html(), /Accepted · less than 1 min so far/);
+  const card = m.ui.state.progress;
+  const clock = Date.now;
+  try {
+    card.estimateSeconds = 300;
+    for (const seconds of [299, 300, 630, 2700]) {
+      Date.now = () => card.acceptedAt + seconds * 1000;
+      m.ui.render();
+      assert.equal(m.html().includes('Taking longer than estimated'), seconds >= 300);
+      assert.ok(m.html().includes(`${Math.floor(seconds / 60)} min so far`));
+      assert.doesNotMatch(m.html(), /landing in ~|aria-valuenow="94"/);
+    }
+    card.estimateSeconds = 3600;
+    m.ui.render();
+    assert.doesNotMatch(m.html(), /Taking longer/);
+    delete card.acceptedAt;
+    Date.now = clock;
+    m.ui.render();
+    assert.match(m.html(), /Accepted, waiting to land/);
+  } finally { Date.now = clock; }
   finish[1](); await tick(20);
   assert.equal(m.goDisabled(), false);
   assert.match(m.html(), /Landed/);

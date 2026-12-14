@@ -196,8 +196,13 @@ export function landingEstimateSeconds(quote, state, receipt) {
   )));
 }
 
-function minutesFor(seconds) {
-  return Math.max(1, Math.ceil(Number(seconds || V2_DEFAULT_BLOCK_SECONDS) / 60));
+function acceptedTitle(progress) {
+  const start = Number(progress.acceptedAt);
+  if (!Number.isFinite(start) || start <= 0) return 'Accepted, waiting to land';
+  const elapsed = Math.max(0, Date.now() - start) / 1000;
+  const estimate = Number(progress.estimateSeconds || V2_DEFAULT_BLOCK_SECONDS);
+  const waited = elapsed < 60 ? 'less than 1 min' : `${Math.floor(elapsed / 60)} min`;
+  return elapsed >= estimate ? `Taking longer than estimated · ${waited} so far` : `Accepted · ${waited} so far`;
 }
 
 function progressPercent(progress) {
@@ -236,7 +241,7 @@ const EFFECTS = 'The node found matching activity on Ethereum. It could not conf
 
 function progressPanel(label, progress) {
   if (!progress) return '';
-  const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds);
+  const pct = progressPercent(progress);
   let title = 'Sending';
   let detail = 'Your wallet is proving the spend on this device.';
   let force = '';
@@ -244,7 +249,7 @@ function progressPanel(label, progress) {
     title = 'Waiting for your wallet';
     detail = 'Confirm the deposit in your wallet. Nothing moves until you do.';
   } else if (progress.stage === 'accepted') {
-    title = `Accepted, landing in ~${estimate} min`;
+    title = acceptedTitle(progress);
     detail = 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
@@ -269,7 +274,7 @@ function progressPanel(label, progress) {
     }
   }
   const link = progress.stage === 'landed' ? txLink(progress.txHash) : progress.stage === 'forced' ? txLink(progress.txHash) : '';
-  const bar = `<div class="v2-progress-track" role="progressbar" aria-label="${esc(label)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>`;
+  const bar = progress.stage === 'accepted' ? '' : `<div class="v2-progress-track" role="progressbar" aria-label="${esc(label)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>`;
   return `<div class="v2-progress-card"><p class="v2-progress-title">${esc(title)}</p>${bar}<p class="v2-progress-detail">${esc(detail)}${link ? ` <span class="v2-landing-link">${link}</span>` : ''}</p>${force}</div>`;
 }
 
@@ -349,7 +354,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         const next = current || (!ui.busy && ui.pending[0]);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
           ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : 'Accepted. Waiting for confirmation.'}`;
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
           ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
           ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
@@ -391,7 +396,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const rows = V2_ASSETS.map((a) => {
       const old = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
       const bal = readNum(ui.balances?.[a.id]);
-      const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, landing in ~${minutesFor(landingEstimateSeconds(ui.fee, ui.state, incoming[0]))} min · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
+      const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, awaiting confirmation · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
       return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>v2 balance</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions">${old ? `<span class="v2-earlier">${esc(old.value || 'Earlier balance')}</span><button type="button" data-v2-move="${a.key}">Move to v2</button><button type="button" class="v2-link" data-v2-withdraw="${a.key}">Withdraw</button>` : '<small class="v2-muted">No earlier balance found</small>'}</span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
@@ -491,7 +496,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       } else if (stage === 'accepted') {
         const acceptedAt = Number(info.acceptedAt || base.acceptedAt || Date.now());
         ui.progress = { ...base, stage, wallet: false, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
-        ui.status = `info:Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`;
+        ui.status = 'info:Accepted. Waiting for confirmation.';
         // a deposit is sent and taken by the node once it is accepted: the card stays, and another deposit may be made while this one waits for its block
         if (kind === 'deposit') ui.busy = false;
       } else if (stage === 'retrying') {
