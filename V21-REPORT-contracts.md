@@ -15,7 +15,15 @@ Read first:
   conditions, but the SwitchedTac creation code now comes from storage (`tacCode`, slot 26) instead of being embedded in the runtime.
 * FROZEN: `TacitBlocksV2.sol` at commit ca79211fc (the gas-tracking forced fee, the last source change) and `TacitSeatsV2.sol` at
   919b1e0ef. After them only tests, the report and the unpinned gate changed. No storage slot moved at any point.
-* Not run: any fork test, the FV tools, JS/anvil tests, a real Groth16 + real Ziren entry landing. Section 6.
+* Fork tests (public RPC, a fork at the latest block, nothing sent) now run and pass: `DeployTacitBlocksV2ForkTest` 7/7 (with scratch places
+  made on the fly), `TacitV2CallsForkTest` 4/4, the new `TacitV2CallsNewCoreForkTest` 2/2, `TacitV2PeripheryFork` 8/8. A separate rehearsal
+  (`/Users/z/q6-final/v21/contracts-rehearsal/REHEARSAL-REPORT.md`, done by another agent) landed 34 real mainnet blocks through the new core
+  with their real proofs and the real Ziren entry's code; its measured gas replaces my fixture estimates (below). Not run by me: the FV
+  tools, JS/anvil tests. Section 6.
+* The deployment inputs: `script/create3.json` is now the NEW deployment's places (eight core places from the salt bank, the Ziren
+  places carried over; made by `script/gen-create3-places.py`); the alpha's file is the fixture `test/fixtures/create3-alpha.json`;
+  `CREATE3_PLACES` points the script at any other file. `TAC_SALT_MAINNET` / `SWITCHED_TAC_MAINNET` hold the mined pair as a CANDIDATE
+  pending z's confirmation of the planned core place (2.12).
 
 ## 1. What changed, in short
 
@@ -29,9 +37,11 @@ Read first:
 | Seats `HOUSE` | immutable | storage `house`, two-step handover (`proposeHouse`, `acceptHouse`) |
 | Runtime size | 23,742 B | 24,527 B (limit 24,576), held by a test |
 
-Measured (same four fixture blocks, alpha code and V2.1 code side by side, section 3): settlement gas including every `withdraw` tx
-the alpha needed fell from 1,873,762 to 1,105,688 (-41.0%). On a live block this is small against the whole: the ~20.5M of streaming
-and the ~0.2M Groth16 check dominate, so the contract-side saving is roughly 0.1M of about 21M (about 0.5%). The value of the package is
+Measured on REAL blocks (the rehearsal: 34 real mainnet alpha blocks replayed from genesis through the new core with their real land
+calldata, real Groth16 proofs and real streaming txs, section 3): `land` averages 499,345 gas against the alpha's 533,660 (-6.4%), and
+-17.4% against the alpha's `land` plus the leader's `withdraw` txs (604,489). My four-fixture-block figure of -41% (1,873,762 to 1,105,688)
+does NOT hold on real blocks: the fixtures are exit-heavy. Whatever the figure, it is small against the whole settlement: the ~20.5M of
+streaming and the ~0.2M Groth16 check dominate, so the contract-side saving is about 0.1M of about 21M (0.5%). The value of the package is
 robustness (a loser stops cheaply, forced entries pay the leader, users get paid without a pull), not gas.
 
 ## 2. The six items: what I found, what I did, why
@@ -65,12 +75,16 @@ may stream for the lander it names; naming a lander that is not on turn only mak
 anything); `land` is unchanged (its turn rule applies to the sender of `land`). Tests: a worker wallet streams for the leader inside
 WINDOW, the gate judges the named lander and not the sender, after WINDOW any wallet streams and lands.
 
-What it saves, honestly: a refused tx still pays its calldata (EIP-7623 floor), so a refused `begin` costs about 2.5M instead of
-11.65M, a refused `step 1` costs what it costs anyway, a refused `step 2` about 3.9M instead of 5.35M. A loser overtaken before its
-`begin` is mined pays about 2.5M instead of 20.5M. The better lever is the leader calling `check` as an `eth_call` before each
-streaming tx; the gate protects the txs already in flight (about 12 s). The gate costs gas when the leader is alone (stub entry, the
-alpha's real call sizes): +28,064 (begin), +51,047 (step 1), +41,946 (step 2) execution and about +640 bytes of calldata per call
-(the public values and the `lander` word). Roughly 0.10-0.14M of the 20.5M (0.5-0.7%); a leader with no rival can skip the gate.
+What it saves, honestly: a refused tx still pays its calldata (EIP-7623 floor), so by arithmetic (not re-measured) a refused `begin` costs
+about 2.5M instead of 11.65M, a refused `step 1` costs what it costs anyway, a refused `step 2` about 3.9M instead of 5.35M. A loser
+overtaken before its `begin` is mined pays about 2.5M instead of 20.5M. The gate costs gas when the leader has no rival, MEASURED on the
+real entry's code (rehearsal, block 1, fresh entry copies, isolated txs): begin +72,519, step 1 +47,147, step 2 +79,686, about +199,000
+gas a block (0.97% of about 20.4M), +640-670 bytes of calldata per call (`check` alone is 22.7k-28.0k of it). My earlier figure of 0.10-0.14M
+came from a stub entry and was wrong; the real entry makes it about 0.2M.
+
+RECOMMENDATION: a lone leader should NOT send its streaming txs through the gate. It should call `check(lander, publicValues)` as an
+`eth_call` (free) before each streaming tx and before `land`, and send straight to the entry. The gate is only worth its +199k when a rival
+may overtake the block while a tx is in flight (about 12 s), and then only for the txs already sent.
 
 The gate does not read the entry's state layout (I could not confirm it for the alpha's generated entry). Against the real generated
 entry's runtime (etched, immutables blank) `verify("", digest)` answers without reverting and not true for an unstreamed digest
@@ -162,7 +176,8 @@ the clock fields already share two slots.
 * `script/create3.json` holds 40 kernel places, the R33 candidate build has 38, and the deploy script required the two to agree.
   `readPlaces` now counts only keys of the form `ZirenKernelNN` and, when the places file has `"ZirenKernelCount": N`, uses the first N
   (1 up to the number of places). The entry's `kernelCount()` and each kernel's address are still checked on deploy and on verify, so a
-  wrong N is refused there. The committed `create3.json` is NOT changed: whoever deploys R33 adds `"ZirenKernelCount": 38`. Tested.
+  wrong N is refused there. The Ziren places of `script/create3.json` still list 40 kernels with no count key: whoever deploys R33 adds
+  `"ZirenKernelCount": 38`. Tested (and on the live 40-kernel entry by the rehearsal: a count of 38 is refused there, 0 and 41 too).
 
 ### 2.6 Hardening
 
@@ -177,7 +192,8 @@ unchanged code. Seats, Boxes and Zap were read, not re-audited in depth (the 12-
 Suspicions I could not confirm or close:
 
 * The state layout of the alpha's generated entry (does it begin with the digest): unverified; the gate does not need it.
-* The cost of a real Seats `turn()` read inside the gate's check: not measured with the real entry.
+* The cost of a real Seats `turn()` read inside the gate's check: not measured (the rehearsal's turn stub names no one; `check` alone was
+  22.7k-28.0k).
 * A live exit to a contract wallet needing more than ~12k gas is credited, not paid; the wallet/leader should say so.
 * `FORCE_FEE` is a policy number (0.001 ETH), chosen from block costs, not from live forced-entry data.
 * The FV artifacts (halmos, lean, kani, kontrol, certora, apalache) describe the alpha; see 2.11 for what the new code breaks in them.
@@ -195,7 +211,7 @@ Suspicions I could not confirm or close:
 | stored-code `switchTac()` (governance-preserving) | 24,418 |
 | gas-tracking forced fee (`forceFeeNow()`, two internal constants; public constants and checked math had made it 24,694, over the limit) | **24,527 (final)** |
 
-Runtimes now (from the build artifacts): core 24,527 (margin 49); Seats 5,719; stream gate 1,570; router 3,413; router box 1,645;
+Runtimes now (from the build artifacts): core 24,527 (margin 49); Seats 5,719; stream gate 1,585; router 3,413; router box 1,645;
 Boxes 5,982; Zap 3,257; ZirenBlockVerifier 619; SP1BlockVerifier 739. Anything added to the core must watch the 49 bytes. I tried
 replacing the CREATE2 revert bubbling by a `BadToken` check: 24,465 bytes (at that time, against 24,418), worse, so not used.
 
@@ -299,11 +315,16 @@ pushed ETH exit + swap + DAI into the owner's box + ETH change + bounty + box cr
 `withdraw`, no calls, bounty, box created 117,105. Whole loop tested end to end: exit lands, keeper `execute`s a swap, the output lands in
 the owner's `TacitV2Boxes` DAI box, the owner-signed `complete` deposit is taken into a block (pool +1e8 units).
 
-Tests: 35 mock-core unit tests (`TacitV2Calls.t.sol`), 7 against the real core and Boxes (`TacitV2CallsCore.t.sol`), and a fork test
-(`TacitV2CallsFork.t.sol`: live core + Uniswap V2) that is WRITTEN BUT NOT RUN (disk rule; it skips unless chainid 1). Command, for when
-the coordinator allows it, from `contracts/starfish`: `forge test --match-contract TacitV2CallsForkTest --fork-url
-https://ethereum-rpc.publicnode.com -vv` (the fork cache grows under `~/.foundry/cache`). Not verified: a sender forwarding only the
-2,300 stipend to an existing clone (EIP-2929 cold delegatecall); forge's EVM did not reproduce a failure, so nothing relies on it.
+Tests: 35 mock-core unit tests (`TacitV2Calls.t.sol`), 7 against the real core and Boxes (`TacitV2CallsCore.t.sol`), and two fork suites
+(run with `--fork-url https://ethereum-rpc.publicnode.com`, skipped without a fork), both PASSING now:
+`TacitV2CallsForkTest` 4/4 (the router against the LIVE alpha core, its `owed` written by cheatcode, with real Uniswap V2 swaps: an ETH
+exit to DAI, a DAI exit to ETH, a credited exit refunded) and `TacitV2CallsNewCoreForkTest` 2/2 (the router against the NEW core of this
+branch with stand-in proof legs: an exit lands, the landing pushes it to the escrow, the keeper's `execute` swaps half an ether for real DAI,
+the bounty and the change go where the intent says; and a run whose swap floor no real swap meets reverts whole, the refund before the
+deadline is refused, and after it the escrow goes to the refund address). A first version of the live-core test failed 1 of 4 because
+`makeAddr("user")` is a real mainnet account with an EIP-7702 delegation that sweeps ETH; the tests now use accounts of fixed keys
+(`vm.addr`) and require on the fork that they hold no code, no ether and no DAI. Not verified: a sender forwarding only the 2,300 stipend to
+an existing clone (EIP-2929 cold delegatecall); forge's EVM did not reproduce a failure, so nothing relies on it.
 
 ### 2.11 What the new code does to the FV material (for its owner; I did not run any FV tool)
 
@@ -317,8 +338,8 @@ https://ethereum-rpc.publicnode.com -vv` (the fork cache grows under `~/.foundry
 
 ## 3. Gas, before and after
 
-All numbers come from forge tests in this branch (`test/gasprop/V21Gas.t.sol`, `LandGas.t.sol`, `TacitBlocksV2Gas.t.sol`,
-`TacitBlocksV2K.t.sol`, `TacitSeatsV2.t.sol`); the alpha is `test/gasprop/TacitBlocksV2Alpha.sol`, a renamed copy from 84865cc34, used
+All numbers in this section come from forge tests in this branch (`test/gasprop/V21Gas.t.sol`, `LandGas.t.sol`, `TacitBlocksV2Gas.t.sol`,
+`TacitBlocksV2K.t.sol`, `TacitSeatsV2.t.sol`) except 3b, which is the rehearsal's; the alpha is `test/gasprop/TacitBlocksV2Alpha.sol`, a renamed copy from 84865cc34, used
 only for comparison (never deploy it). "land" is gas used inside the call; "withdraw txs" is what the alpha needed to pay the same
 payouts as separate transactions (21,000 intrinsic + calldata + execution each).
 
@@ -346,12 +367,32 @@ a 1 gwei base fee, so the landing also sums and pays the 16 escrows: land 1,341,
 under the cap. The extra is about 20 payouts to never-seen accounts (about 35-40k each,
 25k of it the new-account charge) that the alpha left to up to 20 `withdraw` txs.
 
-Gate (stub entry, the alpha's real call sizes): +28,064 / +51,047 / +41,946 execution for begin / step 1 / step 2, +640 B of calldata each.
-Seats `turn()`: +148 to +154 gas (2.9). Router: 2.10.
+Gate with a STUB entry (my test, the alpha's real call sizes): +28,064 / +51,047 / +41,946 execution for begin / step 1 / step 2. That
+understated it; the real entry's figures are below. Seats `turn()`: +148 to +154 gas (2.9). Router: 2.10.
 
-For the live 1-spend blocks the brief gives 0.48-0.62M for `land` (214k of it Groth16) and 48-65k for each of 1-2 `withdraw` txs. I did not
-land a live-like block with the real Groth16 leg and real entry through both contracts; my estimate for such a block is about 10-20k less
-inside `land` plus the `withdraw` txs gone (roughly 10-20% of a landing's own cost, about 0.5% of the whole settlement). An estimate.
+### 3b. Real blocks and the real entry (the rehearsal, by another agent; I did not run these, I read its log and report)
+
+Source: `/Users/z/q6-final/v21/contracts-rehearsal/REHEARSAL-REPORT.md` (a mainnet fork, heads b4d8bf5ec and ca79211fc, isolated txs). 34
+real alpha blocks (heights 1-34), their real `land` calldata with the real Groth16 proofs and their real three streaming txs each, replayed from
+genesis through the NEW core, with the live Ziren entry's runtime over the live kernels and the live SP1 leg: all 34 landed in order (block
+14 takes the alpha's real forced entry and pays its escrow; the same calldata again is refused `NotOnTop`; a flipped proof or public-value byte
+is refused by the right leg). Averages over the 34:
+
+| tx | alpha (chain receipts) | new core path |
+|---|---|---|
+| `begin` | 11,648,580 | 11,651,661 (+0.026%, the entry is untouched) |
+| `step` 1 | 2,982,396 | 2,985,879 |
+| `step` 2 | 5,347,907 | 5,350,871 |
+| `land` | 533,660 | 499,345 (-6.4%; min 442,186, max 640,706) |
+| `land` + the leader's `withdraw` txs | 604,489 | 499,345 (-17.4%) |
+
+So on real blocks the saving is -6.4% inside `land` and -17.4% counting the withdraw txs the alpha needed, not the -41% of my exit-heavy
+fixtures. `force` costs 4,952,059 on the new core against 4,942,630 on the alpha (+0.19%). Gate on the real entry: begin +72,519, step 1
++47,147, step 2 +79,686 (+199k a block, 0.97%; section 2.1). The rehearsal also noted (not mine, the live SP1 verifier the alpha has): a real
+proof with one flipped byte makes the live SP1 verifier burn almost all the gas it is given.
+
+(An earlier version of this section estimated the live-block saving from the fixtures; section 3b replaces that estimate with the measured
+real-block figures.)
 
 ## 4. Interface for the leader (and wallet) agent
 
@@ -399,24 +440,48 @@ wallet as `fee_to` needs a `receive` under about 12k gas or its tips are credite
 
 Other consumers: `tests/starfish-leader-anvil.mjs` and `tests/starfish-stack-lib.mjs` deploy the chain and post forced entries without
 value and need the extra constructor argument and a `value` on `force` (not in this worktree, not changed); the docs also say exits are
-credited and `force` is free (not in this worktree). `script/create3.json` places are the live alpha's: a V2.1 deployment needs new places
-and salts and a re-mined `TAC_SALT_MAINNET`.
+credited and `force` is free (not in this worktree).
 
 Deploy script: `FORCE_FEE` env (default 0.001 ether, at most 0.01 ether, a multiple of 1e10), optional `ZirenKernelCount`, the Seats
 genesis check (`house`, no proposal, not gone), pins in `programs/pins.json` for the core (`0xb88ce054...f3cb`) and Seats (`0x525dbe96...18d9`);
-the other pins did not move. The gate and the router are not in the script or the pins.
+the other pins did not move. The gate and the router are not in the script or the pins. The places file and the TAC pair: 2.12.
+
+### 2.12 (placed here for the interface reader) The places file and the mined TAC pair
+
+* `CREATE3_PLACES` (env) names the places file; the default is `script/create3.json`. The rehearsal found that the committed file was the live
+  alpha's: all 51 places held code on mainnet, so the script refused (`CREATE3: a place already taken`), 4 of the 6 old fork tests failed, and
+  the new chain's `SWITCHED_TAC` differs from the alpha's for a chain at another place. Fixed without a code edit per deployment:
+  the alpha's file is now the fixture `test/fixtures/create3-alpha.json` (the structure tests read it); `script/create3.json` is the NEW
+  deployment's file, made by `python3 script/gen-create3-places.py` (it takes the best UNSPENT salts of deployer 0x68575B07 from
+  `https://api.tacit.finance/prover/salt/bank`, a GET, or from a saved copy with `--bank FILE`, keeps the 43 Ziren places of the base file, and
+  recomputes every CREATE3 address itself with `cast` against the bank's). It gave the chain the 59-bit salt (place
+  0x000000000000001a8f86d612db457d7c0252a282), then boxes, zap, the two legs, hasher, SP1 verifier, seats (49 down to 47 bits). The bank is live
+  and other users of it may spend a salt: regenerate right before the deployment. On mainnet the script refuses a places file whose chain place
+  is the alpha's (`ALPHA_CHAIN_MAINNET`), and `test_fork_theNewPlacesFileIsFreeAndItsSaltsGiveItsAddresses` checks the file on a fork against
+  the live CreateX (every core place the deployer's, where CreateX puts its salt, empty; the Ziren places hold code; no two alike).
+* `TAC_SALT_MAINNET` = 0xfa605ce73b390917ed735f9229b8ca4ad8310e20e695669e000005126501dea5 and `SWITCHED_TAC_MAINNET` =
+  0x00000000000032A8b4B1cC7f99b5403Ae705715e (50 leading zero bits), mined 2026-12-14 (`/Users/z/q6-final/v21/vanity/TAC-SALT-REPORT.txt`) for the
+  PLANNED core place 0x000000000000001a8f86d612db457d7c0252a282 and the SwitchedTac creation-code hash 0xea629bb9...b947 (optimizer_runs 200).
+  They are a CANDIDATE, PENDING z's confirmation of that core place; I re-derived the address with `cast create2`.
+  `test_theMainnetTacSaltGivesItsAddress` pins the pair to the places file's chain place and the code hash, and fails if either moves (another
+  core place, another optimizer_runs). The script reads the pair through `tacSaltMainnet()` / `switchedTacMainnet()` (virtual, so the fork suite
+  can stand in with a scratch pair for its scratch places); with either zero, mainnet `config`, `deploy`, `check` refuse by name
+  (`requireTacMined`), which `PlaceholderTacScript` tests on the fork.
+* The fork suite no longer needs a hand patch: `DeployTacitBlocksV2ForkTest` makes SCRATCH places for the eight core contracts on the fly (the
+  deployer's salts, addresses from the live CreateX) and a scratch TAC pair for them, and is 7/7.
 
 ## 5. Tests run
 
-All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`, no RPC and no fork on the final tree.
+All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`. The CI-command and invariant runs use no RPC; the fork runs below say so.
 
-* CI's command, `forge test --no-match-test invariant --no-match-contract Fork`, on the freeze commit ca79211fc (the only source change since
-  the previous run was the fee; the test-only commits after it were run on their own files): **28 suites, 368 passed, 0 failed, 0 skipped.**
+* CI's command, `forge test --no-match-test invariant --no-match-contract Fork`, on the head before this report's last commit (5f5fbe710; source files
+  as frozen at ca79211fc / 919b1e0ef): **28 suites, 370 passed, 0 failed, 0 skipped** (368 on the freeze commit; the two added are the
+  places-file tests).
   Suites worth naming: `TacitBlocksV2KTest` 31 (the new core features, the gate, `check`, the size test, and for the fee: the least escrow
   at a low base fee (the floor), at 1 and 2 gwei (gas times base fee), with rounding up to a unit, at the cap and at 2^64 - 2, a fuzz of the
   whole range, `msg.value` one unit short reverts, more than the least is escrowed whole, the floor-above-cap constructor is refused, and
   16 entries posted at 16 different base fees are all paid to the block's payee),
-  `TacitSeatsV2Test` 22, `DeployTacitBlocksV2Test` 34, `TacitV2CallsTest` 35, `TacitV2CallsCoreTest` 7, `V21GasTest` 4, `LandGasTest` 4,
+  `TacitSeatsV2Test` 22, `DeployTacitBlocksV2Test` 36, `TacitV2CallsTest` 35, `TacitV2CallsCoreTest` 7, `V21GasTest` 4, `LandGasTest` 4,
   `TacitBlocksV2GasTest` 1 (the 16 heavy entries now escrow and are paid),
   and the existing `TacitBlocksV2Test` 62, Exodus 29, Fuzz 32, Boxes 29, Zap 10, adversarial 1, replay 1, fixture 3, E2E 2, ReviewFixes 3,
   hasher 9, ZirenBlockVerifier 2, SP1 3+5, ZkShrinkStream 4, StarfishPool 35. Existing tests pass; the ones that touch an ABI that
@@ -435,17 +500,22 @@ All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`, no RPC and no fork
 * Adversarial tests added: a refusing, a gas-burning and a re-entering payee/token; a forged `lander`; an overtaken block; a worker wallet
   streaming; a `verify` that reverts; the two-step house handover with wrong callers and replaced proposals; the freeze with an oversized
   state.
-* Earlier in the work (a previous session, on earlier commits, not repeated on the final tree): `TacitV2PeripheryFork` 8/8 pass and
-  `DeployTacitBlocksV2Fork` 2 pass / 4 fail for a reason that predates this work (the committed live places no longer match a fresh fork).
-  Those used `https://ethereum-rpc.publicnode.com`.
+* Fork runs on the head of this report (`--fork-url https://ethereum-rpc.publicnode.com`, a fork at the latest block, nothing sent):
+  `DeployTacitBlocksV2ForkTest` **7/7** (the script deploys and wires everything with the real entry's runtime, a deposit goes in, a box
+  completes with its owner's signature, every mainnet check refuses what it is for, the new places file is free and its salts give their
+  addresses on the live CreateX); `TacitV2CallsForkTest` **4/4** and `TacitV2CallsNewCoreForkTest` **2/2** (router, 2.10);
+  `TacitV2PeripheryFork` **8/8**. Before the fix, 4 of the 6 old deploy fork tests failed (the alpha's places were taken) and 1 of 4 router
+  fork tests failed (the 7702 account), see 2.12 and 2.10.
 
 ## 6. Risks and what was not verified
 
-* Not run: any fork test on the final tree, including the router's (written, not run); the FV tools; the repo's JS/anvil tests; the
-  deploy script on a mainnet fork.
-* Not exercised: a real Groth16 proof plus the real generated entry through both contracts and the gate (gate gas measured with a stub
-  on real-sized calldata; the real entry's `begin`/`step` need its kernels); the real Seats `turn()` read inside the gate's check; a
-  mined `TAC_SALT_MAINNET` for the new chain address.
+* Not run by me: the FV tools; the repo's JS/anvil tests; a transaction of any kind (the deploy script ran only in forge fork tests and, in
+  the rehearsal, in a simulation on a fork).
+* Not exercised by me, exercised by the rehearsal (section 3b): a real Groth16 proof plus the real entry through the new core (34 blocks), the
+  gate on the real entry. Still not exercised anywhere: the real Seats `turn()` draw/stake against the new core live (only its genesis was
+  checked), blocks past height 34, the R33 38-kernel entry, a leader losing a real race through the gate.
+* The TAC pair is a candidate until z confirms the core place 0x000000000000001a8f86d612db457d7c0252a282; the salt bank is live, so the places
+  file must be regenerated and re-verified right before the deployment.
 * The size margin is 49 bytes at optimizer_runs 200: any later change to the core can push it over EIP-170 (the test catches it). The
   build setting (2.7b) is the lever that does not touch a source line.
 * The governance diff is not literally empty (2.8), and the core stores 2 KB of creation code at deploy (about 1.44M gas once).
@@ -453,7 +523,7 @@ All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`, no RPC and no fork
   Seats `HOUSE()` is gone, the gate's calls take a `lander`. Anything built against the alpha's ABI needs section 4.
 * The escrow policy (who is paid, a skipped entry's fee going to the payee, 0.001 ETH floor, 0.01 ETH cap, 4.5M gas) is a judgement call;
   `FORCE_FEE_GAS` is below the measured floor cost of a full entry on purpose (2.2).
-* Router: public composability only; the stipend-only payment to a clone and the router's fork test are unverified.
+* Router: public composability only; the stipend-only payment to a clone is unverified (its fork tests pass, 2.10).
 * The Halmos fixtures, four mutation anchors and the Lean models need rework by their owner (2.11).
 
 ## 7. Commits (all local, netspek lines; oldest first, on top of 84865cc34)
@@ -479,11 +549,15 @@ b3284b6a7 K  deploy script bounds FORCE_FEE
 8dbf119f7 K  gate judges the lander it is told of, not msg.sender
 d30f442e9 PERI  TacitV2Calls router + mock-core tests
 77ce7b72b PERI  router tests against the real core and Boxes
-89fb814e4 PERI  router fork test (written, not run)
+89fb814e4 PERI  router fork test (written; run and fixed later, see 7659872e9)
 4d3d16322 K  gate tolerates an entry whose verify reverts; test with the real generated entry
 ca79211fc K  forced-entry escrow follows the base fee (`forceFeeNow()`), tests, new core code pin, abi.json  <- FREEZE of TacitBlocksV2.sol
 1f963e5ed test  adversarial harness: nonzero FORCE_FEE, forces at and above the floor, forcedEscrow in the solvency invariant
 8243270a1 test  Round3 solvency checks expect pushed payouts
+7a017a880 V21  report (fee design, optimizer study, answers)
+0556ae7e7 script  places file is an input (CREATE3_PLACES), alpha places a fixture, TAC pair loud placeholder, fork test with scratch places
+7659872e9 test  router fork tests: accounts of fixed keys, and the router against the new core with a real Uniswap swap
+5f5fbe710 script  new places file from the salt bank + generator, the mined TAC pair as a candidate, fork check on CreateX
 ```
 
 The report's own commit follows these. Core source frozen at ca79211fc, Seats at 919b1e0ef.
