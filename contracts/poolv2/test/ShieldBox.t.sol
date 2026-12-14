@@ -31,6 +31,32 @@ contract ReenteringKeeper {
     }
 }
 
+/// A token whose transfer hook tries to re-enter the factory while a refund is moving it, and records why it could not.
+contract ReenteringToken is MockToken {
+    ShieldBoxes public boxes;
+    ShieldBoxes.Intent public intent;
+    bytes public lastError;
+    bool public armed;
+
+    function arm(ShieldBoxes b, ShieldBoxes.Intent calldata i) external {
+        boxes = b;
+        intent = i;
+        armed = true;
+    }
+
+    function transfer(address to, uint256 amount) public override returns (bool ok) {
+        if (armed) {
+            armed = false;
+            ShieldBoxes.Intent memory i = intent;
+            try boxes.refund(i, address(this)) {}
+            catch (bytes memory e) {
+                lastError = e;
+            }
+        }
+        return super.transfer(to, amount);
+    }
+}
+
 /// A payer that forwards only Solidity's 2300-gas stipend.
 contract StipendPayer {
     function pay(address payable to, uint256 value) external {
@@ -242,6 +268,19 @@ contract ShieldBoxTest is Test {
         vm.prank(address(r));
         boxes.refund(i, address(0));
         assertEq(address(r).balance, 2 ether);
+    }
+
+    /// While a refund is moving a token, the token's own transfer hook cannot re-enter the factory.
+    function test_reentryFromARefundedTokenIsRefused() public {
+        ReenteringToken rt = new ReenteringToken();
+        ShieldBoxes.Intent memory i = _intent(ETH, 0);
+        address box = boxes.boxOf(i);
+        rt.mint(box, 7);
+        rt.arm(boxes, i);
+        vm.prank(alice);
+        boxes.refund(i, address(rt));
+        assertEq(rt.balanceOf(alice), 7);
+        assertEq(bytes4(rt.lastError()), ShieldBoxes.Busy.selector, "the hook was refused, not served");
     }
 
     // ─────────── guards ───────────

@@ -96,7 +96,8 @@ contract V2DepositRouter {
         (uint8 kind, bytes32 v2Asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) =
             abi.decode(t.exitData, (uint8, bytes32, uint256, uint256, bytes32, address));
         if (kind != V2_DEPOSIT) revert BadKind();
-        if (refund == address(this)) revert BadRefund(); // V2's reclaim could force ETH here, and nothing moves it out
+        // V2's reclaim could force ETH to either address, and nothing moves it out of the router, nor counts it in the pool
+        if (refund == address(this) || refund == address(pool)) revert BadRefund();
         if (amount != t.exit) revert WrongAmount();
         if (v2Asset != v2AssetOf(t.asset)) revert WrongAsset();
         address token = pool.tokenOf(t.asset);
