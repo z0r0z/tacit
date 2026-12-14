@@ -142,6 +142,11 @@ pub fn fold_gate_crossouts(
             asset_id: w.asset_id,
             units: w.units,
         });
+        // The set is built one way: the sentinel sits at slot 0 and cross-out n goes to slot n + 1. A prover-chosen empty
+        // slot would pass the insert check yet give a root no honest mirror can rebuild, and the digest commits it.
+        if w.new_index != index + 1 {
+            return Err("gate crossout fold: the insert slot is not the next free leaf");
+        }
         set_root = imt_insert_transition(
             &set_root, &leaf, &w.low_value, &w.low_next, w.low_index, &w.low_path, w.new_index, &w.new_path,
         )
@@ -342,6 +347,31 @@ mod tests {
         let mut w = ws.clone();
         w[0].dest_commitment = [0u8; 32];
         assert!(fold_gate_crossouts(&s, &empty, 0, &w).is_err(), "zero commitment");
+    }
+
+    /// The insert slot was a prover-supplied witness field that only had to be empty. A slot other
+    /// than the next one folded fine and committed a root nobody else can rebuild.
+    #[test]
+    fn a_witness_cannot_choose_the_insert_slot() {
+        let (ws, _root, acc) = two();
+        let mut w = ws[0].clone();
+        // the same insert, put in the slot after the next one: its path is valid against the intermediate tree
+        let leaves: Vec<[u8; 32]> = ImtAccumulator::new().links().iter().map(|(v, n)| imt_leaf(v, n)).collect();
+        let leaf = eth_crossout_leaf(&EthCrossOut {
+            claim_id: w.claim_id, dest_chain: w.dest_chain, dest_commitment: w.dest_commitment,
+            asset_id: w.asset_id, units: w.units,
+        });
+        let (low_i, low_v, _low_n) = ImtAccumulator::new().non_membership_low(&leaf).expect("low");
+        let mut interm = leaves.clone();
+        interm[low_i] = imt_leaf(&low_v, &leaf);
+        interm.push([0u8; 32]); // slot 1 stays empty, the leaf would go to slot 2
+        w.new_index = leaves.len() as u64 + 1;
+        w.new_path = merkle_path(&interm, w.new_index);
+        let _ = acc;
+        let slots = slots_for(&[w.clone()], 0, 1);
+        let acc0 = ImtAccumulator::new();
+        let r = fold_gate_crossouts(&slots, &acc0.root(), 0, &[w]);
+        assert_eq!(r.err(), Some("gate crossout fold: the insert slot is not the next free leaf"));
     }
 
     #[test]
