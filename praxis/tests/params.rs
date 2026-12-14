@@ -32,7 +32,7 @@ const UNKNOWNS: u64 = 946_277;
 const JR: u64 = 8;
 /// the same encoding's remainder shape: nu points per remainder constraint and n_c such constraints, which give the QAP
 /// degree D = nu n_c + N + 2 (paper, proof of Lemma B.4). They reproduce the measured lock of 2026-12-12
-/// (praxis-notes run/bls12-port/full3.log): 366,351,642 G1 and 125,259,338 G2 elements at K1 = 192, K2 = 11.
+/// (a full-size run): 366,351,642 G1 and 125,259,338 G2 elements at K1 = 192, K2 = 11.
 const NU: u64 = 2048;
 const NC: u64 = 4408;
 
