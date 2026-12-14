@@ -18,7 +18,7 @@
 
 use crate::gate_stream::read_each;
 use crate::{
-    bridge_burn_id, btc_note_leaf, btc_note_leaf_bound, from_affine_xy, keccak_merkle_verify, kn, pedersen_commit_xy,
+    be_lt, bridge_burn_id, btc_note_leaf, btc_note_leaf_bound, from_affine_xy, keccak_merkle_verify, kn, pedersen_commit_xy,
     utxo_membership, BURN_SOURCE_REFLECTED,
 };
 
@@ -34,6 +34,12 @@ pub const MINT_VERSION: u16 = 1;
 pub fn memo_hash(memo: &[u8]) -> [u8; 32] {
     crate::keccak_bytes(memo)
 }
+
+/// The BLS12-381 scalar field order R (big-endian): every pool note's `inner` must be below it.
+pub const BLS12_381_R: [u8; 32] = [
+    0x73, 0xed, 0xa7, 0x53, 0x29, 0x9d, 0x7d, 0x48, 0x33, 0x39, 0xd8, 0x08, 0x09, 0xa1, 0xd8, 0x05, 0x53, 0xbd, 0xa4, 0x02, 0xff, 0xfe, 0x5b, 0xfe,
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01,
+];
 
 /// The destination commitment a burner puts in the 0x2B envelope for a mint into pool v2. It pins the pool note's secret
 /// commitment (`inner`, a field element the pool re-checks), the units delivered and the memo hash, so the relay fee
@@ -102,6 +108,11 @@ pub fn verify_mint(
     }
     if w.units_out == 0 {
         return Err("mint: zero units out");
+    }
+    // The pool's `shield` hashes `inner` into the note and refuses anything >= R, which would revert the whole mint
+    // batch: a burn that pinned such a value can never be paid out, so it is refused here, before it is proven.
+    if !be_lt(&w.inner, &BLS12_381_R) {
+        return Err("mint: inner is not a BLS12-381 scalar field element (>= R)");
     }
     if w.units_out > w.total_units {
         return Err("mint: units out exceeds the note's value (negative fee)");
@@ -317,6 +328,11 @@ mod tests {
 
     /// Like `world`, with the units each burn pins chosen by the caller (to exercise a burn set that pins a bad amount).
     fn world_with(n: usize, bound: u8, units_out: impl Fn(usize) -> u64) -> World {
+        world_full(n, bound, units_out, |i| [0x40 + i as u8; 32])
+    }
+
+    /// Like `world_with`, with the pool-note commitment each burn pins chosen by the caller too.
+    fn world_full(n: usize, bound: u8, units_out: impl Fn(usize) -> u64, inner: impl Fn(usize) -> [u8; 32]) -> World {
         let mut ws: Vec<MintWitness> = Vec::new();
         let mut leaves: Vec<[u8; 32]> = Vec::new();
         for i in 0..n {
@@ -329,7 +345,7 @@ mod tests {
             leaves.push(leaf);
             ws.push(MintWitness {
                 spent_txid: txid, spent_vout: 0, asset: ASSET, cx, cy, auth_key: AUTH, bound, target: CB,
-                total_units: total, blinding, units_out: units_out(i), inner: [0x40 + i as u8; 32], memo_hash: memo_hash(&memo_of(i)), fee_to: fee_to_of(i),
+                total_units: total, blinding, units_out: units_out(i), inner: inner(i), memo_hash: memo_hash(&memo_of(i)), fee_to: fee_to_of(i),
                 note_index: i as u64, note_path: vec![], burn_next: [0; 32], burn_index: 0, burn_path: vec![],
             });
         }
@@ -469,6 +485,22 @@ mod tests {
         let w = world(1, 0);
         assert!(check(&w, |x| x.target = [0xdd; 32]).is_err());
         assert!(verify_mint(&[0xdd; 32], &w.burn_root, &w.pool_root, &w.ws[0]).is_err(), "and the gate's own binding is what the guest compares to");
+    }
+
+    #[test]
+    fn refuses_a_burn_that_pinned_an_inner_the_pool_could_not_hash() {
+        // the burn set really pins this inner, so only the field check can refuse it
+        let at_r = world_full(1, 0, |i| 900 + i as u64, |_| BLS12_381_R);
+        let err = verify_mint(&CB, &at_r.burn_root, &at_r.pool_root, &at_r.ws[0]).unwrap_err();
+        assert!(err.contains("BLS12-381"), "{err}");
+        let mut below = BLS12_381_R;
+        below[31] -= 1; // R - 1 is the largest field element
+        let ok = world_full(1, 0, |i| 900 + i as u64, |_| below);
+        verify_mint(&CB, &ok.burn_root, &ok.pool_root, &ok.ws[0]).expect("R - 1 is a field element");
+        let mut over = BLS12_381_R;
+        over[0] = 0xff;
+        let big = world_full(1, 0, |i| 900 + i as u64, |_| over);
+        assert!(verify_mint(&CB, &big.burn_root, &big.pool_root, &big.ws[0]).is_err());
     }
 
     #[test]
