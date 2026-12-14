@@ -1,7 +1,7 @@
 #!/bin/bash
-# runs ON the spare box, detached, only under /root/v21. No credentials are used or stored.
+# runs ON the spare box, detached, only under $BOX_WORK (default /root/work). No credentials are used or stored.
 set -x
-W=/root/v21; T=$W/tools; mkdir -p $T/bin $W/log; cd $W
+W=${BOX_WORK:-/root/work}; T=$W/tools; mkdir -p $T/bin $W/log; cd $W
 export PATH=$T/bin:$HOME/.cargo/bin:$PATH
 if [ ! -x $T/bin/anvil ]; then
   curl -sL -o $T/foundry.tgz https://github.com/foundry-rs/foundry/releases/download/v1.10.1/foundry_v1.10.1_linux_amd64.tar.gz && tar xzf $T/foundry.tgz -C $T/bin && rm $T/foundry.tgz

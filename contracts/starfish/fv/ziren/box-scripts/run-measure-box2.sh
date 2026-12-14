@@ -1,7 +1,7 @@
 #!/bin/bash
-# ON the spare box, only under /root/v21: measure.py (the generator's own gas measurement) on one build over a fresh capped-Osaka anvil.
+# ON the spare box, only under $BOX_WORK (default /root/work): measure.py (the generator's own gas measurement) on one build over a fresh capped-Osaka anvil.
 # usage: run-measure-box2.sh OPDIR BUILD FIXTURES OUT PORT [extra measure.py args]
-W=/root/v21
+W=${BOX_WORK:-/root/work}
 export PATH=$W/tools/bin:$PATH PYTHONDONTWRITEBYTECODE=1
 OP=$1; B=$2; FX=$3; OUT=$4; PORT=$5; shift 5
 mkdir -p $(dirname $OUT)

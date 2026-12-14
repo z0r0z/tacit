@@ -1,7 +1,7 @@
 #!/bin/bash
-# ON the spare box, detached, only under /root/v21: build the OPSuccinct exporter in $1 (a generator tree whose Cargo.toml points at a Ziren source tree) into target dir $2.
+# ON the spare box, detached, only under $BOX_WORK (default /root/work): build the OPSuccinct exporter in $1 (a generator tree whose Cargo.toml points at a Ziren source tree) into target dir $2.
 set -x
-W=/root/v21; OPD=$1; TGT=$2
+W=${BOX_WORK:-/root/work}; OPD=$1; TGT=$2
 export PATH=/usr/local/go/bin:/root/.cargo/bin:$PATH CARGO_HOME=$W/cargo-home RUSTUP_HOME=/root/.rustup RUSTUP_TOOLCHAIN=nightly-2026-09-17 CARGO_TARGET_DIR=$TGT CARGO_BUILD_JOBS=${JOBS:-8}
 cd $OPD
 date -u +%T

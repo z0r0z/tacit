@@ -1,6 +1,6 @@
 #!/bin/bash
-# ON the spare box, detached, only under /root/v21: wait for the p2a leg (pin + #623 + #624) to finish, then resume the paused control legs at low priority and run the quick pipeline (replay, compile-machine, build, measure) and the repo's own entry flow.
-W=/root/v21
+# ON the spare box, detached, only under $BOX_WORK (default /root/work): wait for the p2a leg (pin + #623 + #624) to finish, then resume the paused control legs at low priority and run the quick pipeline (replay, compile-machine, build, measure) and the repo's own entry flow.
+W=${BOX_WORK:-/root/work}
 while ! grep -q "LEG-DONE p2a" $W/log-run-p2a.txt 2>/dev/null; do sleep 3; done
 date -u +%T; echo "p2a leg done"
 for p in 9320 9318; do

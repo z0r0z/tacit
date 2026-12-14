@@ -1,6 +1,6 @@
 #!/bin/bash
-# ON the spare box, only under /root/v21: honest flow on a fresh anvil (no steps tracing), then fv/ziren/frontrun.py, over build $1 and fixture $2.
-W=/root/v21; B=$1; FX=$2; PORT=$3; WORK=$4
+# ON the spare box, only under $BOX_WORK (default /root/work): honest flow on a fresh anvil (no steps tracing), then fv/ziren/frontrun.py, over build $1 and fixture $2.
+W=${BOX_WORK:-/root/work}; B=$1; FX=$2; PORT=$3; WORK=$4
 export PATH=$W/tools/bin:$PATH PYTHONDONTWRITEBYTECODE=1 GEN=$W/ops-624/contracts/ziren-shrink-verifier/native
 . $W/venv/bin/activate
 mkdir -p $WORK; rm -rf $WORK/build; cp -r $B $WORK/build

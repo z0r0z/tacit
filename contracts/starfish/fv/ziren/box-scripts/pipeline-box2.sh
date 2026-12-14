@@ -1,9 +1,9 @@
 #!/bin/bash
-# ON the spare box, detached, only under /root/v21: shrink dir -> exporter replay -> compile-machine -> build-native (two-step) -> measure.
+# ON the spare box, detached, only under $BOX_WORK (default /root/work): shrink dir -> exporter replay -> compile-machine -> build-native (two-step) -> measure.
 # usage: pipeline-box2.sh NAME SHRINKDIR EXPORTER OPDIR PORT [extra compile.py args, one quoted string]
 # env: REUSE_FX=<existing fixture dir> skips export/compile-machine; CACHE=<compiler-cache dir to start from>
 set -x
-W=/root/v21; N=$1; REC=$2; EXP=$3; OP=$4; PORT=$5; EXTRA=${6:-}
+W=${BOX_WORK:-/root/work}; N=$1; REC=$2; EXP=$3; OP=$4; PORT=$5; EXTRA=${6:-}
 export PATH=$W/tools/bin:$PATH PYTHONDONTWRITEBYTECODE=1
 PY=$W/venv/bin/python3
 D=$W/runs/$N; rm -rf $D; mkdir -p $D $D/build

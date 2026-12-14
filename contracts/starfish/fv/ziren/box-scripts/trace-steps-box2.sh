@@ -1,6 +1,6 @@
 #!/bin/bash
-# ON the spare box, only under /root/v21: honest flow of build $1 / fixture $2 / generator $3 on a fresh anvil (no steps tracing), then the call tree gas of every transaction (callTracer).
-W=/root/v21; B=$1; FX=$2; OP=$3; PORT=$4; OUT=$5
+# ON the spare box, only under $BOX_WORK (default /root/work): honest flow of build $1 / fixture $2 / generator $3 on a fresh anvil (no steps tracing), then the call tree gas of every transaction (callTracer).
+W=${BOX_WORK:-/root/work}; B=$1; FX=$2; OP=$3; PORT=$4; OUT=$5
 export PATH=$W/tools/bin:$PATH PYTHONDONTWRITEBYTECODE=1
 mkdir -p $OUT
 nice -n 15 anvil --hardfork osaka --enable-tx-gas-limit --port $PORT --gas-limit 2000000000 --code-size-limit 10000000 --no-request-size-limit > $OUT/anvil.log 2>&1 & AP=$!

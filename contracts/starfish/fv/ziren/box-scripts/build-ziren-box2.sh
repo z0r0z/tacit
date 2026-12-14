@@ -1,8 +1,8 @@
 #!/bin/bash
-# ON the spare box, detached, only under /root/v21: build the Ziren examples of the source tree $SRC (default /root/v21/src) as variant $1.
+# ON the spare box, detached, only under $BOX_WORK (default /root/work): build the Ziren examples of the source tree $SRC (default $BOX_WORK/src) as variant $1.
 # usage: build-ziren-box2.sh VARIANT [extra cargo args]
 set -x
-W=/root/v21; VAR=$1; shift
+W=${BOX_WORK:-/root/work}; VAR=$1; shift
 SRC=${SRC:-$W/src}
 export PATH=/usr/local/go/bin:/root/.cargo/bin:$PATH CARGO_HOME=$W/cargo-home RUSTUP_HOME=/root/.rustup RUSTUP_TOOLCHAIN=nightly-2026-09-17 CARGO_TARGET_DIR=$W/target CARGO_BUILD_JOBS=${JOBS:-24}
 mkdir -p $CARGO_HOME $W/bin/$VAR
