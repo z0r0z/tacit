@@ -1,0 +1,25 @@
+# Pool S mint guest: proves the burns BridgeGate.bridgeMint releases escrow for.
+# Secp256k1 + keccak only (a Pedersen opening and two Merkle memberships): no BN254, no recursion, no ABI crate
+# (the public values are encoded by `cxfer_core::gate_mint::encode_mint_pv`, which a Foundry test decodes with the gate's struct).
+# NOT COMPILED in the session that wrote it: the SP1 crates are not available offline there.
+[package]
+name = "pool-s-mint-program"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "pool_s_mint"
+path = "src/main.rs"
+
+[dependencies]
+sp1-zkvm = "6.2"
+cxfer-core = { path = "../cxfer-core" }
+
+[workspace]
+
+[profile.release]
+overflow-checks = true
+
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.8-sp1-6.2.0" }
+k256 = { git = "https://github.com/sp1-patches/elliptic-curves", package = "k256", tag = "patch-k256-13.4-sp1-6.2.0" }

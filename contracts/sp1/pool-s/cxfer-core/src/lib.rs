@@ -28,6 +28,7 @@ pub mod burn_deposit;
 pub mod eth_reflection;
 pub mod gate_reflection;
 pub mod gate_scan;
+pub mod gate_mint;
 // `sigma` is a TEST-ONLY reference mirror of the cross-curve (secp↔BabyJubJub) sigma verifier. The LIVE,
 // VKEY-pinned verifier is `babyjubjub::verify_xcurve` (the sole production caller is swap_batch.rs); this
 // num_bigint reimplementation is kept only for its independent KAT vectors and is gated `#[cfg(test)]` so it
