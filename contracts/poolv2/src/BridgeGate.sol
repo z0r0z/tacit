@@ -122,7 +122,7 @@ contract BridgeGate {
 
     /// 0: claimId -> destCommitment (the storage anchor the reflection proves).
     mapping(bytes32 => bytes32) public crossOutCommitment;
-    /// 1: claimId -> units crossed out (the Bitcoin note's value; its commitment must be units * G).
+    /// 1: claimId -> units crossed out (the Bitcoin note's value; its commitment must be units * H).
     mapping(bytes32 => uint64) public crossOutUnits;
     /// 2: index -> claimId (enumerable log the reflection folds contiguously).
     mapping(uint256 => bytes32) public crossOutAt;
