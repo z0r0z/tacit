@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use sp1_helios_primitives::types::ProofInputs;
 use tree_hash::TreeHash;
 
-use cxfer_core::gate_reflection::{fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot};
+use cxfer_core::gate_reflection::{
+    check_finalized_head, fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot,
+};
 
 sol! {
     /// Public values: the gate's cross-out set @ a finalized Ethereum slot. The Bitcoin reflection guest
@@ -189,8 +191,11 @@ pub fn main() {
     // already-finalized slot must retry with a fresher finality update. That is the correct trade —
     // the contract's resume-digest chain already handles freshness, and it never needed this to be
     // the mechanism.
-    assert!(head > prev_head, "finalized head did not advance (bootstrap header must be replaced)");
-    assert!(head % 32 == 0, "new head is not a checkpoint slot");
+    //
+    // Nothing requires `head % 32 == 0`: the finalized checkpoint of an epoch whose boundary slot was missed names the
+    // latest block BEFORE the boundary, a genuine finalized header with `head % 32 != 0`. The light client already
+    // authenticated the header (sync-committee signature + SSZ finality branch); see `check_finalized_head`.
+    check_finalized_head(prev_head, head).expect("eth-reflection: finalized head");
 
     let execution = store.finalized_header.execution().expect("execution payload missing");
     let exec_state_root: B256 = *execution.state_root();

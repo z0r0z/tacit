@@ -85,6 +85,23 @@ pub fn gate_eth_refl_genesis_digest(gate: &[u8]) -> [u8; 32] {
     gate_eth_refl_digest(gate, &crate::imt_empty_root(), 0)
 }
 
+/// Whether the light client's finalized head is one the eth-reflection guest may read state from: it must lie STRICTLY past
+/// `prev_head`, the slot of the header the (witnessed) resumed store started with.
+///
+/// That is the whole requirement, and it is a safety one: the resumed store is raw input whose header's execution payload is
+/// not proven, so the header the proof reads its execution state root from has to be one the light client REPLACED with an
+/// authenticated one. The head is NOT required to be an epoch-boundary slot: the finalized checkpoint names the latest block
+/// at or before slot `32 * epoch`, so when the boundary slot itself was missed the finalized header sits below it
+/// (`head % 32 != 0`) and is just as final. The sync-committee signature and the SSZ finality branch (verified by the
+/// light client) are what authenticate it, not its slot arithmetic; a `head % 32 == 0` check adds no soundness and only
+/// rejects genuine finalized checkpoints.
+pub fn check_finalized_head(prev_head: u64, head: u64) -> Result<(), &'static str> {
+    if head <= prev_head {
+        return Err("finalized head did not advance (bootstrap header must be replaced)");
+    }
+    Ok(())
+}
+
 /// Folds the gate's proven cross-out slots into the cross-out IMT.
 ///
 /// `slots` is EVERY proven slot of the gate this cycle. They must be exactly: the count slot (freshness anchor), and for each
@@ -163,6 +180,21 @@ pub fn fold_gate_crossouts(
 mod tests {
     use super::*;
     use crate::{imt_leaf, keccak_zeros, ImtAccumulator, KECCAK_TREE_DEPTH};
+
+    #[test]
+    fn a_finalized_head_on_a_missed_epoch_boundary_is_admitted_but_one_that_did_not_advance_is_not() {
+        let prev = 15_228_928u64; // an epoch-boundary slot
+        // a missed boundary: the finalized checkpoint of epoch E names the last block before slot 32E
+        let boundary = 15_300_000u64;
+        assert_eq!(boundary % 32, 0);
+        assert_eq!(check_finalized_head(prev, boundary - 1), Ok(()), "a finalized header below a missed boundary slot");
+        assert_eq!(check_finalized_head(prev, boundary), Ok(()));
+        assert_eq!(check_finalized_head(prev, prev + 1), Ok(()), "any strictly later slot");
+        // the safety gate stays: the resumed header (or an earlier one) is never the source of the execution root
+        assert!(check_finalized_head(prev, prev).is_err(), "no advance: the bootstrap header would survive");
+        assert!(check_finalized_head(prev, prev - 1).is_err());
+        assert!(check_finalized_head(0, 0).is_err());
+    }
 
     fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
         let zeros = keccak_zeros();
