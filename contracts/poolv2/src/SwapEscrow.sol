@@ -27,6 +27,13 @@ import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 ///         both legs. So a shield that fails (a wrong memo, too little gas) leaves the funds owed to that
 ///         side: `settle` (anyone) shields them later, or that side's fallback address takes them with `withdraw`.
 ///
+///         An adaptor lock names T by the 160-bit address of the point, so the lock itself resists collisions only to 80 bits.
+///         In a BTC -> ETH swap the initiator picks T for the Bitcoin leg and the other side locks this leg to the address of
+///         that T: an initiator who spent about 2^80 work could find t1 != t2 with the same address, lock the Bitcoin leg to
+///         t2·G, claim here by revealing t1, and leave the other side holding a secret that does not open the Bitcoin leg.
+///         A wallet that cannot accept 80 bits uses the SHA-256 hash lock instead (128-bit collision resistance), at the cost
+///         of the same H showing on both chains. The escrow cannot lift this: Terms carries only the address.
+///
 ///         Protocol (the escrow cannot check it), in either order; the leg locked first always has the longer timelock.
 ///         BTC -> ETH: the party who knows t locks the Bitcoin leg first; the other side checks it and then locks this leg
 ///         with a `deadline` well before that timelock ends, so that after a claim there is time to spend the Bitcoin
@@ -168,7 +175,7 @@ contract SwapEscrow {
         (uint8 kind, Terms memory terms) = abi.decode(t.exitData, (uint8, Terms));
         if (kind != ESCROW_LOCK) revert BadKind();
         if (
-            terms.asset != t.asset || terms.units != t.exit
+            terms.asset != t.asset || terms.units != t.exit || terms.units == 0
                 || (terms.adaptor == address(0)) == (terms.hashlock == bytes32(0)) || terms.deadline <= block.timestamp || terms.claimFallback == address(0)
                 || terms.refundFallback == address(0) || terms.claimInner >= pool.R() || terms.refundInner >= pool.R()
         ) revert BadTerms();
