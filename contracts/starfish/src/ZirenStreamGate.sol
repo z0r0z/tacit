@@ -23,7 +23,6 @@ contract ZirenStreamGate {
     IZirenStream public immutable SHRINK;
 
     error AlreadyVerified();
-    error WrongBlock();
 
     constructor(IBlocksCheck blocks, IZirenStream shrink) {
         BLOCKS = blocks;
@@ -38,11 +37,12 @@ contract ZirenStreamGate {
         return SHRINK.begin(chunk, digest);
     }
 
-    /// @notice `SHRINK.step(index, state, chunk)` for the block `publicValues` (whose digest is the state's first word), if it could
-    ///         still land from the caller.
+    /// @notice `SHRINK.step(index, state, chunk)` for the block `publicValues` (whose digest `begin` named), if it could still land from
+    ///         the caller. The state is the entry's own to read (its layout is the entry's, and the gate does not look at it): the entry
+    ///         takes a step only for a state it recorded for a digest, so `publicValues` here only says which block's landing to check,
+    ///         and a leader that names another block than the one it streams has only checked the wrong block.
     function step(bytes calldata publicValues, uint256 index, bytes calldata state, bytes calldata chunk) external returns (bytes memory) {
         BLOCKS.check(msg.sender, publicValues);
-        if (state.length < 32 || bytes32(state[:32]) != sha256(publicValues)) revert WrongBlock();
         return SHRINK.step(index, state, chunk);
     }
 }

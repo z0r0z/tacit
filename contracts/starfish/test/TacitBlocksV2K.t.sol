@@ -143,7 +143,7 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
     }
 
     /// The whole path: the gate's calls record the proof, `land` takes the block with the hash leg being the real leg over the
-    /// entry, and the gate refuses what the entry has verified already, and a state of another block.
+    /// entry, and the gate refuses what the entry has verified already.
     function test_theGatedStreamLandsThroughTheRealLeg() public {
         ZirenBlockVerifier leg = new ZirenBlockVerifier(IZirenProofVerifier(address(stub)));
         address[] memory set = new address[](2);
@@ -160,12 +160,6 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         assertTrue(stub.verify("", sha256(words)));
         vm.expectRevert(ZirenStreamGate.AlreadyVerified.selector);
         g2.begin(words, hex"aa");
-        // a state of another block is not this block's to step
-        Blk memory b2 = _still();
-        b2.feeTo = bob;
-        bytes memory words2 = _words(b2);
-        vm.expectRevert(ZirenStreamGate.WrongBlock.selector);
-        g2.step(words2, 0, s0, hex"bb");
         // the hash leg is satisfied by what the entry recorded; the other leg is the stub's
         bytes[] memory proofs = new bytes[](2);
         proofs[0] = "";
