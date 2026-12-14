@@ -28,7 +28,8 @@ struct Call {
 /// @notice What an exit to `escrowOf(intent)` does once it has landed. The exit pays `amount` base units of `asset` (one of the core's
 ///         assets) to the escrow. `execute` pays `bounty` of it to whoever calls it, runs `calls` in order from the escrow, sends the
 ///         escrow's whole balance of each `outTokens[i]` (zero: ETH), at least `minOuts[i]`, to `to`, and what is left of the exit's
-///         asset to `refund`. Until `deadline` anyone may run it; after it anyone may send what the escrow holds to `refund`. `nonce`
+///         asset to `refund`. Until `deadline` anyone may run it; after it anyone may send what the escrow holds to `refund`
+///         (before it too, when the escrow holds less of the exit's asset than `amount`, which no run can use). `nonce`
 ///         tells two otherwise equal intents apart: a wallet picks it at random.
 struct Intent {
     bytes32 asset;
@@ -61,7 +62,7 @@ struct Intent {
 ///         stay in the escrow, to be run again until the deadline. After it, `refund` sends the escrow's balance of any token to
 ///         `intent.refund`, as often as something is there.
 ///
-///         The calls may go anywhere but the core, this router and the escrow itself. Pointing `to` and `refund` at the user's own
+///         The calls may go anywhere but the core, this router, the escrow itself and the zero address. Pointing `to` and `refund` at the user's own
 ///         deposit box (`TacitV2Boxes.boxOf`) puts a swap's output back into the pool through the box's `Complete`.
 ///
 ///         What an observer learns is public: the intent's calls, outputs, recipient and executor, and the exit's exact amount. This is
@@ -142,14 +143,19 @@ contract TacitV2Calls {
 
     /// @notice Anyone may send it, once the intent's deadline has passed: sends the escrow's whole balance of `token` (zero: ETH) to
     ///         `intent.refund` (with what the core has credited the escrow first, when `token` is the exit's asset), without running
-    ///         the calls. It works again whenever something more has come in.
+    ///         the calls. It works again whenever something more has come in. It works at any time, deadline or no, for the exit's
+    ///         own token while the escrow holds less of it than `intent.amount` (once the core's credit is pulled): then `execute`
+    ///         cannot run (an exit that paid a unit short, since the pool moved between the wallet's quote and the block), and the
+    ///         funds need not wait for the deadline. An intent whose `asset` is none of the core's can still be refunded (it can only
+    ///         be run never): a refund asks the core about the asset only when it is one.
     function refund(Intent calldata intent, address token) external nonReentrant {
-        if (block.timestamp <= intent.deadline) revert NotExpired();
         _checkAddress(intent.refund);
         bytes32 salt = _salt(intent);
         address box = _boxAt(salt);
-        if (token == CORE.tokenOf(intent.asset)) _pull(intent.asset, box);
+        bool exitToken = intent.asset != 0 && uint256(intent.asset) <= ASSETS && token == CORE.tokenOf(intent.asset);
+        if (exitToken) _pull(intent.asset, box);
         uint256 amount = _balanceOf(token, box);
+        if (block.timestamp <= intent.deadline && !(exitToken && amount < intent.amount)) revert NotExpired();
         if (amount == 0) revert NothingToRefund();
         if (box.code.length == 0) LibClone.cloneDeterministic_PUSH0(BOX_IMPL, salt);
         TacitV2CallBox(payable(box)).release(token, intent.refund, amount);
@@ -214,14 +220,15 @@ contract TacitV2CallBox {
 
     /// @notice Runs an intent from this escrow's funds: the bounty to the keeper, the calls in order, each output's whole balance to
     ///         `c.to` (at least its floor), and what is left of the exit's asset (`token`) to `c.refund`. Only the router, which has
-    ///         checked the escrow holds the amount. A call to the core, the router or this escrow is refused.
+    ///         checked the escrow holds the amount. A call to the core, the router, this escrow or the zero address (where a call with value
+    ///         burns it) is refused.
     function run(Intent calldata c, address token, address keeper) external {
         if (msg.sender != ROUTER) revert NotRouter();
         _send(token, keeper, c.bounty);
         for (uint256 i; i < c.calls.length; ++i) {
             Call calldata k = c.calls[i];
             address target = k.target;
-            if (target == CORE || target == ROUTER || target == address(this)) revert BadTarget();
+            if (target == address(0) || target == CORE || target == ROUTER || target == address(this)) revert BadTarget();
             bool moves = k.token != address(0) && k.amount != 0;
             if (moves) {
                 if (k.push) SafeTransferLib.safeTransfer(k.token, target, k.amount);

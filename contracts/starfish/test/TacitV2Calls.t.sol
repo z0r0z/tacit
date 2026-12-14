@@ -43,20 +43,28 @@ contract CallsToken {
 /// The part of the core the router reads: assets 1 to 4 (ETH, TAC, DAI, wstETH), what an exit credited and the pull of it.
 contract CallsCoreMock {
     uint256 public constant ASSETS = 4;
-    mapping(bytes32 => address) public tokenOf;
+    mapping(bytes32 => address) internal tokens;
     mapping(bytes32 => mapping(address => uint256)) public owed;
     uint256 public pulls;
 
+    error BadAsset(bytes32 asset);
+
     constructor(address tac, address dai, address wst) {
-        tokenOf[bytes32(uint256(2))] = tac;
-        tokenOf[bytes32(uint256(3))] = dai;
-        tokenOf[bytes32(uint256(4))] = wst;
+        tokens[bytes32(uint256(2))] = tac;
+        tokens[bytes32(uint256(3))] = dai;
+        tokens[bytes32(uint256(4))] = wst;
+    }
+
+    /// As the core's: an asset it has not is an error, never a token.
+    function tokenOf(bytes32 asset) public view returns (address) {
+        if (asset == 0 || uint256(asset) > ASSETS) revert BadAsset(asset);
+        return tokens[asset];
     }
 
     receive() external payable {}
 
     function setToken(bytes32 asset, address t) external {
-        tokenOf[asset] = t;
+        tokens[asset] = t;
     }
 
     /// An exit the core credited `to` (the test funds the core with it).
@@ -69,7 +77,7 @@ contract CallsCoreMock {
         require(a != 0, "nothing owed");
         owed[asset][to] = 0;
         ++pulls;
-        address t = tokenOf[asset];
+        address t = tokens[asset];
         if (t == address(0)) SafeTransferLib.safeTransferETH(to, a);
         else SafeTransferLib.safeTransfer(t, to, a);
     }
@@ -554,6 +562,33 @@ contract TacitV2CallsTest is CallsBase {
         router.execute(i); // an empty call to another escrow is just a call to an address
     }
 
+    /// A call to the zero address with value would burn the ETH (and one with a token pushed, send it nowhere): it is no target, with or
+    /// without value, and the funds stay.
+    function test_theZeroAddressIsNotATarget() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(address(0), 0.5 ether, ""));
+        _push(i);
+        address box = router.escrowOf(i);
+        vm.expectRevert(TacitV2CallBox.BadTarget.selector);
+        router.execute(i);
+        assertEq(box.balance, 1 ether, "nothing burnt");
+        assertEq(address(0).balance, 0);
+        i.calls = _calls(_call(address(0), 0, "")); // another escrow: fund it
+        _push(i);
+        vm.expectRevert(TacitV2CallBox.BadTarget.selector);
+        router.execute(i);
+        Call memory k = _call(address(0), 0, "");
+        k.token = address(dai);
+        k.amount = 1e18;
+        k.push = true;
+        Intent memory j = _intent(DAI, 10e18);
+        j.calls = _calls(k);
+        _push(j);
+        vm.expectRevert(TacitV2CallBox.BadTarget.selector);
+        router.execute(j);
+        assertEq(dai.balanceOf(address(0)), 0, "no token pushed to the zero address");
+    }
+
     function test_aFailingCallRevertsWholeWithItsOwnReasonAndTheFundsStay() public {
         Intent memory i = _intent(ETH, 1 ether);
         i.bounty = 0.1 ether;
@@ -670,6 +705,89 @@ contract TacitV2CallsTest is CallsBase {
         vm.deal(box, 3 wei);
         router.refund(i, address(0));
         assertEq(other.balance, 3);
+    }
+
+    /// An intent whose `asset` is none of the core's (a wallet's mistake: no exit pays one) cannot run, and what its escrow holds (a
+    /// payment sent to the address, what an exit of a real asset paid it) is still refunded: the refund never asks the core for the token
+    /// of an asset it has not (the core's `tokenOf` reverts for it).
+    function test_anIntentWithABadAssetIsStillRefunded() public {
+        bytes32[3] memory bad = [bytes32(0), bytes32(uint256(5)), bytes32(type(uint256).max)];
+        for (uint256 n; n < 3; ++n) {
+            Intent memory i = _intent(bad[n], 1 ether);
+            i.deadline = uint64(vm.getBlockTimestamp() + 1 hours); // (the via-IR build may hold block.timestamp from before the warp)
+            i.refund = other;
+            address box = router.escrowOf(i);
+            vm.deal(box, 1 ether);
+            dai.mint(box, 7e18);
+            vm.expectRevert(TacitV2Calls.BadIntent.selector);
+            router.execute(i);
+            vm.expectRevert(TacitV2Calls.NotExpired.selector);
+            router.refund(i, address(0)); // no asset, no exit token: the deadline is the only way
+            vm.warp(i.deadline + 1);
+            uint256 ethBefore = other.balance;
+            uint256 daiBefore = dai.balanceOf(other);
+            router.refund(i, address(0));
+            router.refund(i, address(dai));
+            assertEq(other.balance - ethBefore, 1 ether);
+            assertEq(dai.balanceOf(other) - daiBefore, 7e18);
+        }
+    }
+
+    /// An exit that paid a unit short of the intent's amount (the pool moved between the wallet's quote and the block) leaves the intent
+    /// unrunnable: the refund of the exit's token does not wait for the deadline then, pushed or credited. An escrow that holds the amount
+    /// still waits, and so does any other token.
+    function test_aShortExitIsRefundedAtOnceAndAFundedEscrowWaits() public {
+        Intent memory i = _intent(DAI, 100e18);
+        i.refund = other;
+        address box = router.escrowOf(i);
+        // nothing paid yet: nothing to send
+        vm.expectRevert(TacitV2Calls.NothingToRefund.selector);
+        router.refund(i, address(dai));
+        // an exit that paid 1 short, pushed
+        dai.mint(box, 100e18 - 1);
+        vm.expectRevert(TacitV2Calls.NotFunded.selector);
+        router.execute(i);
+        out.mint(box, 5);
+        vm.expectRevert(TacitV2Calls.NotExpired.selector);
+        router.refund(i, address(out)); // another token waits for the deadline
+        assertLt(block.timestamp, i.deadline);
+        router.refund(i, address(dai));
+        assertEq(dai.balanceOf(other), 100e18 - 1);
+        assertEq(dai.balanceOf(box), 0);
+        // the same, credited and not pushed: the refund pulls it first
+        Intent memory j = _intent(DAI, 100e18);
+        j.refund = other;
+        j.nonce = 2;
+        core.credit(DAI, router.escrowOf(j), 100e18 - 1);
+        router.refund(j, address(dai));
+        assertEq(dai.balanceOf(other), 2 * (100e18 - 1));
+        // an escrow that holds the amount is the run's until the deadline, whoever asks, pushed or credited
+        Intent memory k = _intent(DAI, 100e18);
+        k.nonce = 3;
+        _push(k);
+        vm.expectRevert(TacitV2Calls.NotExpired.selector);
+        router.refund(k, address(dai));
+        Intent memory m = _intent(DAI, 100e18);
+        m.nonce = 4;
+        core.credit(DAI, router.escrowOf(m), 100e18);
+        vm.expectRevert(TacitV2Calls.NotExpired.selector);
+        router.refund(m, address(dai)); // the credit is pulled, found whole, and the refund reverts with the pull
+        assertEq(core.owed(DAI, router.escrowOf(m)), 100e18, "still owed: the revert undid the pull");
+        router.execute(m); // and the run takes it
+        assertEq(dai.balanceOf(user), 100e18);
+    }
+
+    /// A refund of a short escrow takes nothing the run could have used: the exit lands in full afterwards, and the intent runs.
+    function test_afterAnEarlyRefundTheFullExitStillRuns() public {
+        Intent memory i = _intent(ETH, 1 ether);
+        i.refund = other;
+        address box = router.escrowOf(i);
+        vm.deal(box, 1 wei); // dust, as a griefer sends
+        router.refund(i, address(0));
+        assertEq(other.balance, 1);
+        _push(i);
+        router.execute(i);
+        assertEq(other.balance, 1 ether + 1, "the run's rest goes to the refund address");
     }
 
     /// A refund of another token does not pull the exit's credit.
