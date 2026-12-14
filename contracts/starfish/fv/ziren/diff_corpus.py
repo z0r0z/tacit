@@ -65,6 +65,9 @@ for k, st in enumerate(S.steps):
     for _, cnt, first in st['hashes']:
         for ix in {first, first + cnt - 1}:
             q = bytearray(pk); q[HOFF(ix) + 31] ^= 1; add(f'edge:step{k}:hash', f'h{ix}', q)
+    if st.get('dfs'):
+        for ix in {st['dfs']['first'], st['dfs']['first'] + st['dfs']['slots'] - 1}:
+            q = bytearray(pk); q[HOFF(ix) + 31] ^= 1; add(f'edge:step{k}:dfs-region', f'h{ix}', q)
     # The field just before and just after each run (owned by begin or another chunk).
     for _, _, nb, first in st['fields']:
         for ix in (first - 1, first + nb // 4):
@@ -103,6 +106,7 @@ for _ in range(40):
 cum_ix = [ix for kind, ix, path in all_slots if kind == 'f' and 'local_cumulative_sum' in path]
 whir_f = [first + j for st in S.steps for _, _, nb, first in st['fields'] for j in range(nb // 4)]
 whir_h = [first + j for st in S.steps for _, cnt, first in st['hashes'] for j in range(cnt)]
+whir_h += [st['dfs']['first'] + j for st in S.steps if st.get('dfs') for j in range(st['dfs']['slots'])]
 def hardened(p, blank):
     """Does the packet, as sent to begin, hold a nonzero slot the hardening refuses?"""
     if any(get_field(p, ix) for ix in cum_ix): return 'local_cumulative_sum'
@@ -127,6 +131,9 @@ for n, (cls, label, p, d, transport, blank) in enumerate(cases):
         c['disagree'] += 1; disagree.append(row)
         if hz and not on and stage == 'begin' and 'InvalidPacket' in str(why) and nv == 'accept':
             row['expected'] = 'hardening: nonzero ' + hz; expected.append(row)
+        elif S.dfs and on and nv != 'accept' and d == dg and S.begin_data(p, d, transport, blank) == data and all(S.chunk(p, k) == S.chunk(pk, k) for k in range(S.n)):
+            # Depth-first transport: a path slot the walk recomputes is not carried, so the sent bytes are the honest proof's.
+            row['expected'] = 'depth-first: path slot not carried, same transported proof as the honest one'; expected.append(row)
         else:
             unexpected.append(row); print('UNEXPECTED DISAGREEMENT', json.dumps(row), flush=True)
     elif on: c['both_accept'] += 1

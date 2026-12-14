@@ -36,10 +36,11 @@ def trace_input(to, data, target):
 
 # 1. Honest segment inputs.
 ok, out = node.call(S.entry, S.begin_data(S.packet, S.digest)); assert ok
-st = S.state_of(out, 0); snap = node.snapshot()
+st = S.begin_state(out); snap = node.snapshot()
 assert int(node.send(S.entry, S.begin_data(S.packet, S.digest))['status'], 16) == 1
 seg_in = []
-for k in range(N):
+seg_in = [trace_input(S.entry, S.begin_data(S.packet, S.digest), whir)] if S.first else []   # a merged build runs segment 0 inside begin
+for k in range(S.first, N):
     data = S.step_data(k, st, S.chunk(S.packet, k))
     seg_in.append(trace_input(S.entry, data, whir))
     ok, out = node.call(S.entry, data); assert ok
@@ -54,7 +55,7 @@ assert all(o[0] for o in honest_out), honest_out
 
 # 2. Tampered inputs. Segment input: selector, offset, closing, length, context (L, padded), k, resume bytes.
 CTX = 100; padded = (L + 31) // 32 * 32
-tampers = []
+tampers = []; dfs_cands = []
 for k, stp in enumerate(S.steps):
     base = seg_in[k]; cand = []
     for at, _, nb, _ in stp['fields']:
@@ -68,10 +69,28 @@ for k, stp in enumerate(S.steps):
     for at, o, n in stp['carried']:
         for _ in range(3):
             i = at + rng.randrange(n); q = bytearray(base); q[CTX + i] ^= 1 << rng.randrange(8); cand.append((k, f'carried ctx {i}', bytes(q)))
+    dfs = stp.get('dfs')
+    if dfs:
+        # The segment's multiproof region [count][hint words][siblings]: every hint byte, the count, a sample of siblings (flipped, zeroed,
+        # replaced by the next one), the stream shifted by a word. These are always kept (they are not cut to NT).
+        a0 = dfs['at']; hb, hw = dfs['hint_bytes'], dfs['hint_words']; words = int.from_bytes(base[CTX + a0:CTX + a0 + 32], 'big')
+        s0 = a0 + 32 + 32 * hw
+        def put(q, off, data): q[CTX + off:CTX + off + len(data)] = data
+        for delta in (1, -1):
+            q = bytearray(base); put(q, a0, (words + delta).to_bytes(32, 'big')); dfs_cands.append((k, f'dfs count {delta:+d}', bytes(q)))
+        for i in range(hb):
+            q = bytearray(base); q[CTX + a0 + 32 + i] ^= 1 << rng.randrange(8); dfs_cands.append((k, f'dfs hint byte {i}', bytes(q)))
+        for i in rng.sample(range(words), min(words, 120)):
+            q = bytearray(base); q[CTX + s0 + 32 * i + rng.randrange(32)] ^= 1 << rng.randrange(8); dfs_cands.append((k, f'dfs sibling {i} bit', bytes(q)))
+        for i in rng.sample(range(words - 1), min(words - 1, 40)):
+            q = bytearray(base); put(q, s0 + 32 * i, bytes(32)); dfs_cands.append((k, f'dfs sibling {i} zeroed', bytes(q)))
+            q = bytearray(base); put(q, s0 + 32 * i, base[CTX + s0 + 32 * (i + 1):CTX + s0 + 32 * (i + 2)]); dfs_cands.append((k, f'dfs sibling {i} := next', bytes(q)))
+        q = bytearray(base); put(q, s0, base[CTX + s0 + 32:CTX + s0 + 32 * words] + bytes(32)); dfs_cands.append((k, 'dfs stream shifted', bytes(q)))
     R = stp['resume_bytes']
     for _ in range(min(6, R)):
         i = rng.randrange(R); q = bytearray(base); q[CTX + padded + 32 + i] ^= 1 << rng.randrange(8); cand.append((k, f'resume {i}', bytes(q)))
     rng.shuffle(cand); tampers += cand[:NT]
+tampers += dfs_cands
 # Targeted: every literal calldata offset the tail reads, in the segment whose read set holds it; one canonical change (+1 on the
 # LE32 lane there, or a bit flip if it is not a canonical lane) and one non-canonical lane (v + p) each, so every check that reads
 # a fixed offset is reached by an input it must refuse.
@@ -81,6 +100,7 @@ for k, stp in enumerate(S.steps):
     for at, _, n in stp['carried']: reads[k].update(range(at, at + n))
     for at, _, nb, _ in stp['fields']: reads[k].update(range(at, at + nb))
     for at, cnt, _ in stp['hashes']: reads[k].update(range(at, at + 32 * cnt))
+    if stp.get('dfs'): reads[k].update(range(stp['dfs']['at'], stp['dfs']['at'] + 32 * stp['dfs']['slots']))
 for K in sorted({int(x) for x in re.findall(r'calldataload\((\d+)\)', yul_text)}):
     i = K - CTX
     for k in range(N):

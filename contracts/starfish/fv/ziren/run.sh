@@ -13,7 +13,7 @@ export PATH=$FOUNDRY:$PATH PYTHONDONTWRITEBYTECODE=1 GEN=$OP/contracts/ziren-shr
 . "$VENV/bin/activate"
 mkdir -p "$WORK"; rm -rf "$WORK/build"; cp -r "$BUILD" "$WORK/build"
 nice -n 15 anvil --hardfork osaka --enable-tx-gas-limit --port "$PORT" --gas-limit 2000000000 --code-size-limit 10000000 \
-  --no-request-size-limit > "$WORK/anvil.log" 2>&1 & AP=$!
+  --no-request-size-limit --silent > /dev/null 2>&1 & AP=$!   # a verbose node log grows to tens of GB on the long checks
 trap 'kill $AP 2>/dev/null || true' EXIT
 sleep 4
 # Deploys every module and measures the honest flow (streaming build, every transaction at the cap).
@@ -26,6 +26,8 @@ case $what in
   fuzz) nice -n 15 python3 stream_fuzz.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "$WORK/fuzz" "$@" ;;
   mut) nice -n 15 python3 whir_mut.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "${SOLC:?}" "$WORK/mut" "$@" ;;
   wire) nice -n 15 python3 wire_scan.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "$WORK/wire" ;;
+  dfsmut) nice -n 15 python3 dfs_chunk_mut.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "$@" ;;
+  closing) nice -n 15 python3 closing_shape_evm.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" "$@" ;;
   pins) nice -n 15 python3 pins.py "$WORK/build" "$FX" "$WORK/measured.json" "http://127.0.0.1:$PORT" ;;
-  *) echo "diff, fuzz, mut or pins"; exit 2 ;;
+  *) echo "diff, fuzz, mut, wire, dfsmut or pins"; exit 2 ;;
 esac
