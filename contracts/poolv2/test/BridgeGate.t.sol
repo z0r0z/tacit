@@ -904,6 +904,46 @@ contract BridgeGateTest is Test {
         gate.bridgeMint(pv, "", _memos(1));
     }
 
+    // ───────── a dead lane takes no new deposits ─────────
+
+    /// The lane attested once and then stopped (a fork the reflection guest cannot read): after MAX_LANE_STALE blocks `crossOut` refuses new
+    /// value, the burns already attested still mint, and one fresh attestation (anyone's) reopens deposits.
+    function test_crossOutRefusesWhenTheLaneHasStoppedAttesting() public {
+        _out(ETH, 11, 2e8);
+        _attest(1);
+        uint256 last = gate.lastAttestBlock();
+        assertEq(last, block.number);
+        vm.roll(last + gate.MAX_LANE_STALE()); // the last block still inside the bound
+        _out(ETH, 12, 1e8);
+
+        vm.roll(last + gate.MAX_LANE_STALE() + 1);
+        ShieldedPoolV2.Transaction memory t = _tx(ETH, 13, 1e8, DEST);
+        vm.prank(alice);
+        vm.expectRevert(BridgeGate.LaneStale.selector);
+        gate.crossOut(t);
+        assertEq(gate.crossOutCount(), 2);
+        assertFalse(pool.spent(13));
+
+        // an attestation the lane made before it died still mints
+        bytes memory pv = _mintPV(_one(_mint(ethId, keccak256("burn-late"), 1e7, 0, 799)));
+        gate.bridgeMint(pv, "", _memos(1));
+        assertTrue(gate.minted(keccak256("burn-late")));
+
+        // anyone can revive it with a proof: deposits reopen
+        _attestNext(2, keccak256("burn-root-3"));
+        vm.prank(alice);
+        gate.crossOut(t);
+        assertEq(gate.crossOutCount(), 3);
+    }
+
+    /// Until the lane has attested once there is nothing to be stale against: deposits are taken (the lane is new, not dead).
+    function test_crossOutIsOpenBeforeTheFirstAttestation() public {
+        assertEq(gate.lastAttestBlock(), 0);
+        vm.roll(block.number + 10 * gate.MAX_LANE_STALE());
+        _out(ETH, 11, 1e8);
+        assertEq(gate.crossOutCount(), 1);
+    }
+
     // ───────── fee recipient binding ─────────
 
     function _mintFeeTo(bytes32 burnId, uint64 fee, address feeTo) internal view returns (BridgeGate.Mint memory m) {

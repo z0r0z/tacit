@@ -90,6 +90,12 @@ contract BridgeGate {
     uint256 public constant ANCHOR_DWELL = 100;
     /// How far (in Bitcoin blocks, a day) the settled anchor may trail the matured one. Past it a `noteAnchor` pair renews it.
     uint256 public constant ANCHOR_MAX_AGE = 144;
+    /// Ethereum blocks (about two days) after the last attestation past which `crossOut` takes no new deposits. A cross-out only becomes a
+    /// Bitcoin note once an attestation folds it, so a lane that no longer attests (the Ethereum-reflection guest is built on a light client
+    /// that cannot read a consensus fork it was not written for, and the gate cannot be changed) would otherwise keep accepting value it can
+    /// never reflect. Two days outlasts a prover or relay outage and a lagging-lane recovery; and anyone can attest, so a stale lane is
+    /// revived by one proof, never locked. Burns an attestation already recorded still mint (`bridgeMint` needs no new attestation).
+    uint256 public constant MAX_LANE_STALE = 14_400;
 
     // ─────────────────────────── immutables ───────────────────────────
 
@@ -138,6 +144,8 @@ contract BridgeGate {
     /// waits on the canonical chain, so a caller cannot restart its clock.
     bytes32 public pendingAnchor;
     uint64 public pendingSince;
+    /// The Ethereum block of the latest attestation (zero until the first one).
+    uint64 public lastAttestBlock;
 
     bool transient _locked;
 
@@ -174,6 +182,7 @@ contract BridgeGate {
     error BadMemos();
     error BadMemo();
     error ZeroSteps();
+    error LaneStale();
 
     modifier locked() {
         if (_locked) revert Locked();
@@ -237,9 +246,13 @@ contract BridgeGate {
 
     /// @notice Crosses a private balance out to Bitcoin. `t` is an ordinary pool spend with this gate as recipient and
     ///         caller and `exitData = abi.encode(destCommitment)`, so the destination is bound by the proof (a relayer
-    ///         cannot swap it). The exit is held in escrow and recorded; Bitcoin mints a note worth `exit` units.
+    ///         cannot swap it). The exit is held in escrow and recorded; Bitcoin mints a note worth `exit` units. Refused
+    ///         (`LaneStale`) once the lane has attested before but not within MAX_LANE_STALE blocks: a deposit is only worth
+    ///         anything if a later attestation folds it, and a lane that has stopped attesting (for example at a consensus
+    ///         fork the Ethereum-reflection guest cannot read) would hold it for ever. Anyone can attest to reopen it.
     function crossOut(ShieldedPoolV2.Transaction calldata t) external locked returns (bytes32 claimId) {
         if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisGate();
+        if (lastAttestBlock != 0 && block.number > uint256(lastAttestBlock) + MAX_LANE_STALE) revert LaneStale();
         if (t.exit == 0) revert ZeroUnits();
         if (t.exitData.length != 32) revert BadDestination();
         bytes32 destCommitment = abi.decode(t.exitData, (bytes32));
@@ -289,6 +302,7 @@ contract BridgeGate {
         knownBurnRoot[r.bitcoinBurnRoot] = true;
         attestedCrossOutCount = r.crossOutCount;
         knownReflectionDigest = r.newDigest;
+        lastAttestBlock = uint64(block.number);
         emit ReflectionAttested(r.newDigest, r.bitcoinHeight, r.bitcoinTipHash);
         _note(matured);
     }
