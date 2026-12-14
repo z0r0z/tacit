@@ -57,6 +57,7 @@ contract BridgeGate {
         uint64 fee; // units paid to the submitter (pinned by the burner through destCommitment)
         uint256 inner; // the pool note's secret commitment (below R; the pool re-checks)
         bytes32 memoHash; // keccak256 of the pool memo that must travel with the note (the burner pins it through destCommitment)
+        address feeTo; // who is paid `fee` (the burner pins it through destCommitment); zero means whoever submits the mint
     }
 
     struct MintPV {
@@ -439,7 +440,8 @@ contract BridgeGate {
     /// @notice Mints private notes for Bitcoin burns. `memos[i]` is the pool memo for `mints[i]` (empty or MEMO_BYTES) and
     ///         must hash to the `memoHash` the burn committed, so a submitter can neither strip nor swap the memo that
     ///         lets the recipient find and spend the note. Anyone may submit; the proof fixes the destination note and
-    ///         the memo, and the burner fixes the fee.
+    ///         the memo, and the burner fixes the fee and who gets it (`feeTo`, or the submitter when the burner left it
+    ///         zero), so copying a proof from the mempool and sending it first earns the copier nothing.
     function bridgeMint(bytes calldata publicValues, bytes calldata proof, bytes[] calldata memos) external locked {
         SP1_VERIFIER.verifyProof(MINT_VKEY, publicValues, proof);
         MintPV memory p = abi.decode(publicValues, (MintPV));
@@ -470,7 +472,7 @@ contract BridgeGate {
                 token.safeApprove(address(POOL), amount);
                 POOL.shield(asset, m.unitsOut, m.inner, memos[i]);
             }
-            if (m.fee != 0) _pay(token, msg.sender, uint256(m.fee) * unit);
+            if (m.fee != 0) _pay(token, m.feeTo == address(0) ? msg.sender : m.feeTo, uint256(m.fee) * unit);
             emit Minted(m.burnId, m.bridgeId, m.unitsOut, m.fee, m.inner);
         }
     }
