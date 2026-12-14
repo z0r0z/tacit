@@ -22,8 +22,8 @@ Read first:
   tools, JS/anvil tests. Section 6.
 * The deployment inputs: `script/create3.json` is now the NEW deployment's places (eight core places from the salt bank, the Ziren
   places carried over; made by `script/gen-create3-places.py`); the alpha's file is the fixture `test/fixtures/create3-alpha.json`;
-  `CREATE3_PLACES` points the script at any other file. `TAC_SALT_MAINNET` / `SWITCHED_TAC_MAINNET` hold the mined pair as a CANDIDATE
-  pending z's confirmation of the planned core place (2.12).
+  `CREATE3_PLACES` points the script at any other file. `TAC_SALT_MAINNET` / `SWITCHED_TAC_MAINNET` hold the mined pair, CONFIRMED BY z (14 Dec 2026)
+  for the core place 0x000000000000001a8f86d612db457d7c0252a282 (2.12).
 
 ## 1. What changed, in short
 
@@ -461,8 +461,8 @@ the other pins did not move. The gate and the router are not in the script or th
   the live CreateX (every core place the deployer's, where CreateX puts its salt, empty; the Ziren places hold code; no two alike).
 * `TAC_SALT_MAINNET` = 0xfa605ce73b390917ed735f9229b8ca4ad8310e20e695669e000005126501dea5 and `SWITCHED_TAC_MAINNET` =
   0x00000000000032A8b4B1cC7f99b5403Ae705715e (50 leading zero bits), mined 2026-12-14 (`/Users/z/q6-final/v21/vanity/TAC-SALT-REPORT.txt`) for the
-  PLANNED core place 0x000000000000001a8f86d612db457d7c0252a282 and the SwitchedTac creation-code hash 0xea629bb9...b947 (optimizer_runs 200).
-  They are a CANDIDATE, PENDING z's confirmation of that core place; I re-derived the address with `cast create2`.
+  core place 0x000000000000001a8f86d612db457d7c0252a282 and the SwitchedTac creation-code hash 0xea629bb9...b947 (optimizer_runs 200).
+  z confirmed the core place and so this pair on 14 Dec 2026; I re-derived the address with `cast create2`.
   `test_theMainnetTacSaltGivesItsAddress` pins the pair to the places file's chain place and the code hash, and fails if either moves (another
   core place, another optimizer_runs). The script reads the pair through `tacSaltMainnet()` / `switchedTacMainnet()` (virtual, so the fork suite
   can stand in with a scratch pair for its scratch places); with either zero, mainnet `config`, `deploy`, `check` refuse by name
@@ -514,8 +514,11 @@ All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`. The CI-command and
 * Not exercised by me, exercised by the rehearsal (section 3b): a real Groth16 proof plus the real entry through the new core (34 blocks), the
   gate on the real entry. Still not exercised anywhere: the real Seats `turn()` draw/stake against the new core live (only its genesis was
   checked), blocks past height 34, the R33 38-kernel entry, a leader losing a real race through the gate.
-* The TAC pair is a candidate until z confirms the core place 0x000000000000001a8f86d612db457d7c0252a282; the salt bank is live, so the places
-  file must be regenerated and re-verified right before the deployment.
+* The TAC pair is confirmed by z for the core place 0x000000000000001a8f86d612db457d7c0252a282. The salt bank is live, so the places file must
+  be regenerated and re-verified right before the deployment (the chain's 59-bit salt must stay unspent).
+* OPEN ITEM, places: the Ziren entry, tail, closing and kernel places in `script/create3.json` are still the ALPHA's (the generator carries
+  them over from the fixture). They must be replaced with fresh places when the new entry is final. And the seats place is a 47-bit salt: the
+  bank has no more unspent salts of 48 bits or better (the other core places got 49, 49, 49, 48, 48, 48 bits).
 * The size margin is 49 bytes at optimizer_runs 200: any later change to the core can push it over EIP-170 (the test catches it). The
   build setting (2.7b) is the lever that does not touch a source line.
 * The governance diff is not literally empty (2.8), and the core stores 2 KB of creation code at deploy (about 1.44M gas once).
@@ -557,7 +560,7 @@ ca79211fc K  forced-entry escrow follows the base fee (`forceFeeNow()`), tests, 
 7a017a880 V21  report (fee design, optimizer study, answers)
 0556ae7e7 script  places file is an input (CREATE3_PLACES), alpha places a fixture, TAC pair loud placeholder, fork test with scratch places
 7659872e9 test  router fork tests: accounts of fixed keys, and the router against the new core with a real Uniswap swap
-5f5fbe710 script  new places file from the salt bank + generator, the mined TAC pair as a candidate, fork check on CreateX
+5f5fbe710 script  new places file from the salt bank + generator, the mined TAC pair (then a candidate), fork check on CreateX
 ```
 
 The report's own commit follows these. Core source frozen at ca79211fc, Seats at 919b1e0ef.

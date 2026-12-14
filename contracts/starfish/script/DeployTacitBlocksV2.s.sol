@@ -75,7 +75,7 @@ interface ICreateX {
 ///           protocol's leader (`HOUSE_LEADER`);
 ///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
 ///         - TAC_SALT (default zero off mainnet; on mainnet fixed to `TAC_SALT_MAINNET`, whose address is `SWITCHED_TAC_MAINNET`; both are a
-///           CANDIDATE pair pending z's confirmation of the core place, and mainnet refuses with a named message while either is zero): the
+///           pair mined for the core place z confirmed (14 Dec 2026), and mainnet refuses with a named message while either is zero): the
 ///           CREATE2 salt of the TAC `switchTac` would make, which fixes its address now (`SWITCHED_TAC`); mine it against
 ///           `keccak256(type(SwitchedTac).creationCode)` and the chain's own CREATE3 address for a short one;
 ///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of the places file, `script/create3.json` or the file
@@ -119,10 +119,11 @@ contract DeployTacitBlocksV2 is Script {
     bytes32 internal constant CREATE3_PROXY_CREATION = keccak256("Create3ProxyContractCreation(address,bytes32)");
     /// @dev The init code of the proxy CreateX makes with CREATE2 (guarded salt) to create the contract at a CREATE3 place.
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = keccak256(hex"67363d3d37363d34f03d5260086018f3");
-    /// @notice CANDIDATE, PENDING z's CONFIRMATION of the core's place: the CREATE2 salt of the TAC a switch would make on mainnet
+    /// @notice CONFIRMED BY z (14 Dec 2026) for the core place below: the CREATE2 salt of the TAC a switch would make on mainnet
     ///         (`TAC_SALT_MAINNET`) and the address it gives from the chain's own CREATE3 address in the places file (`SWITCHED_TAC_MAINNET`,
-    ///         50 leading zero bits). Mined 2026-12-14 (`vanity/TAC-SALT-REPORT.txt`) for the PLANNED core place
-    ///         0x000000000000001a8f86d612db457d7c0252a282 (the 59-bit banked salt, which `script/create3.json` gives the chain) and this
+    ///         50 leading zero bits). Mined 2026-12-14 (`vanity/TAC-SALT-REPORT.txt`) for the core place
+    ///         0x000000000000001a8f86d612db457d7c0252a282 (the 59-bit banked salt, which `script/create3.json` gives the chain, and which
+    ///         z confirmed as the core's place) and this
     ///         exact `SwitchedTac` creation code (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`, optimizer
     ///         runs 200). If z picks another core place, or the creation code moves (the optimizer setting, the compiler, SwitchedTac),
     ///         the pair is wrong and must be mined again: `test_theMainnetTacSaltGivesItsAddress` fails then, and mainnet `check` refuses.

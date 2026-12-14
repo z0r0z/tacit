@@ -210,7 +210,7 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(have.box, keccak256(type(TacitV2Box).creationCode));
     }
 
-    /// The mined mainnet TAC pair (CANDIDATE, pending z's confirmation of the core place 0x000000000000001a8f86d612db457d7c0252a282):
+    /// The mined mainnet TAC pair (confirmed by z, 14 Dec 2026, for the core place 0x000000000000001a8f86d612db457d7c0252a282):
     /// the salt gives the vanity address from the chain's own CREATE3 address in the places file and the SwitchedTac creation code of this
     /// compile. It fails if the places file's chain place, SwitchedTac, its imports, the compiler or foundry.toml move; if the pair were ever
     /// the zero placeholder again, mainnet refuses by name, never silently.
@@ -223,7 +223,7 @@ contract DeployTacitBlocksV2Test is Test {
         }
         d.requireTacMined();
         address chain = vm.parseJsonAddress(vm.readFile(d.placesFile()), ".TacitBlocksV2.address");
-        assertEq(chain, 0x000000000000001a8f86d612db457d7c0252a282, "the planned core place (pending z's confirmation)");
+        assertEq(chain, 0x000000000000001a8f86d612db457d7c0252a282, "the core place z confirmed");
         bytes32 h = keccak256(type(SwitchedTac).creationCode);
         assertEq(h, 0xea629bb9671e53ad9db4128be130aa42dae77cec1c84f4c5978ffc24a2a6b947, "the creation code the salt was mined for");
         address a = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), chain, d.TAC_SALT_MAINNET(), h)))));
