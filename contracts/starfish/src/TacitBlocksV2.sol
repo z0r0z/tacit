@@ -244,8 +244,14 @@ contract TacitBlocksV2 {
     mapping(bytes32 => mapping(address => uint256)) public owed;
     /// @notice Every asset's `owed`, summed: what exits have credited and `withdraw` has not paid, in base units.
     mapping(bytes32 => uint256) public totalOwed;
-    /// @notice Value units behind each asset's notes: its share pool's worth.
-    mapping(bytes32 => uint256) public inChain;
+    /// @notice What the exodus's exits have taken out of each asset's pool, in value units: zero until the freeze.
+    mapping(bytes32 => uint256) public exodusTaken;
+    /// @notice Value units behind each asset's notes: its share pool's worth, which is the pool the last block named (words 13 and 14;
+    ///         a landing holds them to the contract's own count of what came in and went out), less what the exodus has taken.
+    function inChain(bytes32 asset) public view returns (uint256) {
+        return _pool(asset).pool - exodusTaken[asset];
+    }
+
     /// @notice Value units of each asset in deposits no block has taken in yet.
     mapping(bytes32 => uint256) public pendingIn;
     /// @notice The hash of each landed block's moves to successors (the block program's list 6, `SHA-256("tacit-v2-list" ‖ 6 ‖
@@ -684,7 +690,7 @@ contract TacitBlocksV2 {
         // the switch, and every reclaim of it would pay the new token: the switch waits until none is pending (set the TAC cap to
         // zero, so none is made and any pending goes back at once, then reclaim, then switch)
         if (pendingIn[TAC_ASSET] != 0) revert PendingTac();
-        uint256 supply = inChain[TAC_ASSET] * UNIT + totalOwed[TAC_ASSET];
+        uint256 supply = inChain(TAC_ASSET) * UNIT + totalOwed[TAC_ASSET];
         switchingSupply = supply;
         address token = address(new SwitchedTac{salt: TAC_SALT}());
         switchingSupply = 0;
@@ -711,7 +717,7 @@ contract TacitBlocksV2 {
         // what the chain answers for in the asset stays within u64 value units (the block program's counts), and what it holds for
         // notes within the cap: a deposit that could not fit now is refused here, one that no longer fits when a block reaches it
         // is passed over and stays pending, and pending deposits count nothing against the cap
-        uint256 held = inChain[asset];
+        uint256 held = inChain(asset);
         if (held + pendingIn[asset] + amount > type(uint64).max || held + amount > _capIn(caps, asset)) revert OverCap();
         uint256 base = amount * UNIT;
         address token = tokenOf(asset);
@@ -756,7 +762,7 @@ contract TacitBlocksV2 {
     ///      under: the caps now, and until TIME_WINDOW after the latest change those before it (a block timed before the change takes
     ///      its deposits in under them and may land until then).
     function _pastCaps(bytes32 asset, uint256 amount) internal view returns (bool) {
-        uint256 held = inChain[asset] + amount;
+        uint256 held = inChain(asset) + amount;
         return held > _capIn(caps, asset) && (block.timestamp >= uint256(capsFrom) + TIME_WINDOW || held > _capIn(capsBefore, asset));
     }
 
@@ -965,6 +971,14 @@ contract TacitBlocksV2 {
             if (!knownRoot[lists.anchors[i]]) revert UnknownAnchor(lists.anchors[i]);
         }
 
+        // what the chain holds for each asset's notes, in value units: the pools the last block named, kept in memory as the lists
+        // are applied and written back as the block's own words 13 and 14 once they match it
+        uint256[4] memory inChain_;
+        {
+            uint256 p0 = uint256(poolWords[0]);
+            uint256 p1 = uint256(poolWords[1]);
+            inChain_ = [uint256(uint64(p0 >> 192)), uint64(p0 >> 64), uint64(p1 >> 192), uint64(p1 >> 64)];
+        }
         bytes calldata deposits = lists.deposits;
         if (deposits.length % DEPOSIT_LEN != 0) revert BadList(4);
         uint256 nDeposits = deposits.length / DEPOSIT_LEN;
@@ -991,9 +1005,10 @@ contract TacitBlocksV2 {
             }
             // what the chain holds for the asset's notes stays within its cap, counted as the block program counts its pool (what
             // comes in, exits aside), whatever a block says
-            uint256 held = inChain[asset] + taken;
+            uint256 a = uint256(asset) - 1;
+            uint256 held = inChain_[a] + taken;
             if (held > _capIn(capsThen, asset)) revert OverCap();
-            inChain[asset] = held;
+            inChain_[a] = held;
         }
 
         bytes calldata exits = lists.exits;
@@ -1006,17 +1021,17 @@ contract TacitBlocksV2 {
             uint256 out = uint256(bytes32(exits[EXIT_LEN * i + 32:EXIT_LEN * i + 64]));
             uint256 to = uint256(bytes32(exits[EXIT_LEN * i + 64:EXIT_LEN * (i + 1)]));
             if (to >> 160 != 0 || to == 0) revert BadAddress(i);
-            if (out > inChain[asset]) revert Insolvent();
-            inChain[asset] -= out;
+            uint256 a = uint256(asset) - 1;
+            if (out > inChain_[a]) revert Insolvent();
+            inChain_[a] -= out;
         }
-        _migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1);
+        _migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1, inChain_);
 
         // words 13 and 14: each asset's pool and shares, two assets a word in asset order (u64 each). The program's pool of an
         // asset (the value behind its notes, by its count) is what this contract holds for them, by its own
         for (uint256 a; a < ASSETS; ++a) {
             uint256 v = uint256(w[13 + a / 2]) >> (a % 2 == 0 ? 128 : 0);
-            bytes32 asset = bytes32(a + 1);
-            if (uint64(v >> 64) != inChain[asset]) revert Insolvent();
+            if (uint64(v >> 64) != inChain_[a]) revert Insolvent();
         }
         poolWords[0] = w[13];
         poolWords[1] = w[14];
@@ -1142,7 +1157,9 @@ contract TacitBlocksV2 {
     /// @dev A block's moves (words 15 and 16): the lists checked against the words, the hash of the moves kept for successors, and
     ///      each successor's total in each asset credited to it as an exit is and recorded for the block. A total to this contract or
     ///      a token it holds stays with the chain, as an exit's would, which only the movers who named it chose.
-    function _migrate(bytes calldata moves, bytes calldata totals, bytes32 movesHash, bytes32 totalsHash, uint256 h) internal {
+    function _migrate(bytes calldata moves, bytes calldata totals, bytes32 movesHash, bytes32 totalsHash, uint256 h, uint256[4] memory held)
+        internal
+    {
         if (moves.length % MIGRATION_LEN != 0 || _listHash(6, moves.length / MIGRATION_LEN, moves) != movesHash) revert BadList(6);
         if (totals.length % MIGRATION_TOTAL_LEN != 0) revert BadList(7);
         uint256 n = totals.length / MIGRATION_TOTAL_LEN;
@@ -1154,8 +1171,8 @@ contract TacitBlocksV2 {
             uint256 out = uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i + 64:MIGRATION_TOTAL_LEN * (i + 1)]));
             if (to >> 160 != 0 || to == 0) revert BadAddress(i);
             if (!_isAsset(asset)) revert BadAsset(asset);
-            if (out > inChain[asset]) revert Insolvent();
-            inChain[asset] -= out;
+            if (out > held[uint256(asset) - 1]) revert Insolvent();
+            held[uint256(asset) - 1] -= out;
             owed[asset][address(uint160(to))] += out * UNIT;
             totalOwed[asset] += out * UNIT;
             migrated[h][address(uint160(to))][asset] += out;
@@ -1313,8 +1330,8 @@ contract TacitBlocksV2 {
         uint256 units = n.value * (uint256(p.pool) + v) / (uint256(p.shares) + v);
         // what every exit takes is counted out of what the chain holds for the asset's notes, so the exits of an asset never pay more
         // than its pool's worth, nor touch a pending deposit or a credit
-        if (units > inChain[asset]) revert Insolvent();
-        inChain[asset] -= units;
+        if (units > uint256(p.pool) - exodusTaken[asset]) revert Insolvent();
+        exodusTaken[asset] += units;
         uint256 amount = p.pool == 0 ? 0 : units * exodusHeld[asset] / p.pool;
         owed[asset][to] += amount;
         totalOwed[asset] += amount;
