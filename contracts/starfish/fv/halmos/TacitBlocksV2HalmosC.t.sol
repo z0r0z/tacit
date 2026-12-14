@@ -11,14 +11,20 @@ import {TacitBlocksV2Fixture} from "./TacitBlocksV2Fixture.sol";
 /// Symbolic checks of TacitBlocksV2's function-level properties with Halmos. The chain is etched from a concrete deployment
 /// (TacitBlocksV2Fixture.sol, written by gen_fixture.py), so setUp runs no constructor; the pre-state each check needs is written
 /// into storage symbolically, constrained only by the property's hypothesis (for C1: the chain is solvent before the call).
-/// Storage slots are the contract's layout (`forge inspect TacitBlocksV2 storageLayout`), checked in `check_layout`.
+/// Storage slots are the contract's layout (`forge inspect TacitBlocksV2 storageLayout`), checked in `check_layout`: every slot a
+/// check writes is read back through its public getter there, so a moved slot fails that check instead of silently aliasing.
 contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
     uint256 constant UNIT = 1e10;
     uint256 constant S_PENDING = 5;
     uint256 constant S_OWED = 8;
     uint256 constant S_TOTAL_OWED = 9;
-    uint256 constant S_IN_CHAIN = 10;
+    uint256 constant S_EXODUS_TAKEN = 10;
     uint256 constant S_PENDING_IN = 11;
+    // `inChain` is no longer a slot: it is the pool in `poolWords[(asset - 1) / 2]` less `exodusTaken`.
+    uint256 constant S_POOL_WORDS = 14;
+    // lastTime (u64), capsFrom (u40), lastSkipped (u64), skipRun (u8), then forcedEscrow (u64) at byte 22.
+    uint256 constant S_BOOKS = 3;
+    uint256 constant FORCED_ESCROW_SHIFT = 22 * 8;
     bytes32 constant ETH = bytes32(uint256(1));
     bytes32 constant DAI_ASSET = bytes32(uint256(3));
 
@@ -48,6 +54,28 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         return keccak256(abi.encode(k2, keccak256(abi.encode(k1, slot))));
     }
 
+    /// Makes `chain.inChain(asset)` equal `units` (a u64): the pool of the asset is a u64 in `poolWords[(asset - 1) / 2]`, at bits
+    /// 192..255 for an even `asset - 1` and bits 64..127 for an odd one (shares sit 64 bits below); `exodusTaken` is zero.
+    function _setInChain(bytes32 asset, uint256 units) internal {
+        uint256 a = uint256(asset) - 1;
+        bytes32 slot = keccak256(abi.encode(a / 2, S_POOL_WORDS));
+        uint256 shift = a % 2 == 0 ? 192 : 64;
+        uint256 word = uint256(vm.load(CHAIN, slot));
+        word = (word & ~(uint256(type(uint64).max) << shift)) | (units << shift);
+        vm.store(CHAIN, slot, bytes32(word));
+        vm.store(CHAIN, _map(S_EXODUS_TAKEN, asset), bytes32(0));
+        assertEq(chain.inChain(asset), units, "inChain seeded through the pool word");
+    }
+
+    /// Makes `chain.forcedEscrow()` equal `escrow` (a u64, value units), leaving the packed fields beside it as they are.
+    function _setForcedEscrow(uint256 escrow) internal {
+        bytes32 slot = bytes32(S_BOOKS);
+        uint256 word = uint256(vm.load(CHAIN, slot));
+        word = (word & ~(uint256(type(uint64).max) << FORCED_ESCROW_SHIFT)) | (escrow << FORCED_ESCROW_SHIFT);
+        vm.store(CHAIN, slot, bytes32(word));
+        assertEq(uint256(chain.forcedEscrow()), escrow, "forcedEscrow seeded");
+    }
+
     function _dead(address to) internal view returns (bool) {
         return to == CHAIN || to == TAC || to == DAI || to == WST || to == chain.SWITCHED_TAC();
     }
@@ -59,23 +87,47 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
     }
 
     /// The fixture's storage layout matches the slots these checks write.
-    function check_layout() public view {
+    function check_layout() public {
         assertEq(chain.state(), vm.load(CHAIN, bytes32(0)));
         assertEq(chain.noteRoot(), vm.load(CHAIN, bytes32(uint256(1))));
         assertEq(chain.tacToken(), TAC);
         assertEq(uint256(vm.load(CHAIN, bytes32(uint256(16)))), uint256(uint160(TAC)));
         assertEq(chain.caps(), vm.load(CHAIN, bytes32(uint256(17))));
+        // Every slot the checks write reads back through its getter (a moved slot, as `inChain` did, fails here).
+        vm.store(CHAIN, _map(S_TOTAL_OWED, ETH), bytes32(uint256(7)));
+        assertEq(chain.totalOwed(ETH), 7, "S_TOTAL_OWED");
+        vm.store(CHAIN, _map(S_PENDING_IN, ETH), bytes32(uint256(8)));
+        assertEq(chain.pendingIn(ETH), 8, "S_PENDING_IN");
+        vm.store(CHAIN, _map(S_EXODUS_TAKEN, ETH), bytes32(uint256(9)));
+        assertEq(chain.exodusTaken(ETH), 9, "S_EXODUS_TAKEN");
+        vm.store(CHAIN, _map2(S_OWED, ETH, address(0xABCD)), bytes32(uint256(10)));
+        assertEq(chain.owed(ETH, address(0xABCD)), 10, "S_OWED");
+        for (uint256 a = 1; a <= 4; ++a) _setInChain(bytes32(a), 1000 + a);
+        for (uint256 a = 1; a <= 4; ++a) assertEq(chain.inChain(bytes32(a)), 1000 + a, "the four pools stay apart");
+        _setForcedEscrow(11);
+        assertEq(chain.height(), uint64(0), "forcedEscrow write leaves the packed height alone");
     }
 
-    /// Solvency before a call, for `asset`, with the books written symbolically: (inChain + pendingIn) x UNIT + totalOwed is at
-    /// most the balance, and `owed[asset][to]` at most totalOwed.
-    function _solventBooks(bytes32 asset, address to, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 owedTo, uint256 bal)
-        internal
-    {
+    /// Solvency before a call, for `asset`, with the books written symbolically: (inChain + pendingIn + forcedEscrow, the last for ETH
+    /// only) x UNIT + totalOwed is at most the balance, and `owed[asset][to]` at most totalOwed.
+    function _solventBooks(
+        bytes32 asset,
+        address to,
+        uint256 inChain,
+        uint256 pendingIn,
+        uint256 totalOwed,
+        uint256 owedTo,
+        uint256 bal,
+        uint256 escrow
+    ) internal {
         vm.assume(inChain <= type(uint64).max && pendingIn <= type(uint64).max && totalOwed <= type(uint128).max && bal <= type(uint128).max);
+        vm.assume(escrow <= type(uint64).max);
         vm.assume(owedTo <= totalOwed);
-        vm.assume((inChain + pendingIn) * UNIT + totalOwed <= bal);
-        vm.store(CHAIN, _map(S_IN_CHAIN, asset), bytes32(inChain));
+        // forced entries escrow ETH only, held beside the books below: (inChain + pendingIn + forcedEscrow) x UNIT + totalOwed <= balance
+        uint256 forced = asset == ETH ? escrow : 0;
+        vm.assume((inChain + pendingIn + forced) * UNIT + totalOwed <= bal);
+        _setInChain(asset, inChain);
+        _setForcedEscrow(forced);
         vm.store(CHAIN, _map(S_PENDING_IN, asset), bytes32(pendingIn));
         vm.store(CHAIN, _map(S_TOTAL_OWED, asset), bytes32(totalOwed));
         vm.store(CHAIN, _map2(S_OWED, asset, to), bytes32(owedTo));
@@ -85,18 +137,19 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
 
     function _solvent(bytes32 asset) internal view returns (bool) {
         uint256 bal = asset == ETH ? CHAIN.balance : FVToken(DAI).balanceOf(CHAIN);
-        return (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + chain.totalOwed(asset) <= bal;
+        uint256 forced = asset == ETH ? chain.forcedEscrow() : 0;
+        return (chain.inChain(asset) + chain.pendingIn(asset) + forced) * UNIT + chain.totalOwed(asset) <= bal;
     }
 
     // ── C7 and C1 over withdraw ──
 
     /// C7: withdraw pays `to` exactly what it is owed, once (a second call pays nothing), for ETH and for a token.
-    function check_withdraw_pays_exactly_once(bool eth, address to, address caller, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 owedTo, uint256 bal)
+    function check_withdraw_pays_exactly_once(bool eth, address to, address caller, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 owedTo, uint256 bal, uint256 escrow)
         public
     {
         bytes32 asset = eth ? ETH : DAI_ASSET;
         vm.assume(_usable(to));
-        _solventBooks(asset, to, inChain, pendingIn, totalOwed, owedTo, bal);
+        _solventBooks(asset, to, inChain, pendingIn, totalOwed, owedTo, bal, escrow);
         uint256 before = eth ? to.balance : FVToken(DAI).balanceOf(to);
         vm.prank(caller);
         chain.withdraw(asset, to);
@@ -108,10 +161,10 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
     }
 
     /// C1 over withdraw: from any solvent books, a withdraw leaves them solvent (the inductive step for this function).
-    function check_withdraw_keeps_solvency(bool eth, address to, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 owedTo, uint256 bal) public {
+    function check_withdraw_keeps_solvency(bool eth, address to, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 owedTo, uint256 bal, uint256 escrow) public {
         bytes32 asset = eth ? ETH : DAI_ASSET;
         vm.assume(_usable(to));
-        _solventBooks(asset, to, inChain, pendingIn, totalOwed, owedTo, bal);
+        _solventBooks(asset, to, inChain, pendingIn, totalOwed, owedTo, bal, escrow);
         chain.withdraw(asset, to);
         assertTrue(_solvent(asset), "solvent after withdraw");
     }
@@ -121,7 +174,7 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         bytes32 asset = eth ? ETH : DAI_ASSET;
         uint256 k = which % 5;
         address to = k == 0 ? CHAIN : k == 1 ? TAC : k == 2 ? DAI : k == 3 ? WST : chain.SWITCHED_TAC();
-        _solventBooks(asset, to, 0, 0, owedTo, owedTo, owedTo);
+        _solventBooks(asset, to, 0, 0, owedTo, owedTo, owedTo, 0);
         try chain.withdraw(asset, to) {
             assert(false);
         } catch {}
@@ -156,12 +209,12 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
     }
 
     /// C1 over deposit, from any solvent books (ETH and DAI).
-    function check_deposit_keeps_solvency(bool eth, uint256 shares, uint256 amount, bytes32 body, address refund, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 bal)
+    function check_deposit_keeps_solvency(bool eth, uint256 shares, uint256 amount, bytes32 body, address refund, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 bal, uint256 escrow)
         public
     {
         bytes32 asset = eth ? ETH : DAI_ASSET;
         vm.assume(_usable(refund));
-        _solventBooks(asset, refund, inChain, pendingIn, totalOwed, 0, bal);
+        _solventBooks(asset, refund, inChain, pendingIn, totalOwed, 0, bal, escrow);
         address depositor = address(0xD0D0);
         vm.assume(amount <= type(uint64).max);
         if (eth) vm.deal(depositor, amount * UNIT);
@@ -207,10 +260,10 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
 
     /// C4: the governance calls that touch no token (scheduleDrop, cancelDrop, setCaps, retire) leave every balance and book as
     /// they were, from any books.
-    function check_governance_moves_nothing(uint8 which, uint8 i, uint256[4] calldata caps, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 bal)
+    function check_governance_moves_nothing(uint8 which, uint8 i, uint256[4] calldata caps, uint256 inChain, uint256 pendingIn, uint256 totalOwed, uint256 bal, uint256 escrow)
         public
     {
-        _solventBooks(ETH, address(0xD0D0), inChain, pendingIn, totalOwed, 0, bal);
+        _solventBooks(ETH, address(0xD0D0), inChain, pendingIn, totalOwed, 0, bal, escrow);
         bytes32 state = chain.state();
         uint256 w = which % 4;
         vm.startPrank(GOV);
@@ -223,6 +276,7 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         assertEq(chain.inChain(ETH), inChain);
         assertEq(chain.pendingIn(ETH), pendingIn);
         assertEq(chain.totalOwed(ETH), totalOwed);
+        assertEq(chain.forcedEscrow(), escrow);
         assertEq(chain.state(), state);
         assertTrue(chain.disabled() == 0, "no governance call disables at once");
     }
