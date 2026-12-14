@@ -1,5 +1,7 @@
 # Design bounty: a new skin for the Tacit dapp
 
+**Closed.** This bounty has been claimed and no further entries are taken. The text below is kept for reference.
+
 [tacit.finance](https://tacit.finance) works and is live. This bounty is for a fresh look: layout, type, colour and motion on the
 parts people use most. You change how the dapp is drawn. The code that holds keys, builds ops, proves and settles stays as it is.
 The entry we merge ships at tacit.finance.
@@ -7,7 +9,7 @@ The entry we merge ships at tacit.finance.
 | | |
 |---|---|
 | **Reward** | **1,700 TAC**, to the Ethereum address you name in your pull request, once the entry is merged. One entry is merged and takes it in full. |
-| **Closes** | 2026-12-10 |
+| **Closed** | 2026-12-03, claimed |
 | **Enter by** | a pull request to [`z0r0z/tacit`](https://github.com/z0r0z/tacit) titled `design bounty: <your name>` |
 | **Questions** | an issue on the same repo titled `design bounty: question`, so every entrant sees the answer |
 

@@ -949,11 +949,11 @@ try {
       r = await openPage({ hash: hashP(), lp: camp0 });
       await until(r.page, () => ['#promo', '#pl-reward'].every((q) => { const e = document.querySelector(q); return !!e && getComputedStyle(e).display !== 'none'; }));
       const pr = await text(r.page, '#promo');
-      ok(/^Earn 150 TAC for opening a TACD or TACE market, and 25 TAC a day for supplying one\. See the markets ↓$/.test(pr), `one line under the title says what it pays (${pr})`);
+      ok(/^Earn 150 TAC for opening a TACD or TACE market, and a share of 25 TAC a day for supplying one\. See the markets ↓$/.test(pr), `one line under the title says what it pays (${pr})`);
       await untilText(r.page, '#board', /Trades at\s*Not open yet\s*opening earns 150 TAC/);
       ok(true, 'the board says on the unopened token that opening it earns 150 TAC');
       const rw = (await r.page.$eval('#pl-reward', (e) => e.innerText)).replace(/\s+/g, ' ').trim();           // what is shown, not what is merely in the markup
-      ok(/^EARN TAC HERE Opening bonus 150 TAC to the first in with \$20 for a day Daily rewards 25 TAC a day to those who hold it all day · up to 0\.05 per \$1$/i.test(rw), `the card has one block for it, short enough to read (${rw})`);
+      ok(/^EARN TAC HERE Opening bonus 150 TAC to the first in with \$20 for a day Daily rewards 25 TAC a day shared across the markets by dollars held all day · up to 0\.05 per \$1$/i.test(rw), `the card has one block for it, short enough to read (${rw})`);
       const y0 = await r.page.evaluate(() => scrollY);
       await r.page.click('[data-to-pools]'); await sleep(900);
       ok((await r.page.evaluate(() => scrollY)) > y0, 'and the line takes you to the markets');
@@ -1140,7 +1140,7 @@ try {
       await until(r.page, () => !document.querySelector('#pl-ke')?.hidden);
       ok(await r.page.$$eval('#pl-kb, #pl-ke, #pl-km', (els) => els.every((e) => getComputedStyle(e).display !== 'none')), 'with the campaign on the three rows are shown');
       const cp = await panel(r.page);
-      ok(/Earn TAC here/.test(cp) && /Opening bonus\s*Paid/.test(cp) && /Daily rewards\s*25 TAC a day\s*to those who hold it all day · up to 0\.05 per \$1/.test(cp) && /Earned so far\s*12 TAC/.test(cp), `an opened pool shows its bonus paid, what holding earns and what the account has earned (${cp.slice(0, 330)})`);
+      ok(/Earn TAC here/.test(cp) && /Opening bonus\s*Paid/.test(cp) && /Daily rewards\s*25 TAC a day\s*shared across the markets by dollars held all day · up to 0\.05 per \$1/.test(cp) && /Earned so far\s*12 TAC/.test(cp), `an opened pool shows its bonus paid, what holding earns and what the account has earned (${cp.slice(0, 330)})`);
       await r.page.click('#pl-pick button:nth-child(2)'); await sleep(150);
       const cb = await panel(r.page);
       ok(/Opening bonus\s*150 TAC\s*to the first in with \$20 for a day/.test(cb) && /counts ×0\.5/.test(cb), `a pool nobody has opened shows the bonus for the first, and that the backstop counts at half (${cb.slice(0, 330)})`);

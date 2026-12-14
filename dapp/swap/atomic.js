@@ -1,13 +1,13 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
-const BTC_MODULE = '/trade/btc.js?cb=5e86c3eb';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=7bd8187d';
+const BTC_MODULE = '/trade/btc.js?cb=894bbca7';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=6b0aab2d';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
 const RENEW_SECS = 150, START_SECS = 125;
-const MARKET_MODULE = '/swap/atomic-market.js?cb=769e3334';
+const MARKET_MODULE = '/swap/atomic-market.js?cb=f53885f8';
 const COINS = { btc: { sym: 'BTC', mark: 'tk-btc', at: 'c-btc', where: 'Bitcoin' }, eth: { sym: 'ETH', mark: 'tk-teth', at: 'c-eth', where: 'Ethereum, private' } };
 const SIDES = { b2e: ['btc', 'eth'], e2b: ['eth', 'btc'] };
 const SPLIT_LEGS = 4;
@@ -43,6 +43,7 @@ export const cleanAmt = (v) => {
 export const fmt = (v) => tidy(fmtUnits(v, DEC, DEC));
 const mostOf = (v) => { const n = BigInt(v), cut = BigInt(Math.max(0, n.toString().length - 4)); return (n / 10n ** cut) * 10n ** cut; };
 export const fmtMost = (v) => fmt(mostOf(v));
+const niceUp = (v) => { const n = BigInt(v), u = 10n ** BigInt(Math.max(0, n.toString().length - 2)); return ((n + u - 1n) / u) * u; };       // up to two significant digits: 0.0251 -> 0.026
 export const smallAmt = (v, sym) => { const n = BigInt(v); return n > 0n && n < 100000n ? (sym === 'BTC' ? `\u2248 ${n.toLocaleString('en-US')} sats` : `${tidy(fmtUnits(n, DEC, 6))} ${sym}`) : `${fmt(n)} ${sym}`; };
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
@@ -425,6 +426,21 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (payout && L.dir === 'b2e' && L.payTo.mode !== 'private' && !L.payTo.address) return { label: 'Enter an Ethereum address', off: true };
     return { label: `Swap ${COINS[SIDES[L.dir][0]].sym} → ${COINS[SIDES[L.dir][1]].sym}`, act: 'swap' };
   }
+  // A high Bitcoin fee is a share of the amount, so a larger swap pays a smaller share. The quote names the amount at which the fee is comfortable (highFee.fairPay); that amount, made
+  // tidy, is offered as one tap when the provider takes it and the balance can pay it (the same checks as gate()), with the share it would be. Nothing is started by the tap: it only fills
+  // the amount in, and the next quote and the button say the rest.
+  function nudge(q, amount) {
+    const hf = q && q.highFee, t = termsFor(L.dir), [pk] = SIDES[L.dir], bal = balOf(pk);
+    if (!hf || !Number.isSafeInteger(hf.fairPay) || hf.fairPay <= 0 || !amount || !t || bal == null) return null;
+    const to = niceUp(hf.fairPay);
+    if (to <= amount || to < t.min || to > t.max) return null;
+    let ok;
+    if (L.dir === 'b2e') ok = to + BigInt(q.networkFeeSats ?? LOCK_GUESS_SATS) <= bal;
+    else if (fromWallet()) ok = L.pub != null && L.pub >= to + WALLET_KEEP;
+    else { const add = shield ? addUnits(to, bal) : 0n; ok = add === 0n ? to <= bal : L.pub != null && L.pub >= add + WALLET_KEEP; }
+    if (!ok) return null;
+    return { to, sym: COINS[pk].sym, quick: tidy(plain(to, DEC)), pct: ((hf.bps * Number(amount)) / Number(to) / 100).toFixed(1) };
+  }
   function pressGate(q, amount, bal) {
     if (q.blocked) return { label: 'Not at this price', off: true };
     if (q.renewed) return { label: 'Accept the new price', act: 'accept' };
@@ -508,6 +524,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   };
   function lockedIn(r) {
     if (r.dir !== 'e2b' || r.state !== 'working' || r.press || r.checking) return '';
+    if (r.unsent) return 'Keep this page open: it sends your ETH after Bitcoin confirms. Nothing has gone to the provider yet.';
     if (r.refundAt) return `Can’t be cancelled now. It finishes, or your ETH returns to your private balance by ${clockText(r.refundAt, now())}.`;
     if (r.steps && r.steps.some((s) => s.key === 'take' && s.state === 'active')) return '';
     return 'Can’t be cancelled now. If the provider does not finish in time, your ETH returns to your private balance.';
@@ -544,7 +561,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       const lockAt = r.state === 'working' && /^[0-9a-f]{64}$/.test(String(r.lockTxid || '')) ? ` <a href="https://mempool.space/tx/${esc(r.lockTxid)}" target="_blank" rel="noopener noreferrer">${r.dir === 'e2b' ? 'Provider’s BTC' : 'Your BTC payment'} ↗</a>` : '';
       const back = r.state === 'working' && r.refundAt && !sure ? `If it stops, your ${COINS[pk].sym} returns ${untilText(r.refundAt, now())} at the latest.` : '';
       const locked = r.dir === 'e2b' && (r.steps || []).some((s) => s.key === 'match' && s.state !== 'todo'), by = r.state === 'working' && r.backBy ? clockText(r.backBy, now()) : '';
-      const stay = r.state !== 'working' ? '' : !by ? (r.dir === 'b2e' ? 'Keep this page open until your BTC has its confirmation, about 10 minutes. If you close it, reopen this page in this browser and it continues; on another browser or device it can only return your BTC, after about a day.' : 'Keep this page open.')
+      const stay = r.state !== 'working' || r.unsent ? '' : !by ? (r.dir === 'b2e' ? 'Keep this page open until your BTC has its confirmation, about 10 minutes. If you close it, reopen this page in this browser and it continues; on another browser or device it can only return your BTC, after about a day.' : 'Keep this page open.')
         : r.dir === 'b2e' ? `Keep this page open. If you close it, come back by ${by} to receive your ETH; otherwise your BTC returns after about a day.`
           : locked ? `Keep this page open until your BTC arrives. If you close it, come back by ${r.takeBy ? clockText(r.takeBy, now()) : by} at the latest to receive your BTC: after that the provider can take its BTC back and keep the ETH you sent. Coming back sooner is better; the BTC is yours the moment the provider claims.${r.watched ? ' Your BTC is also protected if you close this page: a watcher can finish the take.' : ''}` : 'Keep this page open.';
       const steps = (r.steps || []).map((s) => `<li class="${esc(s.state)}" data-step="${esc(s.key)}"><i aria-hidden="true"></i>${esc(s.title)}</li>`).join('');
@@ -620,7 +637,12 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     else if (L.qErr && !L.busy) say(esc(L.qErr), 'err');
     else if (L.q?.blocked && !L.busy) say(esc(L.q.blocked.charAt(0).toUpperCase() + L.q.blocked.slice(1) + (/[.!?]$/.test(L.q.blocked) ? '' : '.')), 'err');
     else if (gt.short && !L.busy) say(`${esc(gt.short)}${gt.alt ? ` <button class="link" type="button" data-src="${esc(gt.alt.src)}">${esc(gt.alt.text)}</button>` : ''}`, 'warn');
-    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) { const asks = /^Accept the fee/.test(gt.label || ''); say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'qnote'); }
+    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) {
+      const asks = /^Accept the fee/.test(gt.label || ''), nd = nudge(L.q, amountBase()), head = `Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).`;
+      const btn = (cap) => `<button class="link" type="button" data-quick="${esc(nd.quick)}">${esc(`${cap ? 'Swap' : 'swap'} ${fmt(nd.to)} ${nd.sym} instead`)}</button>`;
+      say(nd ? `${esc(head)} ${asks ? `${esc('Accept it, or')} ${btn(false)}${esc(` (fee\u00a0about\u00a0${nd.pct}%).`)}` : `${btn(true)}${esc(` for a fee of about\u00a0${nd.pct}%.`)}`}`
+        : esc(`${head}${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'qnote');
+    }
     else if (L.cls === 'err' && !L.busy && !L.sticky) say('');
   }
 

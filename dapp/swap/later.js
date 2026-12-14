@@ -273,7 +273,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   }
   const prover = { ms: null, ready: false, got: 0, total: 0, busy: false, since: 0 };
   const mods = () => (modsP ||= (async () => {
-    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=69aa27f8'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
+    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=74b9a785'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
     const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
     return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), wm, gw, vkHash: pm.vkHash };
   })().catch((e) => { modsP = null; throw e; }));
@@ -400,6 +400,14 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
       return Array.isArray(logs) && logs.length ? { tx: logs[0].transactionHash } : null;
     } catch { return undefined; }
   }
+  // Whether the swap's escrow was paid and still holds it: the withdrawal landed without the router running its call.
+  async function parked(plan) {
+    if (!plan.escrow || walletOf) return false;
+    try {
+      rpc ||= (await mods()).wm.jsonRpc(chain.rpc);
+      return BigInt(plan.hop ? await rpc('eth_call', [{ to: plan.hop.token, data: '0x70a08231' + word(plan.escrow) }, 'latest']) : await rpc('eth_getBalance', [plan.escrow, 'latest'])) > 0n;
+    } catch { return false; }
+  }
   async function mined(h, failed = 'The approval did not go through. Nothing was deposited.') {
     rpc ||= (await mods()).wm.jsonRpc(chain.rpc);
     const rc = signer.receipt ? await signer.receipt(h) : await (async () => { for (let i = 0; i < 80; i++) { const r = await rpc('eth_getTransactionReceipt', [h]).catch(() => null); if (r) return r; await sleep(3000); } return null; })();
@@ -523,7 +531,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     if (lc(to) === lc(signer.address)) throw new Error('Send it to another address: the wallet that deposits would tie the two together.');
     if (lc(pay.token) === ZERO || lc(pay.token) === lc(token)) throw new Error('Pay with another token than the one it buys.');
     if (!/^0x[0-9a-fA-F]{40}$/.test(String(to || ''))) throw Object.assign(new Error('Add the address it goes to. Nothing was sent.'), { nothingSpent: true });
-    const w = await wallet(), back = lc(refund || (await w.refundBox()));
+    const w = await wallet(), back = lc(refund || (await w.intoRefundBox()));
     const least = depositFeeOf(await w.quote(BOX_GAS).catch(() => null));
     if (least == null) throw Object.assign(new Error('The pool’s keeper could not quote its fee right now. Nothing was sent. Try again in a moment.'), { nothingSpent: true });
     const fee = boxFeeOf(least), amount = BigInt(depositWei) + fee;
@@ -578,13 +586,15 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   async function adopt({ swapWei, token, sym, dec, to = null, toName = null, hop = null, pay = null, feeWei, into = null }) {
     const swap = BigInt(swapWei), fee = BigInt(feeWei), unit = hop ? pay.sym : 'ETH';
     if (swap <= 0n) throw new Error('enter an amount');
-    if (into) { into = { ...into, refund: into.refund || (await tacitAccount()).acct.address }; to = into.refund; }
-    if (!/^0x[0-9a-fA-F]{40}$/.test(String(to))) throw new Error('Add the address it goes to.');
     if (into?.hop && !(into.hop.state?.pool && into.hop.state?.router)) throw new Error(`The private ${sym} pool is not open yet.`);
     if (into?.hop && into.hop.token && lc(into.hop.token) !== lc(token)) throw new Error(`The private ${sym} pool takes another token than ${sym}. Nothing was sent.`);
+    if (!into && !/^0x[0-9a-fA-F]{40}$/.test(String(to))) throw new Error('Add the address it goes to.');
     if (hop && !(hop.state?.pool && hop.state?.router)) throw new Error(`The private ${unit} pool is not open yet.`);
     const w = await wallet(hop), s = await w.sync();
     if (s.balance < swap + 2n * fee) throw new Error(`Your private ${unit} balance holds less than the swap and the relay’s fee. Nothing was sent.`);
+    // the box's refund: the receive box for deposit-box refunds of the pool it goes into, swept back into a note there (as startBoxed)
+    if (into) { into = { ...into, refund: into.refund || (await (await wallet(into.hop)).intoRefundBox()) }; to = into.refund; }
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(to))) throw new Error('Add the address it goes to.');
     const plan = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), key: await keyIdIfOpen(), held: true, swapWei: String(swap), extraWei: '0', depositWei: String(swap + 2n * fee),
       token: lc(token), sym, dec, to: lc(to), ...(toName ? { toName: String(toName) } : {}), dest: { kind: 'address' }, gasWei: '0',
       ...(hop ? { hop: { token: lc(hop.token), pool: hop.pool, router: hop.router, id: hop.id, from: hop.from || TOKEN_POOLS_FROM, sym: pay.sym, dec: pay.dec } } : {}),
@@ -597,7 +607,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   }
   async function depositBoxFor({ into, floor, refund = null }) {
     if (!into?.hop?.state?.pool || !into.hop.state.router) throw new Error('The private pool is not open yet.');
-    const w = await wallet(into.hop), back = refund || (await tacitAccount()).acct.address;
+    const w = await wallet(into.hop), back = refund || (await w.intoRefundBox());
     const fee = BigInt((await w.quote(Number(HOP_GAS))).fee), amount = (BigInt(floor) * BOX_MARGIN) / 1000n;
     if (amount <= fee * 2n) throw new Error('Too small to go into that pool: its relay\u2019s fee takes too much of it. Nothing was sent.');
     return w.depositBox({ amount, fee, refund: back, deadline: secs() + 2 * DEADLINE_S });
@@ -607,7 +617,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     if (!signer.address) throw new Error('Connect a wallet to swap from.');
     if (!into?.hop?.state?.pool || !into.hop.state.router) throw new Error('The private pool is not open yet.');
     if (into.hop.token && lc(into.hop.token) !== lc(token)) throw new Error('That private pool takes another token than this swap pays. Nothing was sent.');
-    const w = await wallet(into.hop), back = refund || (await tacitAccount()).acct.address;
+    const w = await wallet(into.hop), back = refund || (await w.intoRefundBox());
     onStep('reading the price again');
     const deadline = BigInt(secs() + DEADLINE_S);
     const route = (to) => (lc(token) === TAC ? rt.routeOutTac({ venues, amount: swap, to, slippageBps, deadline, gasPrice: gasNow?.() }) : rt.routeOut({ ethCall, token, amount: swap, to, slippageBps, deadline }));
@@ -650,6 +660,9 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
       }
       else if (!plan.boxed && Date.now() - plan.at < LATE_MS) { plan.state = 'unsure'; plan.err = 'The deposit is not in the pool yet. If it was sent, it may still be on its way: check again in a few minutes.'; }
       else { plan.state = 'stopped'; plan.err = plan.boxed ? 'The deposit did not reach the pool before its box’s deadline. If the relay’s swap ran, what it paid is still in the box, which anyone can send back to an address your key owns.' : 'The deposit did not reach the pool. If your wallet shows it as sent, check it there before swapping again.'; }
+    } else if (await parked(plan)) {
+      plan.state = 'unsure';
+      plan.err = 'It left your balance but the swap did not run. It is held, not lost: finish it on ' + (plan.hop ? `tacit.finance/pay/eth/?chains=all (${plan.hop.sym || 'its token'})` : 'tacit.finance/pay/eth') + ' with this key. Do not send it again.';
     } else if (await (async () => {
       const ran = await ranCall(plan);
       if (ran !== undefined) { if (ran && ran.tx) plan.swapTx = ran.tx; return ran !== null; }                        // (the router's log names the transaction that ran the call: a speed-up or a gas bump sent another in place of the one the plan was given)
@@ -811,7 +824,8 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     if (!(await mine(plan))) throw new Error(`${OTHER_KEY} Nothing was sent.`);
     if (via === 'self' && plan.from && lc(signer.address) === plan.from) throw new Error('Not from the wallet that deposited: that would tie the deposit to the swap. Connect another wallet, or let the relay send it.');
     const w = await wallet(plan.hop), amount = BigInt(plan.swapWei), gas = BigInt(plan.gasWei || 0);
-    const aside = plan.hop ? BigInt(plan.depositWei) - amount - BigInt(plan.extraWei || 0) : null, maxFee = aside != null && aside > 0n ? aside : null;
+    // the relay's fee is held to what the deposit set aside for it (the deposit less the swap, the extra and the gas it sends on), so a spend never costs more
+    const aside = BigInt(plan.depositWei) - amount - BigInt(plan.extraWei || 0) - gas, maxFee = aside > 0n ? aside : 0n;
     const s = await w.sync();
     if (s.balance < amount + gas) throw new Error(`The deposit is not in the pool yet, or was spent. Check it on ${plan.hop ? 'the front page' : 'the private ETH page'}.`);
     const same = !plan.into && (plan.hop ? lc(plan.token) === lc(plan.hop.token) : plan.token === ZERO);
@@ -841,7 +855,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
         plan.escrow = m.gw.callEscrowAddress(intent, ROUTER); save(plan);
         const multi = r.standData.startsWith('0xac9650d8');
         const routeGas = BigInt(await rpc('eth_estimateGas', [{ from: POOL, to: ZROUTER, value: '0x' + amount.toString(16), data: r.standData }]).catch(() => (multi ? '0xaae60' : '0x61a80')));
-        h = await w.withdrawAndCall({ intent, amount: amount + gas, gas: Number(BASE_GAS + (routeGas * 3n) / 2n + (gas > 0n ? 40_000n : 0n)), via, onStep });
+        h = await w.withdrawAndCall({ intent, amount: amount + gas, gas: Number(BASE_GAS + (routeGas * 3n) / 2n + (gas > 0n ? 40_000n : 0n)), maxFee, via, onStep });
       }
       plan.swapTx = h; plan.proveMs = prover.ms; delete plan.from;
       if (plan.into && r.intoBox) { plan.intoBox = r.intoBox.box; plan.intoIntent = r.intoBox.intent ?? null; plan.intoDeadline = r.intoBox.deadline ?? null; }
@@ -852,7 +866,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
       else { plan.state = 'done'; plan.doneAt = Date.now(); }
       return plan;
     } catch (e) {
-      plan.state = unsure(e) ? 'unsure' : 'waiting'; plan.refused = refused(e); plan.err = calmText(String(e?.message || e)).slice(0, 200);
+      plan.state = e?.escrow || unsure(e) ? 'unsure' : 'waiting'; plan.refused = refused(e); plan.err = calmText(String(e?.message || e)).slice(0, 200);
       if (plan.state === 'waiting') { plan.outIns = null; plan.outTx = null; }
       throw e;
     } finally { save(plan); }

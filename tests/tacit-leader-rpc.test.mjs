@@ -2,7 +2,8 @@
 // try another for what is the call's own answer.
 //   node tests/tacit-leader-rpc.test.mjs
 import assert from 'node:assert';
-import { makeRpc, seedTip } from '../tacit-leader/rpc.mjs';
+import { makeRpc, seedTip, send } from '../tacit-leader/rpc.mjs';
+import { sendTurnCall, TURN_GAS } from '../tacit-leader/seed.mjs';
 
 const seen = [];
 const answers = { 'https://a': (m) => ({ error: { code: -32602, message: 'Archive requests require a personal token' } }), 'https://b': (m) => ({ result: '0xb' }), 'https://c': (m) => ({ result: '0xc' }) };
@@ -53,4 +54,95 @@ assert.equal(seedTip(0), 1_000_000_000n);
 assert.equal(seedTip(1_500_000_000n), 3_000_000_000n, 'twice the going rate');
 assert.equal(seedTip(2_000_000_000n), 4_000_000_000n);
 assert.equal(seedTip(9_000_000_000n), 5_000_000_000n, 'at most 5 gwei');
+// a call's gas limit: the estimate padded, or the one given with no estimate asked. The seed call gives its own: sent on an epoch's first
+// block, an estimate there is of a `turn` that writes nothing
+{
+  const asked = [];
+  let raw = null;
+  const node = { call: async (m, p) => {
+    asked.push(m);
+    if (m === 'eth_getTransactionCount') return '0x7';
+    if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+    if (m === 'eth_estimateGas') return '0x6af9'; // 27385
+    if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (m === 'eth_sendRawTransaction') { raw = p[0]; return '0xhash'; }
+    throw new Error(`unexpected ${m}`);
+  } };
+  // the gas limit of a signed EIP-1559 transaction: the fifth field of its list
+  const limitOf = (hex) => {
+    const b = Uint8Array.from(hex.slice(4).match(/../g), (x) => parseInt(x, 16));
+    const read = (at) => {
+      const c = b[at];
+      if (c < 0x80) return { data: b.slice(at, at + 1), end: at + 1 };
+      const long = c >= 0xc0 ? c > 0xf7 : c > 0xb7;
+      const base = c >= 0xc0 ? (long ? 0xf7 : 0xc0) : long ? 0xb7 : 0x80;
+      const head = long ? 1 + (c - base) : 1;
+      const len = long ? [...b.slice(at + 1, at + head)].reduce((n, x) => n * 256 + x, 0) : c - base;
+      return { data: b.slice(at + head, at + head + len), start: at + head, end: at + head + len };
+    };
+    let at = read(0).start;
+    for (let i = 0; i < 4; i++) at = read(at).end;
+    return [...read(at).data].reduce((n, x) => n * 256 + x, 0);
+  };
+  const key = `0x${'11'.repeat(32)}`, to = `0x${'22'.repeat(20)}`;
+  await send(node, key, to, new Uint8Array([1, 2, 3, 4]), { chainId: 1, wait: false });
+  assert.equal(limitOf(raw), Math.ceil(27385 * 1.25), 'the estimate, padded');
+  asked.length = 0;
+  await send(node, key, to, new Uint8Array([1, 2, 3, 4]), { chainId: 1, wait: false, gas: 90_000 });
+  assert.equal(limitOf(raw), 90_000, 'the limit given');
+  assert.ok(!asked.includes('eth_estimateGas'), 'no estimate asked');
+  asked.length = 0;
+  const call = node.call;
+  node.call = async (m, p) => (m === 'eth_getTransactionReceipt' ? { status: '0x1', transactionHash: '0xhash' } : call(m, p));
+  await sendTurnCall(node, key, to, { chainId: 1 });
+  assert.equal(limitOf(raw), TURN_GAS, 'the seed call carries its own limit');
+  assert.ok(!asked.includes('eth_estimateGas'));
+  assert.ok(TURN_GAS >= 2 * 50_000, 'twice what a turn that writes the seed uses');
+}
+// a call sent everywhere goes to every endpoint at once and is taken as soon as one has it: a slow one does not hold it up, one that already has
+// it counts, and it throws only once all refuse
+{
+  const key = `0x${'11'.repeat(32)}`, to = `0x${'22'.repeat(20)}`, urls = ['https://slow', 'https://quick', 'https://known'];
+  const sent = [];
+  let behave = { 'https://slow': 'hang', 'https://quick': 'ok', 'https://known': 'known' };
+  const answer = (url, m, p) => {
+    if (m === 'eth_sendRawTransaction') {
+      sent.push(url);
+      const b = behave[url];
+      if (b === 'hang') return new Promise(() => {});
+      if (b === 'known') return { error: { code: -32000, message: 'already known' } };
+      if (b === 'refuse') return { error: { code: -32000, message: 'transaction underpriced' } };
+      return { result: p[0] };
+    }
+    if (m === 'eth_getTransactionCount') return { result: '0x7' };
+    if (m === 'eth_getBlockByNumber') return { result: { baseFeePerGas: '0x3b9aca00' } };
+    if (m === 'eth_maxPriorityFeePerGas') return { result: '0x5f5e100' };
+    return { error: { code: -32601, message: m } };
+  };
+  const fetchAll = async (url, o) => { const { method, params } = JSON.parse(o.body); const a = await answer(url, method, params); return { json: async () => a }; };
+  const r = makeRpc(urls.join(','), { retries: 0, fetchImpl: fetchAll });
+  const t0 = Date.now();
+  const { hash } = await send(r, key, to, new Uint8Array([1]), { chainId: 1, wait: false, gas: 50_000, everywhere: true });
+  assert.ok(Date.now() - t0 < 2000, 'not held up by the endpoint that does not answer');
+  assert.match(hash, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual([...sent].sort(), [...urls].sort(), 'every endpoint was given it');
+  sent.length = 0;
+  behave['https://slow'] = 'ok';
+  await send(r, key, to, new Uint8Array([1]), { chainId: 1, wait: false, gas: 50_000 });
+  assert.equal(sent.length, 1, 'any other call goes to one endpoint, as before');
+  behave = { 'https://slow': 'refuse', 'https://quick': 'refuse', 'https://known': 'refuse' };
+  await assert.rejects(send(r, key, to, new Uint8Array([1]), { chainId: 1, wait: false, gas: 50_000, everywhere: true }), /underpriced/);
+}
+// an endpoint that hangs is passed over once the client's own time bound runs out, so a client made with a short one moves on in moments
+{
+  const hang = async (url, o) => {
+    if (url === 'https://hang') return new Promise((_, no) => o.signal.addEventListener('abort', () => no(o.signal.reason)));
+    return { json: async () => ({ result: '0x2a' }) };
+  };
+  const quick = makeRpc('https://hang,https://fine', { retries: 0, timeoutMs: 150, fetchImpl: hang });
+  const t0 = Date.now(), alive = setTimeout(() => {}, 5000);   // (a time-bound signal does not keep the process up on its own; the leader's loop does)
+  assert.equal(await quick.call('eth_blockNumber'), '0x2a');
+  clearTimeout(alive);
+  assert.ok(Date.now() - t0 < 1000, 'the hung endpoint cost about its time bound, not the default 45 seconds');
+}
 console.log('leader rpc: all passed');

@@ -209,6 +209,7 @@
   const SEC = {
     "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.", [
       ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
+      ["orders", "Orders", "/trade/tac/orders/", "Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them."],
       ["shield", "Shield", "/#/tac/shield", "Make your TAC private, or take it back out. ↕ flips to unshield."],
       ["stake", "Stake", "/tac/?v=stake&in=tac#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."],
       ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
@@ -225,10 +226,11 @@
       ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
       ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
-      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC from Bitcoin can also go fast."],
+      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC and tETH from Bitcoin can also go fast."],
       ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private."],
       ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Your TAC on Bitcoin, note by note: bring it over, merge or split it, or follow notes still moving."],
-      ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"]]],
+      ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"],
+      ["providers", "Providers", "/providers/", "Everyone who swaps across the chains for a fee: each pair’s providers, their fees and room, and how to run one."]]],
     "borrow": ["Borrow", "Borrow without selling your BTC or TAC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
       ["tac", "Against TAC", "/vault/", "Keep your TAC, borrow TACD or TACE. No interest; one fee when you borrow."]]],
@@ -236,7 +238,7 @@
   };
   // the More page's line for each page of the menu
   const ABOUT = { '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
-    '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
+    '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/starfish/': 'Tacit V2: private DeFi on Ethereum that earns, and its live tracker', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
     '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin', '/govern/': 'TAC holders signal on proposals, voting from Bitcoin or Ethereum', '/crowd/': 'everyone building and backing Tacit' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
@@ -259,6 +261,7 @@
     if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
     if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
+    if (p.startsWith('/providers/')) return ['chains', 'providers'];
     if (p.startsWith('/govern/')) return inTac('vote') ? ['tac', 'vote'] : null;
     if (h === '#pools') whole = true; else if (h === '#btc') whole = false;      // (the page takes #pools off the address once it has shown them: they stay the whole page's until a side is asked for)
     if (p.startsWith('/vault/')) return whole ? null : ['borrow', h === '#btc' ? 'btc' : 'tac'];      // where TACD sells (linked from other pages) is the whole page's: the view of TAC's side leaves it out

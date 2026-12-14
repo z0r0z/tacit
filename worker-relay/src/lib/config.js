@@ -166,6 +166,8 @@ export const CFG = {
   // from the relay wallet that holds the subname, at gas no dearer than SNAPSHOT_POINTER_MAX_GWEI.
   snapshotPointer: process.env.SNAPSHOT_POINTER === '1',
   snapshotPointerMaxGwei: num('SNAPSHOT_POINTER_MAX_GWEI', 3),
+  // The node box's checkpoint that the same record dates (lib/checkpoint-stamp.js); SNAPSHOT_CHECKPOINT_URL=off leaves it out.
+  snapshotCheckpointUrl: opt('SNAPSHOT_CHECKPOINT_URL', 'https://node.tacit.finance/checkpoints/latest.json'),
   // The same step appends the tacit chain's next header (TacitHeaders.append) every TACIT_HEADERS_EVERY_SECS when TACIT_HEADERS names the
   // deployed contract, at the same gas ceiling; off until then.
   tacitHeaders: opt('TACIT_HEADERS', ''),
@@ -320,10 +322,17 @@ export const CFG = {
   gasRelayAddr: opt('GAS_RELAY_ADDR', '0x000000197E8f0B64463B2010e568fF42090Af88d'),
   gasRelayMarginBps: num('GAS_RELAY_MARGIN_BPS', 12000),
   gasRelayPollSecs: num('GAS_RELAY_POLL_SECS', 5),
+  // The fee tokens an order may pay in for the relay to send it: FEE_ASSETS (ETH as WETH, USDC, USDT, wstETH), which the settle wallet converts,
+  // and TAC, which it holds. A fee in any other token is not valued. GAS_RELAY_FEE_TOKENS replaces the list (comma-separated addresses).
+  gasRelayFeeTokens: opt('GAS_RELAY_FEE_TOKENS', '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48,0xdAC17F958D2ee523a2206206994597C13D831ec7,0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0,0xA1313eb9f3A445606D9583bcAc3ebeB56a858279')
+    .split(',').map((a) => a.trim().toLowerCase()).filter((a) => /^0x[0-9a-f]{40}$/.test(a)),
+  // The most gas (limit x price, wei) the gas relay commits to in a UTC day; past it the relay sends no order until the next day.
+  gasRelayDailyWei: BigInt(opt('GAS_RELAY_DAILY_WEI', '50000000000000000')), // 0.05 ETH
   // TacitShop's private-buy board (worker/src/shop-board.js): fill a paid order, refund a dead one. Off until SHOP_ADDR names the deployed shop.
   shopAddr: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR', '')) ? opt('SHOP_ADDR', '') : null,
   shopPollSecs: num('SHOP_POLL_SECS', 15),
   shopMaxGasWei: BigInt(opt('SHOP_MAX_GAS_WEI', '3000000000000000')),
+  shopDailyWei: BigInt(opt('SHOP_DAILY_WEI', '50000000000000000')), // 0.05 ETH of gas a UTC day for fills and refunds
   openBoard: opt('OPEN_BOARD', '1') === '1',
   openBoardPollSecs: num('OPEN_BOARD_POLL_SECS', 5),
   // A loop that only sends proofs from the open board and never proves, so a posted proof does not wait behind the proving loops (OPEN_SENDER_LOOP=0 turns it off).
@@ -345,6 +354,9 @@ export const CFG = {
   treasuryTargetDays: num('TREASURY_TARGET_DAYS', 3),
   settleFloorSettles: num('SETTLE_FLOOR_SETTLES', 6),
   settleFloorWei: BigInt(opt('SETTLE_FLOOR_WEI', '0')),                    // 0 = from settleFloorSettles at live gas
+  // What the ordinary moves leave in the settle wallet whatever its floor says (lib/treasury-plan.js): room for a gas spike. 0.03 ETH
+  // pays for a settle up to about 20 gwei.
+  settleCushionWei: BigInt(opt('SETTLE_CUSHION_WEI', '30000000000000000')),
   relayFloorCycles: num('RELAY_FLOOR_CYCLES', 2),
   relayFloorWei: BigInt(opt('RELAY_FLOOR_WEI', '0')),                      // 0 = from relayFloorCycles at live gas
   // The relay wallet's gas a day when the books cannot say (headers and attests): 36M gas, the 2026-10-09..16 measurement.

@@ -82,8 +82,8 @@ print why and exit 2. See [`docs/ASSOC-POOL.md`](../docs/ASSOC-POOL.md).
 
 These need a live service, a funded wallet, or a Linux prover host, and are not part of an offline run:
 
-- Anything named `*-sepolia*`, `*-testnet*`, `*broadcast*`, `run-v1-testnet.mjs` (the signet drivers that used to be here were removed with signet),
-  `v1-fund-wallets.mjs`, `live-evm-settle-sepolia.mjs`, `etch-asset.mjs`, `bridge-3a.mjs`, `bridge-3b.mjs`.
+- Anything named `*-sepolia*`, `*-testnet*`, `*broadcast*`, `live-evm-settle-sepolia.mjs`, `etch-asset.mjs`,
+  `bridge-3a.mjs`, `bridge-3b.mjs`.
 - Mainnet readers: `bridge-multigen.test.mjs`, `tac-bridge-bundle.mjs`, `tac-bridge-provenance-dag.mjs`.
 - CLIs that need arguments or env: `amm-pool-init-cli.mjs` (`ASSET_A_HEX`, …), `e2e-confidential-settle.mjs`.
 - `capacity-monitoring.test.mjs` has one live check against the reflection API; set `OFFLINE=1` to skip it.

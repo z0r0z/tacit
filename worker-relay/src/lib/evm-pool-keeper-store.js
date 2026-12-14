@@ -28,6 +28,8 @@ export function openKeeperStore(dbPath) {
     CREATE TABLE IF NOT EXISTS leaves (idx INTEGER PRIMARY KEY, leaf TEXT NOT NULL, block INTEGER NOT NULL);
     -- Confirmed pool Transact and router Received events, as served by /events.
     CREATE TABLE IF NOT EXISTS events (block INTEGER NOT NULL, log_index INTEGER NOT NULL, ev TEXT NOT NULL, PRIMARY KEY (block, log_index));
+    -- Keys (nullifiers, call escrows) of relayed sends that reverted once mined, refused until their time (unix seconds).
+    CREATE TABLE IF NOT EXISTS reverted (k TEXT PRIMARY KEY, until INTEGER NOT NULL);
   `);
   // A store synced before events were kept replays its leaves once so the events table covers them too.
   if (db.prepare("SELECT v FROM meta WHERE k = 'events_kept'").get() === undefined) {
@@ -63,6 +65,9 @@ export function openKeeperStore(dbPath) {
     leavesThrough: db.prepare('SELECT COUNT(*) AS n FROM leaves WHERE block <= ?'),
     updEvent: db.prepare('UPDATE events SET ev = ? WHERE block = ? AND log_index = ?'),
     clearEvents: db.prepare('DELETE FROM events'),
+    holdReverted: db.prepare('INSERT INTO reverted (k, until) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET until = MAX(until, excluded.until)'),
+    revertedUntil: db.prepare('SELECT until FROM reverted WHERE k = ?'),
+    pruneReverted: db.prepare('DELETE FROM reverted WHERE until <= ?'),
   };
 
   const row = (r) => r && {
@@ -159,6 +164,12 @@ export function openKeeperStore(dbPath) {
       st.clearEvents.run();
       db.prepare("DELETE FROM meta WHERE k IN ('synced_block', 'facts_block', 'facts_logs_block')").run();
     }),
+    // Keys of a send that reverted once mined, held until `until`; lapsed ones are dropped as new ones come.
+    holdReverted: db.transaction((keys, until, now) => {
+      st.pruneReverted.run(Number(now));
+      for (const k of keys) st.holdReverted.run(String(k), Number(until));
+    }),
+    revertHeld: (k, now) => (st.revertedUntil.get(String(k))?.until ?? 0) > Number(now),
     close: () => db.close(),
   };
 }

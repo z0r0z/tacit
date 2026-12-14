@@ -66,10 +66,20 @@ test('the reference provider never looks at a note\'s history with the bridge\'s
   for (const f of ['../dapp/fastbridge-el.js', '../dapp/fastbridge-bl.js', '../dapp/fastbridge-provider.js', '../dapp/fastbridge-btc.js', '../dapp/fastbridge-evm.js']) {
     assert.doesNotMatch(readFileSync(here(f), 'utf8'), /burndep/i, `${f} traces notes: its ad must not say anyTac`);
   }
-  // the provider machine screens only with a `policy.screen` it is handed (a browser provider that asks for one, fast/wire.js): the daemon hands it none
-  const lib = readdirSync(here('../fastbridge-lp/lib/')).map((n) => `../fastbridge-lp/lib/${n}`);
-  for (const f of ['../fastbridge-lp/server.mjs', ...lib]) {
-    assert.doesNotMatch(readFileSync(here(f), 'utf8'), /screen|burndep|lineage/i, `${f} screens notes: its ad must not say anyTac`);
+  // the provider machine screens only with a `policy.screen` it is handed (a browser provider that asks for one, fast/wire.js): the daemon hands it none,
+  // except in its tETH mode, which is not TAC and says in its ad that it does not take any note, and in its opt-in lineage modes, which price a note
+  // by its history but take any note unless the ad says anyTac false
+  const lib = readdirSync(here('../fastbridge-lp/lib/')).filter((n) => n !== 'teth.mjs').map((n) => `../fastbridge-lp/lib/${n}`);
+  const tethBlock = /\nif \(TETH\) \{\n[^]*?\n\}\n/;
+  const server = readFileSync(here('../fastbridge-lp/server.mjs'), 'utf8');
+  const block = server.match(tethBlock)?.[0] || '';
+  assert.match(block, /config\.anyTac = false;[^]*config\.policy\.screen = /, 'the tETH mode that screens says it does not take any note');
+  const lineageBlock = /\nif \(lineageFees \|\| C\.anyTac === false\) \{\n[^]*?\n\}\n/;
+  const priced = server.match(lineageBlock)?.[0] || '';
+  assert.match(priced, /config\.policy\.screen = makeLineageClassScreen\([^]*\{ refusePoolExit: config\.anyTac === false \}\)/, 'the lineage modes turn a note away only when the ad says anyTac false');
+  assert.ok(server.indexOf(priced) < server.indexOf(block), 'and the tETH mode, which takes no TAC, replaces that screen');
+  for (const [f, text] of [['../fastbridge-lp/server.mjs', server.replace(tethBlock, '\n').replace(lineageBlock, '\n').replace(/\nimport \{[^}]*\} from '\.\.\/dapp\/fastbridge-lineage-pricing\.js';/, '\n')], ...lib.map((f) => [f, readFileSync(here(f), 'utf8')])]) {
+    assert.doesNotMatch(text, /screen|burndep|\.lineage\(/i, `${f} screens notes: its ad must not say anyTac`);
   }
 });
 

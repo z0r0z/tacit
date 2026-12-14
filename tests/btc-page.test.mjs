@@ -147,7 +147,7 @@ const FAKE = `
     arriving: async (txid) => (S.arrive === false ? [] : [{ txid, vout: 0, value: Number(window.__btc.sent?.at(-1) || 0) }]),
     start: async (q, o) => { calls.start.push(q); (calls.coming ||= []).push(o && o.coming != null ? String(o.coming) : null); (calls.coins ||= []).push(o && o.coins ? o.coins : null);
       if (q.dir === 'b2e' && o && o.coins) { S.recs = [{ id: 'swB', dir: 'b2e', state: 'working', title: 'Waiting for Bitcoin', detail: 'Your lock waits for a Bitcoin block, about ten minutes, some sooner, some later.', pay: q.pay, get: q.get, steps: steps('b2e', 0, 'working'), etaSecs: 1080, at: now(), refundAt: now() + 86000, backBy: null }, ...S.recs]; return { id: 'swB' }; }
-      if (q.dir === 'e2b') S.recs = [{ id: 'sw9', dir: 'e2b', state: 'working', title: 'The provider is locking BTC for you', detail: 'Its lock goes out first and waits for one Bitcoin confirmation, about ten minutes. Your ETH is locked only after that.', pay: q.pay, get: q.get, steps: steps('e2b', 0, 'working'), etaSecs: 1710, at: now(), refundAt: null, backBy: null }, ...S.recs];
+      if (q.dir === 'e2b') S.recs = [{ id: 'sw9', dir: 'e2b', state: 'working', title: 'The provider is locking BTC for you', detail: 'Its lock goes out first and waits for one Bitcoin confirmation, about ten minutes.', unsent: true, pay: q.pay, get: q.get, steps: steps('e2b', 0, 'working'), etaSecs: 1710, at: now(), refundAt: null, backBy: null }, ...S.recs];
       return { id: 'sw9' }; },
     pump: async () => { calls.pump++; return S.recs; },
     records: async () => { calls.records++; return S.recs; },
@@ -602,7 +602,7 @@ console.log('One press: a swap of ETH the private balance is short of (the ETH m
   const steps = await page.$$eval('#mine-list [data-rec="sw9"] .stp li', (ls) => ls.map((l) => `${l.textContent}:${l.className}`));
   ok(steps.length === 5 && steps[0] === 'Adding ETH:active' && steps[1] === 'They send BTC:active', `one view of the whole swap: its ETH being made private, alongside the provider's lock (${steps})`);
   ok(/20\u2060–\u206030 min/.test(card) && /The provider is locking BTC for you/.test(card), `one time for all of it, as a range (${card.slice(0, 160)})`);
-  ok(/Can’t be cancelled now\./.test(card) && !(await page.$('#mine-list [data-press-cancel]')) && !(await page.$('#a-q [data-press-cancel]')), 'the provider has been asked: no Cancel, and the card says it is locked in');
+  ok(/Keep this page open: it sends your ETH after Bitcoin confirms\. Nothing has gone to the provider yet\./.test(card) && !(await page.$('#mine-list [data-press-cancel]')) && !(await page.$('#a-q [data-press-cancel]')), 'the provider has been asked: no Cancel, and the card says what the open page is for');
   ok((await page.inputValue('#a-amt')) === '' && /^Adding ETH…$/.test(await text(page, '#a-go')), 'the lane is cleared for the next swap, which waits while the deposit lands');
   await SHOT(page, 'oneclick-started');
   await page.setViewportSize({ width: 390, height: 900 });

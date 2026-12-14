@@ -6,6 +6,7 @@
 // `provider` is an EIP-1193 provider. Nothing here touches the page.
 
 import { keccak_256, bytesToHex } from './vendor/tacit-deps.min.js';
+import { assertDepositsOpen } from './deposit-pause.js';
 import {
   FIXED_POOLS, noteTypedData, canonicalRS, deriveSecrets, depositCall, commitmentBytes32, noteString, parseNoteString,
 } from '/fixed-pool-notes.js?cb=ab06e6d2';
@@ -23,6 +24,8 @@ const SEL = {
 };
 const WITHDRAW = selector('withdraw(bytes,bytes32,bytes32,address,address,uint256,uint256)');
 const hexOf = (n) => '0x' + BigInt(n).toString(16);
+// the ETH a split puts in: its notes, and with one sender the remainder Tacit takes too
+const planWei = (plan, all = false) => (plan?.notes || []).reduce((t, n) => t + BigInt(n.denomination) * BigInt(n.count), all ? BigInt(plan?.remainder || 0) : 0n);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const word = (hex) => '0x' + String(hex).replace(/^0x/, '').padStart(64, '0');
 
@@ -234,6 +237,7 @@ export function makeFlow({ provider, account, chainId, store = null, poll = 1500
 
   // Signs for every note first (each signature is a prompt), then sends. `plan` is planSplit's result.
   async function deposit(plan, { onStep = () => {} } = {}) {
+    assertDepositsOpen(planWei(plan));
     const notes = await prepareNotes(plan, { onStep });
     if (!notes.length) return { notes: [], sent: 'none' };
     const next = notes[0].nonce;
@@ -259,6 +263,7 @@ export function makeFlow({ provider, account, chainId, store = null, poll = 1500
   // was in fact sent (a wallet that lost its wait) is not a failure if every note is in its pool; if none is, nothing landed (all or nothing), the
   // notes were never kept, and their numbers are free for the next try.
   async function depositWith(plan, send, { onStep = () => {} } = {}) {
+    assertDepositsOpen(planWei(plan, true));
     const notes = await prepareNotes(plan, { onStep });
     if (!notes.length) return { notes: [], sent: 'none' };
     onStep({ step: 'send', count: notes.length });

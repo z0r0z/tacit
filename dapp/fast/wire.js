@@ -6,6 +6,7 @@
 //   const p = await openProvider({ T, withKey, ux, priv, pubHex, boards, wallet })      providing, for anyone
 //   -> { address, claimPub, inventory(), start(), stop(), status() }
 //   const list = await discoverProviders({ providers, boards })                         who there is to bridge with
+//   const t = await openTeth({ T, withKey, ux, priv, pubHex, wallet })                  tETH brought back to Ethereum through a provider
 //   const r = await openReverse({ T, withKey, ux, priv, pubHex, wallet })               sending private TAC for TAC on Bitcoin, with a provider that sells that way
 //   -> { address, available(), quote({ provider, units }), start({ provider, quote }), records(), pump(), run() }
 //
@@ -13,9 +14,10 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=90794c9f';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
+import { esploraBtcRoute, esploraRead } from '/esplora-route.js';   // (a transaction, an output or the address is read, and a transaction sent, through the private route: never to an explorer in the open)
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
-import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=de77400c';
+import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=d59ad786';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
 import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=b8965e26';
 import { makeLpService } from '/fastbridge-provider.js?cb=b87be6db';
@@ -26,11 +28,12 @@ import { adLabel } from '/fastbridge-board.js';
 import { signSchnorr } from '/bulletproofs.js';
 import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bind.js?cb=41030e63';
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
+import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=9d99df9f';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=9034c8a1';
 import { classifyVerdicts } from '/fastbridge-lineage-pricing.js';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=9d99df9f';
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=9034c8a1';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 // four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)
@@ -150,21 +153,34 @@ export function walletSettle({ ux, wallet, ask = () => {}, sleep = (ms) => new P
 }
 
 // What both roles need of a key: its Bitcoin wallet, which must be the one tacit.js reads, and the Bitcoin and pool sides.
-function sides({ T, ux, priv, hrp, bases, fetchImpl, asset, seedTag, forNotes, wallet = null, ask, log = () => {} }) {
+function sides({ T, ux, priv, hrp, bases, fetchImpl, asset, seedTag, forNotes, wallet = null, ask, log = () => {}, builderOf = (prims) => makeAdaptorBtcTx({ prims, kit: tacitKit(T) }) }) {
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   // the lock spends notes at the wallet's own address: both must name the same one
   if (prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
-  const builder = makeAdaptorBtcTx({ prims, kit: tacitKit(T) });
+  const builder = builderOf(prims);
   const btc = makeEsploraBtcChain({
     // the lock a bridge waits on goes out for the next block or two and not under 2 sat/vB (see fastbridge-btc.js minFeeRate)
-    bases, prims, builder, fetchImpl, feeTarget: '1', minFeeRate: 2,
+    bases, prims, builder, fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null, feeTarget: '1', minFeeRate: 2,
     // a provider reads the notes it is locked to and whether they are spent on Ethereum
     ...(forNotes ? { tacit: T, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]), poolAddress: ux.cfg.pool, binding: ux.chainBindingHex(), keccak256: keccak_256, secp } : {}),
   });
   const seed = hmac(sha256, priv, enc.encode(seedTag));
-  const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: priv, seed, asset: asset.evmAsset, poolAddress: ux.cfg.pool, selfSettle: wallet ? walletSettle({ ux, wallet, ask }) : null, log, trace: makeTxTracer({ fetchImpl, nodes: TRACE_NODES.filter((u) => !/tatum/.test(u)), pool: ux.cfg.pool }), quorum: makeNodeQuorum({ fetchImpl, nodes: EN.browserAgreeNodes?.() }) });
+  const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: priv, seed, asset: asset.evmAsset, poolAddress: ux.cfg.pool, selfSettle: wallet ? walletSettle({ ux, wallet, ask }) : null, log, trace: makeTxTracer({ fetchImpl, nodes: TRACE_NODES.filter((u) => !/tatum/.test(u)), pool: ux.cfg.pool }), quorum: makeNodeQuorum({ fetchImpl, nodes: EN.browserAgreeNodes?.() }), ownRead: hrp === 'bc' && typeof ux.ownRpc === 'function' ? ux.ownRpc : null });
   return { prims, btc, seed, evm };
 }
+
+// The steps of a key's bridges are taken by one page at a time (the front page and /fast/ share the swaps kept in this browser): the others
+// show what the one that tends them has stored, and the first of them takes over when that one closes.
+const tendedRun = (market, lockName) => ({ everyMs = 15000, onChange = () => {} } = {}) => {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+  if (!locks || typeof locks.request !== 'function') return market.run({ everyMs, onChange });
+  let stopTend = null, gone = false, release = () => {};
+  const view = async () => { try { onChange(await market.records()); } catch { /* the next pass */ } };
+  view();
+  const timer = setInterval(() => { if (!stopTend) view(); }, everyMs);
+  locks.request(lockName, () => new Promise((resolve) => { if (gone) return resolve(); release = resolve; stopTend = market.run({ everyMs, onChange }); })).catch(() => {});
+  return () => { gone = true; clearInterval(timer); if (stopTend) stopTend(); release(); };
+};
 
 // `vet(notes, { onProgress })` says whether each note's history can be followed (see `followed`); the default asks the bridge's own trace,
 // which reads a long history in parts and says how many transfers it has read so far.
@@ -179,18 +195,7 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   const balance = async () => (await notes()).reduce((s, n) => s + n.amount, 0n);
   const fastFirst = async (all, quotes) => untrackedFirst(all, await withKey((t) => t.bridgeUx().noteTracking(all)).catch(() => null),
     (rest) => quotes.length > 0 && quotes.every(({ provider, quote }) => market.clientFor(provider.ref).pickNotes(rest, quote.btcValue)));
-  // The steps of a key's bridges are taken by one page at a time (the front page and /fast/ share the swaps kept in this browser): the others
-  // show what the one that tends them has stored, and the first of them takes over when that one closes.
-  const run = ({ everyMs = 15000, onChange = () => {} } = {}) => {
-    const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
-    if (!locks || typeof locks.request !== 'function') return market.run({ everyMs, onChange });
-    let stopTend = null, gone = false, release = () => {};
-    const view = async () => { try { onChange(await market.records()); } catch { /* the next pass */ } };
-    view();
-    const timer = setInterval(() => { if (!stopTend) view(); }, everyMs);
-    locks.request(`tacit-fastbridge-tend:${pubHex}`, () => new Promise((resolve) => { if (gone) return resolve(); release = resolve; stopTend = market.run({ everyMs, onChange }); })).catch(() => {});
-    return () => { gone = true; clearInterval(timer); if (stopTend) stopTend(); release(); };
-  };
+  const run = tendedRun(market, `tacit-fastbridge-tend:${pubHex}`);
   // `only` ([{ txid, vout }]) names the notes a bridge may spend, for a form that picks a note; otherwise the key's notes, the ones the
   // bridge does not track first. A provider that screens a lock (it says nothing of it in its terms) is given only notes the bridge's proof
   // follows: the notes the lock would spend are looked at first (`followed`) and one it would refuse is left out. A provider that takes any
@@ -323,6 +328,50 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   };
 }
 
+// ── tETH brought back to Ethereum through a provider (fastbridge-teth.js): the same market, with bound transfers, the pool's ether paid, and
+// stores, a tending lock and a key derivation of its own, so neither bridge ever takes up the other's swaps. ──
+//
+//   const t = await openTeth({ T, withKey, ux, priv, pubHex, wallet })
+//   -> { address, notes() ({ ok, held }: what a lock may spend now, and the rest with why), quoteAll(providers, units), cost, start, records, run, recover }
+export const TETH_PAIR = { btcAsset: TETH_ASSET, evmAsset: TETH_ASSET, named: true };
+export const tethSwapPrefix = (pubHex) => `tacit-fastbridge-teth-v1:mainnet:${pubHex}:`;
+export async function openTeth({ T, withKey, ux, priv, pubHex, wallet = null, ask, fetchImpl = (...a) => fetch(...a), bases = EXPLORERS, hrp = 'bc', now, call = {}, counterFor: counterOf = (ref) => counterFor(ref, { fetchImpl, call }), live = liveReader({ fetchImpl }), returnedNotes = returnedNotesOf }) {
+  const { prims, btc, seed, evm } = sides({ T, ux, priv, hrp, bases, fetchImpl, asset: TETH_PAIR, seedTag: 'tacit-fastbridge-user-teth-seed', wallet, ask, builderOf: (p) => tethBtcTx({ prims: p, kit: tacitKit(T), binding: ux.chainBindingHex() }) });
+  const store = makeLocalStore(tethSwapPrefix(pubHex));
+  const taken = (txid, vout) => { try { return !!T.bridgeUx().isReserved(txid, vout) || !!T.noteJustSpent?.(txid, vout); } catch { return false; } };
+  const market = makeFastBridgeMarket({ btc, evm, store, seed, pins: TETH_PAIR, counterFor: counterOf, makeClient: (a) => makeFastBridgeClient({ ...a, taken }), ...(now ? { now } : {}) });
+  // the key's tETH at its trading address and where it arrived from Ethereum (Taproot), each once
+  const all = async () => {
+    const mine = [...(await withKey((t) => notesOf(t, TETH_ASSET))), ...(await withKey((t) => returnedNotes(t, TETH_ASSET)))];
+    const seen = new Set();
+    return mine.filter((n) => !seen.has(noteId(n)) && seen.add(noteId(n)) && !T.noteJustSpent?.(n.txid, n.vout));
+  };
+  const notes = async () => { const mine = await all(); return mine.length ? sortNotes(mine, await live()) : { ok: [], held: [] }; };
+  const spendable = async () => {
+    const { ok } = await notes();
+    if (!ok.length) throw new Error('none of this key\'s tETH can be locked yet');
+    return ok;
+  };
+  const clientOf = (provider) => market.clientFor(provider ? provider.ref : null);
+  return {
+    address: prims.wallet.address(), notes, market,
+    quoteAll: (providers, units, o) => market.quoteAll(providers, units, o),
+    // the most one lock can carry: the largest notes together, as many as a lock spends
+    most: async (list) => {
+      const free = await clientOf(null).freeNotes(list || (await notes()).ok);
+      const sum = free.map((n) => BigInt(n.amount)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).reduce((acc, v) => {
+        const next = acc + v;
+        return clientOf(null).pickNotes(free, next) ? next : acc;
+      }, 0n);
+      return sum;
+    },
+    cost: async ({ quote, provider }) => clientOf(provider).cost({ quote, notes: await spendable() }),
+    start: async ({ quotes }) => market.start({ quotes, notes: await spendable() }),
+    records: market.records, recover: market.recover,
+    run: tendedRun(market, `tacit-fastbridge-teth-tend:${pubHex}`),
+  };
+}
+
 // ── private TAC sent for TAC on Bitcoin: the other direction, with a provider whose ad has `reverse` terms (fastbridge-reverse-client.js) ──
 // The provider locks a Bitcoin note first; the key locks its private TAC in the pool for the provider; the provider claims it, which gives the key
 // what it needs to take the Bitcoin note. One client for each provider (its quotes and swaps are kept apart), and the providers a key has asked are
@@ -434,7 +483,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   if (prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
   const binding = ux.chainBindingHex();
-  const btc = makeEsploraBtcChain({ bases, prims, builder: null, fetchImpl });
+  const btc = makeEsploraBtcChain({ bases, prims, builder: null, fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null });
   const binder = makeBtcBind({ prims, kit: tacitKit(T), target: binding });
   const getStorageAt = (to, slot) => ux.rpc('eth_getStorageAt', [to, slot, 'latest']);
   const roots = makePoolRoots({ pool: ux.cfg.pool, getStorageAt, keccak256: keccak_256 });
@@ -450,6 +499,12 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     return BigInt(await getStorageAt(ux.cfg.pool, slot)) !== 0n;
   };
   const utxosAt = async (address) => {
+    const routed = hrp === 'bc' ? esploraRead(`/address/${address}/utxo`, { signal: AbortSignal.timeout(20000) }) : null;
+    if (routed) {   // (through the private route; it is not asked of the explorers in the open when the road fails)
+      const r = await routed;
+      if (!r.ok) throw new Error(`the Taproot address could not be read (${r.status})`);
+      return r.json();
+    }
     for (const b of bases) {
       try { const r = await fetchImpl(`${b}/address/${address}/utxo`, { signal: AbortSignal.timeout(20000) }); if (r.ok) return r.json(); } catch { /* the next explorer */ }
     }

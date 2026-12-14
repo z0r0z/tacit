@@ -1,6 +1,6 @@
 // On-chain EVM MerkleDistributor e2e — the Ethereum airdrop lane (contracts/src/MerkleDistributor.sol).
 //
-// Distinct from tests/airdrop-e2e-signet.mjs, which exercises the Bitcoin-side T_DROP worker/claim-queue
+// Distinct from the Bitcoin-side T_DROP worker/claim-queue
 // lane (tagged sha256). This drives the ON-CHAIN distributor: build tree → deploy → fund-latch →
 // claim → double-claim guard → bad-proof guard → sweep-before-deadline guard, using the same
 // tools/airdrop/build-merkle.mjs tree the production drop ships with.

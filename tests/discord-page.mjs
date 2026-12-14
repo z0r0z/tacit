@@ -3,7 +3,9 @@
 // are the real files, and the API behind api.tacit.finance is the real worker on the Node harness. What stands in: the Ethereum node (each account's TAC),
 // Discord's REST (the role), and the wallet, which signs for real with a key held here, so the worker recovers the same account the page showed.
 //   checks: no link; a holder gets the role (what the wallet is asked to sign, the link taken out of the address bar, the role asked for); 99.5 TAC is
-//   not enough and nothing is signed; a lapsed link; Discord refusing the role, then the retry on the same link; a phone width in both colour schemes.
+//   not enough and nothing is signed; a lapsed link; Discord refusing the role, then the retry on the same link; a phone width in both colour schemes;
+//   a Safe (its own code answers ERC-1271): closed before its signatures are in, finished on a later link, signed on chain; an EIP-7702 account.
+//   The Safe here is a stand-in; tests/discord-safe-fork.mjs runs the real contracts.
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/discord-page.mjs
 import { createRequire } from 'node:module';
@@ -17,7 +19,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
-import { discordGateMessage } from '../dapp/discord/message.js';
+import { discordGateMessage, discordGateAccountMessage } from '../dapp/discord/message.js';
 import { DISCORD_VERIFY_BUTTON_ID } from '../discord/panel.js';
 import { TAC as TAC_TOKEN, FARM, POOL } from '../dapp/trade/farm-read.js';
 
@@ -66,13 +68,31 @@ globalThis.fetch = (url, init) => {                    // the worker's own reads
     if (u.includes('/webhooks/')) { confirmations.push({ url: u, body: JSON.parse(init.body) }); return Promise.resolve(new Response(null, { status: 204 })); }
     roles.push(u); return Promise.resolve(discordReply());
   }
-  if (/^https:\/\/(ethereum-rpc\.publicnode\.com|rpc\.mevblocker\.io|eth\.merkle\.io)/.test(u)) return Promise.resolve(balanceAnswer(JSON.parse(init.body)));
+  if (/^https:\/\/(ethereum-rpc\.publicnode\.com|rpc\.mevblocker\.io|eth\.merkle\.io|mainnet\.gateway\.tenderly\.co)/.test(u)) return Promise.resolve(balanceAnswer(JSON.parse(init.body)));
   return realFetch(url, init);
+};
+// a stand-in Safe: it has code, and says yes to the one long signature over the one message it was shown, or to none once it has signed on chain
+const SAFE = '0x' + '5afe'.repeat(10), DELEGATED = new Set();
+const SAFE_SIG = '0x' + '1b'.repeat(130);
+let safeHash = null, safeOnChain = null, codeDown = false;
+const eip191 = (text) => bytesToHex(keccak_256(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${new TextEncoder().encode(text).length}${text}`)));
+const safeSays = (data) => {
+  const hash = data.slice(10, 74), len = Number(BigInt('0x' + data.slice(138, 202))), sig = '0x' + data.slice(202, 202 + len * 2);
+  return (len === 0 && hash === safeOnChain) || (sig === SAFE_SIG && hash === safeHash);
 };
 const balanceAnswer = (body) => {
   const one = (q) => {
     if (q.method === 'eth_blockNumber') return { jsonrpc: '2.0', id: q.id, result: '0x123456' };
+    if (q.method === 'eth_getCode') {
+      if (codeDown) return { jsonrpc: '2.0', id: q.id, error: { code: -32000, message: 'code read unavailable' } };
+      const a = q.params[0].toLowerCase();
+      return { jsonrpc: '2.0', id: q.id, result: a === SAFE ? '0x6080' : DELEGATED.has(a) ? '0xef0100' + '11'.repeat(20) : '0x' };
+    }
     const { to, data } = q.params[0], who = '0x' + data.slice(-40);
+    if (data.startsWith('0x1626ba7e')) {
+      return to.toLowerCase() === SAFE && safeSays(data) ? { jsonrpc: '2.0', id: q.id, result: '0x1626ba7e' + '0'.repeat(56) }
+        : { jsonrpc: '2.0', id: q.id, error: { code: 3, message: 'execution reverted: GS026' } };
+    }
     const isFarm = to.toLowerCase() === FARM.toLowerCase() || to.toLowerCase() === POOL.toLowerCase();
     if (farmDown && isFarm) return { jsonrpc: '2.0', id: q.id, error: { code: -32000, message: 'farm read unavailable' } };
     const value = to.toLowerCase() === TAC_TOKEN.toLowerCase() ? balances.get(who) ?? 0n
@@ -111,17 +131,19 @@ stakes.set(farmer.addr, 100n * TAC);
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const b = await chromium.launch({ channel: 'chromium-headless-shell' });
-async function open(holder, hash = '', { viewport = { width: 1100, height: 800 }, scheme = 'light' } = {}) {
+async function open(holder, hash = '', { viewport = { width: 1100, height: 800 }, scheme = 'light', answer = null } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme });
   const page = await ctx.newPage();
   const errs = [], csp = [], signed = [];
   page.on('pageerror', (e) => errs.push(e.message));
   if (process.env.DEBUG) { page.on('console', (m) => console.log('  console:', m.text().slice(0, 200))); page.on('requestfailed', (r) => console.log('  failed:', r.url().slice(0, 120), r.failure()?.errorText)); }
   page.on('console', (m) => { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) csp.push(t.slice(0, 200)); });
-  await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
-  await page.route(/^https:\/\/(ethereum-rpc\.publicnode\.com|eth\.drpc\.org|1rpc\.io|mainnet\.gateway\.tenderly\.co)/, async (route) => {
-    const r = balanceAnswer(JSON.parse(route.request().postData() || '{}'));
-    return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await r.text() });
+  // whatever node the page's list names (it changes), a JSON-RPC post is answered by the stand-in; everything else outside is cut off
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
+    let body = null; try { body = JSON.parse(route.request().postData()); } catch { /* not a call */ }
+    if (!(Array.isArray(body) ? body[0] : body)?.jsonrpc) return route.abort();
+    const r = balanceAnswer(body);
+    return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, body: await r.text() });
   });
   await page.route(/^https:\/\/api\.tacit\.finance\//, async (route) => {
     const q = route.request(), u = new URL(q.url()), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
@@ -132,14 +154,19 @@ async function open(holder, hash = '', { viewport = { width: 1100, height: 800 }
   // the wallet: announced as EIP-6963 does, signing for real with the holder's key
   await page.exposeFunction('__sign', async (hexMsg, account) => {
     signed.push({ message: Buffer.from(hexMsg.slice(2), 'hex').toString('utf8'), account });
-    return personalSign(holder.priv, Buffer.from(hexMsg.slice(2), 'hex').toString('utf8'));
+    const message = Buffer.from(hexMsg.slice(2), 'hex').toString('utf8');
+    return answer ? answer(message) : personalSign(holder.priv, message);
   });
   await page.addInitScript((acct) => {
     const provider = {
       async request({ method, params }) {
         if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [acct];
         if (method === 'eth_chainId') return '0x1';
-        if (method === 'personal_sign') return window.__sign(params[0], params[1]);
+        if (method === 'personal_sign') {
+          const sig = await window.__sign(params[0], params[1]);
+          if (sig === 'reject') throw Object.assign(new Error('User rejected signature'), { code: 4001 });
+          return sig;
+        }
         throw Object.assign(new Error(`unsupported ${method}`), { code: 4200 });
       },
       on() {}, removeListener() {},
@@ -297,6 +324,79 @@ for (const scheme of ['light', 'dark']) {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   ok(over <= 0, `${scheme}: nothing runs off a 375px screen (${over}px over)`);
   await shot(page, `discord-phone-${scheme}`);
+  await page.context().close();
+}
+
+// 9. a Safe: its window is closed while signatures are still coming in, then a later link finishes the job
+const safeHolder = { addr: SAFE };
+balances.set(SAFE, 200n * TAC);
+const accountTag = async (n) => (await (await realFetch(`${API}/discord/gate/${n}`)).json()).account_tag;
+const ready = async (page) => { await connect(page); await page.waitForFunction(() => document.querySelector('#go')?.textContent === 'Verify'); };
+const done = (page) => page.waitForFunction(() => document.querySelector('#gate h2')?.textContent === 'You have the holder role.');
+{
+  roles.length = 0;
+  const nonce = await discordVerify(), tag = await accountTag(nonce);
+  const { page, signed, errs, csp } = await open(safeHolder, `#gate=${nonce}`, { answer: () => 'reject' });
+  await ready(page);
+  await page.waitForSelector('#safe-note');
+  ok(/smart account, such as a Safe/.test(await text(page, '#safe-note')) && /names your Discord account by a tag/.test(await text(page, '#gate')), 'a Safe is told what it will sign and what to do if it takes longer than the link');
+  await shot(page, 'discord-safe');
+  await page.click('#go');
+  await page.waitForFunction(() => /has not arrived/.test(document.querySelector('#note')?.textContent || ''));
+  ok(signed.length >= 1 && signed.every((x) => x.message === discordGateAccountMessage(tag) && x.account.toLowerCase() === SAFE), 'it was asked to sign the message that names the account tag, not the link', signed.map((x) => x.message));
+  ok((await record(nonce)).status === 'pending' && roles.length === 0, 'and nothing was granted');
+  ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+  await page.context().close();
+}
+{
+  roles.length = 0;
+  const nonce = await discordVerify();
+  const { page, signed } = await open(safeHolder, `#gate=${nonce}`, { answer: (m) => { safeHash = eip191(m); return SAFE_SIG; } });
+  await ready(page);
+  await page.click('#go');
+  await done(page);
+  ok(signed.length === 1 && (await record(nonce)).holder === `eth:${SAFE}` && roles.length === 1, 'on a later link the Safe\'s long signature is accepted and the role granted');
+  await page.context().close();
+}
+
+// 10. a Safe that signed on chain is asked for nothing more
+{
+  roles.length = 0;
+  const nonce = await discordVerify();
+  safeHash = null; safeOnChain = eip191(discordGateAccountMessage(await accountTag(nonce)));
+  const { page, signed } = await open(safeHolder, `#gate=${nonce}`, { answer: () => 'reject' });
+  await ready(page);
+  await page.click('#go');
+  await done(page);
+  ok(signed.length === 0 && roles.length === 1, 'a message already signed on chain gets the role with no wallet request');
+  safeOnChain = null;
+  await page.context().close();
+}
+
+// 11. an account with a key that has delegated code (EIP-7702) still signs with its key
+{
+  roles.length = 0; DELEGATED.add(rich.addr);
+  const nonce = await discordVerify();
+  const { page, signed } = await open(rich, `#gate=${nonce}`);
+  await ready(page);
+  ok(await page.$('#safe-note') === null, 'a delegated account is not taken for a Safe');
+  await page.click('#go');
+  await done(page);
+  ok(signed.length === 1 && signed[0].message === discordGateMessage(nonce), 'and signs the link message');
+  DELEGATED.clear();
+  await page.context().close();
+}
+
+// 12. an account with a key does not depend on the read that tells a Safe apart
+{
+  roles.length = 0; codeDown = true;
+  const nonce = await discordVerify();
+  const { page, signed } = await open(rich, `#gate=${nonce}`);
+  await ready(page);
+  await page.click('#go');
+  await done(page);
+  ok(signed.length === 1 && signed[0].message === discordGateMessage(nonce) && (await record(nonce)).holder === `eth:${rich.addr}`, 'with the code read failing, a key account still signs the link message and gets the role');
+  codeDown = false;
   await page.context().close();
 }
 

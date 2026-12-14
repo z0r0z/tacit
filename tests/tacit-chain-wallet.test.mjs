@@ -13,7 +13,7 @@ import { makeChainWallet, assetField, hopOp, poolOp, poolShare, sharesToPay } fr
 const T = 100_000_000n; // 1 TAC in units
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BIN = join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
+const BIN = process.env.CHAIN_NODE_BIN || join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
 const D = join(HERE, '../dapp/btc-pool/');
 const PORT = 19000 + Math.floor(Math.random() * 900);
 const LANDER = '0x00000000000000000000000000000000000b10c5';
@@ -153,16 +153,16 @@ try {
     const reread = await shrunk.scan(alice, feedLeader);
     assert.deepEqual(reread.spent.map((n) => n.value), [1000n * T]);
     assert.equal(shrunk.nullifiersKept(), kept, 'it holds what the leader holds');
-    // a leader with no list (an older one) is asked about each note, as before; one that sends something else is not trusted
+    // a leader with no list (an older one), or one that sends something else, is never asked about each note: the scan is left to be tried again
     const old = { ...feedLeader, nullifiers: async () => ({ ok: false, status: 404, error: 'not found' }) };
     asked.spent = 0;
-    assert.deepEqual((await makeChainWallet({ poseidon, prover, chain: st0.chain, asset }).scan(alice, old)).spent.map((n) => n.value), [1000n * T]);
-    assert.ok(asked.spent > 0, 'an older leader is asked about each note');
+    await assert.rejects(makeChainWallet({ poseidon, prover, chain: st0.chain, asset }).scan(alice, old), /spent list could not be read/);
+    assert.equal(asked.spent, 0, 'an older leader is not asked about each note');
     const odd = { ...feedLeader, nullifiers: async () => ({ ok: true, total: 1, nullifiers: ['not a nullifier'] }) };
     asked.spent = 0;
     const wOdd = makeChainWallet({ poseidon, prover, chain: st0.chain, asset });
-    assert.deepEqual((await wOdd.scan(alice, odd)).spent.map((n) => n.value), [1000n * T]);
-    assert.ok(asked.spent > 0 && wOdd.nullifiersKept() === '', 'a list that is not nullifiers is dropped and the notes are asked about');
+    await assert.rejects(wOdd.scan(alice, odd), /spent list could not be read/);
+    assert.ok(asked.spent === 0 && wOdd.nullifiersKept() === '', 'a list that is not nullifiers is dropped and no note is asked about');
   }
   const r1 = await rate();
   assert.deepEqual(r1, { pool: 1000n * T, shares: 1000n * T - share }, 'the pool share ended shares and kept their TAC');

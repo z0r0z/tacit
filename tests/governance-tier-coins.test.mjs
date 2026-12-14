@@ -74,6 +74,14 @@ const vote = async (g, tierTac) => { try { await g.votePrivate('ab'.repeat(32), 
   ok(g.tacCoins().provable === 9000n * E8 + 7n * 250n * E8, 'a big coin and 8 small: the 8 largest are the big one and 7 small');
   ok((await vote(g, 10000)).ok === true, 'and 10,000 is reachable (9,000 + 7 × 250 = 10,750)');
 }
+// a proposal opened with a step takes any whole TAC amount (worker govTierOk): the wallet proves the threshold it is asked for, a tier or not
+{
+  const g = hold([30000, 15300, 40]);
+  ok((await vote(g, 25000)).ok === true, 'a mark between two tiers is proved like a tier (25,000 of 45,340)');
+  ok((await vote(g, 45340)).ok === true, 'and so is all of it, to the TAC (45,340)');
+  const r = await vote(g, 45341);
+  ok(r.e && r.e.code === 'gov-short', `one TAC more than the coins hold is gov-short (${r.e?.code})`);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

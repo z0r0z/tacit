@@ -176,12 +176,38 @@ export function makeRebalancer({ cfg, rate, inventory, quiet = async () => true,
   const stop = (why, o = {}) => { halted = why; alert({ level: 'error', msg: `rebalance: stopped: ${why}`, ...o }); return { did: 'halted' }; };
   const mk = (a) => ethText(a);
 
+  // The public ETH a swap needs before it goes: the amount and the gas of the send. The unshield aims higher (the provider's gas reserve, and the relay's fee on top); one that lands
+  // a little under the aim (the relay took more than the margin left for it) still goes, since what is short is the reserve and not the swap. (From a fresh address the aim is already the
+  // amount and its gas, and stays the need.)
+  const needPublic = (p) => { const aim = BigInt(p.targetPublic), floor = BigInt(p.amountWei) + cfg.freshGasWei; return p.fi == null && floor < aim ? floor : aim; };
+  // Whether the holdings still call for a swap that has sent nothing yet: asked again with the band halved, so one at the edge of the band is let run and only one the sides
+  // have clearly come back from is let go. (The ETH of a swap from a fresh address would have to be shielded from there: such a swap runs on.)
+  async function stillCalledFor(p) {
+    if (p.fi != null) return true;
+    try {
+      const mkt = await rateNow(), inv = await inventory();
+      if (!inv || inv.sats == null || inv.ethWei == null || !(mkt > 0)) return true;
+      const plan = planRebalance({ ethWei: inv.ethWei, sats: inv.sats, ethPerBtc: mkt, cfg: { ...cfg, bandBps: Math.floor(cfg.bandBps / 2) }, movedTodayWei: BigInt(st.moved) });
+      return !!(plan && plan.dir === p.dir);
+    } catch { return true; }
+  }
+  // Nothing was sent: the unshielded ETH stays public at the provider's own address, and with nothing pending the shield takes it again (`holding` is false)
+  async function dropStale(p) {
+    st.pending = null; await keep();
+    last = { at: now(), ethBps: null, plan: 'dropped: the holdings no longer call for this swap' }; nextAt = now() + cfg.everySecs;
+    alert({ level: 'info', msg: 'rebalance: the swap is no longer called for, so it was dropped; nothing was sent, and the public ETH at the address is shielded again', dir: p.dir, stage: p.stage, eth: mk(p.amountWei) });
+    return { did: 'dropped' };
+  }
+  // an unshield is given this long to land before the holdings are looked at again (the pool's balance is read as notes are spent, so a look sooner would count ETH that is on its way as gone)
+  const STALE_LOOK_SECS = 900;
+
   async function advance() {
     const p = st.pending;
     if (p.stage === 'unshield') {
       const have = await ethBalance(p.from);
-      if (have >= BigInt(p.targetPublic)) { p.stage = 'send'; await keep(); return advance(); }
-      if (now() - p.at > 3600) return stop('the unshielded ETH has not arrived after an hour', { want: mk(p.targetPublic), have: mk(have) });
+      if (have >= needPublic(p)) { p.stage = 'send'; await keep(); return advance(); }
+      if (now() - p.at > STALE_LOOK_SECS && !(await stillCalledFor(p))) return dropStale(p);
+      if (now() - p.at > 3600) return stop('the unshielded ETH has not arrived after an hour', { want: mk(needPublic(p)), have: mk(have) });
       return { did: 'waiting for the unshield' };
     }
     if (p.dir === 'btc2eth') {
@@ -239,6 +265,7 @@ export function makeRebalancer({ cfg, rate, inventory, quiet = async () => true,
       return stop(`an unknown stage "${p.stage}"`);
     }
     if (p.stage === 'send') {
+      if (!(await stillCalledFor(p))) return dropStale(p);
       const amountWei = BigInt(p.amountWei), cheap = await bestQuote({ cfg, fetchImpl, dir: 'eth2btc', amount1e8: String(amountWei / UNIT), destination: btcDestination, ethPerBtc: await rateNow(), amountWei, vaultHistory, log });
       if (!cheap.best || cheap.best.costBps > cfg.maxCostBps) {
         // nothing is lost by waiting: the ETH is public at the provider's own address, held from the shield, and tried again

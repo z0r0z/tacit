@@ -76,7 +76,7 @@ const saveAdds = (xs) => { try { localStorage.setItem(ADDS_KEY, JSON.stringify(x
 const ageText = (t) => { const m = Math.floor((Date.now() - t) / 60e3); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
 
 // `ctx`: T() the tacit.js module (or null), unlocked(), unlock(), fund(), bal(aid) (BigInt or undefined), sats() (number or null), notes() (the bridged notes at
-// the Taproot address), refresh() (the lane reads the key again), say(text) (the lane's line), price(px) (the lane's price text), swap() (to the Swap view)
+// the Taproot address), refresh() (the lane reads the key again), say(text) (the lane's line), price(px) (the lane's price text), swap() (to the Swap view), swapOpen() (false while swaps are on hold)
 export function makePoolView({ host, ctx }) {
   const P = { pool: null, noPool: false, pos: null, amt: { a: '', b: '' }, last: 'a', need: null, adds: loadAdds(), busy: false, line: '', cls: '', open: false, readAt: 0, posAt: 0, loading: null,
     check: null, checked: '', pick: 'all', rneed: null, rate: null, rbusy: false, rarm: '', rline: '', rcls: '', ack: false, typed: '', more: {},
@@ -108,7 +108,7 @@ export function makePoolView({ host, ctx }) {
       <div class="snt" id="pl-sent" hidden></div>
       <p class="note warn" id="pl-paused" hidden></p>
       <p class="note" id="pl-off" hidden>Adding liquidity is paused for maintenance.</p>
-      <div class="pl-go"><button class="link" type="button" data-view="swap">Swap in this pool →</button></div>
+      <div class="pl-go" id="pl-toswap"><button class="link" type="button" data-view="swap">Swap in this pool →</button></div>
     </div>`);
 
   // compact name and figure rows; the rest of a form behind a disclosure that stays as the reader left it across repaints
@@ -188,8 +188,8 @@ export function makePoolView({ host, ctx }) {
   function paintEarn() {
     const v = P.pts, box = $('pl-earn'), r = openNow(v) ? tacPerTethDay(v) : null;
     let html = '';
-    if (r != null) {
-      const pub = pubNow(), me = pub && joined(pub), a = me && v.account?.address === me ? v.account : null;
+    const pub = pubNow(), me = pub && joined(pub), a = me && v?.account?.address === me ? v.account : null;
+    if (r != null && (addEnabled() || myAdds().length || a?.units || a?.pending)) {
       const what = `tETH you put in earns about <b class="num">${tacSays(r)} TAC</b> a day per tETH while it stays in, until ${esc(untilSays(v))}.`;
       const now = a?.pending ? ' Your newest add starts once the pool takes it.' : a?.units ? ` Earning on ${fmt(BigInt(a.units) * 100000n, TETH)} tETH.` : ' You have joined: what you add counts from the next day.';
       html = me
@@ -257,7 +257,7 @@ export function makePoolView({ host, ctx }) {
   function paint() {
     if (!P.open) return;
     const pool = P.pool, on = addEnabled();
-    $('pl-addbox').hidden = !on; $('pl-off').hidden = on;
+    $('pl-addbox').hidden = !on; $('pl-off').hidden = on || paused(); $('pl-toswap').hidden = ctx.swapOpen?.() === false;
     const stats = $('pl-stats');
     const line = $('pl-line');
     if (!pool) { stats.hidden = !P.noPool; line.hidden = true; stats.innerHTML = P.noPool ? '<div><dt>Pool</dt><dd>None yet</dd><small>for tETH and TAC</small></div>' : ''; $('pl-pos').hidden = true; }

@@ -1,0 +1,25 @@
+[package]
+name = "bench-hashauth"
+version = "0.1.0"
+edition = "2021"
+
+# Cycle benchmark for a hash-based note authority (W-OTS+ over keccak) inside an SP1 guest. Standalone
+# workspace, measurement only: nothing here is linked into any pinned ELF.
+[workspace]
+
+[[bin]]
+name = "bench-hashauth"
+path = "src/main.rs"
+
+[dependencies]
+sp1-zkvm = "=6.2.4"
+sp1-lib = "=6.2.4"
+tiny-keccak = { version = "2.0", features = ["keccak"] }
+sha2 = "=0.10.8"
+
+[profile.release]
+overflow-checks = true
+
+# The same SHA-256 precompile patch the pinned confidential guests use.
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.8-sp1-6.2.0" }

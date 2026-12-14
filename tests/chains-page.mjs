@@ -58,7 +58,7 @@ async function check(width, name) {
   ok(state.sec === 'chains/overview' && state.hash === '#/chains/overview', `${name}: /#/chains resolves to the overview`);
   ok(state.overview && !state.hero, `${name}: the overview shows without the default tool`);
   ok(state.active === 'Overview', `${name}: Overview is marked active`);
-  ok(state.tabs.join('|') === 'Overview|Bitcoin ⇄ Ethereum|BTC ⇄ ETH swap|Bitcoin notes', `${name}: four tabs (${state.tabs.join('|')})`);
+  ok(state.tabs.join('|') === 'Overview|Bitcoin ⇄ Ethereum|BTC ⇄ ETH swap|Bitcoin notes|Providers', `${name}: five tabs (${state.tabs.join('|')})`);
   ok(JSON.stringify(state.dirs) === JSON.stringify([
     ['Bitcoin to Ethereum', '/btc/ br:btc /fast/ br:tb br:kb br:ub br:ut'],
     ['Ethereum to Bitcoin', '/btc/?dir=e2b br:tac br:eth br:cbtc br:cusd br:cusdt']

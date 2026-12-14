@@ -88,6 +88,8 @@ const { queueSender } = await import('../worker/src/index.js');
 ok(queueSender('203.0.113.17') === '203.0.113.0/24' && queueSender('203.0.113.201') === '203.0.113.0/24', 'two addresses in one IPv4 /24 are one sender');
 ok(queueSender('::ffff:10.1.2.3') === '10.1.2.0/24', 'and an IPv4 address written as IPv6 is the same /24');
 ok(queueSender('2001:db8:1:2::/64') === '2001:db8:1:2::/64', 'an IPv6 /64 (how the server already counts one) is kept');
+ok(queueSender('2001:db8:1:2:aaaa:bbbb:cccc:dddd') === '2001:db8:1:2::/64' && queueSender('2001:0db8:0001:0002::7') === '2001:db8:1:2::/64', 'a full IPv6 address counts under its /64');
+ok(queueSender('2001:db8::1') === '2001:db8:0:0::/64' && queueSender('2001:db8:1:3::1') !== queueSender('2001:db8:1:2::1'), 'a compressed IPv6 address too, and another /64 is another sender');
 ok(queueSender('armed:0123456789abcdef') === 'armed:0123456789abcdef', 'a completed mint counts under its own key');
 ok(queueSender('anon') === null && queueSender('') === null && queueSender(null) === null, 'a request with no address counts under none (so it meets no one\'s cap)');
 console.log(`op-input-check + queueSender: ${n} passed`);

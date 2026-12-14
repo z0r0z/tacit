@@ -30,10 +30,10 @@ const POOL_ID = pool.ammDerivePoolIdFull(ASSET_A, ASSET_B, 0, 0, PROTO, 0), LP_A
 const R_A = 1_000_000n, R_B = 2_000_000n, S0 = 1_000_000n;
 const decode = { swapVar: (b) => worker.decodeTSwapVarPayload(b), lpAdd: (b) => worker.decodeTLpAddPayload(b), lpRemove: (b) => worker.decodeTLpRemovePayload(b) };
 
-function freshState(height) {
+function freshState(height, [ra, rb] = [R_A, R_B]) {
   const state = pool.makeScanReflectionState();
   state.setHeight(height - 1);
-  state.pools.load([{ poolId: POOL_ID, assetA: ASSET_A, assetB: ASSET_B, reserveA: R_A.toString(), reserveB: R_B.toString(), totalShares: S0.toString(), c0Backed: true, feeBps: 0, protocolFeeBps: 0, kLast: (R_A * R_B).toString(), protocolFeeAccrued: '0', capabilityFlags: 0 }]);
+  state.pools.load([{ poolId: POOL_ID, assetA: ASSET_A, assetB: ASSET_B, reserveA: ra.toString(), reserveB: rb.toString(), totalShares: S0.toString(), c0Backed: true, feeBps: 0, protocolFeeBps: 0, kLast: (ra * rb).toString(), protocolFeeAccrued: '0', capabilityFlags: 0 }]);
   return state;
 }
 const seedLive = (state, coords, txid, asset, xy) => {
@@ -47,9 +47,9 @@ async function mine(state, coords, height, tx, txSpec) {
   await pool.assembleReflectionScanInput(state, { anchorHeight: height, headers: ['0x' + Buffer.from(header).toString('hex')], blocks: [{ txs: [coinbaseSpec, txSpec] }] }, coords);
 }
 const leavesOf = (state) => new Set(state._acc.notes.leaves.map((l) => pool.hx(l).toLowerCase()));
-const replay = (state, ops) => {
+const replay = (state, ops, [ra, rb] = [R_A, R_B]) => {
   const after = state.pools.get(POOL_ID);
-  return { after, r: ammFollowReplay({ prior: { reserveA: R_A.toString(), reserveB: R_B.toString(), totalShares: S0.toString(), assetA: ASSET_A, assetB: ASSET_B, feeBps: 0 }, ops, leaves: leavesOf(state), attested: after, kit: pool, decode, lpAsset: LP_ASSET }) };
+  return { after, r: ammFollowReplay({ prior: { reserveA: ra.toString(), reserveB: rb.toString(), totalShares: S0.toString(), assetA: ASSET_A, assetB: ASSET_B, feeBps: 0 }, ops, leaves: leavesOf(state), attested: after, kit: pool, decode, lpAsset: LP_ASSET }) };
 };
 
 // A variant-0 add of 10% (100,000 A + 200,000 B). `expired`: its expiry is already past at the block, so the pool gives both back.
@@ -78,7 +78,7 @@ async function lpAdd({ height, expired = false }) {
 }
 
 // A remove of 10% of the shares (100,000 of 1,000,000): 100,000 A and 200,000 B come out.
-async function lpRemove({ height }) {
+async function lpRemove({ height, reserves }) {
   const sa = 100000n, rShare = 0x5151n, rRecvA = 0xa1a1n, rRecvB = 0xb2b2n, REF_X = 'e2'.repeat(32), RA_X = 'e0'.repeat(32), RB_X = 'e1'.repeat(32);
   const dA = (R_A * sa) / S0, dB = (R_B * sa) / S0;
   const recvA = pool.compressXY(...Object.values(pool.commitXY(dA, rRecvA))), recvB = pool.compressXY(...Object.values(pool.commitXY(dB, rRecvB)));
@@ -86,7 +86,7 @@ async function lpRemove({ height }) {
   const kernel = lpRemoveKernelSig({ poolIdHex: POOL_ID, shareAmount: sa, deltaA: dA, deltaB: dB, recvAHex: recvA, recvBHex: recvB, lpOutpoints: [['0x' + seed.toString('hex'), 0]], refundDestXonlyHex: '0x' + REF_X }, rShare);
   const envelope = cat([[0x2e], hb(ASSET_A), hb(ASSET_B), u64le(sa), u64le(dA), u64le(dB), hb(recvA), Buffer.alloc(32), Buffer.alloc(169), hb(recvB), Buffer.alloc(32), Buffer.alloc(169), Buffer.from(kernel), be(rRecvA), be(rRecvB), Buffer.from([1, 0, 0])]);   // a one-byte stand-in where the Groth16 proof goes: the indexer's decoder wants one, the fold does not read it
   const tx = cat([[0x02, 0, 0, 0], [0x00, 0x01], varint(2), inOf(Buffer.alloc(32, 0x2c)), inOf(seed), [0x03], p2trOut(RA_X), p2trOut(RB_X), p2trOut(REF_X), witEnvOf(envelope), witKp, Buffer.alloc(4)]);
-  const state = freshState(height), coords = new Map();
+  const state = freshState(height, reserves), coords = new Map();
   seedLive(state, coords, seed, LP_ASSET, pool.commitXY(sa, rShare));
   await mine(state, coords, height, tx, {
     txData: '0x' + tx.toString('hex'), txid: '0x' + Buffer.from(computeTxid(tx)).toString('hex'),
@@ -127,6 +127,18 @@ console.log('\nA remove:');
   ok(r.agrees && r.unresolved.length === 0, 'the replay reaches exactly the mirror\'s pool', JSON.stringify(r.reached));
   const rec = r.records[0], ca = pool.commitXY(dA, rRecvA), cb = pool.commitXY(dB, rRecvB);
   ok(rec.kind === 'op' && rec.rec.op === 'lp_remove' && rec.rec.outputs.map((o) => o.commitment).join() === [ca, cb].map((c) => strip(pool.compressXY(c.cx, c.cy))).join(), 'it records the two withdrawn notes the mirror onboarded', JSON.stringify(rec));
+}
+
+console.log('\nA remove the pool had moved under (what it declares was worked out before a trade):');
+{
+  const moved = [R_A + 30000n, R_B - 50000n];
+  const { state, op, sa, dA, dB, rRecvA, rRecvB } = await lpRemove({ height: 314050, reserves: moved });
+  const { after, r } = replay(state, [op], moved);
+  const paidA = (moved[0] * sa) / S0, paidB = (moved[1] * sa) / S0;
+  ok(paidA !== dA && paidB !== dB && BigInt(after.reserveA) === moved[0] - paidA && BigInt(after.reserveB) === moved[1] - paidB, 'the mirror paid the share of the pool as it stands');
+  ok(r.agrees && r.unresolved.length === 0, 'the replay reaches exactly the mirror\'s pool', JSON.stringify(r.reached));
+  const rec = r.records[0], ca = pool.commitXY(paidA, rRecvA), cb = pool.commitXY(paidB, rRecvB);
+  ok(rec.kind === 'op' && rec.rec.outputs.map((o) => o.amount).join() === `${paidA},${paidB}` && rec.rec.outputs.map((o) => o.commitment).join() === [ca, cb].map((c) => strip(pool.compressXY(c.cx, c.cy))).join(), 'the record carries the amounts paid and their notes, not the declared ones', JSON.stringify(rec));
 }
 
 console.log('\nA remove reflection did not take (its share note is not tracked):');

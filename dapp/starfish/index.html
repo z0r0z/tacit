@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>Tacit Starfish: private, yield-bearing DeFi on Ethereum</title>
+<meta name="description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, regenerative by design.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tacit">
+<link rel="canonical" href="https://tacit.finance/starfish/">
+<meta property="og:url" content="https://tacit.finance/starfish/">
+<meta property="og:title" content="Tacit Starfish: private, yield-bearing DeFi on Ethereum">
+<meta property="og:description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, regenerative by design.">
+<meta property="og:image" content="https://tacit.finance/tacit-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tacit.finance/tacit-card.png">
+<meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
+:root {
+  --paper: #E6E6E4; --card: #F1F1EF; --ink: #17181B; --mute: #5C5D62;
+  --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --kem: #3F6B5A; --orange: #f7931a;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', Georgia, serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #131417; --card: #1A1B1F; --ink: #E4E4E1; --mute: #9A9BA1; --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --kem: #8FC2AC; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); }
+body {
+  font: 14px/1.6 var(--mono); letter-spacing: -.01em;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px;
+  display: flex; flex-direction: column; min-height: 100svh;
+  padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+}
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.top, .page, footer { width: 100%; max-width: 1180px; margin-left: auto; margin-right: auto; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 4px; }
+.brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+.brand svg { width: 30px; height: 30px; }
+.brand b { font: italic 400 32px/1 var(--serif); }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+.pill:hover { opacity: .85; }
+.pill { text-decoration: none; padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border-radius: 999px; }
+.page { flex: 1 0 auto; display: flex; flex-direction: column; gap: 44px; padding-top: 40px; }
+.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(250px, .72fr); align-items: center; gap: 36px 88px; padding: 0; }
+.hero-copy { max-width: 700px; }
+/* over the name: a light that blinks, and the word, while blocks are landing (glyphs.js says, from the chain) */
+.signal { display: inline-flex; align-items: center; gap: 9px; margin: 0 0 16px; font: 500 14px/1 var(--mono); letter-spacing: .04em; color: var(--mute); }
+.signal .blink { width: 8px; height: 8px; border-radius: 50%; background: var(--hair-2); }
+.signal[data-state="ok"] { color: var(--kem); }
+.signal[data-state="ok"] .blink { background: var(--kem); box-shadow: 0 0 8px var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
+@keyframes sf-blink { 0%, 100% { opacity: 1; } 55% { opacity: .2; box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .signal .blink { animation: none !important; } }
+/* under the live strip, a way down: a ring with two arrowheads in it that fall in turn */
+.live { position: relative; }
+.down { position: absolute; left: 50%; top: 100%; z-index: 2; display: grid; place-items: center; width: 42px; height: 42px; margin: 22px 0 0 -21px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--kem); transition: border-color .2s ease; }
+.down:hover { border-color: var(--kem); }
+.down svg { width: 22px; height: 22px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.down path { animation: sf-down 1.8s ease-in-out infinite; }
+.down path + path { animation-delay: .22s; }
+@keyframes sf-down { 0% { opacity: 0; transform: translateY(-4px); } 35%, 55% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .down path { animation: none; } }
+/* the name, in the brand's own lockup (the header's, large): the mark, tacit in its italic, and Starfish */
+h1 { margin: 0; font: 400 clamp(52px, 6.6vw, 96px)/1 var(--serif); letter-spacing: -.015em; }
+h1.mark { display: flex; flex-wrap: wrap; align-items: center; column-gap: .2em; }
+h1.mark svg { width: .8em; height: .8em; flex: none; margin-right: .04em; }
+h1.mark b { font-weight: 400; font-style: italic; letter-spacing: -.02em; }
+.tag { margin: 16px 0 0; font: 400 clamp(26px, 2.7vw, 38px)/1.12 var(--serif); letter-spacing: -.006em; color: var(--ink); }
+.tag span { display: block; }
+.root { margin: 24px 0 0; max-width: 54ch; color: var(--mute); font-size: 15px; line-height: 1.7; }
+.hero-art { position: relative; display: grid; place-items: center; padding: 8px; }
+.hero-art::before { content: ''; position: absolute; inset: -14% 0; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--kem) 7%, transparent), transparent); pointer-events: none; }
+#sf-hero { position: relative; width: clamp(240px, 31vw, 430px); aspect-ratio: 468 / 432; }
+.gl { display: block; width: 100%; height: auto; }
+/* dark panels on the page's paper, the tracker's own graphite: the live strip, the cards, and the starfish's ground on a light page */
+.sfd { --fg: #eef1ed; --dim: #a3aba6; --ac: #9bd0b0; --line: rgba(238, 241, 237, .16); --line-2: rgba(238, 241, 237, .09); color: var(--fg); color-scheme: dark; border: 1px solid var(--line); background: linear-gradient(145deg, #25292b, #1b1e20); box-shadow: 0 28px 70px -42px rgba(31, 48, 40, .7); }
+.hero { order: 0; } .live { order: 1; } .how { order: 2; } .sft { order: 3; scroll-margin-top: 20px; } .more { order: 4; }
+.live { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; padding: 16px 22px 16px 26px; border-radius: 18px; }
+.live-nums { display: flex; flex: 1 1 auto; min-width: 0; }
+.live-nums > div { min-width: 0; padding: 0 clamp(14px, 2.4vw, 30px); border-left: 1px solid var(--line); }
+.live-nums > div:first-child { padding-left: 0; border-left: 0; }
+.live-nums b { display: block; font: 500 clamp(20px, 2.1vw, 26px)/1.25 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.live-nums > div:first-child b { color: var(--ac); }
+.live-nums i { display: block; margin-top: 2px; font-style: normal; color: var(--dim); font-size: 11.5px; line-height: 1.4; text-transform: uppercase; letter-spacing: .12em; }
+.live .pill { flex: none; padding: 8px 16px; background: var(--fg); color: #1b1e20; }
+/* How it is built: one story, told with the scroll. A dark band the width of the screen; the picture
+   stays put on the right, runs to the edge and fades into the band on its other sides, and the parts
+   pass up the left. The story's clock runs on through all of them, so each scene turns into the next. */
+.how { position: relative; }
+.story { position: relative; margin: 0 calc(50% - 50vw); padding: 0 max(24px, calc(50vw - 590px)); background: #0c0d0f; color: #eef1ed; color-scheme: dark;
+  --fg: #eef1ed; --dim: #a3aba6; --ac: #9bd0b0; --line: rgba(238, 241, 237, .16); --line-2: rgba(238, 241, 237, .09);
+  display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); column-gap: 30px; }
+/* it comes up out of the page's paper, inside its own top, so nothing above it is covered */
+.story::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 18vh; background: linear-gradient(to bottom, var(--paper), #0c0d0f); pointer-events: none; }
+.story-stage { grid-column: 2; grid-row: 1; position: sticky; top: 0; height: 100vh; height: 100svh; display: flex; align-items: center; margin-right: calc(-1 * max(24px, calc(50vw - 590px))); }
+.story-stage canvas { aspect-ratio: 16 / 9; -webkit-mask-image: linear-gradient(to right, transparent, #000 14%), linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 14%), linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); mask-composite: intersect; }
+.story-parts { grid-column: 1; grid-row: 1; padding: 14vh 0 40vh; }
+.story .built-label { margin: 0 0 12vh; color: var(--dim); }
+/* a part is as tall as its scene is long; its words stay put, high on the screen, while the scene plays */
+.part { position: relative; box-sizing: border-box; min-height: 70vh; }
+.part-in { position: sticky; top: 24vh; padding: 0 0 6vh; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* the words come in a letter at a time as the part comes up the screen (--r: how many are in), and go all at once near the top (--out) */
+.part-in { opacity: var(--out, 1); }
+/* a letter shows as its dust arrives: over the last part of its forming (glyphs.js draws the dust; FORM there is 14) */
+.part .ch { opacity: clamp(0, calc((var(--r, 100000) - var(--i) - 8.5) / 5.5), 1); }
+.dust { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; pointer-events: none; }
+.story .part dl > div { border-top-color: rgb(238 241 237 / calc(.09 * clamp(0, calc((var(--r, 100000) - var(--i) - 8.5) / 5.5), 1))); }
+.part h2 { margin: 0; font: 400 clamp(26px, 2.5vw, 36px)/1.12 var(--serif); letter-spacing: -.005em; }
+.part p { margin: 14px 0 0; color: var(--dim); font-size: 13.5px; line-height: 1.7; }
+.part dl, .facts dl { margin: 18px 0 0; }
+.part dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; padding: 8px 0; border-top: 1px solid var(--line-2); font-size: 12.5px; line-height: 1.5; }
+.part dt, .facts dt { flex: none; color: var(--dim); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+.part dd { margin: 0; text-align: right; text-wrap: balance; }
+.built-label { margin: 0 0 18px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--hair-2); counter-reset: pl; }
+.facts article { counter-increment: pl; padding: 22px 28px 4px 0; }
+.facts article + article { padding-left: 28px; border-left: 1px solid var(--hair); }
+.facts article::before { content: counter(pl, decimal-leading-zero); display: block; margin: 0 0 12px; font: 500 11px/1 var(--mono); letter-spacing: .16em; color: var(--kem); }
+.facts h2 { margin: 0; font: 400 clamp(20px, 1.9vw, 25px)/1.2 var(--serif); letter-spacing: -.005em; }
+.facts p { margin: 9px 0 0; max-width: 46ch; color: var(--mute); font-size: 13px; line-height: 1.65; }
+.facts dl > div { padding: 9px 0; border-top: 1px solid var(--hair); font-size: 13px; line-height: 1.55; }
+.facts dt { color: var(--mute); }
+.facts dd { margin: 2px 0 0; }
+.facts .go { margin-top: 14px; }
+.facts .go a { color: var(--ink); }
+@media (prefers-color-scheme: light) { .hero-art { padding: 14px; border-radius: 28px; border: 1px solid rgba(238, 241, 237, .16); background: linear-gradient(145deg, #25292b, #1b1e20); } .hero-art::before { display: none; } }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+footer { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 28px; margin-top: 8px; padding: 24px 0 4px; border-top: 1px solid var(--hair); color: var(--mute); }
+footer a { color: var(--mute); }
+footer a:hover { color: var(--ink); }
+@media (max-width: 1100px) {
+}
+@media (max-width: 899px) {
+  /* a narrow screen: the picture held along the top, the parts passing under it */
+  .story { grid-template-columns: minmax(0, 1fr); padding: 0 16px; }
+  .story-stage { grid-column: 1; grid-row: 1; height: auto; top: 0; z-index: 2; margin: 0 -16px; padding: 8px 0 18px; background: linear-gradient(#0c0d0f 85%, transparent); }
+  .story-stage canvas { -webkit-mask-image: none; mask-image: none; }
+  .story-parts { grid-row: 2; padding: 4vh 0 30vh; }
+  .part { min-height: 60vh; }
+  .part-in { top: calc(56.25vw + 34px); }
+}
+@media (max-width: 899px) {
+  .page { gap: 32px; padding-top: 28px; }
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(190px, .55fr); gap: 24px 40px; }
+  h1 { font-size: clamp(46px, 8vw, 66px); }
+}
+@media (max-width: 760px) {
+  body { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .top { padding-top: 0; }
+  .brand b { font-size: 28px; }
+  .page { gap: 28px; padding-top: 22px; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .hero-art { order: -1; justify-self: start; }
+  #sf-hero { width: 220px; }
+  .live { padding: 14px 16px; }
+  .live .pill { flex: 1 0 100%; text-align: center; }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts article, .facts article + article { padding: 18px 0 2px; border-left: 0; }
+  .facts article:nth-child(n + 2) { margin-top: 18px; border-top: 1px solid var(--hair); }
+  footer { justify-content: flex-start; gap: 8px 20px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+</style>
+<link rel="stylesheet" href="/starfish/tracker.css?cb=0a38f378">
+<link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
+<link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
+<!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
+<!-- preload:begin -->
+<link rel="modulepreload" href="/starfish/tracker.js?cb=bd86fcd5">
+<link rel="modulepreload" href="/starfish/tracker-config.js?cb=b5fb8233">
+<link rel="modulepreload" href="/starfish/tracker-core.js?cb=7dcaedcd">
+<link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
+<!-- preload:end -->
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol></defs></svg>
+<header class="top">
+  <a class="brand" href="/" aria-label="tacit"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>starfish</i></a>
+  <a class="pill" href="/starfish/docs/">V2 docs</a>
+</header>
+<main class="page">
+<section class="hero">
+  <div class="hero-copy">
+    <p class="signal" id="sf-avail" data-state="soon" title="Coming soon to Ethereum"><span class="blink" aria-hidden="true"></span><span class="say">soon</span></p>
+    <h1 class="mark" aria-label="Tacit Starfish"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b> <span>starfish</span></h1>
+    <p class="tag"><span>Your money, private.</span> <span>And never idle.</span></p>
+    <p class="root">Deposit ETH, TAC, DAI or wstETH. Every spend on the chain pays the pool, and every block is proved on Ethereum with hash-based STARKs.</p>
+  </div>
+  <div class="hero-art"><canvas id="sf-hero" class="gl" aria-hidden="true"></canvas></div>
+</section>
+<section class="live sfd" id="sf-live" aria-label="Starfish now">
+  <div class="live-nums">
+    <div><b id="sfl-height" aria-live="polite">--</b><i>latest block</i></div>
+    <div><b id="sfl-age">--</b><i>since last landing</i></div>
+    <div><b id="sfl-notes">--</b><i>notes in the pool</i></div>
+  </div>
+  <a class="pill" href="#sf-tracker">Track more <span aria-hidden="true">&darr;</span></a>
+  <a class="down" href="#how-h" aria-label="Scroll down to how Starfish is built"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5 12 12l4.5-4.5"/><path d="M7.5 12.5 12 17l4.5-4.5"/></svg></a>
+</section>
+<section class="how" aria-labelledby="how-h">
+<div class="story">
+  <div class="story-stage"><canvas id="sf-story" class="gl" aria-hidden="true"></canvas></div>
+  <div class="story-parts">
+    <p class="built-label" id="how-h">How Starfish is built</p>
+    <article class="part" data-chapter="0"><div class="part-in"><h2>Quantum-resistant core</h2><p>Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both.</p>
+      <dl><div><dt>Block proof</dt><dd>hash-based STARK</dd></div><div><dt>Memo keys</dt><dd>ML-KEM-768 and secp256k1</dd></div><div><dt>Memo size</dt><dd>1,152 bytes, whatever it carries</dd></div></dl></div></article>
+    <article class="part" data-chapter="1"><div class="part-in"><h2>Two independent proofs</h2><p>SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands. A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p>
+      <dl><div><dt>Proofs per block</dt><dd>2, both required</dd></div><div><dt>First</dt><dd>Ziren, hash-based</dd></div><div><dt>Second</dt><dd>SP1</dd></div></dl></div></article>
+    <article class="part" data-chapter="2"><div class="part-in"><h2>Four assets, one yield</h2><p>ETH, TAC, DAI and wstETH each have their own share pool, backed by the assets deposited, with no lending layer. Every spend's base fee and every exit fee stay in the pool, so each share is worth more after every block.</p>
+      <dl><div><dt>Exit fee</dt><dd>10 bps, kept by the pool</dd></div><div><dt>Base spend fee</dt><dd>0.01 TAC, 0.02 DAI, 0.00001 ETH or wstETH</dd></div><div><dt>Above the base</dt><dd>a tip for the leader</dd></div></dl></div></article>
+    <article class="part" data-chapter="3"><div class="part-in"><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops, anyone can open the exodus and each note withdraws on its own.</p>
+      <dl><div><dt>Exit</dt><dd>in any block, less 10 bps</dd></div><div><dt>Forced spend</dt><dd>due 1 hour after posting</dd></div><div><dt>Deposit reclaim</dt><dd>after 7 days</dd></div><div><dt>Exodus</dt><dd>after 30 days overdue</dd></div></dl></div></article>
+    <article class="part" data-chapter="4"><div class="part-in"><h2>Who lands a block</h2><p>Leaders take seats by staking TAC, and seats take turns. The leader in turn has the first say after every landing, never the only one: once its window passes, anyone may land the next block. Every landing needs both proofs.</p>
+      <dl><div><dt>Seat stake</dt><dd>1,000 TAC</dd></div><div><dt>Leader window</dt><dd>10 minutes after each landing</dd></div><div><dt>Gas per block</dt><dd>20.5M to 20.7M, paid by the leader</dd></div></dl></div></article>
+    <article class="part" data-chapter="5"><div class="part-in"><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one private spend, exits stay open, and history stays on Ethereum.</p>
+      <dl><div><dt>Retirement</dt><dd>once, to a successor</dd></div><div><dt>Dropping a proof</dt><dd>7 days' notice; one always stays</dd></div><div><dt>Upgrade path</dt><dd>none, and no owner</dd></div></dl></div></article>
+    <article class="part" data-chapter="6"><div class="part-in"><h2>Every spend pays the pool</h2><p>Each spend leaves its base fee in the pool, and each exit leaves 10 bps. The pool grows while the number of shares stays the same, so every share is worth more after every block. Nothing is lent out: the yield comes only from people using the chain.</p>
+      <dl><div><dt>Base spend fee</dt><dd>stays in the pool</dd></div><div><dt>Exit fee</dt><dd>10 bps, stays in the pool</dd></div><div><dt>Above the base</dt><dd>a tip for the leader</dd></div></dl></div></article>
+  </div>
+</div>
+</section>
+<section class="more" aria-labelledby="more-h">
+<p class="built-label" id="more-h">Checks, visibility and status</p>
+<div class="facts">
+  <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs.</p>
+    <dl><div><dt>Lean theorems</dt><dd>833, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>11 of 11, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>4,000,000</dd></div><div><dt>Planted bugs</dt><dd>44 of 44 caught</dd></div><div><dt>Where the proofs stop</dt><dd>The soundness of Ziren, SP1 and their hashes is relied on, not proven. Privacy and quantum security are argued in the design documents; no theorem states them.</dd></div></dl>
+    <p class="go"><a href="/starfish/docs/#checked">How it is checked</a></p></article>
+  <article><h2>What Ethereum sees</h2><p>Privacy comes from what the note commitments and proofs do not reveal. Ethereum still sees the state transition, the pool accounting, and anything that must touch the public chain.</p>
+    <dl><div><dt>Private</dt><dd>Note values, owners, and the link between a spend's inputs and outputs.</dd></div><div><dt>Public</dt><dd>Commitments, nullifiers, deposits, exits and pool totals.</dd></div><div><dt>Forced entries</dt><dd>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it.</dd></div></dl>
+    <p class="go"><a href="/starfish/docs/#privacy">What is visible</a></p></article>
+  <article><h2>Live now, more on the way</h2><p>Blocks have landed on Ethereum since 10 December 2026, each accepted by both the Ziren and SP1 legs.</p>
+    <dl><div><dt>Deposit caps, launch values</dt><dd>10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH. Caps bound deposits only, never exits.</dd></div><div><dt>Next up</dt><dd>The browser wallet across every flow, and bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Continued, in the open in PR #267.</dd></div></dl>
+    <p class="go"><a href="/starfish/docs/#status">What is live</a></p></article>
+</div>
+</section>
+<section id="sf-tracker" class="sft sft-loading" aria-live="polite" aria-busy="true" aria-label="Loading Starfish tracker">
+  <div class="sft-head">
+    <span class="sft-loading-mark" aria-hidden="true"></span><span class="sft-title">TRACKER</span><span class="sft-badge">LOADING</span>
+  </div>
+  <div class="sft-big" aria-hidden="true">
+    <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value"></span><i>latest block</i></div>
+    <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>since last landing</i></div>
+    <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>notes in the pool</i></div>
+    <div class="sft-cell"><span class="sft-skeleton sft-skeleton-value short"></span><i>median time between blocks</i></div>
+  </div>
+  <div class="sft-sec">
+    <h3>recent blocks</h3>
+    <div class="sft-strip sft-loading-strip" aria-hidden="true">
+      <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
+      <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
+      <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
+      <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
+      <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
+      <div class="sft-block sft-loading-block"><span class="sft-skeleton line-lg"></span><span class="sft-skeleton line-md"></span><span class="sft-skeleton line-sm"></span></div>
+    </div>
+  </div>
+  <div class="sft-sec">
+    <h3>assets</h3>
+    <div class="sft-assets" aria-hidden="true">
+        <div class="sft-arow sft-ahead"><span>asset</span><span>in the pool</span><span>deposited</span><span>exited</span><span>leader tips</span><span>waiting</span><span>earned</span></div>
+        <div class="sft-arow sft-loading-arow"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span></div>
+        <div class="sft-arow sft-loading-arow"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span></div>
+        <div class="sft-arow sft-loading-arow"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span></div>
+        <div class="sft-arow sft-loading-arow"><span class="sft-skeleton line-label"></span><span class="sft-skeleton line-amt"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-num"></span></div>
+    </div>
+  </div>
+  <div class="sft-sec">
+    <h3>block stats</h3>
+    <div class="sft-stats sft-stats6 sft-loading-stats" aria-hidden="true">
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>spends</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>deposits</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>exits</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>forced in</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>avg gas to land</i></div>
+      <div class="sft-stat"><span class="sft-skeleton sft-skeleton-value"></span><i>proofs verified</i></div>
+    </div>
+  </div>
+  <div class="sft-cols">
+    <div class="sft-col">
+      <h3>block log</h3>
+      <div class="sft-log" aria-hidden="true">
+        <div class="sft-lrow sft-lhead"><span>block</span><span>carried</span><span>gas to land</span><span>landed</span><span>tx</span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+        <div class="sft-lrow sft-loading-row"><span class="sft-skeleton line-num"></span><span class="sft-skeleton line-copy"></span><span></span><span class="sft-skeleton line-time"></span><span></span></div>
+      </div>
+    </div>
+    <div class="sft-col sft-side"><h3>chain health</h3></div>
+  </div>
+</section>
+</main>
+<footer>
+  <a href="/starfish/docs/">V2 docs</a>
+</footer>
+<script type="module" src="/starfish/tracker.js?cb=bd86fcd5"></script>
+<script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
+</body>
+</html>

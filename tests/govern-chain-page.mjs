@@ -6,6 +6,7 @@
 //   checks: no chain row and no chain code without chain_vote; the row reads, shows what it counts, is pre-checked and highlighted; the ballot (proof
 //   progress, the POST's exact shape, one `issued` for the whole ballot, a tier cap); the vote shows in the results, the third lane and the vote list;
 //   every plain error line; the other sources untouched when the chain code cannot load; a stale ballot; a phone width in dark.
+//   Opening a proposal from a wallet under the floor with chain TAC making up the rest: what the form says, what is proved and signed, what is posted.
 //
 //   PLAYWRIGHT=/Users/z/tacit/node_modules/playwright-core node tests/govern-chain-page.mjs
 import { createRequire } from 'node:module';
@@ -18,6 +19,9 @@ import { bytesToHex } from '@noble/hashes/utils';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
+import { govChainProposeId } from '../worker/src/gov-chain.js';
+import { govEthProposeMessage } from '../worker/src/governance.js';
+import { concatBytes } from '@noble/hashes/utils';
 import { TAC as TAC_TOKEN } from '../dapp/trade/farm-read.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
@@ -99,6 +103,8 @@ export function openChain({ priv, rpc }) {
   return {
     async read() { const r = JSON.parse(await call('__chainRead')); if (r.error) throw new Error(r.error); return { worth: B(r.worth), pq: r.pq }; },
     async plan(snapshot, o) { const r = JSON.parse(await call('__chainPlan', { snapshot, o })); if (r.error) throw Object.assign(new Error(r.error), { code: r.code }); return { eligible: r.eligible, worthUnits: B(r.worthUnits), proofs: r.proofs.map((p) => ({ tier: B(p.tier), notes: p.notes })), weight: B(r.weight), usedNotes: r.usedNotes, leftUnits: B(r.leftUnits), nullifiers: r.nullifiers }; },
+    async openPlan(o) { const r = JSON.parse(await call('__openPlan', o)); return { ...r, weight: B(r.weight), maxTier: r.maxTier ? B(r.maxTier) : null, proofs: r.proofs.map((p) => ({ tier: B(p.tier), notes: p.notes })) }; },
+    async openProve(o) { const { onProgress, ...rest } = o; const answer = call('__openProve', rest); onProgress && onProgress({ proof: 1, of: 1, phase: 'start' }); return JSON.parse(await answer).proofs; },
     async prove(o) {
       const { onProgress, ...rest } = o;
       const answer = call('__chainProve', rest);
@@ -479,6 +485,138 @@ const rowAfter = async (setup, hash = chainId, o = {}) => {
   ok(over <= 1, `no sideways scroll at 390 px (${over})`);
   await shot(page, 'gov-chain-phone-dark');
   await ctx.close();
+}
+
+// 10. opening a proposal: an Ethereum wallet under the floor, Tacit chain TAC making up the rest
+{
+  const priv = sha256(new TextEncoder().encode('gov-chain-page-opener'));
+  const me = '0x' + bytesToHex(keccak_256(secp.getPublicKey(priv, false).slice(1)).slice(12));
+  const personalSign = async (t) => {
+    const m = new TextEncoder().encode(t);
+    const sig = await secp.signAsync(keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${m.length}`), m)), priv);
+    return '0x' + sig.toCompactHex() + (27 + sig.recovery).toString(16);
+  };
+  const E18 = 10n ** 18n, FLOOR = 100n * TAC;
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  async function form({ held = '13.04', handed = '28.13', worth = '204.54', tacit = true, chainOpen = true, answer = null } = {}) {
+    reset();
+    const units = (x) => BigInt(Math.round(Number(x) * 100)) * (TAC / 100n);
+    ctl.worth = String(units(worth));
+    const seen = { signed: [], plans: [], proves: [], posts: [] };
+    // the chain stand-ins and the opening routes are this section's; `open` sets up the rest
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage();
+    const errs = [], csp = [];
+    page.on('pageerror', (e) => errs.push(e.message));
+    page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) csp.push(m.text().slice(0, 200)); });
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
+      const q = route.request(), body = q.postData() || '', u = new URL(q.url());
+      if (q.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const send = (status, o) => route.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(o) });
+      if (u.host === 'api.tacit.finance') {
+        if (u.pathname === '/governance/proposals' && q.method() === 'GET') return send(200, { proposals: [], chain_open: chainOpen });
+        if (u.pathname === '/governance/proposals') { seen.posts.push(JSON.parse(body)); return answer ? send(answer.status, answer.body) : send(200, { ok: true, id: chainId }); }
+        if (u.pathname === '/governance/propose-snapshot') return send(200, { ok: true, snapshot_height: 978700, eth_snapshot_block: SNAP.eth_block, snapshot: SNAP, floor: String(FLOOR), tiers: [] });
+        if (u.pathname === '/governance/delegation') return send(200, { address: me, delegate: null, delegated_to_you: { count: 2, weight: String(units(handed) + 300n * TAC), delegators: [{ address: '0x' + '22'.repeat(20), rights: 'vote', weight: String(300n * TAC) }, { address: '0x' + '33'.repeat(20), rights: 'all', weight: String(units(handed)) }], truncated: false } });
+        const r = await realFetch(`${API}${u.pathname}${u.search}`, { method: q.method(), headers: { 'content-type': 'application/json' }, body: body || undefined });
+        return route.fulfill({ status: r.status, contentType: 'application/json', headers: cors, body: await r.text() });
+      }
+      if (q.method() === 'POST' && /"method":"eth_/.test(body)) {
+        const reply = (x) => (x.method === 'eth_call' && String(x.params?.[0]?.data || '').startsWith('0x70a08231') ? { jsonrpc: '2.0', id: x.id, result: '0x' + (units(held) * 10n ** 10n).toString(16).padStart(64, '0') } : JSON.parse(ethAnswer(x)));
+        const j = JSON.parse(body);
+        return send(200, Array.isArray(j) ? j.map(reply) : reply(j));
+      }
+      return route.abort();
+    });
+    await page.route(/\/govern\/chain\.js(\?|$)/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: chainModule }));
+    page.on('request', (r) => { if (/\/govern\/chain\.js/.test(r.url())) seen.loaded = true; });
+    await page.exposeFunction('__chainOpen', () => {});
+    await page.exposeFunction('__chainRead', async () => JSON.stringify({ worth: ctl.worth, pq: null }));
+    await page.exposeFunction('__openPlan', async (j) => { seen.plans.push(JSON.parse(j.replace(/"n(\d+)"/g, '"$1"'))); return JSON.stringify({ enough: true, eligible: 2, weight: String(100n * TAC), maxTier: String(100n * TAC), proofs: [{ tier: String(100n * TAC), notes: 2 }] }); });
+    await page.exposeFunction('__openProve', async (j) => { seen.proves.push(JSON.parse(j.replace(/"n(\d+)"/g, '"$1"'))); return JSON.stringify({ proofs: [{ tier: String(100n * TAC), proof: 'aa', publics: [], exit: { v: '1', r: '2' } }] }); });
+    await page.exposeFunction('__sign', async (hexMsg) => { const t = Buffer.from(hexMsg.slice(2), 'hex').toString('utf8'); seen.signed.push(t); return personalSign(t); });
+    await page.addInitScript((acct) => {
+      const provider = {
+        async request({ method, params }) {
+          if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [acct];
+          if (method === 'eth_chainId') return '0x1';
+          if (method === 'personal_sign') return window.__sign(params[0], params[1]);
+          throw Object.assign(new Error(`unsupported ${method}`), { code: 4200 });
+        },
+        on() {}, removeListener() {},
+      };
+      const info = { uuid: 'test-wallet', name: 'Test wallet', icon: '', rdns: 'test.wallet' };
+      addEventListener('eip6963:requestProvider', () => dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info, provider }) })));
+    }, me);
+    if (tacit) {
+      await page.route(/\/tacit\.js(\?|$)/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: tacitStandIn }));
+      await page.addInitScript((k) => sessionStorage.setItem('tacit-tab-key-v1', JSON.stringify({ ...k, at: Date.now() })), tacitKey);
+    }
+    await page.goto(`${BASE}/govern/#new`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#newform');
+    await page.click('#side-connect');
+    await page.click('.bsheet .way:has-text("Test wallet")');
+    await page.waitForSelector('#side-connect', { state: 'detached' });
+    await page.waitForTimeout(700);
+    return { page, ctx, errs, csp, seen };
+  }
+  {
+    const { page, ctx, errs, csp, seen } = await form();
+    await page.waitForFunction(() => /makes up the rest/.test(document.querySelector('#f-topup')?.textContent || ''), null, { timeout: 15e3 });
+    const note = await text(page, '#f-topup');
+    ok(/^This wallet counts 41\.17 TAC, 58\.83 short\./.test(note), `the form says what the wallet counts, the vote-only delegation left out, and what is short (${note})`);
+    ok(/shows you hold at least 100 TAC there, not the amount, and spends nothing\. The proposal records that next to your address\./.test(note), 'and what chain TAC will show and where it is recorded');
+    ok(await text(page, '#f-go') === 'Sign and open' && !(await page.isDisabled('#f-go')), 'Sign and open is ready');
+    await page.fill('#f-title', 'Opened with chain TAC');
+    await shot(page, 'gov-chain-open-form');
+    await page.click('#f-go');
+    await page.waitForFunction((id) => location.hash === `#${id}`, chainId, { timeout: 15e3 });
+    ok(seen.plans.length === 1 && seen.plans[0].need === String(FLOOR - 4117n * (TAC / 100n)) && seen.plans[0].snapshot.eth_block === SNAP.eth_block, 'the plan is for exactly what is short, at the snapshot handed out');
+    ok(seen.signed.length === 1 && seen.proves.length === 1 && seen.posts.length === 1, 'one signature, one proving, one post');
+    const body = seen.posts[0], w = body.chain_weight;
+    ok(body.kind === 'public' && /^0x[0-9a-f]{130}$/.test(body.eth_sig) && w.snapshot_height === 978700 && w.eth_snapshot_block === SNAP.eth_block && w.proofs.length === 1 && w.issued === seen.proves[0].issued, 'the post carries the signature and the chain weight with the snapshot and time proven against');
+    const message = govEthProposeMessage({ network: 'mainnet', title: body.title, body: body.body, choices: body.choices, category: body.category, voting_ends_at: body.voting_ends_at, quorum: body.quorum, exec_target: body.exec_target, exec_note: body.exec_note });
+    ok(seen.signed[0] === message, 'what the wallet signed is what the API will rebuild from the post');
+    ok(seen.proves[0].bindId === govChainProposeId({ message, proposer: me, snapshotHeight: 978700, ethBlock: SNAP.eth_block }) && seen.proves[0].maxTier === String(100n * TAC), 'the proof is bound to that text, that address and that snapshot, as the API computes it');
+    ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    const { page, ctx, seen } = await form({ tacit: false });
+    ok(/58\.83 short\. Tacit chain TAC can make up the rest\. Open Tacit wallet$/.test(await text(page, '#f-topup')), 'with no Tacit wallet open it offers to open one');
+    ok(await page.isDisabled('#f-go') && /Needs 100 TAC/.test(await text(page, '#f-go')), 'and the button waits');
+    ok(!seen.loaded, 'without loading the chain code');
+    await ctx.close();
+  }
+  {
+    const { page, ctx } = await form({ worth: '20' });
+    await page.waitForFunction(() => /not enough/.test(document.querySelector('#f-topup')?.textContent || ''), null, { timeout: 15e3 });
+    ok(await page.isDisabled('#f-go'), '20 TAC on the chain does not make up 58.83: it says so and the button stays off');
+    await ctx.close();
+  }
+  {
+    const { page, ctx, seen } = await form({ chainOpen: false });
+    ok(await page.$('#f-topup') === null && await page.isDisabled('#f-go') && !seen.loaded, 'where the API does not count chain TAC the form is as before');
+    await ctx.close();
+  }
+  {
+    const { page, ctx, seen } = await form({ held: '150' });
+    ok(await page.$('#f-topup') === null && !(await page.isDisabled('#f-go')), 'a wallet over the floor sees no note');
+    await page.fill('#f-title', 'From the wallet alone');
+    await page.click('#f-go');
+    await page.waitForFunction((id) => location.hash === `#${id}`, chainId, { timeout: 15e3 });
+    ok(seen.posts.length === 1 && !('chain_weight' in seen.posts[0]) && !seen.loaded && seen.plans.length === 0, 'and opens as before: no chain code, no proof, nothing about the chain posted');
+    await ctx.close();
+  }
+  {
+    const { page, ctx } = await form({ answer: { status: 409, body: { error: 'that took too long and its snapshot went stale, try again' } } });
+    await page.waitForFunction(() => !document.querySelector('#f-go')?.disabled, null, { timeout: 15e3 });
+    await page.fill('#f-title', 'Too slow');
+    await page.click('#f-go');
+    await page.waitForFunction(() => /went stale/.test(document.querySelector('#note')?.textContent || ''), null, { timeout: 15e3 });
+    ok(await text(page, '#note') === 'That took too long and went stale. Press again to start it fresh.' && await page.inputValue('#f-title') === 'Too slow', 'a stale snapshot is said plainly and the draft is kept');
+    await ctx.close();
+  }
 }
 
 await b.close();

@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Mutation check for contracts/poolv2: each mutant weakens one check in the source, and the offline forge suite must
+// fail on it. A mutant that passes the suite is a gap in the tests (or an equivalent mutant, marked as such with why).
+//
+//   node tools/pool-v2/mutate.mjs              # every mutant
+//   node tools/pool-v2/mutate.mjs Escrow cap   # only mutants whose id contains one of the words
+//   node tools/pool-v2/mutate.mjs --check      # only check that every pattern is found exactly once
+//
+// Works in place: it refuses to start unless contracts/poolv2/src is clean in git, writes one mutant at a time, and puts
+// the file back after each run (and on Ctrl-C). Fork tests skip (their RPC variables are cleared). Exit 1 if any
+// non-equivalent mutant survives.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PROJ = join(ROOT, 'contracts/poolv2');
+const FORGE = join(homedir(), '.foundry/bin/forge');
+
+// { id, file (under src/), from (must occur exactly once), to, equivalent?: 'why it cannot be told apart' }
+const MUTANTS = [
+  // ShieldedPoolV2
+  { id: 'pool/cap-off-by-one', file: 'ShieldedPoolV2.sol', from: 'if (h > capOf(asset)) revert OverCap();', to: 'if (h > capOf(asset) + 1) revert OverCap();' },
+  { id: 'pool/no-caller-check', file: 'ShieldedPoolV2.sol', from: 'if (t.caller != address(0) && msg.sender != t.caller) revert NotCaller();', to: '' },
+  { id: 'pool/no-root-check', file: 'ShieldedPoolV2.sol', from: 'if (!knownRoot[t.root]) revert UnknownRoot();', to: '' },
+  { id: 'pool/no-duplicate-nullifier', file: 'ShieldedPoolV2.sol', from: 'if (nf0 == nf1) revert DuplicateNullifier();', to: '' },
+  { id: 'pool/no-spent-check', file: 'ShieldedPoolV2.sol', from: 'if (spent[nf0]) revert Spent();', to: '' },
+  { id: 'pool/fee-not-in-publicOut', file: 'ShieldedPoolV2.sol', from: 'uint256 publicOut = uint256(t.exit) + t.fee;', to: 'uint256 publicOut = uint256(t.exit);' },
+  { id: 'pool/caller-not-bound', file: 'ShieldedPoolV2.sol', from: 't.fee,\n            t.caller,', to: 't.fee,\n            address(0),' },
+  { id: 'pool/exitData-not-bound', file: 'ShieldedPoolV2.sol', from: 'keccak256(t.exitData)', to: 'keccak256("")' },
+  { id: 'pool/no-short-arrival', file: 'ShieldedPoolV2.sol', from: 'if (token.balanceOf(address(this)) - before != amount) revert ShortArrival();', to: '' },
+  { id: 'pool/eth-overpay', file: 'ShieldedPoolV2.sol', from: 'if (msg.value != amount) revert WrongValue();', to: 'if (msg.value < amount) revert WrongValue();' },
+  { id: 'pool/no-memo0-check', file: 'ShieldedPoolV2.sol', from: 'if (t.memo0.length != (t.out[0] == 0 ? 0 : MEMO_BYTES)) revert BadMemo();', to: '' },
+  { id: 'pool/no-dead-end-self', file: 'ShieldedPoolV2.sol', from: 'if (to == address(this)) return true;', to: '' },
+  { id: 'pool/frontier-wrong-side', file: 'ShieldedPoolV2.sol', from: 'if ((index >> l) & 1 == 0) _frontier[l] = nodes[l - 1];', to: 'if ((index >> l) & 1 == 1) _frontier[l] = nodes[l - 1];' },
+  { id: 'pool/cap-ramp-never-grows', file: 'ShieldedPoolV2.sol', from: 'return a.cap0 + steps * a.capStep;', to: 'return a.cap0;' },
+  // Poseidon2Hasher
+  { id: 'hasher/odd-index', file: 'Poseidon2Hasher.sol', from: 'index & 1 != 0', to: 'false' },
+  // PraxisAdapter
+  { id: 'adapter/no-claimed-check', file: 'PraxisAdapter.sol', from: 'if (claimedBy == 0) revert NotClaimed();', to: '' },
+  { id: 'adapter/anyone-withdraws', file: 'PraxisAdapter.sol', from: 'if (msg.sender != i.refund) revert NotRefund();', to: '' },
+  { id: 'adapter/any-exit', file: 'PraxisAdapter.sol', from: 'if (t.exit != size) revert WrongExit();', to: '' },
+  { id: 'adapter/approval-left', file: 'PraxisAdapter.sol', from: '            token.safeApprove(address(pool), 0);\n            emit Pending(outputKey);', to: '            emit Pending(outputKey);' },
+  { id: 'adapter/no-memo-check', file: 'PraxisAdapter.sol', from: 'if (keccak256(memo) != i.memoHash) revert BadMemo();', to: '' },
+  {
+    id: 'adapter/no-balance-delta', file: 'PraxisAdapter.sol', from: 'if (token.balanceOf(address(this)) - before != amount) revert ShortArrival();', to: '',
+    equivalent: 'the pool pays exactly exit * unit by plain transfer (ShieldedPoolV2._pay), and exit == size is checked first; defence in depth only',
+  },
+  // ShieldBoxes / ShieldBox
+  { id: 'boxes/anyone-refunds-early', file: 'ShieldBox.sol', from: 'if (msg.sender != i.refund && block.timestamp <= i.deadline) revert NotYet();', to: '' },
+  { id: 'boxes/no-tip', file: 'ShieldBox.sol', from: 'if (i.tip != 0) box.move(token, msg.sender, i.tip);', to: '' },
+  { id: 'boxes/box-moves-for-anyone', file: 'ShieldBox.sol', from: 'if (msg.sender != factory) revert NotFactory();', to: '' },
+  { id: 'boxes/no-memo-check', file: 'ShieldBox.sol', from: 'if (keccak256(memo) != i.memoHash) revert BadMemo();', to: '' },
+  // SwapShieldRouter
+  { id: 'swap/no-min-out', file: 'SwapShieldRouter.sol', from: 'if (got < s.minOut) revert BelowMinOut();', to: '' },
+  { id: 'swap/input-may-stay', file: 'SwapShieldRouter.sol', from: 'if (_balance(tokenIn) != inBefore) revert InputLeft();', to: '' },
+  { id: 'swap/no-deadline', file: 'SwapShieldRouter.sol', from: 'if (block.timestamp > s.deadline) revert Expired();', to: '' },
+  // V2DepositRouter
+  { id: 'v2/no-amount-check', file: 'V2DepositRouter.sol', from: 'if (amount != t.exit) revert WrongAmount();', to: '' },
+  { id: 'v2/no-asset-check', file: 'V2DepositRouter.sol', from: 'if (pool.unitOf(t.asset) != unit || v2.tokenOf(v2Asset) != token) revert WrongAsset();', to: '' },
+  { id: 'v2/not-only-caller', file: 'V2DepositRouter.sol', from: 'if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisRouter();', to: 'if (t.recipient != address(this)) revert NotForThisRouter();' },
+  // SwapEscrow
+  { id: 'escrow/claim-after-deadline', file: 'SwapEscrow.sol', from: 'if (block.timestamp > terms.deadline) revert TooLate();', to: '' },
+  { id: 'escrow/refund-at-deadline', file: 'SwapEscrow.sol', from: 'if (block.timestamp <= terms.deadline) revert TooSoon();', to: 'if (block.timestamp < terms.deadline) revert TooSoon();' },
+  { id: 'escrow/no-point-check', file: 'SwapEscrow.sol', from: 't == 0 || t >= N || _mulGAddr(t) != terms.adaptor', to: 't == 0 || t >= N' },
+  { id: 'escrow/scalar-not-reduced', file: 'SwapEscrow.sol', from: 't == 0 || t >= N || _mulGAddr(t)', to: 't == 0 || _mulGAddr(t)' },
+  { id: 'escrow/owed-to-wrong-side', file: 'SwapEscrow.sol', from: 'stateOf[lockId] = State.ClaimOwed;', to: 'stateOf[lockId] = State.RefundOwed;' },
+  { id: 'escrow/anyone-withdraws', file: 'SwapEscrow.sol', from: 'if (msg.sender != to) revert NotFallback();', to: '' },
+  { id: 'escrow/terms-not-checked', file: 'SwapEscrow.sol', from: 'terms.asset != t.asset || terms.units != t.exit || ', to: '' },
+];
+
+const args = process.argv.slice(2);
+const listOnly = args.includes('--check');
+const only = args.filter((a) => a !== '--check');
+const chosen = only.length ? MUTANTS.filter((m) => only.some((w) => m.id.toLowerCase().includes(w.toLowerCase()))) : MUTANTS;
+
+if (listOnly) {
+  let bad = 0;
+  for (const m of chosen) {
+    const n = readFileSync(join(PROJ, 'src', m.file), 'utf8').split(m.from).length - 1;
+    if (n !== 1) { bad++; console.log(`${m.id}: found ${n} times`); }
+  }
+  console.log(`${chosen.length} mutants, ${bad} with a pattern not found exactly once`);
+  process.exit(bad ? 1 : 0);
+}
+
+const dirty = execFileSync('git', ['status', '--porcelain', '--', 'contracts/poolv2/src'], { cwd: ROOT, encoding: 'utf8' }).trim();
+if (dirty) { console.error('contracts/poolv2/src has uncommitted changes; commit or stash them first:\n' + dirty); process.exit(2); }
+
+let current = null; // { path, original }
+const restore = () => { if (current) { writeFileSync(current.path, current.original); current = null; } };
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { restore(); process.exit(130); });
+
+const env = { ...process.env };
+delete env.SEPOLIA_RPC_URL;
+delete env.MAINNET_RPC_URL;
+
+const results = [];
+for (const m of chosen) {
+  const path = join(PROJ, 'src', m.file);
+  const original = readFileSync(path, 'utf8');
+  const n = original.split(m.from).length - 1;
+  if (n !== 1) { restore(); console.error(`${m.id}: pattern found ${n} times in ${m.file}`); process.exit(2); }
+  current = { path, original };
+  writeFileSync(path, original.replace(m.from, m.to));
+  const t0 = Date.now();
+  const r = spawnSync('nice', [FORGE, 'test', '--fail-fast'], { cwd: PROJ, env, encoding: 'utf8', maxBuffer: 64 << 20 });
+  restore();
+  const out = (r.stdout || '') + (r.stderr || '');
+  const compiled = !/Compiler run failed|Error \(\d+\)/.test(out);
+  const failing = out.split('\n').find((l) => l.includes('[FAIL')) || '';
+  const killed = r.status !== 0;
+  const by = !compiled ? 'does not compile' : (failing.match(/\]\s*(\w+\(.*?\))/) || [])[1] || failing.trim().slice(0, 80);
+  results.push({ ...m, killed, by, s: ((Date.now() - t0) / 1000).toFixed(0) });
+  console.log(`${killed ? 'killed  ' : m.equivalent ? 'equiv.  ' : 'SURVIVED'}  ${m.id.padEnd(30)} ${killed ? by : m.equivalent || ''}  (${results.at(-1).s} s)`);
+}
+
+const diff = spawnSync('git', ['diff', '--quiet', '--', 'contracts/poolv2/src'], { cwd: ROOT });
+if (diff.status !== 0) { console.error('contracts/poolv2/src differs from git after the run: check it'); process.exit(2); }
+
+const survived = results.filter((r) => !r.killed && !r.equivalent);
+const killed = results.filter((r) => r.killed).length;
+console.log(`\n${killed} of ${results.length} killed; ${results.filter((r) => !r.killed && r.equivalent).length} equivalent; ${survived.length} survived`);
+process.exit(survived.length ? 1 : 0);

@@ -5,13 +5,15 @@
 // dapp/fastbridge-provider.js, from the offer the page names to /extend). Also the bump of a lock that a block went by without (fastbridge-bl.js bumpLock).
 // Needs Node 22.
 import assert from 'node:assert/strict';
-import { checkPreDeadline, preDeadline, PRE_DEFAULTS, lockDeadline } from '../dapp/fastbridge-el.js';
+import { checkPreDeadline, preDeadline, preMinLeft, PRE_DEFAULTS, lockDeadline } from '../dapp/fastbridge-el.js';
+import { readFileSync } from 'node:fs';
+import { satsConfsFor } from '../fastbridge-lp/lib/pair.mjs';
 import * as X from '../dapp/adaptor-xswap.js';
 import { lockBumpCap } from '../dapp/fastbridge-bl.js';
 import { fetched } from './lib/btc-sim.mjs';
 import { pairWorld, UNITS, strip } from './lib/pair-world.mjs';
 import { makeReverseClient, makeReverseCounter } from '../dapp/fastbridge-reverse-client.js';
-import { SATS_ASSET } from '../dapp/fastbridge-pair.js';
+import { SATS_ASSET, confsForSats } from '../dapp/fastbridge-pair.js';
 import { ASSET } from './lib/chain-sim.mjs';
 import { memStore } from './lib/fastbridge-world.mjs';
 import { makeFastBridgeEvm } from '../dapp/fastbridge-evm.js';
@@ -57,6 +59,51 @@ function relayModel(w, ctx, { proveSecs = 240, sendSecs = 30 } = {}) {
 }
 
 // steps every `stepSecs`, a block `firstGap` seconds after the start and every ten minutes after it; returns when `until()` holds
+// The BTC-for-ETH provider's terms (fastbridge-lp/config.btc-eth.render.json): the window, the claim time and slack, the timelock and the confirmations
+const RENDER = JSON.parse(readFileSync(new URL('../fastbridge-lp/config.btc-eth.render.json', import.meta.url), 'utf8'));
+
+test('a two-hour window: a lock built ahead must leave an hour and a half (half an hour under the window, never under the claim time); four hours keeps two', () => {
+  const short = { evmWindowSecs: RENDER.policy.evmWindowSecs, roundSecs: 600, minClaimSecs: RENDER.policy.minClaimSecs, claimSlackSecs: RENDER.policy.claimSlackSecs };
+  assert.equal(short.evmWindowSecs, 7200);
+  assert.equal(preMinLeft(short), 5400);
+  assert.equal(preMinLeft({ ...short, evmWindowSecs: 4 * 3600 }), PRE_DEFAULTS.preMinLeftSecs, 'the TAC providers and the reverse side (4 h) are as they were');
+  assert.equal(preMinLeft({ ...short, evmWindowSecs: 3600 }), 3600, 'never under the claim time');
+  assert.equal(preMinLeft({ ...short, preMinLeftSecs: 6000 }), 6000, 'a value set is the value');
+  const now = 1_800_000_000, d = preDeadline({ takenAt: now, policy: short });
+  assert.equal(d, lockDeadline({ blockTime: now, windowSecs: 7200 + PRE_DEFAULTS.preWindowExtraSecs, roundSecs: 600 }));
+  // a 144-block lock confirmed by two blocks: built ahead and used when the blocks come within the hour, let go after
+  const opensAt = (t) => t + (RENDER.csvBlocks - 2) * 300;
+  assert.deepEqual(checkPreDeadline({ deadline: d, nowSecs: now + 50 * 60, btcRefundOpens: opensAt(now + 50 * 60), policy: short }), [], 'blocks within 50 minutes: used');
+  assert.ok(checkPreDeadline({ deadline: d, nowSecs: now + 70 * 60, btcRefundOpens: opensAt(now + 70 * 60), policy: short }).some((r) => /too little time to claim/.test(r)), 'after 70 minutes: let go, built from the block');
+});
+
+test('the two-hour window against the Bitcoin timelock: the deadline plus the claim slack stays before the soonest refund, for the provider\'s timelock and the least it takes', () => {
+  const p = RENDER.policy;
+  for (const csv of [RENDER.csvBlocks, p.minCsv]) {
+    for (const confs of [1, 2, 3, 6]) {
+      const blockTime = 1_800_000_000, nowSecs = blockTime + 15 * 60;             // the confirming block, and the provider building its lock a quarter hour later
+      const height = 900_000, tip = height + confs - 1;
+      const deadline = lockDeadline({ blockTime, windowSecs: p.evmWindowSecs, roundSecs: p.roundSecs });
+      const opens = X.btcRefundOpensAt({ lockHeight: height, csvBlocks: csv, tipHeight: tip, nowSecs });   // blocks counted at five minutes: twice as fast as they come
+      assert.deepEqual(X.checkEvmDeadline({ deadline, nowSecs, btcRefundOpens: opens, minClaimSecs: p.minClaimSecs, claimSlackSecs: p.claimSlackSecs }), [], `csv ${csv}, ${confs} confirmation(s)`);
+      assert.ok(deadline - blockTime <= p.evmWindowSecs + p.roundSecs, 'the user claims within the window (and the rounding)');
+      assert.ok(deadline - nowSecs >= p.minClaimSecs, 'and has at least the claim time when the lock goes in');
+      assert.ok(opens - deadline >= p.claimSlackSecs + 3600, `the refund opens ${((opens - deadline) / 3600).toFixed(1)} h after the deadline`);
+    }
+  }
+  // against the least timelock the provider takes (72 blocks, two confirmations), the four-hour window left under five minutes over the slack; two hours leave two hours more
+  const blockTime = 1_800_000_000, nowSecs = blockTime + 15 * 60, opens = X.btcRefundOpensAt({ lockHeight: 900_000, csvBlocks: 72, tipHeight: 900_001, nowSecs });
+  const spare = (win) => opens - lockDeadline({ blockTime, windowSecs: win, roundSecs: 600 }) - 7200;
+  assert.ok(spare(4 * 3600) >= 0 && spare(4 * 3600) < 600, `four hours: ${spare(4 * 3600)} s over the slack`);
+  assert.equal(spare(p.evmWindowSecs) - spare(4 * 3600), 7200);
+});
+
+test('two confirmations from 250,000 sats, one below, both ways: the page waits for what the provider\'s schedule says', () => {
+  const f = satsConfsFor(RENDER.policy.confs);
+  for (const v of [20_000n, 120_000n, 249_999n, 250_000n, 999_999n, 1_000_000n, 10_000_000n]) assert.equal(confsForSats(v), f(v), String(v));
+  assert.deepEqual([249_999n, 250_000n].map(confsForSats), [1, 2]);
+});
+
 async function drive(w, pair, until, { stepSecs = 15, firstGap = 600, max = 6000, onBlock = () => {} } = {}) {
   let nextBlock = w.clock.now() + firstGap;
   for (let i = 0; i < max; i++) {
@@ -251,6 +298,33 @@ test('BTC for ETH: the provider builds and proves its lock from the offer the pa
   assert.deepEqual(slow.m.log.filter((j) => j.type === 'adaptorlock').map((j) => j.kind), ['relayed']);
   assert.ok(fast.wait < slow.wait - 200, `block -> the provider's lock in the pool: ${slow.wait} s as before, ${fast.wait} s ahead`);
   console.log(`    b2e block -> provider's lock in the pool: ${slow.wait} s as before, ${fast.wait} s proved ahead`);
+});
+
+test('BTC for ETH on the provider\'s terms: 300,000 sats wait for two blocks, the lock built ahead goes in, the user has about two hours to claim, and the swap is done', async () => {
+  const p = RENDER.policy;
+  const w = pairWorld({ userSats: 400_000, fwdPolicy: { evmWindowSecs: p.evmWindowSecs, minClaimSecs: p.minClaimSecs, claimSlackSecs: p.claimSlackSecs, minConfsFor: satsConfsFor(p.confs) } });
+  await w.ready();
+  w.lEvm.fund(3_560_000n * 8n, 'inv0');
+  const m = relayModel(w, w.lEvmCtx);
+  Object.assign(w.lEvmCtx, m.ctx);
+  const pair = w.makePair({ policy: { early: true } });
+  const q = await pair.quote({ dir: 'b2e', amount: 300_000n });
+  w.lEvm.fund(q.get, 'exact');
+  await pair.start(q);
+  let confsAtLock = null;
+  await drive(w, pair, async () => {
+    const u = (await w.mems.get('fwd').list())[0], lp = (await w.stores.lp.list())[0];
+    if (confsAtLock == null && lp && lp.lock && u) confsAtLock = (await w.btc.status(u.lock.txid)).confirmations;
+    return !!(u && ['done', 'counter-took'].includes(u.phase));
+  });
+  const u = (await w.mems.get('fwd').list())[0], lp = (await w.stores.lp.list())[0];
+  assert.equal(u.phase, 'done');
+  assert.equal(confsAtLock, 2, 'the provider locked ETH on the second confirmation, not the first');
+  assert.equal(lp.preUsed, true, 'the lock it built ahead went in');
+  const confirmedBy = await w.btc.blockTime(lp.lockHeight + 1);
+  assert.ok(lp.deadline - confirmedBy <= p.evmWindowSecs + 2 * p.roundSecs, `the user had ${((lp.deadline - confirmedBy) / 60).toFixed(0)} min from the second block`);
+  assert.ok(lp.deadline - confirmedBy >= preMinLeft({ ...p }), 'and at least the least a lock built ahead leaves');
+  assert.deepEqual(w.evm.submitted.map((j) => j.type).filter((t) => /adaptor/.test(t)), ['adaptorlock', 'adaptorclaim']);
 });
 
 test('a lock of sats that a block goes by without is bumped from its change to the next block\'s rate, child pays for parent, its txid kept, within its cap', async () => {

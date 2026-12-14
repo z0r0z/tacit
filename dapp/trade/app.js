@@ -3,7 +3,7 @@ import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES } from '/eth-nodes.js';
 import {
   makeEvmTradeVenues, zswapDeepLink, encErc20Approve, PRECISION_POOL, TAC_ERC20, TACIT_AMM, MULTICALL3, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, _internal,
-} from '/evm-trade-venues.js?cb=9aac0fac';
+} from '/evm-trade-venues.js?cb=e517972e';
 import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
@@ -12,10 +12,12 @@ import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
+import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
+import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
-import { mountFarm } from '/trade/farm.js?cb=6111c81f';
-import { mountLimit } from '/trade/limit.js?cb=a4f079fd';
+import { mountFarm } from '/trade/farm.js?cb=a9799094';
+import { mountLimit } from '/trade/limit.js?cb=54dc6bb6';
 import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
@@ -830,7 +832,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=5e86c3eb').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=894bbca7').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -852,11 +854,27 @@ function ethKeyFor(account) {
 }
 // The Tacit key is locked when the page's wallet moves to another account, as everywhere on the site: but only a key that wallet opened. A key
 // opened another way (the sheet's own sign-in, before a wallet was connected here, or with another wallet) is not the page wallet's to lock.
+let headerAvatarSeed = null;
+function paintTradeAvatar(key) {
+  const address = key ? bitcoin.session.evmAddress : null;
+  const seed = address && walletMasked(key.pubHex) ? maskedAvatarSeed : address;
+  const chip = $('#wallet-chip');
+  chip.toggleAttribute('data-tacit-avatar', !!seed && !!W.account);
+  chip.parentElement.toggleAttribute('data-tacit-wallet-link', !!seed && !W.account);
+  if (seed === headerAvatarSeed) return;
+  headerAvatarSeed = seed;
+  const src = seed ? walletAvatarSrc(seed) : null;
+  for (const image of chip.parentElement.querySelectorAll('.trade-wallet-avatar')) {
+    if (src) image.src = src;
+    else image.removeAttribute('src');
+  }
+}
 function syncMe() {
   const k = bitcoin?.session.unlocked ? bitcoin.session.key : null;
   if (!k) ME.pageKey = null;
   else if (k.mode === 'eth' && W.account && lc(k.address) === lc(W.account)) ME.pageKey = lc(k.pubHex);
   if (k?.mode === 'eth' && W.account && lc(k.address) !== lc(W.account) && ME.pageKey === lc(k.pubHex)) { ME.pageKey = null; bitcoin.lock(); return; }
+  paintTradeAvatar(k);
   const open = k ? lc(k.pubHex) : null, pub = open || ethKeyFor(W.account), how = open ? 'open' : pub ? 'record' : '';
   if (pub === ME.pub && how === ME.how) { renderBook(); return; }
   ME.pub = pub; ME.how = how; rebuildBook();
@@ -1124,7 +1142,8 @@ async function readLots() {
     const unread = [...new Set(rows.map((a) => lots.op.get(a.id)).filter((o) => o && !lots.live.keys.has(o.key) && !lots.blocks.has(o.txid) && !(now() - lots.fresh.get(o.txid) < 600)).map((o) => o.txid))];      // nearest the market first, as the book is
     let got = 0;
     await Promise.all(unread.slice(0, LOT_READS).map(async (txid) => {
-      const st = await fetch(`https://mempool.space/api/tx/${txid}/status`, { signal: AbortSignal.timeout(10e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      // through the private route (dapp/esplora-route.js), and not asked of the explorer in the open when the road fails
+      const st = await import('/esplora-route.js').then((m) => m.esploraRead(`/tx/${txid}/status`, { signal: AbortSignal.timeout(10e3) }) || fetch(`https://mempool.space/api/tx/${txid}/status`, { signal: AbortSignal.timeout(10e3) })).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (!st) return;
       got++;
       if (st.confirmed && Number.isInteger(st.block_height)) { lots.blocks.set(txid, st.block_height); lots.fresh.delete(txid); } else lots.fresh.set(txid, now());
@@ -1340,7 +1359,7 @@ function renderBorrow() {
   if (BW.q && BW.key === key) setHtml(el, borrowHtml(BW.q, tac));
   if ((BW.key === key && now() - BW.at < 60) || BW.busy) return;
   BW.busy = true;
-  (BW.mod ||= import('/vault/quote.js?cb=347209ee').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
+  (BW.mod ||= import('/vault/quote.js?cb=81d2ae32').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
     .then((q) => { BW.q = q; }, (e) => { console.warn('borrow quote:', e?.message || e); BW.q = null; })
     .then(() => { BW.key = key; BW.at = now(); })
     .finally(() => { BW.busy = false; if (W.account && `${lc(W.account)}:${S.bal?.tac}` === key) setHtml(el, borrowHtml(BW.q, tac)); else renderBorrow(); });
@@ -1411,6 +1430,7 @@ const LIM = mountLimit($('#limit'), {
   busy: () => S.busy, setBusy: (b) => { S.busy = b; lockTicket(); },
   clearAmount: () => { S.amt = ''; $('#amt').value = ''; fitAmt(); keepInHash(); renderBalance(); },
   changed: () => limitChanged(), go: () => $('#go').click(),
+  chainNow: () => chainDeadline(0), chainT: () => (D.chainT ? D.chainT + (now() - D.chainAt) : null),
 });
 function limitChanged() {
   if (S.type === 'limit') { LIM.paint(); renderGo(); }
@@ -1458,6 +1478,13 @@ if ('IntersectionObserver' in window) {
 setTimeout(startFarm, 2500);
 
 connect.restore();
+const mobileHeader = matchMedia('(max-width: 640px)');
+function restoreHeaderWallet() {
+  if (mobileHeader.matches && tabKeyRead()) getBitcoin().catch(() => {});
+}
+mobileHeader.addEventListener('change', restoreHeaderWallet);
+addEventListener('pageshow', () => { restoreHeaderWallet(); if (bitcoin) syncMe(); });
+restoreHeaderWallet();
 
 {
   const stick = $('#stick'), ticket = $('.p-ticket');

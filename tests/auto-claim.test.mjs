@@ -58,12 +58,12 @@ test('the switch: off in this browser stops it, anything else leaves it on, a br
 const html = (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ''), '');
 function memStore() { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; }
 const noStore = { getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('SecurityError'); }, removeItem() { throw new Error('SecurityError'); } };
-function harness({ locks = [lock(1)], fee = 23000n, self = false, off = false, lp = false, settle = null, loadSwitchesKey = false, storage = memStore() } = {}) {
+function harness({ locks = [lock(1)], fee = 23000n, self = false, off = false, lp = false, ticker = 'cETH', settle = null, loadSwitchesKey = false, storage = memStore() } = {}) {
   const log = { settle: [], toasts: [], fails: [], ended: 0, loads: 0, rerenders: 0, runs: [], quotes: 0 };
   const ctx = {
     S: { key: { pubHex: '02aa' } }, LK: { pub: '02aa', mine: locks },
     lockList: () => ctx.LK.mine, loadLocks: async () => { log.loads++; if (loadSwitchesKey) ctx.LK.pub = 'other'; return ctx.LK; },
-    getUx: async () => ({ quoteOpFee: async () => { log.quotes++; return fee; } }), proveOwn: async () => self, tickerOf: (t, asset) => (lp ? null : 'cETH'), lpPoolFor: async () => (lp ? { pid: 1 } : null),
+    getUx: async () => ({ quoteOpFee: async () => { log.quotes++; return fee; }, relayFeeEligible: (tk) => ['cETH', 'cUSDC', 'cUSDT', 'cUSD', 'cBTC', 'cTAC'].includes(tk) }), proveOwn: async () => self, tickerOf: (t, asset) => (lp ? null : ticker), lpPoolFor: async () => (lp ? { pid: 1 } : null),
     newRun: (sheet) => { const r = { sheet, away: false, fail: (el, e) => log.fails.push(e.message) }; log.runs.push(r); return r; }, endRun: () => { log.ended++; },
     toast: (m) => log.toasts.push(String(m)), html, lockWhat: (ls) => ls.map((l) => `${Number(l.amount) / 1e8} tETH`).join(' and '), rerender: () => { log.rerenders++; },
     autoClaimPick, autoClaimOff: (read) => (off ? true : autoClaimOff(read)), autoClaimSet, autoClaimHint,
@@ -113,6 +113,17 @@ test('autoClaim: a payment the fee takes much of is left to the Claim button, an
   const h2 = harness({ fee: null });
   await h2.autoClaim();
   assert.equal(h2.log.settle.length, 0, 'a fee that could not be read: not guessed');
+});
+
+test('autoClaim: a token the relay takes no fee in (one anyone registered) is left to the Claim button, even with the key\'s own prover', async () => {
+  for (const self of [false, true]) {
+    const h = harness({ ticker: 'x:0x00000000000000000000000000000000000000aa', fee: 0n, self });
+    await h.autoClaim();
+    assert.deepEqual([h.log.settle.length, h.log.runs.length, h.log.toasts.length, h.log.quotes], [0, 0, 0, 0], `nothing claimed or quoted (own prover ${self})`);
+  }
+  const tac = harness({ ticker: 'cTAC', fee: 0n });
+  await tac.autoClaim();
+  assert.equal(tac.log.settle.length, 1, 'TAC, which the relay takes fees in, is still claimed');
 });
 
 test('autoClaim: off in this browser, another wallet opened meanwhile, no key, or nothing waiting: nothing is claimed', async () => {

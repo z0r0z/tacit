@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="A guide to Tacit V2: private notes, batched blocks, quantum-resistant hash-based proofs, and exits that never depend on an operator.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="tacit">
+<meta property="og:title" content="Tacit V2 docs: Starfish">
+<meta property="og:description" content="A guide to Tacit V2: private notes, batched blocks, quantum-resistant hash-based proofs, and exits that never depend on an operator.">
+<meta property="og:url" content="https://tacit.finance/starfish/docs/">
+<meta property="og:image" content="https://tacit.finance/tacit-card.png">
+<meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
+<title>Tacit V2 docs — Starfish</title>
+<link rel="canonical" href="https://tacit.finance/starfish/docs/">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 600; font-display: swap; src: url('/fonts/ibm-plex-mono-600-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
+:root {
+  --paper: #E6E6E4; --card: #F1F1EF; --ink: #17181B; --mute: #55565B;
+  --hair: rgba(23,24,27,.11); --hair-2: rgba(23,24,27,.24); --kem: #3F6B5A; --orange: #f7931a; --clay: #9a5a2a;
+  --tint-1: #eee9df; --tint-2: #e5ebe5; --tint-3: #e8e7ee; --tint-4: #e4eaee; --tint-5: #eee6e6;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', Georgia, serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #131417; --card: #1A1B1F; --ink: #E4E4E1; --mute: #A3A4AA; --hair: rgba(228,228,225,.10); --hair-2: rgba(228,228,225,.24); --kem: #8FC2AC; --clay: #e5a072;
+    --tint-1: #24221e; --tint-2: #1c2723; --tint-3: #21222a; --tint-4: #1b2328; --tint-5: #261f1f; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .star *, .star { animation: none !important; } }
+body { margin: 0; min-width: 320px; background: var(--paper); color: var(--ink); font: 15px/1.65 var(--mono); letter-spacing: -.01em;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px; }
+a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+code { font: inherit; font-size: .94em; padding: 1px 5px; border-radius: 4px; background: var(--hair); overflow-wrap: anywhere; }
+.skip { position: absolute; left: 12px; top: -48px; padding: 8px 14px; background: var(--ink); color: var(--paper); border-radius: 999px; font-size: 12px; z-index: 2; }
+.skip:focus { top: 12px; }
+.shell { width: min(1180px, calc(100% - 48px)); margin: 0 auto; }
+
+/* header: the same mark and pill as the Starfish page */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0 0; }
+.brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+.brand svg { width: 30px; height: 30px; flex: none; }
+.brand b { font: italic 400 32px/1 var(--serif); }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+.pill { padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border-radius: 999px; text-decoration: none; white-space: nowrap; }
+.pill:hover { opacity: .85; }
+
+/* hero */
+.hero { padding: 64px 0 48px; }
+.hero-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px 64px; }
+.hero-art { position: relative; display: grid; place-items: center; }
+.hero-art::before { content: ''; position: absolute; inset: -12% -6%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--kem) 14%, transparent), transparent); pointer-events: none; }
+.star { position: relative; width: clamp(200px, 20vw, 270px); height: auto; overflow: visible; }
+.star .sf-edge { fill: var(--card); stroke: var(--hair-2); stroke-width: 2.6; stroke-linejoin: round; }
+.star .sf-arm { fill: var(--card); stroke: none; }
+.star .sf-skin { fill: url(#sf-dots); stroke: none; }
+.star .sf-pd { fill: var(--hair-2); }
+.star .sf-feet circle { fill: var(--hair-2); }
+.star .sf-disc { fill: var(--card); }
+.star .sf-core { fill: none; stroke: var(--hair-2); stroke-width: 1; stroke-dasharray: 2 4; }
+.star .sf-tip { fill: var(--kem); animation: sf-tip 3.2s ease-in-out infinite; }
+.star .sf-new { fill: var(--orange); opacity: 0; animation: sf-new 9s ease-in-out infinite; }
+.star .sf-ghost { fill: none; stroke: var(--mute); stroke-width: 1.1; stroke-dasharray: 3 4; opacity: .5; }
+.star .sf-sway { transform-box: view-box; transform-origin: 160px 160px; animation: sf-sway 7s ease-in-out infinite; }
+.star .sf-grow { transform-box: view-box; transform-origin: 160px 160px; animation: sf-grow 9s cubic-bezier(.45,0,.2,1) infinite; }
+.star .sf-body { transform-box: view-box; transform-origin: 160px 160px; animation: sf-breathe 11s ease-in-out infinite; }
+.star .sf-ripple { fill: none; stroke: var(--kem); stroke-width: 1; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; opacity: 0; animation: sf-ripple 6s ease-out infinite; }
+.star .num { font: italic 400 22px var(--serif); fill: var(--mute); }
+@keyframes sf-tip { 50% { opacity: .35; } }
+@keyframes sf-sway { 0%, 100% { transform: rotate(-2.4deg); } 50% { transform: rotate(2.4deg); } }
+@keyframes sf-grow { 0% { transform: scale(.48); opacity: 1; } 48% { transform: scale(1); } 84% { transform: scale(1); opacity: 1; } 92% { transform: scale(1.02); opacity: 0; } 93% { transform: scale(.48); opacity: 0; } 100% { transform: scale(.48); opacity: 1; } }
+@keyframes sf-new { 0%, 44% { opacity: 0; } 54%, 84% { opacity: 1; } 92%, 100% { opacity: 0; } }
+@keyframes sf-breathe { 0%, 100% { transform: rotate(0) scale(1); } 50% { transform: rotate(3deg) scale(1.015); } }
+@keyframes sf-ripple { 0% { opacity: .45; transform: scale(1); } 100% { opacity: 0; transform: scale(4.4); } }
+.eyebrow, .label { margin: 0 0 14px; color: var(--kem); font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+h1, h2, h3 { margin: 0; font-weight: 400; }
+h1 { max-width: 16ch; font: 400 clamp(40px, 6.2vw, 80px)/1.02 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+h1 em { font-style: italic; }
+.lede { max-width: 58ch; margin: 22px 0 0; color: var(--mute); font-size: 15px; line-height: 1.7; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 36px 0 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.facts div { padding: 16px 20px 0 0; min-width: 0; }
+.facts div + div { padding-left: 20px; border-left: 1px solid var(--hair); }
+.facts dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.facts dd { margin: 4px 0 0; font: 400 clamp(19px, 1.8vw, 24px)/1.2 var(--serif); overflow-wrap: anywhere; }
+.facts dd small { display: block; margin-top: 4px; font: 12px/1.5 var(--mono); color: var(--mute); }
+
+/* layout: a sticky contents list beside the sections */
+.layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 64px; align-items: start; padding: 28px 0 80px; border-top: 1px solid var(--hair); }
+.toc { position: sticky; top: 24px; padding-top: 6px; }
+.toc p { margin: 0 0 10px; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: t; }
+.toc li { counter-increment: t; margin: 0; font-size: inherit; }
+.toc a { display: flex; gap: 10px; padding: 5px 0; color: var(--mute); font-size: 12.5px; text-decoration: none; }
+.toc a::before { content: counter(t, decimal-leading-zero); color: var(--kem); font-size: 11px; padding-top: 1px; }
+.toc a:hover { color: var(--ink); }
+.content { min-width: 0; }
+section { scroll-margin-top: 20px; padding: 40px 0 52px; }
+section + section { border-top: 1px solid var(--hair); }
+h2 { margin-bottom: 14px; font: 400 clamp(32px, 4vw, 50px)/1.05 var(--serif); letter-spacing: -.015em; text-wrap: balance; }
+h3 { margin-bottom: 8px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+p { margin: 0 0 16px; }
+.intro { max-width: 70ch; color: var(--mute); }
+
+/* cards */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+.card { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.card:nth-child(6n + 2) { background: var(--tint-1); } .card:nth-child(6n + 3) { background: var(--tint-2); } .card:nth-child(6n + 4) { background: var(--tint-3); }
+.card:nth-child(6n + 5) { background: var(--tint-4); } .card:nth-child(6n) { background: var(--tint-5); }
+.card p { margin: 0; color: var(--mute); font-size: 13px; }
+
+/* the payment path */
+.flow { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 26px 0 0; padding: 0; counter-reset: s; border-top: 1px solid var(--hair-2); }
+.flow li { counter-increment: s; margin: 0; padding: 16px 18px 4px 0; min-width: 0; color: var(--ink); font-size: inherit; }
+.flow li + li { padding-left: 18px; border-left: 1px solid var(--hair); }
+.flow li::before { content: counter(s, decimal-leading-zero); display: block; margin-bottom: 12px; color: var(--clay); font-size: 12px; }
+.flow p { margin: 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
+
+/* tables: visibility, exits, parameters, contracts */
+.tablewrap { margin-top: 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); overflow: hidden; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+caption { text-align: left; padding: 14px 20px 0; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+th, td { padding: 12px 20px; text-align: left; vertical-align: top; border-top: 1px solid var(--hair); }
+thead th { border-top: 0; padding-top: 14px; color: var(--mute); font-size: 11px; font-weight: 400; letter-spacing: .12em; text-transform: uppercase; }
+tbody th { font-weight: 600; white-space: nowrap; }
+td { color: var(--mute); }
+td.v { color: var(--ink); font-variant-numeric: tabular-nums; }
+.addr { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; word-break: break-all; }
+.aside { color: var(--mute); }
+.xl { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; }
+.xl a { color: var(--kem); }
+
+/* two panels side by side */
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+.panel { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.panel.live { box-shadow: inset 0 3px 0 var(--kem); }
+.panel.next { box-shadow: inset 0 3px 0 var(--orange); }
+ul { margin: 10px 0 0; padding-left: 18px; }
+li { margin: 7px 0; color: var(--mute); font-size: 13px; }
+.panel li::marker { color: var(--kem); }
+
+.shelf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 28px; margin-top: 26px; }
+.shelfgroup h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 500; }
+.links { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.links a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hair); font-size: 13px; text-decoration: none; }
+.tally { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 26px 0 6px; padding: 0; border-top: 1px solid var(--hair-2); }
+.tally div { padding: 14px 16px 0 0; min-width: 0; }
+.tally div + div { padding-left: 16px; border-left: 1px solid var(--hair); }
+.tally dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.tally dd { margin: 4px 0 0; font: 400 clamp(22px, 2.2vw, 30px)/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.tally dd small { display: block; margin-top: 6px; font: 11px/1.45 var(--mono); color: var(--mute); }
+td.n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.more { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 20px 0 0; font-size: 13px; }
+.more a { text-decoration: none; color: var(--kem); }
+.more a::after { content: ' \2197'; }
+.more a:hover { text-decoration: underline; }
+.links a::after { content: '\2197'; color: var(--kem); }
+.links a:hover { color: var(--kem); }
+.fine { margin-top: 20px; color: var(--mute); font-size: 12px; }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding: 24px 0 40px; border-top: 1px solid var(--hair); color: var(--mute); font-size: 12px; }
+footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
+
+@media (max-width: 1000px) {
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts div:nth-child(3) { padding-left: 0; border-left: 0; }
+  .facts div:nth-child(n + 3) { margin-top: 16px; border-top: 1px solid var(--hair); }
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally div, .tally div + div { padding: 12px 12px 10px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
+  .flow li, .flow li + li { padding: 14px 18px 12px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
+  .flow li:nth-child(even) { padding-left: 18px; border-left: 1px solid var(--hair); }
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .toc { position: static; padding: 4px 0 8px; }
+  .toc ol { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .toc a { white-space: nowrap; padding: 5px 12px; border: 1px solid var(--hair-2); border-radius: 999px; }
+}
+@media (max-width: 640px) {
+  .shell { width: calc(100% - 32px); }
+  .top { padding-top: 16px; }
+  .brand b { font-size: 28px; }
+  .hero { padding: 40px 0 32px; }
+  .hero-row { grid-template-columns: minmax(0, 1fr); }
+  .hero-art { display: none; }
+  .grid, .split, .shelf { grid-template-columns: minmax(0, 1fr); }
+  .stack td.n { text-align: left; }
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .flow li, .flow li + li, .flow li:nth-child(even) { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 8px; padding: 14px 0; border-left: 0; }
+  .flow li::before { grid-row: 1 / 3; margin: 1px 0 0; }
+  section { padding: 32px 0 40px; }
+  .card, .panel { padding: 18px; }
+  th, td { padding: 11px 14px; }
+  tbody th { white-space: normal; }
+  caption { padding: 12px 14px 0; }
+  /* stacked rows: each row of a wide table becomes a small block, its header cell on top */
+  .stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stack tr { display: block; padding: 10px 14px; border-top: 1px solid var(--hair); }
+  .stack tbody tr:first-child { border-top: 0; }
+  .stack th, .stack td { display: block; padding: 2px 0; border: 0; }
+  .stack td[data-k]::before { content: attr(data-k) ': '; color: var(--mute); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the guide</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol></defs></svg>
+<div class="shell">
+  <header class="top">
+    <a class="brand" href="/starfish/" aria-label="tacit starfish, back to the tracker"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>starfish</i></a>
+    <a class="pill" href="/starfish/">Live tracker</a>
+  </header>
+
+  <main id="main">
+    <div class="hero">
+      <div class="hero-row"><div class="hero-copy">
+      <p class="eyebrow">Tacit V2 docs</p>
+      <h1>Private money, with a chain that can <em>regrow</em>.</h1>
+      <p class="lede">How Tacit Starfish works: private notes in four assets, batched blocks proved twice and landed on Ethereum, and exits that never depend on an operator.</p>
+      </div><div class="hero-art" aria-hidden="true"><svg class="star" viewBox="0 0 320 320" focusable="false">
+    <defs><pattern id="sf-dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle class="sf-pd" cx="3" cy="3" r=".75"/></pattern></defs><g class="sf-ripples"><circle class="sf-ripple" cx="160" cy="160" r="34"/><circle class="sf-ripple" style="animation-delay:3s" cx="160" cy="160" r="34"/></g><g class="sf-body"><g class="sf-sway" style="animation-delay:-5.6s"><path class="sf-ghost" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/></g><g class="sf-sway" style="animation-delay:0.0s"><path class="sf-edge" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/></g><g class="sf-sway" style="animation-delay:-1.4s"><path class="sf-edge" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/></g><g class="sf-sway" style="animation-delay:-2.8s"><path class="sf-edge" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/></g><g class="sf-sway" style="animation-delay:-4.2s"><path class="sf-edge" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/></g><g class="sf-sway" style="animation-delay:-5.6s"><g class="sf-grow"><path class="sf-edge" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/></g></g><g class="sf-sway" style="animation-delay:0.0s"><path class="sf-arm" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/><path class="sf-skin" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/><g class="sf-feet"><circle cx="165.7" cy="120.4" r="2.6"/><circle cx="166.9" cy="101.9" r="2.3"/><circle cx="166.8" cy="84.8" r="2.0"/><circle cx="165.8" cy="68.9" r="1.7"/><circle cx="164.1" cy="54.4" r="1.4"/></g><circle class="sf-tip" style="animation-delay:0.0s" cx="161.5" cy="37.2" r="3.6"/></g><g class="sf-sway" style="animation-delay:-1.4s"><path class="sf-arm" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/><path class="sf-skin" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/><g class="sf-feet"><circle cx="196.2" cy="143.1" r="2.6"/><circle cx="213.4" cy="136.4" r="2.3"/><circle cx="229.7" cy="131.2" r="2.0"/><circle cx="245.1" cy="127.1" r="1.7"/><circle cx="259.3" cy="124" r="1.4"/></g><circle class="sf-tip" style="animation-delay:0.7s" cx="276.3" cy="120.8" r="3.6"/></g><g class="sf-sway" style="animation-delay:-2.8s"><path class="sf-arm" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/><path class="sf-skin" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/><g class="sf-feet"><circle cx="179.3" cy="194.9" r="2.6"/><circle cx="189.4" cy="210.5" r="2.3"/><circle cx="199.5" cy="224.3" r="2.0"/><circle cx="209.5" cy="236.6" r="1.7"/><circle cx="219.2" cy="247.5" r="1.4"/></g><circle class="sf-tip" style="animation-delay:1.4s" cx="231.1" cy="260.1" r="3.6"/></g><g class="sf-sway" style="animation-delay:-4.2s"><path class="sf-arm" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/><path class="sf-skin" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/><g class="sf-feet"><circle cx="141.3" cy="195.4" r="2.6"/><circle cx="131.4" cy="211" r="2.3"/><circle cx="121.3" cy="224.9" r="2.0"/><circle cx="111.1" cy="237.1" r="1.7"/><circle cx="101.3" cy="247.9" r="1.4"/></g><circle class="sf-tip" style="animation-delay:2.1s" cx="89.1" cy="260.2" r="3.6"/></g><g class="sf-sway" style="animation-delay:-5.6s"><g class="sf-grow"><path class="sf-arm" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/><path class="sf-skin" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/><g class="sf-feet"><circle cx="123.8" cy="143.1" r="2.6"/><circle cx="106.6" cy="136.4" r="2.3"/><circle cx="90.3" cy="131.2" r="2.0"/><circle cx="74.9" cy="127.1" r="1.7"/><circle cx="60.7" cy="124" r="1.4"/></g><circle class="sf-new" cx="43.7" cy="120.8" r="4"/></g></g><circle class="sf-disc" cx="160" cy="160" r="31"/><circle class="sf-disc sf-skin" cx="160" cy="160" r="31"/><circle class="sf-core" cx="160" cy="160" r="24"/><use href="#tk-tac" x="144" y="144" width="32" height="32"/></g>
+  </svg></div></div>
+      <dl class="facts">
+        <div><dt>Network</dt><dd>Ethereum mainnet<small>chain contract TacitBlocksV2</small></dd></div>
+        <div><dt>Deployed</dt><dd>10 Dec 2026<small>block 26599069</small></dd></div>
+        <div><dt>First block landed</dt><dd>10 Dec 2026<small>16:41 UTC, Ethereum block 26601064</small></dd></div>
+        <div><dt>Proofs per block</dt><dd>Two, both required<small>Ziren (hash-based) and SP1</small></dd></div>
+      </dl>
+    </div>
+
+    <div class="layout">
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#glance">At a glance</a></li>
+          <li><a href="#flow">How a payment moves</a></li>
+          <li><a href="#leaders">Who lands a block</a></li>
+          <li><a href="#privacy">What is visible</a></li>
+          <li><a href="#exits">Your exits</a></li>
+          <li><a href="#contract">What the contract enforces</a></li>
+          <li><a href="#params">Parameters</a></li>
+          <li><a href="#contracts">Deployed contracts</a></li>
+          <li><a href="#checked">How it is checked</a></li>
+          <li><a href="#status">What is live</a></li>
+          <li><a href="#source">Read the source</a></li>
+        </ol>
+      </nav>
+
+      <div class="content">
+        <section id="glance" aria-labelledby="h-glance">
+          <p class="label">01 / The shape of it</p>
+          <h2 id="h-glance">One vault. Private notes. Two proofs.</h2>
+          <p class="intro">Tacit V2 is a private-notes chain anchored to Ethereum. Wallets create and spend notes; a leader batches those spends into blocks; the contract accepts a block only when every active proof leg accepts its public state transition.</p>
+          <div class="grid">
+            <article class="card"><h3>Four assets, one yield</h3><p>ETH, TAC, DAI and wstETH each have their own share pool, backed by the assets deposited, with no lending layer. Each spend's base fee stays in the pool and exits charge 10 bps, which the pool keeps, so each share is worth more after every block. A fee above the base is a tip for the leader that lands the block.</p></article>
+            <article class="card"><h3>Private notes</h3><p>A spend has two inputs and two outputs of one asset. Commitments and nullifiers stop double-spends without publishing the owner, the value or which notes are linked. Encrypted memos are 1,152 bytes, the same size whatever they carry.</p></article>
+            <article class="card"><h3>Quantum-resistant core</h3><p>Every block carries a hash-based STARK proof: no elliptic curves and no known quantum attack. Memos pair ML-KEM-768 with secp256k1 to resist harvest-now-decrypt-later: reading one takes breaking both.</p></article>
+            <article class="card"><h3>Two independent proofs</h3><p>The same block program is proved through the Ziren hash-based route and the SP1 route. The contract needs both while both are active, so a quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p></article>
+            <article class="card"><h3>Regenerative by design</h3><p>A chain can retire once to a successor with new cryptography. Notes move across in one spend that shows only each asset's total, exits stay open, and the history stays on Ethereum.</p></article>
+            <article class="card"><h3>Exits without an operator</h3><p>Forced spends, deposit reclaim, ordinary exits and a freeze and exodus path mean no one depends on a leader. Recovery actions are public by design.</p></article>
+          </div>
+        </section>
+
+        <section id="flow" aria-labelledby="h-flow">
+          <p class="label">02 / The payment path</p>
+          <h2 id="h-flow">From note to note.</h2>
+          <p class="intro">Private state stays in the notes. Ethereum sees only the words the contract needs to update its roots, pools and queue.</p>
+          <ol class="flow">
+            <li><h3>Deposit</h3><p>Assets enter their pool. The wallet turns the deposit into a private note.</p></li>
+            <li><h3>Spend</h3><p>The wallet proves ownership and value, chooses two outputs and seals the recipients' memos.</p></li>
+            <li><h3>Batch</h3><p>The leader in turn assembles spends, deposits, queued entries and exits into one block.</p></li>
+            <li><h3>Prove</h3><p>Ziren and SP1 each prove the same block program. Ziren's proof is made in zero knowledge inside a recursion, and only a small final proof is posted.</p></li>
+            <li><h3>Land</h3><p>The Ziren proof settles on Ethereum in three transactions; then <code>land</code> checks both proofs and advances the roots and pools.</p></li>
+          </ol>
+        </section>
+
+        <section id="leaders" aria-labelledby="h-leaders">
+          <p class="label">03 / Leaders and seats</p>
+          <h2 id="h-leaders">Who lands a block.</h2>
+          <p class="intro">Leaders take seats in the Seats contract by staking 1,000 TAC a seat, and seats take turns. The leader in turn has the first say after every landing, never the only one.</p>
+          <div class="split">
+            <div class="panel"><h3>In turn</h3><ul><li>For 10 minutes after each landing (the chain's <code>WINDOW</code>), only the leader in turn may land the next block.</li><li>Tips above the base fee go to the address the block names, which the leader sets.</li><li>A block's time must lie within the hour before it lands, so a block cannot be held back and landed late.</li></ul></div>
+            <div class="panel"><h3>Open to anyone</h3><ul><li>Once 10 minutes pass with no new block, anyone may land one.</li><li>When a queued entry has waited its forced delay plus that window, anyone may land a block that reaches it, during the leader's turn too.</li><li>Every landing, whoever sends it, needs both proofs.</li></ul></div>
+          </div>
+        </section>
+
+        <section id="privacy" aria-labelledby="h-privacy">
+          <p class="label">04 / The visibility boundary</p>
+          <h2 id="h-privacy">Private by default. Explicit at the edge.</h2>
+          <p class="intro">Privacy comes from what the note commitments and proofs do not reveal. Ethereum still sees the state transition, the pool accounting, and anything that must touch the public chain.</p>
+          <div class="tablewrap">
+            <table>
+              <caption>What is seen, and by whom</caption>
+              <thead><tr><th scope="col">Kind</th><th scope="col">What it covers</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Private</th><td>Note values, owners, and the link between a spend's inputs and outputs. Recipient data travels in encrypted memos, not in the block's public words.</td></tr>
+                <tr><th scope="row">Public</th><td>Commitments, nullifiers, list hashes, deposits, exits, pool totals, and the public words needed to verify a block.</td></tr>
+                <tr><th scope="row">The prover</th><td>Whoever proves a block can tell which nullifiers, outputs, deposit and exit came from the same spend; the published lists do not show it.</td></tr>
+                <tr><th scope="row">Forced entries</th><td>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it: the price of not needing a leader.</td></tr>
+                <tr><th scope="row">By role</th><td>Hash-based proofs and ML-KEM-768 memos carry the privacy. SP1's Groth16 / BN254 leg, wallet sign-in, exodus payouts and box signatures use classical curves, and the second proof leg means a quantum computer alone does not forge a block.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="exits" aria-labelledby="h-exits">
+          <p class="label">05 / Safety valves</p>
+          <h2 id="h-exits">Your exit is yours.</h2>
+          <p class="intro">Every way out, and when it opens. None of them needs the leader's help.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>Ways out of the chain</caption>
+              <thead><tr><th scope="col">Path</th><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Exit</th><td data-k="when">In any block</td><td data-k="what">A spend pays out to any Ethereum address, less 10 bps that stays in the pool.</td></tr>
+                <tr><th scope="row">Forced spend</th><td data-k="when">Due 1 hour after posting</td><td data-k="what">Post the spend to the contract (<code>force</code>). Blocks must take queued entries in order once they are due, and anyone may land a block that reaches one a leader leaves out.</td></tr>
+                <tr><th scope="row">Deposit reclaim</th><td data-k="when">7 days after depositing</td><td data-k="what">A deposit no block has taken in goes back to its refund address (<code>reclaim</code>).</td></tr>
+                <tr><th scope="row">Exodus</th><td data-k="when">30 days overdue</td><td data-k="what">If the oldest queued entry stays unreached and overdue for 30 days, anyone may freeze the chain, and every note withdraws on its own with no proof system (<code>commit</code>, <code>bind</code>, <code>exit</code>).</td></tr>
+                <tr><th scope="row">Move to a successor</th><td data-k="when">After a retirement</td><td data-k="what">Deposits stop; blocks and exits go on. A spend moves notes to the successor, publishing only each move's item and the successor's total per asset.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="contract" aria-labelledby="h-contract">
+          <p class="label">06 / The on-chain rules</p>
+          <h2 id="h-contract">The contract is intentionally narrow.</h2>
+          <p class="intro">TacitBlocksV2 is a fixed verifier set and a state machine, not an upgradeable protocol with a broad admin surface. It holds every deposited token and pays every exit.</p>
+          <div class="split">
+            <div class="panel"><h3>What it does</h3><ul><li>Keeps four asset pools, the note roots, the nullifier state, the forced queue and the current block digest.</li><li>Requires every verifier not dropped to accept each landed block.</li><li>Enforces per-asset caps, share accounting, deposits, exits, and the timing windows for forced entries and reclaim.</li><li>Runs the freeze, commit, bind and exit steps of the exodus.</li><li>Retires once to a successor: deposits stop, blocks and exits go on.</li></ul></div>
+            <div class="panel"><h3>What governance can and cannot do</h3><ul><li>Governance is the ops multisig. There is no owner and no upgrade path.</li><li>It may set the caps, schedule or cancel a verifier drop (7 days' notice; one leg always stays), retire the chain once, and switch TAC once.</li><li>It can never add a verifier, move funds, or change what a block may do or what an exit pays.</li><li>Caps bound deposits only, never exits, moves or reclaims. After a freeze, none of its powers reach the exodus.</li></ul></div>
+          </div>
+        </section>
+
+        <section id="params" aria-labelledby="h-params">
+          <p class="label">07 / Numbers</p>
+          <h2 id="h-params">Parameters.</h2>
+          <p class="intro">Fixed in the contract and the block program, except the caps, which governance sets. The tracker reads the live values from the chain.</p>
+          <div class="tablewrap">
+            <table>
+              <caption>TacitBlocksV2 and the block program</caption>
+              <thead><tr><th scope="col">Parameter</th><th scope="col">Value</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Assets</th><td class="v">ETH, TAC, DAI, wstETH</td></tr>
+                <tr><th scope="row">Deposit caps</th><td class="v">10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH <span class="aside">(launch values)</span></td></tr>
+                <tr><th scope="row">Exit fee</th><td class="v">10 bps, kept by the pool</td></tr>
+                <tr><th scope="row">Base spend fee</th><td class="v">0.00001 ETH, 0.01 TAC, 0.02 DAI, 0.00001 wstETH <span class="aside">(kept by the pool; anything above it is the tip)</span></td></tr>
+                <tr><th scope="row">Spend shape</th><td class="v">2 inputs, 2 outputs, one asset</td></tr>
+                <tr><th scope="row">Memo size</th><td class="v">1,152 bytes</td></tr>
+                <tr><th scope="row">Note tree</th><td class="v">depth 32, up to 2<sup>32</sup> notes</td></tr>
+                <tr><th scope="row">Proof legs</th><td class="v">2: Ziren (hash-based STARK) and SP1</td></tr>
+                <tr><th scope="row">Hashes</th><td class="v">Poseidon2 for notes, nullifiers and the note tree; SHA-256 for the sorted nullifier tree</td></tr>
+                <tr><th scope="row">Gas per block</th><td class="v">20.5M to 20.7M over four transactions <span class="aside">(about 20M to settle the Ziren proof, 0.47M to 0.67M for <code>land</code>; measured on mainnet, paid by the leader whatever the block holds)</span></td></tr>
+                <tr><th scope="row">Leader window</th><td class="v">10 minutes after each landing</td></tr>
+                <tr><th scope="row">Block time</th><td class="v">within the hour before its landing</td></tr>
+                <tr><th scope="row">Forced delay</th><td class="v">1 hour</td></tr>
+                <tr><th scope="row">Deposit reclaim</th><td class="v">after 7 days</td></tr>
+                <tr><th scope="row">Verifier drop notice</th><td class="v">7 days</td></tr>
+                <tr><th scope="row">Exodus</th><td class="v">after 30 days overdue</td></tr>
+                <tr><th scope="row">Seat stake</th><td class="v">1,000 TAC</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="contracts" aria-labelledby="h-contracts">
+          <p class="label">08 / On Ethereum</p>
+          <h2 id="h-contracts">Deployed contracts.</h2>
+          <p class="intro">Each Starfish contract below is source-verified on Sourcify; every address links to Etherscan, and to its verified source on Sourcify.</p>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>Ethereum mainnet</caption>
+              <thead><tr><th scope="col">Contract</th><th scope="col">Role</th><th scope="col">Address</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">TacitBlocksV2</th><td data-k="role">The chain: blocks, deposits, exits</td><td><span class="addr">0x0000000000000c9e1d42cbd694a1dd3715e22d83</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000000c9e1d42cbd694a1dd3715e22d83#code" rel="noopener noreferrer" aria-label="TacitBlocksV2 on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000000c9e1d42cbd694a1dd3715e22d83" rel="noopener noreferrer" aria-label="TacitBlocksV2 source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Seats</th><td data-k="role">Leaders' seats and turns</td><td><span class="addr">0x000000000001d9435df37952cec1fa0745303698</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001d9435df37952cec1fa0745303698#code" rel="noopener noreferrer" aria-label="Seats on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001d9435df37952cec1fa0745303698" rel="noopener noreferrer" aria-label="Seats source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Boxes</th><td data-k="role">Deposit and exit boxes</td><td><span class="addr">0x000000000000405778dce503380cfc52cd3b4116</span><span class="xl"><a href="https://etherscan.io/address/0x000000000000405778dce503380cfc52cd3b4116#code" rel="noopener noreferrer" aria-label="Boxes on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000000405778dce503380cfc52cd3b4116" rel="noopener noreferrer" aria-label="Boxes source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Zap</th><td data-k="role">One-step deposit</td><td><span class="addr">0x0000000000002b78a4b9cdfc4578cd47576b6d16</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000002b78a4b9cdfc4578cd47576b6d16#code" rel="noopener noreferrer" aria-label="Zap on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000002b78a4b9cdfc4578cd47576b6d16" rel="noopener noreferrer" aria-label="Zap source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Ziren leg</th><td data-k="role">Hash-based proof check</td><td><span class="addr">0x000000000001a487b4bf52ac31f5f678f6375644</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001a487b4bf52ac31f5f678f6375644#code" rel="noopener noreferrer" aria-label="Ziren leg on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001a487b4bf52ac31f5f678f6375644" rel="noopener noreferrer" aria-label="Ziren leg source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Ziren verifier</th><td data-k="role">Checks the Ziren proof</td><td><span class="addr">0x00000000000142412d89f92d9bb215f96cf8741d</span><span class="xl"><a href="https://etherscan.io/address/0x00000000000142412d89f92d9bb215f96cf8741d#code" rel="noopener noreferrer" aria-label="Ziren verifier on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x00000000000142412d89f92d9bb215f96cf8741d" rel="noopener noreferrer" aria-label="Ziren verifier source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SP1 leg</th><td data-k="role">Second proof check</td><td><span class="addr">0x0000000000014948b52365a4bf3456aa6cd4a5a1</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000014948b52365a4bf3456aa6cd4a5a1#code" rel="noopener noreferrer" aria-label="SP1 leg on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000014948b52365a4bf3456aa6cd4a5a1" rel="noopener noreferrer" aria-label="SP1 leg source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">SP1 verifier</th><td data-k="role">Checks the SP1 proof</td><td><span class="addr">0x0000000000018f42cc24fb231a34e79ab7a88ff4</span><span class="xl"><a href="https://etherscan.io/address/0x0000000000018f42cc24fb231a34e79ab7a88ff4#code" rel="noopener noreferrer" aria-label="SP1 verifier on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x0000000000018f42cc24fb231a34e79ab7a88ff4" rel="noopener noreferrer" aria-label="SP1 verifier source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Hasher</th><td data-k="role">Hash the exodus uses</td><td><span class="addr">0x000000000001ff6d6228b14c7120565e801fbc0e</span><span class="xl"><a href="https://etherscan.io/address/0x000000000001ff6d6228b14c7120565e801fbc0e#code" rel="noopener noreferrer" aria-label="Hasher on Etherscan">Etherscan</a> <a href="https://repo.sourcify.dev/1/0x000000000001ff6d6228b14c7120565e801fbc0e" rel="noopener noreferrer" aria-label="Hasher source on Sourcify">Sourcify</a></span></td></tr>
+                <tr><th scope="row">Governance</th><td data-k="role">Ops multisig</td><td><span class="addr">0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2</span><span class="xl"><a href="https://etherscan.io/address/0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2#code" rel="noopener noreferrer" aria-label="Governance on Etherscan">Etherscan</a></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="checked" aria-labelledby="h-checked">
+          <p class="label">09 / Assurance</p>
+          <h2 id="h-checked">How it is checked.</h2>
+          <p class="intro">Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs. Each result holds within the limits its report states.</p>
+          <dl class="tally">
+            <div><dt>Lean theorems</dt><dd>833<small>kernel-checked, no <code>sorry</code></small></dd></div>
+            <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
+            <div><dt>Symbolic checks</dt><dd>11 / 11<small>Halmos, on the compiled contract</small></dd></div>
+            <div><dt>Fuzzed calls</dt><dd>4,000,000<small>attacker picks every proof answer</small></dd></div>
+            <div><dt>Contract mutants</dt><dd>44 / 44<small>planted bugs, all caught</small></dd></div>
+          </dl>
+          <div class="tablewrap">
+            <table class="stack">
+              <caption>What the 833 Lean theorems cover</caption>
+              <thead><tr><th scope="col">Area</th><th scope="col">Theorems</th><th scope="col">What is shown</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">191</td><td>Deposit cost, refunds, fees, tips and exits add up; every asset stays solvent over any sequence of contract calls; exodus payouts stay within what is held.</td></tr>
+                <tr><th scope="row">What a block may do</th><td data-k="theorems" class="n">108</td><td>Spend order, cap and conflict rejection, queue order, a block's effects and the encoding of its 18 public words.</td></tr>
+                <tr><th scope="row">Landing and liveness</th><td data-k="theorems" class="n">62</td><td>Settlement clears before it advances, rolls back on failure and refuses replays; under stated fairness premises, a block that can land eventually does.</td></tr>
+                <tr><th scope="row">Trees and openings</th><td data-k="theorems" class="n">88</td><td>Note-tree and nullifier-tree updates keep their invariants; an accepted opening is genuine or exhibits a hash collision.</td></tr>
+                <tr><th scope="row">Spend relation and encoding</th><td data-k="theorems" class="n">152</td><td>Value balance and range checks of the spend constraints; byte codecs that round-trip and parse one way only.</td></tr>
+                <tr><th scope="row">Parameter arithmetic</th><td data-k="theorems" class="n">214</td><td>The arithmetic behind the proof systems' parameters: query counts, folding and list-decoding bounds.</td></tr>
+                <tr><th scope="row">Memos and bookkeeping</th><td data-k="theorems" class="n">18</td><td>The memo encoding is unambiguous; query-budget accounting.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="split">
+            <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed from the Rust block program or the Solidity contract, and differential tests run the real code against it: 156,751 pricing comparisons with no mismatch, plus statements, nullifiers, codecs and spend layout.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
+            <div class="panel"><h3>Where the proofs stop</h3><ul><li>The models are checked against the code by tests, not by a proof that they match it.</li><li>The soundness of Ziren, SP1 and their hashes is relied on, not proven here.</li><li>Privacy and quantum security are argued in the design documents; no theorem states them.</li></ul></div>
+          </div>
+          <p class="more"><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/README.md">Index of all 833 theorems</a></p>
+        </section>
+        <section id="status" aria-labelledby="h-status">
+          <p class="label">10 / Current status</p>
+          <h2 id="h-status">Live now. More on the way.</h2>
+          <div class="split">
+            <div class="panel live"><h3>Live on Ethereum</h3><ul><li>TacitBlocksV2 at <code>0x0000000000000c9e1d42cbd694a1dd3715e22d83</code>, deployed in block <code>26599069</code>.</li><li>Blocks landing since 10 December 2026, each accepted by both the Ziren and SP1 legs.</li><li>Blocks, spends, pools and yield on the <a href="/starfish/">tracker</a>, read straight from the chain.</li></ul></div>
+            <div class="panel next"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Bigger blocks: more spends per proof on larger proving machines.</li><li>Continued review, in the open in <a href="https://github.com/z0r0z/tacit/pull/267">PR #267</a>, and more of the code covered by proof.</li></ul></div>
+          </div>
+        </section>
+
+        <section id="source" aria-labelledby="h-source">
+          <p class="label">11 / Go deeper</p>
+          <h2 id="h-source">Read the source.</h2>
+          <p class="intro">Everything below lives on the <code>starfish-spec</code> branch of the public repository. Where this page and the code differ, the code wins.</p>
+          <div class="shelf">
+            <div class="shelfgroup"><h3>Start here</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-START-HERE.md">Map of every V2 document</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/TacitV2.md">Tacit V2 in brief</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-README.md">The complete guide</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Specification and code</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/TACITBLOCKS-V2.md">TacitBlocks V2 specification</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/src/TacitBlocksV2.sol">TacitBlocksV2.sol, the chain contract</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/starfish-spec/contracts/starfish/block">Block program</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/starfish-spec/contracts/starfish/spend">Spend relation</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/starfish-spec/contracts/starfish/wallet">Wallet core</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/programs/pins.json">Deployed program pins</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Security review</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-AUDIT-GUIDE.md">Audit guide</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/SOUNDNESS.md">What breaks if one part fails</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/docs/QUANTUM-STATUS.md">Quantum status</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/pull/267">PR #267, the public review</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Formal verification</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/OVERVIEW.md">Overview in plain words</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md">Tool results</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/LIMITATIONS.md">What the Lean proofs do not cover</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/README.md">Theorem index</a></li>
+            </ul></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer><a href="/starfish/">Back to Starfish</a><span>tacit V2 / public guide</span></footer>
+</div>
+</body>
+</html>

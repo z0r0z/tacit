@@ -12,6 +12,9 @@
 //   await w.deposit(wei)            → deposits from the user's wallet            → tx hash
 //   await w.send(bp1, wei)          → private payment                            → tx hash
 //   await w.withdraw(0x…, wei)      → out of the pool to any address             → tx hash
+//   await w.withdrawStealth({ to, amount, pq? }) → stealth exit from an ETH pool (scheme 1, or ERC-8441 scheme 3
+//                                     with pq: true): one withdraw-and-call pays a fresh one-time address and announces
+//                                     it in the same transaction. Off by default. A token pool refuses it.   → { hash, to, announce, kept }
 //   await w.quote(gas?)             → the relayer's { fee, receiveMin, … }, priced for a spend burning `gas` when given
 //                                     (needs relay)
 //   await w.bridgeOut(l2, wei, { l2Rpc }) → from the Ethereum pool to this wallet's private ETH address on Base
@@ -20,6 +23,9 @@
 //   await w.toV1(wei, commit, { via }) → from the Ethereum pool into a V1 tETH note (wei a multiple of 1e10;
 //                                     commit = V1's own wrap commitment, confidential-pool-ux buildWrap(...).commit;
 //                                     the V1 wallet then settles it as any wrap)   → tx hash
+//   await w.held()                  → escrows and wrap boxes a bridgeOut or toV1 paid that were not run: [{ box, kind, amount, late, … }]
+//   await w.finishHeld(box)         → finishes one from the user's wallet (or, past its deadline, returns it) → { hash, refunded }
+//                                     Pass a `store` that lasts: what opens a box is kept there.
 //   await w.rescan()                → rebuilds the synced state from chain logs alone (no keeper feed)
 //   await w.setArtifacts({ wasm, zkey, vk }) → the proving files, if not given at open
 //   w.terminate()                   → stops the prove worker
@@ -151,9 +157,12 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     deposit: (wei, o) => w.deposit({ amount: wei, ...opts(o) }),
     send: (to, wei, o) => w.send({ to, amount: wei, ...opts(o) }),
     withdraw: (to, wei, o) => w.withdraw({ to, amount: wei, ...opts(o) }),
+    withdrawStealth: (a) => w.withdrawStealth(a),
     quote: (gas) => w.quote(gas),
     bridgeOut: (toChainId, wei, o = {}) => w.bridgeOut({ toChainId, amount: wei, l2Rpc: o.l2Rpc ? jsonRpc(o.l2Rpc) : null, maxFee: o.maxFee ?? null, onStep: o.onStep ?? (() => {}) }),
     toV1: (wei, commit, o = {}) => w.toV1({ amount: wei, commit, ...opts(o) }),
+    held: () => w.held(),
+    finishHeld: (box, o) => w.finishHeld(box, opts(o)),
     rescan: async () => (last = await w.rescan()),
     setArtifacts: async (a) => { art = await checkedArtifacts(a); prover?.terminate(); prover = null; },
     terminate: () => { prover?.terminate(); prover = null; },

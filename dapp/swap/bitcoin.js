@@ -3,9 +3,10 @@
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
 import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
-import { makePoolView } from '/swap/bitcoin-pool.js?cb=397ae5fe';
+import { makePoolView } from '/swap/bitcoin-pool.js?cb=587be29d';
+import { esploraRead } from '/esplora-route.js';
 
-const BTC_MODULE = '/trade/btc.js?cb=5e86c3eb';
+const BTC_MODULE = '/trade/btc.js?cb=894bbca7';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];
@@ -37,7 +38,8 @@ function loadSent() {
 // Why the pool returned a swap, from the reason it gave: a price past the floor is the usual one
 const refundWhy = (r) => (!r || /slippage|floor/i.test(r) ? 'The pool had moved past your floor.' : r === 'expired' ? 'The swap expired before the pool settled it.' : `The pool passed on it (${r}).`);
 // Where the explorer has a transaction: { block } (null while it is in the mempool), { gone } when it does not know it, undefined when it did not answer.
-const whereIs = (txid) => fetch(`${MEMPOOL}/api/tx/${txid}`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.status === 404 ? { gone: true } : r.ok ? r.json().then((j) => ({ block: j.status?.confirmed ? j.status.block_height ?? null : null })) : undefined)).catch(() => undefined);
+// The read goes through the private route (dapp/esplora-route.js) and is not sent to the explorer in the open when the road fails: it then did not answer, and the swap stays as it was.
+const whereIs = (txid) => Promise.resolve().then(() => esploraRead(`/tx/${txid}`, { signal: AbortSignal.timeout(8000) }) || fetch(`${MEMPOOL}/api/tx/${txid}`, { signal: AbortSignal.timeout(8000) })).then((r) => (r.status === 404 ? { gone: true } : r.ok ? r.json().then((j) => ({ block: j.status?.confirmed ? j.status.block_height ?? null : null })) : undefined)).catch(() => undefined);
 
 // The market against the pool. tETH is one ETH (it redeems one for one), so the market's TAC per tETH is TAC per ETH, which the card reads on Ethereum.
 // `perEth` TAC per ETH, `ethUsd` dollars per ETH.
@@ -323,13 +325,15 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   }
   function paintBridged() {
     const box = $('b-brd');
-    const inRow = (n) => n.swap && L.sent.some((s) => s.txid === n.txid && (s.state === 'filled' || s.state === 'refunded'));
+    // (the one note a swap's own row offers; any other from the same swap keeps its line here)
+    const inRow = (n, i) => n.swap && L.notes.findIndex((m) => m.swap && m.txid === n.txid) === i && L.sent.some((s) => s.txid === n.txid && (s.state === 'filled' || s.state === 'refunded'));
     const rows = L.notes.map((n, i) => {
-      if (inRow(n) && L.asking !== i) return '';
+      if (inRow(n, i) && L.asking !== i) return '';
       const what = n.amount != null ? `${tidy(fmt(n.amount, n.aid))} ${TOKENS[n.aid].sym}` : `A note of ${TOKENS[n.aid].sym}`;
       if (L.asking === i) return `<div><span>Move ${esc(what)} to your trading address? Costs ${costText()} in Bitcoin fees. ${esc(worthLess(n))}</span> <button class="link" type="button" data-move-yes="${i}">Move</button> <button class="link" type="button" data-move-no>Cancel</button></div>`;
       const ready = n.amount != null && n.confirmed && !n.pending;
-      return `<div><span>${esc(what)} ${n.swap ? 'from your swap' : n.source === 'refund' ? 'that came back from the pool' : 'you bridged'} sits at your Taproot address, which ${L.view === 'pool' ? 'the pool' : 'a swap'} does not spend from.${ready ? '' : ` <em>${esc(n.amount == null ? 'Its amount is not readable yet.' : 'Waiting for its Bitcoin confirmation.')}</em>`}</span>${ready && !L.busy ? ` <button class="link" type="button" data-move="${i}">Move to trade</button>` : ''}</div>`;
+      const sits = n.source === 'swap-refund' ? 'returned by your swap is not at your trading address yet' : `${n.swap ? 'from your swap' : n.source === 'refund' ? 'that came back from the pool' : 'you bridged'} sits at your Taproot address`;
+      return `<div><span>${esc(what)} ${sits}, which ${L.view === 'pool' ? 'the pool' : 'a swap'} does not spend from.${ready ? '' : ` <em>${esc(n.amount == null ? 'Its amount is not readable yet.' : 'Waiting for its Bitcoin confirmation.')}</em>`}</span>${ready && !L.busy ? ` <button class="link" type="button" data-move="${i}">Move to trade</button>` : ''}</div>`;
     });
     for (let i = rows.length - 1; i >= 0; i--) if (!rows[i]) rows.splice(i, 1);
     if (L.unread && !L.notes.length) rows.push('<div><span>Could not read part of your Taproot address. Try again in a moment.</span></div>');
@@ -402,7 +406,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     if (s.state !== 'filled' && s.state !== 'refunded') return '';
     const i = L.notes.findIndex((n) => n.swap && n.txid === s.txid);
     if (i < 0) return '';
-    const n = L.notes[i], where = s.state === 'refunded' ? 'Returned to your Taproot address.' : 'Paid to your Taproot address.';
+    const n = L.notes[i], where = n.source === 'swap-refund' ? 'Returned by the swap.' : s.state === 'refunded' ? 'Returned to your Taproot address.' : 'Paid to your Taproot address.';
     if (!n.confirmed || n.pending) return `<small>${where} It can be moved once it has 3 Bitcoin confirmations.</small>`;
     if (Date.now() - moveNeedRead > 60e3) { moveNeedRead = Date.now(); readMoveNeed().then(() => paintSent(), () => {}); }
     const less = worthLess(n);
@@ -459,7 +463,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     host,
     ctx: {
       T: () => T, unlocked, unlock: () => unlock(), fund, bal: (aid) => L.bal[aid], sats: () => L.sats, swapNeed: () => L.need, notes: () => L.notes, notify,
-      refresh: () => { L.bridgedAt = 0; readMe(true); }, price: priceText, swap: () => setView('swap'), market: mkt, marketTried: () => L.mktTried,
+      refresh: () => { L.bridgedAt = 0; readMe(true); }, price: priceText, swap: () => setView('swap'), swapOpen: () => !laneHold(), market: mkt, marketTried: () => L.mktTried,
       move: (aid) => { const i = readyNote(aid); if (i >= 0 && !L.busy) { L.asking = i; paint(); paintBridged(); readMoveNeed().then(() => { if (L.asking != null) paintBridged(); }); } },
     },
   });

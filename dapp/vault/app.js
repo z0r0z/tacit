@@ -1,12 +1,12 @@
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import * as M from '/vault/math.js?cb=57814eee';
-import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=d6944a3e';
-import { makeFeed } from '/vault/feed.js?cb=bd584ab8';
-import { makePools } from '/vault/pools.js?cb=d338f044';
-import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=dc4b0b43';
-import { makeCloser } from '/vault/close.js?cb=616e20d7';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
+import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=e51c515b';
+import { makeFeed } from '/vault/feed.js?cb=9faa9631';
+import { makePools } from '/vault/pools.js?cb=ebb74631';
+import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=e67d8fd7';
+import { makeCloser } from '/vault/close.js?cb=d84422e0';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=c15e8f94';
 import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
 import * as WP from '/wallet-prompts.js';   // a namespace, and `?.` below: wallet-prompts.js has no cache token, so a visit can hold it older than this file
 
@@ -85,8 +85,9 @@ const pools = makePools({
 function renderPromo() {
   const el = $('#promo');
   if (!el) return;
-  const t = pools.promo();
-  el.hidden = !t;
+  const t = pools.promo(), due = !t && pools.campaignDue();      // its line's room is held until the points service answers, so nothing below moves
+  el.classList.toggle('hold', due);
+  el.hidden = !t && !due;
   if (t) setHtml(el, `${t} <button class="linkbtn" type="button" data-to-pools>See the markets ↓</button>`);
 }
 
@@ -421,7 +422,7 @@ function readHash() {
 }
 // A link ending in &pools opens on the markets, once they are drawn, and the page's address then drops it
 function toPools() {
-  if (!S.toPools || $('#pools').hidden) return;
+  if (!S.toPools || $('#pools').hidden || !$('#pools #pl-rows')) return;
   S.toPools = false;
   const p = params();
   p.delete('pools');
@@ -473,12 +474,12 @@ document.addEventListener('click', (e) => {
 // The Bitcoin side's own position (vault/mine.js): loaded on the holder's first press, or with the side when this tab already has a Tacit
 // wallet open, so the side reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
-const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=362e21c4').then((m) => m.pickWalletSheet(list)); };
+const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=62b8c1b9').then((m) => m.pickWalletSheet(list)); };
 let mineP = null;
 function openMine(press, btn = null) {
   if (mineP) return;
   if (btn) { btn.textContent = 'Opening…'; btn.disabled = true; }
-  mineP = import('/vault/mine.js?cb=c3f1656c').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
+  mineP = import('/vault/mine.js?cb=1d506079').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
     .catch((err) => { mineP = null; if (btn) { btn.textContent = 'Could not load. Try again'; btn.disabled = false; } console.warn('your position:', err?.message || err); });
 }
 $('#btc').addEventListener('click', (e) => {
@@ -486,9 +487,14 @@ $('#btc').addEventListener('click', (e) => {
   e.stopImmediatePropagation();
   openMine(true, e.target.closest('[data-mine="open"]'));
 });
-const refresh = () => load().catch((e) => { console.warn('vault read:', e?.message || e); if (!S.loaded) S.failed = true; }).then(() => { renderAll(); pools.read(); });
+// The pools are read alongside the vaults: load() fills in the deployment's addresses as it starts, which is all they need. Where it had none, they are read after.
+const refresh = () => {
+  const loading = load();
+  pools.read();
+  return loading.catch((e) => { console.warn('vault read:', e?.message || e); if (!S.loaded) S.failed = true; }).then(() => { renderAll(); pools.readMissing(); });
+};
 
-$('#pick').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b || S.busy || b.dataset.v === S.v) return; S.v = b.dataset.v; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderAll(); });
+$('#pick').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b || S.busy || pools.busy() || b.dataset.v === S.v) return; S.v = b.dataset.v; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderAll(); });
 $('#acts').addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (!b || S.busy || b.dataset.t === S.t) return; S.t = b.dataset.t; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderTicket(); });
 $('#amt').addEventListener('input', (e) => { S.pre = false; S.amt = e.target.value; if ($('#status').dataset.kind === 'trade') say('', ''); renderTicket(); });
 // The mobile help bubble is useful below the form, but a fixed 52 px control over this dense ticket can cover

@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FX = join(HERE, '../contracts/test/fixtures/tacit-blocks-mainnet.json');
-const BIN = join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
+const BIN = process.env.CHAIN_NODE_BIN || join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
 const MEMO_LEN = 1152;
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const hx = (b) => '0x' + Buffer.from(b).toString('hex');

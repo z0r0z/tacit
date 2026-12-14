@@ -4,7 +4,7 @@
 // is posted only after the shop checked its signature), and nothing about a buyer is in any of them.
 //
 //   KV: shop:listings = { block, logs: [{ topics, data, blockNumber, logIndex }] }   (the last block taken in; the live Listed logs, and each seller's highest CalledBelow)
-import { foldCards, CARD_TOPICS, ownerOfData, isApprovedForAllData, doneData, decodeAddress, decodeBool, sameAddress } from '../../dapp/shop/cards.js';
+import { foldCards, CARD_TOPICS, CARDS_SCAN_VERSION, validCardsScan, ownerOfData, isApprovedForAllData, doneData, decodeAddress, decodeBool, sameAddress } from '../../dapp/shop/cards.js';
 import { encodeBatch, decodeBatch, MULTICALL3 } from '../../dapp/trade/batch.js';
 
 const hex = (n) => '0x' + n.toString(16);
@@ -109,6 +109,15 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
   return {
     // one pass over the new blocks; a pass already running is joined
     tick() { return (running ||= pass().finally(() => { running = null; })); },
+    // The folded events as the page's own scan (dapp/shop/cards.js: cardsScan, validCardsScan), so a first visit starts from them and reads only the blocks after `to` from a public node, and
+    // not every event since the shop was deployed. Nothing is checked against the chain here (the page checks each listing before it shows it, and a buy asks the shop). null before the first
+    // pass, or when the state is not one the page would take.
+    async scan() {
+      const s = await load();
+      if (!s) return null;
+      const out = { v: CARDS_SCAN_VERSION, shop: String(shop).toLowerCase(), from: fromBlock, to: s.block, logs: s.logs.map(slim) };
+      return validCardsScan(out, shop, fromBlock, { rewind: 0 }) ? out : null;
+    },
     // The whole validated shelf as the last check made it (`{ at (ms), block, listings: [row] }`, rows carry the seller and the signature; callers must not change them), or null before the first pass.
     validated() { return fresh(); },
     // -> { block, checkedAt, listings, next } or null before the first pass. `c` collection, `seller`, `id` a token id; `limit` 1..100; `cursor` an offset from `next`.

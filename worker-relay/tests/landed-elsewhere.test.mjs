@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { findCarrier, isRevert } from '../src/lib/landed-elsewhere.js';
+import { keccak256, toHex } from 'viem';
 
 process.env.RPC_URL ||= 'https://rpc.invalid';
 const { privateSettleUrl } = await import('../src/lib/config.js');
@@ -26,18 +27,45 @@ const chain = (txs, head = 1000n) => {
       return txs.filter((t) => t.block >= fromBlock && t.block <= toBlock).sort((a, b) => (a.block < b.block ? -1 : 1))
         .map((t) => ({ transactionHash: t.hash, blockNumber: t.block }));
     },
-    getTransaction: async ({ hash }) => { reads.txs++; return { input: txs.find((t) => t.hash === hash).input }; },
-    getTransactionReceipt: async ({ hash }) => ({ status: txs.find((t) => t.hash === hash).status }),
+    getTransaction: async ({ hash }) => { reads.txs++; const t = txs.find((x) => x.hash === hash); return { input: t.input, to: t.to || POOL }; },
+    getTransactionReceipt: async ({ hash }) => { const t = txs.find((x) => x.hash === hash); return { status: t.status, logs: t.logs || [] }; },
   };
 };
 const settleInput = (pv) => '0x12345678' + '00'.repeat(64) + pv.slice(2) + '00'.repeat(8);
 
-await test('a successful transaction carrying the public values is found, through a wrapper contract', async () => {
+const WRAPPER = '0x' + '77'.repeat(20), RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+const RELAYED = keccak256(toHex('Relayed(address,address,uint256,uint256)'));
+const word = (x) => BigInt(x).toString(16).padStart(64, '0');
+const relayInput = (n, pv) => '0xfcccb833' + word(160) + word(0).repeat(4) + word(n) + pv.slice(2);
+const relayed = (asked, done) => ({ address: RELAYER, topics: [RELAYED], data: '0x' + word(asked) + word(done) });
+
+await test('a successful transaction sent to the pool with the public values is found', async () => {
   const c = chain([
     { hash: h(1), block: 990n, input: settleInput('0x' + 'ee'.repeat(64)), status: 'success' },
-    { hash: h(2), block: 995n, input: '0x000009bb' + settleInput(PV).slice(2), status: 'success' },
+    { hash: h(2), block: 995n, input: settleInput(PV), status: 'success' },
   ]);
   assert.equal(await findCarrier({ client: c, pool: POOL, needles: [PV], fromBlock: 968n }), h(2));
+});
+
+await test('through another contract the calldata alone is not enough: the pool must have logged the needles', async () => {
+  const m = '0x' + '5a'.repeat(145);
+  const decoy = chain([{ hash: h(20), block: 995n, to: WRAPPER, input: '0x000009bb' + settleInput(PV).slice(2), status: 'success', logs: [{ address: POOL, data: '0x' + '00'.repeat(64) }] }]);
+  assert.equal(await findCarrier({ client: decoy, pool: POOL, needles: [PV], fromBlock: 968n }), null);
+  const memoDecoy = chain([{ hash: h(21), block: 995n, to: WRAPPER, input: '0x000009bb' + m.slice(2), status: 'success', logs: [{ address: WRAPPER, data: m }] }]);
+  assert.equal(await findCarrier({ client: memoDecoy, pool: POOL, needles: [m], fromBlock: 968n }), null);
+  const real = chain([{ hash: h(22), block: 995n, to: WRAPPER, input: '0x000009bb' + m.slice(2), status: 'success', logs: [{ address: POOL, data: '0x' + word(64) + m.slice(2) }] }]);
+  assert.equal(await findCarrier({ client: real, pool: POOL, needles: [m], fromBlock: 968n }), h(22));
+});
+
+await test('a relayer batch counts only when its Relayed event says every call ran', async () => {
+  const all = chain([{ hash: h(30), block: 995n, to: RELAYER, input: relayInput(2, PV), status: 'success', logs: [relayed(2, 2)] }]);
+  assert.equal(await findCarrier({ client: all, pool: POOL, needles: [PV], fromBlock: 968n }), h(30));
+  const some = chain([{ hash: h(31), block: 995n, to: RELAYER, input: relayInput(2, PV), status: 'success', logs: [relayed(2, 1)] }]);
+  assert.equal(await findCarrier({ client: some, pool: POOL, needles: [PV], fromBlock: 968n }), null);
+  const none = chain([{ hash: h(32), block: 995n, to: RELAYER, input: relayInput(2, PV), status: 'success' }]);
+  assert.equal(await findCarrier({ client: none, pool: POOL, needles: [PV], fromBlock: 968n }), null);
+  const forged = chain([{ hash: h(33), block: 995n, to: RELAYER, input: relayInput(2, PV), status: 'success', logs: [{ ...relayed(2, 2), address: WRAPPER }] }]);
+  assert.equal(await findCarrier({ client: forged, pool: POOL, needles: [PV], fromBlock: 968n }), null);
 });
 
 await test('a reverted carrier is not the result, and neither is a transaction before the window', async () => {

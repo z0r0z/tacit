@@ -97,6 +97,10 @@ try {
     await s.page.click('#hx [data-hxm="shield"]'); v = await settled(s.page, (x) => x.tab === 'Shield' && !x.lane && x.tile);
     ok(v.tab === 'Shield' && !v.lane && v.tile, `pressing Shield shows Shield, not the lane under its heading (${v.tab}, lane ${v.lane})`);
     ok(v.off === '1' && !v.held, 'and the promo is over in this browser');
+    await s.page.click('#hx [data-hxm="swap"]'); v = await settled(s.page, (x) => x.tab === 'Swap' && !x.lane && x.tile);
+    await s.page.waitForTimeout(800); v = await see(s.page);
+    ok(v.tab === 'Swap' && !v.lane && v.tile && !/BTC/.test(JSON.parse(v.mem || '{}').swq || ''), `back on Swap it is the Ethereum swap, and the lane was never remembered (lane ${v.lane}, ${JSON.parse(v.mem || '{}').swq})`);
+    await s.page.click('#hx [data-hxm="shield"]'); await settled(s.page, (x) => x.tab === 'Shield' && x.tile);
     await s.page.reload({ waitUntil: 'load' }); v = await settled(s.page, (x) => x.tile && x.sw);
     ok(v.tab === 'Shield' && !v.lane && v.sw, `the next visit opens where the visitor left the card, with the lane a switch away (${v.tab})`);
     ok(!s.errors.length, `with no error in the page${s.errors.length ? ': ' + s.errors.slice(0, 2).join(' | ') : ''}`);
@@ -107,6 +111,13 @@ try {
     await settled(s.page, (x) => x.lane);
     await s.page.click('#hx-swap .mode [data-mode="wallet"]'); const v = await settled(s.page, (x) => !x.lane && x.off === '1');
     ok(v.tab === 'Swap' && !v.lane && v.tile && v.off === '1', 'taking the card off the lane by its own switch ends it too');
+    await s.ctx.close();
+  }
+  {
+    const s = await open('yes'); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    await settled(s.page, (x) => x.lane && /No BTC/.test(x.lead));
+    await s.page.click('#hx-lead .link'); const v = await settled(s.page, (x) => !x.lane && x.off === '1' && !/No BTC/.test(x.lead));
+    ok(v.tab === 'Swap' && !v.lane && v.tile && v.off === '1' && !/No BTC/.test(v.lead), `a visitor with no BTC has a way off the lane in its own line (${v.lead})`);
     await s.ctx.close();
   }
   // 3. no provider is online

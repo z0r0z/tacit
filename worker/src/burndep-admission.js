@@ -220,7 +220,22 @@ export function makeBurndepAdmission({ env, api, apiRawBytes, network, kit, deps
   // heights don't exist yet) — a caller only asking up to maxTipHeight anyway loses nothing by that. Only a
   // `complete` (full headerChunk-sized) result is ever written to the KV cache: a partial one is by
   // definition not yet final and would wrongly look "cached" to a LATER call asking for a wider range.
+  // What this instance has read stays for its life (one job or one request). A batch carries many bundles and each asks for the same
+  // range up to the same anchor, and the chunk at the tip is never stored, so without this every bundle read it from the explorers again.
+  const chunkMemo = new Map(); // chunkIndex -> Promise<{ headers, complete }>
   async function ensureChunk(chunkIndex, maxTipHeight) {
+    const prior = chunkMemo.get(chunkIndex);
+    if (prior) {
+      const r = await prior.catch(() => null);
+      const need = Math.min((chunkIndex + 1) * headerChunk - 1, maxTipHeight) - chunkIndex * headerChunk + 1;
+      if (r && (r.complete || r.headers.length >= need)) return r;
+    }
+    const p = readChunk(chunkIndex, maxTipHeight);
+    chunkMemo.set(chunkIndex, p);
+    p.catch(() => { if (chunkMemo.get(chunkIndex) === p) chunkMemo.delete(chunkIndex); });
+    return p;
+  }
+  async function readChunk(chunkIndex, maxTipHeight) {
     const key = chunkKey(chunkIndex);
     const raw = await env.REGISTRY_KV.get(key);
     if (raw) { try { const arr = JSON.parse(raw); if (Array.isArray(arr) && arr.length === headerChunk) return { headers: arr, complete: true }; } catch { /* fall through and rebuild */ } }

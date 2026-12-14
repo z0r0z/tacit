@@ -17,7 +17,7 @@ import { makeChainClient, keyMessage, keyMessageDated } from '../dapp/tacit-chai
 import { chainSeed, rootSeed } from '../dapp/tacit-chain-lane.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BIN = join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
+const BIN = process.env.CHAIN_NODE_BIN || join(HERE, '../contracts/sp1/confidential/tacit-block/node/target/release/tacit-block-node');
 const BLOCKS = '0x00000000000000000000000000000000000b10c5';
 const hx = (b) => '0x' + Buffer.from(b).toString('hex');
 const bytes = (h) => Uint8Array.from(Buffer.from(h.replace(/^0x/, ''), 'hex'));

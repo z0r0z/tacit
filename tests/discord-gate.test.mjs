@@ -1,6 +1,7 @@
 // Discord TAC gate: the signed panel button hands back a private link to the Discord page, a bad signature is
 // refused, a holder's Ethereum signature earns the role if the account holds 100 TAC in the public ERC-20, and the
-// role is granted before the link is consumed. The Bitcoin ZK proof verifier is not exercised here (it needs live
+// role is granted before the link is consumed. A smart account's answer (ERC-1271) is stood in for here; tests/discord-safe-fork.mjs asks real
+// Safes. The Bitcoin ZK proof verifier is not exercised here (it needs live
 // TAC outpoints); this drives everything around it.
 //
 // Run: `node tests/discord-gate.test.mjs`
@@ -11,7 +12,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { readFileSync } from 'node:fs';
-import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS, DISCORD_MIN_TAC_ERC20 } from '../dapp/discord/message.js';
+import { discordGateMessage, discordGateAccountMessage, DISCORD_MIN_TAC_BASE_UNITS, DISCORD_MIN_TAC_ERC20 } from '../dapp/discord/message.js';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
 import { DISCORD_VERIFY_BUTTON_ID, verificationPanel } from '../discord/panel.js';
@@ -137,6 +138,8 @@ const stakes = new Map();
 const farmReads = [];
 let reserveTac = 10_000n * TAC, supply = 10_000n * TAC, farmDown = false, farmMalformed = false;
 let rpcDown = false;
+// smart accounts: address → whether it accepts this (hash, signature). One that does not reverts, as a Safe does.
+const contracts = new Map();
 globalThis.fetch = (url, init) => {
   if (String(url).startsWith('https://discord.com/')) {
     const request = { url: String(url), init };
@@ -144,10 +147,15 @@ globalThis.fetch = (url, init) => {
     if (request.url.includes('/webhooks/')) { notifications.push(request); return Promise.resolve(notificationReply()); }
     call = request; return Promise.resolve(reply());
   }
-  if (/^https:\/\/(ethereum-rpc\.publicnode\.com|rpc\.mevblocker\.io|eth\.merkle\.io)/.test(String(url))) {
+  if (/^https:\/\/(ethereum-rpc\.publicnode\.com|rpc\.mevblocker\.io|eth\.merkle\.io|mainnet\.gateway\.tenderly\.co)/.test(String(url))) {
     if (rpcDown) return Promise.resolve(new Response('down', { status: 503 }));
     const { method, params } = JSON.parse(init.body);
     if (method === 'eth_blockNumber') return Promise.resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x123456' })));
+    if (params[0].data.startsWith('0x1626ba7e')) {
+      const d = params[0].data, len = Number(BigInt('0x' + d.slice(138, 202)));
+      const answer = contracts.get(params[0].to.toLowerCase())?.(d.slice(10, 74), '0x' + d.slice(202, 202 + len * 2));
+      return Promise.resolve(Response.json(answer === undefined ? { jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted' } } : { jsonrpc: '2.0', id: 1, result: answer }));
+    }
     const who = '0x' + params[0].data.slice(-40);
     const to = params[0].to.toLowerCase(), data = params[0].data;
     const isFarm = to === FARM.toLowerCase() || to === POOL.toLowerCase();
@@ -347,6 +355,58 @@ ok('a holder whose role Discord refuses is told why and can try again', res.stat
 reply = () => new Response(null, { status: 204 });
 res = await verify({ nonce: n3, eth_sig: await personalSign(rich.priv, discordGateMessage(n3)) });
 ok('and the retry on the same link gets the role', res.status === 200 && await status(n3) === 'verified');
+
+// ── a smart account (a Safe): the API asks the account itself ──
+{
+  const YES = '0x1626ba7e' + '0'.repeat(56);
+  const safe = '0x' + '5afe'.repeat(10), echo = '0x' + '0'.repeat(39) + '4', sig = '0x' + '1b'.repeat(130);
+  const eip191 = (text) => bytesToHex(keccak_256(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${new TextEncoder().encode(text).length}${text}`)));
+  const tagOf = async (n) => (await (await fetch(`${base}/discord/gate/${n}`)).json()).account_tag;
+  const first = await newNonce(), tag = await tagOf(first);
+  ok('the gate read gives a tag for the account that is not its id', /^[0-9a-f]{32}$/.test(tag) && !tag.includes(U), tag);
+  const second = await newNonce();
+  ok('every link for one account gives the same tag', await tagOf(second) === tag);
+  ok('another account has another', await tagOf((await (await post(button(otherUser))).json()).data.content.match(/#gate=([0-9a-f]{32})/)[1]) !== tag);
+  env.DISCORD_BOT_TOKEN = 'another-token';
+  ok('the tag is keyed with the bot token', await tagOf(second) !== tag);
+  env.DISCORD_BOT_TOKEN = 'bot-token';
+
+  balances.set(safe, 100n * TAC);
+  const asked = [];
+  contracts.set(safe, (hash, s) => { asked.push([hash, s]); return hash === eip191(discordGateAccountMessage(tag)) && s === sig ? YES : undefined; });
+  call = null;
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: '0x' + '2c'.repeat(130) });
+  const body = await res.json();
+  ok('a signature the account reverts on is refused as unsigned, and the link stays good', res.status === 403 && body.code === 'unsigned' && call === null && await status(second) === 'pending', body);
+  ok('the account was asked about the account message\'s hash', asked.at(-1)[0] === eip191(discordGateAccountMessage(tag)));
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: '0x' });
+  ok('no signature, for a message not signed on chain, is refused the same way', res.status === 403 && (await res.json()).code === 'unsigned' && asked.at(-1)[1] === '0x');
+
+  contracts.set(echo, (hash) => '0x1626ba7e' + hash); balances.set(echo, 500n * TAC);
+  res = await verify({ nonce: second, eth_contract: echo, eth_sig: sig });
+  ok('an answer that only begins with the magic value is not a yes', res.status === 403 && call === null);
+
+  rpcDown = true;
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: sig });
+  ok('a signature that cannot be checked is a retry, not a refusal', res.status === 502 && await status(second) === 'pending', res.status);
+  rpcDown = false;
+
+  balances.set(safe, 100n * TAC - 1n);
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: sig });
+  const short = await res.json();
+  ok('an accepted signature from an account under 100 TAC says so', res.status === 403 && !short.code && /less than the TAC required/.test(short.error), short);
+  stakes.set(safe, 250n * TAC);
+  res = await verify({ nonce: second, eth_contract: safe, eth_sig: sig });
+  const rec2 = await env.REGISTRY_KV.get(`dgate:${second}`, 'json');
+  ok('its farm stake counts as an account with a key\'s does, and the link names the account', res.status === 200 && rec2.status === 'verified' && rec2.holder === `eth:${safe}`, rec2);
+  ok('the role went to the member the link was made for', call?.url.endsWith(`/members/${U}/roles/${env.TAC_ROLE_ID}`), call?.url);
+
+  for (const [name, bad] of [['an address', { eth_contract: '0x12', eth_sig: sig }], ['half a byte', { eth_contract: safe, eth_sig: '0x1' }],
+    ['no signature field', { eth_contract: safe }], ['more than 8 KB', { eth_contract: safe, eth_sig: '0x' + '00'.repeat(8193) }]]) {
+    res = await verify({ nonce: first, ...bad });
+    ok(`a malformed smart-account request is refused (${name})`, res.status === 400, res.status);
+  }
+}
 
 // the figure is one: the page's ERC-20 reading, the API's two checks and the Classic modal's Bitcoin proof all ask for the same TAC
 ok('100 TAC in base units, and the ERC-20 figure is the same TAC at 18 decimals', DISCORD_MIN_TAC_BASE_UNITS === 10_000_000_000n && DISCORD_MIN_TAC_ERC20 === 100n * TAC);

@@ -152,15 +152,7 @@ export async function foldSwapBatch(pool, state, env, txidHex, spends, { vk, ver
   if (env.intents.length !== ni || env.receipts.length !== ni) return null;
   const receiptAuths = receiptSpks.map((s) => pool.p2trXonly(s));
   const refundAuths = refundSpks.map((s) => pool.p2trXonly(s));
-  {
-    const seen = new Set();
-    for (const a of refundAuths) {
-      if (!a) continue;
-      const k = String(a).replace(/^0x/, '').toLowerCase();
-      if (seen.has(k)) throw new Error('swap-batch: two intents share a refund key — both refunds would hash to the same leaf and nullifier, so only one could ever be spent');
-      seen.add(k);
-    }
-  }
+  // Which refund keys a batch pays to is the builder's concern (amm-refund-key.js). The guest folds either way, so this does too.
   const peekN = () => Array.from({ length: ni }, () => state.notePathPeek());
   const [aLo, aHi] = pool.ammCanonicalPair(env.assetA, env.assetB);
   if (!aLo) return null;
@@ -207,7 +199,7 @@ export async function foldSwapBatch(pool, state, env, txidHex, spends, { vk, ver
     for (let i = 0; i < ni; i++) {
       const asset = intentInAssets[i];
       const { cx, cy } = pool.decompressCommitment(env.intents[i].cInSecp);
-      const w = state.foldOutput(pool.btcNoteLeaf(asset, cx, cy, refundAuths[i]), pool.outpointKey(txidHex, ni + 1 + i), pool.commitmentHash(cx, cy), asset, refundAuths[i]);
+      const w = state.foldOutput(pool.btcNoteLeaf(asset, cx, cy, refundAuths[i]), pool.outpointKey(txidHex, ni + 1 + i), pool.commitmentHash(cx, cy), asset, refundAuths[i], { cx, cy });
       refundPaths.push(w.notePath);
     }
     return { receiptPaths: peekN(), refundPaths };
@@ -246,7 +238,7 @@ export async function foldSwapBatch(pool, state, env, txidHex, spends, { vk, ver
   for (let i = 0; i < ni; i++) {
     const outAsset = Number(env.intents[i].direction) === 0 ? p.assetB : p.assetA;
     const { cx, cy } = pool.decompressCommitment(env.receipts[i].cOutSecp);
-    const w = state.foldOutput(pool.btcNoteLeaf(outAsset, cx, cy, receiptAuths[i]), pool.outpointKey(txidHex, i + 1), pool.commitmentHash(cx, cy), outAsset, receiptAuths[i]);
+    const w = state.foldOutput(pool.btcNoteLeaf(outAsset, cx, cy, receiptAuths[i]), pool.outpointKey(txidHex, i + 1), pool.commitmentHash(cx, cy), outAsset, receiptAuths[i], { cx, cy });
     receiptPaths.push(w.notePath);
   }
   state.pools.set(poolId, { ...p, reserveA: newA, reserveB: newB });

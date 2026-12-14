@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText } from '/shop/cards.js?cb=d89ad07e';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=e825a8ff';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=ef216c9b';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=d984d232';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
-import { mountMarket } from '/shop/market.js?cb=0491ec57';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=f8db62a4';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -482,7 +482,29 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       return [...await logsBetween(address, topics, from, mid), ...await logsBetween(address, topics, mid + 1, to)];
     }
   }
-  const SETTLE = 12, kept = { to: CARDS_FROM_BLOCK - 1, logs: [] };
+  // The scan of the shop's events is kept in this browser (compacted: what still stands, and bare marks for what ended), so a return visit reads only the blocks after the last
+  // visit's, less 64 of them, and not every event since the shop was deployed (about 140 KB from a public node). It is a head start and no more: every listing it gives is still
+  // checked against the chain (stillGood) before it is shown, and a copy that is not whole for this shop and start block is ignored.
+  const SETTLE = 12, SCAN_KEY = 'tacit-shop-cards-scan-v1', kept = { to: CARDS_FROM_BLOCK - 1, logs: [] };
+  try { const s = SHOP && validCardsScan(JSON.parse(localStorage.getItem(SCAN_KEY) || 'null'), SHOP, CARDS_FROM_BLOCK); if (s) { kept.to = s.to; kept.logs = s.logs; } } catch { /* no copy, or not readable: read it all */ }
+  // A first visit has no copy: it starts from our node's fold of the shop's events (one read, SCAN_API) and reads from a public node only the blocks after it. The same checks apply as to
+  // the browser's own copy (validCardsScan), and each listing is still checked against the chain before it is shown; an answer that does not come or is not whole leaves the read to start
+  // from the shop's first block, as before.
+  let seeded = false;
+  async function seedScan() {
+    if (seeded || !SHOP || kept.to >= CARDS_FROM_BLOCK) return;
+    seeded = true;
+    try {
+      const s = validCardsScan(await (await fetch(SCAN_API, { signal: AbortSignal.timeout(7000) })).json(), SHOP, CARDS_FROM_BLOCK);
+      if (s && s.to > kept.to) { kept.to = s.to; kept.logs = s.logs; }
+    } catch { /* read it all from the chain */ }
+  }
+  let scanSavedAt = 0;
+  function saveScan() {
+    if (Date.now() - scanSavedAt < 60e3) return;
+    scanSavedAt = Date.now();
+    try { const j = JSON.stringify(cardsScan(SHOP, CARDS_FROM_BLOCK, kept.to, kept.logs)); if (j.length < 1.5e6) localStorage.setItem(SCAN_KEY, j); } catch { /* no room: the next visit reads it all */ }
+  }
   let shelfGen = 0;
   // The shelf as soon as it can be shown: the copy this browser kept from its last visit, then the API's validated shelf (one read), both before the chain is read. The chain
   // read (below) still runs, to confirm them and to know every live listing of each seller; it only redraws the page when it finds something different.
@@ -515,9 +537,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!SHOP) { C.loaded = true; render(); return; }
     const gen = ++shelfGen;                               // one shelf at a time: a read that started earlier and ends later is dropped
     try {
+      await seedScan();
       const head = Number(BigInt(await rpc('eth_blockNumber', []))), settled = head - SETTLE, at = (l) => Number(BigInt(l.blockNumber));
+      if (kept.to > head) { kept.to = CARDS_FROM_BLOCK - 1; kept.logs = []; }       // a start past the chain's head is not one: read it all
       const fresh = kept.to < head ? await logsBetween(SHOP, [Object.values(CARD_TOPICS)], kept.to + 1, head) : [];
-      if (settled > kept.to) { kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.to = settled; }
+      if (settled > kept.to) { kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.logs = compactCards(kept.logs); kept.to = settled; saveScan(); }
       const logsNow = [...kept.logs, ...fresh.filter((l) => at(l) > kept.to)];
       const folded = foldCards(logsNow);
       C.allLive = foldCards(logsNow, undefined, { all: true });

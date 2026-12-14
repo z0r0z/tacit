@@ -38,7 +38,32 @@ function prefixUpperBound(prefix) {
   return null;
 }
 
-export async function createPgDriver(databaseUrl, { max = 10 } = {}) {
+// The sweep finds expired rows through this partial index; without it every sweep (each cron tick) reads the whole table. It is built
+// CONCURRENTLY, so a live table keeps taking writes while it builds, and by one process at a time (a rolling deploy runs two): a build that
+// died part way leaves an invalid index, which is dropped and built again. Only rows that carry an expiry are in it.
+const EXPIRES_INDEX = 'kv_expires_idx';
+const INDEX_LOCK = 0x6b76_6578;   // pg_try_advisory_lock key held while building ('kvex')
+export async function ensureExpiresIndex(pool) {
+  const client = await pool.connect();
+  try {
+    const { rows: [lock] } = await client.query('SELECT pg_try_advisory_lock($1) AS got', [INDEX_LOCK]);
+    if (!lock.got) return 'busy';
+    try {
+      const { rows } = await client.query('SELECT i.indisvalid AS ok FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname = $1', [EXPIRES_INDEX]);
+      if (rows.length && rows[0].ok) return 'ok';
+      if (rows.length) await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${EXPIRES_INDEX}`);
+      await client.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${EXPIRES_INDEX} ON kv (expires_at) WHERE expires_at IS NOT NULL`);
+      return 'built';
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [INDEX_LOCK]).catch(() => {});
+    }
+  } finally {
+    client.release();
+  }
+}
+
+// `maintain`: the one process that also keeps the table's indexes (the API's main process, not its worker threads, whose pools are small).
+export async function createPgDriver(databaseUrl, { max = 10, maintain = false } = {}) {
   const { default: pg } = await import('pg');
   // Long idle timeout + TCP keepalive: with the default 10s reap, a traffic
   // lull empties the pool and the next request pays a fresh TLS+auth
@@ -48,7 +73,24 @@ export async function createPgDriver(databaseUrl, { max = 10 } = {}) {
   // connection, a network blip) re-emits as an unhandled error and crashes the
   // process; log and swallow so the pool just reconnects on the next query.
   pool.on('error', (err) => console.error('[pg-pool] idle client error (recovering):', err.code || err.message));
-  await pool.query(SCHEMA);
+  // The schema's statements only when something is missing. CREATE INDEX IF NOT EXISTS takes a SHARE lock on the table before it sees the index is
+  // there, and every worker thread opens a driver: on the live table each start held writes up for a moment, and one that came during the index build
+  // below deadlocked it (40P01, 12-13). to_regclass looks the names up without locking anything.
+  const { rows: [have] } = await pool.query("SELECT to_regclass('kv') IS NOT NULL AS t, to_regclass('kv_list_idx') IS NOT NULL AS i");
+  if (!have.t || !have.i) await pool.query(SCHEMA);
+  // in the background: a first build on a large table takes minutes, and the API serves meanwhile (the sweep reads the table as before until it is there).
+  // A build another session's lock broke (a deadlock, a lock wait cut short) is tried again a minute later, a few times.
+  if (maintain) {
+    const build = (left) => ensureExpiresIndex(pool).then(
+      (r) => { if (r !== 'ok') console.log(`[pg] ${EXPIRES_INDEX}: ${r}`); },
+      (e) => {
+        const again = left > 0 && ['40P01', '55P03', '57014', '40001'].includes(e.code);
+        console.error(`[pg] ${EXPIRES_INDEX} not built${again ? ', trying again in a minute' : ''} (the sweep reads the whole table until it is):`, e.code || e.message);
+        if (again) setTimeout(() => build(left - 1), 60_000).unref?.();
+      },
+    );
+    build(5);
+  }
 
   const msOf = (ts) => (ts ? new Date(ts).getTime() : null);
   const rowOut = (r) => ({
@@ -82,6 +124,41 @@ export async function createPgDriver(databaseUrl, { max = 10 } = {}) {
   }
 
   return {
+    // Locks (ns,key) across every connection and every process talking to this database — a rolling
+    // deploy briefly runs two — then reads the current row, hands it to fn, and stores what fn returns, all
+    // before anything else touching this exact key can run. pg_advisory_xact_lock is held by the
+    // transaction, not the Node process, and auto-releases on COMMIT/ROLLBACK, so there is nothing to leak
+    // if the connection dies mid-way. This is what a key several writers share (qday's all-time board; any
+    // future one like it) needs and worker/src/kv-counter.js's withKeyLock cannot give it: that lock is
+    // only ever a promise chain in one process's memory, gone the moment that process is replaced.
+    async withLock(ns, key, fn, { expiresAt = null } = {}) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        // The two-int4 form, hashing ns and key separately, not a NUL-joined string: postgres's text
+        // parameters reject an embedded NUL byte outright, so `ns + '\0' + key` as one parameter fails
+        // before the query even runs.
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [ns, key]);
+        const { rows } = await client.query(
+          `SELECT v FROM kv WHERE ns = $1 AND k = $2 AND (expires_at IS NULL OR expires_at > now())`,
+          [ns, key],
+        );
+        const value = await fn(rows.length ? rows[0].v : null);
+        await client.query(
+          `INSERT INTO kv (ns, k, v, metadata, expires_at) VALUES ($1, $2, $3, NULL, $4)
+           ON CONFLICT (ns, k) DO UPDATE SET v = EXCLUDED.v, metadata = NULL, expires_at = EXCLUDED.expires_at`,
+          [ns, key, value, expiresAt == null ? null : new Date(expiresAt)],
+        );
+        await client.query('COMMIT');
+        return value;
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+
     async get(ns, key) {
       // Named statement: get() runs several times per uncached request and
       // its text never varies, so let each connection parse/plan it once.

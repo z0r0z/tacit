@@ -60,14 +60,27 @@ export const PAIR_POLICY = {
   // a swap that more than one provider fills (fast/split-plan.js): at most splitLegs providers, each leg at least splitMinLegSats; `split: false` turns it off
   splitLegs: SPLIT_POLICY.maxLegs, splitMinLegSats: SPLIT_POLICY.minLegSats, splitMinGainBps: SPLIT_POLICY.minGainBps,
 };
+
+// A Bitcoin fee that is a large share of what is swapped, as a quote says it: { sats, bps, fairPay }, or null when it is not. `feeOn` is the sats the share is of (b2e: what the
+// user pays; e2b: what the user is sent) and `pay` what the user pays. `fairPay` is the amount to pay (in the units of `pay`, a whole number) at which the same fee is 80% of the share that warns:
+// what the page offers as "swap this instead". The fee does not grow with the amount, so the amount scales with the sats it is a share of.
+const highFeeOf = (feeSats, feeOn, pay, maxShareBps) => {
+  if (feeSats == null || !(feeOn > 0n)) return null;
+  const fee = BigInt(Math.ceil(Number(feeSats))), max = BigInt(maxShareBps);
+  if (fee * 10000n <= feeOn * max) return null;
+  const fairOn = max > 0n ? (fee * 100000n + max * 8n - 1n) / (max * 8n) : null;
+  const fair = fairOn == null ? null : (pay * fairOn + feeOn - 1n) / feeOn;          // a Number, like the rest: the quote's highFee is plain data
+  return { sats: Number(feeSats), bps: Number((fee * 10000n) / feeOn), fairPay: fair != null && fair <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(fair) : null };
+};
 // How long a swap's step may go without moving before the page reads it afresh (seconds; a wait for a Bitcoin block is not on it: it takes what it takes, and the
 // page says when a block is slow). Each is a few times what the step takes when it goes well.
 export const WATCH = {
   b2e: { built: 300, offering: 600, offered: 900, claiming: 600 },
   e2b: { accepted: 600, locking: 120, locked: 300, offered: 1200, taking: 2400, refunding: 900 },
 };
-// The confirmations the user wants on a provider's lock of sats before it locks pool ETH against it: more for a larger amount
-export const confsForSats = (value) => { const v = BigInt(value); return v >= 100_000_000n ? 6 : v >= 10_000_000n ? 3 : v >= 1_000_000n ? 2 : 1; };
+// The confirmations the user wants on a provider's lock of sats before it locks pool ETH against it: more for a larger amount (two from 250,000 sats). The page also
+// says these for the other way, as what a provider waits for (fastbridge-lp/lib/pair.mjs SATS_CONFS, the same schedule)
+export const confsForSats = (value) => { const v = BigInt(value); return v >= 100_000_000n ? 6 : v >= 10_000_000n ? 3 : v >= 250_000n ? 2 : 1; };
 
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
@@ -152,10 +165,11 @@ export function slowBlockLine(tip, nowSecs, safe) {
 // Bitcoin busy: a backlog (after a long gap between blocks, say) makes a payment at a low fee wait several blocks, whatever its own rate. Said while the next block asks
 // `BUSY_FEE` sat/vB or more (`tip.fee`, as the explorers give it): words only. The page raises the fee of its own payments by itself, within a small limit.
 export const BUSY_FEE = 5;
-export function busyLine(tip, nowSecs = null) {
+export function busyLine(tip, nowSecs = null, mine = true) {
   if (nowSecs != null && tipStale(tip, nowSecs)) return '';
   const f = tip && Number(tip.fee);
   if (!(f >= BUSY_FEE)) return '';
+  if (!mine) return 'Bitcoin is busy, so this may take a few blocks.';
   return `Bitcoin is busy: the next block takes about ${Math.round(f)} sat/vB or more, and a payment below that waits for a few blocks. This page raises the fee of its own payments by itself, within a small limit.`;
 }
 // A block that came after a payment went out, without it: a backlog after a slow block takes the higher fees first. `sentAt` is when it went out (seconds); a
@@ -168,7 +182,6 @@ export function missedLine(tip, sentAt, who, nowSecs = null) {
 // While a wait for a block runs long (the newest block is slow, or a block came without the payment) no countdown is given: the card says why instead
 const longWait = (tip, sentAt, nowSecs) => !!(slowBlockLine(tip, nowSecs, '') || missedLine(tip, sentAt, '', nowSecs));
 const SAFE_FWD = 'Your swap is safe: if it does not finish, your BTC returns to your address.';
-const SAFE_REV = 'Your swap is safe: nothing of yours moves until the provider’s BTC is confirmed.';
 const SAFE_TAKE = 'The BTC is yours: it only has to confirm, with hours to spare.';
 // The time a wait for Bitcoin confirmations has left: about ten minutes for each one still to come, from now, however long the last one took (a block does not
 // come sooner for being late), and then the steps after it
@@ -221,7 +234,7 @@ export function describeRev(rec, now = () => Math.floor(Date.now() / 1000), tip 
   if (rec.phase === 'accepted' && rec.offer) {
     const need = confsForSats(rec.offer.btc.value), confs = Number(rec.lockConfs) || 0;
     title = 'Provider sent BTC';
-    detail = join(`Waiting for ${waitWords(need)}${confs > 0 ? ` (${confs} so far)` : ''}. A block takes about 10 min, sometimes more. Your ETH goes in after that${rec.pre ? ' and is made ready meanwhile' : ''}.`, (!confs && missedLine(tip, rec.phaseAt, 'provider', now())) || busyLine(tip, now()), slowBlockLine(tip, now(), SAFE_REV));
+    detail = join(`Waiting for ${waitWords(need)}${confs > 0 ? ` (${confs} so far)` : ''}. A block takes about 10 min, sometimes more.`, (!confs && missedLine(tip, rec.phaseAt, 'provider', now())) || busyLine(tip, now(), false), slowBlockLine(tip, now(), ''));
   } else if (rec.phase === 'locking') detail = lockingWords(rec, detail);
   else if (rec.phase === 'taking') detail = join(detail, slowBlockLine(tip, now(), SAFE_TAKE));
   // (a swap found again from the key whose provider has not yet taken its pool offer is said as being told, not as waiting for a claim: tellRecovered)
@@ -235,7 +248,7 @@ export function describeRev(rec, now = () => Math.floor(Date.now() / 1000), tip 
   const got = rec.takenGot != null && BigInt(rec.takenGot) > 0n ? BigInt(rec.takenGot)
     : rec.take && rec.lockValue != null && rec.take.fee != null && !rec.takenBy && BigInt(rec.lockValue) > BigInt(rec.take.fee) ? BigInt(rec.lockValue) - BigInt(rec.take.fee) : null;
   return {
-    id: rec.id, dir: 'e2b', state, calm: rec.phase === 'aborted' && !(rec.lock && rec.lock.jobId), title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
+    id: rec.id, dir: 'e2b', state, unsent: state === 'working' && rec.phase === 'accepted', calm: rec.phase === 'aborted' && !(rec.lock && rec.lock.jobId), title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
     pay: rec.offer ? BigInt(rec.offer.evm.amount) : 0n, get: rec.offer ? BigInt(rec.offer.btc.value) : 0n, got, steps: stepsOf('e2b', at, state),
     etaSecs: state !== 'working' ? 0 : rec.phase === 'accepted' && rec.offer ? (!Number(rec.lockConfs) && longWait(tip, rec.phaseAt, now()) ? 0 : confsLeft(confsForSats(rec.offer.btc.value), rec.lockConfs) + REV_AFTER.accepted) : revLeft(rec, eta, now()), at: rec.created,
     // (the take of the BTC was signed ahead and published where a watcher reads it: said only when that publish was answered, dapp/fastbridge-el.js protect)
@@ -515,10 +528,18 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     return (method, path, body) => (path === '/reverse/quote' ? quick : slow)(method, path, body);
   };
   const revClients = new Map();
+  // a provider found on a board as well is called through it: the board ref seen for a provider is used for all its calls, the stored one until then
+  const revRefs = new Map(), revCalls = new Map();
+  const revCallOf = (p) => async (method, path, body) => {
+    const ref = revRefs.get(p.id) || p.ref, k = JSON.stringify([p.id, ref]);
+    if (!revCalls.has(k)) revCalls.set(k, reverseCall(ref));
+    return revCalls.get(k)(method, path, body);
+  };
   const revFor = (p) => {
+    if (p.ref && p.ref.kind === 'mailbox' && strip(p.ref.claimPub || '') === strip(p.id || '')) revRefs.set(p.id, p.ref);
     if (!revClients.has(p.id)) {
       revClients.set(p.id, makeReverseClient({
-        lp: makeReverseCounter(p.ref && p.ref.kind === 'recovered' ? noCall : reverseCall(p.ref)), btc, evm, seed, now, store: stores.swaps(p.id), quoteStore: stores.quotes(p.id),
+        lp: makeReverseCounter(p.ref && p.ref.kind === 'recovered' ? noCall : revCallOf(p)), btc, evm, seed, now, store: stores.swaps(p.id), quoteStore: stores.quotes(p.id),
         pins: { btcAsset: SATS_ASSET, evmAsset: ETH }, confsOf: confsForSats, policy: { early: policy.early },
         // the two sides are different units: the price is judged against the market (below), so here only that the payout is something and the fee is not the amount
         valueCheck: () => ({ fee: 0n, highFee: false }),
@@ -617,7 +638,7 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     }
     // a Bitcoin fee that is a large share of what is swapped: the lock's (b2e, of the sats paid) or the take's (e2b, of the sats received)
     const feeSats = dir === 'b2e' ? networkFeeSats : takeFeeSats, feeOn = dir === 'b2e' ? best.pay : best.get;
-    const highFee = feeSats != null && feeOn > 0n && BigInt(Math.ceil(Number(feeSats))) * 10000n > feeOn * BigInt(policy.maxFeeShareBps) ? { sats: Number(feeSats), bps: Number((BigInt(Math.ceil(Number(feeSats))) * 10000n) / feeOn) } : null;
+    const highFee = highFeeOf(feeSats, feeOn, best.pay, policy.maxFeeShareBps);
     return {
       dir, provider: { id: best.p.id, name: best.p.name }, pay: best.pay, get: best.get, takeFeeSats, highFee, rate, market: market && versus != null ? market.ethPerBtc : null, vsMarketBps: versus,
       feeBps: versus == null ? 0 : Math.max(0, -versus), etaSecs: dir === 'b2e' ? FWD_SAYS.built[3] + 60 : REV_SAYS.accepted[3] + 120, networkFeeSats, expiresAt: Number(best.r.validUntil), warnings, blocked, short, ref: best,
@@ -716,7 +737,7 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     let networkFeeSats = null, short = null;
     const c = await batchCost(legs).catch(() => null);
     if (c && c.short) { short = c.short; networkFeeSats = Number(c.short.need - pay); } else if (c) networkFeeSats = c.fee;
-    const highFee = networkFeeSats != null && pay > 0n && BigInt(Math.ceil(Number(networkFeeSats))) * 10000n > pay * BigInt(policy.maxFeeShareBps) ? { sats: Number(networkFeeSats), bps: Number((BigInt(Math.ceil(Number(networkFeeSats))) * 10000n) / pay) } : null;
+    const highFee = highFeeOf(networkFeeSats, pay, pay, policy.maxFeeShareBps);
     // the confirmations the providers ask are by the total the transaction locks (fastbridge-el.js confValue)
     const etaSecs = FWD_SAYS.built[3] + 60 + (confsForSats(pay) - 1) * 600;
     const expiresAt = Math.min(...legs.map((l) => Number(l.r.validUntil)));
@@ -778,7 +799,8 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     }
     cleared(q.ref.p.id);
     const index = stores.index;
-    if (!(await index.get(q.ref.p.id))) await index.put({ id: q.ref.p.id, name: q.ref.p.name, ref: q.ref.p.ref });
+    const kept = await index.get(q.ref.p.id);
+    if (!kept || (kept.ref && kept.ref.kind === 'http' && q.ref.p.ref && q.ref.p.ref.kind === 'mailbox')) await index.put({ id: q.ref.p.id, name: q.ref.p.name, ref: q.ref.p.ref });
     // the note the lock spends is cut to the amount now, while the provider's lock waits for its block, not after it (a deposit still landing: once it has, prepare)
     if (coming == null) prepare(q.pay).catch(() => {});
     return { id: a.swapId };
@@ -803,8 +825,9 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
       out.push({
         id: q.swapId, dir: 'e2b', state: q.gaveUp ? 'stopped' : 'working', calm: !!q.gaveUp, title: q.gaveUp ? 'Stopped' : seen ? 'The provider locked BTC for you' : 'The provider is locking BTC for you',
         detail: q.gaveUp ? `${String(q.gaveUp).replace(/\.$/, '')}. Nothing of yours was locked.`
-          : seen ? join(`Waiting for ${waitFor}${confs > 0 ? ` (${confs} so far)` : ''}. A block comes about every ten minutes, some sooner, some later. Your ETH is locked after that.`, !confs ? missedLine(tipSeen, q.startedAt, 'provider', now()) : '', slowBlockLine(tipSeen, now(), SAFE_REV))
-            : `Its lock goes out first and waits for ${waitFor}, about ten minutes. Your ETH is locked only after that.`,
+          : seen ? join(`Waiting for ${waitFor}${confs > 0 ? ` (${confs} so far)` : ''}. A block comes about every ten minutes, some sooner, some later.`, !confs ? missedLine(tipSeen, q.startedAt, 'provider', now()) : '', slowBlockLine(tipSeen, now(), ''))
+            : `Its lock goes out first and waits for ${waitFor}, about ten minutes.`,
+        unsent: !q.gaveUp,
         pay: BigInt(q.evmAmount ?? 0), get: BigInt(q.btcValue ?? 0), steps: stepsOf('e2b', 0, q.gaveUp ? 'returned' : 'working'),
         etaSecs: q.gaveUp ? 0 : seen && !confs && longWait(tipSeen, q.startedAt, now()) ? 0 : seen ? confsLeft(need, confs) + REV_AFTER.accepted : revLeft({ phase: 'accepted', phaseAt: q.startedAt }, REV_SAYS.accepted[3] + 60, now()),
         at: q.startedAt || 0, refundAt: null, lockTxid: seen ? strip(q.lockTxid) : null, error: null, provider: p.name,

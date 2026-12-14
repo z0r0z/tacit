@@ -1,3 +1,5 @@
+import { keccak256, toHex } from 'viem';
+
 // Finds the transaction that already did a job's work on chain.
 //
 // A settle pays its bound fee to whoever sends it, and the proof alone decides what the settle does, so a copy of
@@ -6,10 +8,11 @@
 // reported settled with that transaction, not failed because our own transaction had nothing left to do.
 //
 // findCarrier looks through the pool's logs from `fromBlock` to the head, newest first, for a successful
-// transaction whose calldata carries every needle (hex: a proof's public values, or a job's sealed memos). The
-// calldata is what the pool executed, whether the pool was called directly or through a contract, so a match on
-// the public values is a match on the whole op. Bounded by `maxTxs` distinct transactions read.
-export async function findCarrier({ client, pool, needles, fromBlock, maxTxs = 60, chunk = 5000n }) {
+// transaction whose calldata carries every needle (hex: a proof's public values, or a job's sealed memos), and that
+// ran them: sent to the pool itself, or a relayer batch whose Relayed event counts every call as run. Through any
+// other contract the calldata need not be what the pool was given, so there the pool's own logs in the receipt
+// must carry every needle (a settle's memos are logged). Bounded by `maxTxs` distinct transactions read.
+export async function findCarrier({ client, pool, needles, fromBlock, maxTxs = 60, chunk = 5000n, relayer = RELAYER }) {
   const want = (needles || []).map((n) => String(n || '').replace(/^0x/i, '').toLowerCase()).filter((n) => n.length >= 64);
   if (!want.length) return null;
   const head = await client.getBlockNumber();
@@ -27,11 +30,37 @@ export async function findCarrier({ client, pool, needles, fromBlock, maxTxs = 6
       const input = String(tx.input || '').toLowerCase();
       if (!want.every((n) => carries(input, n))) continue;
       const r = await client.getTransactionReceipt({ hash: h });
-      if (r.status === 'success') return h;
+      if (r.status === 'success' && ran(tx, r, input, want, pool, relayer)) return h;
     }
     if (lo === floor) break;
   }
   return null;
+}
+
+// TacitRelayer: relaySettle and relaySettleSeeded take the call list first and second; Relayed(address,address,uint256,uint256) logs the calls asked and run.
+const RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
+const RELAY_CALLS_AT = { fcccb833: 0, e2b28725: 1 };
+const RELAYED = keccak256(toHex('Relayed(address,address,uint256,uint256)'));
+const lower = (x) => String(x || '').toLowerCase();
+
+function relayedAll(input, receipt, relayer) {
+  const at = RELAY_CALLS_AT[input.slice(2, 10)];
+  if (at === undefined) return false;
+  const word = (i) => BigInt('0x' + (input.slice(10 + i * 64, 10 + i * 64 + 64) || '0'));
+  const off = word(at);
+  if (off % 32n || off > BigInt(input.length)) return false;
+  const n = word(Number(off / 32n));
+  const ev = (receipt.logs || []).find((l) => lower(l.address) === lower(relayer) && lower(l.topics?.[0]) === RELAYED);
+  const d = lower(ev?.data).replace(/^0x/, '');
+  return n > 0n && d.length >= 128 && BigInt('0x' + d.slice(0, 64)) === n && BigInt('0x' + d.slice(64, 128)) === n;
+}
+
+function ran(tx, receipt, input, want, pool, relayer) {
+  const to = lower(tx.to);
+  if (to === lower(pool)) return true;
+  if (to === lower(relayer) && relayedAll(input, receipt, relayer)) return true;
+  const logged = (receipt.logs || []).filter((l) => lower(l.address) === lower(pool)).map((l) => lower(l.data).replace(/^0x/, ''));
+  return want.every((n) => logged.some((d) => carries(d, n)));
 }
 
 // Byte-aligned containment: a needle found at an odd hex offset is not the same bytes.

@@ -9,7 +9,7 @@ Every POLL seconds it reads the chain head and the oracle's STEP; when an interv
 whoever records the proof (the keeper, a page) checks it on chain.
 
     GET /proof.json   the newest proof ({ vkey, publicValues, proof, proofBytes }), 503 until there is one
-    GET /status       { x, madeAt, provable, proving, lastError, lastSeconds }
+    GET /status       { x, madeAt, provable, proving, lastError, lastSeconds, pushedX, pushedAt, pushError, startedAt, made }
 
 With PUSH_URL (https://api.tacit.finance/oracle/proof) it also posts each new proof there, where the API checks it with the verifier contract
 and serves it over https to the keeper (PROOF_URL) and the vault page; a box that cannot be reached from outside needs nothing else. Environment: ORACLE (required), ELF, HOST (default
@@ -32,7 +32,7 @@ INPUT_RPC = os.environ.get("INPUT_RPC", "").strip()  # the node the input is rea
 STEP_SEL = "0x53d0f255"  # STEP()
 
 state = {"proof": None, "x": -1, "madeAt": None, "proving": False, "lastError": None, "lastSeconds": None, "provable": None,
-         "pushedX": -1, "pushError": None}
+         "pushedX": -1, "pushError": None, "startedAt": int(time.time()), "made": 0, "pushedAt": None}
 lock = threading.Lock()
 
 
@@ -121,7 +121,7 @@ def push():
         done, err = False, f"{type(e).__name__}: {e}"[:200]
     with lock:
         if done:
-            state.update(pushedX=x, pushError=None)
+            state.update(pushedX=x, pushError=None, pushedAt=int(time.time()))
         else:
             state["pushError"] = err
     log("pushed interval", x) if done else log("push failed:", err)
@@ -149,7 +149,7 @@ def worker():
                     state["proving"] = False
                     state["lastSeconds"] = round(secs)
                     if x > state["x"]:
-                        state.update(proof=p, x=x, madeAt=int(time.time()), lastError=None)
+                        state.update(proof=p, x=x, madeAt=int(time.time()), lastError=None, made=state["made"] + 1)
                         log("proof for interval", x, "ready in", round(secs), "s")
                     else:
                         log("proof for interval", x, "is not newer than", state["x"])

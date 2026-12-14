@@ -2254,6 +2254,7 @@ fn parse_coinbase_commitment_output(tx: &[u8]) -> Option<[u8; 32]> {
 ///   2. recompute the witness merkle root from `tx`'s wtxid (= dsha256(full tx)) at `tx_index` (the same
 ///      index it has in the txid tree; the coinbase's wtxid is 0 in this tree) via `wtxid_siblings`;
 ///   3. check the coinbase BIP141 commitment: dsha256(witness_root ‖ reserved) == commitment.
+/// A block's two trees have one depth: the wtxid path is as long as the coinbase's, and `tx_index` is a position within it.
 /// Without this, a provenance tx's Taproot envelope (CETCH supply note / CMINT) is bound only by txid
 /// merkle — which strips witness — so a swapped witness with a fake envelope would pass.
 pub fn verify_tx_witness_committed(
@@ -2289,6 +2290,10 @@ pub fn verify_tx_witness_committed(
         }
     };
     // (2) `tx`'s wtxid is committed in the witness tree at the same index.
+    let depth = coinbase_txid_siblings.len();
+    if wtxid_siblings.len() != depth || (tx_index as u64) >> depth.min(32) != 0 {
+        return None;
+    }
     let wtxid = double_sha256(tx);
     let witness_root = verify_merkle_path(&wtxid, wtxid_siblings, tx_index);
     // (3) coinbase BIP141 commitment over (witness_root ‖ reserved).
@@ -4328,6 +4333,48 @@ mod tests {
             None,
             "a swapped provenance witness fails the commitment",
         );
+    }
+
+    #[test]
+    fn tx_witness_path_matches_the_coinbase_depth() {
+        fn segwit_tx(wit: &[u8]) -> Vec<u8> {
+            let mut t = vec![0x01u8, 0, 0, 0, 0x00, 0x01, 0x01];
+            t.extend_from_slice(&[0u8; 32]); t.extend_from_slice(&[0, 0, 0, 0]);
+            t.push(0x00); t.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+            t.push(0x01); t.extend_from_slice(&[0u8; 8]); t.push(0x01); t.push(0x51);
+            t.push(0x01); t.push(wit.len() as u8); t.extend_from_slice(wit);
+            t.extend_from_slice(&[0, 0, 0, 0]);
+            t
+        }
+        let reserved = [0x0bu8; 32];
+        let coinbase = |witness_root: [u8; 32]| {
+            let mut pre = [0u8; 64];
+            pre[..32].copy_from_slice(&witness_root); pre[32..].copy_from_slice(&reserved);
+            let mut cb = vec![0x01u8, 0, 0, 0, 0x00, 0x01, 0x01];
+            cb.extend_from_slice(&[0u8; 32]); cb.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+            cb.push(0x00); cb.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+            cb.push(0x01); cb.extend_from_slice(&[0u8; 8]);
+            cb.push(0x26); cb.extend_from_slice(&[0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed]); cb.extend_from_slice(&double_sha256(&pre));
+            cb.push(0x01); cb.push(0x20); cb.extend_from_slice(&reserved);
+            cb.extend_from_slice(&[0, 0, 0, 0]);
+            cb
+        };
+        let tx1 = segwit_tx(b"real-witness");
+        let tx1_txid = compute_txid(&tx1).unwrap();
+        let wtxid = double_sha256(&tx1);
+
+        // A two-leaf block: index 1 is tx1's position, and index 3 folds to the same root without being one.
+        let cb = coinbase(compute_merkle_root(&[[0u8; 32], wtxid]));
+        let txid_root = compute_merkle_root(&[compute_txid(&cb).unwrap(), tx1_txid]);
+        assert_eq!(verify_tx_witness_committed(&tx1, 1, &[[0u8; 32]], &cb, &[tx1_txid], &txid_root), Some(()));
+        assert_eq!(verify_tx_witness_committed(&tx1, 3, &[[0u8; 32]], &cb, &[tx1_txid], &txid_root), None);
+
+        // A wtxid path longer than the coinbase's.
+        let (a, b) = ([0x11u8; 32], [0x22u8; 32]);
+        let cb = coinbase(compute_merkle_root(&[[0u8; 32], wtxid, a, b]));
+        let txid_root = compute_merkle_root(&[compute_txid(&cb).unwrap(), tx1_txid]);
+        let wpath = [[0u8; 32], compute_merkle_root(&[a, b])];
+        assert_eq!(verify_tx_witness_committed(&tx1, 1, &wpath, &cb, &[tx1_txid], &txid_root), None);
     }
 
     // Hardening (total parsers): malformed / truncated tx bytes are a clean reject (None), never a

@@ -41,6 +41,10 @@ first drand quicknet round after that block's timestamp. Neither existed while a
 
 The verifier hash (SHA-256 of the verifying key) is `0x37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654`.
 
+`Groth16Verifier.sol` checks the proof against its five public inputs and nothing else. A contract that accepts SP1
+proofs with it must also require exit code (`input[2]`) 0 and vk root (`input[3]`)
+`0x002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352`, as SP1's `SP1VerifierGroth16` wrapper does.
+
 Checked before publishing:
 
 - both keys have the sizes of Succinct's, and the verifying key differs from Succinct's only in delta;
@@ -48,12 +52,25 @@ Checked before publishing:
   accepts it and Succinct's refuses it ([final/sample-proof.json](final/sample-proof.json));
 - the Solidity verifier accepts that proof and refuses it with a changed input.
 
+## The inputs
+
+Everything needed to rebuild and check the keys, so that none of it depends on another server staying up:
+
+| file | sha256 | where |
+|---|---|---|
+| `groth16_circuit.bin` (SP1 v6.1.0) | `d6a66be2702206e2b1a20bebf7096142864feac9e399a309e5e6e00353264cbc` | [IPFS `QmTzMUogLFVxEuXBK4XazLQe6UaGQ5rcA2nf126aFqcjAZ`](https://ipfs.filebase.io/ipfs/QmTzMUogLFVxEuXBK4XazLQe6UaGQ5rcA2nf126aFqcjAZ) |
+| `phase1` | `6acd8f6517f1d911a1eb12bdd7f0b817ba9e8fea33e34564c45cd50706976edb` | [IPFS `Qmd2qJNQHk4btG3HjJ6W7kVL8sXcz5tdgYrfhxNPVFur1r`](https://ipfs.filebase.io/ipfs/Qmd2qJNQHk4btG3HjJ6W7kVL8sXcz5tdgYrfhxNPVFur1r) |
+| `evals` | `53373457073ca7cd0756fc1e64a9f0391769bb8870ba1f8d54a678b2a35e4155` | [IPFS `QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ23kDpU1199kDW8X`](https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ23kDpU1199kDW8X) |
+| `groth16_witness.json` (Succinct's sample) | `ee2ac8e094712a87ec3b0dc50ed39704aa90ee066ce4c5bf6160d54f04014c94` | [IPFS `Qmb7xAGau3DKPwqBGuSaF7JxL3R6xaf8JAGcw4g2D6yfsX`](https://ipfs.filebase.io/ipfs/Qmb7xAGau3DKPwqBGuSaF7JxL3R6xaf8JAGcw4g2D6yfsX) |
+
+The proof check itself is in [final/_provecheck](final/_provecheck/README.md).
+
 ## The record
 
 [final/transcript.json](final/transcript.json) holds all 265 receipts, each signed by the coordinator key.
 [final/files.json](final/files.json) gives the SHA-256 and IPFS CID of every file from `phase2-17` to `phase2-282`.
-To rebuild the keys, fetch `phase2-282`, take `phase1` and `evals` from Succinct's v6.1.0 trusted setup (hashes in
-[genesis/RESULT.md](genesis/RESULT.md)), and run:
+To rebuild the keys, fetch `phase2-282` (its CID is in `files.json`), `phase1` and `evals` (above; they are Succinct's
+v6.1.0 files, re-derived in [genesis/RESULT.md](genesis/RESULT.md)), and run:
 
 ```sh
 ./tacit-ceremony beacon 0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214 34480294

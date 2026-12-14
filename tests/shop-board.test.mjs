@@ -3,14 +3,22 @@
 //   node --test tests/shop-board.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { listingId, orderKey, checkShopEntry, makeShopBoard, SHOP_BOARD } from '../worker/src/shop-board.js';
+import { listingId, orderKey, checkShopEntry, makeShopBoard, sellerSigned, SHOP_BOARD } from '../worker/src/shop-board.js';
+import * as secp from '@noble/secp256k1';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { makeShopSolver, fillCall, refundCall } from '../worker-relay/src/lib/shop-solver.js';
 
 const SHOP = '0x00000000000000000000000000000000000000AA';
 const L = { collection: '0x000000000000765241E6295cd414DEaBd647A1a1', tokenId: '1001410', seller: '0x1111111111111111111111111111111111111111', priceTac: '50000000000000000000', priceEth: '20000000000000000',
   tacCommit: '0x' + 'aa'.repeat(32), ethCommit: '0x' + 'bb'.repeat(32), payTo: '0x2222222222222222222222222222222222222222', expiry: '1800000000', nonce: '3' };
 const O = { listing: '0x' + 'dd'.repeat(32), recipient: '0x3333333333333333333333333333333333333333', eth: true, pay: '20000000000000000', refundCommit: '0x' + 'ee'.repeat(32), refundTo: '0x4444444444444444444444444444444444444444', deadline: '1800003600' };
-const SIG = '0x' + 'cc'.repeat(64) + '1b';
+// a seller with a real key: the board takes only a listing its seller signed
+const KEY = hexToBytes('11'.repeat(32));
+const SELLER = '0x' + bytesToHex(keccak_256(secp.getPublicKey(KEY, false).slice(1)).slice(12));
+const sign65 = async (id, key = KEY) => { const g = await secp.signAsync(hexToBytes(id.slice(2)), key); return '0x' + g.toCompactHex() + (27 + g.recovery).toString(16); };
+const LS = { ...L, seller: SELLER };
+const SIG = await sign65(listingId(LS, SHOP));
 
 test('the ids are the contract\'s: listingId (from TacitShop.listingId on a compiled shop at 0x…AA) and orderKey (cast keccak of abi.encode)', () => {
   assert.equal(listingId(L, SHOP), '0x71364d68995f0343394f35482d25e02b8d105c7503cb4cf6ef5523986f3688b1');   // chain id 1
@@ -19,7 +27,7 @@ test('the ids are the contract\'s: listingId (from TacitShop.listingId on a comp
 });
 
 const now = 1700000000;
-const good = () => ({ listing: { ...L }, sig: SIG, order: { ...O, listing: listingId(L, SHOP), deadline: String(now + 3600) } });
+const good = () => ({ listing: { ...LS }, sig: SIG, order: { ...O, listing: listingId(LS, SHOP), deadline: String(now + 3600) } });
 
 test('what a posted entry must be', () => {
   const chk = (x) => checkShopEntry(x, { shop: SHOP, now });
@@ -40,6 +48,37 @@ test('what a posted entry must be', () => {
 });
 
 const memKv = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } }; };
+
+test('the board takes a listing only with its seller\'s signature (a key\'s, or a seller contract\'s ERC-1271 answer)', async () => {
+  const id = listingId(LS, SHOP);
+  assert.equal(await sellerSigned(SELLER, id, SIG), true);
+  assert.equal(await sellerSigned('0x' + '12'.repeat(20), id, SIG), false, 'another seller');
+  assert.equal(await sellerSigned(SELLER, id, await sign65(id, hexToBytes('22'.repeat(32)))), false, 'another key');
+  assert.equal(await sellerSigned(SELLER, id, SIG.slice(0, -2) + '01'), false, 'v must be 27 or 28, as the shop reads it');
+  const board = makeShopBoard({ kv: memKv(), shop: SHOP, now: () => now });
+  const other = good(); other.sig = '0x' + 'cc'.repeat(64) + '1b';
+  assert.match((await board.post(other, { client: 'n:a' })).error, /not signed by its seller/);
+  const asked = [];
+  const viaContract = makeShopBoard({ kv: memKv(), shop: SHOP, now: () => now, contractSig: async (seller, lid, sig) => { asked.push([seller, lid, sig]); return sig.length > 132; } });
+  const long = good(); long.sig = '0x' + 'ab'.repeat(200);
+  assert.equal((await viaContract.post(long, { client: 'n:a' })).ok, true, 'a contract seller that answers yes is listed');
+  assert.deepEqual(asked[0], [SELLER.toLowerCase(), id, long.sig]);
+  assert.equal((await viaContract.post(good(), { client: 'n:a' })).ok, true, 'a key\'s signature needs no chain read');
+  assert.equal(asked.length, 1);
+  const down = makeShopBoard({ kv: memKv(), shop: SHOP, now: () => now, contractSig: async () => null });
+  assert.match((await down.post(long, { client: 'n:a' })).error, /could not be checked/);
+});
+
+test('posts at once all reach the index under the store\'s lock', async () => {
+  const kv = memKv(); let chain = Promise.resolve();
+  kv.withJsonLock = (key, init, fn) => { const run = chain.then(async () => { const v = kv.m.has(key) ? JSON.parse(kv.m.get(key)) : init; await new Promise((r) => setTimeout(r, 1)); const out = await fn(v); kv.m.set(key, JSON.stringify(out)); return out; }); chain = run.catch(() => {}); return run; };
+  const board = makeShopBoard({ kv, shop: SHOP, now: () => now });
+  const xs = Array.from({ length: 5 }, (_, i) => { const y = good(); y.order.deadline = String(now + 3600 + i); return y; });
+  const rs = await Promise.all(xs.map((y, i) => board.post(y, { client: `n:${i}` })));
+  assert.ok(rs.every((r) => r.ok && !r.existing));
+  assert.equal(JSON.parse(kv.m.get('shop:index')).length, 5);
+  assert.equal((await board.list(50)).length, 5);
+});
 
 test('the board keeps an entry\'s own fields, serves them in turns, and keeps them a week past the deadline for a refund', async () => {
   let t = now;
