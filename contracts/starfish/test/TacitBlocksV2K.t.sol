@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {TacitBlocksV2, ITurns} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2, ITurns, SwitchedTac} from "../src/TacitBlocksV2.sol";
 import {ZirenStreamGate, IZirenStream, IBlocksCheck} from "../src/ZirenStreamGate.sol";
 import {ZirenBlockVerifier, IZirenProofVerifier} from "../src/ZirenBlockVerifier.sol";
 import {TacitBlocksV2Base, BlockVerifierStub} from "./TacitBlocksV2.t.sol";
@@ -52,6 +52,36 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         super.setUp();
         stub = new StreamStub();
         gate = new ZirenStreamGate(IBlocksCheck(address(chain)), IZirenStream(address(stub)));
+    }
+
+    /// EIP-170: the runtime a deployment makes fits 24,576 bytes. `forge test` does not enforce the limit (the chain was over it once the
+    /// escrow and the payouts were in, and a deployment of it would have been refused), so this does, for the chain's and the gate's.
+    function test_theCodeFitsTheContractSizeLimit() public view {
+        assertLe(address(chain).code.length, 24_576, "the chain's runtime code is past EIP-170's limit");
+        assertLe(address(gate).code.length, 24_576);
+    }
+
+    /// `switchTac` takes `SwitchedTac`'s creation code in the call (the chain's own code has no room to carry it): only that code lands
+    /// at SWITCHED_TAC, so no other code, no extra byte and no code at all makes the TAC, and a refused call changes nothing.
+    function test_switchTacMakesTheTokenOnlyFromSwitchedTacsOwnCode() public {
+        _seed();
+        uint256 held = tac.balanceOf(address(chain));
+        bytes memory right = type(SwitchedTac).creationCode;
+        assertEq(vm.computeCreate2Address(chain.TAC_SALT(), keccak256(right), address(chain)), chain.SWITCHED_TAC());
+        vm.startPrank(gov);
+        vm.expectRevert(TacitBlocksV2.BadToken.selector);
+        chain.switchTac("");
+        vm.expectRevert(TacitBlocksV2.BadToken.selector);
+        chain.switchTac(abi.encodePacked(right, uint8(0)));
+        vm.expectRevert(TacitBlocksV2.BadToken.selector);
+        chain.switchTac(type(StreamStub).creationCode);
+        assertEq(chain.tacToken(), address(tac), "nothing switched");
+        assertEq(chain.switchingSupply(), 0);
+        assertEq(chain.SWITCHED_TAC().code.length, 0);
+        chain.switchTac(right);
+        vm.stopPrank();
+        assertEq(chain.tacToken(), chain.SWITCHED_TAC());
+        assertEq(SwitchedTac(chain.tacToken()).balanceOf(address(chain)), held, "the new TAC is backed by every old TAC held");
     }
 
     // ── the pre-check ──

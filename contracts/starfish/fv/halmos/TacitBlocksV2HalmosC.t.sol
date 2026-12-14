@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
-import {TacitBlocksV2} from "../../src/TacitBlocksV2.sol";
+import {TacitBlocksV2, SwitchedTac} from "../../src/TacitBlocksV2.sol";
 import {FVVerifier, FVTurns, FVToken, FVHasher, FVSP1, FVSP1Gateway} from "../adversarial/FVMocks.sol";
 import {SP1BlockVerifier, ISP1Verifier} from "../../src/SP1BlockVerifier.sol";
 import {HalmosAddrs} from "./HalmosAddrs.sol";
@@ -195,7 +195,7 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
                 assert(false);
             } catch {}
         } else if (w == 3) {
-            try chain.switchTac() {
+            try chain.switchTac(type(SwitchedTac).creationCode) {
                 assert(false);
             } catch {}
         } else {

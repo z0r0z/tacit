@@ -422,9 +422,9 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         _seed(); // 1,000 TAC in notes
         uint256 held = tac.balanceOf(address(chain));
         vm.expectRevert(TacitBlocksV2.NotGovernance.selector);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         vm.prank(gov);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         TokenV2 next = TokenV2(chain.tacToken());
         assertTrue(address(next) != address(tac));
         assertEq(chain.tokenOf(TAC), address(next));
@@ -446,7 +446,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(next.balanceOf(bob), 5e10 * UNIT - 1e8 * UNIT);
         vm.prank(gov);
         vm.expectRevert(TacitBlocksV2.Switched.selector);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
     }
 
     /// The switched TAC's address is fixed when the chain is deployed (CREATE2 from the chain under its salt over a creation code
@@ -475,11 +475,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.stopPrank();
         vm.prank(gov);
         vm.expectRevert(TacitBlocksV2.PendingTac.selector);
-        c.switchTac();
+        c.switchTac(type(SwitchedTac).creationCode);
         vm.warp(block.timestamp + 7 days);
         c.reclaim(TAC, 3e8, 3e8, bytes32(uint256(8)), alice);
         vm.prank(gov);
-        c.switchTac();
+        c.switchTac(type(SwitchedTac).creationCode);
         assertEq(c.tacToken(), expected, "made exactly there");
         assertEq(SwitchedTac(expected).totalSupply(), 0, "the chain owes no TAC: nothing minted");
         assertEq(c.switchingSupply(), 0, "set only while the switch runs");
@@ -1245,7 +1245,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         }
         vm.stopPrank();
         vm.prank(gov);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         address switched = chain.tacToken();
         vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
         chain.withdraw(TAC, switched);
@@ -1518,7 +1518,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
             _check(alice, _words(b), b, TacitBlocksV2.BadFeeTo.selector);
         }
         vm.prank(gov);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         Blk memory c = _still();
         c.feeTo = chain.tacToken();
         _check(alice, _words(c), c, TacitBlocksV2.BadFeeTo.selector);
@@ -1542,12 +1542,12 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         uint256 snap = vm.snapshotState();
         tac.mint(address(chain), 7e18);
         vm.prank(gov);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         assertEq(TokenV2(chain.tacToken()).balanceOf(address(chain)), owes, "TAC sent outside a deposit adds nothing");
         vm.revertToState(snap);
         deal(address(tac), address(chain), owes - 3e18);
         vm.prank(gov);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         TokenV2 next = TokenV2(chain.tacToken());
         assertEq(next.balanceOf(address(chain)), owes, "a balance taken from the chain takes nothing away");
         chain.withdraw(TAC, bob);
@@ -1614,7 +1614,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         _deposit(TAC, 1e8, 1e8, bytes32(uint256(5)));
         vm.prank(gov);
         vm.expectRevert(TacitBlocksV2.PendingTac.selector);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         // the runbook: TAC cap to zero, so nothing more is pending and the pending one goes back at once
         vm.prank(gov);
         chain.setCaps([NONE, uint256(0), NONE, NONE]);
@@ -1625,7 +1625,7 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         chain.reclaim(TAC, 1e8, 1e8, bytes32(uint256(5)), alice);
         assertEq(chain.pendingIn(TAC), 0);
         vm.prank(gov);
-        chain.switchTac();
+        chain.switchTac(type(SwitchedTac).creationCode);
         assertEq(SwitchedTac(chain.tacToken()).totalSupply(), 1e11 * UNIT, "the notes' TAC alone");
     }
 

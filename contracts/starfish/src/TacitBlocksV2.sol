@@ -685,7 +685,10 @@ contract TacitBlocksV2 {
     ///         an unreadable entry for a TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the
     ///         chain). The remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (after `skipWait`, 7, 14 or
     ///         28 days) or the exodus freeze (the fourth pass-over). Minting for pending deposits was refused: it is unbacked supply.
-    function switchTac() external onlyGovernance nonReentrant {
+    /// @param code `SwitchedTac`'s creation code (`type(SwitchedTac).creationCode`), sent with the call and not kept in this contract,
+    ///        whose own code would pass EIP-170's limit with it. The CREATE2 address it makes must be `SWITCHED_TAC`, which fixes the
+    ///        code's hash: any other code reverts the call.
+    function switchTac(bytes calldata code) external onlyGovernance nonReentrant {
         if (tacToken != TAC) revert Switched();
         // pending TAC counts nothing against any cap, so a supply that covered it would mint what a forger parked there ahead of
         // the switch, and every reclaim of it would pay the new token: the switch waits until none is pending (set the TAC cap to
@@ -693,7 +696,16 @@ contract TacitBlocksV2 {
         if (pendingIn[TAC_ASSET] != 0) revert PendingTac();
         uint256 supply = inChain(TAC_ASSET) * UNIT + totalOwed[TAC_ASSET];
         switchingSupply = supply;
-        address token = address(new SwitchedTac{salt: TAC_SALT}());
+        bytes32 salt = TAC_SALT;
+        address token;
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            calldatacopy(m, code.offset, code.length)
+            token := create2(0, m, code.length, salt)
+        }
+        // only `SwitchedTac`'s own creation code lands at SWITCHED_TAC (the address fixes the code's hash): anything else, or no
+        // code, reverts the whole call
+        if (token != SWITCHED_TAC) revert BadToken();
         switchingSupply = 0;
         tacToken = token;
         emit TacSwitched(token, supply);
@@ -984,8 +996,11 @@ contract TacitBlocksV2 {
         if (deposits.length % DEPOSIT_LEN != 0) revert BadList(4);
         uint256 nDeposits = deposits.length / DEPOSIT_LEN;
         if (_listHash(4, nDeposits, deposits) != w[7] || lists.refunds.length != nDeposits) revert BadList(4);
-        // what each deposit paid above its shares' cost, in base units: sent back to its refund address as the block lands
-        uint256[] memory back = new uint256[](nDeposits);
+        // every payout the block makes, three words each (asset, receiver, base units), in the order they are paid: the exits, then
+        // what each deposit paid above its shares' cost (sent back to its refund address), then the successors' totals, then the
+        // escrow of the forced entries the block took; written as the lists are applied, paid once the books are settled
+        uint256 nExits = lists.exits.length / EXIT_LEN;
+        uint256[] memory pay = new uint256[](3 * (nExits + nDeposits + lists.migrationTotals.length / MIGRATION_TOTAL_LEN + 1));
         for (uint256 i; i < nDeposits; ++i) {
             bytes calldata d = deposits[DEPOSIT_LEN * i:DEPOSIT_LEN * (i + 1)];
             // the deposit kept for this record and the refund address the landing names for it
@@ -1001,7 +1016,7 @@ contract TacitBlocksV2 {
             // program checks `covers`); a block that took one in for less than it costs would not match the pool its words state.
             uint256 taken = _cost(asset, uint256(bytes32(d[32:64])));
             if (taken > amount) revert Insolvent();
-            if (taken < amount) back[i] = (amount - taken) * UNIT;
+            if (taken < amount) _stash(pay, nExits + i, asset, uint160(lists.refunds[i]), (amount - taken) * UNIT);
             // what the chain holds for the asset's notes stays within its cap, counted as the block program counts its pool (what
             // comes in, exits aside), whatever a block says
             uint256 a = uint256(asset) - 1;
@@ -1012,7 +1027,6 @@ contract TacitBlocksV2 {
 
         bytes calldata exits = lists.exits;
         if (exits.length % EXIT_LEN != 0) revert BadList(5);
-        uint256 nExits = exits.length / EXIT_LEN;
         if (_listHash(5, nExits, exits) != w[8]) revert BadList(5);
         for (uint256 i; i < nExits; ++i) {
             bytes32 asset = bytes32(exits[EXIT_LEN * i:EXIT_LEN * i + 32]);
@@ -1023,8 +1037,9 @@ contract TacitBlocksV2 {
             uint256 a = uint256(asset) - 1;
             if (out > inChain_[a]) revert Insolvent();
             inChain_[a] -= out;
+            _stash(pay, i, asset, to, out * UNIT);
         }
-        _migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1, inChain_);
+        _migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1, inChain_, pay, nExits + nDeposits);
 
         // words 13 and 14: each asset's pool and shares, two assets a word in asset order (u64 each). The program's pool of an
         // asset (the value behind its notes, by its count) is what this contract holds for them, by its own
@@ -1060,28 +1075,38 @@ contract TacitBlocksV2 {
         lastTime = uint64(t);
         emit Landed(h, w[1], w[3], msg.sender, sha256(publicValues));
         emit Published(h, publicValues, lists);
-        // payouts last, with every book settled: each exit is paid as the block lands (a receiver that cannot take it in PUSH_GAS is
-        // credited instead and pulls it with `withdraw`)
-        for (uint256 i; i < nExits; ++i) {
-            bytes32 asset = bytes32(exits[EXIT_LEN * i:EXIT_LEN * i + 32]);
-            address to = address(uint160(uint256(bytes32(exits[EXIT_LEN * i + 64:EXIT_LEN * (i + 1)]))));
-            _payOrCredit(asset, to, uint256(bytes32(exits[EXIT_LEN * i + 32:EXIT_LEN * i + 64])) * UNIT);
-        }
-        for (uint256 i; i < nDeposits; ++i) {
-            if (back[i] != 0) _payOrCredit(bytes32(bytes(deposits[DEPOSIT_LEN * i:DEPOSIT_LEN * i + 32])), lists.refunds[i], back[i]);
-        }
-        bytes calldata totals = lists.migrationTotals;
-        for (uint256 i; i < totals.length / MIGRATION_TOTAL_LEN; ++i) {
-            address to = address(uint160(uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i:MIGRATION_TOTAL_LEN * i + 32]))));
-            bytes32 asset = bytes32(totals[MIGRATION_TOTAL_LEN * i + 32:MIGRATION_TOTAL_LEN * i + 64]);
-            _payOrCredit(asset, to, uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i + 64:MIGRATION_TOTAL_LEN * (i + 1)])) * UNIT);
-        }
+        // the escrow of the entries this block took, to whom its tips go (or to the lander when it names no one)
         if (escrow != 0) {
             forcedEscrow -= uint64(escrow);
             address payee = address(uint160(uint256(w[12]) >> 64));
             if (payee == address(0)) payee = msg.sender;
             emit ForcedPaid(h, payee, escrow * UNIT);
-            _payOrCredit(ETH_ASSET, payee, escrow * UNIT);
+            _stash(pay, pay.length / 3 - 1, ETH_ASSET, uint160(payee), escrow * UNIT);
+        }
+        // payouts last, with every book settled: each is paid as the block lands (a receiver that cannot take it in PUSH_GAS is
+        // credited instead and pulls it with `withdraw`)
+        for (uint256 k; k < pay.length; k += 3) {
+            bytes32 asset;
+            address to;
+            uint256 amount;
+            assembly ("memory-safe") {
+                let at := add(add(pay, 32), mul(k, 32))
+                asset := mload(at)
+                to := mload(add(at, 32))
+                amount := mload(add(at, 64))
+            }
+            _payOrCredit(asset, to, amount);
+        }
+    }
+
+    /// @dev Writes payout `k` of `pay` (asset, receiver, base units): `land` pays them all once its books are settled. `k` is within
+    ///      the list `land` sized for the block's lists.
+    function _stash(uint256[] memory pay, uint256 k, bytes32 asset, uint256 to, uint256 amount) private pure {
+        assembly ("memory-safe") {
+            let at := add(add(pay, 32), mul(k, 96))
+            mstore(at, asset)
+            mstore(add(at, 32), to)
+            mstore(add(at, 64), amount)
         }
     }
 
@@ -1154,22 +1179,34 @@ contract TacitBlocksV2 {
         if (block.timestamp < uint256(lastLanded) + WINDOW) {
             backlog = backlogged();
             if (!backlog) {
-                (bool ok, bytes memory r) = address(TURNS).staticcall(abi.encodeCall(ITurns.turn, ()));
-                if (ok && r.length == 32) {
-                    address lead = abi.decode(r, (address));
-                    if (lead != address(0) && lander != lead) revert NotYourTurn();
+                // `turn()` by a staticcall: no answer (the call writes, or fails) checks nothing
+                address turns = address(TURNS);
+                address lead;
+                assembly ("memory-safe") {
+                    mstore(0, 0x8b29990300000000000000000000000000000000000000000000000000000000)
+                    let ok := staticcall(gas(), turns, 0, 4, 0, 32)
+                    if and(ok, eq(returndatasize(), 32)) { lead := and(mload(0), 0xffffffffffffffffffffffffffffffffffffffff) }
                 }
+                if (lead != address(0) && lander != lead) revert NotYourTurn();
             }
         }
         _admit(publicValues, backlog);
     }
 
     /// @dev A block's moves (words 15 and 16): the lists checked against the words, the hash of the moves kept for successors, and
-    ///      each successor's total in each asset recorded for the block (and paid to it as an exit is, by `land`). A total to this contract or
-    ///      a token it holds stays with the chain, as an exit's would, which only the movers who named it chose.
-    function _migrate(bytes calldata moves, bytes calldata totals, bytes32 movesHash, bytes32 totalsHash, uint256 h, uint256[4] memory held)
-        internal
-    {
+    ///      each successor's total in each asset recorded for the block and set down as a payout to it (payout `base` + i of `pay`, which
+    ///      `land` makes as it does an exit). A total to this contract or a token it holds stays with the chain, as an exit's would,
+    ///      which only the movers who named it chose.
+    function _migrate(
+        bytes calldata moves,
+        bytes calldata totals,
+        bytes32 movesHash,
+        bytes32 totalsHash,
+        uint256 h,
+        uint256[4] memory held,
+        uint256[] memory pay,
+        uint256 base
+    ) internal {
         if (moves.length % MIGRATION_LEN != 0 || _listHash(6, moves.length / MIGRATION_LEN, moves) != movesHash) revert BadList(6);
         if (totals.length % MIGRATION_TOTAL_LEN != 0) revert BadList(7);
         uint256 n = totals.length / MIGRATION_TOTAL_LEN;
@@ -1185,6 +1222,7 @@ contract TacitBlocksV2 {
             held[uint256(asset) - 1] -= out;
             migrated[h][address(uint160(to))][asset] += out;
             emit Migrated(h, address(uint160(to)), asset, out);
+            _stash(pay, base + i, asset, to, out * UNIT);
         }
     }
 
@@ -1202,8 +1240,16 @@ contract TacitBlocksV2 {
 
     /// @dev A token transfer that reports failure instead of reverting: true only when it succeeded and answered true or nothing.
     function _tryTransfer(address token, address to, uint256 amount) internal returns (bool ok) {
-        (bool called, bytes memory r) = token.call(abi.encodeWithSelector(0xa9059cbb, to, amount));
-        ok = called && token.code.length != 0 && (r.length == 0 || (r.length == 32 && abi.decode(r, (uint256)) == 1));
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, 0xa9059cbb00000000000000000000000000000000000000000000000000000000)
+            mstore(add(m, 4), and(to, 0xffffffffffffffffffffffffffffffffffffffff))
+            mstore(add(m, 36), amount)
+            ok := call(gas(), token, 0, m, 68, 0, 32)
+            let size := returndatasize()
+            // an answer of nothing counts only from an account that has code, which a call to an empty one also gives
+            ok := and(ok, or(and(iszero(size), gt(extcodesize(token), 0)), and(eq(size, 32), eq(mload(0), 1))))
+        }
     }
 
     function _pay(bytes32 asset, address to, uint256 amount) internal {
@@ -1238,22 +1284,15 @@ contract TacitBlocksV2 {
         exodusNotes = uint64(bytes8(s[32:40]));
         exodusNfRoot = bytes32(s[STATE_NF:STATE_NF + 32]);
         exodusNfSize = uint64(bytes8(s[STATE_NF + 32:STATE_NF + 40]));
-        // what the chain counted for each asset's notes up to the freeze: the pools the last block named, which a landing holds to the
-        // chain's own count of what came in and went out
-        uint256[4] memory counted;
-        for (uint256 a; a < ASSETS; ++a) {
-            counted[a] = _pool(bytes32(a + 1)).pool;
-        }
-        // the state's pools, pool ‖ shares (u64 each) per asset in asset order, are words 13 and 14 as a block names them
-        poolWords[0] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);
-        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);
         for (uint256 a; a < ASSETS; ++a) {
             bytes32 asset = bytes32(a + 1);
             uint64 pool = uint64(bytes8(s[STATE_POOLS + 16 * a:STATE_POOLS + 16 * a + 8]));
-            // the exits never take more than the chain counted, as before the freeze: a state naming a larger pool than the chain's
-            // count (which the block program's words and the chain's count make the same, so a state that is not the one the proofs
-            // meant) has the excess counted as taken already
-            if (pool > counted[a]) exodusTaken[asset] = pool - counted[a];
+            // the exits never take more than the chain counted for the asset's notes (the pool the last block named, which a landing
+            // holds to the chain's own count of what came in and went out), as before the freeze: a state naming a larger pool than
+            // that count (which the block program's words and the chain's count make the same, so a state that is not the one the
+            // proofs meant) has the excess counted as taken already
+            uint256 counted = _pool(asset).pool;
+            if (pool > counted) exodusTaken[asset] = pool - counted;
             address token = tokenOf(asset);
             uint256 balance = token == address(0) ? address(this).balance : _heldOf(token);
             uint256 kept = pendingIn[asset] * UNIT + totalOwed[asset] + (a == 0 ? uint256(forcedEscrow) * UNIT : 0);
@@ -1261,6 +1300,9 @@ contract TacitBlocksV2 {
             uint256 worth = uint256(pool) * UNIT;
             exodusHeld[asset] = held < worth ? held : worth;
         }
+        // the state's pools, pool ‖ shares (u64 each) per asset in asset order, are words 13 and 14 as a block names them
+        poolWords[0] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);
+        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);
         emit ExodusBegun(height, noteRoot, exodusNfRoot);
     }
 
