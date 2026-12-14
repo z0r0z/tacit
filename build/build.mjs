@@ -190,7 +190,8 @@ const TAC_CB_FILES = ['tac/sats.js', 'tac/claim.js', 'tac/pool.js'];
 // front page uses, so their tokens come out the same), then app.js, then the page that loads it.
 const TRADE_CB_FILES = ['sign-wait.js', 'trade/tape.js', 'trade/chart.js', 'trade/book.js', 'trade/depth.js', 'trade/wallet.js', 'trade/sheet.js', 'trade/util.js', 'trade/sign-in.js', 'trade/btc-session.js', 'trade/btc-way.js', 'trade/btc.js', 'trade/farm.js', 'trade/limit.js', 'trade/app.js', 'trade/index.html',
   'trade/poolux.js', 'trade/key.js', 'pfp.js', 'pfp-ui.js', 'trade/connect.js', 'trade/rewards-dot.js', 'teth/read.js', 'teth/wrap.js', 'teth/prover.js', 'teth/market.js', 'teth/app.js', 'teth/index.html',
-  'cbtc/events.js', 'cbtc/history-base.js', 'cbtc/read.js', 'cbtc/app.js', 'cbtc/index.html'];
+  'cbtc/events.js', 'cbtc/history-base.js', 'cbtc/read.js', 'cbtc/app.js', 'cbtc/index.html',
+  'evm-dutch-orders.js', 'trade/orders/curves.js', 'trade/orders/names.js', 'trade/orders/app.js', 'trade/tac/orders/index.html'];
 // dapp/vault/ is the borrow page: the same walk, leaves first (its arithmetic, its chain reads and its addresses), then app.js, then the page.
 const VAULT_CB_FILES = ['vault/math.js', 'vault/deployments.js', 'vault/chain.js', 'vault/feed.js', 'vault/batch.js', 'vault/router.js', 'vault/engine.js', 'vault/reopen.js', 'vault/close.js', 'vault/pools.js', 'vault/quote.js', 'vault/mine.js', 'vault/app.js', 'vault/index.html'];
 // dapp/tasks/ is the page of jobs paid in TAC: the check of a job's transactions first, then app.js, then the page.
@@ -400,7 +401,7 @@ function tradeAssetPages(write) {
 }
 // The tETH and cBTC pages (/teth/, /cbtc/) are the same page in other markets: each wears the TAC page's stylesheet, between the markers
 // in its own head, so they cannot drift apart. What only one needs follows the block, in a style of its own.
-const STYLE_PAGES = ['teth/index.html', 'cbtc/index.html'], STYLE_BLOCK = /<style>[\s\S]*?<\/style>/, STYLE_MARKS = /(<!-- style:shared:begin -->\n)[\s\S]*?(\n<!-- style:shared:end -->)/;
+const STYLE_PAGES = ['teth/index.html', 'cbtc/index.html', 'trade/tac/orders/index.html'], STYLE_BLOCK = /<style>[\s\S]*?<\/style>/, STYLE_MARKS = /(<!-- style:shared:begin -->\n)[\s\S]*?(\n<!-- style:shared:end -->)/;
 function tethPageStyle(write) {
   const drift = [];
   for (const rel of STYLE_PAGES) {
@@ -477,7 +478,7 @@ function pageCacheBust(files, write) {
 // Generated here so it cannot go stale; --verify-only reports a block that no longer matches.
 // The front page's module is a file (front/main.js), so its preload-later and preload-intent blocks are written there.
 const PRELOAD_CODE = { 'index.html': 'front/main.js', 'starfish/index.html': 'starfish/tracker.js' };
-const PRELOAD_PAGES = ['providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'pq/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html', 'starfish/index.html'];
+const PRELOAD_PAGES = ['providers/index.html', 'recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'trade/tac/orders/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'pq/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'govern/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html', 'starfish/index.html'];
 const STATIC_IMPORT = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
 const WARM_BLOCK = /<!-- warm:begin -->[\s\S]*?<!-- warm:end -->/;
 const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_BLOCK = /\/\/ preload-later:begin\n[\s\S]*?\/\/ preload-later:end/, INTENT_BLOCK = /\/\/ preload-intent:begin\n[\s\S]*?\/\/ preload-intent:end/;
