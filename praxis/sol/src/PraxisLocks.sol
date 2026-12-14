@@ -7,8 +7,9 @@ interface ISignetRelay {
     function verifyBlock(bytes calldata headers, uint256 height, uint256 confirmations) external view returns (bytes32);
     /// the height of the relay's tip
     function tipHeight() external view returns (uint256);
-    /// the target a stored block was mined at; zero for a block the relay does not hold
-    function blockTarget(bytes32 blockHash) external view returns (uint256);
+    /// the hash of the relay's tip, and the timestamp in a stored block's header
+    function tip() external view returns (bytes32);
+    function blockTimestamp(bytes32 blockHash) external view returns (uint32);
 }
 
 /// @title PraxisLocks
@@ -30,6 +31,10 @@ interface ISignetRelay {
 ///   before the claim. Headers a claim brings along count only once they have waited that long, so a claim cannot
 ///   bring a payment's block and its confirmations at once, and a branch made up for one claim has `DELAY` blocks in
 ///   which anyone can move the relay back onto Bitcoin's heavier chain. A `DELAY` of zero skips this wait.
+/// - Only a header on the relay's chain can be noted, so a branch that never was the relay's chain cannot be noted ahead
+///   of the claim that overtakes with it: its wait starts when the relay first follows it. A header that the relay's
+///   chain left (another is noted at its height) loses its note, and waits afresh if the relay returns to it. That
+///   needs somebody to note the chain the relay went back to, as whoever moves the relay back does (`advance`).
 /// - `RESERVER`, if not zero, is the one account that may reserve: a pool names itself, so that nobody can take a
 ///   lock's key on this contract before the pool lists it.
 ///
@@ -60,8 +65,11 @@ contract PraxisLocks {
     /// Slot 0. For a storage proof: a lock's record starts at keccak256(abi.encode(outputKey, uint256(0))), and
     /// `redeemKey` is the word at that start plus 3.
     mapping(bytes32 outputKey => Lock) public locks;
-    /// the Ethereum block in which a header on the relay was first noted here, by its hash in internal byte order
+    /// the Ethereum block in which a header on the relay's chain was first noted here, by its hash in internal byte
+    /// order; zero for one never noted, or one that another header displaced at its height
     mapping(bytes32 blockHash => uint256) public seenAt;
+    /// the header last noted at each height of Bitcoin's chain
+    mapping(uint256 height => bytes32 blockHash) public notedAt;
 
     event Published(bytes32 indexed outputKey, address indexed maker, bytes header, bytes shares, string uri);
     event Reserved(bytes32 indexed outputKey, address indexed by);
@@ -91,13 +99,22 @@ contract PraxisLocks {
         RESERVER = reserver_;
     }
 
-    /// Note headers the relay holds, so that their wait starts. Anyone may, at any time; a header noted before keeps
-    /// its first block.
-    function note(bytes calldata headers) public {
-        if (headers.length % 80 != 0) revert Unknown();
+    /// Note headers on the relay's chain, so that their wait starts: `headers` are consecutive headers, the first at
+    /// `height`, ending on the relay's chain at or within a few blocks of its tip (the relay's `verifyBlock` with no
+    /// confirmations, which reverts otherwise). Anyone may, at any time; a header noted before keeps its first block. A
+    /// header noted at a height where another was noted before replaces it: the relay's chain left the old one, whose
+    /// note is cleared.
+    function note(bytes calldata headers, uint256 height) public {
+        if (headers.length == 0 || headers.length % 80 != 0) revert Unknown();
+        relay.verifyBlock(headers, height, 0);
         for (uint256 i; i < headers.length; i += 80) {
             bytes32 h = _hash(headers[i:i + 80]);
-            if (relay.blockTarget(h) == 0) revert Unknown();
+            uint256 at = height + i / 80;
+            bytes32 before = notedAt[at];
+            if (before != h) {
+                if (before != 0) seenAt[before] = 0;
+                notedAt[at] = h;
+            }
             if (seenAt[h] == 0) {
                 seenAt[h] = block.number;
                 emit Seen(h);
@@ -105,10 +122,10 @@ contract PraxisLocks {
         }
     }
 
-    /// Extend the relay with `headers` and note them.
-    function advance(bytes calldata headers) external {
+    /// Extend the relay with `headers`, the first at `height`, and note them. Reverts unless they end on the relay's chain.
+    function advance(bytes calldata headers, uint256 height) external {
         relay.advanceTip(headers);
-        note(headers);
+        note(headers, height);
     }
 
     /// What a maker puts out about a lock: the encrypted share's header, the share's point and proof of possession, and

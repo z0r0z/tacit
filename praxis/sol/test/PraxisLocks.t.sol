@@ -9,6 +9,7 @@ interface Vm {
     function chainId(uint256) external;
     function prank(address) external;
     function expectRevert(bytes4) external;
+    function expectRevert() external;
 }
 
 /// stands in for the header chain: it vouches for one block, and holds the headers it was advanced with
@@ -16,7 +17,9 @@ contract OneBlock is ISignetRelay {
     bytes32 public root;
     uint256 public advanced;
     uint256 public tipHeight;
-    mapping(bytes32 => uint256) public blockTarget;
+    /// the headers the relay holds, and those of them that are not on its chain (a branch it does not follow)
+    mapping(bytes32 => bool) public known;
+    mapping(bytes32 => bool) public offChain;
 
     constructor(bytes32 root_) {
         root = root_;
@@ -25,11 +28,32 @@ contract OneBlock is ISignetRelay {
     function advanceTip(bytes calldata headers) external {
         advanced++;
         for (uint256 i; i + 80 <= headers.length; i += 80) {
-            blockTarget[sha256(abi.encodePacked(sha256(headers[i:i + 80])))] = 1;
+            known[sha256(abi.encodePacked(sha256(headers[i:i + 80])))] = true;
         }
     }
 
-    function verifyBlock(bytes calldata, uint256 height, uint256 confirmations) external view returns (bytes32) {
+    function tip() external pure returns (bytes32) {
+        return bytes32(uint256(1));
+    }
+
+    function blockTimestamp(bytes32) external view returns (uint32) {
+        return uint32(block.timestamp);
+    }
+
+    /// the relay moves onto a branch, or off it
+    function setOffChain(bytes32 blockHash, bool off) external {
+        offChain[blockHash] = off;
+    }
+
+    /// as the real relay: headers that end on its chain (a `note` asks for no confirmations), or a payment's block
+    /// with its confirmations (a claim)
+    function verifyBlock(bytes calldata headers, uint256 height, uint256 confirmations) external view returns (bytes32) {
+        if (confirmations == 0) {
+            require(headers.length >= 80, "no headers");
+            bytes32 last = sha256(abi.encodePacked(sha256(headers[headers.length - 80:])));
+            require(known[last] && !offChain[last], "not on the relay's chain");
+            return root;
+        }
         require(height == 333586 && confirmations == 1, "relay");
         return root;
     }
@@ -135,15 +159,15 @@ contract PraxisLocksTest {
         slow.reserve(KEY);
         bytes32[] memory p = path();
         // headers the relay does not hold are not noted
-        vm.expectRevert(PraxisLocks.Unknown.selector);
-        slow.note(headers);
+        vm.expectRevert();
+        slow.note(headers, HEIGHT);
         // headers brought by the claim itself do not count yet
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.TooSoon.selector);
         slow.claim(KEY, headers, headers, HEIGHT, TX, p, INDEX, VOUT);
         // advancing through the locks contract notes them
         vm.roll(100);
-        slow.advance(headers);
+        slow.advance(headers, HEIGHT);
         bytes memory confirming = new bytes(80);
         for (uint256 i; i < 80; ++i) {
             confirming[i] = headers[80 + i];
@@ -154,13 +178,78 @@ contract PraxisLocksTest {
         vm.expectRevert(PraxisLocks.TooSoon.selector);
         slow.claim(KEY, "", headers, HEIGHT, TX, p, INDEX, VOUT);
         // noting again keeps the first block
-        slow.note(headers);
+        slow.note(headers, HEIGHT);
         require(slow.seenAt(hashOf(confirming)) == 100, "first block kept");
         vm.roll(110);
         vm.prank(ALICE);
         slow.claim(KEY, "", headers, HEIGHT, TX, p, INDEX, VOUT);
         (address holder,,,) = stateOn(slow, KEY);
         require(holder == ALICE, "claimed after the wait");
+    }
+
+    /// a branch that never was the relay's chain: its headers are on the relay, and it is made the relay's chain only in
+    /// the claim that then needs no wait
+    function test_a_branch_the_relay_never_followed_is_not_noted_ahead() public {
+        PraxisLocks slow = new PraxisLocks(relay, 1, 10, address(0));
+        bytes memory fork = twoHeaders();
+        vm.prank(ALICE);
+        slow.reserve(KEY);
+        // the relay holds the fork's headers and does not follow them
+        relay.advanceTip(fork);
+        relay.setOffChain(hashOf(secondOf(fork)), true);
+        vm.roll(100);
+        vm.expectRevert();
+        slow.note(fork, HEIGHT);
+        require(slow.seenAt(hashOf(secondOf(fork))) == 0, "nothing noted");
+        // DELAY blocks pass; the fork then overtakes, in the claim that brings its headers
+        vm.roll(110);
+        relay.setOffChain(hashOf(secondOf(fork)), false);
+        bytes32[] memory p = path();
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.TooSoon.selector);
+        slow.claim(KEY, "", fork, HEIGHT, TX, p, INDEX, VOUT);
+    }
+
+    function test_a_header_the_relay_left_must_wait_again() public {
+        PraxisLocks slow = new PraxisLocks(relay, 1, 10, address(0));
+        bytes memory fork = twoHeaders();
+        vm.prank(ALICE);
+        slow.reserve(KEY);
+        bytes32[] memory p = path();
+        // the relay follows the fork, and the fork's headers are noted
+        vm.roll(100);
+        slow.advance(fork, HEIGHT);
+        bytes32 forkTip = hashOf(secondOf(fork));
+        require(slow.seenAt(forkTip) == 100 && slow.notedAt(HEIGHT + 1) == forkTip, "noted");
+        // the relay goes back to Bitcoin's chain, and whoever moved it notes the honest header at that height
+        bytes memory honest = abi.encodePacked(keccak256("e"), keccak256("f"), bytes16(0), keccak256("g"), keccak256("h"), bytes16(0));
+        relay.setOffChain(forkTip, true);
+        vm.roll(105);
+        slow.advance(honest, HEIGHT);
+        require(slow.seenAt(forkTip) == 0 && slow.notedAt(HEIGHT + 1) == hashOf(secondOf(honest)), "the fork's note is cleared");
+        // DELAY blocks after the fork's first note, the fork overtakes again, and its claim still has to wait
+        vm.roll(110);
+        relay.setOffChain(forkTip, false);
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.TooSoon.selector);
+        slow.claim(KEY, "", fork, HEIGHT, TX, p, INDEX, VOUT);
+        // noted afresh, it waits its own DELAY
+        slow.note(fork, HEIGHT);
+        require(slow.seenAt(forkTip) == 110, "a new first block");
+        vm.roll(119);
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.TooSoon.selector);
+        slow.claim(KEY, "", fork, HEIGHT, TX, p, INDEX, VOUT);
+        vm.roll(120);
+        vm.prank(ALICE);
+        slow.claim(KEY, "", fork, HEIGHT, TX, p, INDEX, VOUT);
+    }
+
+    function secondOf(bytes memory two) internal pure returns (bytes memory h) {
+        h = new bytes(80);
+        for (uint256 i; i < 80; ++i) {
+            h[i] = two[80 + i];
+        }
     }
 
     function test_a_mainnet_deploy_is_deep_and_waits() public {
