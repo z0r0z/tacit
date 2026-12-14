@@ -697,6 +697,7 @@ dependencies = [
  "num-bigint",
  "rand",
  "sha2",
+ "zeroize",
 ]
 
 [[package]]

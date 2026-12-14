@@ -35,8 +35,9 @@ impl Header {
     pub fn grid(&self) -> Grid {
         Grid::new(self.n, self.k1, self.k2).chunks(self.jq, self.jr)
     }
-    fn words(&self) -> [usize; 9] {
-        [self.unknowns, self.n, self.k1, self.k2, self.jq, self.jr, self.k, self.d_r, self.g as usize]
+    /// the nine words as the file writes them, u64 all through: a 32-bit host cannot truncate `g` on the way
+    fn words(&self) -> [u64; 9] {
+        [self.unknowns, self.n, self.k1, self.k2, self.jq, self.jr, self.k, self.d_r].map(|x| x as u64).into_iter().chain([self.g]).collect::<Vec<u64>>().try_into().expect("nine words")
     }
 }
 
@@ -201,7 +202,7 @@ fn write_body<W: Write>(
 
 pub fn write_header(w: &mut impl Write, h: &Header) -> io::Result<()> {
     w.write_all(MAGIC)?;
-    for x in h.words() { w.write_all(&(x as u64).to_le_bytes())?; }
+    for x in h.words() { w.write_all(&x.to_le_bytes())?; }
     w.write_all(&h.seed)?;
     for x in &h.public { put(w, x)?; }
     Ok(())
@@ -213,7 +214,7 @@ pub fn ciphertext_id(h: &Header) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut s = Sha256::new();
     s.update(MAGIC);
-    for x in h.words() { s.update((x as u64).to_le_bytes()); }
+    for x in h.words() { s.update(x.to_le_bytes()); }
     s.update(h.seed);
     s.finalize().into()
 }

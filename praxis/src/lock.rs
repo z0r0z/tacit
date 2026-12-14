@@ -14,6 +14,7 @@ use ark_ff::{Field, PrimeField};
 use k256::elliptic_curve::{sec1::ToEncodedPoint, PrimeField as _};
 use k256::schnorr::{signature::hazmat::PrehashVerifier, Signature, SigningKey, VerifyingKey};
 use k256::{ProjectivePoint, PublicKey, Scalar, SecretKey};
+use zeroize::Zeroize;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use sha2::{Digest, Sha256};
 
@@ -103,8 +104,9 @@ impl Share {
 pub fn sign_share(h: &Header, maker: &Maker, secret: &SecretKey, aux: &[u8; 32]) -> Share {
     let mut point = [0u8; 33];
     point.copy_from_slice(secret.public_key().to_encoded_point(true).as_bytes());
-    let scalar: [u8; 32] = secret.to_bytes().into();
+    let mut scalar: [u8; 32] = secret.to_bytes().into();
     let signer = SigningKey::from_bytes(&scalar).expect("a nonzero scalar");
+    scalar.zeroize();
     let sig = signer.sign_prehash_with_aux_rand(&challenge(h, maker, &point), aux).expect("signing");
     Share { point, proof: sig.to_bytes() }
 }
@@ -114,7 +116,7 @@ pub fn make(system: &System<Fr>, h: &Header, maker: &Maker) -> (Share, Ciphertex
     // from the operating system: whoever can guess these can open the lock
     let mut rng = StdRng::from_entropy();
     let secret = SecretKey::random(&mut rng);
-    let scalar: [u8; 32] = secret.to_bytes().into();
+    let mut scalar: [u8; 32] = secret.to_bytes().into();
     let share = sign_share(h, maker, &secret, &rng.gen());
 
     let q = Qap::setup_cosets(system);
@@ -122,14 +124,16 @@ pub fn make(system: &System<Fr>, h: &Header, maker: &Maker) -> (Share, Ciphertex
     let grid = h.grid();
     let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
     let coins = sample(&mut rng, &q, &ext, &grid, h.g);
-    (share, encrypt(&q, &ext, &grid, &phi, h.g, &coins, scalar))
+    let ct = encrypt(&q, &ext, &grid, &phi, h.g, &coins, scalar);
+    scalar.zeroize();
+    (share, ct)
 }
 
 /// `make`, written straight to `w` as `file::write` would write it, without the lock's points ever all in memory
 pub fn make_to(system: &System<Fr>, h: &Header, maker: &Maker, w: &mut impl std::io::Write) -> std::io::Result<Share> {
     let mut rng = StdRng::from_entropy();
     let secret = SecretKey::random(&mut rng);
-    let scalar: [u8; 32] = secret.to_bytes().into();
+    let mut scalar: [u8; 32] = secret.to_bytes().into();
     let share = sign_share(h, maker, &secret, &rng.gen());
 
     let q = Qap::setup_cosets(system);
@@ -138,6 +142,8 @@ pub fn make_to(system: &System<Fr>, h: &Header, maker: &Maker, w: &mut impl std:
     let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
     let coins = sample(&mut rng, &q, &ext, &grid, h.g);
     let (ct, big) = encrypt_split(&q, &ext, &grid, &phi, h.g, &coins, scalar);
+    scalar.zeroize();
+    // both overwrite themselves as they drop
     drop(coins);
     crate::file::write_streamed(w, h, &ct, &big)?;
     w.flush()?;
@@ -167,8 +173,10 @@ pub fn open(system: &System<Fr>, values: &[Fr], h: &Header, maker: &Maker, share
     let q = Qap::setup_cosets(system);
     let ext = Ext::new(h.n, Fr::from(EXT_C0));
     let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
-    let (bytes, _) = decrypt(&q, &ext, &h.grid(), &phi, ct, &witness).ok_or("this proof does not open the share")?;
-    let scalar = Option::<Scalar>::from(Scalar::from_repr(bytes.into())).ok_or("the share holds no scalar")?;
+    let (mut bytes, _) = decrypt(&q, &ext, &h.grid(), &phi, ct, &witness).ok_or("this proof does not open the share")?;
+    let scalar = Option::<Scalar>::from(Scalar::from_repr(bytes.into()));
+    bytes.zeroize();
+    let scalar = scalar.ok_or("the share holds no scalar")?;
     if (ProjectivePoint::GENERATOR * scalar).to_affine().to_encoded_point(true).as_bytes() != share.point {
         return Err("the share was encrypted wrongly: its scalar does not match its point");
     }
@@ -222,6 +230,7 @@ pub fn lock_point(h: &Header, shares: &[(Maker, Share)]) -> Option<[u8; 33]> {
     sum.to_affine().to_encoded_point(true).as_bytes().try_into().ok()
 }
 
+/// the lock's private key, the sum of the shares' scalars: the caller writes it out and then `zeroize`s it
 pub fn lock_secret(scalars: &[Scalar]) -> [u8; 32] {
     scalars.iter().fold(Scalar::ZERO, |a, s| a + s).to_bytes().into()
 }

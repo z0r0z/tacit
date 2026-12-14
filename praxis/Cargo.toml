@@ -15,6 +15,8 @@ ark-poly = "0.5"
 ark-serialize = "0.5"
 rand = "0.8"
 sha2 = "0.10"
+# secrets (a share's scalar, the encryption coins, a seed) are overwritten when they go out of use
+zeroize = "1"
 num-bigint = "0.4"
 # the Bitcoin side of a lock: key shares and their proofs of possession
 k256 = { version = "0.13", default-features = false, features = ["arithmetic", "schnorr", "std"] }

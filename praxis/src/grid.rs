@@ -3,6 +3,7 @@
 //! (U, k_c) on legs of kind E and O, (V, k_c/2) on legs of kind V, with gamma_c = pi_{k1} s_leg. The tie masks live in the
 //! right factors' first coordinates; the cancellation column [zeta'' y_i]_1 with the tie and cross bases removes them on
 //! stacks that satisfy the ties (the honest one among them), by the cancellation polynomials of Equation (6).
+use zeroize::Zeroize;
 use crate::ext::Ext;
 use crate::forms::Forms;
 use crate::group::Encoding;
@@ -48,6 +49,19 @@ impl Grid {
 pub struct Coins<F: PrimeField> {
     pub y: Vec<F>, pub r: Vec<u128>, pub tau: F, pub om12: F, pub om22: F, pub alpha: F, pub pi: F,
     pub s: [F; 3], pub ups: F, pub zeta: F, pub zeta1: F, pub zeta2: F, pub eta: [F; 3], pub eps: F,
+}
+
+/// the coins are the encryption's secret: whoever has them (and the file) has the plaintext, so they are overwritten
+/// when they are dropped
+impl<F: PrimeField> Drop for Coins<F> {
+    fn drop(&mut self) {
+        self.y.zeroize();
+        self.r.zeroize();
+        for f in [&mut self.tau, &mut self.om12, &mut self.om22, &mut self.alpha, &mut self.pi, &mut self.ups, &mut self.zeta, &mut self.zeta1, &mut self.zeta2, &mut self.eps] {
+            f.zeroize();
+        }
+        self.s.iter_mut().chain(self.eta.iter_mut()).for_each(|f| f.zeroize());
+    }
 }
 
 pub fn sample<F: PrimeField, R: Rng>(rng: &mut R, q: &Qap<F>, ext: &Ext<F>, grid: &Grid, g: u64) -> Coins<F> {
@@ -125,6 +139,24 @@ pub struct Big<F: PrimeField> {
     om22: F,
     pub hv: Vec<Vec<(F, F)>>,
     pub alpha: F,
+}
+
+/// these exponents are made from the coins, and are as secret as they are
+impl<F: PrimeField> Drop for Big<F> {
+    fn drop(&mut self) {
+        self.pik.zeroize();
+        self.y.zeroize();
+        self.a_t.zeroize();
+        self.om12.zeroize();
+        self.om22.zeroize();
+        self.alpha.zeroize();
+        for row in self.hv.iter_mut() {
+            for (a, b) in row.iter_mut() {
+                a.zeroize();
+                b.zeroize();
+            }
+        }
+    }
 }
 
 impl<F: PrimeField> Big<F> {

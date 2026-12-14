@@ -9,10 +9,10 @@
 //!   praxis pay-script <account: 40 hex> [<reference: 64 hex>]
 //!       prints the OP_RETURN script (hex) a deposit into a PraxisPool carries, naming the account the pool mints to;
 //!       the payment's other output pays the lock (`OP_1 PUSH32 <output key>`), see src/pay.rs
-//!   praxis seed <export.txt> <statement.json> <seed: 64 hex> <out.lock>
-//!       a lock that holds a 32-byte seed (for a PQSB P2WSH output, praxis/pqsb/): writes out.lock, out.lock.commit
-//!       (the seed's hash commitment, public) and out.lock.maker.seed (the seed, mode 0600: derive the
-//!       output from it, then delete it)
+//!   praxis seed [--write-seed] <export.txt> <statement.json> <seed: 64 hex> <out.lock>
+//!       a lock that holds a 32-byte seed (for a PQSB P2WSH output, praxis/pqsb/): writes out.lock and out.lock.commit
+//!       (the seed's hash commitment, public). The seed itself is written to out.lock.maker.seed (mode 0600: derive the
+//!       output from it, then delete it) only with --write-seed; without it the seed is not kept anywhere
 //!   praxis open-seed [--wait] <export.txt> <proof.json> <a.lock>
 //!       opens a seed lock and writes its seed to a.lock.seed (mode 0600)
 //!
@@ -21,6 +21,7 @@
 use ark_bls12_381::Fr;
 use std::io::{BufReader, BufWriter, Write};
 use std::time::Instant;
+use zeroize::Zeroize;
 use tacit_praxis::enc::Builder;
 use tacit_praxis::file::read;
 use tacit_praxis::g16_bls::{encode, p_big};
@@ -82,8 +83,14 @@ fn check_opens(h: &tacit_praxis::file::Header, public: &[Fr], unknowns: usize) -
     Ok(())
 }
 
+/// `--write-seed` is the one switch of `seed`: returns it and the other arguments
+fn split_write_seed(args: &[String]) -> (bool, Vec<String>) {
+    (args.iter().any(|a| a == "--write-seed"), args.iter().filter(|a| *a != "--write-seed").cloned().collect())
+}
+
 fn seed_lock(args: &[String]) -> Result<()> {
-    let [export, statement, seed, out] = args else { return Err("seed takes four arguments".into()) };
+    let (write_seed, args) = split_write_seed(args);
+    let [export, statement, seed, out] = &args[..] else { return Err("seed takes four arguments".into()) };
     let vk = vk_from_export(&std::fs::read_to_string(export)?);
     let public = public_from_json(&std::fs::read_to_string(statement)?);
     let mut b = Builder::<Fr>::new(p_big(), 8);
@@ -92,8 +99,13 @@ fn seed_lock(args: &[String]) -> Result<()> {
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
     check_statement(&h)?;
-    let (secret, commitment) = stage("encrypt and write the seed", || make_seed_to(&system, &h, &mut BufWriter::new(std::fs::File::create(out)?)))?;
-    write_private(&format!("{out}.maker.seed"), &format!("{}\n", hex(&secret)))?;
+    let (mut secret, commitment) = stage("encrypt and write the seed", || make_seed_to(&system, &h, &mut BufWriter::new(std::fs::File::create(out)?)))?;
+    if write_seed {
+        write_private(&format!("{out}.maker.seed"), &format!("{}\n", hex(&secret)))?;
+    } else {
+        eprintln!("the seed was not written anywhere (pass --write-seed to keep it in {out}.maker.seed)");
+    }
+    secret.zeroize();
     // last: its presence says the lock file is whole (`open-seed --wait`)
     std::fs::write(format!("{out}.commit"), format!("{}\n", hex(&commitment)))?;
     println!("commitment {}", hex(&commitment));
@@ -118,8 +130,9 @@ fn open_seed_cmd(args: &[String]) -> Result<()> {
     let commitment = unhex::<32>(&std::fs::read_to_string(format!("{lock}.commit"))?)?;
     let (h, ct) = stage("read", || read(&mut BufReader::new(std::fs::File::open(lock)?)))?;
     check_opens(&h, &public, system.n)?;
-    let seed = stage("open", || open_seed(&system, &values, &h, &commitment, &ct))?;
+    let mut seed = stage("open", || open_seed(&system, &values, &h, &commitment, &ct))?;
     write_private(&format!("{lock}.seed"), &format!("{}\n", hex(&seed)))?;
+    seed.zeroize();
     println!("opened the seed lock {}: seed written to {lock}.seed", hex(&commitment));
     Ok(())
 }
@@ -177,7 +190,9 @@ fn open_all(args: &[String]) -> Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    writeln!(options.open(&out)?, "{}", hex(&lock_secret(&scalars)))?;
+    let mut key = lock_secret(&scalars);
+    writeln!(options.open(&out)?, "{}", hex(&key))?;
+    key.zeroize();
     println!("opened the lock {}: private key written to {out}", hex(&point));
     Ok(())
 }
@@ -205,5 +220,19 @@ fn main() {
     if let Err(e) = result {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_write_seed;
+
+    #[test]
+    fn the_seed_is_kept_only_when_asked() {
+        let args: Vec<String> = ["a", "b", "c", "d"].iter().map(|x| x.to_string()).collect();
+        assert_eq!(split_write_seed(&args), (false, args.clone()));
+        let mut with = args.clone();
+        with.insert(2, "--write-seed".into());
+        assert_eq!(split_write_seed(&with), (true, args));
     }
 }

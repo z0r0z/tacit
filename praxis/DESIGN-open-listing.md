@@ -31,16 +31,16 @@ So the public values are fixed when the lock is made. Two consequences:
 - **They cannot name the output key.** The output key comes from the shares, and the shares come after the header.
   The digest names the **seed** instead, and the pool ties each seed to one output key at listing time.
 
-The statement follows `ceremony-phase2/STATEMENT.md` (v1), fixed before the ceremony closed. The gate commits the
+The statement follows `STATEMENT-v2.md`, fixed before the ceremony closed. The gate commits the
 statement bytes
 
-    S = "tacit-praxis-statement-v1" ‖ u32 kind ‖ u32 len ‖ params        (integers little-endian)
+    S = "tacit-praxis-statement-v2" ‖ u32 kind ‖ u32 len ‖ params        (integers little-endian)
 
 with kind 1 ("an Ethereum pool's burn", provisional until `praxis-gate` is published) and params
 `u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes)`, 60 bytes. The five inputs are
 `[gateVkey, sha256(S) with the top 3 bits cleared, 0, VK_ROOT, proofNonce(seed)]`:
 
-- **The nonce** is STATEMENT.md's: the first 16 bytes of `sha256("tacit-praxis-nonce-v1" ‖ ciphertext id)` as four
+- **The nonce** is STATEMENT-v2.md's: the first 16 bytes of `sha256("tacit-praxis-nonce-v2" ‖ ciphertext id)` as four
   u32 words read big-endian, so a proof that leaks opens only the ciphertext it was made for. SP1 packs the words
   into one input as `Σ (w mod p) · 2^(31·(3−i))`, p being its field (KoalaBear, 2³¹ − 2²⁴ + 1): a word at or above
   p is reduced in a release build and panics in a debug one, so a decryptor passes the reduced words. About half of
