@@ -37,6 +37,10 @@ serde_cbor = "0.11.2"
 
 [workspace]
 
+# Integer overflow must abort the proof, not wrap (the relay and mint guests set the same).
+[profile.release]
+overflow-checks = true
+
 # zkVM-critical: sp1-patched crypto (bls12_381 carries the sync-committee BLS verify). Mirror of
 # sp1-helios's workspace [patch]; tags are sp1-6.0.0 (compatible across SP1 6.x).
 [patch.crates-io]
