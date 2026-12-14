@@ -211,7 +211,7 @@ contract DeployPraxisPoolTest {
     }
 
     function test_the_horizon_must_clear_the_grace_and_the_margin() public {
-        h.setPin("HORIZON", LIST_CLOSE + 36 days);
+        h.setPin("HORIZON", LIST_CLOSE + 66 days);
         expectFail("the horizon is too close to the list close");
         h.wiring();
     }

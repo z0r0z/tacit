@@ -109,8 +109,21 @@ contract AnyBlock is ISignetRelay {
         tipHeight = height;
     }
 
-    function blockTarget(bytes32) external pure returns (uint256) {
-        return 1;
+    /// the timestamp in the tip's header: the current time, unless a test sets it
+    bool public stamped;
+    uint32 public stamp;
+
+    function setTipTime(uint32 t) external {
+        stamped = true;
+        stamp = t;
+    }
+
+    function tip() external pure returns (bytes32) {
+        return bytes32(uint256(1));
+    }
+
+    function blockTimestamp(bytes32) external view returns (uint32) {
+        return stamped ? stamp : uint32(block.timestamp);
     }
 
     function advanceTip(bytes calldata) external {}
@@ -533,12 +546,92 @@ contract PraxisPoolTest {
         book(BOB, key);
         bytes memory raw = pays(key, SIZE, "coin");
         refused(key, raw, PraxisPool.Capped.selector);
-        // the next UTC day takes it
-        uint256 today = block.timestamp / 1 days;
-        require(pool.depositsOn(today) == 2, "two today");
-        vm.warp((today + 1) * 1 days);
+        // a day after the first of the two takes it
+        require(pool.depositCount() == 2, "two so far");
+        uint256 first = pool.depositTime(0);
+        vm.warp(first + 1 days - 1);
+        refused(key, raw, PraxisPool.Capped.selector);
+        vm.warp(first + 1 days);
         send(key, raw);
-        require(token.balanceOf(BOB) == LOCKFUL && pool.depositsOn(today + 1) == 1, "next day");
+        require(token.balanceOf(BOB) == LOCKFUL && pool.depositCount() == 3, "next day");
+    }
+
+    /// the cap was by UTC day: perDay deposits at 23:59:48 and perDay more at 00:00:00 made 2 * perDay in 12 seconds
+    function test_the_cap_holds_across_midnight() public {
+        bytes32 seed = keccak256("three");
+        bytes32 key = outputKey(seed);
+        shareAll(seed, key);
+        vm.warp(10 days - 12);
+        fill(ALICE, ONE);
+        fill(ALICE, TWO);
+        book(BOB, key);
+        vm.warp(10 days);
+        refused(key, pays(key, SIZE, "coin"), PraxisPool.Capped.selector);
+        vm.warp(11 days - 12);
+        send(key, pays(key, SIZE, "coin"));
+        require(token.balanceOf(BOB) == LOCKFUL, "a day after the first two");
+    }
+
+    // ---- one booking at a time, and room for every booking ----
+
+    function test_an_account_holds_one_booking_at_a_time() public {
+        relay.setTip(1000);
+        book(ALICE, ONE);
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisPool.Holding.selector);
+        pool.book(TWO);
+        // another account books the other lock
+        book(BOB, TWO);
+        // her booking lapses (the relay a window and a grace past it), and she books again
+        relay.setTip(1000 + 144 + 432 + 1);
+        book(ALICE, TWO);
+        require(pool.bookedBy(TWO) == ALICE, "hers");
+    }
+
+    function test_a_deposited_booking_frees_its_account() public {
+        book(ALICE, ONE);
+        deposit(ONE, pays(ONE, SIZE, "coin"));
+        book(ALICE, TWO);
+        require(pool.bookedBy(TWO) == ALICE, "booked after her deposit");
+    }
+
+    function test_a_relay_far_behind_bitcoin_takes_no_booking() public {
+        vm.warp(1_000_000);
+        relay.setTipTime(uint32(1_000_000 - 6 hours));
+        book(ALICE, ONE);
+        relay.setTipTime(uint32(1_000_000 - 6 hours - 1));
+        vm.prank(BOB);
+        vm.expectRevert(PraxisPool.StaleRelay.selector);
+        pool.book(TWO);
+        // a tip stamped ahead of the clock (a header may be up to two hours early) is not behind
+        relay.setTipTime(uint32(1_000_000 + 2 hours));
+        book(BOB, TWO);
+    }
+
+    /// perDay = 1: deposits can serve at most 7 bookings before deposits end, so an 8th fresh lock is refused until one
+    /// of them is deposited into
+    function test_bookings_never_outnumber_the_deposits_that_can_serve_them() public {
+        pool = new PraxisPool(factory, locksForNext(), SIZE, makerList(), GATE, words(), LIST_CLOSE, HORIZON, 1);
+        locks = pool.locks();
+        bytes32[] memory keys = new bytes32[](8);
+        for (uint256 i; i < 8; ++i) {
+            bytes32 seed = keccak256(abi.encode("room", i));
+            keys[i] = outputKey(seed);
+            shareAll(seed, keys[i]);
+        }
+        vm.warp(LIST_CLOSE - 1);
+        for (uint256 i; i < 7; ++i) {
+            book(address(uint160(0xb00 + i)), keys[i]);
+        }
+        require(pool.openBookings() == 7, "seven open");
+        vm.prank(address(0xb99));
+        vm.expectRevert(PraxisPool.Full.selector);
+        pool.book(keys[7]);
+        require(pool.openBookings() == 7, "the refused booking is not counted");
+        // a payment to one of the seven mints, and its place is free
+        deposit(keys[0], pays(keys[0], SIZE, "coin"));
+        require(pool.openBookings() == 6, "one deposited");
+        book(address(uint160(0xb99)), keys[7]);
     }
 
     function test_the_dates() public {
@@ -580,12 +673,13 @@ contract PraxisPoolTest {
         new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), block.timestamp, HORIZON, PER_DAY);
         l = locksForNext();
         vm.expectRevert(PraxisPool.BadDates.selector);
-        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, LIST_CLOSE + 36 days, PER_DAY);
+        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, LIST_CLOSE + 66 days, PER_DAY);
         l = locksForNext();
         vm.expectRevert(PraxisPool.Zero.selector);
         new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, HORIZON, 0);
         l = locksForNext();
-        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, LIST_CLOSE + 37 days, PER_DAY);
+        new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, LIST_CLOSE + 67 days, PER_DAY);
+        require(l.RESERVER() != address(0), "a pool deployed with exactly the least redeem window");
     }
 
     // ---- listing ----

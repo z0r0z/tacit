@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
-import {PraxisLocks} from "./PraxisLocks.sol";
+import {PraxisLocks, ISignetRelay} from "./PraxisLocks.sol";
 import {Secp256k1} from "./Secp256k1.sol";
 
 /// the factory that issues Tacit's canonical ERC-20s (contracts/src/CanonicalAssetFactory.sol)
@@ -59,11 +59,15 @@ interface ICanonicalToken {
 /// - A booking whose lock was not deposited into lapses once the relay's tip passes `bookedAt + PAY_WITHIN +
 ///   CLAIM_GRACE`, and anyone may then book the lock again. A payment made in time has those `CLAIM_GRACE` blocks to
 ///   be deposited; after a new booking it no longer mints for anyone, and goes to whoever redeems the lock.
-/// - Anyone may book any open lock. At most `perDay` deposits mint in one UTC day; a deposit past that waits a day.
+/// - Anyone may book any open lock, one at a time: an account with a booking that is neither deposited into nor lapsed
+///   cannot book another. The relay must be within `MAX_RELAY_LAG` of Bitcoin's clock to book, so a booking never starts
+///   its payment window already used up. At most `perDay` deposits mint in any 24 hours; a deposit past that waits.
+/// - The pool takes no more bookings of fresh locks than `perDay` deposits can serve before deposits end, so a payment
+///   made to a booked lock always has its turn to mint.
 ///
 /// Dates, fixed at deploy: `listClose` ends listing and booking, deposits end `DEPOSIT_GRACE` later, and redeeming ends
 /// `REDEEM_MARGIN` before `horizon`, the date by which the gate program may no longer follow Ethereum (a fork it does
-/// not know). Redeem before then: a lock not redeemed by then stays shut.
+/// not know), at least `MIN_REDEEM_WINDOW` after deposits end. Redeem before then: a lock not redeemed by then stays shut.
 ///
 /// Redeeming records a key and does no more until the gate program exists. Before redeeming a lock, check on Bitcoin
 /// that its payment is there and nothing was spent from it.
@@ -103,6 +107,12 @@ contract PraxisPool {
     uint256 public constant DEPOSIT_GRACE = 7 days;
     /// how long before `horizon` redeeming ends, for the burn to be proven while the gate can still follow Ethereum
     uint256 public constant REDEEM_MARGIN = 30 days;
+    /// the least time between the end of deposits and the end of redeeming: a pool that left less would take deposits
+    /// it could not let anyone redeem
+    uint256 public constant MIN_REDEEM_WINDOW = 30 days;
+    /// how far the relay's tip may be behind the clock for a booking: its payment window counts Bitcoin blocks from the
+    /// relay's tip, and a relay a day behind would start a booking with its window gone
+    uint256 public constant MAX_RELAY_LAG = 6 hours;
 
     PraxisLocks public immutable locks;
     /// satoshis a payment to a lock must carry, and is minted for
@@ -114,7 +124,7 @@ contract PraxisPool {
     uint256 public immutable listClose;
     /// when redeeming ends: `REDEEM_MARGIN` before the horizon named at deploy
     uint256 public immutable redeemClose;
-    /// the most deposits that mint in one UTC day
+    /// the most deposits that mint in any 24 hours
     uint256 public immutable perDay;
 
     /// "PXLOCK01" and the encoder's nine words, little-endian, as `file::write_header` writes them
@@ -140,8 +150,15 @@ contract PraxisPool {
     mapping(bytes32 outputKey => address) public bookedBy;
     /// the relay's tip height when the lock was last booked (slot 9: the slots above stay where the gate reads them)
     mapping(bytes32 outputKey => uint256) public bookedAt;
-    /// deposits minted, by UTC day (`block.timestamp / 1 days`)
-    mapping(uint256 day => uint256) public depositsOn;
+    /// when each of the last `perDay` deposits was made, by deposit number modulo `perDay`; the deposit that comes
+    /// `perDay` places after one may mint only a day after it
+    mapping(uint256 place => uint256) public depositTime;
+    /// deposits minted
+    uint256 public depositCount;
+    /// locks booked for the first time and not yet deposited into (a lapsed booking taken again is not counted twice)
+    uint256 public openBookings;
+    /// the lock an account last booked
+    mapping(address booker => bytes32) public lastBooked;
 
     event Shared(bytes32 indexed seed, address indexed maker, bytes32 x, uint8 prefix, string uri);
     event Listed(bytes32 indexed outputKey, bytes32 indexed seed);
@@ -167,6 +184,9 @@ contract PraxisPool {
     error Closed();
     error NotInWindow();
     error Capped();
+    error Holding();
+    error StaleRelay();
+    error Full();
 
     constructor(
         ICanonicalAssetFactory factory,
@@ -182,7 +202,9 @@ contract PraxisPool {
         if (size_ == 0 || gateVkey_ == 0 || perDay_ == 0) revert Zero();
         // only this pool reserves on its locks contract, so nobody takes a key there before the pool lists it
         if (locks_.RESERVER() != address(this)) revert BadLocks();
-        if (listClose_ <= block.timestamp || listClose_ + DEPOSIT_GRACE + REDEEM_MARGIN > horizon_) revert BadDates();
+        if (listClose_ <= block.timestamp || listClose_ + DEPOSIT_GRACE + MIN_REDEEM_WINDOW + REDEEM_MARGIN > horizon_) {
+            revert BadDates();
+        }
         if (makers_.length == 0 || makers_.length > MAX_MAKERS) revert BadMakers();
         for (uint256 i; i < makers_.length; ++i) {
             if (makers_[i] == address(0) || makerSlot[makers_[i]] != 0) revert BadMakers();
@@ -317,18 +339,36 @@ contract PraxisPool {
 
     /// Take a listed lock to deposit into. Do this before paying it, with the relay at Bitcoin's tip: the payment must
     /// be mined in the `PAY_WITHIN` blocks after the relay's tip now. A lock can be booked again only once it lapsed
-    /// unused: deposited into never, and the relay `PAY_WITHIN + CLAIM_GRACE` blocks past this booking.
+    /// unused: deposited into never, and the relay `PAY_WITHIN + CLAIM_GRACE` blocks past this booking. An account holds
+    /// one booking at a time: it books again once that one is deposited into or has lapsed. A lock booked for the first
+    /// time is refused (`Full`) if `perDay` deposits could not serve every open booking before deposits end.
     function book(bytes32 outputKey) external {
         if (block.timestamp >= listClose) revert Closed();
         if (!_listed(outputKey)) revert NotListed();
-        uint256 tip = locks.relay().tipHeight();
-        if (bookedBy[outputKey] != address(0)) {
+        ISignetRelay relay = locks.relay();
+        uint256 tip = relay.tipHeight();
+        // a relay far behind Bitcoin would start this booking with its payment window already over
+        if (uint256(relay.blockTimestamp(relay.tip())) + MAX_RELAY_LAG < block.timestamp) revert StaleRelay();
+        bool fresh = bookedBy[outputKey] == address(0);
+        if (!fresh) {
             (,,, bytes32 paid,) = locks.locks(outputKey);
             if (paid != 0 || tip <= bookedAt[outputKey] + PAY_WITHIN + CLAIM_GRACE) revert Taken();
         }
+        bytes32 held = lastBooked[msg.sender];
+        if (held != 0 && _open(held, msg.sender, tip)) revert Holding();
+        // a lapsed booking taken again replaces one already counted
+        if (fresh && ++openBookings > perDay * ((listClose + DEPOSIT_GRACE - block.timestamp) / 1 days)) revert Full();
         bookedBy[outputKey] = msg.sender;
         bookedAt[outputKey] = tip;
+        lastBooked[msg.sender] = outputKey;
         emit Booked(outputKey, msg.sender);
+    }
+
+    /// whether `who`'s booking of `outputKey` still holds its lock: still theirs, not deposited into, not lapsed
+    function _open(bytes32 outputKey, address who, uint256 tip) private view returns (bool) {
+        if (bookedBy[outputKey] != who || tip > bookedAt[outputKey] + PAY_WITHIN + CLAIM_GRACE) return false;
+        (,,, bytes32 paid,) = locks.locks(outputKey);
+        return paid == 0;
     }
 
     /// Show a payment to a booked lock and mint to the account that booked it. Anyone may send this; the arguments are
@@ -349,13 +389,17 @@ contract PraxisPool {
         // only a payment mined after this booking and in its window: never one made for an earlier booking
         uint256 at = bookedAt[outputKey];
         if (height <= at || height > at + PAY_WITHIN) revert NotInWindow();
-        if (++depositsOn[block.timestamp / 1 days] > perDay) revert Capped();
+        // at most `perDay` in any 24 hours: the deposit `perDay` places back must be a day old
+        uint256 n = depositCount++;
+        if (n >= perDay && block.timestamp < depositTime[n % perDay] + 1 days) revert Capped();
+        depositTime[n % perDay] = block.timestamp;
         // reverts if the lock was claimed before or the payment is not on the relay's chain
         locks.claim(outputKey, newHeaders, headers, height, rawTx, proof, index, vout);
         (, uint64 sats,,,) = locks.locks(outputKey);
         // reverting also undoes the claim, so a small payment does not use the lock up
         if (sats < size) revert TooSmall();
 
+        --openBookings;
         token.mint(to, size * UNIT_SCALE);
         emit Deposited(outputKey, to);
     }

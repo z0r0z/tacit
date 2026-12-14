@@ -186,8 +186,8 @@ contract DeployPraxisPool {
         w.horizon = _num("HORIZON", "PRAXIS_HORIZON");
         w.perDay = _num("PER_DAY", "PRAXIS_PER_DAY");
         require(w.listClose > block.timestamp, "the list close is not in the future");
-        // the pool's own rule (a lock's claim grace and the redeem margin must fit before the horizon), refused here before any gas is spent
-        require(w.listClose + 7 days + 30 days <= w.horizon, "the horizon is too close to the list close");
+        // the pool's own rule (a lock's claim grace, the least redeem window and the redeem margin must fit before the horizon), refused here before any gas is spent
+        require(w.listClose + 7 days + 30 days + 30 days <= w.horizon, "the horizon is too close to the list close");
 
         // the gate key
         uint256 vkey = gateVkeyPin();
