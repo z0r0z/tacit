@@ -260,8 +260,32 @@ contract PraxisLocksTest {
         new PraxisLocks(relay, 5, 300, address(0));
         vm.expectRevert(PraxisLocks.Shallow.selector);
         new PraxisLocks(relay, 6, 0, address(0));
+        // 300 Ethereum blocks of wait, not one
+        vm.expectRevert(PraxisLocks.Shallow.selector);
+        new PraxisLocks(relay, 6, 299, address(0));
+        vm.expectRevert(PraxisLocks.Shallow.selector);
+        new PraxisLocks(relay, 6, 1, address(0));
         PraxisLocks deep = new PraxisLocks(relay, 6, 300, address(0));
         require(deep.CONFIRMATIONS() == 6 && deep.DELAY() == 300, "deep");
+    }
+
+    function test_a_test_chain_keeps_its_smaller_values() public {
+        PraxisLocks shallow = new PraxisLocks(relay, 1, 0, address(0));
+        require(shallow.DELAY() == 0 && shallow.CONFIRMATIONS() == 1, "unchanged off mainnet");
+    }
+
+    function test_a_locks_contract_needs_a_relay() public {
+        vm.expectRevert(PraxisLocks.Zero.selector);
+        new PraxisLocks(ISignetRelay(address(0)), 1, 0, address(0));
+    }
+
+    /// the coinbase is the first transaction of a block; it pays no one a lock's coin
+    function test_a_coinbase_is_not_a_payment() public {
+        reserve(ALICE, KEY);
+        bytes32[] memory p = path();
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.BadTx.selector);
+        locks.claim(KEY, "", "", HEIGHT, TX, p, 0, VOUT);
     }
 
     function test_a_named_reserver_is_the_only_one() public {

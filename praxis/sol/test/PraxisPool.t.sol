@@ -307,9 +307,21 @@ contract PraxisPoolTest {
         );
     }
 
-    /// put `raw` alone in the block the relay vouches for
+    /// the payment's neighbour in the block's tree: the first transaction, a coinbase
+    bytes32 constant SIBLING = keccak256("coinbase");
+
+    function proofOne() internal pure returns (bytes32[] memory p) {
+        p = new bytes32[](1);
+        p[0] = SIBLING;
+    }
+
+    function txidOf(bytes memory raw) internal pure returns (bytes32) {
+        return sha256(abi.encodePacked(sha256(raw)));
+    }
+
+    /// put `raw` in the block the relay vouches for, at index 1 beside the coinbase
     function show(bytes memory raw) internal {
-        relay.set(sha256(abi.encodePacked(sha256(raw))));
+        relay.set(sha256(abi.encodePacked(sha256(abi.encodePacked(SIBLING, txidOf(raw))))));
     }
 
     function send(bytes32 key, bytes memory raw) internal {
@@ -318,7 +330,7 @@ contract PraxisPoolTest {
 
     /// show `raw` mined at `height`
     function sendAt(bytes32 key, bytes memory raw, uint256 height) internal {
-        pool.deposit(key, "", "", height, raw, new bytes32[](0), 0, 0);
+        pool.deposit(key, "", "", height, raw, proofOne(), 1, 0);
     }
 
     function deposit(bytes32 key, bytes memory raw) internal {
@@ -363,12 +375,12 @@ contract PraxisPoolTest {
         show(raw);
         // anyone may send the proof, and it still mints to the account the payment names
         vm.prank(BOB);
-        pool.deposit(ONE, "", "", 1, raw, new bytes32[](0), 0, 0);
+        pool.deposit(ONE, "", "", 1, raw, proofOne(), 1, 0);
         require(
             token.balanceOf(ALICE) == LOCKFUL && token.balanceOf(BOB) == 0 && token.totalSupply() == LOCKFUL, "minted"
         );
         require(pool.mintedOn(ONE) == LOCKFUL && pool.lastDepositAt(ONE) == block.timestamp, "recorded on the lock");
-        bytes32 id = keccak256(abi.encode(sha256(abi.encodePacked(sha256(raw))), uint256(0)));
+        bytes32 id = keccak256(abi.encode(txidOf(raw), uint256(0)));
         (address to, uint64 sats, bytes32 ref) = pool.paymentOf(id);
         require(to == ALICE && sats == SIZE && ref == 0, "the payment's record");
         require(locks.shown(id), "shown");
@@ -379,7 +391,7 @@ contract PraxisPoolTest {
         bytes memory hers = pays(ONE, SIZE, "her coin", ALICE);
         show(hers);
         vm.prank(BOB);
-        pool.deposit(ONE, "", "", 1, hers, new bytes32[](0), 0, 0);
+        pool.deposit(ONE, "", "", 1, hers, proofOne(), 1, 0);
         require(token.balanceOf(BOB) == 0 && token.balanceOf(ALICE) == LOCKFUL, "hers");
         // a payment of his own mints for him, and costs him the coin
         fill(BOB, TWO);
@@ -412,7 +424,7 @@ contract PraxisPoolTest {
             hex"02000000", hex"01", inputOf("first"), hex"02", mintOutput(ALICE), lockOutput(ONE, SIZE), hex"00000000"
         );
         show(first);
-        pool.deposit(ONE, "", "", 1, first, new bytes32[](0), 0, 1);
+        pool.deposit(ONE, "", "", 1, first, proofOne(), 1, 1);
         require(token.balanceOf(ALICE) == LOCKFUL, "output 1 pays the lock");
     }
 
@@ -421,7 +433,7 @@ contract PraxisPoolTest {
             hex"02000000", hex"01", inputOf("ref"), hex"02", lockOutput(ONE, SIZE), mintOutputRef(BOB, keccak256("intent")), hex"00000000"
         );
         deposit(ONE, raw);
-        bytes32 id = keccak256(abi.encode(sha256(abi.encodePacked(sha256(raw))), uint256(0)));
+        bytes32 id = keccak256(abi.encode(txidOf(raw), uint256(0)));
         (address to,, bytes32 ref) = pool.paymentOf(id);
         require(to == BOB && ref == keccak256("intent") && token.balanceOf(BOB) == LOCKFUL, "kept");
     }
@@ -436,7 +448,7 @@ contract PraxisPoolTest {
         // only the pool shows a payment to its locks
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotReserver.selector);
-        locks.show(ONE, "", "", 1, raw, new bytes32[](0), 0, 0);
+        locks.show(ONE, "", "", 1, raw, proofOne(), 1, 0);
     }
 
     /// nobody books: any number of accounts pay and deposit one lock, and no account can keep another from it
@@ -456,13 +468,13 @@ contract PraxisPoolTest {
         show(raw);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotReserver.selector);
-        locks.claim(ONE, "", "", 1, raw, new bytes32[](0), 0, 0);
+        locks.claim(ONE, "", "", 1, raw, proofOne(), 1, 0);
     }
 
     function test_too_little_uses_nothing_up() public {
         bytes memory small = pays(ONE, SIZE - 1, "short", ALICE);
         refused(ONE, small, PraxisPool.TooSmall.selector);
-        bytes32 id = keccak256(abi.encode(sha256(abi.encodePacked(sha256(small))), uint256(0)));
+        bytes32 id = keccak256(abi.encode(txidOf(small), uint256(0)));
         require(!locks.shown(id) && pool.depositCount() == 0 && pool.mintedOn(ONE) == 0, "undone");
         fill(ALICE, ONE);
         require(token.balanceOf(ALICE) == LOCKFUL, "then a full payment mints");
@@ -578,7 +590,7 @@ contract PraxisPoolTest {
         open.reserve(stray);
         bytes memory raw = pays(stray, SIZE, "coin", ALICE);
         show(raw);
-        open.claim(stray, "", "", 1, raw, new bytes32[](0), 0, 0);
+        open.claim(stray, "", "", 1, raw, proofOne(), 1, 0);
         open.transfer(stray, address(pool));
         vm.prank(ALICE);
         vm.expectRevert(PraxisPool.NotListed.selector);
@@ -643,6 +655,19 @@ contract PraxisPoolTest {
         require(token.balanceOf(BOB) == LOCKFUL, "a day after the first two");
     }
 
+    /// a share put in after listing closed could never be listed
+    function test_a_share_after_listing_closes_is_refused() public {
+        bytes32 seed = keccak256("late");
+        (bytes memory point, bytes memory proof) = shareOf(seed, 0);
+        vm.warp(LIST_CLOSE);
+        vm.prank(maker(0));
+        vm.expectRevert(PraxisPool.Closed.selector);
+        pool.share(seed, point, proof, "ipfs://ciphertext", 0);
+        vm.warp(LIST_CLOSE - 1);
+        vm.prank(maker(0));
+        pool.share(seed, point, proof, "ipfs://ciphertext", 0);
+    }
+
     function test_the_dates() public {
         bytes32 seed = keccak256("three");
         bytes32 key = outputKey(seed);
@@ -681,9 +706,50 @@ contract PraxisPoolTest {
         l = locksForNext();
         vm.expectRevert(PraxisPool.Zero.selector);
         new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, HORIZON, 0);
+        // the gate's key is an element of the field, every word is positive, and a lock has two makers at least
+        l = locksForNext();
+        vm.expectRevert(PraxisPool.BadGate.selector);
+        new PraxisPool(factory, l, SIZE, makerList(), 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001, words(), LIST_CLOSE, HORIZON, PER_DAY);
+        for (uint256 i; i < 9; ++i) {
+            uint64[9] memory w = words();
+            w[i] = 0;
+            l = locksForNext();
+            vm.expectRevert(PraxisPool.BadWords.selector);
+            new PraxisPool(factory, l, SIZE, makerList(), GATE, w, LIST_CLOSE, HORIZON, PER_DAY);
+        }
+        address[] memory one = new address[](1);
+        one[0] = maker(0);
+        l = locksForNext();
+        vm.expectRevert(PraxisPool.BadMakers.selector);
+        new PraxisPool(factory, l, SIZE, one, GATE, words(), LIST_CLOSE, HORIZON, PER_DAY);
         l = locksForNext();
         new PraxisPool(factory, l, SIZE, makerList(), GATE, words(), LIST_CLOSE, LIST_CLOSE + 67 days, PER_DAY);
         require(l.RESERVER() != address(0), "a pool deployed with exactly the least redeem window");
+    }
+
+    // ---- what a payment's transaction must be
+
+    /// the first transaction of a block is its coinbase, which pays no one a lock's coin
+    function test_a_coinbase_position_is_refused() public {
+        bytes memory raw = pays(ONE, SIZE, "coin", ALICE);
+        show(raw);
+        vm.expectRevert(PraxisLocks.BadTx.selector);
+        pool.deposit(ONE, "", "", 1, raw, new bytes32[](0), 0, 0);
+        require(token.totalSupply() == 0, "nothing minted");
+    }
+
+    /// no inputs is the marker of a transaction with witness data: its outputs would be read from the wrong place
+    function test_a_transaction_with_no_inputs_is_refused() public {
+        bytes memory raw = abi.encodePacked(
+            hex"02000000", hex"00", hex"02", lockOutput(ONE, SIZE), mintOutput(ALICE), hex"00000000"
+        );
+        refused(ONE, raw, PraxisLocks.BadTx.selector);
+        // the claim of a lock does the same
+        PraxisLocks open = new PraxisLocks(relay, 1, 0, address(0));
+        open.reserve(ONE);
+        show(raw);
+        vm.expectRevert(PraxisLocks.BadTx.selector);
+        open.claim(ONE, "", "", 1, raw, proofOne(), 1, 0);
     }
 
     // ---- listing ----

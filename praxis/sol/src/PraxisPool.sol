@@ -101,6 +101,8 @@ contract PraxisPool {
     uint256 public constant MAX_MAKERS = 16;
     /// SP1 v6.1.0's vk root (as in contracts/src/TacProvenOracle.sol), the fourth public input
     uint256 public constant VK_ROOT = 0x002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352;
+    /// BLS12-381's scalar field, in which every public input of the statement is an element
+    uint256 private constant FR = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
     bytes32 private constant DIGEST_MASK = bytes32((uint256(1) << 253) - 1);
     /// SP1's field, which each proof-nonce word is reduced into
     uint256 private constant KOALABEAR = 2 ** 31 - 2 ** 24 + 1;
@@ -185,6 +187,8 @@ contract PraxisPool {
     error NotListed();
     error TooSmall();
     error Zero();
+    error BadGate();
+    error BadWords();
     error BadMakers();
     error BadLocks();
     error BadDates();
@@ -206,12 +210,19 @@ contract PraxisPool {
         uint256 perDay_
     ) {
         if (size_ == 0 || gateVkey_ == 0 || perDay_ == 0) revert Zero();
+        // the gate's key is a public input of every statement: an element of the field, never a reduced alias of one
+        if (gateVkey_ >= FR) revert BadGate();
+        // each of the encoder's words is positive: a zero one is no encoding of any system
+        for (uint256 i; i < 9; ++i) {
+            if (words[i] == 0) revert BadWords();
+        }
         // only this pool reserves on its locks contract, so nobody takes a key there before the pool lists it
         if (locks_.RESERVER() != address(this)) revert BadLocks();
         if (listClose_ <= block.timestamp || listClose_ + DEPOSIT_GRACE + MIN_REDEEM_WINDOW + REDEEM_MARGIN > horizon_) {
             revert BadDates();
         }
-        if (makers_.length == 0 || makers_.length > MAX_MAKERS) revert BadMakers();
+        // two at least: with one maker the lock's key is that maker's alone
+        if (makers_.length < 2 || makers_.length > MAX_MAKERS) revert BadMakers();
         for (uint256 i; i < makers_.length; ++i) {
             if (makers_[i] == address(0) || makerSlot[makers_[i]] != 0) revert BadMakers();
             makerSlot[makers_[i]] = i + 1;
@@ -297,6 +308,8 @@ contract PraxisPool {
     {
         uint256 slot = makerSlot[msg.sender];
         if (slot == 0) revert NotMaker();
+        // a share put in after listing closed could never be listed
+        if (block.timestamp >= listClose) revert Closed();
         if (outputKeyOf[seed] != 0) revert SeedListed();
         Share storage s = shares[seed][slot - 1];
         if (s.prefix != 0) revert AlreadyShared();

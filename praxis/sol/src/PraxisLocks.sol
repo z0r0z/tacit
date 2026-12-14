@@ -58,6 +58,9 @@ contract PraxisLocks {
 
     /// the least depth a deploy on Ethereum takes
     uint256 public constant MAINNET_CONFIRMATIONS = 6;
+    /// the least wait, in Ethereum blocks (about an hour), that a deploy on Ethereum takes: time for anyone to move the
+    /// relay back onto Bitcoin's heavier chain before a payment on a made-up branch can be claimed
+    uint256 public constant MAINNET_MIN_DELAY = 300;
 
     /// blocks on top of the payment's block
     uint256 public immutable CONFIRMATIONS;
@@ -101,8 +104,8 @@ contract PraxisLocks {
     error AlreadyShown();
 
     constructor(ISignetRelay relay_, uint256 confirmations_, uint256 delay_, address reserver_) {
-        if (confirmations_ == 0) revert Zero();
-        if (block.chainid == 1 && (confirmations_ < MAINNET_CONFIRMATIONS || delay_ == 0)) revert Shallow();
+        if (confirmations_ == 0 || address(relay_) == address(0)) revert Zero();
+        if (block.chainid == 1 && (confirmations_ < MAINNET_CONFIRMATIONS || delay_ < MAINNET_MIN_DELAY)) revert Shallow();
         relay = relay_;
         CONFIRMATIONS = confirmations_;
         DELAY = delay_;
@@ -231,8 +234,9 @@ contract PraxisLocks {
             if (seen == 0 || block.number < seen + DELAY) revert TooSoon();
         }
 
-        // an inner node of the tree is 64 bytes and must not pass for a transaction
-        if (rawTx.length <= 64) revert BadTx();
+        // an inner node of the tree is 64 bytes and must not pass for a transaction, and the first transaction of a block
+        // is its coinbase, which pays no one a lock's coin
+        if (rawTx.length <= 64 || index == 0) revert BadTx();
         txid = _hash(rawTx);
         if (_climb(txid, proof, index) != root) revert NotInBlock();
     }
@@ -277,6 +281,8 @@ contract PraxisLocks {
     function _paid(bytes calldata t, uint256 vout, bytes32 outputKey) private pure returns (uint64) {
         // after the 4 byte version: the inputs, each an outpoint (36 bytes), a script and a sequence (4)
         (uint256 inputs, uint256 p) = _varint(t, 4);
+        // no inputs is the marker of a transaction with witness data, whose outputs would be read from the wrong place
+        if (inputs == 0) revert BadTx();
         for (uint256 i; i < inputs; ++i) {
             (uint256 len, uint256 q) = _varint(t, p + 36);
             p = q + len + 4;
@@ -298,6 +304,8 @@ contract PraxisLocks {
     /// its `to` is not zero.
     function _memo(bytes calldata t) private pure returns (address to, bytes32 ref) {
         (uint256 inputs, uint256 p) = _varint(t, 4);
+        // no inputs is the marker of a transaction with witness data, whose outputs would be read from the wrong place
+        if (inputs == 0) revert BadTx();
         for (uint256 i; i < inputs; ++i) {
             (uint256 len, uint256 q) = _varint(t, p + 36);
             p = q + len + 4;
