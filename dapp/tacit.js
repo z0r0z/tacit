@@ -32610,32 +32610,43 @@ function publicIpfsUrl(cidOrUri) {
   return m ? `${IPFS_PUBLIC_GATEWAY}${m[1]}` : null;
 }
 
-let _ethFamilyIds = null;
-function _isEthFamilyAsset(assetIdHex) {
-  if (!assetIdHex) return false;
-  if (!_ethFamilyIds) {
-    const s = new Set();
-    const norm = (h) => String(h || '').toLowerCase().replace(/^0x/, '');
-    try { for (const [, dep] of Object.entries(TETH_DEPLOYMENTS)) if (dep.assetIdHex) s.add(norm(dep.assetIdHex)); } catch {}
-    try {
-      for (const [, dep] of Object.entries(CROSSLANE_DEPLOYMENTS)) {
-        for (const a of (dep.assets || [])) {
-          if (a.ticker === 'cETH') { if (a.assetId) s.add(norm(a.assetId)); if (a.bitcoinLink) s.add(norm(a.bitcoinLink)); }
-        }
+// Which built-in logo an asset may wear. A ticker is anyone's to claim, so it does not decide this: the asset's id does, and the ids are the ones the protocol
+// itself names (the ETH, cBTC, cUSD and TAC of each deployment, the tETH pilots, the canonical TAC). Not cached: it is a few table reads, and the tables fill as the page loads.
+function _brandOfAssetId(assetIdHex) {
+  const norm = (h) => String(h || '').toLowerCase().replace(/^0x/, '');
+  const want = norm(assetIdHex);
+  if (!/^[0-9a-f]{64}$/.test(want)) return null;
+  const BY_TICKER = new Map([['cETH', 'eth'], ['cBTC', 'cbtc'], ['cUSD', 'cusd'], ['cTAC', 'tac'], ['TAC', 'tac']]);
+  let found = null;
+  const is = (brand, id) => { if (!found && norm(id) === want) found = brand; };
+  try { for (const dep of Object.values(TETH_DEPLOYMENTS)) is('eth', dep.assetIdHex); } catch {}
+  try {
+    for (const dep of Object.values(CROSSLANE_DEPLOYMENTS)) {
+      for (const a of (dep.assets || [])) {
+        const brand = BY_TICKER.get(a.ticker);
+        if (brand) { is(brand, a.assetId); is(brand, a.bitcoinLink); }
       }
-    } catch {}
-    _ethFamilyIds = s;
-  }
-  return _ethFamilyIds.has(String(assetIdHex).toLowerCase().replace(/^0x/, ''));
+    }
+  } catch {}
+  try { is('tac', CANONICAL_TAC_ASSET_ID_HEX); } catch {}
+  try { is('cbtc', CBTC_ZK_ASSET_ID_HEX); } catch {}
+  return found;
 }
 
 function _dayOneLogoHtml(assetIdHex, ticker, sizePx) {
   const img = (src, alt) => `<img src="${src}" alt="${alt}" style="width:${sizePx}px;height:${sizePx}px;border-radius:50%;border:1px solid var(--ink);object-fit:contain;background:#fff;flex-shrink:0;">`;
-  const tk = String(ticker || '').toUpperCase();
-  if (typeof TETH_LOGO_DATA_URI !== 'undefined' && (_isEthFamilyAsset(assetIdHex) || tk === 'CETH' || tk === 'TETH')) return img(TETH_LOGO_DATA_URI, 'ETH');
-  if (tk === 'CBTC' || tk === 'TACBTC' || tk === 'BTC') return img(CBTC_LOGO_DATA_URI, 'cBTC');
-  if (tk === 'CUSD' || tk === 'USD') return img(CUSD_LOGO_DATA_URI, 'cUSD');
-  if (tk === 'TAC' || tk === 'CTAC') return img('tac-logo.png', 'TAC');
+  // An asset with an id wears the logo its id earns and no other: an etch that names itself TAC, cBTC or tETH is a look-alike, not the thing.
+  // Only a caller with no id to give (a row that has just a name) is read by its ticker, as before.
+  let brand;
+  if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(String(assetIdHex || ''))) brand = _brandOfAssetId(assetIdHex);
+  else {
+    const tk = String(ticker || '').toUpperCase();
+    brand = tk === 'CETH' || tk === 'TETH' ? 'eth' : tk === 'CBTC' || tk === 'TACBTC' || tk === 'BTC' ? 'cbtc' : tk === 'CUSD' || tk === 'USD' ? 'cusd' : tk === 'TAC' || tk === 'CTAC' ? 'tac' : null;
+  }
+  if (brand === 'eth' && typeof TETH_LOGO_DATA_URI !== 'undefined') return img(TETH_LOGO_DATA_URI, 'ETH');
+  if (brand === 'cbtc') return img(CBTC_LOGO_DATA_URI, 'cBTC');
+  if (brand === 'cusd') return img(CUSD_LOGO_DATA_URI, 'cUSD');
+  if (brand === 'tac') return img('tac-logo.png', 'TAC');
   return null;
 }
 
@@ -63413,6 +63424,7 @@ export {
   parseAirdropCSV, mergeAirdropRows, computeAirdropCommitment,
   airdropLeafHash, buildAirdropMerkle, airdropMerkleProof, verifyAirdropMerkleProof,
   buildAirdropClaimMsg, verifyAirdropClaimSig, recoverEthAddrFromSig,
+  assetImageFallback, _dayOneLogoHtml,
   wallet,
   btcWallet, ethWallet, extWallet, prfWallet, setActiveWalletMode, getActiveWalletMode, clearActiveWalletMode,
   atomicOfferReview, thorchainQuoteProblem,
