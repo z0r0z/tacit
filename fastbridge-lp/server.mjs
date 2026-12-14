@@ -309,7 +309,7 @@ else if (ropts) {
     const srEnv = String(process.env.FB_LP_STUCK_RECYCLE || '').trim().toLowerCase();
     if (srEnv && !['on', 'off'].includes(srEnv)) { console.error('FB_LP_STUCK_RECYCLE must be on or off'); process.exit(1); }
     const srCfg = C.stuckRecycle && typeof C.stuckRecycle === 'object' ? C.stuckRecycle : {};
-    const srOn = srEnv ? srEnv === 'on' : (C.stuckRecycle !== false && srCfg.enabled !== false);
+    const srOn = srEnv ? srEnv === 'on' : srCfg.enabled === true;   // opt-in: nothing is moved unless the operator turns it on
     if (srOn) {
       const srCpfp = srCfg.cpfp === false ? { enabled: false } : { ...(srCfg.cpfp || {}) };
       const srReserve = srCpfp.enabled === false ? 0 : (srCfg.bumpReserveSats ?? 15000);
