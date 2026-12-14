@@ -47,6 +47,25 @@ pub trait GuestIo {
     }
 }
 
+/// Reads `n` items with `read`, where `n` is a COUNT THE PROVER WROTE into the stream. The vector grows as items arrive and
+/// its first allocation is capped, so a count of billions with no data behind it dies at the first missing item (a stream
+/// underrun) instead of asking the allocator for `n` slots up front.
+pub fn read_each<T>(n: u32, mut read: impl FnMut() -> T) -> Vec<T> {
+    let mut out = Vec::with_capacity(first_reservation(n));
+    for _ in 0..n {
+        out.push(read());
+    }
+    out
+}
+
+/// How many slots `read_each` reserves before it has read anything for a declared count `n`.
+pub fn first_reservation(n: u32) -> usize {
+    (n as usize).min(READ_EACH_PREALLOC)
+}
+
+/// The most slots `read_each` reserves before any item has been read.
+pub const READ_EACH_PREALLOC: usize = 4096;
+
 /// Builds a stream. Every method appends exactly one item (a path appends 32).
 #[derive(Default, Clone, Debug)]
 pub struct StreamWriter {
@@ -176,6 +195,39 @@ mod tests {
         let mut w = StreamWriter::new();
         w.bytes(&[0; 31]);
         StreamReader::new(w.items).r32();
+    }
+
+    #[test]
+    #[should_panic(expected = "underrun")]
+    fn a_huge_declared_count_with_no_data_underruns_instead_of_allocating() {
+        // a count of 4 billion records, one record's worth of data: the reader must fail at the missing record, not
+        // reserve four billion slots first
+        let mut w = StreamWriter::new();
+        w.u32(u32::MAX).u8(1);
+        let mut r = StreamReader::new(w.items);
+        let n = r.u32();
+        let _ = read_each(n, || r.u8());
+    }
+
+    #[test]
+    fn a_declared_count_never_sets_the_first_reservation() {
+        assert_eq!(first_reservation(0), 0);
+        assert_eq!(first_reservation(10), 10);
+        assert_eq!(first_reservation(u32::MAX), READ_EACH_PREALLOC);
+    }
+
+    #[test]
+    fn read_each_reads_in_order_and_caps_only_the_first_reservation() {
+        let mut w = StreamWriter::new();
+        let total = READ_EACH_PREALLOC as u32 + 10;
+        for i in 0..total {
+            w.u32(i);
+        }
+        let mut r = StreamReader::new(w.items);
+        let v = read_each(total, || r.u32());
+        assert_eq!(v.len() as u32, total);
+        assert_eq!(v[total as usize - 1], total - 1);
+        r.finish();
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! failure mode, exactly as in the v1 guests.
 
 use crate::gate_scan::{admit_gate_eth_proof, gate_chain_binding, GateScan};
-use crate::gate_stream::GuestIo;
+use crate::gate_stream::{read_each, GuestIo};
 use crate::{
     bitcoin, bridge_burn_id, btc_note_leaf, btc_note_leaf_bound, from_affine_xy, scan_tx_spends, utxo_membership,
     verify_cxfer_conservation, LiveUtxoSet, Point, BURN_SOURCE_REFLECTED,
@@ -96,11 +96,10 @@ pub fn read_prior_state<I: GuestIo>(io: &mut I) -> GateScan {
     let spent_root = io.r32();
     let spent_count = io.u64();
     let n_live = io.u32();
-    let mut live_quints: Vec<([u8; 32], [u8; 32], [u8; 32], [u8; 32], u8)> = Vec::with_capacity(n_live as usize);
-    for _ in 0..n_live {
+    let live_quints: Vec<([u8; 32], [u8; 32], [u8; 32], [u8; 32], u8)> = read_each(n_live, || {
         let (a, b, c, d) = (io.r32(), io.r32(), io.r32(), io.r32());
-        live_quints.push((a, b, c, d, io.u8()));
-    }
+        (a, b, c, d, io.u8())
+    });
     let live = LiveUtxoSet::from_sorted_tagged(live_quints).expect("handed live UTXO set not sorted/unique");
     let burn_root = io.r32();
     let burn_count = io.u64();
@@ -150,7 +149,7 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
     // contract pins them to the canonical relay, forcing the whole batch to be canonical Bitcoin.
     let anchor_height = io.u64();
     let num_headers = io.u32();
-    let headers: Vec<Vec<u8>> = (0..num_headers).map(|_| io.bytes()).collect();
+    let headers: Vec<Vec<u8>> = read_each(num_headers, || io.bytes());
     assert!(num_headers > 0, "reflection batch needs >=1 header to anchor");
     let refs: Vec<&[u8]> = headers.iter().map(|h| h.as_slice()).collect();
     let tip_hash = bitcoin::verify_header_chain(&refs).expect("invalid Bitcoin header chain");
@@ -162,7 +161,7 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
     for block_index in 0..(num_headers as usize) {
         let merkle_root = bitcoin::extract_merkle_root(&headers[block_index]);
         let n_tx = io.u32();
-        let txs: Vec<Vec<u8>> = (0..n_tx).map(|_| io.bytes()).collect();
+        let txs: Vec<Vec<u8>> = read_each(n_tx, || io.bytes());
         // Completeness: the provided txs ARE the whole block (their txid merkle root equals the header's), so no tx,
         // hence no spend of a tracked note, can be silently omitted.
         let txids: Vec<[u8; 32]> =

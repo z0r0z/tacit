@@ -16,6 +16,7 @@
 //! commitment, so the opener (the burner, or whoever the burner told) supplies `(total_units, blinding)`. A cross-out
 //! minted note has zero blinding; after a 0x39 transfer it is arbitrary.
 
+use crate::gate_stream::read_each;
 use crate::{
     bridge_burn_id, btc_note_leaf, btc_note_leaf_bound, from_affine_xy, keccak_merkle_verify, kn, pedersen_commit_xy,
     utxo_membership, BURN_SOURCE_REFLECTED,
@@ -226,7 +227,7 @@ pub fn run_mint<I: crate::gate_stream::GuestIo>(io: &mut I) -> Vec<u8> {
     let burn_root = io.r32();
     let pool_root = io.r32();
     let n = io.u32();
-    let ws: Vec<MintWitness> = (0..n).map(|_| read_mint_witness(io)).collect();
+    let ws: Vec<MintWitness> = read_each(n, || read_mint_witness(io));
     let minted = verify_mints(&chain_binding, &burn_root, &pool_root, &ws).expect("mint batch verifies");
     encode_mint_pv(&chain_binding, &burn_root, &pool_root, &minted)
 }
