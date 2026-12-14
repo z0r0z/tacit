@@ -1069,6 +1069,80 @@ contract TacitBlocksV2AdversarialTest is Test {
         assertGt(refunded, 0, "an entry no block took reached the freeze, or this test proves nothing");
     }
 
+    /// The chain frozen on a state whose pools the test knows, one owner bound, the binding settled: the steps of `test_reach` up to the
+    /// exits (the hash checks of an exit are the mock's, which passes every opening and witness).
+    function _frozenAndBound() internal returns (bytes32 owner) {
+        h.deposit(0, 0, 1000, 3, 2); // shares exactly worth the amount: no overpay, so the block's pool word is the plain sum
+        h.force(0, 0, 0, 100);
+        AdvHandler.LandArgs memory x;
+        x.reach = 1;
+        x.takes = 1 << 8; // the block takes the pending ETH deposit: the pool the exits will draw on
+        h.land(x);
+        assertGe(chain.inChain(bytes32(uint256(1))), 100, "the ETH pool holds the deposit");
+        x.takes = 0;
+        h.force(0, 0, 0, 100);
+        h.warp(35 days);
+        x.stateMode = 1;
+        x.skip = 5;
+        x.back = 0;
+        h.land(x);
+        h.force(0, 0, 0, 100);
+        h.commit(0, 0, 0);
+        h.warp(35 days);
+        h.freeze(1);
+        assertTrue(chain.frozen(), "frozen");
+        h.bind(0, 0, 0);
+        assertEq(h.binds(), 1, "bound");
+        h.warp(35 days);
+        owner = h.hasher().ownerOf(bytes32(uint256(1)), bytes32(uint256(1)));
+    }
+
+    function _note(uint256 asset, uint256 value, uint256 position) internal pure returns (TacitBlocksV2.ExodusNote memory n) {
+        n.asset = bytes32(asset);
+        n.value = value;
+        n.position = position;
+    }
+
+    /// The exits of an asset never pay more than its pool's worth (M14: a mutant that drops the bound check and the running total). A
+    /// frozen state with entries no block took, an asset whose pool is known, and notes whose shares are worth 60% of the pool each:
+    /// the first pays, a second (in the same call or the next) is refused `Insolvent`, the running total `exodusTaken` is what was
+    /// paid, and `inChain` is what is left.
+    function test_exodus_exits_never_exceed_the_pool() public {
+        bytes32 owner = _frozenAndBound();
+        assertGt(chain.queued(), chain.queueDone(), "entries no block took stand at the freeze");
+        uint256 a;
+        uint64 pool;
+        uint64 shares;
+        for (a = 1; a <= 4; ++a) {
+            (pool, shares) = chain.pools(bytes32(a));
+            if (pool >= 100) break;
+        }
+        assertLe(a, 4, "an asset with a pool to exit from");
+        uint256 v = a == 1 || a == 4 ? 1e5 : 1e8;
+        // a note's units: value x (pool + V) / (shares + V); pick the value whose units are 60% of the pool
+        uint256 value = uint256(pool) * 6 / 10 * (uint256(shares) + v) / (uint256(pool) + v) + 1;
+        uint256 units = value * (uint256(pool) + v) / (uint256(shares) + v);
+        assertGt(units * 2, pool, "two such notes are more than the pool");
+        assertLe(units, pool, "one such note is not");
+        // two in one call: the second takes more than is left, and the whole call is refused
+        TacitBlocksV2.ExodusNote[] memory two = new TacitBlocksV2.ExodusNote[](2);
+        two[0] = _note(a, value, 0);
+        two[1] = _note(a, value, 1);
+        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
+        chain.exit(owner, two);
+        assertEq(chain.exodusTaken(bytes32(a)), 0, "a refused call took nothing");
+        // one, then the other in a call of its own
+        TacitBlocksV2.ExodusNote[] memory one = new TacitBlocksV2.ExodusNote[](1);
+        one[0] = _note(a, value, 0);
+        chain.exit(owner, one);
+        assertEq(chain.exodusTaken(bytes32(a)), units, "the running total is what the first exit took");
+        assertEq(chain.inChain(bytes32(a)), uint256(pool) - units, "inChain is what is left of the pool");
+        one[0] = _note(a, value, 1);
+        vm.expectRevert(TacitBlocksV2.Insolvent.selector);
+        chain.exit(owner, one);
+        assertEq(chain.exodusTaken(bytes32(a)), units);
+    }
+
     /// How far the runs reached (printed with -vv on the last run's afterInvariant).
     function afterInvariant() public {
         emit log_named_uint("lands", h.lands());
