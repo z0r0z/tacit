@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Test} from "forge-std/Test.sol";
+import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
+import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {BridgeGate, IGateSP1Verifier, IGateRelay} from "../src/BridgeGate.sol";
+import {FlagVerifier, MockToken} from "./PoolV2Mocks.sol";
+import {ERC20} from "solady/tokens/ERC20.sol";
+
+/// A token that charges 1% on every transfer once `fee` is switched on (a listed token can start doing this later).
+contract SwitchableFeeToken is ERC20 {
+    bool public fee;
+
+    function name() public pure override returns (string memory) {
+        return "Sw";
+    }
+
+    function symbol() public pure override returns (string memory) {
+        return "SW";
+    }
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function setFee(bool f) external {
+        fee = f;
+    }
+
+    function _afterTokenTransfer(address from, address to, uint256 amount) internal override {
+        if (fee && from != address(0) && to != address(0) && amount >= 100) _burn(to, amount / 100);
+    }
+}
+
+/// Accepts any proof unless told to refuse; remembers which program key it was asked about.
+contract MockSP1 is IGateSP1Verifier {
+    bool public refuse;
+    bytes32 public lastKey;
+
+    function setRefuse(bool r) external {
+        refuse = r;
+    }
+
+    function verifyProof(bytes32 key, bytes calldata, bytes calldata) external view override {
+        require(!refuse, "bad proof");
+        key; // silence unused
+    }
+}
+
+/// A linear canonical chain: block i's parent is block i-1; tip() is the last one.
+contract MockGateRelay is IGateRelay {
+    bytes32[] public chain;
+
+    constructor(uint256 n) {
+        for (uint256 i; i < n; ++i) {
+            chain.push(keccak256(abi.encode("btc", i)));
+        }
+    }
+
+    function at(uint256 i) external view returns (bytes32) {
+        return chain[i];
+    }
+
+    function tip() external view override returns (bytes32) {
+        return chain[chain.length - 1];
+    }
+
+    function blockParent(bytes32 h) external view override returns (bytes32) {
+        for (uint256 i = 1; i < chain.length; ++i) {
+            if (chain[i] == h) return chain[i - 1];
+        }
+        return bytes32(0);
+    }
+}
+
+contract BridgeGateTest is Test {
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34;
+    uint256 constant TXBTC = 5;
+    uint256 constant UNIT = 1e10;
+    uint256 constant CONF = 6;
+    bytes32 constant RELAY_KEY = keccak256("relay-vkey");
+    bytes32 constant MINT_KEY = keccak256("mint-vkey");
+    bytes32 constant GENESIS_DIGEST = keccak256("genesis");
+    bytes32 constant DEST = keccak256("bitcoin-note-leaf");
+
+    Poseidon2Hasher hasher;
+    FlagVerifier verifier;
+    ShieldedPoolV2 pool;
+    MockToken token;
+    MockSP1 sp1;
+    MockGateRelay relay;
+    BridgeGate gate;
+    address alice = makeAddr("alice");
+    address relayer = makeAddr("relayer");
+    bytes32 ethId;
+    bytes32 tokId;
+
+    function setUp() public {
+        hasher = new Poseidon2Hasher();
+        verifier = new FlagVerifier();
+        token = new MockToken();
+        ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(token), UNIT);
+        pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
+        sp1 = new MockSP1();
+        relay = new MockGateRelay(40);
+        // genesis anchor = block 10; the matured anchor is tip - CONF = block 33
+        gate = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST);
+        ethId = gate.list(address(0));
+        tokId = gate.list(address(token));
+        vm.deal(alice, 100 ether);
+        token.mint(alice, 1000 ether);
+        vm.startPrank(alice);
+        pool.shield{value: 5 ether}(ETH, 5e8, 42, "");
+        token.approve(address(pool), type(uint256).max);
+        pool.shield(TXBTC, 5e8, 43, "");
+        vm.stopPrank();
+    }
+
+    // ───────── helpers ─────────
+
+    function _tx(uint256 asset, uint256 nf, uint64 units, bytes32 dest)
+        internal
+        view
+        returns (ShieldedPoolV2.Transaction memory t)
+    {
+        t.root = pool.root();
+        t.asset = asset;
+        t.nf = [nf, uint256(0)];
+        t.recipient = address(gate);
+        t.caller = address(gate);
+        t.exit = units;
+        t.exitData = abi.encode(dest);
+    }
+
+    function _out(uint256 asset, uint256 nf, uint64 units) internal returns (bytes32 claimId) {
+        vm.prank(alice);
+        claimId = gate.crossOut(_tx(asset, nf, units, DEST));
+    }
+
+    function _reflection(bytes32 prior, bytes32 prev, bytes32 tip, uint64 height, uint64 count)
+        internal
+        view
+        returns (BridgeGate.ReflectionPV memory r)
+    {
+        r.chainBinding = gate.CHAIN_BINDING();
+        r.priorDigest = prior;
+        r.newDigest = keccak256(abi.encode("digest", height));
+        r.bitcoinPrevHash = prev;
+        r.bitcoinTipHash = tip;
+        r.bitcoinHeight = height;
+        r.bitcoinPoolRoot = keccak256("pool-root");
+        r.bitcoinBurnRoot = keccak256("burn-root");
+        r.crossOutCount = count;
+    }
+
+    function _attest(uint64 count) internal {
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, count);
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    function _mint(bytes32 bridgeId, bytes32 burnId, uint64 unitsOut, uint64 fee, uint256 inner)
+        internal
+        view
+        returns (BridgeGate.Mint memory m)
+    {
+        m = BridgeGate.Mint(bridgeId, burnId, unitsOut, fee, inner);
+    }
+
+    function _mintPV(BridgeGate.Mint[] memory ms) internal view returns (bytes memory) {
+        return abi.encode(
+            BridgeGate.MintPV(1, gate.CHAIN_BINDING(), keccak256("burn-root"), keccak256("pool-root"), ms)
+        );
+    }
+
+    function _one(BridgeGate.Mint memory m) internal pure returns (BridgeGate.Mint[] memory ms) {
+        ms = new BridgeGate.Mint[](1);
+        ms[0] = m;
+    }
+
+    function _memos(uint256 n) internal pure returns (bytes[] memory b) {
+        b = new bytes[](n);
+    }
+
+    // ───────── listing ─────────
+
+    function test_listScopedId() public view {
+        assertEq(
+            ethId, sha256(abi.encodePacked("tacit-evm-token-v2", uint64(block.chainid), address(gate), address(0)))
+        );
+        assertEq(tokId, gate.bridgeIdFor(address(token)));
+        assertTrue(ethId != tokId);
+        assertEq(gate.poolAssetOf(ethId), ETH);
+        assertEq(gate.bridgeIdOf(TXBTC), tokId);
+    }
+
+    function test_listIsIdempotentAndNeedsAPoolAsset() public {
+        assertEq(gate.list(address(token)), tokId);
+        vm.expectRevert(BridgeGate.NotPoolAsset.selector);
+        gate.list(address(0xdead));
+    }
+
+    function test_idsDifferPerGate() public {
+        BridgeGate other =
+            new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST);
+        assertTrue(other.bridgeIdFor(address(0)) != gate.bridgeIdFor(address(0)));
+    }
+
+    // ───────── crossOut ─────────
+
+    function test_crossOutEth() public {
+        bytes32 claimId = _out(ETH, 11, 1e8);
+        assertEq(claimId, keccak256(abi.encodePacked(uint16(1), DEST, uint256(11), ethId)));
+        assertEq(address(gate).balance, 1 ether);
+        assertEq(gate.escrowUnits(ethId), 1e8);
+        assertEq(pool.held(ETH), 4e8);
+        assertEq(gate.crossOutCommitment(claimId), DEST);
+        assertEq(gate.crossOutUnits(claimId), 1e8);
+        assertEq(gate.crossOutAt(0), claimId);
+        assertEq(gate.crossOutCount(), 1);
+    }
+
+    function test_crossOutToken() public {
+        bytes32 claimId = _out(TXBTC, 12, 2e8);
+        assertEq(token.balanceOf(address(gate)), 2 ether);
+        assertEq(gate.escrowUnits(tokId), 2e8);
+        assertEq(gate.crossOutUnits(claimId), 2e8);
+    }
+
+    function test_crossOutEmitsEvent() public {
+        bytes32 claimId = keccak256(abi.encodePacked(uint16(1), DEST, uint256(11), ethId));
+        vm.expectEmit(address(gate));
+        emit BridgeGate.CrossOutRecorded(claimId, DEST, ethId, 1e8);
+        _out(ETH, 11, 1e8);
+    }
+
+    function test_crossOutRefusals() public {
+        ShieldedPoolV2.Transaction memory t;
+
+        t = _tx(ETH, 11, 1e8, DEST);
+        t.recipient = alice;
+        vm.expectRevert(BridgeGate.NotForThisGate.selector);
+        gate.crossOut(t);
+        t = _tx(ETH, 11, 1e8, DEST);
+        t.caller = address(0);
+        vm.expectRevert(BridgeGate.NotForThisGate.selector);
+        gate.crossOut(t);
+        t = _tx(ETH, 11, 0, DEST);
+        vm.expectRevert(BridgeGate.ZeroUnits.selector);
+        gate.crossOut(t);
+        t = _tx(ETH, 11, 1e8, DEST);
+        t.exitData = bytes.concat(t.exitData, hex"00");
+        vm.expectRevert(BridgeGate.BadDestination.selector);
+        gate.crossOut(t);
+        t = _tx(ETH, 11, 1e8, bytes32(0));
+        vm.expectRevert(BridgeGate.BadDestination.selector);
+        gate.crossOut(t);
+    }
+
+    function test_crossOutUnlistedAssetReverts() public {
+        // a second token the pool lists but nobody listed on the gate
+        MockToken t2 = new MockToken();
+        uint256 asset = pool.register(address(t2));
+        ShieldedPoolV2.Transaction memory t = _tx(asset, 11, 1, DEST);
+        vm.expectRevert(BridgeGate.NotListed.selector);
+        gate.crossOut(t);
+    }
+
+    function test_crossOutReplayAndBadProofRevert() public {
+        _out(ETH, 11, 1e8);
+        ShieldedPoolV2.Transaction memory t = _tx(ETH, 11, 1e8, DEST);
+        vm.expectRevert(ShieldedPoolV2.Spent.selector);
+        gate.crossOut(t);
+        verifier.set(false);
+        t = _tx(ETH, 13, 1e8, DEST);
+        vm.expectRevert(ShieldedPoolV2.InvalidProof.selector);
+        gate.crossOut(t);
+    }
+
+    function test_destinationIsBoundByTheProofNotTheSubmitter() public {
+        // exitData is hashed into the pool's extHash, so a submitter who changes the destination changes the hash the
+        // proof covered; with the real verifier that proof would fail. Here we check the gate reads the destination
+        // ONLY from exitData (there is no separate argument to swap).
+        ShieldedPoolV2.Transaction memory t = _tx(ETH, 11, 1e8, DEST);
+        bytes32 expect = keccak256(abi.encodePacked(uint16(1), DEST, uint256(11), ethId));
+        assertEq(gate.crossOut(t), expect);
+    }
+
+    function test_storageLayoutIsPinned() public {
+        bytes32 claimId = _out(ETH, 11, 1e8);
+        // slots 0..3: crossOutCommitment, crossOutUnits, crossOutAt, crossOutCount
+        assertEq(vm.load(address(gate), keccak256(abi.encode(claimId, uint256(0)))), DEST);
+        assertEq(uint256(vm.load(address(gate), keccak256(abi.encode(claimId, uint256(1))))), 1e8);
+        assertEq(vm.load(address(gate), keccak256(abi.encode(uint256(0), uint256(2)))), claimId);
+        assertEq(uint256(vm.load(address(gate), bytes32(uint256(3)))), 1);
+    }
+
+    function test_crossOutRefusesATokenThatBecameLossy() public {
+        SwitchableFeeToken sw = new SwitchableFeeToken();
+        uint256 asset = pool.register(address(sw));
+        gate.list(address(sw));
+        sw.mint(alice, 10 ether);
+        vm.startPrank(alice);
+        sw.approve(address(pool), type(uint256).max);
+        pool.shield(asset, 1e8, 99, ""); // fee off: arrives whole
+        vm.stopPrank();
+        sw.setFee(true);
+        ShieldedPoolV2.Transaction memory t = _tx(asset, 31, 1e8, DEST);
+        vm.expectRevert(BridgeGate.ShortArrival.selector);
+        gate.crossOut(t);
+        assertEq(gate.crossOutCount(), 0);
+        assertFalse(pool.spent(31)); // the revert rolled the pool spend back: the note is not lost
+    }
+
+    function test_onlyThePoolMaySendEth() public {
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        (bool ok,) = address(gate).call{value: 1}("");
+        assertFalse(ok);
+    }
+
+    // ───────── attestReflection ─────────
+
+    function test_attest() public {
+        _attest(0);
+        assertEq(gate.lastReflectionBlockHash(), relay.at(33));
+        assertEq(gate.lastRelayHeight(), 100);
+        assertTrue(gate.knownBitcoinRoot(keccak256("pool-root")));
+        assertEq(gate.knownBitcoinBurnRoot(), keccak256("burn-root"));
+        assertEq(gate.knownReflectionDigest(), keccak256(abi.encode("digest", uint64(100))));
+    }
+
+    function test_attestAcceptsAnAncestorOfTheMaturedAnchor() public {
+        BridgeGate.ReflectionPV memory r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(20), 100, 0);
+        gate.attestReflection(abi.encode(r), "");
+        assertEq(gate.lastReflectionBlockHash(), relay.at(20));
+    }
+
+    function test_attestRefusals() public {
+        BridgeGate.ReflectionPV memory r;
+
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        r.chainBinding = bytes32(uint256(1));
+        vm.expectRevert(BridgeGate.ChainMismatch.selector);
+        gate.attestReflection(abi.encode(r), "");
+
+        r = _reflection(bytes32(uint256(7)), relay.at(10), relay.at(33), 100, 0);
+        vm.expectRevert(BridgeGate.StaleReflectionDigest.selector);
+        gate.attestReflection(abi.encode(r), "");
+
+        r = _reflection(GENESIS_DIGEST, relay.at(11), relay.at(33), 100, 0); // prev is not the last tip
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(36), 100, 0); // above the matured anchor (not buried)
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+
+        r = _reflection(GENESIS_DIGEST, relay.at(10), keccak256("orphan"), 100, 0); // not on the canonical chain
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        gate.attestReflection(abi.encode(r), "");
+
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 1); // a cross-out the reflection has not folded
+        vm.expectRevert(BridgeGate.CrossOutCountMismatch.selector);
+        gate.attestReflection(abi.encode(r), "");
+
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        r.bitcoinBurnRoot = 0;
+        vm.expectRevert(BridgeGate.ZeroRoot.selector);
+        gate.attestReflection(abi.encode(r), "");
+
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        sp1.setRefuse(true);
+        vm.expectRevert("bad proof");
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    function test_attestCannotRollBackHeightOrReplay() public {
+        _attest(0);
+        BridgeGate.ReflectionPV memory r = _reflection(
+            gate.knownReflectionDigest(), relay.at(33), relay.at(33), 99, 0
+        );
+        vm.expectRevert(BridgeGate.StaleRelayProof.selector);
+        gate.attestReflection(abi.encode(r), "");
+        // the same batch again: its prior digest is no longer current
+        r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
+        vm.expectRevert(BridgeGate.StaleReflectionDigest.selector);
+        gate.attestReflection(abi.encode(r), "");
+    }
+
+    // ───────── bridgeMint ─────────
+
+    function test_roundTripEth() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        uint64 before = uint64(pool.nextIndex());
+        uint256 heldBefore = pool.held(ETH);
+        bytes memory pv = _mintPV(_one(_mint(ethId, keccak256("burn-1"), 6e7, 1e6, 777)));
+        vm.prank(relayer);
+        gate.bridgeMint(pv, "", _memos(1));
+        assertEq(gate.escrowUnits(ethId), 1e8 - 6e7 - 1e6);
+        assertEq(pool.held(ETH), heldBefore + 6e7);
+        assertEq(pool.nextIndex(), before + 2); // a shield inserts a leaf and an empty sibling
+        assertEq(relayer.balance, 1e6 * UNIT);
+        assertEq(address(gate).balance, (1e8 - 6e7 - 1e6) * UNIT + 0);
+        assertTrue(gate.minted(keccak256("burn-1")));
+    }
+
+    function test_roundTripToken() public {
+        _out(TXBTC, 12, 2e8);
+        _attest(1);
+        bytes memory pv = _mintPV(_one(_mint(tokId, keccak256("burn-2"), 2e8, 0, 778)));
+        gate.bridgeMint(pv, "", _memos(1));
+        assertEq(gate.escrowUnits(tokId), 0);
+        assertEq(token.balanceOf(address(gate)), 0);
+        assertEq(pool.held(TXBTC), 5e8); // the exit left the pool and the mint put it back
+        assertEq(token.allowance(address(gate), address(pool)), 0);
+    }
+
+    function test_mintCannotExceedEscrow() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        bytes memory pv = _mintPV(_one(_mint(ethId, keccak256("burn-3"), 1e8, 1, 779))); // 1e8 + fee 1 > 1e8
+        vm.expectRevert(BridgeGate.InsufficientEscrow.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // a different asset with no escrow at all
+        pv = _mintPV(_one(_mint(tokId, keccak256("burn-4"), 1, 0, 779)));
+        vm.expectRevert(BridgeGate.InsufficientEscrow.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+    }
+
+    function test_oneMintPerBurn() public {
+        _out(ETH, 11, 2e8);
+        _attest(1);
+        bytes memory pv = _mintPV(_one(_mint(ethId, keccak256("burn-5"), 1e8, 0, 780)));
+        gate.bridgeMint(pv, "", _memos(1));
+        vm.expectRevert(BridgeGate.AlreadyMinted.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // the same burn twice in one batch
+        BridgeGate.Mint[] memory ms = new BridgeGate.Mint[](2);
+        ms[0] = _mint(ethId, keccak256("burn-6"), 1e7, 0, 781);
+        ms[1] = _mint(ethId, keccak256("burn-6"), 1e7, 0, 782);
+        bytes memory pv2 = _mintPV(ms);
+        vm.expectRevert(BridgeGate.AlreadyMinted.selector);
+        gate.bridgeMint(pv2, "", _memos(2));
+    }
+
+    function test_mintRefusals() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        BridgeGate.Mint memory m = _mint(ethId, keccak256("burn-7"), 1e7, 0, 783);
+        bytes memory good = _mintPV(_one(m));
+
+        // wrong chain binding
+        bytes memory pv = abi.encode(
+            BridgeGate.MintPV(1, bytes32(uint256(1)), keccak256("burn-root"), keccak256("pool-root"), _one(m))
+        );
+        vm.expectRevert(BridgeGate.ChainMismatch.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // stale burn root
+        pv = abi.encode(BridgeGate.MintPV(1, gate.CHAIN_BINDING(), keccak256("old"), keccak256("pool-root"), _one(m)));
+        vm.expectRevert(BridgeGate.StaleBurnRoot.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // pool root never attested
+        pv = abi.encode(
+            BridgeGate.MintPV(1, gate.CHAIN_BINDING(), keccak256("burn-root"), keccak256("other"), _one(m))
+        );
+        vm.expectRevert(BridgeGate.UnknownPoolRoot.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // wrong version
+        pv = abi.encode(
+            BridgeGate.MintPV(2, gate.CHAIN_BINDING(), keccak256("burn-root"), keccak256("pool-root"), _one(m))
+        );
+        vm.expectRevert(BridgeGate.BadVersion.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // memo count must match
+        vm.expectRevert(BridgeGate.BadMemos.selector);
+        gate.bridgeMint(good, "", _memos(0));
+        // zero units / unlisted asset
+        pv = _mintPV(_one(_mint(ethId, keccak256("burn-8"), 0, 0, 784)));
+        vm.expectRevert(BridgeGate.ZeroUnits.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        pv = _mintPV(_one(_mint(keccak256("nope"), keccak256("burn-9"), 1, 0, 785)));
+        vm.expectRevert(BridgeGate.NotListed.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // an inner that is not a field element is refused by the pool
+        pv = _mintPV(_one(_mint(ethId, keccak256("burn-10"), 1e7, 0, pool.R())));
+        vm.expectRevert(ShieldedPoolV2.NotField.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        // bad proof
+        sp1.setRefuse(true);
+        vm.expectRevert("bad proof");
+        gate.bridgeMint(good, "", _memos(1));
+        sp1.setRefuse(false);
+        gate.bridgeMint(good, "", _memos(1)); // and the untouched proof still works
+    }
+
+    function test_failedMintLeavesNoTrace() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        bytes32 burn = keccak256("burn-11");
+        bytes memory pv = _mintPV(_one(_mint(ethId, burn, 1e7, 0, pool.R())));
+        vm.expectRevert(ShieldedPoolV2.NotField.selector);
+        gate.bridgeMint(pv, "", _memos(1));
+        assertFalse(gate.minted(burn)); // the revert undid the one-mint mark
+        assertEq(gate.escrowUnits(ethId), 1e8);
+    }
+
+    function test_escrowSolvencyAcrossManyOperations() public {
+        _out(ETH, 11, 3e8);
+        _out(ETH, 12, 1e8);
+        _attest(2);
+        BridgeGate.Mint[] memory ms = new BridgeGate.Mint[](2);
+        ms[0] = _mint(ethId, keccak256("a"), 1e8, 5e5, 801);
+        ms[1] = _mint(ethId, keccak256("b"), 2e8, 0, 802);
+        bytes memory pv = _mintPV(ms);
+        vm.prank(relayer);
+        gate.bridgeMint(pv, "", _memos(2));
+        // value held = escrow units * unit (ETH): the gate can always cover what remains
+        assertEq(address(gate).balance, gate.escrowUnits(ethId) * UNIT);
+        assertEq(gate.escrowUnits(ethId), 4e8 - 3e8 - 5e5);
+    }
+}
