@@ -132,6 +132,14 @@ contract TacitBlocksV2 {
     /// @notice The least ETH (wei, a whole number of value units) a forced entry escrows (`force`): paid to whoever lands the block
     ///         that takes the entry, so a spend nobody wants to serve still pays the leader that must. Fixed at deployment; zero for none.
     uint256 public immutable FORCE_FEE;
+    /// @notice The gas a landing spends to carry one forced entry of the largest size (MAX_FORCED_LEN bytes of calldata at 35.4 gas a
+    ///         byte: the EIP-7623 floor's 40 for a nonzero byte, about 37 for the mix of a real landing's lists, less a margin for the
+    ///         zero bytes a payload has): `force` asks for this much gas at the block's base fee, so the escrow follows the price
+    ///         of the work it pays for. A constant, not governed.
+    uint256 internal constant FORCE_FEE_GAS = 4_500_000;
+    /// @notice The most `force` asks to escrow however high the base fee goes (0.01 ether, a multiple of UNIT): the emergency door
+    ///         is never priced out of reach by a gas spike. At least FORCE_FEE (the constructor checks). A constant, not governed.
+    uint256 internal constant FORCE_FEE_CAP = 0.01 ether;
     /// @notice The most gas a payout made as a block lands may spend in the receiver (`land`): a receiver that needs more is credited
     ///         instead (`owed`, `withdraw`).
     uint256 public constant PUSH_GAS = 10_000;
@@ -484,7 +492,7 @@ contract TacitBlocksV2 {
         uint256 minForcedLen,
         uint256 forceFee
     ) {
-        if (forceFee % UNIT != 0 || forceFee / UNIT > type(uint56).max) revert BadValue();
+        if (forceFee % UNIT != 0 || forceFee > FORCE_FEE_CAP) revert BadValue();
         FORCE_FEE = forceFee;
         uint256 n = verifiers_.length;
         if (n == 0 || n > 4) revert BadVerifierSet();
@@ -905,14 +913,26 @@ contract TacitBlocksV2 {
             if (p.forced > queueDone) revert DepositQueued();
             p.forced = uint56(i + 1);
         }
-        // the escrow: at least FORCE_FEE, whole value units, held for whoever lands the block that takes this entry
-        if (msg.value < FORCE_FEE || msg.value % UNIT != 0 || msg.value / UNIT > type(uint56).max) revert BadValue();
+        // the escrow: at least `forceFeeNow()`, whole value units (at most uint56 of them), held for whoever lands the block that takes this entry
+        if (msg.value < forceFeeNow() || msg.value % UNIT != 0 || msg.value / UNIT > type(uint56).max) revert BadValue();
         uint256 fee = msg.value / UNIT;
         if (fee != 0) forcedEscrow += uint64(fee);
         forcedAt[i] = block.timestamp | (fee << 40) | (uint256(uint160(msg.sender)) << 96);
         queueHash[i + 1] = sha256(abi.encodePacked(QUEUE_DOMAIN, queueHash[i], sha256(payload)));
         queued = uint64(i + 1);
         emit Forced(i, msg.sender, payload);
+    }
+
+    /// @notice The least ETH `force` escrows now (wei): FORCE_FEE_GAS at this block's base fee, at least FORCE_FEE and at most
+    ///         FORCE_FEE_CAP, rounded up to a whole value unit. A wallet quotes it (and adds some for the base fee's next move: any
+    ///         more is escrowed whole, and goes to whoever lands the block that takes the entry).
+    function forceFeeNow() public view returns (uint256 fee) {
+        unchecked {
+            // no overflow: the product is taken only under the cap, and the sum under the cap plus a unit
+            fee = block.basefee;
+            fee = fee > FORCE_FEE_CAP / FORCE_FEE_GAS ? FORCE_FEE_CAP : (fee * FORCE_FEE_GAS + UNIT - 1) / UNIT * UNIT;
+        }
+        if (fee < FORCE_FEE) fee = FORCE_FEE;
     }
 
     /// @notice When queue entry `i` was posted.

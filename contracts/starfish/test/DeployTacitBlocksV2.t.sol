@@ -435,6 +435,7 @@ contract DeployTacitBlocksV2Test is Test {
         c.forceFee = 0.001 ether;
         DeployTacitBlocksV2.Deployed memory dep = d.deploy(c);
         assertEq(dep.chain.FORCE_FEE(), 0.001 ether, "the chain holds the fee");
+        assertEq(dep.chain.forceFeeNow(), 0.001 ether, "at a base fee near zero the floor is what force asks");
         d.verifyDeployment(c, dep);
         DeployTacitBlocksV2.Config memory bad = _copy(c);
         bad.forceFee = 0.002 ether;

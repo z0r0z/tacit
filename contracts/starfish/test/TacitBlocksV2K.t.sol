@@ -347,6 +347,119 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 1);
     }
 
+    function test_theConstructorRefusesAFloorAboveTheCap() public {
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(v0), address(v1));
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0.01 ether + 1e10);
+        // the cap itself is a fine floor
+        new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, 10 minutes, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0.01 ether);
+    }
+
+    /// What `forceFeeNow` must be for a base fee, worked out in the open: gas times base fee, at least the floor, at most the cap,
+    /// rounded up to a value unit.
+    function _least(uint256 basefee) internal pure returns (uint256) {
+        uint256 raw = basefee > uint256(0.01 ether) / 4_500_000 ? 0.01 ether : basefee * 4_500_000;
+        if (raw < FEE) raw = FEE;
+        return (raw + 1e10 - 1) / 1e10 * 1e10;
+    }
+
+    function test_theLeastEscrowFollowsTheBaseFee() public {
+        TacitBlocksV2 c = _feeChain();
+        // at low gas it is the floor
+        vm.fee(0);
+        assertEq(c.forceFeeNow(), FEE);
+        vm.fee(0.08 gwei); // 4.5M gas at 0.08 gwei is 0.00036 ether, under the floor
+        assertEq(c.forceFeeNow(), FEE);
+        vm.fee(0.2 gwei); // exactly the floor: 4.5M x 0.2 gwei = 0.0009 ether, still under
+        assertEq(c.forceFeeNow(), FEE);
+        // above it, gas times the base fee
+        vm.fee(1 gwei);
+        assertEq(c.forceFeeNow(), 4_500_000 * 1 gwei);
+        assertEq(c.forceFeeNow(), 0.0045 ether);
+        vm.fee(2 gwei);
+        assertEq(c.forceFeeNow(), 0.009 ether);
+        // rounded up to a whole value unit
+        vm.fee(1_000_000_007);
+        assertEq(4_500_000 * uint256(1_000_000_007), 4_500_000_031_500_000);
+        assertEq(c.forceFeeNow(), 4_500_010_000_000_000);
+        // at the cap and past it, however absurd
+        vm.fee(10 gwei);
+        assertEq(c.forceFeeNow(), 0.01 ether);
+        vm.fee(2_222_222_222); // the largest base fee whose product is under the cap: it rounds up to the cap exactly
+        assertEq(c.forceFeeNow(), 0.01 ether);
+        vm.fee(2_222_222_221);
+        assertEq(c.forceFeeNow(), _least(2_222_222_221));
+        assertLt(c.forceFeeNow(), 0.01 ether + 1);
+        vm.fee(type(uint64).max);
+        assertEq(c.forceFeeNow(), 0.01 ether);
+        vm.fee(type(uint64).max - 1); // the largest the cheat code takes: no overflow
+        assertEq(c.forceFeeNow(), 0.01 ether);
+    }
+
+    function testFuzz_theLeastEscrowIsAlwaysBetweenTheFloorAndTheCapInWholeUnits(uint64 basefee) public {
+        TacitBlocksV2 c = _feeChain();
+        vm.fee(basefee);
+        uint256 f = c.forceFeeNow();
+        assertEq(f, _least(basefee));
+        assertGe(f, FEE);
+        assertLe(f, 0.01 ether);
+        assertEq(f % 1e10, 0);
+        assertLe(f / 1e10, type(uint56).max);
+    }
+
+    function test_forceNeedsTheLeastEscrowOfTheDay() public {
+        TacitBlocksV2 c = _feeChain();
+        vm.startPrank(alice);
+        vm.fee(1 gwei);
+        uint256 least = c.forceFeeNow();
+        assertEq(least, 0.0045 ether);
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        c.force{value: FEE}(_entry(1)); // the floor no longer covers it
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        c.force{value: least - 1e10}(_entry(1)); // one unit short
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        c.force{value: least + 1}(_entry(1)); // not a whole unit
+        c.force{value: least}(_entry(1));
+        c.force{value: least + 5e10}(_entry(2)); // more is escrowed whole
+        assertEq(c.forcedFee(0) * 1e10, least);
+        assertEq(c.forcedFee(1) * 1e10, least + 5e10);
+        // when the base fee falls back, the floor is enough again
+        vm.fee(0);
+        c.force{value: FEE}(_entry(3));
+        // at an absurd base fee the cap is all it asks
+        vm.fee(type(uint64).max);
+        vm.expectRevert(TacitBlocksV2.BadValue.selector);
+        c.force{value: 0.01 ether - 1e10}(_entry(4));
+        c.force{value: 0.01 ether}(_entry(4));
+        vm.stopPrank();
+        assertEq(uint256(c.forcedEscrow()) * 1e10, least + least + 5e10 + FEE + 0.01 ether);
+        assertEq(address(c).balance, least + least + 5e10 + FEE + 0.01 ether);
+    }
+
+    /// Sixteen entries posted as the base fee moves, each at the least of its day: the block that takes them all is paid every escrow,
+    /// once, and nothing stays in the chain.
+    function test_aLandingOfManyEntriesPaysTheEscrowsTheyWerePostedWith() public {
+        TacitBlocksV2 c = _feeChain();
+        uint256 total;
+        for (uint256 i; i < 16; ++i) {
+            vm.fee(i * 0.4 gwei); // 0 up to 6 gwei: floor, then rising, then the cap
+            uint256 least = c.forceFeeNow();
+            total += least;
+            vm.prank(alice);
+            c.force{value: least}(_entry(i + 1));
+        }
+        assertEq(uint256(c.forcedEscrow()) * 1e10, total);
+        Blk memory b = _still();
+        b.feeTo = carol;
+        vm.fee(0);
+        c.land(_words(b), _proofs(), _lists(b));
+        assertEq(c.queueDone(), 16);
+        assertEq(carol.balance, total, "every escrow is paid, once");
+        assertEq(c.forcedEscrow(), 0);
+        assertEq(address(c).balance, 0);
+    }
+
     /// The block that takes the entries is paid their escrow, to whom its tips go (word 12), and not to whoever sent the landing: a
     /// copy of it takes nothing.
     function test_theLanderOfTheBlockThatTakesTheEntriesIsPaidTheirEscrow() public {

@@ -290,6 +290,7 @@ contract DeployTacitBlocksV2 is Script {
         require(c.minForcedLen >= 32_768 && c.minForcedLen <= 98_304, "MIN_FORCED_LEN: a junk entry must pay for its bytes, a real spend (112 KB and up) must fit");
         // what a forced entry escrows for the leader that must take it is fixed for good: low enough that forcing a spend stays within
         // a user's reach (the chain's constructor refuses a fee that is not whole value units)
+        // the chain's FORCE_FEE_CAP is 0.01 ether too (its constructor refuses a floor above it): the escrow `force` asks follows the base fee between the two
         require(c.forceFee <= 0.01 ether, "FORCE_FEE: above what forcing a spend should cost");
         if (block.chainid == 1) {
             // `config()` is not the only way in: a direct `deploy(c)` takes the same canonical inputs, pins and code pins
