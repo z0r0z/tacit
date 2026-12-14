@@ -5,6 +5,10 @@ out = "out"
 cache_path = "cache"
 libs = []
 solc = "0.8.37"
+# pinned like contracts/poolv2: no opcode newer than Prague, and no metadata hash, so the bytecode is a function of the source alone
+evm_version = "prague"
+bytecode_hash = "none"
+cbor_metadata = false
 optimizer = true
 optimizer_runs = 200
 via_ir = true
