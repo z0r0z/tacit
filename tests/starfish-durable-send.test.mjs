@@ -120,6 +120,20 @@ if (process.argv[2] === 'worker') {
   test('consumed nonce without known receipt fails closed', async () => fixture(async f => {
     await f.go(); f.result('pending'); f.used('0x1'); await assert.rejects(f.go('land:new'), /nonce consumed/); assert.equal(f.sends(), 1);
   }));
+  test('nonceTaken with a delayed settlement receipt resumes without another broadcast', async () => fixture(async f => {
+    // The chain count can advance before the RPC serves our own receipt.
+    f.result('pending'); f.used('0x1');
+    const intent = 'settlement:proof:0';
+    await assert.rejects(f.go(intent, { giveUpWhenNonceTaken: true, bumpEvery: 60 }),
+      e => e.transactionPending === true && /nonce consumed/.test(e.message));
+    const saved = f.store.load();
+    assert.equal(saved.receipt, undefined);
+    assert.equal(saved.attempts.length, 1);
+    await assert.rejects(f.go('land:new'), e => e.transactionPending === true);
+    f.result('success');
+    assert.equal((await f.go(intent)).transactionHash, saved.attempts[0].hash);
+    assert.equal(f.sends(), 1);
+  }));
   test('lost receipt after reorg reopens journal and only rebroadcasts original', async () => fixture(async f => {
     await f.go(); const raw = f.store.load().attempts[0].raw; f.result('pending');
     await assert.rejects(f.go(), e => e.transactionPending); assert.equal(f.store.load().receipt, undefined);

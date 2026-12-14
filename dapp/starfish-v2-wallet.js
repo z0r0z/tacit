@@ -455,6 +455,11 @@ async function waitReceipt(recordOrId, options = {}) {
       tell('retrying', { ...record, receipt: r });
       try {
         const reposted = await postV2Spend(record.payload, record.announce);
+        if (reposted?.status === 'landed') {
+          if (short) pendingDrop(short, id);
+          tell('landed', { ...record, receipt: reposted });
+          return reposted;
+        }
         const nextId = statusId(reposted?.id) || id;
         if (short && nextId !== id) pendingDrop(short, id);
         record.id = id = nextId;
@@ -494,6 +499,11 @@ async function reconcilePending(wallet, options = {}) {
       options.onStage?.('retrying', record);
       try {
         const reposted = await postV2Spend(record.payload, record.announce);
+        if (reposted?.status === 'landed') {
+          pendingDrop(short, record.id);
+          options.onStage?.('landed', { ...record, receipt: reposted });
+          continue;
+        }
         const nextId = statusId(reposted?.id) || record.id;
         if (nextId !== record.id) pendingDrop(short, record.id);
         pendingPut(short, pendingInfo({ ...record, id: nextId }, reposted));
@@ -565,6 +575,23 @@ async function verifyBlocks(blocks) {
     if (deps.some((x) => x.length !== 128) || await listHash(4, deps.length, concat(new Uint8Array(0), ...deps)) !== pvWord(pv, 7)) fail('deposits');
   }
 }
+// Positive evidence only. Remember inputs from blocks checked against Published
+// logs, scoped to this wallet instance. An incomplete scan cannot rule out a spend.
+const scannedInputs = new WeakMap();
+function scannedSpend(wallet, p) {
+  const seen = scannedInputs.get(wallet);
+  if (!seen) return false;
+  // Forced header (anchor, asset, flags), optional deposit (shares, amount, body),
+  // then public words 3 and 4 hold the two input nullifiers.
+  const deposit = p[64] & 1, at = 65 + (deposit ? 48 : 0);
+  if (p.length < at + 10 * 32) return false;
+  if (deposit && seen.has('deposit:' + hex(p.subarray(81, 113)))) return true;
+  return [3, 4].some(i => {
+    const nf = p.subarray(at + i * 32, at + (i + 1) * 32);
+    return nf.some(Boolean) && seen.has(hex(nf));
+  });
+}
+
 // Every block is fetched and checked against the chain BEFORE the wallet takes any of them: a failed check leaves the wallet as it was
 // (counters are the only thing the page saves, and nothing is saved after a failed scan).
 async function scanWallet(wallet) {
@@ -589,6 +616,11 @@ async function scanWallet(wallet) {
     const nullifiers = concat(...(b.nullifiers || []).map((x) => bytes(x)));
     const deposits = concat(...(b.deposits || []).map((x) => bytes(x)));
     wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
+    if (!scannedInputs.has(wallet)) scannedInputs.set(wallet, new Set());
+    const seen = scannedInputs.get(wallet);
+    for (let i = 0; i < nullifiers.length; i += 32) seen.add(hex(nullifiers.subarray(i, i + 32)));
+    // A published deposit record is asset, shares, body, amount (four words).
+    for (let i = 0; i < deposits.length; i += 128) seen.add('deposit:' + hex(deposits.subarray(i + 64, i + 96)));
   }
   const pending = await v2Fetch('/deposits').catch(() => null);
   for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
@@ -789,7 +821,13 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const feeUnits = checkFee(terms, asset, fee, value, options);
   const typed = /^0x[0-9a-f]{40}$/i.test(raw);
   if (typed) checkTypedAddress(raw);
-  await confirmSpend(options, { kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw, exit: typed });
+  await confirmSpend(options, {
+    kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
+    recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
+    exit: typed,
+    // Quote only this exit. The address may also collect an earlier refund.
+    ...(typed ? { exitProceeds: String(terms.paidOut(shares)) } : {}),
+  });
   if (typed) {
     const spent = wallet.exit(terms, bytes(raw, 20), shares, fee);
     saveCounters(wallet, wallet.shortAddress());
@@ -812,12 +850,30 @@ async function reclaim(wallet, id) {
   const data = `0x${SEL.reclaim}${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`;
   return { txHash: await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a v2 deposit' }) };
 }
-async function force(wallet, payload) {
-  const p = payload instanceof Uint8Array ? payload : bytes(payload);
+async function force(wallet, payload, { confirmAnyway, refusal } = {}) {
+  const p = bytes(payload);
   checkForcedFits(p);
-  // the node's check is advisory: with the node down the forced entry is still sent (the escape hatch must not depend on the node)
-  let checked = {};
-  try { checked = (await postV2Forced(hex(p))) || {}; } catch (e) { checked = { nodeCheck: 'failed', nodeError: e?.message || String(e) }; }
+  const checkInputs = () => {
+    if (scannedSpend(wallet, p)) throw new Error('The wallet verified that an input was already spent. No transaction was sent.');
+  };
+  checkInputs();
+  // A node can lag or refuse a valid spend. Its opinion alone cannot veto forcing.
+  let checked;
+  try {
+    checked = (await postV2Forced(hex(p))) || {};
+  } catch (e) {
+    checked = e?.status === 400
+      ? { status: 'refused', error: e.nodeReason }
+      : { nodeCheck: 'failed', nodeError: e?.message || String(e) };
+  }
+  if (checked.status === 'refused' || refusal) {
+    const reason = String(checked.error || refusal || 'The node gave no reason.').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 240);
+    if (typeof confirmAnyway !== 'function' || await confirmAnyway(reason) !== true) {
+      throw new Error('The node refused the spend. No transaction was sent.');
+    }
+  }
+  // A balance refresh can finish while the user is reading the warning.
+  checkInputs();
   const c = configuredContracts();
   const txHash = await sendTx({ to: c.chain, data: forcedData(p), value: 0n, label: 'Post forced v2 spend' });
   return { ...checked, txHash };
@@ -869,20 +925,60 @@ function adapter(root) {
     shortAddress: async () => (await use()).shortAddress(),
     // a Move deposit box is kept per asset and handed out again until the user asks for a new one: a second press does not burn another index
     newBox: async (asset, fresh = false) => {
-      const w = await use(), key = `tacit-v2-box:${w.shortAddress()}:${Number(asset)}`, kept = storageGet(key);
-      if (kept && !fresh && /^0x[0-9a-f]{40}$/i.test(kept)) return kept;
-      const b = hex(w.newBox(Number(asset))); saveCounters(w, w.shortAddress()); storageSet(key, b); return b;
+      const w = await use(), id = Number(asset), short = w.shortAddress(), key = `tacit-v2-box:${short}:${id}`;
+      // Do not hand out an address when its recovery record cannot be read, written and read back.
+      let storage;
+      const unavailable = () => new Error('This browser could not save the migration address. No new address was provided. Enable browser storage and try again.');
+      const put = (k, value) => { storage.setItem(k, value); if (storage.getItem(k) !== value) throw unavailable(); };
+      try {
+        storage = globalThis.localStorage;
+        if (!storage?.getItem || !storage?.setItem) throw unavailable();
+        // Recover the shared box counter from every asset record, including a prior interrupted write.
+        const cached = new Map();
+        let nextBox = Number(w.counters()[1]);
+        for (const a of V2_ASSETS) {
+          const raw = storage.getItem(`tacit-v2-box:${short}:${a.id}`);
+          cached.set(a.id, raw);
+          if (!raw || /^0x[0-9a-f]{40}$/i.test(raw)) continue;
+          const r = JSON.parse(raw);
+          if (r?.v !== 1 || r.asset !== a.id || !Number.isSafeInteger(r.index) || r.index < 0
+            || r.index >= 0xffffffff || r.address !== hex(w.boxAt(r.index, a.id))) throw unavailable();
+          nextBox = Math.max(nextBox, r.index + 1);
+        }
+        w.restoreCounters(w.counters()[0], nextBox);
+        const kept = cached.get(id);
+        if (kept && !fresh) {
+          // Preserve old cached addresses; never silently replace an address a user may already have funded.
+          if (/^0x[0-9a-f]{40}$/i.test(kept)) return kept;
+          const record = JSON.parse(kept);
+          if (record?.v !== 1 || record.asset !== id || !Number.isSafeInteger(record.index) || record.index < 0
+            || record.index >= 0xffffffff || record.address !== hex(w.boxAt(record.index, id))) throw unavailable();
+          const c = w.counters();
+          w.restoreCounters(c[0], Math.max(Number(c[1]), record.index + 1));
+          const next = w.counters();
+          put(countersKey(short), JSON.stringify([String(next[0]), String(next[1])]));
+          return record.address;
+        }
+        const index = Number(w.counters()[1]);
+        if (index >= 0xffffffff) throw unavailable();
+        const address = hex(w.newBox(id));
+        // Record first: if interrupted before the counter write, reload can recover the counter from this index.
+        put(key, JSON.stringify({ v: 1, asset: id, index, address }));
+        const c = w.counters();
+        put(countersKey(short), JSON.stringify([String(c[0]), String(c[1])]));
+        return address;
+      } catch { throw unavailable(); }
     },
     balances: async () => balances(await use()),
     notes: async () => json((await use()).notes()),
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
-    pending: async () => { const w = await use(); return reconcilePending(w).catch(() => pendingRead(w.shortAddress())); },
+    pending: async ({ onStage } = {}) => { const w = await use(); return reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress())); },
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
     // goes, and the spend, if it lands after all, is read from the blocks as any other
     clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
     pendingIncoming: async () => pendingIncoming(await use()),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
-    force: async (payload) => force(await use(), payload),
+    force: async (payload, options) => force(await use(), payload, options),
     reclaim: async (id) => reclaim(await use(), id),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
@@ -898,7 +994,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, sendFailureText, pendingRead, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   return { forRoot(root) { const k = keyOf(root); if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };

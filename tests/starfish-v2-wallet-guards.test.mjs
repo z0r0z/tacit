@@ -16,7 +16,7 @@ function log(b = block) {
   root.copy(pv, 96);
   lh(1, 1, Buffer.concat([leaf, sha(Buffer.concat([Buffer.from('tacit-v2-memo'), memo]))])).copy(pv, 128);
   lh(2, 2, Buffer.concat(nfs)).copy(pv, 160);
-  lh(4, 0, Buffer.alloc(0)).copy(pv, 224);
+  lh(4, b.deposits.length, Buffer.concat(b.deposits.map(d => Buffer.from(d.slice(2), 'hex')))).copy(pv, 224);
   const data = Buffer.concat([Buffer.from(word(64), 'hex'), Buffer.alloc(32), Buffer.from(word(pv.length), 'hex'), pv]);
   return { topics: [T.PUBLISHED_TOPIC, '0x' + word(b.height)], data: hex(data) };
 }
@@ -83,5 +83,126 @@ assert.match(T.exodusCoverage().warnings.join(' '), /Pinned deployment/, 'a chan
   assert.throws(() => T.checkTypedAddress(bad), /bad checksum/);
   await assert.rejects(T.confirmSpend({ confirm: async () => false }, {}), /Nothing was sent/);
   await T.confirmSpend({ confirm: async () => true }, {});
+}
+
+
+// A second restart or another node has no receipt. Reposting the signed bytes can
+// immediately resolve the payment. Do not mark it queued again or post it twice.
+{
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const oldFetch = globalThis.fetch, oldCfg = globalThis.__tacitV2;
+  const short = 'test-replay', key = 'tacit-v2-pending:' + short;
+  const record = { id: 'ab', short, kind: 'send', payload: '0x1234' };
+  const saved = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: k => saved.get(k), setItem: (k, v) => saved.set(k, v),
+  } });
+  globalThis.__tacitV2 = { node: 'http://127.0.0.1:1' };
+  try {
+    for (const poll of [true, false]) {
+      saved.set(key, JSON.stringify([record]));
+      const calls = [], stages = [];
+      const receipt = { id: 'ab', status: 'landed', matched: 'effects', height: 6 };
+      globalThis.fetch = async (url, init) => {
+        const path = new URL(url).pathname;
+        calls.push(path);
+        if (path === '/receipt/ab') return { ok: false, status: 404 };
+        assert.deepEqual(JSON.parse(init.body), { payload: record.payload });
+        return { ok: true, json: async () => receipt };
+      };
+      const options = { timeoutMs: 0, onStage: (stage) => stages.push(stage) };
+      if (poll) assert.deepEqual(await T.waitReceipt({ ...record }, options), receipt);
+      else assert.deepEqual(await T.reconcilePending({ shortAddress: () => short }, options), []);
+      assert.deepEqual(calls, ['/receipt/ab', '/spend']);
+      assert.deepEqual(stages, ['retrying', 'landed']);
+      assert.deepEqual(T.pendingRead(short), []);
+    }
+  } finally {
+    globalThis.fetch = oldFetch;
+    globalThis.__tacitV2 = oldCfg;
+    if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
+    else delete globalThis.localStorage;
+  }
+}
+
+// A refusal without explicit confirmation must never open the transaction prompt.
+// An unavailable node must not prevent a direct queue submission.
+{
+  const old = globalThis.fetch, oldCfg = globalThis.__tacitV2;
+  const sent = [];
+  T.configure({ sendTx: async tx => { sent.push(tx); return '0x' + 'ab'.repeat(32); }, contracts: { chain } });
+  globalThis.__tacitV2 = { node: 'http://127.0.0.1:1' };
+  try {
+    const force = () => T.force(null, new Uint8Array(40));
+    for (const [status, body] of [
+      [400, { error: 'a note it spends, or its deposit, is spent' }],
+      [400, { error: 'the proof does not verify' }],
+      [200, { status: 'refused' }],
+    ]) {
+      globalThis.fetch = async () => Response.json(body, { status });
+      await assert.rejects(force, /refused/i);
+      assert.equal(sent.length, 0);
+    }
+    for (const status of [502, 503, 429]) {
+      globalThis.fetch = async () => Response.json({ error: 'unavailable' }, { status });
+      assert.equal((await force()).nodeCheck, 'failed');
+    }
+    assert.equal(sent.length, 3);
+    globalThis.fetch = async () => Response.json({ hash: '0x01' });
+    assert.equal((await force()).hash, '0x01');
+    assert.equal(sent.length, 4);
+
+    const wallet = { height: () => 2, scan() {} };
+    const record = Buffer.alloc(128);
+    record.fill(7, 64, 96);
+    const published = { ...block, deposits: [hex(record)] };
+    cfgWith([log(published)]);
+    const unknown = 'the spend names a note root no block ended at';
+    let reason = unknown;
+    globalThis.fetch = async url => {
+      const path = new URL(url).pathname;
+      if (path === '/state') return Response.json({ height: 3 });
+      if (path === '/blocks') return Response.json({ blocks: [published] });
+      if (path === '/forced') return Response.json({ error: reason }, { status: 400 });
+      return Response.json({});
+    };
+    await T.scanWallet(wallet);
+    const payload = new Uint8Array(65 + 10 * 32);
+    payload.fill(3, 65 + 96, 65 + 128);
+    const prompts = [];
+    const confirmAnyway = why => { prompts.push(why); return true; };
+    await assert.rejects(T.force(wallet, payload, { confirmAnyway: () => false }), /No transaction/);
+    assert.equal(sent.length, 4);
+    await T.force(wallet, payload, { confirmAnyway });
+    assert.deepEqual(prompts, [unknown]);
+    assert.equal(sent.length, 5);
+    reason = 'a note it spends, or its deposit, is spent';
+    await T.force(wallet, payload, { confirmAnyway });
+    assert.deepEqual(prompts, [unknown, reason]);
+    assert.equal(sent.length, 6);
+
+    payload.set(nfs[0], 65 + 128);
+    await assert.rejects(T.force(wallet, payload, { confirmAnyway }), /wallet verified/);
+    const late = { height: () => 2, scan() {} };
+    await assert.rejects(T.force(late, payload, { confirmAnyway: async () => {
+      await T.scanWallet(late);
+      return true;
+    } }), /wallet verified/);
+    const deposit = new Uint8Array(113 + 10 * 32);
+    deposit[64] = 1;
+    deposit.fill(7, 81, 113);
+    await assert.rejects(T.force(wallet, deposit, { confirmAnyway }), /wallet verified/);
+    assert.equal(prompts.length, 2);
+    assert.equal(sent.length, 6);
+    globalThis.fetch = async () => { throw new Error('offline'); };
+    await assert.rejects(T.force(wallet, payload, { confirmAnyway }), /wallet verified/);
+    await assert.rejects(T.force(null, payload, { refusal: reason, confirmAnyway: () => false }), /No transaction/);
+    assert.equal(sent.length, 6);
+    assert.equal((await force()).nodeCheck, 'failed');
+    assert.equal(sent.length, 7);
+  } finally {
+    globalThis.fetch = old;
+    globalThis.__tacitV2 = oldCfg;
+  }
 }
 console.log('starfish v2 wallet guards: ok');

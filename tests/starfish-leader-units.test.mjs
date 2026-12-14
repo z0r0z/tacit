@@ -553,7 +553,7 @@ assert.equal(sent.length, 0);
   await settle({ rpc: h.rpc, send: h.send, from: '0xme', verifier: VER, calls: streamCalls, verified: h.verified, stillOnTop: async () => true });
   assert.deepEqual(h.mine, ALL, 'still on top: the whole settlement');
   // the leader asks the chain's state against the block's parent state before every call
-  assert.match(readFileSync(fileURLToPath(new URL('../starfish-leader/leader.mjs', import.meta.url)), 'utf8'), /stillOnTop: async \(\) => \(await one\('state'\)\) === wordOf\(pv, 0\)/, 'landHeld hands settle the chain-state check');
+  assert.match(readFileSync(fileURLToPath(new URL('../starfish-leader/leader.mjs', import.meta.url)), 'utf8'), /stillOnTop: \(\) => settlementStillCurrent\(rpc, BLOCKS, height, wordOf\(pv, 0\)\)/, 'landHeld hands settle the chain-state check');
   // a node a block behind: after each mined call the node is waited for to read that call's block before the next call is run
   e = new Entry(); h = harness(e);
   const trace = []; let polls = 0;

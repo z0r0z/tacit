@@ -105,6 +105,7 @@ import { bytesOf, hexOf, calldata, calldataOf, decode, returned, topic, eventArg
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { exitsIn, movesIn, splitKey } from './exits.mjs';
 import { proveBoth, zirenLand, zirenDigest, stopAll, proverEnv } from './provers.mjs';
+import { settlementStillCurrent } from './settlement-state.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
 import { peerOrigins, mirrorSpends, pullSpends } from './mirror.mjs';
 import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from './fees.mjs';
@@ -195,7 +196,7 @@ let txLock = Promise.resolve();
 const withTxLock = (fn) => { const r = txLock.then(async () => { await recoverTransaction({ rpc, store: transactions, chainId, from: me }); return fn(); }); txLock = r.catch(() => {}); return r; };
 // (a call not mined is no longer silent: each 90 s it waits, a line names its nonce; and a failed read of its receipt is looked at again, never a reason to sign it twice)
 const stalled = (s) => log({ txStalled: { nonce: s.nonce, secs: s.secs, hashes: s.hashes.length }, ...(s.readError ? { receiptReadError: s.readError } : {}) });
-const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, keepPolling: true, onStall: stalled }));
+const send = (to, data) => withTxLock(() => sendTx(rpc, KEY, to, data, { chainId, giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled }));
 // (within the lock: the hash leg's settlement and the landing, one after another with consecutive nonces)
 // A consumed nonce without a known receipt now requires reconciliation, including when the V1 leader shares this key.
 const sendJournaled = (to, data, { gas = null, intent } = {}) => sendDurable(rpc, KEY, to, data, { store: transactions, intent, chainId, gas, giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled });
@@ -424,7 +425,7 @@ async function chainViews() {
 async function inStep() {
   const [h, s] = await Promise.all([one('height'), one('state')]);
   const st = await node('GET', '/state');
-  if (st.height === Number(h) && st.state === s) { diverged = 0; return true; }
+  if (st.height === Number(h) && st.state === s) { diverged = 0; return st; }
   if (st.height < Number(h)) {
     // (the node is behind the contract: nothing is built until it has the blocks, and the leader says so, not nothing)
     if (Date.now() - behindAt > 60_000) { behindAt = Date.now(); log({ nodeBehind: { node: st.height, chain: Number(h) }, waiting: 'the node takes in the contract\'s blocks first' }); }
@@ -530,7 +531,10 @@ const payOut = async (key) => {
   // (an ETH payout runs the recipient's code, within the contract's stipend)
   const est = num(await rpc.call('eth_estimateGas', [{ from: me, to: BLOCKS, data: hexOf(data) }]));
   if (est > PAYOUT_GAS) throw new Error(`its payout takes ${est} gas, more than PAYOUT_GAS (${PAYOUT_GAS})`);
-  return (await withTxLock(() => sendTx(rpc, KEY, BLOCKS, data, { chainId, gas: payoutGas(est, { floor: PAYOUT_GAS_FLOOR, cap: PAYOUT_GAS }) }))).transactionHash;
+  // (the V1 leader sends from this key too and is not behind this lock: when it takes this call's nonce the call can never be mined, and the wait for it
+  // would hold the lock, and every settlement queued behind it, for minutes. `giveUpWhenNonceTaken` throws `nonceTaken` within seconds, the lock is
+  // released, and the ledger tries the payout again at the next nonce soon)
+  return (await withTxLock(() => sendTx(rpc, KEY, BLOCKS, data, { chainId, gas: payoutGas(est, { floor: PAYOUT_GAS_FLOOR, cap: PAYOUT_GAS }), giveUpWhenNonceTaken: true, keepPolling: true, onStall: stalled }))).transactionHash;
 };
 const ANNOUNCE = env.ANNOUNCE_EXITS !== '0';
 const ANNOUNCE_FILE = join(ARCHIVE, 'announce-book.json');
@@ -673,13 +677,14 @@ const skipDeposits = new Set();
 let firstSeen = null, lowGasAt = 0, gateAt = 0, waitingSaid = '', again = false, capsGiven = '';
 async function step() {
   await sync();
-  if (!(await inStep())) return;
+  const synced = await inStep();
+  if (!synced) return;
   await payExits();
   if (!restored) { restored = true; log({ restored: await node('POST', '/restore', {}).catch((e) => ({ error: said(e) })) }); }
   await refreshFee().catch((e) => log({ feeNotQuoted: said(e) }));
   // a block already proven is landed before any other is built
   if (held) {
-    if (held.height === nodeHeight + 1 && (await one('state')) === wordOf(held.pv, 0)) return landHeld();
+    if (held.height === synced.height + 1 && synced.state === wordOf(held.pv, 0)) return landHeld();
     log({ heldLetGo: held.height, why: 'the chain has moved past the state it was built on' });
     dropHeld(held);
   }
@@ -833,7 +838,11 @@ async function landHeld() {
   const landProofs = ZIREN_LAND ? ['0x', proofs[1]] : proofs;
   const letGo = () => { dropHeld(h); return null; };
   const receipt = await withTxLock(async () => {
-    if ((await one('state')) !== wordOf(pv, 0)) { log({ stale: height, waiting: 'another block landed while this one was proven' }); return letGo(); }
+    // A single read can lag. Pay nothing on a mismatch and let the next synced step check the held parent.
+    if ((await one('state')) !== wordOf(pv, 0)) {
+      log({ heldDeferred: height, waiting: 'the contract state differs from the proven parent' });
+      return null;
+    }
     // what `land` would refuse is found before the hash leg's landing step is paid for, and again right before `land`: a deposit gone while the
     // block was proven, whose turn it is, the block's time, the queue it reaches, and a proof another leg refuses
     const proven = await depositsGone(built.lists, (await latestTime()) + LAND_SLACK);
@@ -854,7 +863,7 @@ async function landHeld() {
           command: ZIREN_LAND, proof: proofs[0], publicValues: pv, verifier: zirenVerifier, dir: PROVE_DIR, height, timeoutMs: ZIREN_LAND_MS, env: PROVER_ENV,
           // (before each call is paid for the block must still be the next one: the verifier does not know the chain, so its calls go on succeeding for a
           // block another leader landed in front of this one)
-          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h), stillOnTop: async () => (await one('state')) === wordOf(pv, 0) }),
+          builtin: () => settle({ rpc, send: sendNow, from: me, verifier: zirenVerifier, calls: h.calls, log, verified, progress: h.progress, onProgress: () => keepHeld(h), stillOnTop: () => settlementStillCurrent(rpc, BLOCKS, height, wordOf(pv, 0)) }),
           verified,
         });
       } catch (e) {
