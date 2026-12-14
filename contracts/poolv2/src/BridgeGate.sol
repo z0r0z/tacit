@@ -11,6 +11,7 @@ interface IGateSP1Verifier {
 interface IGateRelay {
     function tip() external view returns (bytes32);
     function blockParent(bytes32 blockHash) external view returns (bytes32);
+    function blockHeight(bytes32 blockHash) external view returns (uint256);
 }
 
 /// @title BridgeGate
@@ -28,8 +29,8 @@ interface IGateRelay {
 ///
 ///         `attestReflection` advances the Bitcoin state the mints are proven against: an SP1 proof from the relay
 ///         guest, chained digest to digest, anchored to the header relay's canonical chain `REFLECTION_CONFIRMATIONS`
-///         deep. KNOWN GAP versus v1: no checkpoint recovery for a lane more than REFLECTION_MAX_LAG blocks behind
-///         (v1's `advanceAncestry`); such a lane halts here. Do not deploy before that is decided.
+///         deep. A lane that falls more than REFLECTION_MAX_LAG blocks behind recovers through
+///         `advanceReflectionAncestry` (ported from v1's `advanceAncestry`), so a lagging lane never halts for good.
 contract BridgeGate {
     using SafeTransferLib for address;
 
@@ -62,6 +63,15 @@ contract BridgeGate {
         bytes32 bitcoinBurnRoot; // must equal knownBitcoinBurnRoot
         bytes32 bitcoinPoolRoot; // must be a known pool root
         Mint[] mints;
+    }
+
+    /// A canonical block a lagging reflection may anchor a batch tip to instead of the matured relay anchor, the
+    /// matured anchor it was walked from, and the walk in progress toward the next one (`advanceReflectionAncestry`).
+    struct Ancestry {
+        bytes32 checkpoint;
+        bytes32 anchor;
+        bytes32 cursor;
+        bytes32 cursorAnchor;
     }
 
     // ─────────────────────────── constants ───────────────────────────
@@ -106,6 +116,7 @@ contract BridgeGate {
     bytes32 public knownReflectionDigest;
     bytes32 public lastReflectionBlockHash;
     uint64 public lastRelayHeight;
+    Ancestry public ancestry;
 
     bool transient _locked;
 
@@ -249,24 +260,101 @@ contract BridgeGate {
         emit ReflectionAttested(r.newDigest, r.bitcoinHeight, r.bitcoinTipHash);
     }
 
-    /// Continuity (`prev` is exactly the last attested tip) and canonicality + maturity (`tip` is the relay's tip walked
-    /// back REFLECTION_CONFIRMATIONS, or an ancestor of it within REFLECTION_MAX_LAG).
+    /// Anchors a reflection batch to canonical Bitcoin. Two independent gates:
+    ///   * CONTINUITY: `prev` must equal the last attested tip EXACTLY. This is the append-only cursor: no skipping,
+    ///     reordering or replay.
+    ///   * CANONICALITY + MATURITY: `tip` must be the matured relay anchor (the relay tip walked back
+    ///     REFLECTION_CONFIRMATIONS) or an ancestor of it within REFLECTION_MAX_LAG, so only the relay's own fork
+    ///     choice decides which chain is canonical and every folded effect is buried. A lane further behind
+    ///     anchors to the recovery checkpoint instead (see `advanceReflectionAncestry`).
     function _anchor(bytes32 prev, bytes32 tip) internal view {
         if (prev != lastReflectionBlockHash || tip == 0) revert UnanchoredReflection();
-        bytes32 matured = HEADER_RELAY.tip();
+        bytes32 matured = _maturedAnchor();
+        bytes32 checkpoint = ancestry.checkpoint;
+        if (checkpoint == 0) {
+            if (_isAnchorOrAncestor(tip, matured)) return;
+            revert UnanchoredReflection();
+        }
+        // With a checkpoint set, heights pick the one walk that can succeed, so a recovering attest never pays for
+        // a bounded walk that was always going to miss.
+        uint256 hMatured = HEADER_RELAY.blockHeight(matured);
+        uint256 hTip = HEADER_RELAY.blockHeight(tip);
+        if (hTip == 0) revert UnanchoredReflection();
+        if (_within(hTip, hMatured)) {
+            if (_isAnchorOrAncestor(tip, matured)) return;
+            revert UnanchoredReflection();
+        }
+        bytes32 anchor = ancestry.anchor;
+        if (
+            _within(hTip, HEADER_RELAY.blockHeight(checkpoint)) && _within(HEADER_RELAY.blockHeight(anchor), hMatured)
+                && _isAnchorOrAncestor(anchor, matured) && _isAnchorOrAncestor(tip, checkpoint)
+        ) return;
+        revert UnanchoredReflection();
+    }
+
+    /// @notice Recovery for a lane more than REFLECTION_MAX_LAG blocks behind the matured anchor, where a batch from
+    ///         the last reflected block could otherwise land only by spanning the whole excess in one proof. The
+    ///         checkpoint is the canonical block at height(lastReflected) + REFLECTION_MAX_LAG, the deepest one a
+    ///         batch starting there can still reach, and batch tips are checked against it instead of the anchor.
+    ///         Each call walks at most REFLECTION_MAX_LAG parents from the matured anchor toward that height, keeping
+    ///         its progress in `cursor`, and promotes the block it reaches to the checkpoint only on arrival, so the
+    ///         usable checkpoint changes only to the best one for the lane's position and a caller can never swap it
+    ///         for a worse one. The target is fixed by chain state, so any caller moves the walk the same way.
+    ///         Canonicality is unchanged: every step is a parent walk from a matured anchor, and a checkpoint or
+    ///         cursor counts only while that anchor is still the matured anchor or an ancestor of it. Permissionless.
+    function advanceReflectionAncestry() external {
+        uint256 lastHeight = HEADER_RELAY.blockHeight(lastReflectionBlockHash);
+        if (lastHeight == 0) revert UnanchoredReflection();
+        uint256 target = lastHeight + REFLECTION_MAX_LAG;
+        bytes32 matured = _maturedAnchor();
+        uint256 maturedHeight = HEADER_RELAY.blockHeight(matured);
+        (bytes32 walk, bytes32 anchor) = (ancestry.cursor, ancestry.cursorAnchor);
+        if (
+            walk == 0 || HEADER_RELAY.blockHeight(walk) < target
+                || !_within(HEADER_RELAY.blockHeight(anchor), maturedHeight) || !_isAnchorOrAncestor(anchor, matured)
+        ) (walk, anchor) = (matured, matured);
+        uint256 height = HEADER_RELAY.blockHeight(walk);
+        uint256 steps = height > target ? height - target : 0;
+        if (steps > REFLECTION_MAX_LAG) steps = REFLECTION_MAX_LAG;
+        for (uint256 i; i < steps; ++i) {
+            walk = HEADER_RELAY.blockParent(walk);
+            if (walk == 0) revert UnanchoredReflection();
+        }
+        if (height - steps <= target) {
+            (ancestry.checkpoint, ancestry.anchor) = (walk, anchor);
+            (ancestry.cursor, ancestry.cursorAnchor) = (bytes32(0), bytes32(0));
+        } else {
+            (ancestry.cursor, ancestry.cursorAnchor) = (walk, anchor);
+        }
+    }
+
+    /// True iff `low` sits at most REFLECTION_MAX_LAG blocks below `high` (or at it).
+    function _within(uint256 low, uint256 high) internal pure returns (bool) {
+        return low <= high && high - low <= REFLECTION_MAX_LAG;
+    }
+
+    function _maturedAnchor() internal view returns (bytes32 matured) {
+        matured = HEADER_RELAY.tip();
         for (uint256 i; i < REFLECTION_CONFIRMATIONS; ++i) {
             if (matured == 0) revert UnanchoredReflection();
             matured = HEADER_RELAY.blockParent(matured);
         }
         if (matured == 0) revert UnanchoredReflection();
-        if (tip == matured) return;
-        bytes32 walk = matured;
+    }
+
+    /// True iff `h == anchor` or `h` is within REFLECTION_MAX_LAG parents of `anchor`. The walk only descends the
+    /// relay's canonical chain, so an orphaned block is never reachable however large the bound is, and a block at or
+    /// above `anchor` is never reachable at all, which keeps the maturity (upper) bound absolute.
+    function _isAnchorOrAncestor(bytes32 h, bytes32 anchor) internal view returns (bool) {
+        if (h == 0) return false;
+        if (h == anchor) return true;
+        bytes32 walk = anchor;
         for (uint256 i; i < REFLECTION_MAX_LAG; ++i) {
             walk = HEADER_RELAY.blockParent(walk);
-            if (walk == 0) revert UnanchoredReflection();
-            if (walk == tip) return;
+            if (walk == 0) return false;
+            if (walk == h) return true;
         }
-        revert UnanchoredReflection();
+        return false;
     }
 
     // ─────────────────────────── Bitcoin -> ETH ───────────────────────────

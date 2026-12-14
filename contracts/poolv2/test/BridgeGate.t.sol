@@ -48,29 +48,54 @@ contract MockSP1 is IGateSP1Verifier {
     }
 }
 
-/// A linear canonical chain: block i's parent is block i-1; tip() is the last one.
+/// A header relay with a canonical chain (blocks 0..n-1, height BASE + i) that tests can fork and reorg: every block it
+/// has ever seen keeps its height and parent (as the real relay does), and `tip` is whatever the test last set.
 contract MockGateRelay is IGateRelay {
+    uint256 public constant BASE = 800_000;
     bytes32[] public chain;
+    bytes32 public tipHash;
+    mapping(bytes32 => bytes32) public parentOf;
+    mapping(bytes32 => uint256) public heightOf;
 
     constructor(uint256 n) {
         for (uint256 i; i < n; ++i) {
-            chain.push(keccak256(abi.encode("btc", i)));
+            bytes32 h = keccak256(abi.encode("btc", i));
+            parentOf[h] = i == 0 ? bytes32(0) : chain[i - 1];
+            heightOf[h] = BASE + i;
+            chain.push(h);
         }
+        tipHash = chain[n - 1];
     }
 
     function at(uint256 i) external view returns (bytes32) {
         return chain[i];
     }
 
+    /// Adds `n` blocks on top of `base` (not canonical until setTip) and returns the new head.
+    function fork(bytes32 base, uint256 n, uint256 salt) external returns (bytes32 head) {
+        head = base;
+        for (uint256 k; k < n; ++k) {
+            bytes32 nh = keccak256(abi.encode("fork", salt, heightOf[head] + 1, head));
+            parentOf[nh] = head;
+            heightOf[nh] = heightOf[head] + 1;
+            head = nh;
+        }
+    }
+
+    function setTip(bytes32 h) external {
+        tipHash = h;
+    }
+
     function tip() external view override returns (bytes32) {
-        return chain[chain.length - 1];
+        return tipHash;
     }
 
     function blockParent(bytes32 h) external view override returns (bytes32) {
-        for (uint256 i = 1; i < chain.length; ++i) {
-            if (chain[i] == h) return chain[i - 1];
-        }
-        return bytes32(0);
+        return parentOf[h];
+    }
+
+    function blockHeight(bytes32 h) external view override returns (uint256) {
+        return heightOf[h];
     }
 }
 
@@ -388,6 +413,170 @@ contract BridgeGateTest is Test {
         r = _reflection(GENESIS_DIGEST, relay.at(10), relay.at(33), 100, 0);
         vm.expectRevert(BridgeGate.StaleReflectionDigest.selector);
         gate.attestReflection(abi.encode(r), "");
+    }
+
+    // ───────── lagging-lane recovery (ported from v1's advanceAncestry) ─────────
+
+    /// A gate whose lane (last reflected block 100) is far behind a 5000-block relay: matured anchor = block 4993.
+    function _laggingGate() internal returns (BridgeGate g, MockGateRelay r) {
+        r = new MockGateRelay(5000);
+        g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, r.at(100), GENESIS_DIGEST);
+    }
+
+    function _attestOn(BridgeGate g, MockGateRelay r, bytes32 prior, uint256 prevIdx, uint256 tipIdx, uint64 height)
+        internal
+        returns (bytes32 newDigest)
+    {
+        BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
+            g.CHAIN_BINDING(),
+            prior,
+            keccak256(abi.encode("digest", height)),
+            r.at(prevIdx),
+            r.at(tipIdx),
+            height,
+            keccak256("pool-root"),
+            keccak256("burn-root"),
+            0
+        );
+        g.attestReflection(abi.encode(p), "");
+        newDigest = p.newDigest;
+    }
+
+    function test_aLaggingLaneCannotAttestWithoutRecovery() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        // block 2116 is the deepest tip a batch from block 100 can reach; with no checkpoint it is not within lag of the matured anchor
+        BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("d"), r.at(100), r.at(2116), 1, keccak256("pool-root"), keccak256("burn-root"), 0
+        );
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.attestReflection(abi.encode(p), "");
+    }
+
+    function test_recoveryWalksToACheckpointAndTheLaneCatchesUp() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        // first call: 2016 steps from the matured anchor (4993) toward block 2116 -> only a cursor at 2977
+        g.advanceReflectionAncestry();
+        (bytes32 cp, , bytes32 cur, bytes32 curAnchor) = g.ancestry();
+        assertEq(cp, bytes32(0));
+        assertEq(cur, r.at(2977));
+        assertEq(curAnchor, r.at(4993));
+        // second call: arrives at 2116 and promotes it to the checkpoint
+        g.advanceReflectionAncestry();
+        bytes32 anchor;
+        (cp, anchor, cur, curAnchor) = g.ancestry();
+        assertEq(cp, r.at(2116));
+        assertEq(anchor, r.at(4993));
+        assertEq(cur, bytes32(0));
+        assertEq(curAnchor, bytes32(0));
+
+        // a batch from block 100 to the checkpoint now anchors; a tip above it (even canonical) does not
+        BridgeGate.ReflectionPV memory bad = BridgeGate.ReflectionPV(
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("x"), r.at(100), r.at(2117), 1, keccak256("pool-root"), keccak256("burn-root"), 0
+        );
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.attestReflection(abi.encode(bad), "");
+        bytes32 d1 = _attestOn(g, r, GENESIS_DIGEST, 100, 2116, 1);
+        assertEq(g.lastReflectionBlockHash(), r.at(2116));
+
+        // still 2877 behind the matured anchor: recover again (target = 2116 + 2016 = 4132)
+        g.advanceReflectionAncestry();
+        (cp,,,) = g.ancestry();
+        assertEq(cp, r.at(4132));
+        bytes32 d2 = _attestOn(g, r, d1, 2116, 4132, 2);
+
+        // now 861 behind: the ordinary matured-anchor path works again
+        _attestOn(g, r, d2, 4132, 4993, 3);
+        assertEq(g.lastReflectionBlockHash(), r.at(4993));
+    }
+
+    function test_recoveryProgressCannotBeSwappedForAWorseCheckpoint() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry();
+        (bytes32 cp,,,) = g.ancestry();
+        assertEq(cp, r.at(2116));
+        // calling again (anyone, any time) recomputes the same fixed target from chain state: the checkpoint does not move
+        vm.prank(makeAddr("anyone"));
+        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry();
+        (cp,,,) = g.ancestry();
+        assertEq(cp, r.at(2116));
+    }
+
+    function test_checkpointRefusesAnOrphanAndAnythingBeyondIt() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry();
+        BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("o"), r.at(100), keccak256("orphan"), 1, keccak256("pool-root"), keccak256("burn-root"), 0
+        );
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.attestReflection(abi.encode(p), "");
+        // a tip above the checkpoint that is also more than REFLECTION_MAX_LAG below the matured anchor is reachable by neither rule
+        p.bitcoinTipHash = r.at(2500);
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.attestReflection(abi.encode(p), "");
+    }
+
+    function test_checkpointRefusesAForkBlockAtTheRightHeight() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry();
+        // a block the relay knows at the height of block 2000 but which is not on the canonical chain below the checkpoint
+        bytes32 fork = r.fork(r.at(1999), 1, 1);
+        assertEq(r.blockHeight(fork), r.blockHeight(r.at(2000)));
+        BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("f"), r.at(100), fork, 1, keccak256("pool-root"), keccak256("burn-root"), 0
+        );
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.attestReflection(abi.encode(p), "");
+        // the canonical block at the same height is accepted
+        p.bitcoinTipHash = r.at(2000);
+        g.attestReflection(abi.encode(p), "");
+    }
+
+    function test_aReorgOfTheCheckpointAnchorInvalidatesTheCheckpoint() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry();
+        (bytes32 cp, bytes32 anchor,,) = g.ancestry();
+        assertEq(cp, r.at(2116));
+        assertEq(anchor, r.at(4993));
+        // the relay reorgs from block 4900: the old matured anchor (4993) is no longer canonical
+        r.setTip(r.fork(r.at(4900), 100, 2));
+        BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
+            g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("r"), r.at(100), r.at(2116), 1, keccak256("pool-root"), keccak256("burn-root"), 0
+        );
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.attestReflection(abi.encode(p), "");
+        // a fresh walk from the new matured anchor restores a usable checkpoint
+        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry();
+        (cp, anchor,,) = g.ancestry();
+        assertEq(cp, r.at(2116));
+        assertTrue(anchor != r.at(4993));
+        g.attestReflection(abi.encode(p), "");
+    }
+
+    function test_aReorgDuringTheWalkRestartsIt() public {
+        (BridgeGate g, MockGateRelay r) = _laggingGate();
+        g.advanceReflectionAncestry();
+        (, , bytes32 cur, bytes32 curAnchor) = g.ancestry();
+        assertEq(cur, r.at(2977));
+        assertEq(curAnchor, r.at(4993));
+        r.setTip(r.fork(r.at(4900), 100, 3));
+        g.advanceReflectionAncestry(); // the cursor's anchor is gone: restart from the new matured anchor, no checkpoint yet
+        (bytes32 cp,, bytes32 cur2, bytes32 curAnchor2) = g.ancestry();
+        assertEq(cp, bytes32(0), "a walk anchored to an orphaned block must not promote a checkpoint");
+        assertTrue(curAnchor2 != r.at(4993));
+        assertEq(r.blockHeight(cur2), r.blockHeight(r.at(2978)));
+    }
+
+    function test_recoveryNeedsAKnownLastBlock() public {
+        MockGateRelay r = new MockGateRelay(5000);
+        BridgeGate g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, keccak256("not on the relay"), GENESIS_DIGEST);
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.advanceReflectionAncestry();
     }
 
     // ───────── bridgeMint ─────────
