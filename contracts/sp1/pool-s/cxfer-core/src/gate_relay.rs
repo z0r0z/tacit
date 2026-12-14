@@ -1,0 +1,287 @@
+//! Pool S relay: the Bitcoin-side reflection `BridgeGate.attestReflection` consumes, written ONCE, generically over
+//! [`GuestIo`]. The real guest (`pool-s/relay`) runs [`run_relay`] with an SP1-backed reader; the native tests and the
+//! assembler's parity check run the SAME function with a [`crate::gate_stream::StreamReader`], so the stream the host
+//! writes is, by construction, read by the guest the way the tests read it. See `pool-s/relay/src/main.rs` for the
+//! witness stream's documented order; this function is the authority for it.
+//!
+//! Panics abort the proof (a guest that cannot honestly fold must not produce a proof); `expect`/`assert` are the intended
+//! failure mode, exactly as in the v1 guests.
+
+use crate::gate_scan::{admit_gate_eth_proof, gate_chain_binding, GateScan};
+use crate::gate_stream::GuestIo;
+use crate::{
+    bitcoin, bridge_burn_id, btc_note_leaf, btc_note_leaf_bound, from_affine_xy, scan_tx_spends, utxo_membership,
+    verify_cxfer_conservation, LiveUtxoSet, Point, BURN_SOURCE_REFLECTED,
+};
+
+/// `BridgeGate.ReflectionPV`, 9 static ABI words (no offset: a static struct encodes as its words).
+pub fn encode_reflection_pv(
+    chain_binding: &[u8; 32],
+    prior_digest: &[u8; 32],
+    new_digest: &[u8; 32],
+    bitcoin_prev_hash: &[u8; 32],
+    bitcoin_tip_hash: &[u8; 32],
+    bitcoin_height: u64,
+    bitcoin_pool_root: &[u8; 32],
+    bitcoin_burn_root: &[u8; 32],
+    cross_out_count: u64,
+) -> Vec<u8> {
+    fn word_u64(v: u64) -> [u8; 32] {
+        let mut w = [0u8; 32];
+        w[24..].copy_from_slice(&v.to_be_bytes());
+        w
+    }
+    let mut out = Vec::with_capacity(9 * 32);
+    out.extend_from_slice(chain_binding);
+    out.extend_from_slice(prior_digest);
+    out.extend_from_slice(new_digest);
+    out.extend_from_slice(bitcoin_prev_hash);
+    out.extend_from_slice(bitcoin_tip_hash);
+    out.extend_from_slice(&word_u64(bitcoin_height));
+    out.extend_from_slice(bitcoin_pool_root);
+    out.extend_from_slice(bitcoin_burn_root);
+    out.extend_from_slice(&word_u64(cross_out_count));
+    out
+}
+
+/// One spent-set (or consumed-claim) IMT insert witness: low leaf value + next + index, its path, the new leaf's path.
+fn read_spent_insert<I: GuestIo>(io: &mut I) -> ([u8; 32], [u8; 32], u64, Vec<[u8; 32]>, Vec<[u8; 32]>) {
+    let low_value = io.r32();
+    let low_next = io.r32();
+    let low_index = io.u64();
+    let low_path = io.path();
+    let new_path = io.path();
+    (low_value, low_next, low_index, low_path, new_path)
+}
+
+/// One bridge-burn set insert witness.
+fn read_burn_insert<I: GuestIo>(io: &mut I) -> ([u8; 32], [u8; 32], [u8; 32], u64, Vec<[u8; 32]>, Vec<[u8; 32]>) {
+    let low_key = io.r32();
+    let low_next = io.r32();
+    let low_value = io.r32();
+    let low_index = io.u64();
+    let low_path = io.path();
+    let new_path = io.path();
+    (low_key, low_next, low_value, low_index, low_path, new_path)
+}
+
+/// Resume state. The digest re-derivation pins every field (the live set included), and the contract chains it, so a
+/// wrong handoff fails the `priorDigest == knownReflectionDigest` check; `from_sorted_tagged` rejects an unsorted or
+/// duplicated live set.
+pub fn read_prior_state<I: GuestIo>(io: &mut I) -> GateScan {
+    let pool_root = io.r32();
+    let note_count = io.u64();
+    let spent_root = io.r32();
+    let spent_count = io.u64();
+    let n_live = io.u32();
+    let mut live_quints: Vec<([u8; 32], [u8; 32], [u8; 32], [u8; 32], u8)> = Vec::with_capacity(n_live as usize);
+    for _ in 0..n_live {
+        let (a, b, c, d) = (io.r32(), io.r32(), io.r32(), io.r32());
+        live_quints.push((a, b, c, d, io.u8()));
+    }
+    let live = LiveUtxoSet::from_sorted_tagged(live_quints).expect("handed live UTXO set not sorted/unique");
+    let burn_root = io.r32();
+    let burn_count = io.u64();
+    let height = io.u64();
+    let eth_refl_digest = io.r32();
+    let eth_sync_committee = io.r32();
+    let consumed_crossout_root = io.r32();
+    let consumed_crossout_count = io.u64();
+    GateScan {
+        pool_root,
+        note_count,
+        spent_root,
+        spent_count,
+        live,
+        burn_root,
+        burn_count,
+        height,
+        eth_refl_digest,
+        eth_sync_committee,
+        consumed_crossout_root,
+        consumed_crossout_count,
+    }
+}
+
+/// The whole relay cycle. Returns the committed `ReflectionPV` bytes. `eth_genesis_committee` is the pinned sync-committee
+/// root the FIRST cycle's eth proof must chain from (the guest's `ETH_GENESIS_SYNC_COMMITTEE`).
+pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Vec<u8> {
+    // DEPLOYMENT BINDING, derived (not read): the gate's CHAIN_BINDING is keccak(chainid, address(this)); the gate
+    // compares the committed value to it, so by preimage resistance the witnessed (chain, gate) are the real ones,
+    // and the eth proof's gate address is tied to the same deployment below.
+    let gate_chain_id = io.u64();
+    let gate_address: [u8; 20] = io.fixed::<20>();
+    let chain_binding = gate_chain_binding(gate_chain_id, &gate_address);
+
+    let mut state = read_prior_state(io);
+    let prior_digest = state.digest();
+
+    // ── The gate's Ethereum-side proof, EVERY cycle. The gate requires crossOutCount == its live count on every
+    // attest, so a stale cross-out set can never fold a 0x6F; there is no forward-only mode.
+    let eth_pv: Vec<u8> = io.bytes();
+    io.verify_eth_proof(&eth_pv);
+    let eth = admit_gate_eth_proof(&mut state, &eth_pv, eth_genesis_committee, &gate_address).expect("gate eth public values");
+
+    // ── Header chain: non-empty, links + valid PoW; the guest EXPOSES its anchor (headers[0]'s prev) and tip so the
+    // contract pins them to the canonical relay, forcing the whole batch to be canonical Bitcoin.
+    let anchor_height = io.u64();
+    let num_headers = io.u32();
+    let headers: Vec<Vec<u8>> = (0..num_headers).map(|_| io.bytes()).collect();
+    assert!(num_headers > 0, "reflection batch needs >=1 header to anchor");
+    let refs: Vec<&[u8]> = headers.iter().map(|h| h.as_slice()).collect();
+    let tip_hash = bitcoin::verify_header_chain(&refs).expect("invalid Bitcoin header chain");
+    let prev_hash: [u8; 32] = headers[0][4..36].try_into().expect("header prev field");
+    // Strict append-only: the first scanned block is exactly the one after the last reflected block.
+    assert_eq!(anchor_height, state.height + 1, "reflection must append exactly (anchor_height == prior reflected height + 1)");
+
+    // ── FULL SCAN: every tx of every block, in order.
+    for block_index in 0..(num_headers as usize) {
+        let merkle_root = bitcoin::extract_merkle_root(&headers[block_index]);
+        let n_tx = io.u32();
+        let txs: Vec<Vec<u8>> = (0..n_tx).map(|_| io.bytes()).collect();
+        // Completeness: the provided txs ARE the whole block (their txid merkle root equals the header's), so no tx,
+        // hence no spend of a tracked note, can be silently omitted.
+        let txids: Vec<[u8; 32]> =
+            txs.iter().map(|t| bitcoin::compute_txid(t)).collect::<Option<_>>().expect("malformed tx in block");
+        assert_eq!(
+            bitcoin::compute_merkle_root_checked(&txids),
+            Some(merkle_root),
+            "provided txs are not the complete block" // checked: a duplicate-tail alias fails here
+        );
+        // Block-body shape: tx[0] is a real coinbase and no later tx is one.
+        assert!(n_tx > 0, "empty block");
+        assert!(bitcoin::is_coinbase(&txs[0]), "block tx[0] is not a coinbase");
+        for t in txs.iter().skip(1) {
+            assert!(!bitcoin::is_coinbase(t), "non-first coinbase in block");
+        }
+        // BIP141 witness commitment: Tacit envelopes live in the Taproot WITNESS, which the txid merkle root does not
+        // commit. A present commitment that does not match is tampering (hard reject).
+        let tx_refs: Vec<&[u8]> = txs.iter().map(|t| t.as_slice()).collect();
+        let witness_committed = match bitcoin::verify_witness_commitment(&tx_refs) {
+            Some(true) => true,
+            Some(false) => panic!("block witness commitment mismatch (tampered witnesses)"),
+            None => false, // non-segwit block: no commitment, hence no witness envelopes to fold
+        };
+        let height = anchor_height + block_index as u64;
+        assert!(height >= state.height, "reflection height must not decrease");
+        state.height = height;
+
+        for (ti, tx) in txs.iter().enumerate() {
+            let txid = txids[ti];
+
+            // Vin scan: every input that hits a live note is a spend that MUST be folded. The opening (Cx, Cy) of each is
+            // read in vin order and bound to the outpoint's stored commitment inside scan_tx_spends.
+            let spends = scan_tx_spends(tx, &mut state.live, &chain_binding, || (io.r32(), io.r32())).expect("vin scan / opening bind");
+
+            // The Taproot envelope, consensus-bound only when the witness commitment verified. The coinbase is NEVER an
+            // envelope source.
+            let env = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope(tx) } else { None };
+            let burn = env.as_ref().and_then(|e| bitcoin::parse_burn_envelope(e));
+            let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope(e));
+
+            // Fold each detected spend's nu into the spent set; an already-spent nu arrives with low_value == nu, a
+            // membership-GATED no-op.
+            for s in &spends {
+                let (sv, sn, si, sp, snew) = read_spent_insert(io);
+                if sv == s.nu {
+                    assert!(
+                        crate::imt_membership(&state.spent_root, &s.nu, &sn, si, &sp),
+                        "spent-set fold: claimed-duplicate nu is not a member of spent_root"
+                    );
+                } else {
+                    state.fold_spent(&s.nu, &sv, &sn, si, &sp, &snew).expect("spent-set fold");
+                }
+            }
+
+            // 0x2B REFLECTED BURN: only the one-live-spend-with-matching-nu shape is a bridge-out; a declared-asset
+            // mismatch is a hostile-but-canonical tx and is SKIPPED, never aborted.
+            if let Some((b_asset, env_nu, env_dest, env_target)) = &burn {
+                if spends.len() == 1 && &spends[0].nu == env_nu {
+                    let s = &spends[0];
+                    if &s.asset == b_asset {
+                        let src_leaf = match s.bound {
+                            1 => btc_note_leaf_bound(&s.asset, &s.cx, &s.cy, &s.auth_key, &chain_binding),
+                            0 => btc_note_leaf(&s.asset, &s.cx, &s.cy, &s.auth_key),
+                            _ => panic!("fold_burn: unknown live-set generation domain — mint cannot reconstruct"),
+                        };
+                        let burn_id = bridge_burn_id(BURN_SOURCE_REFLECTED, &s.prev_txid, s.prev_vout, &src_leaf, env_target);
+                        let (bk, bn, bv, bi, bp, bnew) = read_burn_insert(io);
+                        if bk == burn_id {
+                            assert!(
+                                utxo_membership(&state.burn_root, &burn_id, &bn, &bv, bi, &bp),
+                                "burn-set fold: claimed-duplicate burnId is not a member of burn_root"
+                            );
+                        } else {
+                            state.fold_burn(&burn_id, env_dest, &bk, &bn, &bv, bi, &bp, &bnew).expect("burn-set fold");
+                        }
+                    }
+                }
+            }
+
+            // 0x39 BOUND TRANSFER: its outputs are new bound notes, but only if it conserves value and preserves the
+            // asset, targets THIS deployment, has canonical vouts and every note-spend input commits to all outputs. A
+            // failing tx onboards nothing (its spends are already nullified) and reads no output witnesses.
+            if let Some((target, asset, kernel_sig, commitments, range_proof)) = &cxfer_bound {
+                let in_outpoints: Vec<([u8; 32], u32)> = spends.iter().map(|s| (s.prev_txid, s.prev_vout)).collect();
+                let in_points: Vec<Point> =
+                    spends.iter().map(|s| from_affine_xy(&s.cx, &s.cy).expect("input commitment xy")).collect();
+                let in_assets: Vec<[u8; 32]> = spends.iter().map(|s| s.asset).collect();
+                let asset_preserving = in_assets.iter().all(|a| a == asset);
+                let target_ok = target == &chain_binding;
+                let canon_vouts: Option<Vec<u32>> =
+                    (0..commitments.len()).map(|i| crate::canonical_output_vout(0x39, i, commitments.len())).collect();
+                let dest_bound = bitcoin::note_spends_bind_outputs(tx, &in_outpoints);
+                if !spends.is_empty()
+                    && asset_preserving
+                    && target_ok
+                    && canon_vouts.is_some()
+                    && dest_bound
+                    && verify_cxfer_conservation(asset, &in_outpoints, &in_points, commitments, range_proof, kernel_sig)
+                {
+                    let vouts = canon_vouts.expect("canon_vouts is_some checked");
+                    let paths: Vec<Vec<[u8; 32]>> = (0..commitments.len()).map(|_| io.path()).collect();
+                    let output_auths: Vec<[u8; 32]> =
+                        vouts.iter().map(|v| bitcoin::output_p2tr_xonly(tx, *v as usize).unwrap_or([0u8; 32])).collect();
+                    state
+                        .fold_cxfer_bound(
+                            asset, &chain_binding, &in_outpoints, &in_points, &in_assets, &txid, commitments, &paths, &vouts,
+                            &output_auths, range_proof, kernel_sig,
+                        )
+                        .expect("cxfer-bound fold");
+                }
+            }
+
+            // 0x6F CROSS-OUT MINT: fold the minted note ONLY if it is a member of the gate eth-reflection's cross-out set.
+            // Witnesses are read for EVERY 0x6F tx so the stream stays in sync; a non-member folds nothing, a lying
+            // presence claim aborts.
+            if let Some((co_asset, claim_id, cx, cy, _owner, units)) =
+                env.as_ref().and_then(|e| bitcoin::parse_crossout_mint_envelope(e))
+            {
+                let is_member = io.u32();
+                let m_next = io.r32();
+                let m_low_value = io.r32();
+                let m_index = io.u64();
+                let m_path = io.path();
+                let note_path = io.path();
+                let (clv, cln, cli, clp, cnp) = read_spent_insert(io);
+                let dest_auth_key = bitcoin::output_p2tr_xonly(tx, 0).unwrap_or([0u8; 32]);
+                let _ = state.fold_crossout(
+                    &co_asset, &claim_id, &cx, &cy, units, is_member != 0, &m_next, &m_low_value, m_index, &m_path,
+                    &eth.crossout_set_root, &txid, 0, &dest_auth_key, &note_path, &clv, &cln, cli, &clp, &cnp,
+                );
+            }
+        }
+    }
+
+    encode_reflection_pv(
+        &chain_binding,
+        &prior_digest,
+        &state.digest(),
+        &prev_hash,
+        &tip_hash,
+        state.height,
+        &state.pool_root,
+        &state.burn_root,
+        eth.crossout_count,
+    )
+}

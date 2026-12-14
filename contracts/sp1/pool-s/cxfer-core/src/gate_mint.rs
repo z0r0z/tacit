@@ -167,6 +167,66 @@ pub fn encode_mint_pv(chain_binding: &[u8; 32], burn_root: &[u8; 32], pool_root:
     out
 }
 
+/// Reads one burn's witness (the stream order documented in `pool-s/mint/src/main.rs`).
+pub fn read_mint_witness<I: crate::gate_stream::GuestIo>(io: &mut I) -> MintWitness {
+    let spent_txid = io.r32();
+    let spent_vout = io.u32();
+    let asset = io.r32();
+    let cx = io.r32();
+    let cy = io.r32();
+    let auth_key = io.r32();
+    let bound = io.u8();
+    let target = io.r32();
+    let total_units = io.u64();
+    let blinding = io.r32();
+    let units_out = io.u64();
+    let inner = io.r32();
+    let note_index = io.u64();
+    let note_path = io.path();
+    let burn_next = io.r32();
+    let burn_index = io.u64();
+    let burn_path = io.path();
+    MintWitness {
+        spent_txid, spent_vout, asset, cx, cy, auth_key, bound, target, total_units, blinding, units_out, inner,
+        note_index, note_path, burn_next, burn_index, burn_path,
+    }
+}
+
+/// The whole mint cycle, generic over the witness source. Returns the committed `MintPV` bytes.
+pub fn run_mint<I: crate::gate_stream::GuestIo>(io: &mut I) -> Vec<u8> {
+    let gate_chain_id = io.u64();
+    let gate_address: [u8; 20] = io.fixed::<20>();
+    let chain_binding = crate::gate_scan::gate_chain_binding(gate_chain_id, &gate_address);
+    let burn_root = io.r32();
+    let pool_root = io.r32();
+    let n = io.u32();
+    let ws: Vec<MintWitness> = (0..n).map(|_| read_mint_witness(io)).collect();
+    let minted = verify_mints(&chain_binding, &burn_root, &pool_root, &ws).expect("mint batch verifies");
+    encode_mint_pv(&chain_binding, &burn_root, &pool_root, &minted)
+}
+
+/// Writes one burn's witness, in exactly the order `read_mint_witness` reads it.
+pub fn write_mint_witness(w: &mut crate::gate_stream::StreamWriter, m: &MintWitness) {
+    w.r32(&m.spent_txid).u32(m.spent_vout).r32(&m.asset).r32(&m.cx).r32(&m.cy).r32(&m.auth_key).u8(m.bound).r32(&m.target);
+    w.u64(m.total_units).r32(&m.blinding).u64(m.units_out).r32(&m.inner);
+    w.u64(m.note_index).path(&m.note_path).r32(&m.burn_next).u64(m.burn_index).path(&m.burn_path);
+}
+
+/// The mint guest's whole stream.
+pub fn write_mint_stream(
+    w: &mut crate::gate_stream::StreamWriter,
+    gate_chain_id: u64,
+    gate_address: &[u8; 20],
+    burn_root: &[u8; 32],
+    pool_root: &[u8; 32],
+    ws: &[MintWitness],
+) {
+    w.u64(gate_chain_id).bytes(gate_address).r32(burn_root).r32(pool_root).u32(ws.len() as u32);
+    for m in ws {
+        write_mint_witness(w, m);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

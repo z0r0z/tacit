@@ -14,56 +14,35 @@
 //!     u64 total_units, r32 blinding, u64 units_out, r32 inner,
 //!     u64 note_index, path note_path, r32 burn_next, u64 burn_index, path burn_path
 //! (a `path` is 32 x r32).
+//!
+//! THE LOGIC LIVES IN `cxfer_core::gate_mint::run_mint`; this file is only the SP1 adapter (see the relay guest).
 #![no_main]
 sp1_zkvm::entrypoint!(main);
 
-use cxfer_core::gate_mint::{encode_mint_pv, verify_mints, MintWitness};
-use cxfer_core::gate_scan::gate_chain_binding;
+use cxfer_core::gate_mint::run_mint;
+use cxfer_core::gate_stream::GuestIo;
 use sp1_zkvm::io;
 
-fn r_n<const N: usize>() -> [u8; N] {
-    let v: Vec<u8> = io::read();
-    v.try_into().expect("witness field length")
-}
-fn r32() -> [u8; 32] {
-    r_n::<32>()
-}
-fn r_path() -> Vec<[u8; 32]> {
-    (0..32).map(|_| r32()).collect()
-}
+struct Sp1Io;
 
-fn read_mint() -> MintWitness {
-    let spent_txid = r32();
-    let spent_vout: u32 = io::read();
-    let asset = r32();
-    let cx = r32();
-    let cy = r32();
-    let auth_key = r32();
-    let bound: u8 = io::read();
-    let target = r32();
-    let total_units: u64 = io::read();
-    let blinding = r32();
-    let units_out: u64 = io::read();
-    let inner = r32();
-    let note_index: u64 = io::read();
-    let note_path = r_path();
-    let burn_next = r32();
-    let burn_index: u64 = io::read();
-    let burn_path = r_path();
-    MintWitness {
-        spent_txid, spent_vout, asset, cx, cy, auth_key, bound, target, total_units, blinding, units_out, inner,
-        note_index, note_path, burn_next, burn_index, burn_path,
+impl GuestIo for Sp1Io {
+    fn bytes(&mut self) -> Vec<u8> {
+        io::read::<Vec<u8>>()
+    }
+    fn u64(&mut self) -> u64 {
+        io::read::<u64>()
+    }
+    fn u32(&mut self) -> u32 {
+        io::read::<u32>()
+    }
+    fn u8(&mut self) -> u8 {
+        io::read::<u8>()
+    }
+    fn verify_eth_proof(&mut self, _eth_pv: &[u8]) {
+        unreachable!("the mint guest never recurses: the gate checks the roots it commits against the relay's attested ones");
     }
 }
 
 pub fn main() {
-    let gate_chain_id: u64 = io::read();
-    let gate_address: [u8; 20] = r_n::<20>();
-    let chain_binding = gate_chain_binding(gate_chain_id, &gate_address);
-    let burn_root = r32();
-    let pool_root = r32();
-    let n: u32 = io::read();
-    let ws: Vec<MintWitness> = (0..n).map(|_| read_mint()).collect();
-    let minted = verify_mints(&chain_binding, &burn_root, &pool_root, &ws).expect("mint batch verifies");
-    io::commit_slice(&encode_mint_pv(&chain_binding, &burn_root, &pool_root, &minted));
+    io::commit_slice(&run_mint(&mut Sp1Io));
 }

@@ -29,6 +29,9 @@ pub mod eth_reflection;
 pub mod gate_reflection;
 pub mod gate_scan;
 pub mod gate_mint;
+pub mod gate_stream;
+pub mod gate_relay;
+pub mod gate_mirror;
 // `sigma` is a TEST-ONLY reference mirror of the cross-curve (secp↔BabyJubJub) sigma verifier. The LIVE,
 // VKEY-pinned verifier is `babyjubjub::verify_xcurve` (the sole production caller is swap_batch.rs); this
 // num_bigint reimplementation is kept only for its independent KAT vectors and is gated `#[cfg(test)]` so it
@@ -1845,6 +1848,17 @@ pub fn reflected_note_leaf_bound(
     Some(btc_note_leaf_bound(asset, &cx, &cy, auth_key, target_chain_binding))
 }
 
+/// The affine `(x, y)` of a compressed secp256k1 commitment (a bound output's opening coordinates are public: they come
+/// from the envelope, only the blinding is secret).
+pub fn compressed_xy(compressed: &[u8; 33]) -> Option<([u8; 32], [u8; 32])> {
+    let enc = decompress(compressed)?.to_affine().to_encoded_point(false);
+    let b = enc.as_bytes();
+    if b.len() != 65 {
+        return None;
+    }
+    Some((b[1..33].try_into().ok()?, b[33..65].try_into().ok()?))
+}
+
 /// Asset ids permitted to onboard under the legacy, generation-UNBOUND Bitcoin note format. Every other
 /// asset is born generation-bound and is admissible only via the bound leaf/opcode path. The sole legacy
 /// entry is the production TAC asset (`f0bbe868…762b`), whose live circulating supply predates the bound format.
@@ -3458,6 +3472,12 @@ impl LiveUtxoSet {
     pub fn root(&self) -> [u8; 32] {
         let leaves: Vec<[u8; 32]> = self.entries.iter().map(|(k, v, a, ak, b)| kn(&[k, a, v, ak, &[*b]])).collect();
         keccak_merkle_root(&leaves)
+    }
+
+    /// The live entries in key order: `(outpoint key, commitment hash, asset, auth key, bound)`. The resume-state handoff
+    /// (the relay guest's `read_prior_state`) is exactly this list.
+    pub fn entries(&self) -> &[([u8; 32], [u8; 32], [u8; 32], [u8; 32], u8)] {
+        &self.entries
     }
 
     pub fn len(&self) -> usize {

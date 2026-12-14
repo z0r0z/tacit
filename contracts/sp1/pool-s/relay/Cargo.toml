@@ -2,6 +2,7 @@
 # Forked from the v1 reflection prover and cut down to what the gate's Bitcoin lane does (vin scan + spent set,
 # reflected burn 0x2B, bound transfer 0x39, cross-out mint 0x6F). No BN254, no swap-batch verifier, no cBTC, no AMM,
 # no farms, no burn-deposit, no fast lane: the state is `cxfer_core::gate_scan::GateScan`, not `ScanReflection`.
+# The logic is cxfer_core::gate_relay::run_relay (natively tested); this crate is the SP1 adapter only.
 # NOT COMPILED in the session that wrote it: the SP1 crates are not available offline there.
 [package]
 name = "pool-s-relay-program"
@@ -16,7 +17,6 @@ path = "src/main.rs"
 sp1-zkvm = { version = "6.2", features = ["verify"] } # syscall_verify_sp1_proof (recursion over the gate eth proof)
 sp1-lib = { version = "6.2", features = ["verify"] }  # verify_sp1_proof
 cxfer-core = { path = "../cxfer-core" }
-alloy-sol-types = "0.8"
 
 [workspace]
 
