@@ -183,6 +183,70 @@ contract TacitRound3Solvency {
         return (chain.inChain(TAC_ASSET) + chain.pendingIn(TAC_ASSET)) * UNIT + chain.totalOwed(TAC_ASSET);
     }
 
+    /// ASSUMPTION A1 (genesis cost). `_cost(asset, shares)` is `ceil(shares * (pool + v) / (poolShares + v))`; at an untouched
+    /// pool (pool == 0 and poolShares == 0) that is `ceil(shares * v / v)`, which is exactly `shares` for every `v > 0`. An SMT
+    /// bitvector solver cannot close that identity (it times out on the 64/256-bit lemma alone), so it is stated here as an explicit
+    /// assumption on the symbolic `shares`, for `v = 1e8` (TAC's `_virtual`), written as the contract's own expression:
+    ///   (shares * 1e8 + 1e8 - 1) / 1e8 == shares          for every uint64 `shares` (so no uint256 overflow).
+    /// DISCHARGED BY (Lean 4, no custom axioms): `Tacit.Conformance.ceilDiv_mul_eq` (`ceilDiv (k * d) d = k` for `0 < d`) and its
+    /// corollary `Tacit.ContractDelta.sourceCost_genesis_eq_shares` (`sourceCost <0, 0> asset shares = shares`), commit dfc1395d3,
+    /// branch fv/cost-genesis-lemma. It is a theorem, so assuming it removes no real input; what this call checks instead of
+    /// assuming is its scope: the TAC pool word really is untouched (concrete, read from the chain) when `_cost` runs, and no
+    /// landing has happened in this test before the point where `_cost` is first reached. NOT valid, and not used, at a pool that
+    /// already holds units or shares. Used only where `_cost` is reached outside a landing that must equal the block's pool word
+    /// (`check_cost_fit_blocks_early_reclaim`: the reclaim guard; `check_over_cap_land_rolls_back_refund`: the reverting first
+    /// landing); in the other checks a landing that succeeds already forces cost == shares (the contract refuses a block whose pool
+    /// word differs from the cost it computed), and removing A1 there was measured not to matter.
+    function _assumeGenesisCost(uint64 shares) internal {
+        (uint64 pool, uint64 poolShares) = chain.pools(TAC_ASSET);
+        assert(pool == 0 && poolShares == 0);
+        vm.assume((uint256(shares) * 1e8 + 1e8 - 1) / 1e8 == uint256(shares));
+    }
+
+    /// ASSUMPTION A2 (unit scaling distributes over a funded split). For `funded = shares + excess` (uint64, the vm.assume in
+    /// each caller keeps the sum within uint64), `UNIT * funded == UNIT * shares + UNIT * excess` in uint256: both sides are below
+    /// 2^98, so there is no wraparound on either side. This is ring distributivity on the naturals (Lean core `Nat.mul_add`; the
+    /// no-overflow bound is `u64 * 1e10 < 2^98 < 2^256`, the same bound `Tacit.ContractDelta.u64_amount_to_base_uint256_safe`
+    /// states for a u64 amount times UNIT). It removes no real input. The solver does not find this identity by itself: with
+    /// A1 in place, the 64-bit wrapping add followed by a 256-bit constant multiply against two separate 256-bit constant
+    /// multiplies is the remaining hard miter (measured: yices answers the isolated query in 1 s with this fact, and not within
+    /// 100 s without it).
+    function _assumeUnitScalingSplits(uint64 shares, uint64 excess) internal {
+        vm.assume(uint256(shares) + excess <= type(uint64).max);
+        vm.assume(UNIT * uint256(uint64(shares + excess)) == UNIT * uint256(shares) + UNIT * uint256(excess));
+    }
+
+    /// ASSUMPTION A3 (unit scaling distributes over a payout split). For `exitUnits <= units` (uint64; the caller's vm.assume),
+    /// `UNIT * (units - exitUnits) == UNIT * units - UNIT * exitUnits` in uint256, with the uint64 subtraction exact and every
+    /// term below 2^98 (no wraparound). Ring distributivity on the naturals (Lean core `Nat.mul_sub` / `Nat.mul_sub_le`-style
+    /// subtraction law; bound as for A2). It removes no real input. Same reason as A2: the 64-bit subtract then 256-bit constant
+    /// multiply against two separate 256-bit constant multiplies is a miter the solver does not close in reasonable time.
+    function _assumeUnitScalingSubtracts(uint64 units, uint64 exitUnits) internal {
+        vm.assume(exitUnits <= units);
+        vm.assume(UNIT * uint256(uint64(units - exitUnits)) == UNIT * uint256(units) - UNIT * uint256(exitUnits));
+    }
+
+    /// ASSUMPTION A4 (cap round trip). `_tacCap(c)` stores `c * UNIT` and the contract reads it back as `(c * UNIT) / UNIT` (floor
+    /// division, `_units`). For every uint64 `c`, `c * UNIT / UNIT == c` exactly: `c * UNIT < 2^98` so the product does not wrap,
+    /// and floor division by `d > 0` of an exact multiple of `d` returns the multiplier (Lean core `Nat.mul_div_cancel`; the
+    /// ceiling version of the same fact is `Tacit.Conformance.ceilDiv_mul_eq`). It removes no real input. Stated for the two
+    /// caps `check_over_cap_land_rolls_back_refund` sets, `shares - 1` (shares > 0, so the subtraction is exact) and `shares`.
+    function _assumeCapRoundTrips(uint64 shares) internal {
+        vm.assume(shares > 0);
+        vm.assume((uint256(shares - 1) * UNIT) / UNIT == uint256(shares - 1));
+        vm.assume((uint256(shares) * UNIT) / UNIT == uint256(shares));
+    }
+
+    /// ASSUMPTION A5 (checked multiply by UNIT of a refund). The contract refunds `(amount - cost) * UNIT`, and Solidity's checked
+    /// multiply tests `product / factor == UNIT` for the factor `amount - cost`. Here that factor is `excess` (A1 gives
+    /// cost == shares, so `amount - cost == (shares + excess) - shares == excess`), and for `excess > 0`,
+    /// `(excess * UNIT) / excess == UNIT` exactly: the product is below 2^98, no wrap, and floor division by `d > 0` of `d * k`
+    /// is `k` (Lean core `Nat.mul_div_cancel_left`). It removes no real input.
+    function _assumeRefundProductChecks(uint64 excess) internal {
+        vm.assume(excess > 0);
+        vm.assume((uint256(excess) * UNIT) / uint256(excess) == UNIT);
+    }
+
     /// CurrencySolvency.switch_exact_active_backing / switch_preserves_old_book.
     /// Includes a nonzero old-token donation without treating the switch as a no-op.
     function check_switch_currency_backing(uint64 units, uint64 exitUnits, uint128 donation) public {
@@ -242,6 +306,7 @@ contract TacitRound3Solvency {
     /// EntryPoints.landCall_keeps_solvency and currency-preserving payout bound.
     function check_land_and_payout_keep_backing(uint64 units, uint64 exitUnits, uint128 donation) public {
         vm.assume(units > 0 && exitUnits <= units);
+        _assumeUnitScalingSubtracts(units, exitUnits);
         _deposit(units);
         assert(_liabilities() <= tac.balanceOf(address(chain)));
         tac.mint(address(chain), donation);
@@ -313,6 +378,7 @@ contract TacitRound3Solvency {
     /// (nothing is owed after it, and a `withdraw` pays nothing more).
     function check_overfunded_land_refund_is_pushed(uint64 shares, uint64 excess) public {
         vm.assume(shares > 0 && excess > 0 && uint256(shares) + excess <= type(uint64).max);
+        _assumeUnitScalingSplits(shares, excess);
         uint64 funded = shares + excess;
         _depositFunded(shares, funded);
         uint256 cash = tac.balanceOf(address(chain));
@@ -330,6 +396,7 @@ contract TacitRound3Solvency {
     /// The same refund when the token refuses the push: it becomes owed to the refund address and is withdrawn exactly once.
     function check_overfunded_land_refund(uint64 shares, uint64 excess) public {
         vm.assume(shares > 0 && excess > 0 && uint256(shares) + excess <= type(uint64).max);
+        _assumeUnitScalingSplits(shares, excess);
         uint64 funded = shares + excess;
         _depositFunded(shares, funded);
         uint256 cash = tac.balanceOf(address(chain));
@@ -353,6 +420,10 @@ contract TacitRound3Solvency {
     /// both back. Raising the cap permits a retry with exactly one refund.
     function check_over_cap_land_rolls_back_refund(uint64 shares, uint64 excess) public {
         vm.assume(shares > 0 && excess > 0 && uint256(shares) + excess <= type(uint64).max);
+        _assumeGenesisCost(shares);
+        _assumeUnitScalingSplits(shares, excess);
+        _assumeCapRoundTrips(shares);
+        _assumeRefundProductChecks(excess);
         uint64 funded = shares + excess;
         _depositFunded(shares, funded);
         bytes32 key = chain.depositKey(TAC_ASSET, shares, funded, bytes32(0), address(this));
@@ -381,6 +452,8 @@ contract TacitRound3Solvency {
     /// current cost fits the new cap, even after the previous-cap window ends.
     function check_cost_fit_blocks_early_reclaim(uint64 shares, uint64 excess) public {
         vm.assume(shares > 0 && excess > 0 && uint256(shares) + excess <= type(uint64).max);
+        _assumeGenesisCost(shares);
+        _assumeUnitScalingSplits(shares, excess);
         uint64 funded = shares + excess;
         _depositFunded(shares, funded);
         _tacCap(shares);
