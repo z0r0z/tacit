@@ -11,8 +11,9 @@ pragma solidity 0.8.39;
 ///         - a public input >= R (the G1MSM precompile takes any 32-byte scalar, so x and x + R would both verify);
 ///         - a point off the curve, outside its prime-order subgroup or not canonically encoded (the MSM and pairing
 ///           precompiles check every point; a failed precompile call is a false result).
-///         Each precompile call is given exactly its EIP-2537 price (MSM by its number of pairs, the inputs that are not 0: at
-///         most 69888; G1ADD 375, pairing 168100), because a failed call burns all the gas it was given.
+///         Each precompile call is given 2x its EIP-2537 price (MSM by its number of pairs, the inputs that are not 0: at
+///         most 139776; G1ADD 750, pairing 336200), because a failed call burns all the gas it was given. The
+///         margin keeps exits working if a fork raises a price (a call given less than its price fails, which reads as an invalid proof).
 contract Pub8VerifierBLS {
     /// The BLS12-381 scalar field.
     uint256 internal constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
@@ -173,20 +174,20 @@ contract Pub8VerifierBLS {
                 mstore(add(s, 64), 0)
                 mstore(add(s, 96), 0)
             }
-            case 1 { ok := staticcall(12000, 0x0c, s, 160, s, 128) }
-            case 2 { ok := staticcall(22776, 0x0c, s, 320, s, 128) }
-            case 3 { ok := staticcall(30528, 0x0c, s, 480, s, 128) }
-            case 4 { ok := staticcall(38256, 0x0c, s, 640, s, 128) }
-            case 5 { ok := staticcall(45840, 0x0c, s, 800, s, 128) }
-            case 6 { ok := staticcall(54000, 0x0c, s, 960, s, 128) }
-            case 7 { ok := staticcall(61992, 0x0c, s, 1120, s, 128) }
-            case 8 { ok := staticcall(69888, 0x0c, s, 1280, s, 128) }
+            case 1 { ok := staticcall(24000, 0x0c, s, 160, s, 128) }
+            case 2 { ok := staticcall(45552, 0x0c, s, 320, s, 128) }
+            case 3 { ok := staticcall(61056, 0x0c, s, 480, s, 128) }
+            case 4 { ok := staticcall(76512, 0x0c, s, 640, s, 128) }
+            case 5 { ok := staticcall(91680, 0x0c, s, 800, s, 128) }
+            case 6 { ok := staticcall(108000, 0x0c, s, 960, s, 128) }
+            case 7 { ok := staticcall(123984, 0x0c, s, 1120, s, 128) }
+            case 8 { ok := staticcall(139776, 0x0c, s, 1280, s, 128) }
             mstore(add(s, 128), 0x0000000000000000000000000000000004bc7ac437181618c9d6b6024b9bd496)
             mstore(add(s, 160), 0x739c7d160b09495d8a7c6581d83ac6375f674fe123d1fc25b9dfb56a800e0181)
             mstore(add(s, 192), 0x000000000000000000000000000000000aeb81353b095fe642dafddb82cdb544)
             mstore(add(s, 224), 0x22988d8b467a29ec4116368b27f3fbdfb3502b85155de5cb94a3057499c89c45)
-            ok := and(ok, staticcall(375, 0x0b, s, 256, add(p, 768), 128))
-            ok := and(ok, staticcall(168100, 0x0f, p, 1536, s, 32))
+            ok := and(ok, staticcall(750, 0x0b, s, 256, add(p, 768), 128))
+            ok := and(ok, staticcall(336200, 0x0f, p, 1536, s, 32))
             r := and(ok, eq(mload(s), 1))
         }
     }

@@ -19,14 +19,19 @@ if (vk.protocol !== 'groth16' || vk.curve !== 'bls12381') throw new Error(`not a
 const n = vk.nPublic;
 if (vk.IC.length !== n + 1) throw new Error('IC length');
 
-// EIP-2537 prices. A failed precompile call burns all the gas it was given, so each call gets exactly its price:
-// a bad proof then costs the caller that much, not 63/64 of the transaction.
+// EIP-2537 prices. A failed precompile call burns all the gas it was given, so each call is given a bounded amount, not everything:
+// a bad proof then costs the caller that much, not 63/64 of the transaction. The amount is the price times MARGIN. The pool is
+// immutable, and a call given less than its price fails and reads as "proof invalid": a fork that raised a precompile's price would
+// then freeze every exit for ever. A margin of 2 keeps exits working through a repricing of up to 2x, and costs only the sender of a
+// garbage proof (never an honest one: a call that succeeds uses its price, not what it was given).
+const MARGIN = 2;
 const G1MSM_DISCOUNT = [1000, 949, 848, 797, 764, 750, 738, 728, 719, 712, 705, 698, 692, 687, 682, 677]; // k = 1..16
 if (n < 1 || n > G1MSM_DISCOUNT.length) throw new Error(`${n} public inputs: discount table covers 1..16`);
-const msmGas = (k) => Math.floor((k * 12000 * G1MSM_DISCOUNT[k - 1]) / 1000);
+const msmPrice = (k) => Math.floor((k * 12000 * G1MSM_DISCOUNT[k - 1]) / 1000);
+const msmGas = (k) => msmPrice(k) * MARGIN;
 const MSM_GAS = msmGas(n);
-const ADD_GAS = 375;
-const PAIRING_GAS = 32600 * 4 + 37700;
+const ADD_GAS = 375 * MARGIN;
+const PAIRING_GAS = (32600 * 4 + 37700) * MARGIN;
 
 const vkHex = encodeVk(vk).slice(2);
 const vkHash = '0x' + Buffer.from(keccak_256(Buffer.from(vkHex, 'hex'))).toString('hex');
@@ -100,8 +105,9 @@ pragma solidity 0.8.39;
 ///         - a public input >= R (the G1MSM precompile takes any 32-byte scalar, so x and x + R would both verify);
 ///         - a point off the curve, outside its prime-order subgroup or not canonically encoded (the MSM and pairing
 ///           precompiles check every point; a failed precompile call is a false result).
-///         Each precompile call is given exactly its EIP-2537 price (MSM by its number of pairs, the inputs that are not 0: at
-///         most ${MSM_GAS}; G1ADD ${ADD_GAS}, pairing ${PAIRING_GAS}), because a failed call burns all the gas it was given.
+///         Each precompile call is given ${MARGIN}x its EIP-2537 price (MSM by its number of pairs, the inputs that are not 0: at
+///         most ${MSM_GAS}; G1ADD ${ADD_GAS}, pairing ${PAIRING_GAS}), because a failed call burns all the gas it was given. The
+///         margin keeps exits working if a fork raises a price (a call given less than its price fails, which reads as an invalid proof).
 contract ${name} {
     /// The BLS12-381 scalar field.
     uint256 internal constant R = ${h(R)};

@@ -133,6 +133,24 @@ contract Groth16VerifierBLSTest is Test {
         assertFalse(v.verifyProof(_replace(pr, 384, pt), pu));
     }
 
+    /// The gas a proof can burn is bounded: a point the pairing precompile refuses burns what that call was given (2x its price, the
+    /// margin that keeps exits working through a repricing), not 63/64 of the transaction. A bad proof ends well under 700k whatever limit is
+    /// offered, and a good one stays near its price.
+    function test_aBadProofBurnsABoundedAmount() public view {
+        bytes memory pr = _proof(0);
+        uint256[8] memory pu = _pub(0);
+        bytes memory pt = vm.parseJsonBytes(json, ".offCurveG1");
+        uint256 g = gasleft();
+        assertFalse(v.verifyProof(_replace(pr, 384, pt), pu)); // C off the curve: the pairing call fails
+        uint256 bad = g - gasleft();
+        g = gasleft();
+        assertTrue(v.verifyProof(pr, pu));
+        uint256 good = g - gasleft();
+        assertLt(bad, 700_000);
+        assertLt(good, 300_000);
+        assertGt(bad, good); // the failed call burned its whole allowance
+    }
+
     /// A = infinity (all zero) and a non-canonical y (y + Q does not fit; set the padding byte instead).
     function test_degenerateA() public view {
         bytes memory pr = _proof(0);
