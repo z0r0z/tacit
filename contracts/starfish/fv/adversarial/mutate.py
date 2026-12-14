@@ -13,8 +13,8 @@ MUT_DIR = ROOT / "fv/adversarial/mut"
 
 # id, property, the exact text in src, its replacement, the Halmos check that must fail too (or None)
 CHAIN_MUTANTS = [
-    ("M01", "C1", "            inChain[asset] -= out;\n            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(",
-     "            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(", None),
+    ("M01", "C1", "            inChain_[a] -= out;\n            _stash(pay, i, asset, to, out * UNIT);",
+     "            _stash(pay, i, asset, to, out * UNIT);", None),
     ("M02", "C7", "        owed[asset][to] = 0;\n", "", "check_withdraw_pays_exactly_once"),
     ("M03", "C3", "            if (!IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[i])) revert BadProof(i);",
      "            IBlockVerifier(verifierAt(i)).verify(publicValues, proofs[i]);", "check_land_needs_every_verifier"),
@@ -31,23 +31,38 @@ CHAIN_MUTANTS = [
     ("M12", "C12", "        if (_deadEnd(to)) revert BadAddress(0);\n        uint256 amount = owed[asset][to];", "        uint256 amount = owed[asset][to];",
      "check_withdraw_never_to_a_dead_end"),
     ("M13", "C12", "        if (locked) revert Reentered();\n", "", None),
-    ("M14", "C1", "        if (units > inChain[asset]) revert Insolvent();\n        inChain[asset] -= units;\n", "", None),
-    ("M15", "C13", "block.timestamp < queuedAt[queueDone] + FORCE_DELAY + EXODUS_AFTER) revert NotStuck();",
+    ("M14", "C1", "        if (units > uint256(p.pool) - exodusTaken[asset]) revert Insolvent();\n        exodusTaken[asset] += units;\n", "", None),
+    ("M15", "C13", "block.timestamp < queuedAt(queueDone) + FORCE_DELAY + EXODUS_AFTER) revert NotStuck();",
      "false) revert NotStuck();", None),
     ("M16", "C2", "            if (held > _capIn(capsThen, asset)) revert OverCap();\n", "", None),
     ("M17", "C1", "        totalOwed[asset] -= amount;\n        _pay(asset, to, amount);", "        _pay(asset, to, amount);",
      "check_withdraw_keeps_solvency"),
     ("M18", "C1", "        pendingIn[asset] = pendingIn[asset] + amount;\n        pending[key]", "        pendingIn[asset] = pendingIn[asset] + amount + 1;\n        pending[key]",
      "check_deposit_keeps_solvency"),
-    ("M19", "C4", "        capsFrom = uint40(block.timestamp);\n", "        capsFrom = uint40(block.timestamp);\n        inChain[ETH_ASSET] = 0;\n",
+    ("M19", "C4", "        capsFrom = uint40(block.timestamp);\n", "        capsFrom = uint40(block.timestamp);\n        poolWords[0] = bytes32(0);\n",
      "check_governance_moves_nothing"),
-    ("M20", "C2", "            if (out > inChain[asset]) revert Insolvent();\n            inChain[asset] -= out;\n            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(",
-     "            if (inChain[asset] > _capIn(capsThen, asset)) revert OverCap();\n            if (out > inChain[asset]) revert Insolvent();\n            inChain[asset] -= out;\n            owed[asset][address(uint160(to))] += out * UNIT;\n            totalOwed[asset] += out * UNIT;\n        }\n        _migrate(", None),
-    ("M21", "C2", "        if (p.refund == address(0)) revert NotPending();\n", "        if (p.refund == address(0)) revert NotPending();\n        if (inChain[asset] + amount > _capIn(caps, asset)) revert OverCap();\n", None),
+    ("M20", "C2", "            if (out > inChain_[a]) revert Insolvent();\n            inChain_[a] -= out;\n",
+     "            if (inChain_[a] > _capIn(capsThen, asset)) revert OverCap();\n            if (out > inChain_[a]) revert Insolvent();\n            inChain_[a] -= out;\n", None),
+    ("M21", "C2", "        if (p.refund == address(0)) revert NotPending();\n", "        if (p.refund == address(0)) revert NotPending();\n        if (inChain(asset) + amount > _capIn(caps, asset)) revert OverCap();\n", None),
     ("M22", "C5", "        if (backlog && done == queueDone) revert QueueOverdue();", "        if (backlog && done == queueDone) revert QueueOverdue();\n        if (done > queueDone + MAX_FORCED) revert QueueOverdue();", None),
     ("M23", "C5", "skip > done - queueDone || t < uint256(lastLanded) + wait ||", "skip > done - queueDone || t < uint256(lastLanded) + 2 * wait ||", None),
     ("M24", "C1", "        poolWords[0] = w[13];\n        poolWords[1] = w[14];", "        poolWords[0] = w[14];\n        poolWords[1] = w[13];", None),
     ("M25", "C13", "        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);", "        poolWords[1] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);", None),
+    # the obligations of the v21 change set (pushed payouts in land, the forced-entry escrow); M28 to M31 need a harness that posts forced
+    # entries with FORCE_FEE > 0 (the adversarial harness deploys with 0 and calls force without value), so until then they survive
+    ("M26", "C1", "            }\n        }\n        owed[asset][to] += amount;\n        totalOwed[asset] += amount;\n    }",
+     "            }\n        }\n    }", None),
+    ("M27", "C1", "            }\n        }\n        owed[asset][to] += amount;\n        totalOwed[asset] += amount;\n    }",
+     "            }\n        }\n        owed[asset][to] += amount;\n    }", None),
+    ("M28", "C1", "        forcedAt[i] = v & ~(uint256(type(uint56).max) << 40);\n        address to", "        address to", None),
+    ("M29", "C1", "            forcedEscrow -= uint64(escrow);\n            address payee", "            address payee", None),
+    ("M30", "C1", "_stash(pay, pay.length / 3 - 1, ETH_ASSET, uint160(payee), escrow * UNIT);",
+     "_stash(pay, pay.length / 3 - 1, ETH_ASSET, uint160(payee), escrow * UNIT + UNIT);", None),
+    ("M31", "C5", "if (msg.value < forceFeeNow() || msg.value % UNIT != 0 ||", "if (msg.value % UNIT != 0 ||", None),
+    ("M32", "C12", "SafeTransferLib.trySafeTransferETH(to, amount, PUSH_GAS)", "SafeTransferLib.trySafeTransferETH(to, amount, gasleft())", None),
+    # forceFeeNow: the floor and the cap hold (a fee below the floor, or above the cap, is a priced-out or free forced entry)
+    ("M33", "C5", "        if (fee < FORCE_FEE) fee = FORCE_FEE;\n    }", "    }", None),
+    ("M34", "C5", "fee > FORCE_FEE_CAP / FORCE_FEE_GAS ? FORCE_FEE_CAP :", "fee > FORCE_FEE_CAP / FORCE_FEE_GAS ? 2 * FORCE_FEE_CAP :", None),
 ]
 CHAIN = ("TacitBlocksV2.sol", "TacitBlocksV2", "FV_CHAIN_JSON", "TacitBlocksV2AdversarialTest")
 BOXES = ("TacitV2Boxes.sol", "TacitV2Boxes", "FV_BOXES_JSON", "BoxesAdversarialTest")
