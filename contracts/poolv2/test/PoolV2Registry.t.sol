@@ -57,9 +57,40 @@ contract PoolV2RegistryTest is Test {
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
     }
 
-    /// v1's id for an EVM token (ConfidentialPool._evmAssetId), reduced into the field.
+    /// v1's whole id for an EVM token: the assembly of ReflectionLib._evmAssetId copied verbatim (not the contract's own
+    /// abi.encodePacked expression, so this test cannot agree with the contract just by repeating it).
+    function _v1Hash(address token) internal view returns (uint256 assetId) {
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, shl(112, 0x74616369742d65766d2d746f6b656e2d7631)) // "tacit-evm-token-v1"
+            mstore(add(m, 18), shl(192, chainid()))
+            mstore(add(m, 26), shl(96, token))
+            if iszero(staticcall(gas(), 2, m, 46, m, 32)) { revert(0, 0) }
+            assetId := mload(m)
+        }
+    }
+
+    /// v1's id, reduced into the field (what pool v2 lists).
     function _v1Id(address token) internal view returns (uint256) {
-        return uint256(sha256(abi.encodePacked("tacit-evm-token-v1", uint64(block.chainid), token))) % R;
+        return _v1Hash(token) % R;
+    }
+
+    /// Pinned vectors: the three tokens that have crossed out of the live v1 pool, at chain id 1. The hashes are literals
+    /// (the same values the JS twin in dapp/pool-v2/model.js is held to), so a change to either derivation fails here.
+    function test_theIdOfTheLiveCrossOutTokensIsPinned() public {
+        vm.chainId(1);
+        address usdt = 0xdAC17F958D2ee523a2206206994597C13D831ec7;
+        address spx = 0xE0f63A424a4439cBE457D80E4f4b51aD25b2c56C;
+        address jpyc = 0xE7C3D8C9a439feDe00D2600032D5dB0Be71C3c29;
+        assertEq(_v1Hash(usdt), 0xc50e8dd9666f64a23e5457d686382901f08aaea3554328fc4ac25d2f9fac6c00);
+        assertEq(_v1Hash(spx), 0x45addc633189749428e8fc36ea4ca067fcb4b0c7abc186a095360db10dbe0b48);
+        assertEq(_v1Hash(jpyc), 0xf85dba0b0a3fbc4f69bbf8683f911635eba366f0c9c32a8d4cdc9ef132b4a248);
+        // above R: the pool's id is the hash mod R, a different number
+        assertGe(_v1Hash(usdt), R);
+        assertEq(_v1Id(usdt), _v1Hash(usdt) - R);
+        // below R: the same number
+        assertLt(_v1Hash(spx), R);
+        assertEq(_v1Id(spx), _v1Hash(spx));
     }
 
     function test_registerDerivesTheV1IdAndTheUnit() public {
@@ -171,7 +202,8 @@ contract PoolV2RegistryTest is Test {
         assertEq(pool.held(a), 0);
     }
 
-    function test_noPayoutGoesToAListedToken() public {
+    function test_noPayoutGoesToItsOwnTokenOrThePool() public {
+        // a payout of an asset to that asset's own token contract, or to the pool, could never move again
         DecToken usdc = new DecToken(6);
         DecToken dai = new DecToken(18);
         pool.register(address(usdc));
@@ -179,18 +211,73 @@ contract PoolV2RegistryTest is Test {
         vm.deal(alice, 10 ether);
         vm.prank(alice);
         pool.shield{value: 10 * UNIT}(ETH, 10, 42, "");
-        // a payout to a token's own address (any listed one) or to the pool could never move again
-        address[4] memory dead = [address(usdc), address(dai), address(txbtc), address(pool)];
-        for (uint256 i; i < dead.length; ++i) {
-            ShieldedPoolV2.Transaction memory t;
-            t.root = pool.root();
-            t.asset = ETH;
-            t.nf = [uint256(100 + i), uint256(0)];
-            t.recipient = dead[i];
-            t.exit = 1;
-            vm.expectRevert(ShieldedPoolV2.DeadEnd.selector);
-            pool.transact(t);
-        }
+        ShieldedPoolV2.Transaction memory t;
+        t.root = pool.root();
+        t.asset = ETH;
+        t.nf = [uint256(100), uint256(0)];
+        t.recipient = address(pool);
+        t.exit = 1;
+        vm.expectRevert(ShieldedPoolV2.DeadEnd.selector);
+        pool.transact(t);
+
+        uint256 a = pool.assetOfToken(address(usdc));
+        usdc.mint(alice, 1e12);
+        vm.startPrank(alice);
+        usdc.approve(address(pool), type(uint256).max);
+        pool.shield(a, 500e6, 43, "");
+        vm.stopPrank();
+        t.asset = a;
+        t.nf = [uint256(101), uint256(0)];
+        t.recipient = address(usdc);
+        vm.expectRevert(ShieldedPoolV2.DeadEnd.selector);
+        pool.transact(t);
+        // the same for a relayer fee
+        t.exit = 0;
+        t.fee = 1;
+        t.relayer = address(usdc);
+        t.nf = [uint256(102), uint256(0)];
+        vm.expectRevert(ShieldedPoolV2.DeadEnd.selector);
+        pool.transact(t);
+    }
+
+    /// The squat: anyone can list a contract that answers decimals(), but that must not ban it as a payout address.
+    function test_listingAContractDoesNotBanItAsARecipient() public {
+        DecToken victim = new DecToken(6); // some third party's contract that happens to expose decimals()
+        DecToken usdc = new DecToken(6);
+        uint256 a = pool.register(address(usdc));
+        pool.register(address(victim)); // the attacker's listing
+        usdc.mint(alice, 1e12);
+        vm.startPrank(alice);
+        usdc.approve(address(pool), type(uint256).max);
+        pool.shield(a, 500e6, 44, "");
+        vm.stopPrank();
+        ShieldedPoolV2.Transaction memory t;
+        t.root = pool.root();
+        t.asset = a;
+        t.nf = [uint256(110), uint256(0)];
+        t.recipient = address(victim);
+        t.exit = 100e6;
+        pool.transact(t); // not DeadEnd
+        assertEq(usdc.balanceOf(address(victim)), 100e6);
+        // and as a relayer
+        t.exit = 0;
+        t.fee = 5e6;
+        t.relayer = address(victim);
+        t.nf = [uint256(111), uint256(0)];
+        pool.transact(t);
+        assertEq(usdc.balanceOf(address(victim)), 105e6);
+    }
+
+    function test_assetCountAndAtWalkTheList() public {
+        assertEq(pool.assetCount(), 2);
+        assertEq(pool.assetAt(0), ETH);
+        assertEq(pool.assetAt(1), TXBTC);
+        DecToken t = new DecToken(18);
+        uint256 id = pool.register(address(t));
+        assertEq(pool.assetCount(), 3);
+        assertEq(pool.assetAt(2), id);
+        vm.expectRevert(); // out of range
+        pool.assetAt(3);
     }
 
     function test_aBadTokenHurtsOnlyItsOwnAsset() public {

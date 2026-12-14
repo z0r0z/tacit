@@ -15,7 +15,7 @@ import {
 } from '../dapp/pool-v2/exits.js';
 import { encodeTx, exitData, TOPIC, decodeLog, SEL } from '../dapp/pool-v2/abi.js';
 const SEL_ROOT = SEL.root;
-import { innerOf, leafOf, R, ASSET } from '../dapp/pool-v2/model.js';
+import { innerOf, leafOf, R, ASSET, v1TokenId, tokenAssetId } from '../dapp/pool-v2/model.js';
 import { ETH_ASSET } from '../worker/src/pool-v2-relay.js';
 const ETH = ASSET.ETH;
 
@@ -616,6 +616,27 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   assert.deepEqual(waits, [4000, 8000, 2000]);
   const gone = makeRelay({ api: 'https://api.test', chainId: 1, fetchImpl: async () => new Response('{"error":"no such job"}', { status: 404 }), sleep: async () => {} });
   await assert.rejects(gone.wait('0x1'), (e) => e.status === 404 && e.rejected);
+  n++;
+}
+
+// An ERC-20's id: v1 hashes (tag, chain, token) with sha256; pool v2 lists that hash mod R. The vectors are the three tokens that have
+// crossed out of the live v1 pool, pinned as literals and also pinned in contracts/poolv2/test/PoolV2Registry.t.sol (the Solidity side).
+{
+  const v = [
+    ['0xdAC17F958D2ee523a2206206994597C13D831ec7', 0xc50e8dd9666f64a23e5457d686382901f08aaea3554328fc4ac25d2f9fac6c00n], // USDT
+    ['0xE0f63A424a4439cBE457D80E4f4b51aD25b2c56C', 0x45addc633189749428e8fc36ea4ca067fcb4b0c7abc186a095360db10dbe0b48n], // SPX
+    ['0xE7C3D8C9a439feDe00D2600032D5dB0Be71C3c29', 0xf85dba0b0a3fbc4f69bbf8683f911635eba366f0c9c32a8d4cdc9ef132b4a248n], // JPYC
+  ];
+  for (const [token, hash] of v) {
+    assert.equal(v1TokenId(1, token), hash);
+    assert.equal(v1TokenId(1, token.toLowerCase()), hash); // case-insensitive address
+    assert.equal(tokenAssetId(1, token), hash % R);
+    assert.ok(tokenAssetId(1, token) < R);
+  }
+  assert.ok(v1TokenId(1, v[0][0]) >= R && tokenAssetId(1, v[0][0]) !== v1TokenId(1, v[0][0])); // USDT is above R: the two ids differ
+  assert.equal(tokenAssetId(1, v[1][0]), v1TokenId(1, v[1][0])); // SPX is below R: equal
+  assert.notEqual(v1TokenId(11155111, v[0][0]), v1TokenId(1, v[0][0])); // the chain is part of the id
+  assert.throws(() => v1TokenId(1, '0x1234')); // not a 20-byte address
   n++;
 }
 

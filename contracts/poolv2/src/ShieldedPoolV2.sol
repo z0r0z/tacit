@@ -186,6 +186,18 @@ contract ShieldedPoolV2 {
 
     // ─────────────────────────── views ───────────────────────────
 
+    /// How many assets are listed, and the id at a position: a bounded way to walk the list (it is open and only
+    /// grows, so assetIds() can grow past what one call can return).
+    function assetCount() external view returns (uint256) {
+        return _ids.length;
+    }
+
+    function assetAt(uint256 i) external view returns (uint256) {
+        return _ids[i];
+    }
+
+    /// The whole list. Fine for tests and small deployments; on a pool with many listings walk it with
+    /// assetCount() and assetAt(), or read the AssetListed log.
     function assetIds() external view returns (uint256[] memory) {
         return _ids;
     }
@@ -270,8 +282,8 @@ contract ShieldedPoolV2 {
 
         if (t.memo0.length != (t.out[0] == 0 ? 0 : MEMO_BYTES)) revert BadMemo();
         if (t.memo1.length != (t.out[1] == 0 ? 0 : MEMO_BYTES)) revert BadMemo();
-        if (t.exit != 0 && (t.recipient == address(0) || _deadEnd(t.recipient))) revert DeadEnd();
-        if (t.fee != 0 && (t.relayer == address(0) || _deadEnd(t.relayer))) revert DeadEnd();
+        if (t.exit != 0 && (t.recipient == address(0) || _deadEnd(t.recipient, a.token))) revert DeadEnd();
+        if (t.fee != 0 && (t.relayer == address(0) || _deadEnd(t.relayer, a.token))) revert DeadEnd();
 
         uint256 publicOut = uint256(t.exit) + t.fee;
         uint256[8] memory pub =
@@ -301,9 +313,11 @@ contract ShieldedPoolV2 {
         a = Asset(st.token, st.unit);
     }
 
-    /// Where a payout could never move again: this pool and every token it lists.
-    function _deadEnd(address to) internal view returns (bool) {
-        return to == address(this) || (to != address(0) && assetOfToken[to] != 0);
+    /// Where a payout could never move again: this pool, and the paid token's own contract. Only the asset being
+    /// paid counts, never the whole list: listing is open, so a rule over the list would let a stranger ban any
+    /// address that answers decimals() as a payout address, for ever.
+    function _deadEnd(address to, address token) internal view returns (bool) {
+        return to == address(this) || to == token;
     }
 
     function _pay(address token, address to, uint256 amount) internal {

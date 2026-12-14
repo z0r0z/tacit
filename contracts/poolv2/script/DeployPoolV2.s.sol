@@ -107,6 +107,13 @@ contract DeployPoolV2 is Script {
         string memory tag = vm.envOr("POOL_V2_SALT_TAG", string("v1"));
         s = plan(deployer, tag);
         require(address(CREATEX).code.length != 0, "CreateX not on this chain");
+        // The pool is immutable and `register` is open: a pool deployed without txBTC lets a stranger list the real txBTC token
+        // under a derived id, and id 5 (the one the wallet, the adapter and V2's numbering assume) can then never exist. So leaving the
+        // PraxisPool out has to be said out loud.
+        require(
+            s.praxis != address(0) || vm.envOr("POOL_V2_NO_PRAXIS", false),
+            "set POOL_V2_PRAXIS (the PraxisPool, so txBTC is asset 5), or POOL_V2_NO_PRAXIS=true for a pool without txBTC"
+        );
         if (s.praxis != address(0)) require(s.praxis.code.length != 0, "POOL_V2_PRAXIS has no code");
         if (s.tacitBlocks != address(0)) require(s.tacitBlocks.code.length != 0, "POOL_V2_TACITBLOCKS has no code");
 
@@ -220,11 +227,12 @@ contract DeployPoolV2 is Script {
         if (s.v2Router != address(0)) require(sameCode(s.v2Router, "V2DepositRouter.sol", "V2DepositRouter"), "v2 router code");
         ShieldedPoolV2 pool = ShieldedPoolV2(s.pool);
         require(address(pool.verifier()) == s.verifier && address(pool.hasher()) == s.hasher, "pool wiring");
-        uint256[] memory ids = pool.assetIds();
         // the core assets are the first ids, in order; anyone may have listed more tokens since (register), so only a floor is checked
-        require(ids.length >= assets.length, "pool assets");
+        // (read by position: the whole list is unbounded)
+        require(pool.assetCount() >= assets.length, "pool assets");
         for (uint256 i; i < assets.length; ++i) {
-            require(ids[i] == assets[i].id && pool.tokenOf(ids[i]) == assets[i].token && pool.unitOf(ids[i]) == assets[i].unit, "pool asset");
+            uint256 id = pool.assetAt(i);
+            require(id == assets[i].id && pool.tokenOf(id) == assets[i].token && pool.unitOf(id) == assets[i].unit, "pool asset");
             require(pool.assetOfToken(assets[i].token) == assets[i].id, "pool asset token");
         }
         require(address(SwapEscrow(payable(s.escrow)).pool()) == s.pool, "escrow wiring");
