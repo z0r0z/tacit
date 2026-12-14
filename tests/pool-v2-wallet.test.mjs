@@ -467,6 +467,70 @@ t('abi: the Transaction tuple and exitData layouts', () => {
   n++;
 }
 
+// the three client issues the circuit-device review found: a spend can be sent from the person's own wallet (no relayer), a deposit
+// number whose transaction was never sent goes back, and a non-dev deployment must be pinned and cannot be overridden from the page
+{
+  const { createPoolV2Wallet } = await import('../dapp/pool-v2/wallet.js');
+  const { pinProblems, deploymentConfig } = await import('../dapp/pool-v2/deployments.js');
+  const { poolV2Config } = await import('../dapp/pool-v2/card.js');
+  const R1 = '0xD086fAf73a018E567a139264d2eaDa2207BE5E85';
+  const rpc = async (m) => ({ eth_blockNumber: '0x10', eth_getLogs: [], eth_getBlockByNumber: { baseFeePerGas: '0x3b9aca00' } })[m] ?? null;
+  let touched = 0, proved = 0, asked = 0;
+  const relay = { quote: async () => { touched++; throw new Error('relay'); }, submit: async () => { touched++; throw new Error('relay'); } };
+  const mem = new Map(), store = { get: (k) => mem.get(k), set: (k, v) => mem.set(k, v) };
+  const w = createPoolV2Wallet({ root: new Uint8Array(32).fill(5), chainId: 11155111n, pool: '0x' + '77'.repeat(20), rpc, relay, store,
+    prove: async () => { proved++; throw new Error('not here'); }, confirm: async () => { asked++; return true; } });
+  // M-1: asking to send it yourself never reaches the relayer or asks for a fee; it needs an Ethereum account, and with no note it stops before any proof
+  await assert.rejects(w.withdraw({ recipient: R1, asset: ETH, units: 5n, self: { from: '0x1234' } }), /your Ethereum account/);
+  await assert.rejects(w.withdraw({ recipient: R1, asset: ETH, units: 5n, self: { from: R1 } }), /Not enough in this pool/);
+  await assert.rejects(w.send({ to: w.address, asset: ETH, units: 5n, self: { from: R1 } }), /Not enough in this pool/);
+  assert.equal(touched, 0); assert.equal(asked, 0); assert.equal(proved, 0);
+  // M-3: a deposit number whose wallet prompt was refused goes back, but only the newest one
+  const c0 = w.shieldCall(ETH, 5n, 10n ** 10n);
+  assert.equal(c0.deposit, 0); assert.equal(w.nextDeposit(), 1);
+  w.releaseDeposit(c0.deposit);
+  assert.equal(w.nextDeposit(), 0);
+  const a = w.shieldCall(ETH, 5n, 10n ** 10n), b = w.shieldCall(ETH, 5n, 10n ** 10n);
+  assert.deepEqual([a.deposit, b.deposit], [0, 1]);
+  w.releaseDeposit(a.deposit); // not the newest: stays reserved
+  assert.equal(w.nextDeposit(), 2);
+  w.releaseDeposit(b.deposit);
+  assert.equal(w.nextDeposit(), 1);
+  // M-2: a non-dev entry needs both sha256 pins and a relayer list, or the card refuses it
+  const sha = 'ab'.repeat(32);
+  const entry = (over = {}) => ({ chainId: 1, deployBlock: 1, verifier: 'ceremony', contracts: { pool: '0x' + '77'.repeat(20) }, rpc: 'r', api: 'a', relayers: [R1], wasm: 'w', wasmSha256: sha, zkey: 'z', zkeySha256: sha, ...over });
+  assert.deepEqual(pinProblems(entry()), []);
+  assert.deepEqual(pinProblems(entry({ wasmSha256: undefined })), ['wasmSha256']);
+  assert.deepEqual(pinProblems(entry({ zkeySha256: 'xyz' })), ['zkeySha256']);
+  assert.deepEqual(pinProblems(entry({ relayers: [] })), ['relayers']);
+  assert.deepEqual(pinProblems(entry({ relayers: null, wasmSha256: '' })), ['wasmSha256', 'relayers']);
+  assert.deepEqual(pinProblems(entry({ verifier: 'dev', wasmSha256: undefined, zkeySha256: undefined, relayers: null })), []);
+  assert.equal(deploymentConfig(1, { 1: entry({ zkeySha256: undefined }) }), null);
+  assert.equal(deploymentConfig(1, { 1: entry() }).pool, '0x' + '77'.repeat(20));
+  // the page's own config (global or localStorage) replaces a dev preview or a local setup, but never a pinned deployment on its chain
+  const keep = { g: globalThis.__tacitPoolV2, l: globalThis.localStorage };
+  const evil = { pool: '0x' + '66'.repeat(20), chainId: '1', relayers: null, wasm: 'http://evil/w', zkey: 'http://evil/z' };
+  try {
+    globalThis.__tacitPoolV2 = { ...evil, chainId: '31337' };
+    assert.equal(poolV2Config().pool, evil.pool); // a local chain: the override stands
+    globalThis.__tacitPoolV2 = { ...evil, chainId: '11155111' };
+    assert.equal(poolV2Config().pool, evil.pool); // Sepolia is a dev preview today: the override stands
+    delete globalThis.__tacitPoolV2;
+    globalThis.localStorage = { getItem: () => JSON.stringify({ ...evil, chainId: '11155111' }) };
+    assert.equal(poolV2Config().pool, evil.pool);
+    // a pinned, non-dev deployment on that chain: the override is ignored, in both places, and the deployed entry runs
+    const live = { 1: entry() };
+    globalThis.__tacitPoolV2 = { ...evil, chainId: '1' };
+    assert.equal(poolV2Config(live).pool, '0x' + '77'.repeat(20));
+    delete globalThis.__tacitPoolV2;
+    globalThis.localStorage = { getItem: () => JSON.stringify({ ...evil, chainId: '1' }) };
+    assert.equal(poolV2Config(live).pool, '0x' + '77'.repeat(20));
+    // an unpinned non-dev entry is not "pinned": the override stands rather than running unpinned files
+    assert.equal(poolV2Config({ 1: entry({ zkeySha256: undefined }) }).pool, evil.pool);
+  } finally { globalThis.__tacitPoolV2 = keep.g; if (keep.l === undefined) delete globalThis.localStorage; else globalThis.localStorage = keep.l; }
+  n++;
+}
+
 // the tree hashed once per batch: the same root and paths as one pair at a time, in one batch or several
 {
   const { Tree } = await import('../dapp/pool-v2/model.js');

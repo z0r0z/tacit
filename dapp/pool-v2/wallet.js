@@ -155,8 +155,22 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     if (kept && confirmed) await keep();
   }
 
-  async function spend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null }) {
+  /**
+   * `self: { from }` proves for a spend the person sends from their own Ethereum wallet: no relayer, fee 0, `relayer` = their own account.
+   * It returns `{ self: true, call: { to, data }, release }` and sends nothing: the caller hands `call` to the wallet and calls `release()`
+   * if it is refused or fails (the notes stay held until then). Costs the person gas, and the chain sees their account send the spend,
+   * which a relayer would otherwise hide. The pool lets anyone submit (`caller` 0), so this needs no contract change.
+   */
+  async function spend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null, self = null }) {
     await synced();
+    if (self) {
+      if (!checkAddress(self.from)) throw new Error('Sending it yourself needs your Ethereum account');
+      const { tx, inputs } = await buildSpend({
+        keys, scanner, chainId, pool, asset, pay, exit, recipient, fee: 0n, relayer: self.from, caller, exitData, exclude: pending, prove,
+      });
+      for (const n of inputs) pending.add(n.nf);
+      return { self: true, fee: 0n, tx, call: { to, data: txCall(fn, tx) }, release() { for (const n of inputs) pending.delete(n.nf); } };
+    }
     const q = await relay.quote({ to, asset });
     const { fee: shaped } = shapeOf({ scanner, asset: BigInt(asset), pay, exit, fees: quoteFees(q), exclude: pending });
     const fee = checkQuote({ ...q, fee: String(shaped) }, { chainId, relayers, maxFee: await ceiling(asset, fn, maxFee) });
@@ -204,18 +218,24 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       const call = { to: pool, data: shieldCall(asset, units, keys.depositInner(k)), value: BigInt(asset) === ASSET.ETH ? BigInt(units) * BigInt(unitWei) : 0n };
       return { ...call, deposit: k };
     },
+    /**
+     * Gives back deposit number `k` when its transaction was never sent (the wallet's prompt was refused or failed): only the newest number
+     * can be returned, and only if nothing was handed out after it. Numbers burned by prompts that were refused would otherwise widen the
+     * gap a keys-only recovery has to cross (scan.js GAP).
+     */
+    releaseDeposit(k) { if (stored() === k + 1 && scanner.nextDeposit <= k) store?.set(key, String(k)); },
     /** The inner for a deposit made by someone else for this wallet (a box intent, the adapter, an escrow side); reserves its number. */
     reserveInner() {
       const k = this.nextDeposit();
       store?.set(key, String(k + 1));
       return { inner: keys.depositInner(k), deposit: k };
     },
-    send: ({ to, asset, units, maxFee }) => spend({ asset, pay: [{ to: decodeAddress(to), v: BigInt(units) }], maxFee }),
-    withdraw: ({ recipient, asset, units, maxFee }) => {
+    send: ({ to, asset, units, maxFee, self }) => spend({ asset, pay: [{ to: decodeAddress(to), v: BigInt(units) }], maxFee, self }),
+    withdraw: ({ recipient, asset, units, maxFee, self }) => {
       if (!checkAddress(recipient)) throw new Error('Withdraw to an Ethereum address (check it: its capitals do not match its checksum)');
-      return spend({ asset, exit: BigInt(units), recipient: String(recipient).trim(), maxFee });
+      return spend({ asset, exit: BigInt(units), recipient: String(recipient).trim(), maxFee, self });
     },
     /** A spend whose payout goes to a router or the escrow (named as recipient and caller) with that kind's exitData. */
-    exitTo: ({ router, fn, asset, units, exitData, maxFee }) => spend({ asset, exit: BigInt(units), recipient: router, to: router, fn, caller: router, exitData, maxFee }),
+    exitTo: ({ router, fn, asset, units, exitData, maxFee, self }) => spend({ asset, exit: BigInt(units), recipient: router, to: router, fn, caller: router, exitData, maxFee, self }),
   };
 }

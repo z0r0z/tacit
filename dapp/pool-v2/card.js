@@ -13,7 +13,7 @@ import { makeProver } from './spend.js';
 import { ASSET, ETH_UNIT } from './model.js';
 import { SEL } from './abi.js';
 import { WIDE_GAP } from './scan.js';
-import { deploymentConfig } from './deployments.js';
+import { deploymentConfig, POOL_V2_DEPLOYMENTS, POOL_V2_CHAIN } from './deployments.js';
 import { pinnedLoader } from './artifacts.js';
 
 /** A key-value store in IndexedDB (one object store), for bytes. */
@@ -47,10 +47,21 @@ export function poolV2Enabled() {
     return globalThis.localStorage?.getItem(FLAG) === '1';
   } catch { return false; }
 }
-export function poolV2Config() {
-  if (globalThis.__tacitPoolV2?.pool) return globalThis.__tacitPoolV2;
-  try { const c = JSON.parse(globalThis.localStorage?.getItem('tacit-pool-v2-config') || 'null'); if (c?.pool) return c; } catch {}
-  return deploymentConfig();
+/**
+ * The config the card runs on. A page or a browser setting (`globalThis.__tacitPoolV2`, localStorage `tacit-pool-v2-config`) may replace it
+ * only where Tacit has no pinned deployment: for a chain with a pinned, non-dev entry, the override is ignored, because it could name
+ * another pool (a shield would then send ETH to it), other relayers and unpinned proving files. Dev previews and local test setups
+ * (anvil) keep the override.
+ */
+export function poolV2Config(deployments = POOL_V2_DEPLOYMENTS) {
+  let override = null;
+  if (globalThis.__tacitPoolV2?.pool) override = globalThis.__tacitPoolV2;
+  else { try { const c = JSON.parse(globalThis.localStorage?.getItem('tacit-pool-v2-config') || 'null'); if (c?.pool) override = c; } catch {} }
+  if (override) {
+    const pinned = deploymentConfig(Number(override.chainId ?? POOL_V2_CHAIN), deployments);
+    return pinned && pinned.verifier !== 'dev' ? pinned : override;
+  }
+  return deploymentConfig(POOL_V2_CHAIN, deployments);
 }
 
 export const formatUnits = (u) => {
@@ -164,8 +175,8 @@ export function mountPoolV2Card(el, host = {}) {
 <div><label for="pv2-addr">Your pool v2 address</label><textarea id="pv2-addr" readonly data-pv2="address">${esc(w.address)}</textarea>
 <div class="pv2-row"><button type="button" data-pv2="copy">Copy address</button><button type="button" data-pv2="refresh">Refresh</button><button type="button" data-pv2="further" title="A new device finds deposits up to 20 numbers past the last one it found. This looks ${WIDE_GAP} past.">Look further for deposits</button></div></div>
 <form data-pv2="shield"><label for="pv2-sa">Shield ETH from your Ethereum wallet</label><div class="pv2-row"><input id="pv2-sa" name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off"><button>Shield</button></div></form>
-<form data-pv2="send"><label for="pv2-to">Send privately to a pool v2 address</label><textarea id="pv2-to" name="to" placeholder="tacitp2:…"></textarea><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to send in ETH"><button>Send</button></div></form>
-<form data-pv2="withdraw"><label for="pv2-wd">Withdraw to an Ethereum address</label><input id="pv2-wd" name="to" placeholder="0x…" autocomplete="off"><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to withdraw in ETH"><button>Withdraw</button></div></form>
+<form data-pv2="send"><label for="pv2-to">Send privately to a pool v2 address</label><textarea id="pv2-to" name="to" placeholder="tacitp2:…"></textarea><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to send in ETH"><button>Send</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
+<form data-pv2="withdraw"><label for="pv2-wd">Withdraw to an Ethereum address</label><input id="pv2-wd" name="to" placeholder="0x…" autocomplete="off"><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to withdraw in ETH"><button>Withdraw</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
 <div class="pv2-st" data-pv2="status" role="status"></div>`;
   const $ = (k) => card.querySelector(`[data-pv2="${k}"]`);
   let busy = false;
@@ -185,10 +196,10 @@ export function mountPoolV2Card(el, host = {}) {
   async function waitOwnReceipt(eth, hash) {
     for (let i = 0; i < 600; i++) {
       const r = await eth.request({ method: 'eth_getTransactionReceipt', params: [hash] });
-      if (r) { if (r.status !== '0x1') throw new Error('The shield transaction failed'); return r; }
+      if (r) { if (r.status !== '0x1') throw new Error('The transaction failed'); return r; }
       await new Promise((ok) => setTimeout(ok, 1000));
     }
-    throw new Error('The shield transaction has not landed yet');
+    throw new Error('The transaction has not landed yet');
   }
 
   $('copy').addEventListener('click', () => { navigator.clipboard?.writeText(w.address).then(() => status('Address copied'), () => status('Select the address and copy it', true)); });
@@ -208,7 +219,11 @@ export function mountPoolV2Card(el, host = {}) {
     const c = w.shieldCall(ETH, units, ETH_UNIT);
     // the chain id again in the transaction: a wallet that checks it refuses to send if the chain changed after the check above
     const chainId = '0x' + BigInt(config.chainId).toString(16);
-    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: c.to, data: c.data, value: '0x' + c.value.toString(16), chainId }] });
+    let hash;
+    try { hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: c.to, data: c.data, value: '0x' + c.value.toString(16), chainId }] }); } catch (e) {
+      w.releaseDeposit(c.deposit); // refused or failed before it was sent: the deposit number goes back
+      throw e;
+    }
     status('Shielding…');
     await waitOwnReceipt(eth, hash);
     f.reset();
@@ -225,12 +240,35 @@ export function mountPoolV2Card(el, host = {}) {
     if (st.state === 'failed') throw new Error(`It did not go through (${st.error || 'failed'}). Nothing was spent; try again.`);
     throw new Error('The relayer has it but it has not landed yet. Refresh in a minute.');
   }
+  // a spend proven for the person's own wallet: it sends the transaction, the page follows the receipt (no relayer, so no relayer fee)
+  async function ownSpend(f, make) {
+    const eth = host.getProvider?.();
+    if (!eth) throw new Error('Connect an Ethereum wallet first');
+    const [from] = await eth.request({ method: 'eth_requestAccounts' });
+    await onPoolChain(eth, config.chainId);
+    status('Proving on this device…');
+    const r = await make({ from });
+    const chainId = '0x' + BigInt(config.chainId).toString(16);
+    let hash;
+    try { hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: r.call.to, data: r.call.data, chainId }] }); } catch (e) {
+      r.release(); // refused before it was sent: the notes are free again
+      throw e;
+    }
+    status('Sent from your wallet…');
+    try { await waitOwnReceipt(eth, hash); } catch (e) { r.release(); throw new Error(`${e.message}. Refresh to see whether it landed.`); } // if it did land, the scan shows the notes spent
+    f.reset();
+    return hash;
+  }
   $('send').addEventListener('submit', run('Asking the relayer for its fee…', async (f) => {
-    const r = await w.send({ to: f.to.value.trim(), asset: ETH, units: parseUnits(f.amount.value) });
+    const to = f.to.value.trim(), units = parseUnits(f.amount.value);
+    if (f.self?.checked) return `Sent from your own wallet. Transaction ${await ownSpend(f, (self) => w.send({ to, asset: ETH, units, self }))}`;
+    const r = await w.send({ to, asset: ETH, units });
     return `Sent. Relayer fee ${formatUnits(r.fee)} ETH. Transaction ${await landed(r, f)}`;
   }));
   $('withdraw').addEventListener('submit', run('Asking the relayer for its fee…', async (f) => {
-    const r = await w.withdraw({ recipient: f.to.value.trim(), asset: ETH, units: parseUnits(f.amount.value) });
+    const recipient = f.to.value.trim(), units = parseUnits(f.amount.value);
+    if (f.self?.checked) return `Withdrawn from your own wallet. Transaction ${await ownSpend(f, (self) => w.withdraw({ recipient, asset: ETH, units, self }))}`;
+    const r = await w.withdraw({ recipient, asset: ETH, units });
     return `Withdrawn. Relayer fee ${formatUnits(r.fee)} ETH. Transaction ${await landed(r, f)}`;
   }));
   run('Reading pool v2…', async () => '')();
