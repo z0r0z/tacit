@@ -97,8 +97,19 @@ async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B25
     let bootstrap = rpc.get_bootstrap(chain::ANCHOR).await.map_err(|e| anyhow!("bootstrap: {e}"))?;
     let now = expected_current_slot(SystemTime::now(), chain::GENESIS_TIME);
     // every handoff from the anchor's period; keep the run that verifies (the last ones may run past the finalized head)
-    let period = calc_sync_period::<S>(chain::ANCHOR_SLOT);
-    let mut updates = rpc.get_updates(period, 128).await.map_err(|e| anyhow!("updates: {e}"))?;
+    // a beacon node serves at most 128 updates a request: ask again from where the last answer ended, so an anchor
+    // more than 128 periods (about 145 days) back still reaches the head
+    let mut period = calc_sync_period::<S>(chain::ANCHOR_SLOT);
+    let mut updates = Vec::new();
+    for _ in 0..64 {
+        let batch = rpc.get_updates(period, 128).await.map_err(|e| anyhow!("updates: {e}"))?;
+        let n = batch.len() as u64;
+        updates.extend(batch);
+        if n < 128 {
+            break;
+        }
+        period += n;
+    }
     updates.sort_by_key(|u| *u.signature_slot());
     let finality_update = rpc.get_finality_update().await.map_err(|e| anyhow!("finality update: {e}"))?;
     let forks = chain::forks();

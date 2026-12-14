@@ -21,13 +21,20 @@ use helios_consensus_core::{
     types::{LightClientHeader, LightClientStore},
     verify_bootstrap, verify_finality_update, verify_update,
 };
-use praxis_gate_core::check_burn;
+use praxis_gate_core::{check_burn, header_format_fits};
 
 mod shared;
 use shared::{chain, GateInputs, S};
 
 /// the finalized execution state root; in Gloas the header's witness must hash to the committed block hash
 fn state_root(header: &LightClientHeader, execution: Option<&alloy_consensus::Header>) -> B256 {
+    // the header's format must be the one the pinned schedule has for its slot
+    let slot = header.beacon().slot;
+    let is_gloas = matches!(header, LightClientHeader::Gloas(_));
+    assert!(
+        header_format_fits(slot, chain::forks().gloas.epoch, is_gloas),
+        "the finalized header's format does not fit its slot in the pinned fork schedule"
+    );
     if let LightClientHeader::Gloas(h) = header {
         let e = execution.expect("a Gloas header needs its execution header");
         assert_eq!(e.hash_slow(), h.execution_block_hash, "the execution header is not the finalized block");

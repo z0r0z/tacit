@@ -45,6 +45,17 @@ pub fn redeem_key_slot(seed: B256) -> B256 {
     keccak256(b)
 }
 
+/// Beacon slots in an epoch.
+pub const SLOTS_PER_EPOCH: u64 = 32;
+
+/// Whether a finalized header of `slot` may be read in the format it came in: a Gloas header (its execution payload
+/// reached through a block hash) only from the pinned `gloas_epoch` on, and the earlier format (the payload in the
+/// header) only before it. The light client takes a header's format from the header itself, so the program asserts
+/// that the format and the pinned fork schedule agree, and a header cannot be read in the wrong one.
+pub fn header_format_fits(slot: u64, gloas_epoch: u64, is_gloas: bool) -> bool {
+    (slot / SLOTS_PER_EPOCH >= gloas_epoch) == is_gloas
+}
+
 /// the private inputs after the light client: all of them come from the redeemer
 pub struct BurnWitness {
     /// the pool's account as the state holds it
