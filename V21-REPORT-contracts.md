@@ -6,13 +6,15 @@ ABI gains functions and one constructor argument, and the code pin moves.
 
 Read first:
 
-* The core's runtime is 24,418 bytes against EIP-170's 24,576: 158 bytes of room (the alpha: 23,742). Forge tests do not enforce the
-  limit, so `test_theCodeFitsTheContractSizeLimit` does. The first V2.1 build was 27,093 bytes and could not have been deployed.
+* The core's runtime is 24,527 bytes (optimizer_runs 200) against EIP-170's 24,576: 49 bytes of room (the alpha: 23,742). It was 24,418
+  before the gas-tracking forced fee (2.2) was added. Forge tests do not enforce the limit, so `test_theCodeFitsTheContractSizeLimit`
+  does. The first V2.1 build was 27,093 bytes and could not have been deployed. A build setting buys room without touching a source
+  line: see 2.7b (optimizer_runs 50 gives 306 bytes more than 200 for +21 gas a block, 20 gives 364 for about +400).
 * Governance is kept as live: same functions, same selectors, same conditions. The diff against origin/starfish-spec is NOT literally
   empty, only mechanically different in four functions (section 2.8). `switchTac()` keeps its live signature (0x3be5e48c) and
   conditions, but the SwitchedTac creation code now comes from storage (`tacCode`, slot 26) instead of being embedded in the runtime.
-* The source of `TacitBlocksV2.sol` and `TacitSeatsV2.sol` is frozen as of the commits named in section 7 (the FV session needs a stable
-  layout). Only the gate (unpinned) changed after that.
+* FROZEN: `TacitBlocksV2.sol` at commit ca79211fc (the gas-tracking forced fee, the last source change) and `TacitSeatsV2.sol` at
+  919b1e0ef. After them only tests, the report and the unpinned gate changed. No storage slot moved at any point.
 * Not run: any fork test, the FV tools, JS/anvil tests, a real Groth16 + real Ziren entry landing. Section 6.
 
 ## 1. What changed, in short
@@ -20,12 +22,12 @@ Read first:
 | | Alpha | V2.1 |
 |---|---|---|
 | A landing whose parent was overtaken | the ~20.5M gas of streaming txs is spent before `land` says `NotOnTop` | `check` (a free `eth_call`) and `ZirenStreamGate` (atomic check on every streaming tx) refuse it first |
-| Forced entry (`force`) | free; an overdue entry must be included | needs `FORCE_FEE` ETH (deploy-time constant, 0.001 ETH default), held, and paid to whoever lands the block that takes the entry |
+| Forced entry (`force`) | free; an overdue entry must be included | needs `forceFeeNow()` ETH: the gas of carrying one maximum-size entry (4.5M) at the block's base fee, at least `FORCE_FEE` (0.001 ETH default) and at most 0.01 ETH, held, and paid to the address the block names (`fee_to`, else the lander) |
 | Exits, tips, deposit overpay, successor totals | credited; someone pays a `withdraw` tx (48-65k gas, 1-2 a block) for each | pushed inside `land`; credited only when the receiver refuses (`withdraw` stays for those) |
 | `inChain(asset)` | a mapping, written whenever a landing moves a pool | a view: the pool word the last landing wrote minus `exodusTaken` (no extra writes) |
 | Deploy script | needs exactly as many kernel places as the entry has kernels (40 vs 38 fails closed) | `ZirenKernelCount` in the places file picks how many are used |
 | Seats `HOUSE` | immutable | storage `house`, two-step handover (`proposeHouse`, `acceptHouse`) |
-| Runtime size | 23,742 B | 24,418 B (limit 24,576), held by a test |
+| Runtime size | 23,742 B | 24,527 B (limit 24,576), held by a test |
 
 Measured (same four fixture blocks, alpha code and V2.1 code side by side, section 3): settlement gas including every `withdraw` tx
 the alpha needed fell from 1,873,762 to 1,105,688 (-41.0%). On a live block this is small against the whole: the ~20.5M of streaming
@@ -83,18 +85,42 @@ in the pools when `fee_to` is zero). A spend with no live notes (a deposit alone
 forced spend can carry a zero tip and the leader that must include it earns nothing. The guest cannot change, so the fix is in the
 contract.
 
-Done: `force(bytes payload)` is `payable` and needs `msg.value >= FORCE_FEE`, a whole number of value units (1e10 wei). `FORCE_FEE` is
-a constructor argument (immutable); the deploy script defaults it to 0.001 ETH (`FORCE_FEE` env) and refuses more than 0.01 ETH. The
-value is held per entry (packed in the entry's existing `forcedAt` slot with the post time and the poster: no extra storage write) and
-a landing pays the sum of the entries it took (`queueDone` to `done`, passed-over entries included) to the block's `fee_to`, or to
-`msg.sender` when `fee_to` is zero (a copy of the landing cannot steal it). `ForcedPaid(height, to, amount)` is emitted; a payee that
-cannot take it in `PUSH_GAS` is credited. No bond, no admin, nothing that can change. The no-censorship guarantee is untouched: any
-user that pays the fee can force, an overdue entry must still be included. If the chain freezes, `refundForced(i)` credits an entry no
-block took to its poster (the freeze counts the escrow as kept, so it never enters the exodus pool).
+Done: `force(bytes payload)` is `payable` and needs `msg.value >= forceFeeNow()` and a whole number of value units (1e10 wei).
+`forceFeeNow()` is a public view, `min(FORCE_FEE_CAP, max(FORCE_FEE, ceil_to_unit(block.basefee * FORCE_FEE_GAS)))`:
 
-Two judgement calls to review: (1) the escrow goes to the lander that passes an entry over (skip) as to one that includes it (a skip
-needs the chain stuck for `skipWait`, 7 days or more, and the entry overdue all of it; an honest leader prefers to include: same payout
-plus tips; refunding skipped entries would make junk entries free). (2) The sum is a loop of one cold read per entry taken, only when
+* `FORCE_FEE` (the floor): an immutable constructor argument, a multiple of the unit and at most the cap (the constructor refuses
+  more); the deploy script defaults it to 0.001 ETH (`FORCE_FEE` env) and refuses more than 0.01 ETH.
+* `FORCE_FEE_GAS` = 4,500,000: the gas a landing spends to carry one entry of the largest size. Derivation: MAX_FORCED_LEN is 126,976
+  bytes; the EIP-7623 floor is 40 gas for a nonzero byte (5.08M if all were nonzero), and my measured landing (45,924 B of calldata, 4,719
+  of them zero) costs 37.4 gas a byte at the floor (4.75M for a full entry); 4.5M is 35.4 gas a byte, a deliberate 5% under the
+  measured mix (a real payload has zero bytes; the evaluation agent's estimate was 4.4M-4.5M). It is a policy number, not an exact cost.
+* `FORCE_FEE_CAP` = 0.01 ether (a multiple of the unit, so 1e6 units, far inside the uint56 packing): a gas spike cannot price the
+  emergency door out of reach. At a base fee of 2,222,222,222 wei (2.2 gwei) and above, `force` asks the cap.
+* Both are compile-time constants, `internal` (no getters: public getters cost bytes the core could not spare), no governance, no
+  storage; the per-entry fee still packs in the `forcedAt` slot. The fee math is unchecked and cannot overflow (the product is taken only
+  under the cap and a larger base fee short-circuits to the cap), tested at a base fee of 2^64 - 2.
+* Wallet quote: read `forceFeeNow()`; the base fee can rise about 12.5% a block, so send some margin (any more than the minimum is
+  escrowed whole and goes to the block's payee). Examples: 0.08 gwei -> floor 0.001 ETH; 1 gwei -> 0.0045 ETH; 2 gwei -> 0.009 ETH;
+  2.23 gwei and up -> 0.01 ETH.
+
+The value is held per entry (packed in the entry's existing `forcedAt` slot with the post time and the poster: no extra storage write)
+and a landing pays the sum of the entries it took (`queueDone` to `done`, passed-over entries included) to the block's `fee_to`, or to
+`msg.sender` when `fee_to` is zero. `ForcedPaid(height, to, amount)` is emitted; a payee that cannot take it in `PUSH_GAS` is credited.
+No bond, no admin, nothing that can change. The no-censorship guarantee is untouched: any user that pays the fee can force, an overdue
+entry must still be included. If the chain freezes, `refundForced(i)` credits an entry no block took to its poster (the freeze counts the
+escrow as kept, so it never enters the exodus pool).
+
+Who is paid (a design question from the FV session): NOT necessarily the wallet that sends `land`. The payee is the block's own
+`fee_to` word (word 12, the same address the block's tips go to), which whoever proves and builds the block chooses; `msg.sender`
+is paid only when that word is zero. That is intended: the leader/prover that built the block is paid for it whichever wallet sends
+the transaction, and a copy of the landing sent by someone else takes nothing (`test_theLanderOfTheBlockThatTakesTheEntriesIsPaidTheirEscrow`).
+
+Two judgement calls to review: (1) the escrow of an entry the block PASSED OVER unread is paid like one it took (the loop runs
+from `queueDone` to `done`). Intended: an entry can be passed over only once the chain has been stuck on it for `skipWait` (7 days or
+more) with it overdue for all of it, so it is exactly the junk or unreadable entry that held the chain; its fee is the price of that
+stall and of the landing that clears it, not a deposit to return. Refunding skipped entries would make a junk entry that stalls the
+chain free for its poster. The fee of a junk entry is therefore lost by its poster and paid to the block's payee; the poster of a real
+spend pays the same fee and gets its spend taken. An honest leader prefers to include a readable entry (the same payout plus its tips). (2) The sum is a loop of one cold read per entry taken, only when
 any escrow is held (about 2.3k gas each); posting an entry costs at least `MIN_FORCED_LEN` bytes of calldata, about 450 times more.
 
 ### 2.3 Withdraw payouts
@@ -166,11 +192,32 @@ Suspicions I could not confirm or close:
 | `_tryTransfer` in assembly | 24,416 |
 | `freeze` reads each asset's count in its loop | 24,341 |
 | `check` reads `turn()` with an assembly `staticcall` (still the calldata `switchTac(bytes)`; abandoned, see 2.8) | 24,278 |
-| stored-code `switchTac()` (governance-preserving) | **24,418 (final)** |
+| stored-code `switchTac()` (governance-preserving) | 24,418 |
+| gas-tracking forced fee (`forceFeeNow()`, two internal constants; public constants and checked math had made it 24,694, over the limit) | **24,527 (final)** |
 
-Runtimes now (from the build artifacts): core 24,418 (margin 158); Seats 5,719; stream gate 1,570; router 3,413; router box 1,645;
-Boxes 5,982; Zap 3,257; ZirenBlockVerifier 619; SP1BlockVerifier 739. Anything added to the core must watch the 158 bytes. I tried
-replacing the CREATE2 revert bubbling by a `BadToken` check: 24,465 bytes, worse, so not used.
+Runtimes now (from the build artifacts): core 24,527 (margin 49); Seats 5,719; stream gate 1,570; router 3,413; router box 1,645;
+Boxes 5,982; Zap 3,257; ZirenBlockVerifier 619; SP1BlockVerifier 739. Anything added to the core must watch the 49 bytes. I tried
+replacing the CREATE2 revert bubbling by a `BadToken` check: 24,465 bytes (at that time, against 24,418), worse, so not used.
+
+### 2.7b The optimizer_runs knob (measured, nothing changed on the branch)
+
+`FOUNDRY_OPTIMIZER_RUNS=n` on the commit before the fee change (core 24,418 at 200). Runtime bytes of the core / Seats / gate / router:
+200: 24,418 / 5,719 / 1,585 / 3,413; 100: 24,329 / 5,706 / 1,576 / 3,403; 50: 24,270 / 5,741 / 1,576 / 3,403; 30: 24,229 / 5,728; 20:
+**24,212** / 5,739 / 1,576 / 3,412; 15 and below: 24,328 (the same for 15, 10, 5, 2, 1: the curve is not monotonic, 20 is the minimum).
+So the knob buys at most about 200 bytes (about 250 on the current source). Land gas against 200 (fixture blocks): n=50 +21 gas a
+block (+69 on one), heavy 16-entry landing +21; n=20 +117 / +404 / +186 / +240 on the four blocks, heavy +937 (0.07%), and the Groth16
+check +754 (214,205 -> 214,959). At 0.08 gwei 1,000 gas is 8e-8 ETH (about $0.0002 at an assumed ETH price of $3,000): the worst
+case, +404 gas a block, is about $0.0001. A changed `optimizer_runs` changes every bytecode compiled here and so every code pin
+for the new deployment: `programs/pins.json` `.code` (TacitBlocksV2, TacitV2Boxes, TacitV2Box, TacitV2Zap, ZirenBlockVerifier,
+SP1BlockVerifier, SP1VerifierPraxis, FixedTurns, TacitSeatsV2) and `exodus.hasher_codehash` (the runtime hash of TacitV2Hasher: if V2.1
+reuses the already-deployed hasher, its code was built at 200 and cannot be repinned, so the options are a new hasher or keeping 200
+for that contract), plus the `SWITCHED_TAC` / `TAC_SALT_MAINNET` mining (it hashes SwitchedTac's creation code). The Ziren entry's pins
+do not come from this compile. Not regenerated.
+
+Literal alpha `switchTac` (a throwaway copy, `new SwitchedTac{salt: TAC_SALT}()`, no `tacCode`), measured on the commit before the fee
+change: 26,246 bytes at 200 and 26,016 at 20 (1,670 and 1,440 over EIP-170), still 25,838 at n=20 with the push branch of `_payOrCredit`
+cut out (an approximation: the payout list stays; the push code is worth only about 184 bytes). So the knob cannot make governance
+literally identical to live while keeping the K package; that needs about 1.3-1.5 KB cut elsewhere (not measured which parts).
 
 ### 2.8 Governance: what is the same and what is not
 
@@ -190,8 +237,8 @@ Per z's call the beta core keeps live governance exactly: the ops multisig, `swi
   SwitchedTac's creation code in the runtime (+2 KB), which does not fit EIP-170 together with this package. Options were: A, the
   creation code stored at construction in `tacCode` (chosen; the selector and every condition are the live ones; covered by the code pin,
   `checkCode` and `_sameGenesisSlots`; costs about 1.44M gas once at deploy); B, calldata `switchTac(bytes)` (changes the multisig's
-  call, abandoned); C, drop K features (see section 8: cutting pushed payouts and the `inChain` removal would probably free enough
-  room for the literal body, not measured).
+  call, abandoned); C, drop K features (2.7b: dropping the push code frees only about 184 bytes and the optimizer knob at most about 250, against
+  about 1.8 KB the literal body costs, so this means cutting something larger, for example the forced-entry escrow; not measured).
 * Test: `test_switchTacMakesTheTokenFromTheCodeTheChainKept`.
 
 ### 2.9 Seats: two-step handover of the house
@@ -294,7 +341,9 @@ because it pays its exits; the alpha left them to `withdraw` txs.)
 
 Heavy landing (16 forced entries each as heavy as a spend gets, a tip in every asset to a fresh address; `TacitBlocksV2GasTest`, stub
 verifiers; Groth16 check 214,205 and calldata 45,924 B unchanged): land execution 1,223,539 -> 1,293,037 (+5.7%); whole tx with both
-legs 2,141,900 -> 2,211,398 (+3.2%), well under the 16.7M cap. The extra is about 20 payouts to never-seen accounts (about 35-40k each,
+legs 2,141,900 -> 2,211,398 (+3.2%), well under the 16.7M cap. After the gas-tracking fee the same test posts every entry with its escrow at
+a 1 gwei base fee, so the landing also sums and pays the 16 escrows: land 1,341,557 (+48.5k for the sum and the payout), whole tx 2,259,918, still
+under the cap. The extra is about 20 payouts to never-seen accounts (about 35-40k each,
 25k of it the new-account charge) that the alpha left to up to 20 `withdraw` txs.
 
 Gate (stub entry, the alpha's real call sizes): +28,064 / +51,047 / +41,946 execution for begin / step 1 / step 2, +640 B of calldata each.
@@ -308,9 +357,11 @@ inside `land` plus the `withdraw` txs gone (roughly 10-20% of a landing's own co
 
 New and changed on `TacitBlocksV2` (selectors from the build artifacts):
 
-* Constructor: one more argument at the end, `uint256 forceFee` (wei, a multiple of 1e10; 16 arguments).
-* `FORCE_FEE()` 0x67561b06; `PUSH_GAS()` 0x2b68f2a5 (10,000).
-* `force(bytes payload) payable` 0x4965c9d5: needs `msg.value >= FORCE_FEE()` and a multiple of 1e10; the poster pays. The dapp wallet's
+* Constructor: one more argument at the end, `uint256 forceFee` (wei, a multiple of 1e10, at most 0.01 ether; 16 arguments).
+* `FORCE_FEE()` 0x67561b06 (the floor); `PUSH_GAS()` 0x2b68f2a5 (10,000).
+* `forceFeeNow() view returns (uint256 fee)` 0xe6a772b5: the least ETH `force` takes right now, in wei (2.2). Quote it, add margin.
+  `FORCE_FEE_GAS` (4,500,000) and `FORCE_FEE_CAP` (0.01 ether) are internal constants, with no getters.
+* `force(bytes payload) payable` 0x4965c9d5: needs `msg.value >= forceFeeNow()` and a multiple of 1e10; the poster pays. The dapp wallet's
   `force` must send the fee (`dapp/starfish-v2-wallet.js` is not in this worktree).
 * `check(address lander, bytes publicValues) view` 0xe2b24085: reverts with the error `land` would give before it verifies anything
   (`Frozen`, `NotYourTurn` when `turn()` can be read without writing, `BadPublicValues`, `NotOnTop`, `BadTime`, `BadFeeTo`,
@@ -323,7 +374,7 @@ New and changed on `TacitBlocksV2` (selectors from the build artifacts):
 * Events: new `ForcedPaid(uint256 indexed height, address indexed to, uint256 amount)`, `ForcedRefunded(uint256 indexed index, address
   indexed to, uint256 amount)`; `Withdrawn(asset, to, amount)` is also emitted when `land` pushes a payout.
 * `switchTac()` 0x3be5e48c: unchanged signature and conditions (2.8).
-* `starfish-leader/abi.json` is regenerated for the 5 contracts it holds (the core now has 178 entries, alpha 168). It does not hold
+* `starfish-leader/abi.json` is regenerated for the 5 contracts it holds (the core now has 179 entries, alpha 168). It does not hold
   Seats, the gate or the router.
 
 `ZirenStreamGate` (new, `src/ZirenStreamGate.sol`, constructor `(address blocks, address entry)`, deploy one at any address; it is harmless
@@ -352,19 +403,32 @@ credited and `force` is free (not in this worktree). `script/create3.json` place
 and salts and a re-mined `TAC_SALT_MAINNET`.
 
 Deploy script: `FORCE_FEE` env (default 0.001 ether, at most 0.01 ether, a multiple of 1e10), optional `ZirenKernelCount`, the Seats
-genesis check (`house`, no proposal, not gone), pins in `programs/pins.json` for the core (`0x495729af...c565`) and Seats (`0x525dbe96...18d9`);
+genesis check (`house`, no proposal, not gone), pins in `programs/pins.json` for the core (`0xb88ce054...f3cb`) and Seats (`0x525dbe96...18d9`);
 the other pins did not move. The gate and the router are not in the script or the pins.
 
 ## 5. Tests run
 
 All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`, no RPC and no fork on the final tree.
 
-* CI's command, `forge test --no-match-test invariant --no-match-contract Fork`, on the final tree (head 4d3d16322): **28 suites, 363
-  passed, 0 failed, 0 skipped.** Suites worth naming: `TacitBlocksV2KTest` 26 (the new core features, the gate, `check`, the size test),
+* CI's command, `forge test --no-match-test invariant --no-match-contract Fork`, on the freeze commit ca79211fc (the only source change since
+  the previous run was the fee; the test-only commits after it were run on their own files): **28 suites, 368 passed, 0 failed, 0 skipped.**
+  Suites worth naming: `TacitBlocksV2KTest` 31 (the new core features, the gate, `check`, the size test, and for the fee: the least escrow
+  at a low base fee (the floor), at 1 and 2 gwei (gas times base fee), with rounding up to a unit, at the cap and at 2^64 - 2, a fuzz of the
+  whole range, `msg.value` one unit short reverts, more than the least is escrowed whole, the floor-above-cap constructor is refused, and
+  16 entries posted at 16 different base fees are all paid to the block's payee),
   `TacitSeatsV2Test` 22, `DeployTacitBlocksV2Test` 34, `TacitV2CallsTest` 35, `TacitV2CallsCoreTest` 7, `V21GasTest` 4, `LandGasTest` 4,
+  `TacitBlocksV2GasTest` 1 (the 16 heavy entries now escrow and are paid),
   and the existing `TacitBlocksV2Test` 62, Exodus 29, Fuzz 32, Boxes 29, Zap 10, adversarial 1, replay 1, fixture 3, E2E 2, ReviewFixes 3,
   hasher 9, ZirenBlockVerifier 2, SP1 3+5, ZkShrinkStream 4, StarfishPool 35. Existing tests pass; the ones that touch an ABI that
   changed were adjusted (`HOUSE()` -> `house()`, the constructor argument, `force` value).
+* Test-only commits after the freeze: the adversarial harness (`fv/adversarial/TacitBlocksV2Adversarial.t.sol`) now deploys with a nonzero
+  `FORCE_FEE` (0.001 ETH), `force` is called with the least of the day (a base fee moving 0 to 2.5 gwei) at the floor and above it, a
+  handler action calls `refundForced`, and `invariant_C1_solvency` counts `forcedEscrow * UNIT` for ETH (a non-vacuity assert in
+  `test_reach`); `fv/lean/symbolic/TacitRound3Solvency.t.sol`'s payout checks now expect pushed payouts (a refused push is credited and
+  withdrawn in the checks that need an owed amount; two new `check_` functions cover the pushed and the refused cases). Those `check_`
+  functions are Halmos specs: I compile-checked the file (as a copy in `test/`) but did not run Halmos. The adversarial run after the
+  harness change: C1 solvency and properties 128 x 100 pass, `test_reach` passes. Not mutation-tested: I did not run `mutate.py` against
+  the new harness (the FV session owns it).
 * Invariants (`FOUNDRY_INVARIANT_RUNS=128 FOUNDRY_INVARIANT_DEPTH=100 forge test --match-test invariant --no-match-contract Fork`):
   `invariant_theBooksHold` 128 runs x 12,800 calls pass (the handler now posts, lands and skips with escrow); adversarial `invariant_C1_solvency`
   and `invariant_properties` pass; exodus `everyPayoutIsExact`, `everythingOwedIsHeld`, `exitsStayWithinWhatWasSetAside` (64 runs) pass.
@@ -382,11 +446,13 @@ All with forge 1.5.1 from `contracts/starfish`, `nice -n 10`, no RPC and no fork
 * Not exercised: a real Groth16 proof plus the real generated entry through both contracts and the gate (gate gas measured with a stub
   on real-sized calldata; the real entry's `begin`/`step` need its kernels); the real Seats `turn()` read inside the gate's check; a
   mined `TAC_SALT_MAINNET` for the new chain address.
-* The size margin is 158 bytes: any later change to the core can push it over EIP-170 (the test catches it).
+* The size margin is 49 bytes at optimizer_runs 200: any later change to the core can push it over EIP-170 (the test catches it). The
+  build setting (2.7b) is the lever that does not touch a source line.
 * The governance diff is not literally empty (2.8), and the core stores 2 KB of creation code at deploy (about 1.44M gas once).
 * Behaviour changes for consumers: `force` without value reverts, the constructor has one more argument, `owed` is zero for most exits,
   Seats `HOUSE()` is gone, the gate's calls take a `lander`. Anything built against the alpha's ABI needs section 4.
-* The escrow policy (who is paid for a skipped entry, the 0.001 ETH default, the 0.01 ETH ceiling) is a judgement call.
+* The escrow policy (who is paid, a skipped entry's fee going to the payee, 0.001 ETH floor, 0.01 ETH cap, 4.5M gas) is a judgement call;
+  `FORCE_FEE_GAS` is below the measured floor cost of a full entry on purpose (2.2).
 * Router: public composability only; the stipend-only payment to a clone and the router's fork test are unverified.
 * The Halmos fixtures, four mutation anchors and the Lean models need rework by their owner (2.11).
 
@@ -415,9 +481,12 @@ d30f442e9 PERI  TacitV2Calls router + mock-core tests
 77ce7b72b PERI  router tests against the real core and Boxes
 89fb814e4 PERI  router fork test (written, not run)
 4d3d16322 K  gate tolerates an entry whose verify reverts; test with the real generated entry
+ca79211fc K  forced-entry escrow follows the base fee (`forceFeeNow()`), tests, new core code pin, abi.json  <- FREEZE of TacitBlocksV2.sol
+1f963e5ed test  adversarial harness: nonzero FORCE_FEE, forces at and above the floor, forcedEscrow in the solvency invariant
+8243270a1 test  Round3 solvency checks expect pushed payouts
 ```
 
-The report's own commit follows these. Core source frozen at 965bd016b, Seats at 919b1e0ef.
+The report's own commit follows these. Core source frozen at ca79211fc, Seats at 919b1e0ef.
 
 ## 8. Scope ranking, if z wants a smaller proof surface (value per FV cost)
 
@@ -429,9 +498,10 @@ The measured gas gain is small (about 0.5% of a live settlement); the value is r
    `refundForced`, the ETH solvency formula), moderate value.
 3. Seats two-step house and the router: outside the core's FV scope (Seats is small; the router is periphery with no core hook).
 4. Pushed payouts in `land`: OPTIONAL. Saves about 0.1M a block, mostly as 1-2 `withdraw` txs, and users get funds without a pull; but it is
-   the biggest FV addition (external calls in `land`, `PUSH_GAS`, credit on refusal) and the biggest size pressure. First to cut after 5.
+   the biggest FV addition (external calls in `land`, `PUSH_GAS`, credit on refusal). First to cut after 5. (Size: its code is only about 184 bytes.)
 5. `inChain` removal: LOWEST value (at most 10-20k a landing), real FV cost (slot 10 changes meaning, `freeze` rewritten with
    `exodusTaken`, it caused the one bug the adversarial suite found, three mutation anchors break). Cut first.
 
-Cutting 4 and 5 would probably also free room for the alpha's literal `switchTac` (a governance diff that is literally empty); that is a
-guess until a build shows it.
+CORRECTION to an earlier version of this section: cutting 4 and 5 would NOT free room for the alpha's literal `switchTac`. Measured (2.7b),
+push payouts are only about 184 bytes and the literal body costs about 1.8 KB; even with push cut and optimizer_runs 20 the core was 25,838.
+A literally identical governance diff needs something much larger cut (the forced-entry escrow is the next candidate; not measured).
