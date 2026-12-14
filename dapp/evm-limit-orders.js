@@ -84,8 +84,11 @@ export function legsOf(side) {
     : { tokenIn: ZERO_ADDR, quote: TAC_ERC20, escrowIsEth: true };
 }
 
-export function buildPlaceOrder({ account, side, sell, want, partial = true, expirySecs = 0, now, board = SWAPBOARD }) {
+// `counterparty` (an address) makes the order private: the board lets only that address fill it. The zero address, the default, is anyone.
+export function buildPlaceOrder({ account, side, sell, want, partial = true, expirySecs = 0, now, board = SWAPBOARD, counterparty = ZERO_ADDR }) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(account || ''))) throw new Error('connect a wallet first');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(counterparty || ''))) throw new Error('that is not an address');
+  if (lc(counterparty) === lc(account)) throw new Error('an order for yourself cannot be filled by anyone else');
   if (side !== 'sell' && side !== 'buy') throw new Error('side must be buy or sell');
   sell = BigInt(sell); want = BigInt(want);
   if (sell <= 0n || want <= 0n) throw new Error('an order needs an amount and a price');
@@ -96,7 +99,7 @@ export function buildPlaceOrder({ account, side, sell, want, partial = true, exp
   const { tokenIn, quote, escrowIsEth } = legsOf(side);
   const orderData = '0x' + SEL.orderFixed + addrWord(board) + addrWord(account) + addrWord(account)
     + addrWord(tokenIn) + word(sell) + addrWord(quote) + word(want) + word(partial ? 1n : 0n)
-    + word(expiry) + addrWord(ZERO_ADDR) + word(deadline);
+    + word(expiry) + addrWord(counterparty) + word(deadline);
   if (escrowIsEth) {
     return {
       to: ZROUTER, value: sell, expiry, tokenIn, quote, approval: null,
