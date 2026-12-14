@@ -108,6 +108,11 @@ contract DeployPraxisPoolTest {
         h.setPin("DELAY", 36);
     }
 
+    /// the pool's token etched first by somebody else: the same token, whoever sends it
+    function frontRunEtch(address pool) internal {
+        factory.etchCanonical(pool, bytes32(0), pool, "txBTC2", 18, bytes32(0));
+    }
+
     function makers(uint256 n) internal pure returns (address[] memory m) {
         m = new address[](n);
         for (uint256 i; i < n; ++i) m[i] = address(uint160(0xa0 + i));
@@ -141,6 +146,7 @@ contract DeployPraxisPoolTest {
         h.setFactory(address(0));
         h.setRelay(address(0));
         vm.warp(1_700_000_000);
+        h.setPin("DELAY", 300);
     }
 
     function test_a_zero_pin_refuses_off_the_test_chains() public {
@@ -163,15 +169,45 @@ contract DeployPraxisPoolTest {
         h.wiring();
     }
 
+    /// every one of the nine, not the first two only
+    function test_every_word_is_required() public {
+        for (uint256 i; i < 9; ++i) {
+            uint64[9] memory w = [uint64(100), 128, 8, 8, 3, 1, 1, 64, 64];
+            w[i] = 0;
+            h.setWords(w);
+            vm.expectRevert(abi.encodeWithSignature("Error(string)", "the encoder words are not set (they come with the wrap key)"));
+            h.wiring();
+        }
+    }
+
     function test_an_empty_maker_set_refuses() public {
         h.setMakers(new address[](0));
-        expectFail("the maker set must be 1 to 16 addresses");
+        expectFail("the maker set must be 2 to 16 addresses");
+        h.wiring();
+    }
+
+    /// one maker would hold the lock's whole key
+    function test_one_maker_refuses() public {
+        h.setMakers(makers(1));
+        expectFail("the maker set must be 2 to 16 addresses");
         h.wiring();
     }
 
     function test_seventeen_makers_refuse() public {
         h.setMakers(makers(17));
-        expectFail("the maker set must be 1 to 16 addresses");
+        expectFail("the maker set must be 2 to 16 addresses");
+        h.wiring();
+    }
+
+    function test_a_zero_daily_cap_refuses_on_every_chain() public {
+        h.setPin("PER_DAY", 0);
+        expectFail("PRAXIS_PER_DAY is zero");
+        h.wiring();
+    }
+
+    function test_a_gate_vkey_outside_the_field_refuses() public {
+        h.setVkey(0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001);
+        expectFail("the gate vkey is not a field element");
         h.wiring();
     }
 
@@ -208,6 +244,38 @@ contract DeployPraxisPoolTest {
         h.setPin("CONFIRMATIONS", 3);
         vm.expectRevert(abi.encodeWithSelector(PraxisLocks.Shallow.selector));
         h.run();
+    }
+
+    function test_mainnet_locks_refuse_a_delay_under_300_blocks() public {
+        onMainnet();
+        h.setPin("DELAY", 299);
+        vm.expectRevert(abi.encodeWithSelector(PraxisLocks.Shallow.selector));
+        h.run();
+    }
+
+    // ---- a token etched first by somebody else is the same token: the run takes it up
+
+    function test_a_token_etched_ahead_is_taken_up() public {
+        address pool = h.createAddress(DEPLOYER, 2); // locks at 0, the etch's place at 1, the pool at 2
+        frontRunEtch(pool);
+        (address locks, address landed,) = h.run();
+        require(landed == pool, "the pool is where its token is");
+        require(PraxisLocks(locks).RESERVER() == pool, "reserver");
+        (bool ok, bytes memory out) = address(PraxisPool(pool).token()).staticcall(abi.encodeWithSignature("MINTER()"));
+        require(ok && abi.decode(out, (address)) == pool, "the token's only minter is the pool");
+        require(vm.getNonce(DEPLOYER) == 3, "locks, a transfer to keep the place, pool");
+    }
+
+    function test_a_run_that_stopped_is_taken_up_after_the_token_was_etched_ahead() public {
+        address pool = h.createAddress(DEPLOYER, 2);
+        vm.startPrank(DEPLOYER);
+        address locks = address(new PraxisLocks(ISignetRelay(address(relay)), 6, 36, pool));
+        vm.stopPrank();
+        // the run stopped after the locks; the etch's place (nonce 1) is empty and somebody etched the token
+        frontRunEtch(pool);
+        h.setLocks(locks);
+        (, address landed,) = h.run();
+        require(landed == pool && vm.getNonce(DEPLOYER) == 3, "the pool still lands at its predicted address");
     }
 
     function test_the_horizon_must_clear_the_grace_and_the_margin() public {

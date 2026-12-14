@@ -34,7 +34,9 @@ interface IToken {
 ///
 ///         The pool and its locks name each other (the locks' RESERVER is the pool; the pool reads it in its constructor), so the pool's
 ///         address is predicted from the deployer's nonce: locks at nonce n, the token's etch at n+1, the pool at n+2. The run refuses
-///         unless the pool lands exactly there, because the token's id and address are derived from the pool's.
+///         unless the pool lands exactly there, because the token's id and address are derived from the pool's. The token's address does
+///         not depend on who etches it, so one etched first by someone else is taken up: the etch's nonce then goes to a transfer of
+///         nothing to the deployer itself, and the pool still lands at n+2.
 ///
 ///         What it is wired to, and where each value comes from:
 ///           factory       FACTORY_PIN (the v1 CanonicalAssetFactory; contracts/deployments/1.json). It must have code on the chain.
@@ -42,9 +44,9 @@ interface IToken {
 ///           gate vkey     PINNED (GATE_VKEY_PIN): the SP1 program key of the gate program. ZERO until that program is built for SP1.
 ///           words         PINNED (WORDS_PIN): the encoder's nine header words, in `file::write_header` order. ZERO until the BLS12-381
 ///                         wrap key exists, because `unknowns` and `jr` come from the size of that Groth16 system.
-///           makers        PINNED (MAKERS_PIN): the fixed maker set, at most 16 distinct addresses. EMPTY until chosen.
+///           makers        PINNED (MAKERS_PIN): the fixed maker set, 2 to 16 distinct addresses. EMPTY until chosen.
 ///           size, dates   PINNED (SIZE_PIN, LIST_CLOSE_PIN, HORIZON_PIN, PER_DAY_PIN) and the locks' depth (CONFIRMATIONS_PIN, DELAY_PIN).
-///                         ZERO until chosen. PraxisLocks itself refuses fewer than 6 confirmations or a zero delay on chain id 1.
+///                         ZERO until chosen. PraxisLocks itself refuses fewer than 6 confirmations or a delay under 300 blocks on chain id 1.
 ///
 ///         On any chain but the test chains below, a zero pin makes the run refuse, and a PRAXIS_* environment variable may only repeat
 ///         a pin. A TEST CHAIN (Sepolia, Holesky, Hoodi, anvil) takes every value from the environment instead (PRAXIS_FACTORY,
@@ -77,6 +79,8 @@ contract DeployPraxisPool {
     uint256 internal constant DELAY_PIN = 0;
 
     uint256 internal constant MAX_MAKERS = 16;
+    /// BLS12-381's scalar field: the gate vkey is a public input, an element of it (PraxisPool refuses one that is not)
+    uint256 internal constant FR = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
     string internal constant SYMBOL = "txBTC2";
 
     /// The nine header words (`file::write_header` order: unknowns, n, k1, k2, jq, jr, k, d_r, g). All zero until the wrap key exists.
@@ -185,6 +189,7 @@ contract DeployPraxisPool {
         w.listClose = _num("LIST_CLOSE", "PRAXIS_LIST_CLOSE");
         w.horizon = _num("HORIZON", "PRAXIS_HORIZON");
         w.perDay = _num("PER_DAY", "PRAXIS_PER_DAY");
+        require(w.perDay != 0, "PRAXIS_PER_DAY is zero");
         require(w.listClose > block.timestamp, "the list close is not in the future");
         // the pool's own rule (a lock's claim grace, the least redeem window and the redeem margin must fit before the horizon), refused here before any gas is spent
         require(w.listClose + 7 days + 30 days + 30 days <= w.horizon, "the horizon is too close to the list close");
@@ -199,6 +204,7 @@ contract DeployPraxisPool {
             require(w.gateVkey == vkey, "PRAXIS_GATE_VKEY is not the pin in the script");
         }
         require(w.gateVkey != 0, "the gate vkey is zero");
+        require(w.gateVkey < FR, "the gate vkey is not a field element");
 
         // the nine words
         uint64[9] memory pinned = wordsPin();
@@ -216,7 +222,9 @@ contract DeployPraxisPool {
                 for (uint256 i; i < 9; ++i) require(said[i] == pinned[i], "PRAXIS_WORDS is not the pin in the script");
             }
         }
-        require(w.words[0] != 0 && w.words[1] != 0, "the encoder words are not set (they come with the wrap key)");
+        for (uint256 i; i < 9; ++i) {
+            require(w.words[i] != 0, "the encoder words are not set (they come with the wrap key)");
+        }
 
         // the makers
         address[] memory pm = makersPin();
@@ -230,7 +238,7 @@ contract DeployPraxisPool {
                 for (uint256 i; i < sm.length; ++i) require(sm[i] == pm[i], "PRAXIS_MAKERS is not the pin in the script");
             }
         }
-        require(w.makers.length != 0 && w.makers.length <= MAX_MAKERS, "the maker set must be 1 to 16 addresses");
+        require(w.makers.length >= 2 && w.makers.length <= MAX_MAKERS, "the maker set must be 2 to 16 addresses");
         for (uint256 i; i < w.makers.length; ++i) {
             require(w.makers[i] != address(0), "a maker is the zero address");
             for (uint256 j; j < i; ++j) require(w.makers[i] != w.makers[j], "a maker is named twice");
@@ -246,8 +254,9 @@ contract DeployPraxisPool {
             p.deployLocks = true;
             p.locks = createAddress(w.deployer, n);
             p.pool = createAddress(w.deployer, uint256(n) + 2);
-            p.etch = true;
-            require(_tokenOf(w, p.pool) == address(0), "that pool's token was etched already: use another deployer nonce");
+            // the token's address follows from the pool's alone, so anyone may etch it first: the same token, which the pool
+            // takes up. It is etched here only if it is not there yet
+            p.etch = _tokenOf(w, p.pool) == address(0);
         } else {
             require(p.locks.code.length != 0, "PRAXIS_LOCKS has no code on this chain");
             // the etch landed if the token for the pool at nonce n exists; otherwise it is still to be sent at n
@@ -256,8 +265,7 @@ contract DeployPraxisPool {
                 p.pool = atN;
             } else {
                 p.pool = createAddress(w.deployer, uint256(n) + 1);
-                p.etch = true;
-                require(_tokenOf(w, p.pool) == address(0), "that pool's token was etched already: nothing matches this nonce");
+                p.etch = _tokenOf(w, p.pool) == address(0);
             }
             require(PraxisLocks(p.locks).RESERVER() == p.pool, "PRAXIS_LOCKS does not reserve for the pool this nonce predicts");
         }
@@ -291,6 +299,11 @@ contract DeployPraxisPool {
         if (p.etch) {
             (, address t) = w.factory.etchCanonical(pool, bytes32(0), pool, SYMBOL, 18, bytes32(0));
             require(t != address(0), "the factory made no token");
+        } else if (createAddress(w.deployer, vm.getNonce(w.deployer)) != pool) {
+            // somebody etched this pool's token first (it is the same token, whoever sends it): the etch's place in the
+            // deployer's nonces is taken by a transfer of nothing to itself, so the pool still lands where its token is
+            (bool sent,) = payable(w.deployer).call{value: 0}("");
+            require(sent, "could not keep the pool's place in the deployer's nonces");
         }
         address landed = address(
             new PraxisPool(
