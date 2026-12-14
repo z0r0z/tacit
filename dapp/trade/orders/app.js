@@ -10,7 +10,7 @@ import {
   DUTCHBOARD, TAC_ERC20, WETH, E18, DURATION_CHOICES, curveLegs, buildPlaceCurve, buildDutchCancel, buildDutchFill, encTakeFor, decTakeFor, readDutchListings,
   dutchRow, swapRow, unitAt, visibleTo, canTake, bestPlan, topOfBook, buildSwapFill,
 } from '/evm-dutch-orders.js?cb=0cededaa';
-import { makeEvmTradeVenues } from '/evm-trade-venues.js?cb=e517972e';
+import { makeEvmTradeVenues } from '/evm-trade-venues.js?cb=59ea4223';
 
 const PRECISION_POOL = '0x0155358241411dB868BA714aE7c83A27087e3D6E', ETH_USD_FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const BANDS = [-10, -5, -1, 0, 1, 5, 10];            // the nudges from the pool price, in percent

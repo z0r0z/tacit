@@ -3,7 +3,7 @@ import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES } from '/eth-nodes.js';
 import {
   makeEvmTradeVenues, zswapDeepLink, encErc20Approve, PRECISION_POOL, TAC_ERC20, TACIT_AMM, MULTICALL3, CETH_POOL_ASSET_ID, TAC_POOL_ASSET_ID, _internal,
-} from '/evm-trade-venues.js?cb=e517972e';
+} from '/evm-trade-venues.js?cb=59ea4223';
 import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels, foldFarAsks, FAR_ASK_RATIO } from '/btc-book.js';
 import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
@@ -748,8 +748,24 @@ function renderQuote(q) {
     const back = '<button type="button" class="linkbtn" data-route="auto">Use the best route</button>';
     if (rt.chosen) note = `<p class="splitnote">Your choice. ${back}</p>`;
     else if (rt.pick === 'split') note = `<p class="splitnote">Split: <b>${gainTxt}</b> ${buy ? 'more TAC' : 'more ETH'} than the better pool alone.</p>`;
-    else if (rt.split && buy && rt.split.gainBps >= 30) note = `<p class="splitnote mute">A split pays ${gainTxt} more, not enough to ${rt.single.venue === 'precision' ? 'leave the Precision pool (it earns points)' : 'be worth it'}. <button type="button" class="linkbtn" data-route="split">Split anyway</button></p>`;
-    else if (rt.split) note = `<p class="splitnote mute">A split pays ${gainTxt} more, less than its extra network fee.</p>`;
+    else if (rt.split) {
+      const { clearsCost, clearsPreference, hasGasPrice, gainOverSingleBps } = rt.splitCheck;
+      const reasons = [];
+      const percent = (bps) => bps < 1 ? 'under 0.01%' : (bps / 100).toFixed(2) + '%';
+      if (!clearsCost) {
+        const basis = rt.single.venue === rt.split.single.venue
+          ? 'The gain' : `The gain over the best single pool (${percent(rt.split.gainBps)})`;
+        reasons.push(hasGasPrice
+          ? `${basis} must exceed the estimated extra network fee plus a 20% margin.`
+          : `${basis} must be at least 0.3% when the gas price is unavailable.`);
+      }
+      if (!clearsPreference) reasons.push(rt.single.venue === 'precision'
+        ? 'Auto favors Precision for points unless a split pays at least 1% more.'
+        : 'Auto requires at least 1% more to split a buy.');
+      const button = buy && clearsCost && !clearsPreference
+        ? ' <button type="button" class="linkbtn" data-route="split">Split anyway</button>' : '';
+      note = `<p class="splitnote mute">A split pays ${percent(gainOverSingleBps)} more than the ${name}. ${reasons.join(' ')}${button}</p>`;
+    }
   }
   outEl.textContent = fmtOut(out, buy); outEl.classList.remove('ph');
   $('#live').textContent = `You get ${outEl.textContent.startsWith('under') ? '' : 'about '}${outEl.textContent} ${buy ? 'TAC' : 'ETH'} for ${fmtUnits(wei, 18, 6)} ${buy ? 'ETH' : 'TAC'}.`;
@@ -1359,7 +1375,7 @@ function renderBorrow() {
   if (BW.q && BW.key === key) setHtml(el, borrowHtml(BW.q, tac));
   if ((BW.key === key && now() - BW.at < 60) || BW.busy) return;
   BW.busy = true;
-  (BW.mod ||= import('/vault/quote.js?cb=81d2ae32').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
+  (BW.mod ||= import('/vault/quote.js?cb=b5fd5acb').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
     .then((q) => { BW.q = q; }, (e) => { console.warn('borrow quote:', e?.message || e); BW.q = null; })
     .then(() => { BW.key = key; BW.at = now(); })
     .finally(() => { BW.busy = false; if (W.account && `${lc(W.account)}:${S.bal?.tac}` === key) setHtml(el, borrowHtml(BW.q, tac)); else renderBorrow(); });
