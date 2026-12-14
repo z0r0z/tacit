@@ -840,6 +840,18 @@ test('prove-mode is not counted against the free-relay budget', async () => {
 
 // ── the pricer: no fee is UNPRICED, never $0 ─────────────────────────────────
 const pricerSrc = worker.slice(worker.indexOf('const USD_PEGGED_FEE_TICKERS'), worker.indexOf('\n}\n', worker.indexOf('function buildFeePricer')) + 3);
+test('the payout token is independent of the source of the price', async () => {
+  const { rewardAsset, rewardToken } = DEPLOY.mainnet.farm;
+  for (const env of [{}, TAC_ENV]) {
+    const pr = loadPricer({ env, amm: async () => 0.01 });
+    for (const [asset, token] of [[ASSET('cTAC').assetId, ASSET('cTAC').underlying], [rewardAsset, rewardToken]]) {
+      const fee = await pr({ type: 'transfer', op: { asset, fee: '100' } });
+      ok(fee.feeUsd > 0 && fee.feeToken === token, 'wTAC and TAC have distinct payout tokens');
+    }
+    const other = await pr({ type: 'transfer', op: { asset: '0x' + '77'.repeat(32), fee: '100' } });
+    ok(other.feeUsd === 1 && other.feeToken === null, 'a price alone does not identify a token');
+  }
+});
 function loadPricer({ env = {}, amm = async () => null } = {}) {
   const mk = new Function('passesFloor', 'feeAssetOf', 'totalFee', '_CONFIDENTIAL_DEPLOYMENTS', '_ethGasPrice', '_ethUsdPrice', '_btcUsdPrice', 'ENV', '_ammUsdPerUnit',
     pricerSrc + '; return buildFeePricer(ENV);');

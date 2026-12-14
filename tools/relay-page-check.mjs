@@ -48,7 +48,7 @@ const FULL = {
     splitter: { address: '0x' + '5'.repeat(40), ethHeld: 0.0002, shares: [{ to: '0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7', weight: '63', percent: '63' }, { to: '0x7a0F0511E1DcF399C2F7bbe8414b6a0D1ABc4331', weight: '27', percent: '27' }, { to: '0x6919cbEf0e70AFFA02Ae02c86c532A137154f250', weight: '10', percent: '10' }] },
   },
   prices: { ethUsd: 2400, proveUsd: 0.18 },
-  sponsorship: { day: '2026-10-15', total: { used: 20, cap: 300 }, classes: { onboard: { used: 3, cap: 12 }, farm: { used: 17, cap: 8 }, wrap: { used: 2, cap: null }, other: { used: 1, cap: 4 } } },
+  sponsorship: { day: '2026-10-15', total: { used: 20, cap: 300 }, classes: { onboard: { used: 3, cap: 12 }, bridge: { used: 4, cap: 9 }, cusd: { used: 6, cap: null }, send: { used: 5, cap: 8 }, fast: { used: 7, cap: 11 }, farm: { used: 17, cap: 8 }, wrap: { used: 2, cap: null }, other: { used: 1, cap: 4 } } },
 };
 // ── the open board: a proof's public values, made as the pool encodes them (word 0 the tuple's offset, `fees` an offset at word 8, `deadline` word 16) ──
 const w32 = (v) => BigInt(v).toString(16).padStart(64, '0');
@@ -102,6 +102,8 @@ function rpcAnswer({ id, method, params }) {
 let mode = 'full';
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 1000 } });
+// The API fixtures below answer the application requests directly.
+await ctx.addInitScript(() => { globalThis.__tacitRelayFetch = window.fetch.bind(window); });
 const CORS = { 'access-control-allow-origin': '*' };
 await ctx.route('https://api.tacit.finance/confidential/open*', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ pool: POOL, jobs: boardMode === 'jobs' ? JOBS : [] }) }));
 await ctx.route('https://api.tacit.finance/confidential/landed', (route) => {
@@ -130,7 +132,8 @@ await ctx.addInitScript(() => {
 });
 await ctx.route('https://api.tacit.finance/relay/economics', (route) => {
   if (mode === 'down') return route.fulfill({ status: 503, headers: CORS, body: 'down' });
-  const body = mode === 'empty' ? { updatedAt: new Date().toISOString(), ledger: null, chain: { ...FULL.chain, tips: null, splitter: null, buyback: { ...FULL.chain.buyback, buys: 1, tacBought: 19.93, ethSpent: 0.00123, complete: false } }, prices: null } : FULL;
+  const body = mode === 'empty' ? { updatedAt: new Date().toISOString(), ledger: null, chain: { ...FULL.chain, tips: null, splitter: null, buyback: { ...FULL.chain.buyback, buys: 1, tacBought: 19.93, ethSpent: 0.00123, complete: false } }, prices: null }
+    : mode === 'quiet' ? { ...FULL, ledger: { ...FULL.ledger, since: null, stale: true, week: { days: 0 } } } : FULL;
   route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify(body) });
 });
 const page = await ctx.newPage();
@@ -145,16 +148,17 @@ try {
   await page.waitForFunction(() => /TAC bought/.test(document.querySelector('#p-buyback')?.textContent || ''), null, { timeout: 15000 });
   let t = await text('#p-buyback');
   ok(/187\.4TAC bought/.test(t) && /3 buys for 0\.0123 ETH/.test(t) && /the last 3 hours ago/.test(t), `buyback: what it bought and when (${t.slice(18, 120)})`);
-  ok(/10% of the relay’s fee income/.test(t) && /Sent in the last 2 days0\.0006 ETH/.test(t) && /Carried to the next pass0\.0003 ETH/.test(t) && /Waiting in the contract0\.0004 ETH/.test(t), 'buyback: the commitment, what was sent, what is carried, what waits');
+  ok(/10% of eligible fees/.test(t) && /Sent in the last 7 days \(UTC\)0\.0006 ETH/.test(t) && /Carried to the next pass0\.0003 ETH/.test(t) && /Waiting in the contract0\.0004 ETH/.test(t), 'buyback: the commitment, what was sent, what is carried, what waits');
   t = await text('#p-fees');
-  ok(/\$29in ETH and converted tokens/.test(t) && /Settled for a fee40/.test(t) && /Settled with no fee20/.test(t) && /Proved for the sender to settle5/.test(t) && /Paid in ETH\$24/.test(t), `fees: the week's income and the job counts (${t.slice(0, 110)})`);
+  ok(/last 7 days \(UTC\)/.test(t) && /\$29in ETH and converted tokens/.test(t) && /With a priced fee40/.test(t) && /No fee or price unavailable20/.test(t) && /Proofs only5/.test(t) && /Paid in ETH\$24/.test(t), `fees: the week's income and the job counts (${t.slice(0, 110)})`);
   ok(/10-15/.test(t) && /10-14/.test(t) && /Counted from 2026-10-12 09:00 UTC/.test(t), 'fees: the daily table and where the books start');
   const tacNote = await page.$$eval('#p-fees .note', (els) => els.map((e) => e.textContent).find((x) => /paid in TAC/.test(x)) || '');
 ok(/Fees paid in TAC are kept, not sold/.test(tacNote) && !/\$/.test(tacNote), 'fees: a fee paid in TAC is said to be kept, with no dollar value put on it');
   t = await text('#p-costs');
-  ok(/Network fees to settle0\.02 ETH · \$48/.test(t) && /PROVE put into the prover55 PROVE · \$9\.9/.test(t), `costs: network fees and PROVE, in ETH and dollars (${t.slice(0, 120)})`);
+  ok(/last 7 days \(UTC\)/.test(t) && /Network fees to settle0\.02 ETH · \$48/.test(t) && /PROVE put into the prover55 PROVE · \$9\.9/.test(t), `costs: network fees and PROVE, in ETH and dollars (${t.slice(0, 120)})`);
   ok(/Fees pay part of all this; the team funds the rest/.test(t), 'costs: says the team funds the rest');
-  ok(/Settles the relay pays for today/.test(t) && /Bridge and cBTC mints3 of 12/.test(t) && /Farm harvests and unbonds17 so far/.test(t) && /Wraps with no tip2 so far/.test(t) && /Other requests with no fee1 of 4/.test(t) && /the sender settles it from their own account/.test(t), `costs: today's sponsored settles against each limit (${t.slice(-330)})`);
+  ok(/Bridge mints4 of 9/.test(t) && /cUSD operations6 so far/.test(t) && /Private sends5 of 8/.test(t) && /Atomic swaps7 of 11/.test(t), 'costs: distinct allowances use their own counters');
+  ok(/Settles the relay pays for today/.test(t) && /cBTC mints3 of 12/.test(t) && /Farming and bonds17 so far/.test(t) && /Wraps with no tip2 so far/.test(t) && /Other requests with no fee1 of 4/.test(t) && /the sender settles it from their own account/.test(t), `costs: today's sponsored settles against each limit (${t.slice(-330)})`);
   t = await text('#p-tips');
   ok(/122wraps tipped, 0\.032 ETH/.test(t) && /To Ops multisig0\.031 ETH/.test(t) && /Prover account63%/.test(t) && /Settle wallet27%/.test(t) && /TAC buyback10%/.test(t), `tips: the month's tips, where they went and who the splitter pays (${t.slice(0, 130)})`);
   ok(!/To 0x0+…0+/.test(t), 'tips: a recipient that was paid nothing is not listed');
@@ -163,6 +167,13 @@ ok(/Fees paid in TAC are kept, not sold/.test(tacNote) && !/\$/.test(tacNote), '
   const all = await page.evaluate(() => document.body.textContent);
   ok(!/0\.003 ETH|0\.001 ETH.*4 PROVE|runway|low on gas|running low/i.test(all) && !/68575b073de49a94e3e3acf6f3a0d6e3b66267c7.*\bETH\b.*held/i.test(all), 'no wallet balance or runway is shown on the public page');
   await shot('full');
+
+  mode = 'quiet';
+  await page.reload();
+  await page.waitForFunction(() => /TAC bought/.test(document.querySelector('#p-buyback')?.textContent || ''));
+  ok(/last report/.test(await text('#p-buyback')) && /last report/.test(await text('#p-fees')) && /last report/.test(await text('#p-costs')), 'a stale report stays labelled even in a quiet week');
+  ok(/No activity reported/.test(await text('#p-fees')) && /No activity reported/.test(await text('#p-costs')) &&
+    !/1970|NaN/.test(await text('#p-fees')) && !/Sent in the last/.test(await text('#p-buyback')), 'an empty week has no invented amounts or start date');
 
   mode = 'empty';
   await page.reload();

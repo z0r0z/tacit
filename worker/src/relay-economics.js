@@ -57,8 +57,13 @@ export function sanitizeBooks(l) {
   return out;
 }
 
-export function sumDays(days, last = 7) {
-  const keys = Object.keys(days || {}).sort().slice(-last);
+export function sumDays(days, last = 7, now = Date.now()) {
+  // A quiet UTC day has no row. It still occupies a day in the reporting window.
+  const keys = [];
+  for (let i = last - 1; i >= 0; i--) {
+    const date = new Date(now - i * 86400000).toISOString().slice(0, 10);
+    if (days?.[date]) keys.push(date);
+  }
   const t = { days: keys.length, settled: 0, priced: 0, unpriced: 0, proveOnly: 0, gasEth: 0, proveIn: 0, buybackEth: 0, splitterSends: 0, feeUsd: { eth: 0, converted: 0, tac: 0, other: 0 } };
   for (const k of keys) {
     const b = days[k];
@@ -69,7 +74,7 @@ export function sumDays(days, last = 7) {
   t.gasEth = r(t.gasEth, 6); t.proveIn = r(t.proveIn, 2); t.buybackEth = r(t.buybackEth, 6);
   for (const f of FEE_KINDS) t.feeUsd[f] = r(t.feeUsd[f], 2);
   t.feeUsd.convertible = r(t.feeUsd.eth + t.feeUsd.converted, 2);
-  return t;
+  return { ...t, dates: keys };
 }
 
 // ── chain reads ──
@@ -156,7 +161,7 @@ export function cleanSponsorship(sp) {
   if (!sp || typeof sp !== 'object') return null;
   const one = (x) => ({ used: finite(x && x.used), cap: x && x.cap != null && Number.isFinite(Number(x.cap)) && Number(x.cap) >= 0 ? Math.floor(Number(x.cap)) : null });
   const out = { day: typeof sp.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) ? sp.day : null, total: one(sp.total), classes: {} };
-  for (const k of ['onboard', 'bridge', 'cusd', 'farm', 'wrap', 'other']) out.classes[k] = one(sp.classes && sp.classes[k]);
+  for (const k of ['onboard', 'bridge', 'cusd', 'farm', 'wrap', 'send', 'fast', 'other']) out.classes[k] = one(sp.classes && sp.classes[k]);
   // The rule that opens the allowances while gas is cheap: whether it is on, the gas it last saw, and the line it is held to.
   const g = sp.cheapGas && typeof sp.cheapGas === 'object' ? sp.cheapGas : null;
   const num = (x) => (x != null && Number.isFinite(Number(x)) && Number(x) >= 0 ? Number(x) : null);
@@ -174,8 +179,8 @@ export function buildEconomics({ ledger = null, heartbeatAt = null, chain = null
     // The dollar value of a fee paid in TAC (or in a token nothing converts yet) comes from the private price reference, so the public
     // response carries only what is paid in ETH or in what the sweep converts. Those two stay in the stored books for the operator.
     const pub = (f) => ({ eth: f.eth, converted: f.converted, ...(f.convertible != null ? { convertible: f.convertible } : {}) });
-    l.recent = Object.entries(l.days).sort().map(([date, b]) => ({ date, ...b, feeUsd: pub(b.feeUsd) }));
-    const wk = sumDays(l.days, 7);
+    const { dates, ...wk } = sumDays(l.days, 7, now);
+    l.recent = dates.map((date) => ({ date, ...l.days[date], feeUsd: pub(l.days[date].feeUsd) }));
     l.week = { ...wk, feeUsd: pub(wk.feeUsd) };
     delete l.days;
   }

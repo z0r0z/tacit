@@ -35,51 +35,61 @@ const eth = (x) => (x == null ? '–' : x === 0 ? '0' : x < 0.0001 ? x.toPrecisi
 const usd = (x) => (x == null ? '–' : `$${num(x, x < 10 ? 2 : 0)}`);
 const ago = (blocks) => { const s = blocks * 12; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} minutes ago` : s < 86400 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`; };
 const kv = (k, v) => h('div', { class: 'kv' }, h('span', {}, k), h('b', { class: 'num' }, v));
+const period = 'last 7 days (UTC)';
+const delayed = (l) => l?.stale ? h('p', { class: 'stale' }, 'Showing the last report. This page checks again every two minutes.') : null;
+const quietWeek = () => h('p', { class: 'mute' }, 'No activity reported in the ' + period + '.');
 
 function paintBuyback(j) {
   const b = j.chain && j.chain.buyback, l = j.ledger, cfg = (l && l.cfg) || {}, week = l && l.week;
   if (!b) { mount($('#p-buyback'), h('p', { class: 'eyebrow' }, 'TAC buyback'), h('p', { class: 'mute' }, 'Could not read the chain. Try again in a moment.')); return; }
-  const pct = cfg.buybackBps ? `${num(cfg.buybackBps / 100, 1)}%` : null;
+  const pct = cfg.buybackBps ? `${num(cfg.buybackBps / 100, 2)}%` : null;
   mount($('#p-buyback'),
     h('p', { class: 'eyebrow' }, h('span', {}, 'TAC buyback'), scan(`address/${b.address}`, addrNode(b.address, 4, 8, true))),
     h('p', { class: 'big num' }, num(b.tacBought, b.tacBought < 100 ? 2 : b.tacBought < 1000 ? 1 : 0), h('small', {}, 'TAC bought')),
     h('p', { class: 'note' }, `${b.buys} ${b.buys === 1 ? 'buy' : 'buys'} for ${eth(b.ethSpent)} ETH${b.lastBuyBlock && j.chain.head ? `, the last ${ago(j.chain.head - b.lastBuyBlock)}` : ''}.`),
     b.complete ? null : h('p', { class: 'stale' }, 'Still reading the contract’s full history; the figures above can only grow.'),
     h('div', { class: 'rows' },
-      kv('Commitment', pct ? `${pct} of the relay’s fee income` : 'not set'),
-      week ? kv(`Sent in the last ${week.days} ${week.days === 1 ? 'day' : 'days'}`, `${eth(week.buybackEth)} ETH`) : null,
+      kv('Commitment', pct ? `${pct} of eligible fees` : 'not set'),
+      week?.days ? kv('Sent in the ' + period, `${eth(week.buybackEth)} ETH`) : null,
       l && l.owedEth > 0 ? kv('Carried to the next pass', `${eth(l.owedEth)} ETH`) : null,
       kv('Waiting in the contract', `${eth(b.ethHeld)} ETH`)),
+    delayed(l),
     h('p', { class: 'note' }, 'The relay keeps a small float for its settles. The contract buys at most once every six hours, so ETH waits there between buys.'));
 }
 
 function paintFees(j) {
   const l = j.ledger, el = $('#p-fees');
   if (!l) { mount(el, h('p', { class: 'eyebrow' }, 'Fee income'), h('p', { class: 'mute' }, 'The relay has not reported its books yet.')); return; }
+  if (!l.week.days) { mount(el, h('p', { class: 'eyebrow' }, 'Fee income'), quietWeek(), delayed(l)); return; }
+  const since = Date.parse(l.since);
   const w = l.week, f = w.feeUsd;
   mount(el,
-    h('p', { class: 'eyebrow' }, h('span', {}, `Fee income, last ${w.days} ${w.days === 1 ? 'day' : 'days'}`)),
+    h('p', { class: 'eyebrow' }, 'Fee income, ' + period),
+    delayed(l),
     h('p', { class: 'big num' }, usd(f.convertible), h('small', {}, 'in ETH and converted tokens')),
     h('p', { class: 'note' }, 'Fees paid in TAC are kept, not sold, and are not counted here.'),
     h('div', { class: 'rows' },
-      kv('Settled for a fee', num(w.priced, 0)),
-      kv('Settled with no fee', num(w.unpriced, 0)),
-      kv('Proved for the sender to settle', num(w.proveOnly, 0)),
+      kv('With a priced fee', num(w.priced, 0)),
+      kv('No fee or price unavailable', num(w.unpriced, 0)),
+      kv('Proofs only', num(w.proveOnly, 0)),
       kv('Paid in ETH', usd(f.eth)),
       kv('Paid in converted tokens', usd(f.converted))),
     l.recent.length ? h('div', { class: 'scroll' }, h('table', {},
       h('thead', {}, h('tr', {}, ['Day', 'Settled', 'Fees', 'Network fee', 'Buyback'].map((t) => h('th', {}, t)))),
       h('tbody', {}, [...l.recent].reverse().map((d) => h('tr', {}, h('td', {}, d.date.slice(5)), h('td', {}, num(d.settled, 0)), h('td', {}, usd(d.feeUsd.convertible ?? d.feeUsd.eth + d.feeUsd.converted)), h('td', {}, `${eth(d.gasEth)} ETH`), h('td', {}, `${eth(d.buybackEth)} ETH`)))))) : null,
-    h('p', { class: 'stale' }, `Counted from ${new Date(l.since).toISOString().slice(0, 16).replace('T', ' ')} UTC${l.stale ? ' (as of the relay’s last report)' : ''}.`));
+    Number.isFinite(since) ? h('p', { class: 'stale' }, `Counted from ${new Date(since).toISOString().slice(0, 16).replace('T', ' ')} UTC.`) : null);
 }
 
-const CLASS_WORDS = { onboard: 'Bridge and cBTC mints', farm: 'Farm harvests and unbonds', wrap: 'Wraps with no tip', other: 'Other requests with no fee' };
+const CLASS_WORDS = {
+  onboard: 'cBTC mints', bridge: 'Bridge mints', cusd: 'cUSD operations', farm: 'Farming and bonds',
+  wrap: 'Wraps with no tip', send: 'Private sends', fast: 'Atomic swaps', other: 'Other requests with no fee',
+};
 function sponsorshipRows(j) {
   const sp = j.sponsorship;
   if (!sp) return null;
   return h('div', {},
     h('p', { class: 'eyebrow' }, 'Settles the relay pays for today'),
-    h('div', { class: 'rows' }, Object.entries(CLASS_WORDS).map(([k, label]) => { const c = sp.classes[k]; return kv(label, c.cap == null || c.used > c.cap ? `${c.used} so far` : `${c.used} of ${c.cap}`); }),
+    h('div', { class: 'rows' }, Object.entries(CLASS_WORDS).map(([k, label]) => { const c = sp.classes[k]; if (!c) return null; return kv(label, c.cap == null || c.used > c.cap ? `${c.used} so far` : `${c.used} of ${c.cap}`); }),
       sp.prove ? kv('Proofs for requests the sender settles', sp.prove.cap == null || sp.prove.used > sp.prove.cap ? `${sp.prove.used} so far` : `${sp.prove.used} of ${sp.prove.cap}${sp.prove.perClient ? `, up to ${sp.prove.perClient} per sender` : ''}`) : null),
     h('p', { class: 'note' }, 'Requests with a fee or a wrap tip are not counted. Past a limit the relay still proves the request and the sender settles it from their own account. Past the proofs’ limit a request needs a fee, or is proved locally.'));
 }
@@ -87,9 +97,11 @@ function sponsorshipRows(j) {
 function paintCosts(j) {
   const l = j.ledger, el = $('#p-costs'), px = j.prices || {};
   if (!l) { mount(el, h('p', { class: 'eyebrow' }, 'What it costs'), h('p', { class: 'mute' }, 'The relay has not reported its books yet.')); return; }
+  if (!l.week.days) { mount(el, h('p', { class: 'eyebrow' }, 'What it costs'), quietWeek(), delayed(l), sponsorshipRows(j)); return; }
   const w = l.week, gasUsd = px.ethUsd ? w.gasEth * px.ethUsd : null, proveUsd = px.proveUsd ? w.proveIn * px.proveUsd : null;
   mount(el,
-    h('p', { class: 'eyebrow' }, `What it costs, last ${w.days} ${w.days === 1 ? 'day' : 'days'}`),
+    h('p', { class: 'eyebrow' }, 'What it costs, ' + period),
+    delayed(l),
     h('div', { class: 'rows' },
       kv('Network fees to settle', h('span', {}, `${eth(w.gasEth)} ETH`, gasUsd != null ? h('small', { class: 'mute' }, ` · ${usd(gasUsd)}`) : null)),
       kv('PROVE put into the prover', h('span', {}, `${num(w.proveIn, 1)} PROVE`, proveUsd != null ? h('small', { class: 'mute' }, ` · ${usd(proveUsd)}`) : null))),

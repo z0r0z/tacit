@@ -52,6 +52,8 @@ await new Promise((r) => server.listen(WEB, r));
 let quote = MULTISIG, account = A0;
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 1000 } });
+// The API fixtures below answer the application requests directly.
+await ctx.addInitScript(() => { globalThis.__tacitRelayFetch = window.fetch.bind(window); });
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
 const NODES = new RegExp(`^https://(${RPC_HOSTS.map((h) => h.replace(/[.]/g, '\\.')).join('|')})/`);   // every node the page may ask is answered by anvil
 await ctx.route(NODES, async (route) => {
@@ -59,7 +61,7 @@ await ctx.route(NODES, async (route) => {
   route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: await rpcRaw(route.request().postData()) });
 });
 await ctx.route(/^https:\/\/api\.tacit\.finance\/confidential\/quote/, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ ticker: 'cETH', recommendedTipRecipient: MULTISIG, tipSplitter: quote === MULTISIG ? null : quote }) }));
-const ECON = { updatedAt: new Date().toISOString(), ledger: { since: '2026-10-15T00:00:00Z', stale: false, owedEth: 0.0003, cfg: { buybackBps: 1000, buybackKeepEth: 0.002, splitter: null }, recent: [], week: { days: 2, settled: 40, priced: 20, unpriced: 15, proveOnly: 5, gasEth: 0.008, proveIn: 20, buybackEth: 0.001, splitterSends: 0, feeUsd: { eth: 10, converted: 0, convertible: 10 } } }, chain: { head: 1, wallets: { settle: { address: SETTLE, eth: 0.0046 }, relay: { address: DEPLOYER, eth: 0.0123, prove: 31.5 } }, buyback: { complete: true }, tips: null, splitter: null }, prices: null, sponsorship: { day: '2026-10-15', total: { used: 14, cap: 300 }, classes: { bridge: { used: 0, cap: null }, onboard: { used: 3, cap: 12 }, cusd: { used: 0, cap: null }, farm: { used: 8, cap: 8 }, wrap: { used: 0, cap: null }, other: { used: 1, cap: 4 } } } };
+const ECON = { updatedAt: new Date().toISOString(), ledger: { since: '2026-10-15T00:00:00Z', stale: false, owedEth: 0.0003, cfg: { buybackBps: 1000, buybackKeepEth: 0.002, splitter: null }, recent: [], week: { days: 2, settled: 40, priced: 20, unpriced: 15, proveOnly: 5, gasEth: 0.008, proveIn: 20, buybackEth: 0.001, splitterSends: 0, feeUsd: { eth: 10, converted: 0, convertible: 10 } } }, chain: { head: 1, wallets: { settle: { address: SETTLE, eth: 0.0046 }, relay: { address: DEPLOYER, eth: 0.0123, prove: 31.5 } }, buyback: { complete: true }, tips: null, splitter: null }, prices: null, sponsorship: { day: '2026-10-15', total: { used: 14, cap: 300 }, classes: { send: { used: 2, cap: 3 }, fast: { used: 5, cap: 6 },  bridge: { used: 0, cap: null }, onboard: { used: 3, cap: 12 }, cusd: { used: 0, cap: null }, farm: { used: 8, cap: 8 }, wrap: { used: 0, cap: null }, other: { used: 1, cap: 4 } } } };
 await ctx.route(/^https:\/\/api\.tacit\.finance\/relay\/economics/, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify(ECON) }));
 const page = await ctx.newPage();
 const errors = [];
@@ -109,7 +111,7 @@ try {
   ok(await page.$eval('#p-deploy', (e) => e.parentElement === document.querySelectorAll('.grid > .col')[1]), 'deploy: once there is a splitter the deploy panel steps aside');
   await until(() => !document.querySelector('#p-relay').hidden);
   const relayPanel = await text('#p-relay');
-  ok(/Settle wallet0\.0046 ETH · enough for about 23 settles/.test(relayPanel) && /Deployer wallet0\.0123 ETH/.test(relayPanel) && /PROVE held there31\.5 PROVE/.test(relayPanel) && /Buyback share of fee income10%/.test(relayPanel) && /Sponsored settles today14 of 300/.test(relayPanel) && /farm harvests and unbonds8 of 8 \(used up\)/.test(relayPanel) && /wraps with no tip0, no limit/.test(relayPanel) && /Carried to the next pass0\.0003 ETH/.test(relayPanel), `relay: the operator sees each wallet, its runway in settles, and the commitments (${relayPanel.slice(0, 110)})`);
+  ok(/Settle wallet0\.0046 ETH · enough for about 23 settles/.test(relayPanel) && /Deployer wallet0\.0123 ETH/.test(relayPanel) && /PROVE held there31\.5 PROVE/.test(relayPanel) && /Buyback share of fee income10%/.test(relayPanel) && /Sponsored settles today14 of 300/.test(relayPanel) && /farming and bonds8 of 8 \(used up\)/.test(relayPanel) && /private sends2 of 3/.test(relayPanel) && /atomic swaps5 of 6/.test(relayPanel) && /wraps with no tip0, no limit/.test(relayPanel) && /Carried to the next pass0\.0003 ETH/.test(relayPanel), `relay: the operator sees each wallet, its runway in settles, and the commitments (${relayPanel.slice(0, 110)})`);
   await shot('deployed');
 
   // ── tips arrive ──

@@ -25,7 +25,8 @@ const many = { days: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`2
 ok(Object.keys(sanitizeLedger(many).days).length === 10, 'no more than ten days are kept');
 
 // ── week sums ──
-const t = sumDays(s.days, 7);
+const now = Date.parse('2026-10-15T00:00:00Z');
+const t = sumDays(s.days, 7, now);
 ok(t.days === 2 && t.settled === 14 && t.feeUsd.eth === 10 && t.feeUsd.convertible === 14 && t.proveIn === 40 && t.buybackEth === 0.004, `the days add up (${JSON.stringify(t.feeUsd)})`);
 ok(sumDays({}).settled === 0 && sumDays(undefined).days === 0, 'no days sum to nothing');
 
@@ -94,7 +95,16 @@ const partial = await readChain({ rpc: async (m, p) => (m === 'eth_getBalance' ?
 ok(partial.wallets.settle.eth === 0.003 && partial.wallets.relay.eth === 0.012 && partial.buyback.ethHeld === 0.01 && partial.unread === false, 'a figure that could not be read keeps the last one that could');
 
 // ── the response ──
-const resp = buildEconomics({ ledger: s, heartbeatAt: 1_000_000, chain: c, tips, now: 1_000_000 + 60e3 });
+const sparse = sanitizeLedger({ days: {
+  '2026-10-08': day(), '2026-10-09': day(), '2026-10-15': day(), '2026-10-16': day(),
+} });
+const { week, recent } = buildEconomics({ ledger: sparse, now }).ledger;
+ok(recent.map((d) => d.date).join() === '2026-10-09,2026-10-15', 'the daily table covers the same dates as the total');
+ok(week.days === 2 && week.settled === 20 && week.feeUsd.convertible === 14 && week.buybackEth === 0.004,
+  'only today and the six preceding UTC dates qualify, even across gaps');
+ok(buildEconomics({ ledger: s, now: Date.parse('2026-10-22T00:00:00Z') }).ledger.week.days === 0,
+  'old activity does not stand in for an empty week');
+const resp = buildEconomics({ ledger: s, heartbeatAt: now - 60e3, chain: c, tips, now });
 ok(resp.ledger.stale === false && resp.ledger.recent.length === 2 && resp.ledger.week.settled === 14 && !('days' in resp.ledger) && resp.chain.wallets === c.wallets && resp.chain.tips === tips, 'the response carries the recent days, the week, and the chain facts');
 const priced = buildEconomics({ prices: { ethUsd: 2345.678912, proveUsd: 'x' } });
 ok(priced.prices.ethUsd === 2345.6789 && priced.prices.proveUsd === null && buildEconomics({}).prices === null, 'the prices ride along, rounded, and a bad one is null');
@@ -104,6 +114,8 @@ ok(buildEconomics({ ledger: s, heartbeatAt: 1_000_000, now: 1_000_000 + 11 * 60e
 ok(buildEconomics({ ledger: s, now: 5 }).ledger.stale === true && buildEconomics({}).ledger === null, 'no heartbeat time is stale, and no ledger is null');
 
 // ── the sponsored-settle allowances ──
+const sponsored = cleanSponsorship({ classes: { send: { used: 2, cap: 8 }, fast: { used: 3, cap: 5 } } });
+ok(sponsored.classes.send?.used === 2 && sponsored.classes.fast?.cap === 5, 'private sends and swaps have separate allowances');
 const sp = cleanSponsorship({ day: '2026-10-15', total: { used: 14, cap: 300 }, classes: { onboard: { used: 3, cap: 12 }, farm: { used: 8, cap: 8 }, wrap: { used: 'x', cap: null }, other: { used: -1, cap: 'many' }, evil: { used: 1, cap: 1 } }, junk: 1 });
 ok(sp.total.used === 14 && sp.total.cap === 300 && sp.classes.onboard.cap === 12 && sp.classes.farm.used === 8 && !('evil' in sp.classes) && !('junk' in sp), 'the allowances are copied field by field');
 ok(sp.classes.wrap.used === 0 && sp.classes.wrap.cap === null && sp.classes.other.used === 0 && sp.classes.other.cap === null, 'junk reads as zero used, and a limit that is not a number is no limit');
