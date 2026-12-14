@@ -306,6 +306,37 @@ contract ConfidentialPoolSTest is Test {
         assertTrue(vm.load(address(pool), keccak256(abi.encode(nu, uint256(70)))) != bytes32(0), "nullifierSpent at slot 70");
     }
 
+    // ───────── no field assumption on ids ─────────
+
+    /// BLS12-381's scalar modulus. S treats an asset id as 32 opaque bytes (a mapping key and hash input); nothing reduces it into a
+    /// field, so ids at or above R (about 55% of them) must register, wrap and cross out exactly like the rest.
+    uint256 constant BLS_R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
+
+    function test_idsAboveTheBlsScalarFieldWorkEndToEnd() public {
+        SMockToken t;
+        bytes32 id;
+        for (uint256 i; i < 16; ++i) {
+            t = new SMockToken(18);
+            id = _scoped(address(pool), address(t));
+            if (uint256(id) >= BLS_R) break;
+        }
+        require(uint256(id) >= BLS_R, "no id above R in 16 tries");
+        assertEq(pool.registerWrappedAuto(address(t), bytes32(0)), id, "registered under the raw id");
+        t.mint(USER, 5 ether);
+        vm.startPrank(USER);
+        t.approve(address(pool), type(uint256).max);
+        pool.wrap(id, 1 ether, keccak256("c-high"));
+        vm.stopPrank();
+        assertEq(t.balanceOf(address(pool)), 1 ether);
+
+        _seedLeaves(1);
+        bytes32 nu = keccak256("nu-high");
+        bytes32 destC = keccak256("dest-high");
+        _settle(_crossOutPv(id, nu, destC));
+        bytes32 claimId = keccak256(abi.encodePacked(uint16(1), destC, nu, id));
+        assertEq(vm.load(address(pool), keccak256(abi.encode(claimId, uint256(77)))), destC, "cross-out of an id above R recorded");
+    }
+
     function test_runtimeFitsEip170() public view {
         assertLt(address(pool).code.length, 24_576);
     }
