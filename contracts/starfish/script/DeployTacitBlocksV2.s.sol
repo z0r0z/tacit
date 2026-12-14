@@ -875,17 +875,34 @@ contract DeployTacitBlocksV2 is Script {
         p.zirenEntry = _readPlace(json, ".ZirenShrinkVerifier");
         p.zirenTail = _readPlace(json, ".ZirenWhirTail");
         p.zirenClosing = _readPlace(json, ".ZirenClosing");
-        // the kernels: ZirenKernel00, ZirenKernel01, ... with no gap, and no key of that name unread
+        // the kernels: ZirenKernel00, ZirenKernel01, ... with no gap. A build's entry calls as many as it has (the build's
+        // `kernel_count`), which need not be the places' count: the places file may hold more slots than a build uses (the R33
+        // candidate has 38 kernels where the file holds 40), and then `ZirenKernelCount` names how many of the first are in use.
+        // The entry's kernel count and each kernel's address are checked against these places on deploy and on verify, so a count
+        // that is not the build's is refused there, as it was.
         string[] memory keys = vm.parseJsonKeys(json, "$");
         uint256 n;
+        bool counted;
         for (uint256 i; i < keys.length; ++i) {
-            if (_startsWith(keys[i], "ZirenKernel")) ++n;
+            if (_isKernelKey(keys[i])) ++n;
+            else if (keccak256(bytes(keys[i])) == keccak256("ZirenKernelCount")) counted = true;
+        }
+        if (counted) {
+            uint256 used = vm.parseJsonUint(json, ".ZirenKernelCount");
+            require(used != 0 && used <= n, "create3.json: ZirenKernelCount is not within the kernel places");
+            n = used;
         }
         require(n != 0 && n <= 256, "create3.json: no Ziren kernels");
         p.zirenKernels = new Place[](n);
         for (uint256 i; i < n; ++i) {
             p.zirenKernels[i] = _readPlace(json, string.concat(".ZirenKernel", i < 10 ? "0" : "", vm.toString(i)));
         }
+    }
+
+    /// @dev Whether `key` names a kernel place: "ZirenKernel" and two digits.
+    function _isKernelKey(string memory key) internal pure returns (bool) {
+        bytes memory k = bytes(key);
+        return k.length == 13 && _startsWith(key, "ZirenKernel") && k[11] >= "0" && k[11] <= "9" && k[12] >= "0" && k[12] <= "9";
     }
 
     function _startsWith(string memory s, string memory prefix) internal pure returns (bool) {

@@ -115,6 +115,44 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(leg.SHRINK_CODEHASH(), keccak256(code));
     }
 
+    /// The places file may hold more kernel slots than a build uses (the R33 candidate has 38 kernels where the committed file holds
+    /// 40): `ZirenKernelCount` names how many of the first are the build's, the count key is not itself a kernel place, a count that
+    /// is zero or past the slots is refused, and without the key every slot is a kernel as it always was.
+    function test_theKernelPlacesFollowTheirCountKey() public {
+        string memory file = vm.readFile("script/create3.json");
+        DeployTacitBlocksV2.Places memory all = d.readPlaces(file);
+        assertEq(all.zirenKernels.length, 40, "the committed file holds forty kernel slots");
+
+        string memory with38 = _withKernelCount(file, 38);
+        DeployTacitBlocksV2.Places memory p = d.readPlaces(with38);
+        assertEq(p.zirenKernels.length, 38, "the build's thirty-eight");
+        assertEq(p.zirenKernels[0].addr, all.zirenKernels[0].addr, "the first slot is the first kernel");
+        assertEq(p.zirenKernels[37].addr, all.zirenKernels[37].addr, "the last used slot is the thirty-eighth");
+        assertEq(p.zirenKernels[37].salt, all.zirenKernels[37].salt, "with its own salt");
+        assertEq(p.chain.addr, all.chain.addr, "the rest of the places do not move");
+        assertEq(p.zirenEntry.addr, all.zirenEntry.addr, "nor the entry's");
+
+        // the count key is not a kernel place: all forty named gives forty, not forty-one
+        assertEq(d.readPlaces(_withKernelCount(file, 40)).zirenKernels.length, 40, "the count key is no kernel");
+
+        string memory zero = _withKernelCount(file, 0);
+        string memory past = _withKernelCount(file, 41);
+        vm.expectRevert(bytes("create3.json: ZirenKernelCount is not within the kernel places"));
+        d.readPlaces(zero);
+        vm.expectRevert(bytes("create3.json: ZirenKernelCount is not within the kernel places"));
+        d.readPlaces(past);
+    }
+
+    /// `file` (an object) with `ZirenKernelCount` as its first key.
+    function _withKernelCount(string memory file, uint256 count) internal pure returns (string memory) {
+        bytes memory b = bytes(file);
+        bytes memory tail = new bytes(b.length - 1);
+        for (uint256 i; i < tail.length; ++i) {
+            tail[i] = b[i + 1];
+        }
+        return string.concat('{"ZirenKernelCount":', vm.toString(count), ",", string(tail));
+    }
+
     /// The committed CREATE3 places: every salt the deployer's (its address, then a zero byte, so only the deployer reaches the
     /// address and it is the same on every chain), the chain, the zap and the boxes behind six zero bytes and the rest behind five,
     /// no two alike, and the three the UI wires in and the exodus hasher as recorded.
