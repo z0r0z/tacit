@@ -74,7 +74,13 @@ interface ICanonicalToken {
 ///
 /// What holders trust:
 /// - The makers. A lock's key is the sum of its shares' scalars, so it is safe if any one maker forgot its share. Every
-///   maker's ciphertext must also open: one that does not leaves the lock's coins stuck. Neither can be checked here.
+///   maker's ciphertext must also open, and nothing here can check that: a share's proof shows its maker knows the
+///   scalar, never that the file at `uri` encrypts it (or exists, or is made of valid group elements). A maker whose
+///   file does not open leaves the lock's coins stuck, and holds the one scalar the lock cannot be opened without: a
+///   redeemer who burned for that lock can be asked a price for it, up to the lock's whole coin, and cannot undo the
+///   burn. It is no theft (that maker alone cannot spend the lock either), but it is a hold-up. Redeem against a lock
+///   whose every file somebody you trust has read, and posted somewhere that outlasts its maker; the risk is bounded
+///   by `size` for each lock burned.
 /// - The gate program named by `gateVkey`: it must open a lock only for the key its burn named, and only to a proof
 ///   signed by that key.
 /// - The header relay, with `locks.CONFIRMATIONS()` blocks on top of the payment's, the last of them on the relay for

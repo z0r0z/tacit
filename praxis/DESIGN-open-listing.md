@@ -87,7 +87,12 @@ ceremony itself.
 - **One maker of every lock forgot its share** (row 3). Unchanged in kind, but spread over n makers instead of one
   curator, and the set is public and fixed for the life of the pool.
 - **Every maker's ciphertext opens** (row 4). This is all n, not 1 of n: one bad ciphertext leaves a lock that cannot
-  open, and its coins are stuck. Nobody can steal with it. The curator could not check this either.
+  open, and its coins are stuck. That maker cannot spend the lock alone, so it steals nothing, but it knows the one
+  scalar the lock cannot be opened without, and a redeemer who has already burned can be asked a price for it. Nothing
+  on chain shows a ciphertext opens: the proof of possession covers the scalar, never the file. What would help, and
+  is not built: a hash of each ciphertext file on chain (so a file cannot be swapped or withdrawn unseen), a check of
+  every group element (the reader skips the subgroup test) and of the file's dimensions by whoever will redeem, and a
+  second copy of each file kept by someone other than its maker. The curator could not check this either.
 - The gate program (§2), the encryption, the ceremony behind the statement and the header relay, as before.
 
 The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. Anyone can read all of them once.
