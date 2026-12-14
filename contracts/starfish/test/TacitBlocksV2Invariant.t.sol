@@ -61,6 +61,10 @@ contract V2Handler is Test {
     uint256 public queueDone;
     bytes32 public queueHash;
     mapping(uint256 => uint256) public queuedAt;
+    /// What each queue entry escrowed (value units) and who posted it, and what the entries no block has taken hold in all.
+    mapping(uint256 => uint256) public feeAt;
+    mapping(uint256 => address) public postedBy;
+    uint256 public escrowUnits;
     uint256 public lastLanded;
     /// The time the last block named.
     uint256 public lastTime;
@@ -338,8 +342,15 @@ contract V2Handler is Test {
             bytes32 asset = flags != 0 || i % 3 == 0 ? bytes32(1 + i % 4) : keccak256(abi.encode(i));
             p = abi.encodePacked(anchor, asset, flags, new bytes(len % 300));
         }
+        // the escrow: the least the chain asks, now and then more (whole value units)
+        uint256 fee = chain.FORCE_FEE() + (len % 3) * UNIT;
+        vm.deal(sender, sender.balance + fee);
         vm.prank(sender);
-        chain.force(p);
+        chain.force{value: fee}(p);
+        came[address(0)] += fee;
+        escrowUnits += fee / UNIT;
+        feeAt[queued] = fee / UNIT;
+        postedBy[queued] = sender;
         queueHash = sha256(abi.encodePacked("tacit-v2-queue", queueHash, sha256(p)));
         queuedAt[queued] = time;
         queued += 1;
@@ -450,6 +461,13 @@ contract V2Handler is Test {
             left[token(ai)] += back * UNIT; // sent to the refund address as the block lands
         }
         _credit(b.exits);
+        // the escrow of the entries the block took (read or passed over) is paid to its tips' address, an account that takes ETH
+        uint256 escrow;
+        for (uint256 k = queueDone; k < b.done; ++k) {
+            escrow += feeAt[k];
+        }
+        escrowUnits -= escrow;
+        left[address(0)] += escrow * UNIT;
         inChain = b.pool;
         if (b.skip != 0) {
             uint256 run = runNow() + 1;
@@ -842,7 +860,7 @@ contract TacitBlocksV2InvariantTest is Test {
         uint256 none = type(uint256).max;
         // ETH and DAI capped (ETH low, so the cap is met), TAC and wstETH not
         uint256[4] memory caps = [uint256(50 ether), none, 1e30, none];
-        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 0);
+        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 100 * 1e10);
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(0)));
         handler = new V2Handler(chain, boxes, tac, dai, wst, address(0x60F), caps, 1_800_000_000);
         targetContract(address(handler));
@@ -864,7 +882,8 @@ contract TacitBlocksV2InvariantTest is Test {
             // nothing leaves except by withdraw and reclaim, and nothing comes in unseen
             assertEq(bal, handler.came(t) - handler.left(t), "the balance is what came in less what left");
             // the balance is exactly what the chain answers for, plus what was sent outside a deposit
-            uint256 owes = (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + handler.owedSum(a);
+            // (the ETH the queue's entries escrowed is the chain's to pay out, as the books count it)
+            uint256 owes = (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + handler.owedSum(a) + (a == 0 ? handler.escrowUnits() * UNIT : 0);
             assertEq(bal, owes + handler.extra(a), "the balance is the books");
             assertGe(bal, owes, "the balance covers what the chain answers for");
             assertEq(chain.inChain(asset), handler.inChain(a), "inChain");
@@ -894,7 +913,12 @@ contract TacitBlocksV2InvariantTest is Test {
         assertEq(chain.skipWait(), handler.skipWaitNow(), "the skip wait");
         assertEq(chain.skipRun(), handler.skipRun(), "the skip run");
         assertEq(chain.lastSkipped(), handler.lastSkipped(), "the last skip");
-        // the queue
+        // the queue, and the escrow each entry no block has taken holds
+        assertEq(chain.forcedEscrow(), handler.escrowUnits(), "the escrow");
+        for (uint256 i = chain.queueDone(); i < chain.queued(); ++i) {
+            assertEq(chain.forcedFee(i), handler.feeAt(i), "an entry's escrow");
+            assertEq(chain.forcedBy(i), handler.postedBy(i), "who posted it");
+        }
         assertEq(chain.queued(), handler.queued(), "queued");
         assertEq(chain.queueDone(), handler.queueDone(), "queue done");
         assertEq(chain.queueHash(chain.queued()), handler.queueHash(), "the queue's hash");
