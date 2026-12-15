@@ -61,6 +61,17 @@ contract PinnedGate is SmokePins {
         return v == 0 ? dflt : v == bytes32(uint256(1));
     }
 
+    /// The suite drives the real path on anvil and Sepolia, so the harness reads every chain unless a test asks for the script's own rule.
+    bool public strictChain;
+
+    function denyAnyChain() external {
+        strictChain = true;
+    }
+
+    function realGateChainIsReadable() public view override returns (bool) {
+        return !strictChain || block.chainid == 1;
+    }
+
     function sp1VerifierPin() public view override returns (address) {
         return sp;
     }
