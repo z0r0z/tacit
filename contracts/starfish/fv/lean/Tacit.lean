@@ -35,5 +35,6 @@ import Tacit.Obligations
 import Tacit.HouseTransfer
 import Tacit.ForcedQueue
 import Tacit.LandAdmission
+import Tacit.SeatsClaim
 
 /-! Entry point for the Tacit V2 round-five source-directed proof package. -/

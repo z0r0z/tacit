@@ -1,6 +1,6 @@
 # Limitations
 
-What the Lean development (`contracts/starfish/fv/lean`, 833 theorems, Lean 4.19.0) does not prove. Read with `AXIOMS.md` (premises per theorem family) and `README.md` (theorem index).
+What the Lean development (`contracts/starfish/fv/lean`, 884 theorems, Lean 4.19.0) does not prove. Read with `AXIOMS.md` (premises per theorem family) and `README.md` (theorem index).
 
 ## What is formalized
 
@@ -45,6 +45,7 @@ The Lean is not extracted from the Rust or Solidity. Each Lean definition (`Conf
 
 - Natural numbers model u64/u128; overflow is handled by explicit guards in `cost`, `covers` and `pays`, not by machine semantics.
 - Current theorem-map links identify the reviewed Tacit snapshot. Some inherited module comments and historical reports retain their original input commits. Mathematical Ziren certificates remain at 6a9a8f2; the newer observed host/artifact revision df22272 needs separate correspondence review.
+- 225f01baf core (local commit): the escrow of entries a landing passes over is locked for good (not paid, not refundable, not in the exodus reserve); `ForcedQueue.passed_over_escrow_stays` assumes the held escrow covers every queued fee from `queueDone` (a premise about `forcedEscrow`, not derived). The calls router's target checks and the nullifier count a forced entry contributes toward `MAX_SPENDS` are not modeled. `SeatsClaim` models only the write order and one re-entry, not token behavior. The `symbolic/*.t.sol` Halmos harnesses were not recompiled or rerun against 225f01baf in this pass.
 - Block flows are successful-transition projections; the full note frontier, migration lists and complete `run`/`apply` state are not modeled.
 - Several security figures are conservative or credited calculator results (32-query list-decoding floor 113 includes 20 query-grinding bits; fixed-m raw floor is 93 and reoptimized zero-credit floor is 95), not whole-protocol theorems.
 
@@ -56,7 +57,7 @@ From `contracts/starfish/fv/lean`:
 lake build                              # every theorem is kernel-checked
 python3 scripts/audit_axioms.py         # axioms per declaration; fails on anything but the three
 python3 scripts/check_documentation.py  # every theorem has a plain-English entry and source link
-rg -c "depends on|does not depend" validation/axioms.txt   # 833
+rg -c "depends on|does not depend" validation/axioms.txt   # 884
 rg -n "sorry|native_decide|^axiom" Tacit            # no proof shortcut (one comment mention of native_decide)
 python3 scripts/differential.py         # re-runs the pricing differential (needs rustc)
 python3 scripts/validate.py --clean --fetch-external ...   # full source/Rust/solc/pin checks (Linux x86-64)

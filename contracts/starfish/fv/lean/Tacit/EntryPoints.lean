@@ -38,11 +38,11 @@ def depositCall (s : State) (amount : Nat) (checkedGuards exactReceipt : Bool) :
   if s.frozen = false ∧ checkedGuards = true ∧ exactReceipt = true
   then some (deposit s amount) else none
 
-/-- `fee` is `msg.value / UNIT`, whole value units (TacitBlocksV2.sol:905-934). -/
+/-- `fee` is `msg.value / UNIT`, whole value units (TacitBlocksV2.sol:935-966). -/
 def forceCall (s : State) (fee : Nat) (checkedHeaderAndOwner : Bool) : Option State :=
   if s.frozen = false ∧ checkedHeaderAndOwner = true then some (force s fee) else none
 
-/-- `refundForced` (TacitBlocksV2.sol:964-975): only after the freeze, and only
+/-- `refundForced` (TacitBlocksV2.sol:994-1006): only after the freeze, and only
 for an entry whose recorded fee is still outstanding. -/
 def refundForcedCall (s : State) (fee : Nat) (recordOK : Bool) : Option State :=
   if s.frozen = true ∧ recordOK = true ∧ fee ≤ s.escrow then some (refundForced s fee) else none
@@ -281,9 +281,11 @@ theorem land_failure_rolls_back (s : State) (cap expectedPool : Nat)
     atomic s (landCall s cap expectedPool deposits exits migrations checkedGuards) = s := by
   simp [h, atomic]
 
-/-- land's escrow summation (TacitBlocksV2.sol:1104-1108): the source sums every
-queue entry's fee into one lump then pays it once; folding `escrowPay` one entry
-at a time is the same total transfer, since each step only moves `escrow`→`owed`. -/
+/-- land's escrow summation (TacitBlocksV2.sol:1139-1143): the source sums the fee of every
+queue entry the block TOOK (positions `queueDone + skip` up to `done`; the escrow of entries it
+passed over is not in the sum and stays in the chain, see `ForcedQueue`) into one lump then pays
+it once; folding `escrowPay` one entry at a time is the same total transfer, since each step
+only moves `escrow`→`owed`. -/
 def pushMany : State → List Nat → Option State
   | s, [] => some s
   | s, fee :: fees => if fee ≤ s.escrow then pushMany (escrowPay s fee) fees else none
@@ -308,7 +310,7 @@ theorem pushMany_failure_rolls_back (s : State) (fees : List Nat)
     (h : pushMany s fees = none) : atomic s (pushMany s fees) = s := by
   simp [h, atomic]
 
-/-- The whole of `land` (TacitBlocksV2.sol:984-1137): the deposit/exit/migration
+/-- The whole of `land` (TacitBlocksV2.sol:1027-1165): the deposit/exit/migration
 loop of `landCall`, then the one escrow payout for every entry the block took. -/
 def landPaidCall (s : State) (cap expectedPool : Nat) (deposits : List LandInput)
     (exits migrations feesTaken : List Nat) (checkedGuards : Bool) : Option State := do

@@ -30,6 +30,8 @@
 'Tacit.Block.nullifier_run_keeps_used' depends on axioms: [propext, Quot.sound]
 'Tacit.Block.nullifier_cannot_be_respent' depends on axioms: [propext, Quot.sound]
 'Tacit.Block.queue_due_progress' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.Block.maxForced_is_four' does not depend on any axioms
+'Tacit.Block.queue_overdue_head_accepts_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.Block.queue_no_due_left_below_cap' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.BlockControlFlow.makeCandidate_prepared' depends on axioms: [propext]
 'Tacit.BlockControlFlow.prepared_raised_funding_split' depends on axioms: [propext, Quot.sound]
@@ -258,6 +260,7 @@
 'Tacit.ContractRefinement.fourth_wait_after_exodus' does not depend on any axioms
 'Tacit.ContractRefinement.switchTac_preserves_liabilities' depends on axioms: [propext]
 'Tacit.ContractRefinement.switchTac_once' depends on axioms: [propext]
+'Tacit.ContractRefinement.not_switched_iff_initial' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Tacit.ContractRefinement.switched_supply_exact_backing' depends on axioms: [propext]
 'Tacit.CurrencySolvency.put_balanced' depends on axioms: [propext]
 'Tacit.CurrencySolvency.deposit_balanced' depends on axioms: [propext, Quot.sound]
@@ -275,6 +278,9 @@
 'Tacit.CurrencySolvency.switch_keeps_liabilities' does not depend on any axioms
 'Tacit.CurrencySolvency.switch_never_mints_for_pending' depends on axioms: [propext]
 'Tacit.CurrencySolvency.switch_cannot_repeat' does not depend on any axioms
+'Tacit.CurrencySolvency.no_switchTac_after_freeze' depends on axioms: [propext]
+'Tacit.CurrencySolvency.frozen_step_stays_frozen' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.frozen_step_keeps_token' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.replacement_stays_active' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.retired_book_unchanged' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.step_payout_bounded_by_liabilities' depends on axioms: [propext, Quot.sound]
@@ -282,6 +288,7 @@
 'Tacit.CurrencySolvency.step_paid_counter_exact' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.step_paid_counter_monotone' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.execution_preserves_currency_accounting' depends on axioms: [propext, Quot.sound]
+'Tacit.CurrencySolvency.frozen_execution_keeps_token' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.execution_preserves_solvency' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.retired_book_fixed_for_history' depends on axioms: [propext, Quot.sound]
 'Tacit.CurrencySolvency.genesis_balanced' depends on axioms: [propext]
@@ -358,6 +365,9 @@
 'Tacit.EntryPoints.failed_force_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.failed_refund_forced_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.switchCall_refines' does not depend on any axioms
+'Tacit.EntryPoints.switchCall_refused_when_frozen' depends on axioms: [propext]
+'Tacit.EntryPoints.switchCall_frozen_rolls_back' depends on axioms: [propext]
+'Tacit.EntryPoints.switchCall_bad_token_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.failed_transfer_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.rejected_receipt_rolls_back' depends on axioms: [propext]
 'Tacit.EntryPoints.solvent_withdraw_needs_no_extra_cash_guard' depends on axioms: [propext, Quot.sound]
@@ -393,6 +403,14 @@
 'Tacit.EntryPoints.unserved_queue_age_necessary' does not depend on any axioms
 'Tacit.EntryPoints.recent_landing_can_remain_freezable' depends on axioms: [propext]
 'Tacit.EntryPoints.fourth_skip_wait_exceeds_exodus' does not depend on any axioms
+'Tacit.ForcedQueue.rangeFees_append' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedQueue.passed_and_taken_partition' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedQueue.takenFees_ignores_passed_over' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedQueue.pure_pass_over_pays_nothing' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedQueue.pushMany_pays_the_sum' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedQueue.sum_append_nat' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedQueue.passed_over_escrow_stays' depends on axioms: [propext, Quot.sound]
+'Tacit.ForcedQueue.settled_entry_never_refundable' depends on axioms: [propext, Quot.sound]
 'Tacit.HouseTransfer.retire_keeps_house' depends on axioms: [propext]
 'Tacit.HouseTransfer.house_never_becomes_zero' depends on axioms: [propext]
 'Tacit.HouseTransfer.only_named_address_can_accept' depends on axioms: [propext]
@@ -413,6 +431,11 @@
 'Tacit.KoalaBear.prime' depends on axioms: [propext, Quot.sound]
 'Tacit.KoalaBear.dvd_mul' depends on axioms: [propext, Quot.sound]
 'Tacit.KoalaBear.int_dvd_mul' depends on axioms: [propext, Quot.sound]
+'Tacit.LandAdmission.maxSpends_is_45' does not depend on any axioms
+'Tacit.LandAdmission.too_many_spends_rejected_before_verification' depends on axioms: [propext]
+'Tacit.LandAdmission.within_cap_reaches_verification' depends on axioms: [propext, Quot.sound]
+'Tacit.LandAdmission.verifyFrom_never_cap' depends on axioms: [propext]
+'Tacit.LandAdmission.cap_boundary' depends on axioms: [propext]
 'Tacit.Memo.domain_length' depends on axioms: [propext, Quot.sound]
 'Tacit.Memo.encoded_length' depends on axioms: [propext, Quot.sound]
 'Tacit.Memo.bytes_ext' does not depend on any axioms
@@ -530,6 +553,10 @@
 'Tacit.ResolverFixtures.query_counts_minimal' does not depend on any axioms
 'Tacit.ResolverFixtures.fold_floors_exact' does not depend on any axioms
 'Tacit.ResolverFixtures.returned_fold_minimum' does not depend on any axioms
+'Tacit.SeatsClaim.gone_never_pays' depends on axioms: [propext]
+'Tacit.SeatsClaim.claimNew_pays_exactly_entitled' depends on axioms: [propext]
+'Tacit.SeatsClaim.claimOld_can_overpay' does not depend on any axioms
+'Tacit.SeatsClaim.claimNew_same_store_exact' does not depend on any axioms
 'Tacit.SecurityBudget.base_centibits' does not depend on any axioms
 'Tacit.SecurityBudget.field_card_bits' does not depend on any axioms
 'Tacit.SecurityBudget.field_floor_bits' does not depend on any axioms

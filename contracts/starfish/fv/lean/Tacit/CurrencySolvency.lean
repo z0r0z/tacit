@@ -31,7 +31,7 @@ structure State where
   chain : Nat := 0
   pending : Nat := 0
   owed : Nat := 0
-  /-- Outstanding `force` escrow (TacitBlocksV2.sol:233, `forcedEscrow`), in base
+  /-- Outstanding `force` escrow (TacitBlocksV2.sol:251, `forcedEscrow`), in base
       units. Real only for the ETH instance; every other asset's history simply
       never emits `.force`/`.escrowPay`/`.refundForced`, so this stays 0 there. -/
   escrow : Nat := 0
@@ -90,7 +90,7 @@ def donate (s : State) (n : Nat) : State :=
   put s s.token {s.books s.token with
     cash := activeCash s + n, donated := (s.books s.token).donated + n}
 
-/-- `force`'s own escrow payment (TacitBlocksV2.sol:905-934): `fee` whole value
+/-- `force`'s own escrow payment (TacitBlocksV2.sol:935-966): `fee` whole value
 units arrive as real `msg.value`, counted as `received` in the active token's
 cash book exactly like a deposit, and held in `escrow` until land or freeze. -/
 def force (s : State) (fee : Nat) : State :=
@@ -98,12 +98,12 @@ def force (s : State) (fee : Nat) : State :=
     cash := activeCash s + fee, received := (s.books s.token).received + fee}
     with escrow := s.escrow + fee}
 
-/-- land's lump escrow payout (TacitBlocksV2.sol:1102-1121): a credit into
+/-- land's lump escrow payout (TacitBlocksV2.sol:1137-1156): a credit into
 `owed`, drawn from `escrow`, exactly as `escrowPay` does in `Contract.lean`. -/
 def escrowPay (s : State) (fee : Nat) : State :=
   {s with escrow := s.escrow - fee, owed := s.owed + fee}
 
-/-- `refundForced` (TacitBlocksV2.sol:964-975): the same credit-into-owed shape
+/-- `refundForced` (TacitBlocksV2.sol:994-1006): the same credit-into-owed shape
 as `escrowPay`, available only after the freeze. -/
 def refundForced (s : State) (fee : Nat) : State :=
   {s with escrow := s.escrow - fee, owed := s.owed + fee}
@@ -261,7 +261,7 @@ theorem switch_preserves_old_book (s : State) (replacement : Nat)
   simp [switch, put, Ne.symm different]
 
 /-- `switchTac` never checks TAC's own escrow because TAC structurally never
-carries one: `force`'s escrow (TacitBlocksV2.sol:905-934) is ETH-only, so this
+carries one: `force`'s escrow (TacitBlocksV2.sol:935-966) is ETH-only, so this
 instance's `escrow` is always 0 by construction, not by an explicit source
 guard. The premise records that structural fact, matching `pending`'s role. -/
 theorem switch_exact_active_backing (s : State) (replacement : Nat)

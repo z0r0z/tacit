@@ -438,7 +438,11 @@ def switchSupply (s : TacAccount) : Nat :=
   s.chainUnits * unit + s.totalOwed
 
 /-- Successful constructor creation is abstracted by its fixed fresh address.
-Actual token deployment and minting behavior are explicit external premises. -/
+Actual token deployment and minting behavior are explicit external premises. The source
+(225f01baf, TacitBlocksV2.sol:735-753) refuses a chain already switched by
+`tacToken == SWITCHED_TAC` (`Switched`), and a creation that does not answer `SWITCHED_TAC`
+(`BadToken`); the model's `s.token = initialTac` is that once-only guard (see
+`not_switched_iff_initial`). The freeze guard is in `CurrencySolvency.Step.switchTac`. -/
 def switchTac (initialTac newTac : Nat) (s : TacAccount) : Option TacAccount :=
   if s.token = initialTac ∧ s.pendingUnits = 0 then some {s with token := newTac} else none
 
@@ -462,6 +466,16 @@ theorem switchTac_once (initialTac newTac : Nat) (s t : TacAccount)
     cases ht
     simp [switchTac, fresh]
   · contradiction
+
+/-- The source tests `tacToken == SWITCHED_TAC` where it used to test `tacToken != TAC`. The
+constructor rejects `SWITCHED_TAC == TAC` (`BadToken`) and `switchTac` rejects a creation
+that is not `SWITCHED_TAC`, so the token is always one of the two and the two tests agree:
+"not yet switched" is exactly `token = initialTac`. -/
+theorem not_switched_iff_initial (initialTac switchedTac token : Nat)
+    (distinct : switchedTac ≠ initialTac)
+    (known : token = initialTac ∨ token = switchedTac) :
+    token ≠ switchedTac ↔ token = initialTac := by
+  omega
 
 /-- If the fresh token mints precisely switchingSupply to the chain, its
 balance backs all three TAC liabilities exactly when the source pending guard holds,

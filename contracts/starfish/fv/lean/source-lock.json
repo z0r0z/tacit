@@ -39,9 +39,16 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "1ff69a3d85a57e63f4e2be3ff1fa8fcb15659017",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
       "path": "contracts/starfish/src/TacitBlocksV2.sol",
-      "sha256": "8f1a1b962ac165e9b959a49ba03b8044e2679059cfa54d293cc4a07b64672957",
+      "sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "role": "current source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "path": "contracts/starfish/src/TacitSeatsV2.sol",
+      "sha256": "1ca4b3eb84b6ecc0144c3732dba13728201d628ab02ceb4eb97a7c0bbb04b223",
       "role": "current source"
     },
     {
@@ -284,9 +291,9 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "093227ae2d39cbdfb18beb770e0515c117a490cd",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
       "path": "contracts/starfish/programs/pins.json",
-      "sha256": "df5f2e4504d267d24f75c5b08b40946edea0d7aca0d44117d567f0bdda62d670",
+      "sha256": "6485a3e955489ff84f37a7ca5fc41bee4ed16548837c99895732a50cff897c82",
       "role": "observed pending release artifact"
     },
     {
@@ -478,16 +485,16 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
       "path": "contracts/starfish/programs/ziren-entry.sh",
-      "sha256": "aa32e916e1c1d3a00f6bfee0acbe7bd014fd950b099f6fdb3133ada8bf677e48",
+      "sha256": "a0512fb70a3c8e2cfde929f5677d5ee4df1646f949287fcb3c90cb87cac2bcd0",
       "role": "round-four runtime identity or continuation-recovery boundary"
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
       "path": "contracts/starfish/fv/ziren/frontrun.py",
-      "sha256": "796ba38244a26c568090d319ecf881683ad3450455e7e51e35a9d3b725a2b51e",
+      "sha256": "abc79c9521c83c457e6fd5ed9f73f125846b7c907ab1bf59f652530274712b7a",
       "role": "round-four runtime identity or continuation-recovery boundary"
     },
     {

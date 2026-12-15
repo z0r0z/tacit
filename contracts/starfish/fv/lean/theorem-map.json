@@ -56,12 +56,12 @@
     "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/block/src/lib.rs)"
   },
   "Tacit.Block.queue_due_progress": {
-    "statement": "If the next unreached entry is overdue, an accepted landing must have read at least 16 entries, excluding explicit skips.",
-    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol)"
+    "statement": "If the next unreached entry is overdue, an accepted landing must have read at least MAX_FORCED (4) entries, excluding explicit skips.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.Block.queue_no_due_left_below_cap": {
-    "statement": "With ordered queue timestamps and fewer than 16 reads, every unreached entry is not yet overdue at the judged time.",
-    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol)"
+    "statement": "With ordered queue timestamps and fewer than MAX_FORCED (4) reads, every unreached entry is not yet overdue at the judged time.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.Conformance.virtual_positive": {
     "statement": "The virtual reserve used by the arithmetic model is always positive.",
@@ -2060,8 +2060,8 @@
     "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.EntryPoints.switchCall_refines": {
-    "statement": "A successful switch projection has original-token identity, zero pending liabilities, a distinct fresh replacement book and accepted creation semantics, and refines the switch step.",
-    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45/contracts/starfish/src/TacitBlocksV2.sol)"
+    "statement": "A successful switch projection is on a live (unfrozen) chain, has original-token identity, zero pending liabilities, a distinct fresh replacement book and accepted creation semantics (the created address is SWITCHED_TAC), and refines the switch step.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.EntryPoints.failed_transfer_rolls_back": {
     "statement": "In the explicit atomic model, a failed external transfer rolls back both withdrawal and reclaim projections to their prestates.",
@@ -3426,5 +3426,113 @@
   "Tacit.HouseTransfer.house_history_is_a_chain_of_accepts": {
     "statement": "Across any finite history, if `house` ends up different from where it started, some event along the way was an `accept`.",
     "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/093227ae2d39cbdfb18beb770e0515c117a490cd/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.Block.maxForced_is_four": {
+    "statement": "The modeled forced-queue work cap is the deployed MAX_FORCED, 4 (it was 16 before the 225f01baf core).",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.Block.queue_overdue_head_accepts_iff": {
+    "statement": "With an overdue entry still unreached, the queue guard accepts a landing exactly when its counters are consistent and it read at least MAX_FORCED entries beyond its explicit skips.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.switchCall_refused_when_frozen": {
+    "statement": "`switchTac` on a frozen chain is refused (`Frozen`), whatever else holds.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.switchCall_frozen_rolls_back": {
+    "statement": "A refused frozen `switchTac` leaves state unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EntryPoints.switchCall_bad_token_rolls_back": {
+    "statement": "A creation that does not answer SWITCHED_TAC (`BadToken`) reverts the whole switch and leaves state unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.CurrencySolvency.no_switchTac_after_freeze": {
+    "statement": "No switch step exists from a frozen state.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.CurrencySolvency.frozen_step_stays_frozen": {
+    "statement": "From a frozen state every modeled step ends frozen.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.CurrencySolvency.frozen_step_keeps_token": {
+    "statement": "From a frozen state no modeled step changes the active token: an exodus is paid in the token the chain held when it froze.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.CurrencySolvency.frozen_execution_keeps_token": {
+    "statement": "Across any finite modeled continuation from a frozen state the active token is unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ContractRefinement.not_switched_iff_initial": {
+    "statement": "With the constructor's distinct SWITCHED_TAC and a token that is always one of the two, the source's `tacToken == SWITCHED_TAC` once-only test agrees with the model's original-token guard.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.rangeFees_append": {
+    "statement": "The fees of a run of queue positions split exactly into the fees of its first part and of the rest.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.passed_and_taken_partition": {
+    "statement": "Every queue position from queueDone to done is either passed over or taken by the landing, each exactly once, in order.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.takenFees_ignores_passed_over": {
+    "statement": "What a landing pays its payee does not depend on the fees of the entries it passed over: two fee tables that agree from queueDone + skip pay the same.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.pure_pass_over_pays_nothing": {
+    "statement": "A landing that reads only passed-over entries takes nothing and pays nothing.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.sum_append_nat": {
+    "statement": "The sum of two appended lists of naturals is the sum of their sums.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.pushMany_pays_the_sum": {
+    "statement": "A successful escrow payout loop credits exactly the sum of its fees to owed and removes exactly that sum from the held escrow.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.passed_over_escrow_stays": {
+    "statement": "When the held escrow covers every queued fee from queueDone, a landing pays the taken entries' fees and the passed-over entries' escrow is still held afterwards (it is paid to no one). The covering premise is a model assumption about the source's forcedEscrow bookkeeping.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedQueue.settled_entry_never_refundable": {
+    "statement": "After a landing every position it read, passed over or taken, is before the new queueDone, and `refundForced` refuses it (`NotPending`): a passed-over entry's escrow is never refunded either.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.LandAdmission.maxSpends_is_45": {
+    "statement": "The modeled spend cap is the deployed MAX_SPENDS, 45.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.LandAdmission.too_many_spends_rejected_before_verification": {
+    "statement": "A block with more than 45 nullifiers is rejected with its count before any verifier is called, whatever the proofs and the other guards would say.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.LandAdmission.within_cap_reaches_verification": {
+    "statement": "A block with at most 45 nullifiers, the right proof count and an accepted admission goes on to verification: the spend cap does not reject it.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.LandAdmission.verifyFrom_never_cap": {
+    "statement": "A verifier run never reports the spend cap; only the guard before it does.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.LandAdmission.cap_boundary": {
+    "statement": "Exactly 45 nullifiers do not trip the spend cap and 46 do, rejected with the count before any verifier call.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.SeatsClaim.gone_never_pays": {
+    "statement": "A deleted stake record pays nothing.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.SeatsClaim.claimNew_pays_exactly_entitled": {
+    "statement": "With every paying record deleted before any stake is sent, a claim pays exactly the due stakes once each, even if the token calls back into `claim` during either payment.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.SeatsClaim.claimOld_can_overpay": {
+    "statement": "The order of writes before the 225f01baf core could pay a stake twice: with both records due, a callback during the first payment claims the second and the outer call pays it again.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitSeatsV2.sol)"
+  },
+  "Tacit.SeatsClaim.claimNew_same_store_exact": {
+    "statement": "On the store that double-paid under the old order, the new order pays exactly the two stakes.",
+    "source": "[TacitSeatsV2.sol](https://github.com/z0r0z/tacit/blob/225f01baf31f870580c2f6a4110f84f0c3dc2d66/contracts/starfish/src/TacitSeatsV2.sol)"
   }
 }
