@@ -142,7 +142,9 @@ contract ${name} {
             uint256 yLo = uint256(bytes32(proof[96:128]));
             if (yHi > Q_HI || (yHi == Q_HI && yLo >= Q_LO)) return false;
         }
-        assembly ("memory-safe") {
+        // Not marked memory-safe: the pairing input is built past the free memory pointer without moving it (scratch that is dead
+        // once the block returns), which is outside what the annotation promises.
+        assembly {
             let p := mload(0x40)
 ${lines.map((l) => '            ' + l).join('\n')}
         }
