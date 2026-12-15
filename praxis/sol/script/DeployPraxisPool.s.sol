@@ -259,15 +259,16 @@ contract DeployPraxisPool {
             p.etch = _tokenOf(w, p.pool) == address(0);
         } else {
             require(p.locks.code.length != 0, "PRAXIS_LOCKS has no code on this chain");
-            // the etch landed if the token for the pool at nonce n exists; otherwise it is still to be sent at n
-            address atN = createAddress(w.deployer, n);
-            if (_tokenOf(w, atN) != address(0)) {
-                p.pool = atN;
-            } else {
-                p.pool = createAddress(w.deployer, uint256(n) + 1);
-                p.etch = _tokenOf(w, p.pool) == address(0);
-            }
-            require(PraxisLocks(p.locks).RESERVER() == p.pool, "PRAXIS_LOCKS does not reserve for the pool this nonce predicts");
+            // The pool is the account the locks reserve for: read it there. The nonce alone cannot say where the pool will be,
+            // because anyone may etch the token of any address, and a token already there for the address at nonce n would
+            // read as an etch that landed. The pool is at n if our etch landed and at n + 1 if it is still to be sent.
+            address reserver = PraxisLocks(p.locks).RESERVER();
+            require(
+                reserver == createAddress(w.deployer, n) || reserver == createAddress(w.deployer, uint256(n) + 1),
+                "PRAXIS_LOCKS does not reserve for the pool this nonce predicts"
+            );
+            p.pool = reserver;
+            p.etch = _tokenOf(w, p.pool) == address(0);
         }
     }
 

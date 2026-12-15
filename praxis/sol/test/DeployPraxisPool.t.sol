@@ -278,6 +278,22 @@ contract DeployPraxisPoolTest {
         require(landed == pool && vm.getNonce(DEPLOYER) == 3, "the pool still lands at its predicted address");
     }
 
+    /// somebody etches the token of the address at the deployer's next nonce, which the run would read as its own etch
+    /// having landed: the pool is read from the locks instead, so the run still lands where the locks reserve
+    function test_a_token_etched_for_the_next_nonce_does_not_move_the_pool() public {
+        address pool = h.createAddress(DEPLOYER, 2);
+        vm.startPrank(DEPLOYER);
+        address locks = address(new PraxisLocks(ISignetRelay(address(relay)), 6, 36, pool));
+        vm.stopPrank();
+        // the deployer's nonce is 1: the etch is still to be sent, and the token of the address at nonce 1 is etched ahead
+        frontRunEtch(h.createAddress(DEPLOYER, 1));
+        h.setLocks(locks);
+        Harness.Plan memory p = h.plan(h.wiring());
+        require(p.pool == pool && p.etch, "the pool is where the locks reserve, and its etch is still to send");
+        (, address landed,) = h.run();
+        require(landed == pool && vm.getNonce(DEPLOYER) == 3, "the pool lands at the locks' reserver");
+    }
+
     function test_the_horizon_must_clear_the_grace_and_the_margin() public {
         h.setPin("HORIZON", LIST_CLOSE + 66 days);
         expectFail("the horizon is too close to the list close");
