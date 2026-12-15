@@ -7,6 +7,9 @@ import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
 import {BridgeGate, IGateSP1Verifier, IGateRelay} from "../src/BridgeGate.sol";
 import {FlagVerifier, MockToken} from "./PoolV2Mocks.sol";
 import {MockSP1, MockGateRelay} from "./BridgeGateMocks.sol";
+import {GateRead} from "./GateRead.sol";
+import {GateAncestry} from "../src/GateAncestry.sol";
+import {IGateAncestry} from "../src/GateInterfaces.sol";
 import {ERC20} from "solady/tokens/ERC20.sol";
 
 /// A token that charges 1% on every transfer once `fee` is switched on (a listed token can start doing this later).
@@ -64,6 +67,8 @@ contract ReentrantSP1 is IGateSP1Verifier {
 }
 
 contract BridgeGateTest is Test {
+    using GateRead for BridgeGate;
+
     uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34;
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
@@ -82,6 +87,7 @@ contract BridgeGateTest is Test {
     MockSP1 sp1;
     MockGateRelay relay;
     BridgeGate gate;
+    IGateAncestry walker;
     address alice = makeAddr("alice");
     address relayer = makeAddr("relayer");
     bytes32 ethId;
@@ -97,9 +103,10 @@ contract BridgeGateTest is Test {
         cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(token), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
         sp1 = new MockSP1();
+        walker = new GateAncestry();
         relay = new MockGateRelay(40);
         // genesis anchor = block 10; the matured anchor is tip - CONF = block 33
-        gate = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS);
+        gate = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS, walker);
         ethId = gate.list(address(0));
         tokId = gate.list(address(token));
         _settle(gate); // the matured anchor (block 33) has stood on the relay for the dwell
@@ -223,7 +230,7 @@ contract BridgeGateTest is Test {
 
     function test_idsDifferPerGate() public {
         BridgeGate other =
-            new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS);
+            new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS, walker);
         assertTrue(other.bridgeIdFor(address(0)) != gate.bridgeIdFor(address(0)));
     }
 
@@ -528,7 +535,7 @@ contract BridgeGateTest is Test {
 
     function _reentrantGate() internal returns (BridgeGate g, ReentrantSP1 rsp1) {
         rsp1 = new ReentrantSP1();
-        g = new BridgeGate(pool, rsp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS);
+        g = new BridgeGate(pool, rsp1, RELAY_KEY, MINT_KEY, relay, CONF, relay.at(10), GENESIS_DIGEST, ETH_GENESIS, walker);
         _settle(g);
     }
 
@@ -653,9 +660,9 @@ contract BridgeGateTest is Test {
         assertEq(gate.ETH_GENESIS_TIME(), ETH_GENESIS);
         bytes32 anchor = relay.at(10);
         vm.expectRevert(BridgeGate.BadConfig.selector);
-        new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, anchor, GENESIS_DIGEST, 0);
+        new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, anchor, GENESIS_DIGEST, 0, walker);
         vm.expectRevert(BridgeGate.BadConfig.selector);
-        new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, anchor, GENESIS_DIGEST, block.timestamp + 1);
+        new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, anchor, GENESIS_DIGEST, block.timestamp + 1, walker);
     }
 
     // ───────── lagging-lane recovery (ported from v1's advanceAncestry) ─────────
@@ -663,7 +670,7 @@ contract BridgeGateTest is Test {
     /// A gate whose lane (last reflected block 100) is far behind a 5000-block relay: matured anchor = block 4993.
     function _laggingGate() internal returns (BridgeGate g, MockGateRelay r) {
         r = new MockGateRelay(5000);
-        g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, r.at(100), GENESIS_DIGEST, ETH_GENESIS);
+        g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, r.at(100), GENESIS_DIGEST, ETH_GENESIS, walker);
         _settle(g);
     }
 
@@ -697,13 +704,13 @@ contract BridgeGateTest is Test {
     function test_recoveryWalksToACheckpointAndTheLaneCatchesUp() public {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
         // first call: 2016 steps from the matured anchor (4993) toward block 2116 -> only a cursor at 2977
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
         (bytes32 cp, , bytes32 cur, bytes32 curAnchor) = g.ancestry();
         assertEq(cp, bytes32(0));
         assertEq(cur, r.at(2977));
         assertEq(curAnchor, r.at(4993));
         // second call: arrives at 2116 and promotes it to the checkpoint
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
         bytes32 anchor;
         (cp, anchor, cur, curAnchor) = g.ancestry();
         assertEq(cp, r.at(2116));
@@ -720,7 +727,7 @@ contract BridgeGateTest is Test {
         assertEq(g.lastReflectionBlockHash(), r.at(2116));
 
         // still 2877 behind the matured anchor: recover again (target = 2116 + 2016 = 4132)
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
         (cp,,,) = g.ancestry();
         assertEq(cp, r.at(4132));
         bytes32 d2 = _attestOn(g, r, d1, 2116, 4132, 2);
@@ -732,22 +739,22 @@ contract BridgeGateTest is Test {
 
     function test_recoveryProgressCannotBeSwappedForAWorseCheckpoint() public {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
-        g.advanceReflectionAncestry();
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
+        g.advanceReflectionAncestry(2016);
         (bytes32 cp,,,) = g.ancestry();
         assertEq(cp, r.at(2116));
         // calling again (anyone, any time) recomputes the same fixed target from chain state: the checkpoint does not move
         vm.prank(makeAddr("anyone"));
-        g.advanceReflectionAncestry();
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
+        g.advanceReflectionAncestry(2016);
         (cp,,,) = g.ancestry();
         assertEq(cp, r.at(2116));
     }
 
     function test_checkpointRefusesAnOrphanAndAnythingBeyondIt() public {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
-        g.advanceReflectionAncestry();
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
+        g.advanceReflectionAncestry(2016);
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(
             g.CHAIN_BINDING(), GENESIS_DIGEST, keccak256("o"), r.at(100), keccak256("orphan"), 1, keccak256("pool-root"), keccak256("burn-root"), 0, _freshSlot());
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
@@ -760,8 +767,8 @@ contract BridgeGateTest is Test {
 
     function test_checkpointRefusesAForkBlockAtTheRightHeight() public {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
-        g.advanceReflectionAncestry();
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
+        g.advanceReflectionAncestry(2016);
         // a block the relay knows at the height of block 2000 but which is not on the canonical chain below the checkpoint
         bytes32 fork = r.fork(r.at(1999), 1, 1);
         assertEq(r.blockHeight(fork), r.blockHeight(r.at(2000)));
@@ -777,8 +784,8 @@ contract BridgeGateTest is Test {
 
     function test_aReorgOfTheCheckpointAnchorInvalidatesTheCheckpoint() public {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
-        g.advanceReflectionAncestry();
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
+        g.advanceReflectionAncestry(2016);
         (bytes32 cp, bytes32 anchor,,) = g.ancestry();
         assertEq(cp, r.at(2116));
         assertEq(anchor, r.at(4993));
@@ -790,11 +797,11 @@ contract BridgeGateTest is Test {
         g.attestReflection(abi.encode(p), "");
         // the settled anchor went with the reorg: a walk refuses until the new matured anchor has stood its dwell
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
         _settle(g);
         // a fresh walk from the new settled anchor restores a usable checkpoint
-        g.advanceReflectionAncestry();
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
+        g.advanceReflectionAncestry(2016);
         (cp, anchor,,) = g.ancestry();
         assertEq(cp, r.at(2116));
         assertTrue(anchor != r.at(4993));
@@ -804,13 +811,13 @@ contract BridgeGateTest is Test {
 
     function test_aReorgDuringTheWalkRestartsIt() public {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
         (, , bytes32 cur, bytes32 curAnchor) = g.ancestry();
         assertEq(cur, r.at(2977));
         assertEq(curAnchor, r.at(4993));
         r.setTip(r.fork(r.at(4900), 100, 3));
         _settle(g);
-        g.advanceReflectionAncestry(); // the cursor's anchor is gone: restart from the new matured anchor, no checkpoint yet
+        g.advanceReflectionAncestry(2016); // the cursor's anchor is gone: restart from the new matured anchor, no checkpoint yet
         (bytes32 cp,, bytes32 cur2, bytes32 curAnchor2) = g.ancestry();
         assertEq(cp, bytes32(0), "a walk anchored to an orphaned block must not promote a checkpoint");
         assertTrue(curAnchor2 != r.at(4993));
@@ -819,9 +826,9 @@ contract BridgeGateTest is Test {
 
     function test_recoveryNeedsAKnownLastBlock() public {
         MockGateRelay r = new MockGateRelay(5000);
-        BridgeGate g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, keccak256("not on the relay"), GENESIS_DIGEST, ETH_GENESIS);
+        BridgeGate g = new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, r, CONF, keccak256("not on the relay"), GENESIS_DIGEST, ETH_GENESIS, walker);
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
-        g.advanceReflectionAncestry();
+        g.advanceReflectionAncestry(2016);
     }
 
     // ───────── dwell: a fork the relay adopted a moment ago is never attestable ─────────
@@ -955,10 +962,10 @@ contract BridgeGateTest is Test {
     function test_worstCaseWalksFitFarInsideThePerTransactionGasCap() public {
         (BridgeGate g, MockGateRelay r) = _laggingGate();
         uint256 g0 = gasleft();
-        g.advanceReflectionAncestry(); // 144 + 2016 parents
+        g.advanceReflectionAncestry(2016); // 144 + 2016 parents
         uint256 firstWalk = g0 - gasleft();
         g0 = gasleft();
-        g.advanceReflectionAncestry(); // arrives and sets the checkpoint
+        g.advanceReflectionAncestry(2016); // arrives and sets the checkpoint
         uint256 secondWalk = g0 - gasleft();
         // the deepest tip the checkpoint path can be made to check: 144 + 2016 parents to find it
         BridgeGate.ReflectionPV memory p = BridgeGate.ReflectionPV(

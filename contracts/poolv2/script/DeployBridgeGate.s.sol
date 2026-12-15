@@ -3,7 +3,9 @@ pragma solidity 0.8.39;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {ShieldedPoolV2} from "../src/ShieldedPoolV2.sol";
-import {BridgeGate, IGateSP1Verifier, IGateRelay} from "../src/BridgeGate.sol";
+import {BridgeGate, IGateSP1Verifier} from "../src/BridgeGate.sol";
+import {IGateRelay, IGateAncestry} from "../src/GateInterfaces.sol";
+import {GateAncestry} from "../src/GateAncestry.sol";
 import {MockSP1, MockGateRelay} from "../test/BridgeGateMocks.sol";
 import {ICreateX} from "./DeployPoolV2.s.sol";
 
@@ -122,6 +124,7 @@ contract DeployBridgeGate is Script {
         bytes32 relayVKey;
         bytes32 mintVKey;
         address headerRelay;
+        address ancestry;
         uint256 confirmations;
         bytes32 anchor;
         bytes32 digest;
@@ -149,6 +152,10 @@ contract DeployBridgeGate is Script {
 
     function predictGate(address deployer, string memory tag) public pure returns (address) {
         return predict(deployer, saltOf(deployer, tag, "bridge-gate"));
+    }
+
+    function predictAncestry(address deployer, string memory tag) public pure returns (address) {
+        return predict(deployer, saltOf(deployer, tag, "gate-ancestry"));
     }
 
     function predictPool(address deployer, string memory tag) public pure returns (address) {
@@ -204,6 +211,11 @@ contract DeployBridgeGate is Script {
         bool fresh = gate.code.length == 0;
         if (fresh) {
             vm.startBroadcast(deployer);
+            // The recovery walk is its own small contract (the gate must fit one transaction on a chain that prices code by the byte);
+            // stateless, so any gate of this build may share it, and it lands first.
+            if (w.ancestry.code.length == 0) {
+                CREATEX.deployCreate3(saltOf(deployer, tag, "gate-ancestry"), type(GateAncestry).creationCode);
+            }
             if (w.mocks) {
                 // The mocks land first; their addresses are the wiring (the init code is rebuilt with them below).
                 w.sp1Verifier = address(new MockSP1());
@@ -233,6 +245,7 @@ contract DeployBridgeGate is Script {
         w.mocks = envFlag("GATE_MOCKS", false);
         require(!w.mocks || isTestChain(block.chainid), "GATE_MOCKS is for test chains only (it accepts every proof)");
 
+        w.ancestry = predictAncestry(deployer, tag);
         w.pool = envAddr("GATE_POOL", predictPool(deployer, tag));
         require(w.pool.code.length != 0, "the pool is not on this chain (deploy pool v2 first, or set GATE_POOL)");
         require(ShieldedPoolV2(w.pool).assetOfToken(address(0)) != 0, "the pool does not list ETH: not a pool v2");
@@ -346,7 +359,8 @@ contract DeployBridgeGate is Script {
                 w.confirmations,
                 w.anchor,
                 w.digest,
-                w.ethGenesisTime
+                w.ethGenesisTime,
+                IGateAncestry(w.ancestry)
             )
         );
     }
@@ -356,6 +370,8 @@ contract DeployBridgeGate is Script {
         require(gate.code.length != 0, "the gate is not on chain");
         require(sameCode(gate, "BridgeGate.sol", "BridgeGate"), "gate code is not this build's BridgeGate");
         BridgeGate g = BridgeGate(payable(gate));
+        require(sameCode(w.ancestry, "GateAncestry.sol", "GateAncestry"), "gate-ancestry code is not this build's GateAncestry");
+        require(address(g.ANCESTRY()) == w.ancestry, "gate ANCESTRY");
         require(address(g.POOL()) == w.pool, "gate POOL");
         require(address(g.SP1_VERIFIER()) == w.sp1Verifier, "gate SP1_VERIFIER");
         require(g.RELAY_VKEY() == w.relayVKey, "gate RELAY_VKEY");
@@ -378,6 +394,7 @@ contract DeployBridgeGate is Script {
         console2.log("deployer", w.deployer);
         console2.log("pool", w.pool);
         console2.log("bridge gate", gate);
+        console2.log("gate ancestry", w.ancestry);
         console2.log("sp1 verifier", w.sp1Verifier);
         console2.log("header relay", w.headerRelay);
         console2.log("confirmations", w.confirmations);
