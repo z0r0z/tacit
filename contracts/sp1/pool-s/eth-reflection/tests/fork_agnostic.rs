@@ -4,14 +4,16 @@
 //!     post-fork one (period 1379) and a live finality update with its finalized execution header.
 //! Testnets use a test-only base schedule and genesis root through `ChainPins`; the guest's own pins are mainnet's.
 
-use alloy_primitives::B256;
+use alloy_primitives::{hex, Address, Bytes, B256, U256};
+use alloy_trie::TrieAccount;
 use helios_consensus_core::types::{FinalityUpdate, Forks, LightClientHeader, LightClientStore, SyncCommittee, Update};
 use helios_consensus_core::{verify_finality_update, verify_update};
 use pool_s_eth_reflection_program::{
     advance_light_client, exec_state_root, BaseSchedule, ChainPins, Era, EraVerifier, ForkEras, Spec, MAINNET_PINS,
 };
 use serde::de::DeserializeOwned;
-use sp1_helios_primitives::types::ProofInputs;
+use sp1_helios_primitives::types::{ContractStorage, ProofInputs, StorageSlotWithProof};
+use sp1_helios_primitives::verify_storage_slot_proofs;
 
 fn raw(name: &str) -> serde_json::Value {
     let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -335,4 +337,141 @@ fn the_resumed_store_is_bound_to_a_next_none_bootstrap_and_the_head_must_advance
     let finalized = f.finalized_header().beacon().slot;
     let st = store(committee("sepolia_committee_p1440"), finalized);
     assert!(advance_light_client(&pins, proof_inputs(f, st, genesis(&pins), Forks::default())).is_err());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Storage proofs on POST-fork state. The guest proves a cross-out by (1) verifying a finalized `gloas` light-client header,
+// (2) taking the execution state root from the supplied execution header (checked against the committed block hash), and
+// (3) verifying each contract-storage proof against that root, as `main.rs` does. The tests above cover (1) and (2) on live
+// Sepolia data; these cover (3) on the same kind of data: a live Sepolia finality update, the execution header of its finalized
+// block, and an `eth_getProof` for two storage slots of the Sepolia WETH contract at that exact block, captured together on
+// 2026-12-15 from public no-auth endpoints (fixture `sepolia_b.json`). The vendored `verify_storage_slot_proofs` is the upstream
+// function with the zero-slot exclusion fix; `main.rs` calls a copy that also tolerates zero, so a non-zero slot (as here) goes
+// through the same checks.
+
+fn hex_bytes(v: &serde_json::Value) -> Bytes {
+    Bytes::from(hex::decode(v.as_str().unwrap()).unwrap())
+}
+fn u256(v: &serde_json::Value) -> U256 {
+    U256::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+}
+/// The `eth_getProof` response as the guest's `ContractStorage`.
+fn contract_storage() -> ContractStorage {
+    let whole = raw("sepolia_b");
+    let p = &whole["getproof"];
+    let slots = [B256::ZERO, B256::from(U256::from(1u64))];
+    let storage_slots = p["storageProof"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(slots)
+        .map(|(s, key)| StorageSlotWithProof {
+            key,
+            value: u256(&s["value"]),
+            mpt_proof: s["proof"].as_array().unwrap().iter().map(hex_bytes).collect(),
+        })
+        .collect();
+    ContractStorage {
+        address: p["address"].as_str().unwrap().parse::<Address>().unwrap(),
+        value: TrieAccount {
+            nonce: u256(&p["nonce"]).to::<u64>(),
+            balance: u256(&p["balance"]),
+            storage_root: B256::from(hex32(p["storageHash"].as_str().unwrap())),
+            code_hash: B256::from(hex32(p["codeHash"].as_str().unwrap())),
+        },
+        mpt_proof: p["accountProof"].as_array().unwrap().iter().map(hex_bytes).collect(),
+        storage_slots,
+    }
+}
+
+/// The guest's own sequence on the captured data: light client first, then the state root from the execution header, then the storage proofs.
+fn run_storage(mut cs: ContractStorage, el: &alloy_consensus::Header) -> Result<Vec<B256>, String> {
+    let pins = sepolia();
+    let f: FinalityUpdate<Spec> = serde_json::from_value(raw("sepolia_b")["finality"]["data"].clone()).expect("finality update");
+    let sig = *f.signature_slot();
+    let committee = committee("sepolia_committee_p1440");
+    assert_eq!(sig / 8192, 1440, "the captured update is in the period the committee fixture is for");
+    let proof = ProofInputs {
+        updates: vec![],
+        finality_update: f,
+        expected_current_slot: sig,
+        store: store(committee, 1440 * 8192),
+        genesis_root: B256::from(pins.genesis_validators_root),
+        forks: Default::default(),
+        contract_storage: vec![std::mem::replace(&mut cs, ContractStorage { address: Address::ZERO, value: TrieAccount::default(), mpt_proof: vec![], storage_slots: vec![] })],
+    };
+    let (lc, storage) = advance_light_client(&pins, proof)?;
+    assert_eq!(lc.finality_era, Era::Post, "a live Sepolia update is post-fork");
+    assert!(matches!(lc.store.finalized_header, LightClientHeader::Gloas(_)), "its finalized header is the gloas variant");
+    let root = exec_state_root(&lc.store.finalized_header, Some(el))?;
+    let mut out = Vec::new();
+    for c in &storage {
+        for s in verify_storage_slot_proofs(root, c).map_err(|e| e.to_string())? {
+            out.push(s.value);
+        }
+    }
+    Ok(out)
+}
+
+fn sepolia_b_el_header() -> alloy_consensus::Header {
+    serde_json::from_value(raw("sepolia_b")["exec_header"].clone()).expect("execution header JSON")
+}
+
+#[test]
+fn storage_proofs_verify_against_the_state_root_of_a_live_post_fork_gloas_header() {
+    let el = sepolia_b_el_header();
+    assert!(raw("sepolia_b")["exec_header"].get("blockAccessListHash").is_some(), "the execution header carries the Glamsterdam fields");
+    let values = run_storage(contract_storage(), &el).expect("the guest's sequence accepts live post-fork data");
+    assert_eq!(values.len(), 2);
+    // slot 0 of Sepolia WETH is the short string "Wrapped Ether" (length byte 0x1a = 13 * 2), slot 1 is "WETH"
+    assert_eq!(&values[0][..13], b"Wrapped Ether");
+    assert_eq!(values[0][31], 0x1a);
+    assert_eq!(&values[1][..4], b"WETH");
+}
+
+#[test]
+fn a_changed_slot_value_a_changed_account_or_a_damaged_proof_is_refused() {
+    let el = sepolia_b_el_header();
+    // the slot's value changed
+    let mut c = contract_storage();
+    c.storage_slots[0].value += U256::from(1u64);
+    assert!(run_storage(c, &el).unwrap_err().contains("Storage proof invalid"));
+    // the slot key changed (a proof for slot 0 does not prove slot 2)
+    let mut c = contract_storage();
+    c.storage_slots[0].key = B256::from(U256::from(2u64));
+    assert!(run_storage(c, &el).is_err());
+    // the account's storage root changed
+    let mut c = contract_storage();
+    c.value.storage_root = B256::repeat_byte(0x11);
+    assert!(run_storage(c, &el).is_err());
+    // the account's balance changed (the account leaf no longer matches the state trie)
+    let mut c = contract_storage();
+    c.value.balance += U256::from(1u64);
+    assert!(run_storage(c, &el).unwrap_err().contains("TrieAccount"));
+    // a flipped byte in the account proof, and in the storage proof
+    let mut c = contract_storage();
+    let mut n = c.mpt_proof[3].to_vec();
+    n[10] ^= 1;
+    c.mpt_proof[3] = Bytes::from(n);
+    assert!(run_storage(c, &el).is_err());
+    let mut c = contract_storage();
+    let mut n = c.storage_slots[0].mpt_proof[2].to_vec();
+    n[10] ^= 1;
+    c.storage_slots[0].mpt_proof[2] = Bytes::from(n);
+    assert!(run_storage(c, &el).is_err());
+    // a proof for another contract does not verify as this one
+    let mut c = contract_storage();
+    c.address = Address::repeat_byte(0x42);
+    assert!(run_storage(c, &el).is_err());
+}
+
+#[test]
+fn the_proofs_do_not_verify_under_a_different_execution_header() {
+    // an execution header that is not the finalized block's is refused before any storage proof is looked at
+    let mut el = sepolia_b_el_header();
+    el.state_root = B256::repeat_byte(0x22);
+    assert!(run_storage(contract_storage(), &el).unwrap_err().contains("not the finalized block"));
+    let mut el = sepolia_b_el_header();
+    el.gas_used += 1;
+    assert!(run_storage(contract_storage(), &el).unwrap_err().contains("not the finalized block"));
 }
