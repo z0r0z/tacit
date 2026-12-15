@@ -48,7 +48,7 @@ const MUTANTS = [
   { id: 'escrow/accept-keeps-pending', file: 'SwapEscrow.sol', from: '        pendingAdmin = address(0);\n        emit AdminChanged(msg.sender);', to: '        emit AdminChanged(msg.sender);' },
   { id: 'escrow/point-parity-ignored', file: 'SwapEscrow.sol', from: 'ecrecover(h, uint8(27 + odd), bytes32(x), bytes32(x)) == NEG_G_ADDR', to: 'ecrecover(h, 27, bytes32(x), bytes32(x)) == NEG_G_ADDR' },
   { id: 'escrow/off-curve-point-lockable', file: 'SwapEscrow.sol', from: ' || !_isPoint(terms.adaptorX, terms.adaptorOdd)', to: '' },
-  { id: 'escrow/point-x-not-range-checked', file: 'SwapEscrow.sol', from: 'terms.adaptorX >= N || terms.adaptorOdd > 1', to: 'terms.adaptorOdd > 1' },
+  { id: 'escrow/point-x-not-range-checked', file: 'SwapEscrow.sol', from: 'terms.adaptorX >= N || terms.adaptorOdd > 1', to: 'terms.adaptorOdd > 1', equivalent: 'ecrecover refuses r >= N, so the on-curve check right after it already refuses such an x; the explicit test is defence in depth' },
   { id: 'escrow/hashlock-with-parity', file: 'SwapEscrow.sol', from: 'if (terms.adaptorOdd != 0) revert BadTerms();', to: '' },
   { id: 'escrow/point-check-wrong-offset', file: 'SwapEscrow.sol', from: 'bytes32 h = bytes32(mulmod(x, t + 1, N));', to: 'bytes32 h = bytes32(mulmod(x, t, N));' },
   { id: 'escrow/hashlock-no-preimage-check', file: 'SwapEscrow.sol', from: 'if (sha256(abi.encodePacked(preimage)) != terms.hashlock) revert WrongSecret();', to: '' },
