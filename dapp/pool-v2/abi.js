@@ -89,7 +89,7 @@ export const exitData = Object.freeze({
   none: () => new Uint8Array(),
   /** V2_DEPOSIT (3): abi.encode(uint8(3), bytes32 v2Asset, uint256 shareCount, uint256 amount, bytes32 body, address refund). */
   v2Deposit: ({ v2Asset, shareCount, amount, body, refund }) => hexToBytes(word(3) + word(v2Asset) + word(shareCount) + word(amount) + word(body) + addr(refund)),
-  /** ESCROW_LOCK (4): abi.encode(uint8(4), Terms); Terms is all static, so 11 words (adaptor and hashlock: exactly one is set; the other is zero). */
+  /** ESCROW_LOCK (4): abi.encode(uint8(4), Terms); Terms is all static, so 12 words (adaptor point and hashlock: exactly one is set; the other is zero). */
   escrowLock: (x) => hexToBytes(word(4) + escrowTerms(x)),
   /** BridgeGate.crossOut: abi.encode(bytes32 destCommitment), the Bitcoin-side destination the proof binds (non-zero). */
   crossOut: (dest) => {
@@ -97,8 +97,9 @@ export const exitData = Object.freeze({
     return hexToBytes(word(dest));
   },
 });
-export const escrowTerms = ({ asset, units, adaptor = ZERO_ADDR, hashlock = 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
-  word(asset) + word(units) + addr(adaptor) + word(hashlock) + word(deadline) + word(claimInner) + word(claimMemoHash) + addr(claimFallback)
+/** adaptorX / adaptorOdd: the x coordinate and the y parity (0 or 1) of the adaptor point T; both zero for a hash lock. */
+export const escrowTerms = ({ asset, units, adaptorX = 0n, adaptorOdd = 0, hashlock = 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
+  word(asset) + word(units) + word(adaptorX) + word(adaptorOdd) + word(hashlock) + word(deadline) + word(claimInner) + word(claimMemoHash) + addr(claimFallback)
   + word(refundInner) + word(refundMemoHash) + addr(refundFallback);
 
 // ── events ──

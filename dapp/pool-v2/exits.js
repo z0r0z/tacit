@@ -38,12 +38,18 @@ export const MIN_CLAIM_SECS = 1800, CLAIM_SLACK_SECS = 7200, MIN_CSV = 72, FAST_
 export const SLOW_BLOCK_SECS = 1200, LOCK_WITHIN_BLOCKS = 3, ETH_FIRST_ANSWER_SECS = 3600, ETH_FIRST_MAX_SECS = 2 * 86400;
 export const ETH_FIRST_MIN_SECS = ETH_FIRST_ANSWER_SECS + (LOCK_WITHIN_BLOCKS + MIN_CSV) * SLOW_BLOCK_SECS + CLAIM_SLACK_SECS + MIN_CLAIM_SECS; // 102,600 s
 
-/** The address of a secp256k1 point (33 or 65 bytes): what SwapEscrow's ecrecover of t·G returns. */
+/** The Ethereum address of a secp256k1 point (33 or 65 bytes). Display only: the escrow names the whole point (`pointTerms`), not the address. */
 export const pointAddress = (T) => '0x' + bytesToHex(keccak_256(secp.ProjectivePoint.fromHex(T).toRawBytes(false).subarray(1)).subarray(12));
+
+/** The whole of a secp256k1 point (33 or 65 bytes) as SwapEscrow's terms name it: the x coordinate and the parity of y. */
+export function pointTerms(T) {
+  const P = secp.ProjectivePoint.fromHex(T).toAffine();
+  return { adaptorX: P.x, adaptorOdd: Number(P.y & 1n) };
+}
 
 const fail = (reasons) => { throw Object.assign(new Error(`Not locking: ${reasons.join('; ')}`), { reasons }); };
 const termsOf = ({ asset, units, T, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
-  ({ asset, units, adaptor: pointAddress(T), hashlock: 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback });
+  ({ asset, units, ...pointTerms(T), hashlock: 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback });
 
 /**
  * BTC -> ETH. ESCROW_LOCK exitData for a lock of `units` of `asset` to the adaptor point T, after checking the Bitcoin lock's window.
@@ -90,7 +96,8 @@ function termsDiffer(terms, expect) {
   const bad = [];
   if (!same(terms?.asset, expect.asset)) bad.push('asset');
   if (!same(terms?.units, expect.units)) bad.push('units');
-  if (lower(terms?.adaptor) !== lower(pointAddress(expect.T))) bad.push('adaptor');
+  const P = pointTerms(expect.T);
+  if (!same(terms?.adaptorX, P.adaptorX) || !same(terms?.adaptorOdd, P.adaptorOdd)) bad.push('adaptor');
   if (!same(terms?.claimInner, expect.claimInner)) bad.push('claimInner');
   if (lower(terms?.claimMemoHash) !== lower(expect.claimMemoHash)) bad.push('claimMemoHash');
   if (lower(terms?.claimFallback) !== lower(expect.claimFallback)) bad.push('claimFallback');

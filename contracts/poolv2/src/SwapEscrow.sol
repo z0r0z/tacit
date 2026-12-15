@@ -27,12 +27,12 @@ import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 ///         both legs. So a shield that fails (a wrong memo, too little gas) leaves the funds owed to that
 ///         side: `settle` (anyone) shields them later, or that side's fallback address takes them with `withdraw`.
 ///
-///         An adaptor lock names T by the 160-bit address of the point, so the lock itself resists collisions only to 80 bits.
-///         In a BTC -> ETH swap the initiator picks T for the Bitcoin leg and the other side locks this leg to the address of
-///         that T: an initiator who spent about 2^80 work could find t1 != t2 with the same address, lock the Bitcoin leg to
-///         t2·G, claim here by revealing t1, and leave the other side holding a secret that does not open the Bitcoin leg.
-///         A wallet that cannot accept 80 bits uses the SHA-256 hash lock instead (128-bit collision resistance), at the cost
-///         of the same H showing on both chains. The escrow cannot lift this: Terms carries only the address.
+///         An adaptor lock names T by its full point: the x coordinate (256 bits) and the parity of y. A claim proves t·G = T
+///         exactly (see `_isTG`), not only that t·G has the same 160-bit address as T. In a BTC -> ETH swap the initiator picks T
+///         for the Bitcoin leg and the other side locks this leg to that T; with only an address in the terms, an initiator who
+///         spent about 2^80 work could find t1 != t2 with the same address, lock the Bitcoin leg to t2·G, claim here by
+///         revealing t1, and leave the other side holding a secret that does not open the Bitcoin leg. With the full point that
+///         pair does not exist: the secret that opens this leg is the one secret that opens the Bitcoin leg.
 ///
 ///         Protocol (the escrow cannot check it), in either order; the leg locked first always has the longer timelock.
 ///         BTC -> ETH: the party who knows t locks the Bitcoin leg first; the other side checks it and then locks this leg
@@ -53,13 +53,13 @@ contract SwapEscrow {
 
     uint8 public constant ESCROW_LOCK = 4;
     uint256 internal constant N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
-    uint256 internal constant GX = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798;
     uint256 internal constant MEMO_BYTES = 1152;
 
     struct Terms {
         uint256 asset; // pool v2 asset of the locked funds (ETH: v1's tETH id)
         uint64 units; // the exit locked
-        address adaptor; // address of T = t·G: keccak256(Tx ‖ Ty)[12:], as ecrecover gives it; zero for a hash lock
+        uint256 adaptorX; // x coordinate of T = t·G (0 < x < N); zero for a hash lock
+        uint8 adaptorOdd; // 1 if the y coordinate of T is odd, else 0 (always 0 for a hash lock)
         bytes32 hashlock; // sha256 of the 32-byte preimage; zero for an adaptor lock. Exactly one of adaptor, hashlock is set
         uint64 deadline; // unix seconds: claim up to it, refund after it
         uint256 claimInner;
@@ -171,14 +171,19 @@ contract SwapEscrow {
     /// @notice Spends a note into a new lock; returns its id.
     function lock(ShieldedPoolV2.Transaction calldata t) external oneAtATime returns (bytes32 lockId) {
         if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisEscrow();
-        if (t.exitData.length != 384) revert BadKind();
+        if (t.exitData.length != 416) revert BadKind();
         (uint8 kind, Terms memory terms) = abi.decode(t.exitData, (uint8, Terms));
         if (kind != ESCROW_LOCK) revert BadKind();
         if (
             terms.asset != t.asset || terms.units != t.exit || terms.units == 0
-                || (terms.adaptor == address(0)) == (terms.hashlock == bytes32(0)) || terms.deadline <= block.timestamp || terms.claimFallback == address(0)
+                || (terms.adaptorX == 0) == (terms.hashlock == bytes32(0)) || terms.deadline <= block.timestamp || terms.claimFallback == address(0)
                 || terms.refundFallback == address(0) || terms.claimInner >= pool.R() || terms.refundInner >= pool.R()
         ) revert BadTerms();
+        if (terms.adaptorX == 0) {
+            if (terms.adaptorOdd != 0) revert BadTerms();
+        } else if (terms.adaptorX >= N || terms.adaptorOdd > 1 || !_isPoint(terms.adaptorX, terms.adaptorOdd)) {
+            revert BadTerms(); // a point that is not on the curve could never be claimed
+        }
 
         address token = pool.tokenOf(t.asset);
         if (token != address(0) && !tokenAllowed[token]) revert TokenNotAllowed();
@@ -198,8 +203,8 @@ contract SwapEscrow {
         bytes32 lockId = lockIdOf(nf0, terms);
         if (stateOf[lockId] != State.Locked) revert NotLocked();
         if (block.timestamp > terms.deadline) revert TooLate();
-        if (terms.adaptor == address(0)) revert WrongLockType();
-        if (t == 0 || t >= N || _mulGAddr(t) != terms.adaptor) revert WrongSecret();
+        if (terms.adaptorX == 0) revert WrongLockType();
+        if (t == 0 || t >= N || !_isTG(terms.adaptorX, terms.adaptorOdd, t)) revert WrongSecret();
         stateOf[lockId] = State.ClaimOwed;
         emit Claimed(lockId, t);
         _tryPay(lockId, terms, true, memo);
@@ -291,17 +296,19 @@ contract SwapEscrow {
         return token == address(0) ? address(this).balance : token.balanceOf(address(this));
     }
 
-    /// The address of t·G. ecrecover(z, v, r, s) gives r⁻¹(s·R − z·G); with R = G (even y, v = 27), z = 1 and
-    /// s = t·Gx + 1 that is t·G. (praxis/sol/src/Secp256k1.sol mulGAddr, branch praxis-open-list.)
-    /// For the one secret t = −Gx⁻¹ mod N that s is 0, which ecrecover rejects; z = 2 and s = t·Gx + 2 = 1 gives the same point.
-    /// Without it that secret could never be claimed: a locker who chose it as t could take the other leg (revealing t) and refund this one.
-    function _mulGAddr(uint256 t) internal pure returns (address) {
-        uint256 s = addmod(mulmod(t, GX, N), 1, N);
-        uint256 z = 1;
-        if (s == 0) {
-            s = 1;
-            z = 2;
-        }
-        return ecrecover(bytes32(z), 27, bytes32(GX), bytes32(s));
+    /// ecrecover(h, v, r, s) returns the address of r⁻¹(s·R − h·G), R being the curve point with x = r and y parity v − 27.
+    /// With r = s = x this is R − (h/x)·G, so the address of R itself for h = 0 (R is on the curve), and, for h = x·(t + 1),
+    /// the address of R − (t + 1)·G, which is −G exactly when R = t·G. For R ≠ t·G the point differs from −G and a
+    /// 160-bit address match is a preimage of one fixed address, not a collision between two values an attacker picks.
+    /// Every failure (a bad point, out of gas) returns address(0), which is not the address of −G, so a failed call refuses.
+    address internal constant NEG_G_ADDR = 0x80C0dbf239224071c59dD8970ab9d542E3414aB2; // address of (Gx, −Gy)
+
+    function _isPoint(uint256 x, uint256 odd) internal pure returns (bool) {
+        return ecrecover(bytes32(0), uint8(27 + odd), bytes32(x), bytes32(x)) != address(0);
+    }
+
+    function _isTG(uint256 x, uint256 odd, uint256 t) internal pure returns (bool) {
+        bytes32 h = bytes32(mulmod(x, t + 1, N));
+        return ecrecover(h, uint8(27 + odd), bytes32(x), bytes32(x)) == NEG_G_ADDR;
     }
 }

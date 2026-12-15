@@ -265,8 +265,8 @@ const btc = { lockHeight: 900_000, tipHeight: 900_000, csvBlocks: 144, confs: 1 
 const opens = now + 143 * 300;
 t('escrow: the wallet locks only inside the window', () => {
   const ok = escrowLockExit({ ...base, deadline: opens - CLAIM_SLACK_SECS, btc, nowSecs: now });
-  assert.equal(ok.exitData.length, 384);
-  assert.equal(ok.terms.adaptor, pointAddress(T));
+  assert.equal(ok.exitData.length, 416);
+  assert.deepEqual({ x: ok.terms.adaptorX, odd: ok.terms.adaptorOdd }, { x: secp.ProjectivePoint.fromHex(T).toAffine().x, odd: Number(secp.ProjectivePoint.fromHex(T).toAffine().y & 1n) });
   const late = () => escrowLockExit({ ...base, deadline: opens - CLAIM_SLACK_SECS + 1, btc, nowSecs: now });
   assert.throws(late, /refunded too soon/);
   assert.throws(() => escrowLockExit({ ...base, deadline: now + MIN_CLAIM_SECS - 1, btc, nowSecs: now }), /too little time to claim/);
@@ -286,19 +286,21 @@ const expect = { asset: base.asset, units: base.units, T, claimInner: base.claim
 const D = now + ETH_FIRST_MIN_SECS;
 const ethLock = ethFirstLockExit({ ...base, deadline: D, nowSecs: now });
 const tip0 = 900_000;
-t('escrow terms: 11 words, the hash lock is zero for an adaptor lock and carried for a hash lock', () => {
+t('escrow terms: 12 words, the hash lock is zero for an adaptor lock and carried for a hash lock', () => {
   const base2 = { asset: 1n, units: 5n, deadline: 9n, claimInner: 7n, claimMemoHash: 0n, claimFallback: '0x' + '11'.repeat(20), refundInner: 8n, refundMemoHash: 0n, refundFallback: '0x' + '22'.repeat(20) };
-  const a = escrowTerms({ ...base2, adaptor: '0x' + 'aa'.repeat(20) });
-  assert.equal(a.length, 11 * 64);
-  assert.equal(a.slice(3 * 64, 4 * 64), '0'.repeat(64)); // hashlock word is zero
+  const a = escrowTerms({ ...base2, adaptorX: BigInt('0x' + 'aa'.repeat(32)), adaptorOdd: 1 });
+  assert.equal(a.length, 12 * 64);
+  assert.equal(a.slice(2 * 64, 3 * 64), 'aa'.repeat(32)); // the whole x
+  assert.equal(BigInt('0x' + a.slice(3 * 64, 4 * 64)), 1n); // y parity
+  assert.equal(a.slice(4 * 64, 5 * 64), '0'.repeat(64)); // hashlock word is zero
   const h = escrowTerms({ ...base2, hashlock: BigInt('0x' + 'bb'.repeat(32)) });
-  assert.equal(h.slice(2 * 64, 3 * 64), '0'.repeat(64)); // adaptor word is zero
-  assert.equal(h.slice(3 * 64, 4 * 64), 'bb'.repeat(32));
+  assert.equal(h.slice(2 * 64, 4 * 64), '0'.repeat(128)); // adaptor words are zero
+  assert.equal(h.slice(4 * 64, 5 * 64), 'bb'.repeat(32));
 });
 t('escrow, ETH first: the user locks only with the longer deadline, and not for ever', () => {
   assert.equal(ETH_FIRST_MIN_SECS, 3600 + 75 * 1200 + 7200 + 1800);
-  assert.equal(ethLock.exitData.length, 384);
-  assert.equal(ethLock.terms.adaptor, pointAddress(T));
+  assert.equal(ethLock.exitData.length, 416);
+  assert.equal(ethLock.terms.adaptorX, secp.ProjectivePoint.fromHex(T).toAffine().x);
   assert.equal(ethLock.terms.claimInner, base.claimInner);
   assert.throws(() => ethFirstLockExit({ ...base, deadline: D - 1, nowSecs: now }), /too little time to lock sats/);
   ethFirstLockExit({ ...base, deadline: now + ETH_FIRST_MAX_SECS, nowSecs: now });
@@ -321,6 +323,8 @@ t('escrow, ETH first: the provider locks sats only against the agreed lock, with
   assert.match(ask({ expect: { ...expect, claimFallback: base.refundFallback } }), /terms differ: claimFallback/);
   assert.match(ask({ expect: { ...expect, claimMemoHash: '0x' + '00'.repeat(32) } }), /terms differ: claimMemoHash/);
   assert.match(ask({ expect: { ...expect, T: G.multiply(tPriv + 1n).toRawBytes(true) } }), /terms differ: adaptor/);
+  // the same x with the other y parity is the point -T: its secret is N - t, so it is another lock
+  assert.match(ask({ expect: { ...expect, T: G.multiply(tPriv).negate().toRawBytes(true) } }), /terms differ: adaptor/);
   assert.match(ask({ expect: { ...expect, units: base.units + 1n } }), /terms differ: units/);
   assert.match(ask({ expect: { ...expect, asset: 5n } }), /terms differ: asset/);
 });

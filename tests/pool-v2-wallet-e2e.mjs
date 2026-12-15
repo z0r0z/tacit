@@ -96,8 +96,8 @@ const s3 = await alice.exitTo({ router: escrow, fn: 'lock', asset: ETH, units: 2
 const r3 = await landed(s3);
 step('Alice locks 2,000,000 units in SwapEscrow to Bob\'s adaptor point', `proof + relay ${Date.now() - t0} ms, gas ${BigInt(r3.gasUsed)}`);
 const nf0 = s3.tx.nf[0];
-const claimData = '0x' + selector('claim(uint256,(uint256,uint64,address,bytes32,uint64,uint256,bytes32,address,uint256,bytes32,address),uint256,bytes)')
-  + word(nf0) + escrowTerms(terms) + word(tSecret) + word(14 * 32) + word(0);
+const claimData = '0x' + selector('claim(uint256,(uint256,uint64,uint256,uint8,bytes32,uint64,uint256,bytes32,address,uint256,bytes32,address),uint256,bytes)')
+  + word(nf0) + escrowTerms(terms) + word(tSecret) + word(15 * 32) + word(0);
 const rc = await send(bobEoa, escrow, claimData);
 const claimed = rc.logs.find((l) => l.topics[0] === topicOf('Claimed(bytes32,uint256)'));
 assert.equal(BigInt(claimed.data), tSecret, 'the claim publishes t');

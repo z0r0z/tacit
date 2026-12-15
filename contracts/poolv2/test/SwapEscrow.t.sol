@@ -2,6 +2,7 @@
 pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
 import {HasherStack} from "./HasherStack.sol";
@@ -11,13 +12,17 @@ import {FlagVerifier, MockToken} from "./PoolV2Mocks.sol";
 contract SwapEscrowHarness is SwapEscrow {
     constructor(ShieldedPoolV2 p, address admin_) SwapEscrow(p, admin_) {}
 
-    function mulGAddr(uint256 t) external pure returns (address) {
-        return _mulGAddr(t);
+    function isTG(uint256 x, uint256 odd, uint256 t) external pure returns (bool) {
+        return _isTG(x, odd, t);
+    }
+
+    function isPoint(uint256 x, uint256 odd) external pure returns (bool) {
+        return _isPoint(x, odd);
     }
 }
 
-/// SwapEscrow with the pool's stub verifier (proofs: ShieldedPoolV2.t.sol). The adaptor point's address is vm.addr(t),
-/// the address of t·G.
+/// SwapEscrow with the pool's stub verifier (proofs: ShieldedPoolV2.t.sol). The adaptor point t·G is read with
+/// vm.createWallet(t): its x coordinate and the parity of y.
 contract SwapEscrowTest is Test {
     uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
@@ -54,10 +59,17 @@ contract SwapEscrowTest is Test {
         m[0] = 0xc1;
     }
 
-    function _terms() internal view returns (SwapEscrow.Terms memory s) {
+    /// Names the point t·G in the terms.
+    function _setT(SwapEscrow.Terms memory s, uint256 t) internal {
+        VmSafe.Wallet memory w = vm.createWallet(t);
+        s.adaptorX = w.publicKeyX;
+        s.adaptorOdd = uint8(w.publicKeyY & 1);
+    }
+
+    function _terms() internal returns (SwapEscrow.Terms memory s) {
         s.asset = ETH;
         s.units = UNITS;
-        s.adaptor = vm.addr(SECRET);
+        _setT(s, SECRET);
         s.deadline = uint64(block.timestamp + 1 hours);
         s.claimInner = 101;
         s.claimMemoHash = keccak256(_claimMemo());
@@ -131,7 +143,7 @@ contract SwapEscrowTest is Test {
         vm.expectRevert(SwapEscrow.BadTerms.selector);
         escrow.lock(t);
         s = _terms();
-        s.adaptor = address(0);
+        s.adaptorX = 0;
         t = _tx(11, s);
         vm.expectRevert(SwapEscrow.BadTerms.selector);
         escrow.lock(t);
@@ -188,19 +200,15 @@ contract SwapEscrowTest is Test {
 
     function test_theDegenerateSecretCanBeClaimed() public {
         assertEq(addmod(mulmod(T_STAR, 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798, N), 1, N), 0); // it is the degenerate one
-        assertEq(escrow.mulGAddr(T_STAR), vm.addr(T_STAR));
+        VmSafe.Wallet memory w = vm.createWallet(T_STAR);
+        assertTrue(escrow.isTG(w.publicKeyX, w.publicKeyY & 1, T_STAR));
         SwapEscrow.Terms memory s = _terms();
-        s.adaptor = vm.addr(T_STAR);
+        _setT(s, T_STAR);
         ShieldedPoolV2.Transaction memory t = _tx(11, s);
         vm.prank(alice);
         bytes32 id = escrow.lock(t);
         escrow.claim(11, s, T_STAR, _claimMemo());
         assertEq(uint8(escrow.stateOf(id)), uint8(SwapEscrow.State.Done));
-    }
-
-    function testFuzz_mulGAddrIsTheCurvePoint(uint256 t) public view {
-        t = bound(t, 1, N - 1);
-        assertEq(escrow.mulGAddr(t), vm.addr(t));
     }
 
     // ─────────── the token allowlist (the ops admin) ───────────
@@ -258,7 +266,7 @@ contract SwapEscrowTest is Test {
         bytes32 idA = escrow.lock(_tx(12, s));
         SwapEscrow.Terms memory s2 = _terms(); // a fresh struct: `= s` would alias s in memory
         s2.asset = TXBTC;
-        s2.adaptor = vm.addr(SECRET + 1);
+        _setT(s2, SECRET + 1);
         s2.claimInner = 201;
         bytes32 idB = escrow.lock(_tx(13, s2));
 
@@ -454,9 +462,10 @@ contract SwapEscrowTest is Test {
 
     bytes32 constant PREIMAGE = keccak256("a 32-byte preimage the claimer learns off-chain");
 
-    function _hashTerms() internal view returns (SwapEscrow.Terms memory s) {
+    function _hashTerms() internal returns (SwapEscrow.Terms memory s) {
         s = _terms();
-        s.adaptor = address(0);
+        s.adaptorX = 0;
+        s.adaptorOdd = 0;
         s.hashlock = sha256(abi.encodePacked(PREIMAGE));
     }
 
@@ -498,14 +507,14 @@ contract SwapEscrowTest is Test {
         (SwapEscrow.Terms memory s,) = _lock(11);
         vm.expectRevert(SwapEscrow.WrongLockType.selector);
         escrow.claimHash(11, s, PREIMAGE, _claimMemo());
-        // not even the sha256 of the address-shaped key
+        // not even the sha256 of the point's x
         vm.expectRevert(SwapEscrow.WrongLockType.selector);
-        escrow.claimHash(11, s, bytes32(uint256(uint160(s.adaptor))), _claimMemo());
+        escrow.claimHash(11, s, bytes32(s.adaptorX), _claimMemo());
     }
 
     function test_aLockNeedsExactlyOneSecretKind() public {
         SwapEscrow.Terms memory s = _hashTerms();
-        s.adaptor = vm.addr(SECRET); // both set
+        _setT(s, SECRET); // both set
         ShieldedPoolV2.Transaction memory t = _tx(11, s);
         vm.expectRevert(SwapEscrow.BadTerms.selector);
         escrow.lock(t);
@@ -538,9 +547,87 @@ contract SwapEscrowTest is Test {
 
     // ─────────── the point check ───────────
 
-    function testFuzz_mulGAddrIsTheAddressOfTG(uint256 t) public view {
+    function testFuzz_isTGAcceptsExactlyTheSecretOfThePoint(uint256 t, uint256 other) public {
         t = bound(t, 1, N - 1);
-        assertEq(escrow.mulGAddr(t), vm.addr(t));
+        other = bound(other, 1, N - 1);
+        VmSafe.Wallet memory w = vm.createWallet(t);
+        assertTrue(escrow.isTG(w.publicKeyX, w.publicKeyY & 1, t));
+        if (other != t) assertFalse(escrow.isTG(w.publicKeyX, w.publicKeyY & 1, other));
+    }
+
+    /// The same x with the other y parity is the point −T: the secret N − t opens it, t does not. A check on x alone
+    /// (or on the address of one of the two points) would let the claimer reveal the wrong one of the pair.
+    function testFuzz_theParityOfYIsPartOfThePoint(uint256 t) public {
+        t = bound(t, 1, N - 1);
+        VmSafe.Wallet memory w = vm.createWallet(t);
+        uint256 odd = w.publicKeyY & 1;
+        assertTrue(escrow.isTG(w.publicKeyX, odd, t));
+        assertFalse(escrow.isTG(w.publicKeyX, 1 - odd, t));
+        assertTrue(escrow.isTG(w.publicKeyX, 1 - odd, N - t));
+        assertFalse(escrow.isTG(w.publicKeyX, odd, N - t));
+    }
+
+    function test_theLockedPointIsTheWholePointNotItsAddress() public {
+        SwapEscrow.Terms memory s = _terms();
+        s.adaptorOdd = 1 - s.adaptorOdd; // the other point with the same x: also not the same address
+        ShieldedPoolV2.Transaction memory t = _tx(11, s);
+        vm.prank(alice);
+        escrow.lock(t);
+        vm.expectRevert(SwapEscrow.WrongSecret.selector);
+        escrow.claim(11, s, SECRET, _claimMemo());
+        escrow.claim(11, s, N - SECRET, _claimMemo()); // it opens exactly −T
+    }
+
+    function test_anXThatIsNotOnTheCurveCannotBeLocked() public {
+        // x = 5 is not the x coordinate of any secp256k1 point (5^3 + 7 = 132 is not a square mod p)
+        assertFalse(escrow.isPoint(5, 0));
+        assertFalse(escrow.isPoint(5, 1));
+        assertFalse(escrow.isTG(5, 0, 1)); // a point that does not exist accepts no secret
+        SwapEscrow.Terms memory s = _terms();
+        s.adaptorX = 5;
+        ShieldedPoolV2.Transaction memory t = _tx(11, s);
+        vm.prank(alice);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+    }
+
+    function test_theAdaptorFieldsAreRangeChecked() public {
+        SwapEscrow.Terms memory s = _terms();
+        s.adaptorOdd = 2;
+        ShieldedPoolV2.Transaction memory t = _tx(11, s);
+        vm.prank(alice);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+        s = _terms();
+        s.adaptorX = N; // not a coordinate ecrecover can take as r
+        t = _tx(11, s);
+        vm.prank(alice);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+        s = _hashTerms();
+        s.adaptorOdd = 1; // a hash lock carries no point
+        t = _tx(11, s);
+        vm.prank(alice);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+    }
+
+    /// The point check runs ecrecover with whatever gas is left. A caller who starves it must get a refusal, never an acceptance:
+    /// for a wrong secret, at every gas amount, the check reverts or says no; for the right one it never says yes without finishing.
+    function test_aStarvedPointCheckNeverAccepts() public {
+        VmSafe.Wallet memory w = vm.createWallet(SECRET);
+        uint256 odd = w.publicKeyY & 1;
+        uint256 yes;
+        for (uint256 g = 1_500; g < 40_000; g += 53) {
+            (bool ok, bytes memory out) =
+                address(escrow).staticcall{gas: g}(abi.encodeCall(escrow.isTG, (w.publicKeyX, odd, SECRET + 1)));
+            assertFalse(ok && abi.decode(out, (bool)), "a wrong secret was accepted");
+            (ok, out) = address(escrow).staticcall{gas: g}(abi.encodeCall(escrow.isPoint, (5, 0)));
+            assertFalse(ok && abi.decode(out, (bool)), "an off-curve x was accepted");
+            (ok, out) = address(escrow).staticcall{gas: g}(abi.encodeCall(escrow.isTG, (w.publicKeyX, odd, SECRET)));
+            if (ok && abi.decode(out, (bool))) ++yes;
+        }
+        assertGt(yes, 0); // with enough gas the right secret is accepted, so the sweep reached past the starved range
     }
 
     function test_gas() public {
