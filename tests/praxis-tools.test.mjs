@@ -40,7 +40,8 @@ const deposit = (over = {}, args = {}) => assertDeposit({ rpc: 'x', pool: POOL, 
 await test('a listed lock nothing has been paid to is paid, naming the account', () => deposit());
 await test('a deposit is refused when', async () => {
   await assert.rejects(deposit({ chainId: 1 }), /not Sepolia/);
-  await assert.rejects(deposit({}, { sats: 9000 }), /10000 sats or more/);
+  await assert.rejects(deposit({}, { sats: 9000 }), /exactly 10000 sats/);
+  await assert.rejects(deposit({}, { sats: 12000 }), /exactly 10000 sats/);
   await assert.rejects(deposit({}, { account: NONE }), /account to mint to/);
   await assert.rejects(deposit({}, { account: 'nobody' }), /account to mint to/);
   await assert.rejects(deposit({ final: lock({ reserver: OTHER }), latest: lock({ reserver: OTHER }) }), /not listed/);
@@ -50,7 +51,6 @@ await test('a deposit is refused when', async () => {
   await assert.rejects(deposit({ tip: 'ff'.repeat(32) }), /relay/);
   await assert.rejects(deposit({}, { chain: { hashAt: async () => { throw new Error('404'); } } }), /relay/);
 });
-await test('more than the size is paid: every payment mints what it pays', () => deposit({}, { sats: 12000 }));
 
 // the script the pool reads, byte for byte as praxis/tests/pay.rs and PraxisPool.t.sol have it
 const ACCOUNT = '0x' + '00'.repeat(17) + '0a11ce';

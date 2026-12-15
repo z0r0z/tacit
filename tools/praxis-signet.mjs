@@ -117,7 +117,7 @@ export async function assertDeposit({ rpc, pool, account, outputKey, sats, chain
   if (!/^0x[0-9a-fA-F]{40}$/.test(account) || /^0x0{40}$/.test(account)) throw new Error('--account is the Ethereum account to mint to');
   const gate = await address(pool, '0x' + SELECTOR.poolLocks);
   const size = Number(await number(pool, '0x' + SELECTOR.size));
-  if (!Number.isInteger(sats) || sats < size) throw new Error(`a deposit to this pool is ${size} sats or more`);
+  if (!Number.isInteger(sats) || sats !== size) throw new Error(`a deposit to this pool is exactly ${size} sats: any other amount mints nothing`);
   if (BigInt(now) >= (await number(pool, '0x' + SELECTOR.listClose))) throw new Error('the pool took its last payments at listClose: a payment now cannot mint');
   const lock = await readLock(call, gate, outputKey, 'latest');
   if (lock.reserver.toLowerCase() !== pool.toLowerCase()) throw new Error('this pool has not listed the lock');
@@ -173,8 +173,8 @@ async function main() {
       // only the key's holder can have spent from the lock
       const seen = await chain.address(lock.address);
       if (seen.chain_stats.spent_txo_count + seen.mempool_stats.spent_txo_count) throw new Error('this lock has been spent from: its key is out');
-      // a lock somebody paid (mined or not) is shared: both payments would mint, but the first to redeem a lock waits
-      // REDEEM_WAIT after the last deposit, and a payment shown after that is lost. Pay a lock with no history.
+      // a lock takes one payment: a second one mints nothing (`AlreadyPaid`) and its coin goes to whoever redeems the lock.
+      // A payment still in the mempool counts. Pay a lock with no history.
       if (seen.chain_stats.funded_txo_count + seen.mempool_stats.funded_txo_count) throw new Error('this lock has been paid before: pay another');
     } else if (gate && account) await assertMine({ rpc, gate, account, outputKey: lock.outputKey });
     else if (!rest.includes('--no-claim')) throw new Error('fund needs --gate and --account, --pool and --account, or --no-claim');
