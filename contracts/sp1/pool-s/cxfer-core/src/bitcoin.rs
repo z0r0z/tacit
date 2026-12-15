@@ -196,6 +196,10 @@ pub fn bits_to_target(header: &[u8]) -> Option<[u8; 32]> {
     if bits & 0x00800000 != 0 { return None; } // negative target
     if mantissa == 0 { return None; }          // zero mantissa
     if exp > 32 { return None; }               // exponent out of range
+    // exp == 32 (regtest-style difficulty, e.g. 0x207fffff) is not decoded: the 4-byte write below would start one byte
+    // before the target. It is refused outright here (None) rather than yielding an all-zero target by falling through that
+    // write; no mainnet header carries it, and the relay's own network limit is far below it.
+    if exp == 32 { return None; }
 
     let mut target = [0u8; 32];
     if exp <= 3 {
@@ -203,12 +207,10 @@ pub fn bits_to_target(header: &[u8]) -> Option<[u8; 32]> {
         let bytes = val.to_be_bytes();
         target[28..32].copy_from_slice(&bytes);
     } else {
-        let shift_bytes = exp - 3;
+        let shift_bytes = exp - 3; // 1..=28 here (exp is 4..=31)
         let bytes = mantissa.to_be_bytes();
-        if shift_bytes + 4 <= 32 {
-            let start = 32 - shift_bytes - 4;
-            target[start..start + 4].copy_from_slice(&bytes);
-        }
+        let start = 32 - shift_bytes - 4;
+        target[start..start + 4].copy_from_slice(&bytes);
     }
     Some(target)
 }
@@ -2513,12 +2515,23 @@ pub fn is_strict_der_sig_with_sighash(sig: &[u8]) -> bool {
         .is_some_and(|end| end == sig.len() - 1)
 }
 
+/// The signature slot of an input's witness, tagged with the witness shape it came from. The shape matters: a 64-byte item
+/// is a complete Taproot signature (implicit SIGHASH_DEFAULT) but can equally be a strict-DER ECDSA signature whose last byte
+/// is an explicit SIGHASH_NONE or SIGHASH_SINGLE, so the bare bytes cannot tell the two apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WitnessSig {
+    /// A 1-item witness `[schnorr_sig]`: Taproot key-path (64 bytes = SIGHASH_DEFAULT, or 65 with an explicit flag).
+    TaprootKeyPath(Vec<u8>),
+    /// A 2-item witness `[der_sig‖sighash, compressed_pubkey]`: SegWit v0 P2WPKH. The sighash is ALWAYS the last byte.
+    P2wpkhDer(Vec<u8>),
+}
+
 /// The FIRST witness stack item of input `vin_index` in a SegWit tx — the signature slot for both a
-/// P2WPKH spend (`[sig‖sighash, pubkey]`) and a Taproot key-/script-path spend (`[sig, …]`). Total /
+/// P2WPKH spend (`[sig‖sighash, pubkey]`) and a Taproot key-path spend (`[sig]`), tagged by shape (see [`WitnessSig`]). Total /
 /// non-panicking on hostile input: None on a legacy (no-witness) tx, an out-of-range index, an empty
 /// stack, or any truncated varint. Walks the same version/marker/inputs/outputs prefix as
 /// `extract_inputs`, then the per-input witness stacks (one per input, in input order).
-pub fn input_first_witness_item(tx_data: &[u8], vin_index: usize) -> Option<Vec<u8>> {
+pub fn input_first_witness_item(tx_data: &[u8], vin_index: usize) -> Option<WitnessSig> {
     if tx_data.len() < 6 || tx_data[4] != 0x00 || tx_data[5] != 0x01 {
         return None; // legacy serialization → no witness section
     }
@@ -2582,7 +2595,7 @@ pub fn input_first_witness_item(tx_data: &[u8], vin_index: usize) -> Option<Vec<
             }
             let sig = tx_data[sig_start..sig_end].to_vec();
             if item_count == 1 {
-                return Some(sig);
+                return Some(WitnessSig::TaprootKeyPath(sig));
             }
             // 2 items: admit only an unambiguous P2WPKH witness.
             let (plen, pl) = read_varint(tx_data, sig_end)?;
@@ -2598,7 +2611,7 @@ pub fn input_first_witness_item(tx_data: &[u8], vin_index: usize) -> Option<Vec<
             if !is_strict_der_sig_with_sighash(&sig) {
                 return None;
             }
-            return Some(sig);
+            return Some(WitnessSig::P2wpkhDer(sig));
         }
         for _ in 0..item_count {
             let (ilen, il) = read_varint(tx_data, pos)?;
@@ -2609,17 +2622,31 @@ pub fn input_first_witness_item(tx_data: &[u8], vin_index: usize) -> Option<Vec<
 }
 
 /// True iff a witness signature's sighash flag commits to ALL of the tx's outputs — i.e. the spender's
-/// Bitcoin signature binds every output destination. A 64-byte Schnorr item is SIGHASH_DEFAULT (implicit
-/// ALL). Otherwise the last byte is the explicit sighash flag: masking off the ANYONECANPAY bit (0x80) leaves
-/// the base type, so both SIGHASH_ALL (0x01) and SIGHASH_ALL|ANYONECANPAY (0x81) bind every output. SINGLE / NONE
-/// (0x02 / 0x03, and their 0x82 / 0x83 ANYONECANPAY variants — e.g. the atomic-settlement adaptor's 0x83)
-/// do NOT, and are rejected.
-pub fn sig_binds_all_outputs(sig: &[u8]) -> bool {
+/// Bitcoin signature binds every output destination. The rule depends on the witness shape, so it takes the tagged
+/// [`WitnessSig`] and never raw bytes:
+///   * Taproot key-path: a 64-byte item is SIGHASH_DEFAULT (implicit ALL); otherwise the last byte is the explicit flag;
+///   * P2WPKH: the last byte is ALWAYS the flag, whatever the length (a strict-DER signature can be 64 bytes long).
+/// The flag is read with the ANYONECANPAY bit (0x80) masked off, so both SIGHASH_ALL (0x01) and SIGHASH_ALL|ANYONECANPAY
+/// (0x81) bind every output. SINGLE / NONE (0x02 / 0x03, and their 0x82 / 0x83 ANYONECANPAY variants — e.g. the
+/// atomic-settlement adaptor's 0x83) do NOT, and are rejected.
+pub fn sig_binds_all_outputs(sig: &WitnessSig) -> bool {
+    match sig {
+        WitnessSig::TaprootKeyPath(s) => taproot_sig_binds_all_outputs(s),
+        WitnessSig::P2wpkhDer(s) => last_byte_is_sighash_all(s),
+    }
+}
+
+fn taproot_sig_binds_all_outputs(sig: &[u8]) -> bool {
     match sig.len() {
         0 => false,
-        64 => true,                    // Taproot key-path, SIGHASH_DEFAULT (implicit ALL)
-        n => sig[n - 1] & 0x7f == 0x01, // SIGHASH_ALL, with or without ANYONECANPAY (0x01 / 0x81)
+        64 => true, // Taproot key-path, SIGHASH_DEFAULT (implicit ALL)
+        _ => last_byte_is_sighash_all(sig),
     }
+}
+
+fn last_byte_is_sighash_all(sig: &[u8]) -> bool {
+    // SIGHASH_ALL, with or without ANYONECANPAY (0x01 / 0x81)
+    sig.last().is_some_and(|b| b & 0x7f == 0x01)
 }
 
 /// Defense-in-depth destination binding for the pool-note inputs a reflection fold consumes (pure CXFER,
@@ -4625,6 +4652,15 @@ mod tests {
         assert!(!be_bytes_lte(&[0xffu8; 32], &t), "max hash exceeds target");
         // A hash of all-zero is below target → passes PoW sense.
         assert!(be_bytes_lte(&[0u8; 32], &t), "zero hash below target");
+        // exp == 32 is refused explicitly (None), not decoded to a zero target; exp 33+ and a bad mantissa stay None too
+        for bits in [0x207fffffu32, 0x2000ffff, 0x2100ffff, 0x1d000000, 0x1d80ffff] {
+            header[72..76].copy_from_slice(&bits.to_le_bytes());
+            assert!(bits_to_target(&header).is_none(), "nBits {bits:#010x} is refused");
+        }
+        // the largest accepted exponent still decodes, into the first bytes of the target
+        header[72..76].copy_from_slice(&0x1f00ffffu32.to_le_bytes());
+        let t = bits_to_target(&header).unwrap();
+        assert_eq!(&t[0..4], &[0x00, 0x00, 0xff, 0xff]);
     }
 
     // A P2WPKH note spend ([der_sig‖sighash, compressed_pubkey]) must bind destinations exactly like a
@@ -4677,6 +4713,25 @@ mod tests {
         // P2WPKH with SIGHASH_SINGLE → NOT bound (a third party could rewrite the other outputs).
         let (tx, ops) = build(&[&der(0x03), &pubkey]);
         assert!(!note_spends_bind_outputs(&tx, &ops), "P2WPKH SIGHASH_SINGLE does not bind outputs");
+
+        // A 64-byte strict-DER P2WPKH signature (r = 28 bytes, s = 29 bytes: 0x30 0x3d 0x02 0x1c r 0x02 0x1d s sighash) is the
+        // same length as a Taproot SIGHASH_DEFAULT signature. Its last byte is the sighash, so NONE / SINGLE must not bind.
+        let der64 = |sighash: u8| {
+            let mut s = vec![0x30u8, 0x3d, 0x02, 0x1c];
+            s.extend_from_slice(&[0x11u8; 28]); // r: positive, minimal
+            s.extend_from_slice(&[0x02, 0x1d, 0x00, 0x80]); // s: 29 bytes, leading 0x00 because the next byte has its top bit set
+            s.extend_from_slice(&[0x22u8; 27]);
+            s.push(sighash);
+            assert_eq!(s.len(), 64);
+            assert!(is_strict_der_sig_with_sighash(&s), "the 64-byte DER signature parses as strict DER");
+            s
+        };
+        for flag in [0x02u8, 0x03, 0x82, 0x83] {
+            let (tx, ops) = build(&[&der64(flag), &pubkey]);
+            assert!(!note_spends_bind_outputs(&tx, &ops), "64-byte P2WPKH signature ending in sighash {flag:#04x} must not bind outputs");
+        }
+        let (tx, ops) = build(&[&der64(0x01), &pubkey]);
+        assert!(note_spends_bind_outputs(&tx, &ops), "a 64-byte P2WPKH signature ending in SIGHASH_ALL still binds");
 
         // A 2-item Taproot SCRIPT-PATH witness ([script, control_block]) must STILL be rejected: its first
         // item is arbitrary script input, so its last byte is not a sighash flag.
@@ -4739,15 +4794,19 @@ mod tests {
         let single = [&[0xABu8; 64][..], &[0x03]].concat(); // SIGHASH_SINGLE
         let none = [&[0xABu8; 64][..], &[0x02]].concat(); // SIGHASH_NONE
 
-        assert!(sig_binds_all_outputs(&default_sig), "64-byte Schnorr = DEFAULT binds all");
-        assert!(sig_binds_all_outputs(&all_sig), "0x01 = SIGHASH_ALL binds all");
-        assert!(sig_binds_all_outputs(&all_acp), "0x81 = SIGHASH_ALL|ANYONECANPAY binds all");
-        assert!(sig_binds_all_outputs(&der_all), "ECDSA DER‖0x01 binds all");
-        assert!(!sig_binds_all_outputs(&single_acp), "0x83 does NOT bind all");
-        assert!(!sig_binds_all_outputs(&none_acp), "0x82 does NOT bind all");
-        assert!(!sig_binds_all_outputs(&single), "0x03 SINGLE does NOT bind all");
-        assert!(!sig_binds_all_outputs(&none), "0x02 NONE does NOT bind all");
-        assert!(!sig_binds_all_outputs(&[]), "empty sig does NOT bind all");
+        let tr = |b: &[u8]| WitnessSig::TaprootKeyPath(b.to_vec());
+        assert!(sig_binds_all_outputs(&tr(&default_sig)), "64-byte Schnorr = DEFAULT binds all");
+        assert!(sig_binds_all_outputs(&tr(&all_sig)), "0x01 = SIGHASH_ALL binds all");
+        assert!(sig_binds_all_outputs(&tr(&all_acp)), "0x81 = SIGHASH_ALL|ANYONECANPAY binds all");
+        assert!(sig_binds_all_outputs(&WitnessSig::P2wpkhDer(der_all.clone())), "ECDSA DER‖0x01 binds all");
+        assert!(!sig_binds_all_outputs(&tr(&single_acp)), "0x83 does NOT bind all");
+        assert!(!sig_binds_all_outputs(&tr(&none_acp)), "0x82 does NOT bind all");
+        assert!(!sig_binds_all_outputs(&tr(&single)), "0x03 SINGLE does NOT bind all");
+        assert!(!sig_binds_all_outputs(&tr(&none)), "0x02 NONE does NOT bind all");
+        assert!(!sig_binds_all_outputs(&tr(&[])), "empty sig does NOT bind all");
+        // the 64-byte rule is Taproot's alone: the same 64 bytes as an ECDSA item are judged by their last byte
+        assert!(!sig_binds_all_outputs(&WitnessSig::P2wpkhDer(vec![0xABu8; 64])), "a 64-byte P2WPKH item ending 0xAB does NOT bind all");
+        assert!(!sig_binds_all_outputs(&WitnessSig::P2wpkhDer(vec![])), "empty P2WPKH item does NOT bind all");
 
         // All-conforming note spends → bound.
         let (tx, ops) = build(&[&default_sig, &der_all]);
