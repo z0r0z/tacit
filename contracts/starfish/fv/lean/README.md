@@ -48,7 +48,7 @@ Reports: [block](ROUND5_BLOCK.md), [contract](ROUND5_CONTRACT.md), [spend and co
 | Historical calculator input | [Supplied gist](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a), revision `b73a6c0c3d83cc3514f36de4a3c3536454eb64cf` |
 | Separately designated final release | Not supplied; `final_pin_commit` is null and release finality remains false |
 | Actual shape enumeration/native-cap correspondence | Not supplied or newly discharged in this pass |
-| Halmos/Kontrol runner results | No artifacts reviewed; zero solver-result discharges |
+| Halmos/Kontrol runner results | Halmos: 75 runs re-checked from bundled logs (symbolic, bounded, patched tool, sha256 uninterpreted; originals carried from 225f01baf). Kontrol: none. No contract-refinement discharge |
 
 The lock still covers 81 inputs. The requested source repin is complete. Final release designation is a separate status and does not prevent using this reviewed source snapshot.
 

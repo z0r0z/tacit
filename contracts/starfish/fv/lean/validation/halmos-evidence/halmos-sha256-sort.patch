@@ -1,0 +1,13 @@
+diff --git a/src/halmos/sevm.py b/src/halmos/sevm.py
+index 3d2ead1..4c708f1 100644
+--- a/src/halmos/sevm.py
++++ b/src/halmos/sevm.py
+@@ -2483,7 +2483,7 @@ class SEVM:
+             elif to == SHA256_PRECOMPILE:
+                 exit_code = ONE
+                 f_sha256 = Function(
+-                    f"f_sha256_{arg_size}", BitVecSorts[arg_size], BitVecSort256
++                    f"f_sha256_{arg_size}", BitVecSorts[8 * arg_size], BitVecSort256
+                 )
+ 
+                 unwrapped = arg.unwrap()

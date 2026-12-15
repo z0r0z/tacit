@@ -1,0 +1,341 @@
+diff --git a/contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol b/contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
+index ceb207d02..e1855fb58 100644
+--- a/contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
++++ b/contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
+@@ -1,12 +1,15 @@
+ // SPDX-License-Identifier: MIT
+ pragma solidity 0.8.39;
+ 
+-import {TacitBlocksV2, ITurns} from "../../../src/TacitBlocksV2.sol";
++import {TacitBlocksV2, ITurns, SwitchedTac} from "../../../src/TacitBlocksV2.sol";
+ import {ITacitV2Hasher} from "../../../src/TacitV2Hasher.sol";
+ 
+ interface R3Vm {
+     function assume(bool) external;
+     function warp(uint256) external;
++    function deal(address, uint256) external;
++    function load(address, bytes32) external view returns (bytes32);
++    function store(address, bytes32, bytes32) external;
+ }
+ 
+ interface R3Balance {
+@@ -44,6 +47,11 @@ contract R3Token {
+ contract R3AcceptVerifier {
+     function verify(bytes calldata, bytes calldata) external pure returns (bool) { return true; }
+ }
++/// Marks that the proof check was reached: a landing that is refused ahead of verification never gets here.
++contract R3RevertingVerifier {
++    error R3VerifierReached();
++    function verify(bytes calldata, bytes calldata) external pure returns (bool) { revert R3VerifierReached(); }
++}
+ contract R3NoLeader {
+     function turn() external pure returns (address) { return address(0); }
+ }
+@@ -69,6 +77,8 @@ contract TacitRound3Solvency {
+     TacitBlocksV2 chain;
+     R3Token tac;
+ 
++    receive() external payable {}
++
+     function setUp() public {
+         vm.warp(T0);
+         tac = new R3Token();
+@@ -361,19 +371,292 @@ contract TacitRound3Solvency {
+     }
+ 
+     /// EntryPoints.unserved_queue_deadline_suffices: an actual recent landing
+-    /// can leave an old queue item behind the 16-entry work cap. At its exact
++    /// can leave an old queue item behind the MAX_FORCED work cap (4 at 225f01baf; this check read 16
++    /// before, and at 17 queued / 16 read it no longer reached the cap's edge). At its exact
+     /// deadline freeze succeeds against the accepted state despite lastLanded.
+     function check_recent_landing_does_not_postpone_exodus() public {
+-        for (uint256 i; i < 17; ++i) chain.force(new bytes(65));
++        uint256 cap = chain.MAX_FORCED();
++        for (uint256 i; i < cap + 1; ++i) chain.force(new bytes(65));
+         vm.warp(T0 + 1 hours + 30 days);
+-        _land("", new address[](0), "", 0, 0, 16, 0);
++        _land("", new address[](0), "", 0, 0, cap, 0);
+         assert(chain.lastLanded() == block.timestamp);
+-        assert(chain.queueDone() == 16 && chain.queued() == 17);
+-        assert(chain.queuedAt(16) + chain.FORCE_DELAY() + chain.EXODUS_AFTER() == block.timestamp);
+-        chain.freeze(_snapshot(0, 0, 16));
++        assert(chain.queueDone() == cap && chain.queued() == cap + 1);
++        assert(chain.queuedAt(cap) + chain.FORCE_DELAY() + chain.EXODUS_AFTER() == block.timestamp);
++        chain.freeze(_snapshot(0, 0, cap));
++        assert(chain.frozen());
++    }
++
++    // ===========================================================================================================
++    // 225f01baf: the reach rule, the switch guards, the spend cap, the passed-over escrow (test-only additions).
++    // Each check_guard_* below runs a check's body and then asserts false: it MUST fail, which shows that the end of
++    // the body (the interesting path) is reachable and the check is not passing on an empty set of paths.
++    // ===========================================================================================================
++
++    function landExt(uint256 done, uint256 skip) external {
++        _land("", new address[](0), "", 0, 0, done, skip);
++    }
++
++    /// Reach rule: an overdue entry left unreached and fewer than MAX_FORCED read => QueueOverdue.
++    function check_reach_rule_rejects_short_read() public {
++        uint256 cap = chain.MAX_FORCED();
++        for (uint256 i; i < cap + 1; ++i) chain.force(new bytes(65));
++        vm.warp(T0 + 1 hours + 30 days);
++        try this.landExt(cap - 1, 0) { assert(false); }
++        catch (bytes memory reason) {
++            assert(reason.length == 4);
++            assert(bytes4(reason) == TacitBlocksV2.QueueOverdue.selector);
++        }
++    }
++
++    /// ... and reading exactly MAX_FORCED is accepted even though an overdue entry is left.
++    function check_reach_rule_accepts_max_forced_read() public {
++        uint256 cap = chain.MAX_FORCED();
++        for (uint256 i; i < cap + 1; ++i) chain.force(new bytes(65));
++        vm.warp(T0 + 1 hours + 30 days);
++        this.landExt(cap, 0);
++        assert(chain.queueDone() == cap);
++    }
++
++    // ----- switchTac: refused after the freeze, and only the token at SWITCHED_TAC is accepted -----
++
++    function _freezeAfterRecentLanding() internal {
++        uint256 cap = chain.MAX_FORCED();
++        for (uint256 i; i < cap + 1; ++i) chain.force(new bytes(65));
++        vm.warp(T0 + 1 hours + 30 days);
++        _land("", new address[](0), "", 0, 0, cap, 0);
++        chain.freeze(_snapshot(0, 0, cap));
+         assert(chain.frozen());
+     }
+ 
++    /// Governance (this contract) cannot switch TAC once the chain has frozen: the exodus is paid in the token it held then.
++    /// Every other switch precondition holds here (no pending TAC, not switched yet), so the refusal is the freeze's.
++    function check_switch_tac_refused_after_freeze() public {
++        _freezeAfterRecentLanding();
++        assert(chain.pendingIn(TAC_ASSET) == 0 && chain.tacToken() == address(tac));
++        try chain.switchTac() { assert(false); }
++        catch (bytes memory reason) {
++            assert(reason.length == 4);
++            assert(bytes4(reason) == TacitBlocksV2.Frozen.selector);
++        }
++        assert(chain.tacToken() == address(tac));
++    }
++
++    /// Control for the two checks around it: the same call, same caller, on a chain that has not frozen and holds its real tacCode,
++    /// goes through and leaves TAC at SWITCHED_TAC. So the refusals above and below are the freeze's and the token check's.
++    function check_switch_tac_succeeds_untampered_before_freeze() public {
++        assert(!chain.frozen());
++        chain.switchTac();
++        assert(chain.tacToken() == chain.SWITCHED_TAC());
++        assert(chain.SWITCHED_TAC().code.length != 0);
++    }
++
++    /// The token `_newTac` makes must be the one at SWITCHED_TAC. The constructor keeps `tacCode` (storage slot 26) and SWITCHED_TAC commits
++    /// to the code's hash, so no call path makes a different token; this check seeds that one storage slot to model code that does not
++    /// match (the one place this harness writes storage directly), after pinning that slot 26 really is `tacCode`: its length word
++    /// and its first data word equal `type(SwitchedTac).creationCode`'s. The replacement code is `60 00 80 f3` (returns no code), which
++    /// creates a different address, so `switchTac` must revert BadToken and change nothing.
++    function check_switch_tac_refuses_a_token_that_is_not_switched_tac() public {
++        bytes memory real = type(SwitchedTac).creationCode;
++        bytes32 lenSlot = bytes32(uint256(26));
++        assert(vm.load(address(chain), lenSlot) == bytes32(real.length * 2 + 1));
++        bytes32 first;
++        assembly { first := mload(add(real, 32)) }
++        assert(vm.load(address(chain), keccak256(abi.encode(uint256(26)))) == first);
++        vm.store(address(chain), lenSlot, bytes32(hex"600080f3") | bytes32(uint256(8)));
++        try chain.switchTac() { assert(false); }
++        catch (bytes memory reason) {
++            assert(reason.length == 4);
++            assert(bytes4(reason) == TacitBlocksV2.BadToken.selector);
++        }
++        assert(chain.tacToken() == address(tac));
++        assert(chain.pendingIn(TAC_ASSET) == 0);
++    }
++
++    // ----- the cap on the nullifier keys a block publishes (MAX_SPENDS = 45): refused ahead of everything else -----
++
++    function _deployChain(address verifier) internal returns (TacitBlocksV2) {
++        address[] memory verifiers = new address[](1);
++        verifiers[0] = verifier;
++        uint256[4] memory caps;
++        for (uint256 i; i < 4; ++i) caps[i] = type(uint256).max;
++        return new TacitBlocksV2(verifiers, address(this), VK,
++            ITurns(address(new R3NoLeader())), 0, 1 hours,
++            address(tac), address(new R3Token()), address(new R3Token()), bytes32(uint256(1)),
++            caps, bytes32(0), ITacitV2Hasher(address(new R5OwnerHasherStub())), 65, 0);
++    }
++
++    /// An otherwise empty block that publishes `n` nullifier keys (all zero: the contract counts and hashes them, it reads no value).
++    /// Its words are the right ones for that list, so a landing refused for the count is refused for nothing else. `emptyWords` sends no
++    /// words at all, to see whether the count is checked before the words are read.
++    function _landN(uint256 n, bool emptyWords) internal {
++        TacitBlocksV2.Lists memory lists;
++        lists.leaves = new bytes(0);
++        lists.memos = new bytes(0);
++        lists.nullifiers = new bytes32[](n);
++        lists.anchors = new bytes32[](0);
++        lists.deposits = new bytes(0);
++        lists.refunds = new address[](0);
++        lists.exits = new bytes(0);
++        lists.migrations = new bytes(0);
++        lists.migrationTotals = new bytes(0);
++        bytes32[18] memory w;
++        w[0] = chain.state();
++        w[1] = sha256(abi.encodePacked("tacit-v2-state", _snapshot(0, 0, 0)));
++        w[2] = chain.noteRoot();
++        w[3] = chain.noteRoot();
++        w[4] = _list(1, 0, "");
++        w[5] = _list(2, n, abi.encodePacked(lists.nullifiers));
++        w[6] = _list(3, 0, "");
++        w[7] = _list(4, 0, "");
++        w[8] = _list(5, 0, "");
++        w[9] = VK;
++        w[10] = bytes32(uint256(0));
++        w[11] = chain.queueHash(0);
++        w[12] = bytes32(block.timestamp);
++        w[15] = _list(6, 0, "");
++        w[16] = _list(7, 0, "");
++        w[17] = chain.capsAt(block.timestamp);
++        bytes[] memory proofs = new bytes[](1);
++        proofs[0] = new bytes(0);
++        chain.land(emptyWords ? new bytes(0) : abi.encode(w), proofs, lists);
++    }
++
++    function landNExt(uint256 n, bool emptyWords) external { _landN(n, emptyWords); }
++
++    function _isTooManySpends(bytes memory reason, uint256 n) internal pure returns (bool) {
++        if (reason.length != 36 || bytes4(reason) != TacitBlocksV2.TooManySpends.selector) return false;
++        uint256 arg;
++        assembly { arg := mload(add(reason, 36)) }
++        return arg == n;
++    }
++
++    /// Exactly MAX_SPENDS keys: the block lands.
++    function check_max_spends_45_lands() public {
++        assert(chain.MAX_SPENDS() == 45);
++        _landN(45, false);
++        assert(chain.height() == 1);
++    }
++
++    /// One more, with the words right for that list: refused with TooManySpends(46) and nothing lands. Only the count differs
++    /// from the 45 block above.
++    function check_max_spends_46_is_refused_by_the_cap_alone() public {
++        try this.landNExt(46, false) { assert(false); }
++        catch (bytes memory reason) { assert(_isTooManySpends(reason, 46)); }
++        assert(chain.height() == 0);
++    }
++
++    /// A far larger block is refused the same way.
++    function check_max_spends_255_is_refused() public {
++        try this.landNExt(255, false) { assert(false); }
++        catch (bytes memory reason) { assert(_isTooManySpends(reason, 255)); }
++        assert(chain.height() == 0);
++    }
++
++    /// Over the cap, no verifier is called: the verifier here reverts R3VerifierReached if it is reached, and the landing still
++    /// reverts TooManySpends.
++    function check_max_spends_over_cap_is_refused_before_any_verifier() public {
++        chain = _deployChain(address(new R3RevertingVerifier()));
++        try this.landNExt(46, false) { assert(false); }
++        catch (bytes memory reason) { assert(_isTooManySpends(reason, 46)); }
++    }
++
++    /// Control for the one above: at the cap, with the same verifier and the same words, the landing does reach the verifier.
++    function check_max_spends_45_reaches_the_verifier() public {
++        chain = _deployChain(address(new R3RevertingVerifier()));
++        try this.landNExt(45, false) { assert(false); }
++        catch (bytes memory reason) {
++            assert(reason.length == 4);
++            assert(bytes4(reason) == R3RevertingVerifier.R3VerifierReached.selector);
++        }
++    }
++
++    /// The count is checked before the block's words are read: with no words at all, 46 keys revert TooManySpends and 45 revert
++    /// BadPublicValues (the cap passed, the words were read next).
++    function check_max_spends_cap_precedes_the_words() public {
++        try this.landNExt(46, true) { assert(false); }
++        catch (bytes memory reason) { assert(_isTooManySpends(reason, 46)); }
++        try this.landNExt(45, true) { assert(false); }
++        catch (bytes memory reason) {
++            assert(reason.length == 4);
++            assert(bytes4(reason) == TacitBlocksV2.BadPublicValues.selector);
++        }
++    }
++
++    // ----- the escrow of a forced entry a block passes over stays in the chain and is paid to no one -----
++
++    /// Two forced entries with escrow f0 and f1 value units. A block that passes the first over and takes the second pays the
++    /// lander (it names no payee) f1 and nothing of f0: forcedEscrow keeps f0, the chain holds f0, and nothing is credited.
++    function check_passed_over_escrow_stays_in_the_chain_and_is_not_paid(uint8 f0, uint8 f1) public {
++        vm.assume(f0 > 0 && f1 > 0);
++        vm.deal(address(this), 1e18);
++        chain.force{value: uint256(f0) * UNIT}(new bytes(65));
++        vm.warp(T0 + 7 days + 1 hours);
++        chain.force{value: uint256(f1) * UNIT}(new bytes(65));
++        assert(chain.forcedEscrow() == uint64(f0) + uint64(f1));
++        assert(address(chain).balance == (uint256(f0) + uint256(f1)) * UNIT);
++        uint256 before = address(this).balance;
++        _land("", new address[](0), "", 0, 0, 2, 1);
++        assert(chain.queueDone() == 2);
++        assert(address(this).balance - before == uint256(f1) * UNIT);
++        assert(chain.forcedEscrow() == uint64(f0));
++        assert(address(chain).balance == uint256(f0) * UNIT);
++        assert(chain.totalOwed(chain.ETH_ASSET()) == 0);
++    }
++
++    // ----- vacuity guards: each MUST fail (assert(false) is reachable at the end of the body above) -----
++    function check_guard_recent_landing_reaches_end() public {
++        check_recent_landing_does_not_postpone_exodus();
++        assert(false);
++    }
++    function check_guard_reach_rule_rejects_short_read_reaches_end() public {
++        check_reach_rule_rejects_short_read();
++        assert(false);
++    }
++    function check_guard_reach_rule_accepts_max_forced_read_reaches_end() public {
++        check_reach_rule_accepts_max_forced_read();
++        assert(false);
++    }
++    function check_guard_switch_tac_refused_after_freeze_reaches_end() public {
++        check_switch_tac_refused_after_freeze();
++        assert(false);
++    }
++    function check_guard_switch_tac_succeeds_untampered_reaches_end() public {
++        check_switch_tac_succeeds_untampered_before_freeze();
++        assert(false);
++    }
++    function check_guard_switch_tac_bad_token_reaches_end() public {
++        check_switch_tac_refuses_a_token_that_is_not_switched_tac();
++        assert(false);
++    }
++    function check_guard_max_spends_45_lands_reaches_end() public {
++        check_max_spends_45_lands();
++        assert(false);
++    }
++    function check_guard_max_spends_46_refused_reaches_end() public {
++        check_max_spends_46_is_refused_by_the_cap_alone();
++        assert(false);
++    }
++    function check_guard_max_spends_255_refused_reaches_end() public {
++        check_max_spends_255_is_refused();
++        assert(false);
++    }
++    function check_guard_max_spends_before_verifier_reaches_end() public {
++        check_max_spends_over_cap_is_refused_before_any_verifier();
++        assert(false);
++    }
++    function check_guard_max_spends_45_reaches_verifier_reaches_end() public {
++        check_max_spends_45_reaches_the_verifier();
++        assert(false);
++    }
++    function check_guard_max_spends_cap_precedes_words_reaches_end() public {
++        check_max_spends_cap_precedes_the_words();
++        assert(false);
++    }
++    function check_guard_passed_over_escrow_reaches_end(uint8 f0, uint8 f1) public {
++        check_passed_over_escrow_stays_in_the_chain_and_is_not_paid(f0, f1);
++        assert(false);
++    }
++
+     /// Deposit cost is the initial 1:1 share price. Funded excess is paid to the authenticated refund address as the block lands
+     /// (nothing is owed after it, and a `withdraw` pays nothing more).
+     function check_overfunded_land_refund_is_pushed(uint64 shares, uint64 excess) public {

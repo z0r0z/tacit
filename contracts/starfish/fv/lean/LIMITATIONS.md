@@ -24,7 +24,7 @@ These are theorems about Lean models of the rules. A theorem applies to the real
 - Privacy. No theorem states that the protocol is private.
 - Quantum security. All reductions are classical.
 - Deployment identity. The requested source repin is complete, but final release/build/deployment correspondence is unestablished; the entry-code check proves file equality to an observed pin only.
-- Symbolic tools: the Halmos and Kontrol harnesses compile, but no solver results are recorded as discharged (`ROUND5_SYMBOLIC.md`).
+- Symbolic tools: Halmos results are recorded and re-checked from bundled logs (`validation/round5-halmos-evidence.json`, `ROUND5_SYMBOLIC.md`), but they are symbolic and bounded, from a patched tool with sha256 modelled as an uninterpreted function. They are not a proof of the bytecode beyond what Halmos covers. No Kontrol result exists, and no contract-refinement obligation is discharged from runner evidence.
 
 Nothing here establishes that the protocol, its privacy or its deployment is "formally verified".
 
@@ -46,6 +46,11 @@ The Lean is not extracted from the Rust or Solidity. Each Lean definition (`Conf
 - Natural numbers model u64/u128; overflow is handled by explicit guards in `cost`, `covers` and `pays`, not by machine semantics.
 - Current theorem-map links identify the reviewed Tacit snapshot. Some inherited module comments and historical reports retain their original input commits. Mathematical Ziren certificates remain at 6a9a8f2; the newer observed host/artifact revision df22272 needs separate correspondence review.
 - 225f01baf core (local commit): the escrow of entries a landing passes over is locked for good (not paid, not refundable, not in the exodus reserve); `ForcedQueue.passed_over_escrow_stays` assumes the held escrow covers every queued fee from `queueDone` (a premise about `forcedEscrow`, not derived). The calls router's target checks and the nullifier count a forced entry contributes toward `MAX_SPENDS` are not modeled. `SeatsClaim` models only the write order and one re-entry, not token behavior. The `symbolic/*.t.sol` Halmos harnesses were not recompiled or rerun against 225f01baf in this pass.
+- Halmos evidence (e0a938f00 package): the 23 original checks (13 `TacitRound3Solvency`, 10 `SettlementHalmos`) all PASS, but were run at 225f01baf and are carried, not re-run at e0a938f00. e0a938f00 is reported by the peer to have identical bytecode (runtime 24,569 bytes, comment-only source difference); that comparison was not reproduced here. The harness patch adds 13 checks that PASS and 13 vacuity guards that FAIL as required; those 26 runs were made at both 225f01baf and e0a938f00. The guards are non-properties: their required failure only shows the guarded path is reachable. The original run of `check_recent_landing_does_not_postpone_exodus` used a body the patch later rewrote, so it is kept as history only and the map cites its new-harness runs.
+- Lean models the credit path of the overfunded-land refund (`landRefund_no_external_payment`, `ForcedQueue`), not the contract's push with credit fallback. `check_overfunded_land_refund_is_pushed` has no Lean statement and the passed-over escrow mapping is partial for the same reason.
+- The `Calls` target checks are covered by neither Halmos nor Lean.
+- `check_entry_pin.py --cast` was skipped: it needs a node, and none was used.
+- `validation/round5-spend-security.json` and `validation/round5-source-review.json` record the sha256 of `docs/QUANTUM-STATUS.md` at the frozen commit 8e8dfab21 (`4f43d3ae...`). The file was edited in `5b1f6890b` on 2026-12-11, and `source-lock.json` holds the new hash (`80f839fb...705a`). This is a provenance note only; the fixtures were not regenerated.
 - Block flows are successful-transition projections; the full note frontier, migration lists and complete `run`/`apply` state are not modeled.
 - Several security figures are conservative or credited calculator results (32-query list-decoding floor 113 includes 20 query-grinding bits; fixed-m raw floor is 93 and reoptimized zero-credit floor is 95), not whole-protocol theorems.
 

@@ -3,7 +3,7 @@
   "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
   "specification_count": 48,
   "user_reported_runs": false,
-  "result_artifacts_received": false,
+  "result_artifacts_received": true,
   "historical_user_reported_runs": "Round-four claim retained in historical map; no current runner artifacts reviewed.",
   "specifications": [
     {
@@ -17,9 +17,13 @@
       ],
       "specified_property": "An arbitrary step/index against a fresh two-step instance rejects and creates no record or verified flag.",
       "discharge_limit": "Fresh-store rejection for the fixture; not the all-history prefix invariant.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_unrecorded_rejected"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -31,9 +35,13 @@
       ],
       "specified_property": "A successful fixture begin records its returned state at index zero, not one, and leaves verified false.",
       "discharge_limit": "The concrete fixture begins; not arbitrary runtime plan or actual proof acceptance.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_begin_only_records_zero"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -45,9 +53,13 @@
       ],
       "specified_property": "After begin, calling fixture index one with the begin state rejects and preserves the zero record.",
       "discharge_limit": "This one skip attempt; not the universal no-skip theorem over every history or key collision.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_cannot_skip_index"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -60,9 +72,13 @@
       ],
       "specified_property": "The first fixture step consumes index zero, records one, and immediately repeating the same call rejects.",
       "discharge_limit": "One record incarnation, with no intervening begin; not lifetime uniqueness.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_consumed_record_rejects_replay"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -74,9 +90,13 @@
       ],
       "specified_property": "Bad-length and stage-rejected chunks revert while the recorded state and unverified flag remain.",
       "discharge_limit": "The selected failure paths and inspected slots; not equivalence of all EVM state or every failure path.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_failed_calls_restore_record"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -89,9 +109,13 @@
       ],
       "specified_property": "The two-step fixture verifies only on its accepting final step and consumes both records.",
       "discharge_limit": "Fixture plan and stage output; not acceptance of a real cryptographic proof.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_verifies_only_after_last"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -103,9 +127,13 @@
       ],
       "specified_property": "A fixture returning the wrong final word rejects and preserves the last record and false verified flag.",
       "discharge_limit": "The concrete wrong-word branch; no universal production-stage correctness claim.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_wrong_accept_reverts_final"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -117,9 +145,13 @@
       ],
       "specified_property": "A second contract calls both successful steps and the fixture reaches verified.",
       "discharge_limit": "Caller permission and one successful continuation; does not instantiate SettlementLiveness.Policy or fairness.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_stranger_can_advance"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -130,9 +162,13 @@
       ],
       "specified_property": "Repeating the same begin after consumption recreates the same key and permits another first step.",
       "discharge_limit": "Positive evidence of per-attempt replay scope; not a never-replay property.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_restart_can_recreate_consumed_key"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "SettlementHalmos",
@@ -144,9 +180,13 @@
       ],
       "specified_property": "Verified stays true after a failed replay and a new fixture begin.",
       "discharge_limit": "These concrete continuations; not the arbitrary-history induction or all final runtime paths.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:SettlementHalmos.check_verified_stays_true"
+      ],
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00"
     },
     {
       "contract": "TacitRound3Solvency",
@@ -160,11 +200,14 @@
       ],
       "specified_property": "An actual deposit/land/credit prefix plus old-token donation is followed by one switch with exact replacement backing, preserved old cash and liabilities, and second-switch refusal.",
       "discharge_limit": "The reachable harness prefix, token model and assumed input ranges; not all contract histories or arbitrary token behavior.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
-      "compiler_evidence": "validation/round5-solvency-solc.json"
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_switch_currency_backing"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -175,11 +218,14 @@
       ],
       "specified_property": "A switch with positive pending TAC rejects and preserves the active token, pending units and balance.",
       "discharge_limit": "This pending-deposit state and inspected storage/balances; not all unsuccessful creation/external-call cases.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
-      "compiler_evidence": "validation/round5-solvency-solc.json"
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_switch_refuses_pending"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -192,11 +238,14 @@
       ],
       "specified_property": "A false-return transfer preserves owed/cash; a successful retry pays exactly once and preserves backing.",
       "discharge_limit": "The exact-transfer mock and constructed owed state; not arbitrary ERC20 behavior, reentrancy or every rollback slot.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
-      "compiler_evidence": "validation/round5-solvency-solc.json"
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_failed_withdraw_rolls_back"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -209,11 +258,14 @@
       ],
       "specified_property": "Actual deposit, donation, landing, credit and payout retain liability backing and pay the specified units.",
       "discharge_limit": "This bounded composition with accepted-proof stubs; not proof authenticity or universal currency-aware histories.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
-      "compiler_evidence": "validation/round5-solvency-solc.json"
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_land_and_payout_keep_backing"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -229,11 +281,14 @@
       "specified_property": "When the token refuses the exit payout at landing, the exit is credited to owed (the landing's credit step) and stays backed (liabilities at most cash); a later withdraw pays the credited amount and leaves nothing owed.",
       "discharge_limit": "Lean models a landing exit as the credit step followed by a separate withdraw, which is exactly this refused-payout branch. No Lean theorem states 'pays exactly once' by itself: it follows from the withdraw guard (amount at most owed) and the debit of owed, and the exact-transfer mock token and the constructed deposit fixture are outside the model. Compiled only; reviewed at the commit below, not at the frozen round-five commit.",
       "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
-      "compiler_evidence": "validation/round5-solvency-solc.json"
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_land_credits_a_refused_payout_and_keeps_backing"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -246,10 +301,13 @@
       "specified_property": "A skip-only landing leaves a newly posted second queue item; within the selected young-head interval freeze rejects with NotStuck even with a correctly serialized state.",
       "discharge_limit": "Only the new head's insufficient age is established by this specification. It does not retain the removed claim that lastLanded itself postpones freeze; no current-source symbolic execution artifact exists.",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "current_source_execution": "not_run",
-      "halmos_evidence_status": "not_provided",
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_young_queue_after_skip_delays_freeze"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -263,11 +321,15 @@
       "specified_property": "MAX_FORCED plus one same-time queue items age to FORCE_DELAY plus EXODUS_AFTER (the harness reads the constant: 4 at the reviewed contract, 16 before). A current-timestamp landing reads MAX_FORCED; freeze then succeeds against its serialized state immediately, leaving lastLanded current.",
       "discharge_limit": "The accepted-proof fixture and one exact age/work-cap scenario; not production proof authenticity, universal queue dynamics, transaction availability, or an eventual-exit liveness proof. Compiled only.",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "current_source_execution": "not_run",
-      "halmos_evidence_status": "not_provided",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus",
+        "harness-e0a938f00:TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -284,11 +346,14 @@
       "specified_property": "Deposit cost is the initial 1:1 share price; the funded excess is paid to the authenticated refund address as the block lands, nothing is owed afterwards, and a withdraw pays nothing more.",
       "discharge_limit": "Solvency of the pushed branch follows from composing two modelled steps (credit, then payout bounded by cash), but the exact post-state is checked only by the Halmos harness. Compiled only; reviewed at the commit below.",
       "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
-      "compiler_evidence": "validation/round5-solvency-solc.json"
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_overfunded_land_refund_is_pushed"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -303,10 +368,13 @@
       "specified_property": "At the initial one-to-one pool rate, an overfunded deposit lands at its shares' cost, credits funded excess to the refund address, keeps cash unchanged at land, and pays the credit exactly once on withdrawal.",
       "discharge_limit": "Initial one-to-one pricing, u64 funded bound, accepted-proof fixture, exact-transfer token and this finite sequence; no universal EVM accounting or nonintegral-price symbolic run. Compiled only.",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "current_source_execution": "not_run",
-      "halmos_evidence_status": "not_provided",
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_overfunded_land_refund"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -319,10 +387,13 @@
       "specified_property": "A lowered cap rejects landing after the source's provisional pending deletion/refund credit. Pending record, total pending, owed, inChain, cash, state and height stay unchanged; raising the cap permits one successful retry.",
       "discharge_limit": "This cap-failure branch with exact-transfer and accepted-proof stubs and the explicitly inspected fields; not all EVM storage or every failure path. Compiled only.",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "current_source_execution": "not_run",
-      "halmos_evidence_status": "not_provided",
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_over_cap_land_rolls_back_refund"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -336,10 +407,13 @@
       "specified_property": "After a cap reduction and the full previous-cap window, a deposit whose cost fits but funding exceeds the new cap still rejects early reclaim with TooSoon and can land with the excess owed.",
       "discharge_limit": "Initial one-to-one rate and one cap-reduction scenario without forced queuing; not every changing rate or queue state. Compiled only.",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "current_source_execution": "not_run",
-      "halmos_evidence_status": "not_provided",
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_cost_fit_blocks_early_reclaim"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -353,10 +427,13 @@
       "specified_property": "A deposit fitting the previous cap cannot reclaim immediately after a reduction; at exactly TIME_WINDOW after the change it can reclaim because its cost exceeds the current cap.",
       "discharge_limit": "One cap change, exact boundary, unforced deposit and initial one-to-one rate with exact-transfer token. No current-source symbolic execution artifact exists.",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "current_source_execution": "not_run",
-      "halmos_evidence_status": "not_provided",
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_previous_cap_reclaim_boundary"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -371,10 +448,13 @@
       "specified_property": "A foreign-chain-id ABI/Keccak commitment does not satisfy bind's current-chain lookup; the matching current-domain commitment succeeds after the actual one-hour reveal delay.",
       "discharge_limit": "The harness explicitly assumes foreign and current Keccak outputs differ; owner hashing is a stub. It tests the specified ABI domain/control-flow behavior, not Keccak injectivity, real owner authentication, note exit security, or universal cross-chain safety. Compiled only.",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "current_source_execution": "not_run",
-      "halmos_evidence_status": "not_provided",
+      "current_source_execution": "halmos_run_at_225f01baf_carried_not_rerun_at_e0a938f00",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
-      "reviewed_contract_discharge": false
+      "reviewed_contract_discharge": false,
+      "halmos_runs": [
+        "original-225f01baf:TacitRound3Solvency.check_bind_chain_id_domain"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -387,12 +467,16 @@
       ],
       "specified_property": "With an overdue queue entry left unreached, a landing that reads fewer than MAX_FORCED entries reverts QueueOverdue.",
       "discharge_limit": "Lean states the guard as a Boolean (queueAccepts is false below the cap with an overdue head), not the QueueOverdue selector or the revert data; the entry age and counter fixture are the harness's. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_reach_rule_rejects_short_read",
+        "harness-e0a938f00:TacitRound3Solvency.check_reach_rule_rejects_short_read"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -404,12 +488,16 @@
       ],
       "specified_property": "With an overdue entry left unreached, a landing that reads exactly MAX_FORCED entries is accepted by the queue guard.",
       "discharge_limit": "Lean states acceptance of the queue guard (queueAccepts) given consistent counters, not the whole landing; the harness lands an otherwise empty block. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_reach_rule_accepts_max_forced_read",
+        "harness-e0a938f00:TacitRound3Solvency.check_reach_rule_accepts_max_forced_read"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -421,12 +509,16 @@
       ],
       "specified_property": "Once the chain has frozen, switchTac reverts Frozen and the token stays unchanged although every other precondition holds.",
       "discharge_limit": "Lean states that the call is refused and rolls back whatever else holds; the Frozen selector is the harness's. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_switch_tac_refused_after_freeze",
+        "harness-e0a938f00:TacitRound3Solvency.check_switch_tac_refused_after_freeze"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -439,12 +531,16 @@
       ],
       "specified_property": "Control: the same switchTac call on an unfrozen chain holding its real tacCode succeeds and leaves TAC at SWITCHED_TAC.",
       "discharge_limit": "A control for the two refusal checks around it; compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_switch_tac_succeeds_untampered_before_freeze",
+        "harness-e0a938f00:TacitRound3Solvency.check_switch_tac_succeeds_untampered_before_freeze"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -455,12 +551,16 @@
       ],
       "specified_property": "If the token the creation makes is not the one at SWITCHED_TAC, switchTac reverts BadToken and changes nothing.",
       "discharge_limit": "The harness seeds storage slot 26 (tacCode) to model different creation code, after pinning that slot; Lean models only the creation outcome as a Boolean (creationOK false rolls the call back). Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_switch_tac_refuses_a_token_that_is_not_switched_tac",
+        "harness-e0a938f00:TacitRound3Solvency.check_switch_tac_refuses_a_token_that_is_not_switched_tac"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -472,12 +572,16 @@
       ],
       "specified_property": "A block that publishes exactly MAX_SPENDS (45) nullifier keys lands.",
       "discharge_limit": "Lean states only that 45 does not trip the cap and that an admitted within-cap block goes on to verification; the landing's other guards and the accepting verifier are the harness's. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_max_spends_45_lands",
+        "harness-e0a938f00:TacitRound3Solvency.check_max_spends_45_lands"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -489,12 +593,16 @@
       ],
       "specified_property": "A block that publishes 46 keys, with words right for that list, reverts TooManySpends(46) and nothing lands.",
       "discharge_limit": "Lean states the rejection and its count in its own guard model; the error selector and encoding are the harness's. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_max_spends_46_is_refused_by_the_cap_alone",
+        "harness-e0a938f00:TacitRound3Solvency.check_max_spends_46_is_refused_by_the_cap_alone"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -505,12 +613,16 @@
       ],
       "specified_property": "A block that publishes 255 keys reverts TooManySpends(255).",
       "discharge_limit": "Lean covers every count above the cap; the harness checks this one value. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_max_spends_255_is_refused",
+        "harness-e0a938f00:TacitRound3Solvency.check_max_spends_255_is_refused"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -521,12 +633,16 @@
       ],
       "specified_property": "Over the cap, the landing reverts TooManySpends without calling any verifier (a verifier that reverts when reached is never reached).",
       "discharge_limit": "Lean states zero verifier calls in its guard model; the reverting verifier probe is the harness's. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_max_spends_over_cap_is_refused_before_any_verifier",
+        "harness-e0a938f00:TacitRound3Solvency.check_max_spends_over_cap_is_refused_before_any_verifier"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -537,12 +653,16 @@
       ],
       "specified_property": "Control: at the cap, with the same verifier and words, the landing reaches the verifier.",
       "discharge_limit": "Lean states that a within-cap admitted block goes on to verification; reaching the verifier is observed by the harness's reverting verifier. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_max_spends_45_reaches_the_verifier",
+        "harness-e0a938f00:TacitRound3Solvency.check_max_spends_45_reaches_the_verifier"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -554,12 +674,16 @@
       ],
       "specified_property": "The key count is checked before the block's words are read: with no words, 46 keys revert TooManySpends and 45 revert BadPublicValues.",
       "discharge_limit": "Lean states that the cap rejection comes whatever the admission outcome (admitOK is arbitrary) and that 45 does not trip it; that 45 with no words gives specifically BadPublicValues is the harness's, Lean's admission rejection is generic. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_max_spends_cap_precedes_the_words",
+        "harness-e0a938f00:TacitRound3Solvency.check_max_spends_cap_precedes_the_words"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -572,12 +696,16 @@
       ],
       "specified_property": "A landing that passes the first of two forced entries over and takes the second pays the lander only the second entry's fee; forcedEscrow keeps the first, the chain holds it, and nothing is credited.",
       "discharge_limit": "Lean states that the passed-over escrow stays covered in escrow and that a pure pass-over pays nothing. Lean models the taken entries' fees as credited to owed (pushMany), where the contract pays the lander directly; the lander-balance and totalOwed parts of the check have no Lean statement. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "pass_bounded_symbolic_patched_tool_sha256_uninterpreted",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_passed_over_escrow_stays_in_the_chain_and_is_not_paid",
+        "harness-e0a938f00:TacitRound3Solvency.check_passed_over_escrow_stays_in_the_chain_and_is_not_paid"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -588,12 +716,16 @@
       "vacuity_guard_for": "check_recent_landing_does_not_postpone_exodus",
       "specified_property": "Non-vacuity guard: runs check_recent_landing_does_not_postpone_exodus's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_recent_landing_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_recent_landing_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -604,12 +736,16 @@
       "vacuity_guard_for": "check_reach_rule_rejects_short_read",
       "specified_property": "Non-vacuity guard: runs check_reach_rule_rejects_short_read's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_reach_rule_rejects_short_read_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_reach_rule_rejects_short_read_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -620,12 +756,16 @@
       "vacuity_guard_for": "check_reach_rule_accepts_max_forced_read",
       "specified_property": "Non-vacuity guard: runs check_reach_rule_accepts_max_forced_read's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_reach_rule_accepts_max_forced_read_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_reach_rule_accepts_max_forced_read_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -636,12 +776,16 @@
       "vacuity_guard_for": "check_switch_tac_refused_after_freeze",
       "specified_property": "Non-vacuity guard: runs check_switch_tac_refused_after_freeze's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_switch_tac_refused_after_freeze_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_switch_tac_refused_after_freeze_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -652,12 +796,16 @@
       "vacuity_guard_for": "check_switch_tac_succeeds_untampered_before_freeze",
       "specified_property": "Non-vacuity guard: runs check_switch_tac_succeeds_untampered_before_freeze's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_switch_tac_succeeds_untampered_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_switch_tac_succeeds_untampered_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -668,12 +816,16 @@
       "vacuity_guard_for": "check_switch_tac_refuses_a_token_that_is_not_switched_tac",
       "specified_property": "Non-vacuity guard: runs check_switch_tac_refuses_a_token_that_is_not_switched_tac's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_switch_tac_bad_token_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_switch_tac_bad_token_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -684,12 +836,16 @@
       "vacuity_guard_for": "check_max_spends_45_lands",
       "specified_property": "Non-vacuity guard: runs check_max_spends_45_lands's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_45_lands_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_45_lands_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -700,12 +856,16 @@
       "vacuity_guard_for": "check_max_spends_46_is_refused_by_the_cap_alone",
       "specified_property": "Non-vacuity guard: runs check_max_spends_46_is_refused_by_the_cap_alone's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_46_refused_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_46_refused_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -716,12 +876,16 @@
       "vacuity_guard_for": "check_max_spends_255_is_refused",
       "specified_property": "Non-vacuity guard: runs check_max_spends_255_is_refused's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_255_refused_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_255_refused_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -732,12 +896,16 @@
       "vacuity_guard_for": "check_max_spends_over_cap_is_refused_before_any_verifier",
       "specified_property": "Non-vacuity guard: runs check_max_spends_over_cap_is_refused_before_any_verifier's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_before_verifier_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_before_verifier_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -748,12 +916,16 @@
       "vacuity_guard_for": "check_max_spends_45_reaches_the_verifier",
       "specified_property": "Non-vacuity guard: runs check_max_spends_45_reaches_the_verifier's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_45_reaches_verifier_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_45_reaches_verifier_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -764,12 +936,16 @@
       "vacuity_guard_for": "check_max_spends_cap_precedes_the_words",
       "specified_property": "Non-vacuity guard: runs check_max_spends_cap_precedes_the_words's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_cap_precedes_words_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_cap_precedes_words_reaches_end"
+      ]
     },
     {
       "contract": "TacitRound3Solvency",
@@ -780,12 +956,16 @@
       "vacuity_guard_for": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid",
       "specified_property": "Non-vacuity guard: runs check_passed_over_escrow_stays_in_the_chain_and_is_not_paid's body and then asserts false.",
       "discharge_limit": "Expected to FAIL under Halmos: that failure is the evidence the end of the checked body is reachable, so the check is not passing on an empty set of paths. A guard passing would be a finding. Compiled only.",
-      "halmos_evidence_status": "not_provided",
+      "halmos_evidence_status": "fail_as_required_reachability_only_not_a_property",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false,
-      "current_source_execution": "not_run",
+      "current_source_execution": "halmos_run_at_225f01baf_and_e0a938f00",
       "compiler_evidence": "validation/round5-solvency-solc.json",
-      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e"
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_runs": [
+        "harness-225f01baf:TacitRound3Solvency.check_guard_passed_over_escrow_reaches_end",
+        "harness-e0a938f00:TacitRound3Solvency.check_guard_passed_over_escrow_reaches_end"
+      ]
     }
   ],
   "retired_specifications": [
@@ -798,5 +978,6 @@
         "check_recent_landing_does_not_postpone_exodus"
       ]
     }
-  ]
+  ],
+  "halmos_evidence": "validation/round5-halmos-evidence.json"
 }

@@ -1,0 +1,2766 @@
+{
+  "schema_version": 1,
+  "scope": "symbolic, bounded, patched tool, SHA-256 uninterpreted: not a proof of the bytecode beyond what Halmos covers; a vacuity guard is not a property and its required failure only shows the end of the checked body is reachable",
+  "commits": {
+    "ran_at_and_carried": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+    "final_head": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+    "carry_note": "e0a938f00 differs from 225f01baf only in comments of TacitBlocksV2.sol plus one new test; the peer reports identical creation and runtime bytecode (runtime 24,569 bytes) from a rebuild-and-compare; that comparison is not reproduced in this package. The original 23 results are recorded as run at 225f01baf and carried, NOT as re-run at e0a938f00; the 13 checks of the harness patch and their 13 guards were run at both."
+  },
+  "tool": {
+    "halmos_version_observed": "0.3.4.dev4+g079bb4241.d20261215",
+    "halmos_version_note": "read from `halmos --version` on the run box after the runs; stock halmos 0.3.3 crashes in setUp on a SHA-256 sort mismatch, so every run used this build with the one-line patch halmos-sha256-sort.patch",
+    "solc": "0.8.39 (as printed by every log)",
+    "sha256_model": "the SHA-256 precompile is modelled as an uninterpreted function of its input (f_sha256_<size>): hash relations beyond equal-input-equal-output are not explored",
+    "loop_bound": "--loop is a bound (16, or 400 where a check builds a 46/255-entry list): paths needing more iterations are not explored; num_bounded_loops in each run records any loop that reached its bound",
+    "status_meaning": "symbolic, bounded, patched tool, SHA-256 uninterpreted: not a proof of the bytecode beyond what Halmos covers; a vacuity guard is not a property and its required failure only shows the end of the checked body is reachable"
+  },
+  "patches": {
+    "halmos_sha256_sort": {
+      "path": "validation/halmos-evidence/halmos-sha256-sort.patch",
+      "sha256": "d60d98868e465870fadb234d09a5845c7ab8ae5ce2bd97ac1a5a79c609cb6f13"
+    },
+    "harness": {
+      "path": "validation/halmos-evidence/harness-patch.patch",
+      "sha256": "48d4d7c6ba443c079df16b419dc505f47fd57cc3e4a108d5ef690dd6a195e9c3",
+      "note": "reverse-applied to the bound harness it must give the harness the original runs used"
+    }
+  },
+  "harness_sha256": {
+    "bound_round3": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+    "original_runs_round3": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+    "settlement": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48"
+  },
+  "restart_first_run": {
+    "member": "SettlementHalmos.check_restart_can_recreate_consumed_key.FIRST-RUN-nomatch.log",
+    "note": "first attempt errored from a concurrent forge build race (no test matched); the rerun passed; both logs kept"
+  },
+  "bundles": {
+    "original-225f01baf": {
+      "path": "validation/halmos-evidence/original-225f01baf.tar.gz",
+      "sha256": "e895236bcab434f4155b95add9cb775e8fc4b2ff34c86fa7808472e59a21709d",
+      "members": 67
+    },
+    "harness-225f01baf": {
+      "path": "validation/halmos-evidence/harness-225f01baf.tar.gz",
+      "sha256": "1293c88489f059d6df8a6fba2b416d5c4215b050ebfa46b32808f5b4d2616dc0",
+      "members": 79
+    },
+    "harness-e0a938f00": {
+      "path": "validation/halmos-evidence/harness-e0a938f00.tar.gz",
+      "sha256": "92565a3b67018bb39aa8e018cddf169c75dd205ef9cfe0b1ec2e190ce81f3530",
+      "members": 79
+    }
+  },
+  "runs": [
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_255_refused_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.1,
+      "log_total_time_s": 9.25,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_255_refused_reaches_end.cmd",
+        "log": "check_guard_max_spends_255_refused_reaches_end.log",
+        "json": "check_guard_max_spends_255_refused_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "cc1a6e8515c7635857d0e82f256f6510d707f3fd06dfbdbac180e06a1e418efb",
+        "log": "d8325b8712786700ea23e9dfe7acdd85b5892cc02f93ad8690c3c00ecdaa093e",
+        "json": "8e528fa60fec7d6ae64ce45c7c06fd20c29844c826c483acb5f3c31e5ea5f796"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_255_refused_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_45_lands_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.02,
+      "log_total_time_s": 8.09,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_45_lands_reaches_end.cmd",
+        "log": "check_guard_max_spends_45_lands_reaches_end.log",
+        "json": "check_guard_max_spends_45_lands_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "2a834ced77807bdcc7493f3078ab5ef243399d50816b007bacee27b19c502eb0",
+        "log": "405c5514bf589f7d1242990c9ae0f4a63106085c7e856d8aeacbddca33cd210e",
+        "json": "68dc83e475740081ed6ebe8b44f3bfec79a690ab89b8ab62f01b6cb4487900da"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_45_lands_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_45_reaches_verifier_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.53,
+      "log_total_time_s": 8.56,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_45_reaches_verifier_reaches_end.cmd",
+        "log": "check_guard_max_spends_45_reaches_verifier_reaches_end.log",
+        "json": "check_guard_max_spends_45_reaches_verifier_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "6dc3215fe5d48341c6ff49f92a38956eb9df96ad1a48f6bf4eec17a3e9ac6449",
+        "log": "026e17959e6900eb075a7016557b31fb1f46a0839a5b9ee15745a2a119f32ca1",
+        "json": "867a9d487103d646d9019f5210ede7d81eb4dafa04494da712d969056cc28152"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_45_reaches_verifier_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_46_refused_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.36,
+      "log_total_time_s": 7.44,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_46_refused_reaches_end.cmd",
+        "log": "check_guard_max_spends_46_refused_reaches_end.log",
+        "json": "check_guard_max_spends_46_refused_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "94133a37f4f64254d1dc306ebf3faf868897d7721e748c98ca06ca4da4a40cf9",
+        "log": "57e82f596783255a4673b1508cd038a62895e038b9d6838313c6698f04848d8d",
+        "json": "cbf792f72b71c41f1c895ac279b6b6d4affdfe154d1258305577c284592ec016"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_46_refused_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_before_verifier_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.44,
+      "log_total_time_s": 8.4,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_before_verifier_reaches_end.cmd",
+        "log": "check_guard_max_spends_before_verifier_reaches_end.log",
+        "json": "check_guard_max_spends_before_verifier_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "631f2b0e83927b6b6ab9346be51425f5f90dd5f74d24ef2014f13a705045d1d7",
+        "log": "06d3d48ef0f6d44ab9ddb43d6f6dc9f69191543a6ff42981a54cefcc7b00bd11",
+        "json": "a77742fdd4af330a5122777c99f62edb2c43fed37b3d23443291f1462fe00690"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_before_verifier_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_cap_precedes_words_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.79,
+      "log_total_time_s": 7.85,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_cap_precedes_words_reaches_end.cmd",
+        "log": "check_guard_max_spends_cap_precedes_words_reaches_end.log",
+        "json": "check_guard_max_spends_cap_precedes_words_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "d2e6f12e2d44bbd50f021e1ff82ece283b8e74ca546f3152512f284b943ba5dd",
+        "log": "2efb272721030fdf696eba91986501060653c82e7af01ecd2971831d8c3c04ab",
+        "json": "5c64a3db1c0eed75ba62ef7c3041544f256156f521f83076d100b82743664f8a"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_max_spends_cap_precedes_words_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_passed_over_escrow_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 953.39,
+      "log_total_time_s": 959.53,
+      "num_paths": [
+        24,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_passed_over_escrow_reaches_end.cmd",
+        "log": "check_guard_passed_over_escrow_reaches_end.log",
+        "json": "check_guard_passed_over_escrow_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "bbc8c9b807c4bae50b36e229bc04288d535e393006b3769ddd26345b78651a8b",
+        "log": "f583aa7d87f7888aa3b4ec3c8d623a45e8827ca48123672378568011956b5d8e",
+        "json": "1ecd2ad7949bc722a2b0fdc8e923d0ae94b659a0c5440a9bea37a445c8172718"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_passed_over_escrow_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_reach_rule_accepts_max_forced_read_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 3.1,
+      "log_total_time_s": 9.27,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_reach_rule_accepts_max_forced_read_reaches_end.cmd",
+        "log": "check_guard_reach_rule_accepts_max_forced_read_reaches_end.log",
+        "json": "check_guard_reach_rule_accepts_max_forced_read_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "804130862583c9acd19f16955494d388b534479bd43dd9c5f3977346f40f5ec1",
+        "log": "f3925ac9221d004ffdb20e6a43d7ed6f08b1ee1e6cf85e618e0089f092bf7038",
+        "json": "b7ab36584b22d4f043c1a494163912002289f84f1f874ff19c98b6d696af0311"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_reach_rule_accepts_max_forced_read_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_reach_rule_rejects_short_read_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.11,
+      "log_total_time_s": 8.34,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_reach_rule_rejects_short_read_reaches_end.cmd",
+        "log": "check_guard_reach_rule_rejects_short_read_reaches_end.log",
+        "json": "check_guard_reach_rule_rejects_short_read_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "590992ae7a9bcbee7f15a7107a59efc9689886873c9f6f04cf98b7fc8f4d4a3b",
+        "log": "4e83c007d3e4e27f34c32c823b28a1899aec9b277bfd1abfa78bf64437a881ba",
+        "json": "1a652d1a4b8cee1d963d9a5999bfa51ef34291188885c72d9203e88dfe3a6389"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_reach_rule_rejects_short_read_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_recent_landing_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 5.74,
+      "log_total_time_s": 11.63,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_recent_landing_reaches_end.cmd",
+        "log": "check_guard_recent_landing_reaches_end.log",
+        "json": "check_guard_recent_landing_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "3b3a86c5c08ef1c2ff65d980358df9957873e4c85218f954b4f165c2981652f0",
+        "log": "179dc20658a7141b664e6b650a3308ac660af35ae942484fe3f9a316cf4be64f",
+        "json": "3cabf10b3e01a101d00fc552a19c6791252c8e6fa4cdb4798929feb052ece085"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_recent_landing_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_switch_tac_bad_token_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.08,
+      "log_total_time_s": 7.08,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_switch_tac_bad_token_reaches_end.cmd",
+        "log": "check_guard_switch_tac_bad_token_reaches_end.log",
+        "json": "check_guard_switch_tac_bad_token_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "a85760fec7f98073ba41e86c88d4f46f0d6364276eea2d13245630a94c9b1703",
+        "log": "e2d3d6ab44e29fbafe0431fa1b43208af302189d7404a922f0dcdbb5ce1ce20c",
+        "json": "48cb985b08488c72969ab33524c2110d584e268e8ba8b256d8034f7219f7e2b9"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_switch_tac_bad_token_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_switch_tac_refused_after_freeze_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 5.53,
+      "log_total_time_s": 11.45,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_switch_tac_refused_after_freeze_reaches_end.cmd",
+        "log": "check_guard_switch_tac_refused_after_freeze_reaches_end.log",
+        "json": "check_guard_switch_tac_refused_after_freeze_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "547391684b10974d48909409aecee6c2c62221418294d3f00e5c1d3a241f28f2",
+        "log": "f7120358feb4679839530027af86ea71b21a4c751c22d2c92e16b81c468421c8",
+        "json": "b6fab653241e6060066287010d0921c9248bf9eaa20a6fe5a5cbed3fea5cc527"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_switch_tac_refused_after_freeze_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_switch_tac_succeeds_untampered_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 6.92,
+      "log_total_time_s": 12.85,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_switch_tac_succeeds_untampered_reaches_end.cmd",
+        "log": "check_guard_switch_tac_succeeds_untampered_reaches_end.log",
+        "json": "check_guard_switch_tac_succeeds_untampered_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "5e423ddd405d1dae22d868042c578e04b9a27d0a5fcf075d7c85cc1dd95335e4",
+        "log": "db02f51a444e10fb85291291496b990535228e86a20ae8a07aed189fa5292048",
+        "json": "c96610647bb45666f6161dc93304fd4b1f64f16bc9ca283c51503df5de19c7c1"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_guard_switch_tac_succeeds_untampered_reaches_end",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_255_is_refused",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.83,
+      "log_total_time_s": 7.81,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_255_is_refused.cmd",
+        "log": "check_max_spends_255_is_refused.log",
+        "json": "check_max_spends_255_is_refused.json"
+      },
+      "member_sha256": {
+        "cmd": "ac40328b5b914bde19257b3ef4b193da54da80a7a17194355e1b5aac1d67441a",
+        "log": "08d62c38140100aed40a75fa76fe341714ef6c47f71f6298df113ef5d946c901",
+        "json": "cfbe249f089196644fd77bd005dca9737a4983b8aa6de3ed1c30e48cb9d8bce9"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_max_spends_255_is_refused",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_45_lands",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.87,
+      "log_total_time_s": 8.08,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_45_lands.cmd",
+        "log": "check_max_spends_45_lands.log",
+        "json": "check_max_spends_45_lands.json"
+      },
+      "member_sha256": {
+        "cmd": "81847a47d3d61564a9cb6b7336cb6764a8547a92bbce65163416cc9bb3df7246",
+        "log": "aec38a41c3b08ccb3ff7b65d7f1f5bb00547ad4b38d5d71acf1fe1001c870480",
+        "json": "58176285e7be981fe451e5c4ac0c9e05e73a38b356f84c00836ef2c5caab3988"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_max_spends_45_lands",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_45_reaches_the_verifier",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.19,
+      "log_total_time_s": 8.41,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_45_reaches_the_verifier.cmd",
+        "log": "check_max_spends_45_reaches_the_verifier.log",
+        "json": "check_max_spends_45_reaches_the_verifier.json"
+      },
+      "member_sha256": {
+        "cmd": "caf3d7b5712a0fc62f26699a0a654aacb49e6f73cded97b67f22426deabd191b",
+        "log": "dc05af6274467e4126d6e841c23fe7695981870f42498c92a27abaee99b06426",
+        "json": "eaf508ed8dd862340a189eb2a9321deb1f252275d98cb80555258ab564309af0"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_max_spends_45_reaches_the_verifier",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_46_is_refused_by_the_cap_alone",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.1,
+      "log_total_time_s": 7.28,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_46_is_refused_by_the_cap_alone.cmd",
+        "log": "check_max_spends_46_is_refused_by_the_cap_alone.log",
+        "json": "check_max_spends_46_is_refused_by_the_cap_alone.json"
+      },
+      "member_sha256": {
+        "cmd": "ace892b19c244c0ad3de377af6b072c9ac7073fd0134d86450b2ab8b95d495bd",
+        "log": "296a4deb0eaac12c2714c140be855f432bba62a08ef0f5432964a7adb12a113d",
+        "json": "222be68c7bf54b92f3619d278c2b4aaf9b2930892d6b7488b742a42d98c88f28"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_max_spends_46_is_refused_by_the_cap_alone",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_cap_precedes_the_words",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.62,
+      "log_total_time_s": 7.64,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_cap_precedes_the_words.cmd",
+        "log": "check_max_spends_cap_precedes_the_words.log",
+        "json": "check_max_spends_cap_precedes_the_words.json"
+      },
+      "member_sha256": {
+        "cmd": "017ef3686a4a0b1071e158123df37a46d137ed2c33a72f49c57f3c5d15194221",
+        "log": "9dcb893f1fe5a23dccaaa928bff07d01fd80329bc27b61bfc2cde684bd01df92",
+        "json": "dbdbcb2b12dc0bf1d2ce828e6fffdbc4cf3e6d2aca5e6c9cdbf45a7aa4355c96"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_max_spends_cap_precedes_the_words",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_over_cap_is_refused_before_any_verifier",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.1,
+      "log_total_time_s": 8.36,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_over_cap_is_refused_before_any_verifier.cmd",
+        "log": "check_max_spends_over_cap_is_refused_before_any_verifier.log",
+        "json": "check_max_spends_over_cap_is_refused_before_any_verifier.json"
+      },
+      "member_sha256": {
+        "cmd": "9158e92e529a7695c58e18593a7881de461a68783fc141ca724eb66155a701de",
+        "log": "a8fc2aae3b72dd975f38ee16eb262909ed4c8369518d7572d99651d008923a7f",
+        "json": "e93a915f1a8854b491e28c7fc946d673d7ff8f101ceba5e53d0d70a3297c7903"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_max_spends_over_cap_is_refused_before_any_verifier",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 945.26,
+      "log_total_time_s": 951.53,
+      "num_paths": [
+        24,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid.cmd",
+        "log": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid.log",
+        "json": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid.json"
+      },
+      "member_sha256": {
+        "cmd": "8b5de90b18cd32080fa61216ecb121467db48873196bc4da918c95801ea39c0d",
+        "log": "94688b45c3a30ec92aded7685b7ae9ba663bfa47d3d944e54ef23f69b9b7bacc",
+        "json": "39fe57880cc3d60700faa8e0dfd68e749a3165d40ce7bdab75d89c59cfaac1fd"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_passed_over_escrow_stays_in_the_chain_and_is_not_paid",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_reach_rule_accepts_max_forced_read",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.94,
+      "log_total_time_s": 89.64,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_reach_rule_accepts_max_forced_read.cmd",
+        "log": "check_reach_rule_accepts_max_forced_read.log",
+        "json": "check_reach_rule_accepts_max_forced_read.json"
+      },
+      "member_sha256": {
+        "cmd": "66feae4a992e42e23c4a8d7a18ff5d184f503ea567eaf3e70d933883b3290a3e",
+        "log": "3c45c62c7105d8ba0270736bc17126c724cc361097a4e819439c84f92a2a58d6",
+        "json": "724f201ffd8ce5285757a0c26e3725a28367cdc6d5322b253827a49e4d4c7106"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_reach_rule_accepts_max_forced_read",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_reach_rule_rejects_short_read",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.86,
+      "log_total_time_s": 88.25,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_reach_rule_rejects_short_read.cmd",
+        "log": "check_reach_rule_rejects_short_read.log",
+        "json": "check_reach_rule_rejects_short_read.json"
+      },
+      "member_sha256": {
+        "cmd": "6d2800da02ca8f302ebb021995baba4847f5fa5a8b0ecd7e3d9a44843572582a",
+        "log": "2d03152991b2cd7f2a6fa1df6f203a09d506217d95d553088c6cd0d8953746ef",
+        "json": "7b824a00e2c1e5d4d77ba549dd9a5eb611d164f6a375e1012c4d5818e51cf1b9"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_reach_rule_rejects_short_read",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_recent_landing_does_not_postpone_exodus",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 5.69,
+      "log_total_time_s": 11.91,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_recent_landing_does_not_postpone_exodus.cmd",
+        "log": "check_recent_landing_does_not_postpone_exodus.log",
+        "json": "check_recent_landing_does_not_postpone_exodus.json"
+      },
+      "member_sha256": {
+        "cmd": "2991b5b8475f4ae70c02c58c6993be7b8da156e153dc029cfc0a6e2156ceebdb",
+        "log": "d0cef7f7b65be72eca0699620730d5dcce49cf5f4d9dd08f4f294372ed1d540e",
+        "json": "e36780345032bee3e42a0300a623d1eddf0468f354bbc07f5cf82ddaa946fb1a"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_tac_refused_after_freeze",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 5.54,
+      "log_total_time_s": 11.73,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_switch_tac_refused_after_freeze.cmd",
+        "log": "check_switch_tac_refused_after_freeze.log",
+        "json": "check_switch_tac_refused_after_freeze.json"
+      },
+      "member_sha256": {
+        "cmd": "7042465cf73e29997907a04c49cb16ff65320855f3e3106d2bdc27547e01e34f",
+        "log": "befe5ec20dcb5dd8705cf7a0787450ab9e8eaaf47754046c401c1be7fa1b34b6",
+        "json": "dc09e31dbdcd78915407ed49babf1d3aad5b5e63bb28624e7c5cc26c414df0f3"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_switch_tac_refused_after_freeze",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_tac_refuses_a_token_that_is_not_switched_tac",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 0.89,
+      "log_total_time_s": 7.12,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_switch_tac_refuses_a_token_that_is_not_switched_tac.cmd",
+        "log": "check_switch_tac_refuses_a_token_that_is_not_switched_tac.log",
+        "json": "check_switch_tac_refuses_a_token_that_is_not_switched_tac.json"
+      },
+      "member_sha256": {
+        "cmd": "b1d1c5728a6dc0002b55ecf430861fd883ed128d8bf8ec1cb62332c081d27275",
+        "log": "0d46244cfcfef13eae9567fa87217a730a1afe7ccbb419dd0106c02ca9c0f49c",
+        "json": "749331e2ed006e9d61678a0b38c0e25c93698e301d610f39b89c952fd9b147f4"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_switch_tac_refuses_a_token_that_is_not_switched_tac",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_tac_succeeds_untampered_before_freeze",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 6.91,
+      "log_total_time_s": 13.28,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-work/contracts/starfish",
+      "members": {
+        "cmd": "check_switch_tac_succeeds_untampered_before_freeze.cmd",
+        "log": "check_switch_tac_succeeds_untampered_before_freeze.log",
+        "json": "check_switch_tac_succeeds_untampered_before_freeze.json"
+      },
+      "member_sha256": {
+        "cmd": "ec8bc79c2e2c2bc87d12f621748b36c4f27be2b2d66167b41b60ace921ae208c",
+        "log": "50e61c1c5f751472d6710a0f4cb1bd53094e6512b6146de8bca4399b91d0b102",
+        "json": "53a3b1a7fe4527de6ca92145e7dcf14672fca8ba08d5b1a4a4ad94bb73a4f7db"
+      },
+      "family": "harness-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-225f01baf:TacitRound3Solvency.check_switch_tac_succeeds_untampered_before_freeze",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_255_refused_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.92,
+      "log_total_time_s": 8.1,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_255_refused_reaches_end.cmd",
+        "log": "check_guard_max_spends_255_refused_reaches_end.log",
+        "json": "check_guard_max_spends_255_refused_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "a469f28e07f0b5b5b07d8d2e1ef2638ab579afbd67abf3c35ebbc2d60958a923",
+        "log": "c8fde551755a5916551f4456f6c6c595102bcce11fb30dde1261e4e5f27dd0c1",
+        "json": "146f5c7d0e7e54be4077fb7c0c047b2c391c9e3e908fb6d92a2c50d1abbe2a43"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_255_refused_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_45_lands_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.22,
+      "log_total_time_s": 8.36,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_45_lands_reaches_end.cmd",
+        "log": "check_guard_max_spends_45_lands_reaches_end.log",
+        "json": "check_guard_max_spends_45_lands_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "6cd34434fef3ca44b179921242c875ca68549c2ba6948a29d3d7f88c7f0f3c27",
+        "log": "3c0d768df51d7cd0c0d64650b05bffcade75a202a18c3445627e9c6fd0ed3f30",
+        "json": "2db951ad66b262d36b6e7a5ea4188db2978fdc6b5484f55a0d9b9a8244f72403"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_45_lands_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_45_reaches_verifier_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.47,
+      "log_total_time_s": 8.34,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_45_reaches_verifier_reaches_end.cmd",
+        "log": "check_guard_max_spends_45_reaches_verifier_reaches_end.log",
+        "json": "check_guard_max_spends_45_reaches_verifier_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "e0b35cfcf51cbb2287b25fa401ce7bbafbc796e80dd3aeeb063581aeae0dc6b9",
+        "log": "81c2b3261601ed1b3d0f522f90ee5609943ec9c3c3c57c1227ca9270d3f2c71e",
+        "json": "79bd61ec339682d1f2ab19a5b2c9c2a0dd27fb1cbf168aebcfe9f6ee3fee7589"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_45_reaches_verifier_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_46_refused_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.29,
+      "log_total_time_s": 7.46,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_46_refused_reaches_end.cmd",
+        "log": "check_guard_max_spends_46_refused_reaches_end.log",
+        "json": "check_guard_max_spends_46_refused_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "f3e0983905e8eb128a12f87265506df0de3dee1f2caa4b38d008125d5ff1f8f9",
+        "log": "b144b9bbaa939428eaf577411d9fe39392c552d89203adafa81881dcee0bc0e5",
+        "json": "21ae791329faf67071e9a6374003588527126c4dd204334f20c61d858e2805a7"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_46_refused_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_before_verifier_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.34,
+      "log_total_time_s": 8.55,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_before_verifier_reaches_end.cmd",
+        "log": "check_guard_max_spends_before_verifier_reaches_end.log",
+        "json": "check_guard_max_spends_before_verifier_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "636246fcb7ca56ce795a794a6051b9d0426660eb8ceae380aaf0de63d14ae68a",
+        "log": "b4e6ebd14574a455ab85a69d884f6e56b9b18ae9f818ba0a45033ec28084b71f",
+        "json": "0247a0c768f3f8cf059fee5fce778ff8ac0f5e466c2692462bef11f9b2c0337e"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_before_verifier_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_max_spends_cap_precedes_words_reaches_end",
+      "result": "FAIL",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.82,
+      "log_total_time_s": 8.2,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_max_spends_cap_precedes_words_reaches_end.cmd",
+        "log": "check_guard_max_spends_cap_precedes_words_reaches_end.log",
+        "json": "check_guard_max_spends_cap_precedes_words_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "534aeefb4c922db711acccf68fc82a033e48cb88c40f78d9112a4a366aa13e99",
+        "log": "e0522f36f80758a74fea4539ce765eefe949870dafb310a7666e0b9a65e60f8c",
+        "json": "897f54254c851e2fe53f696cb187dc8e4e5866d337feda66bb8c16a52c0b2a11"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_max_spends_cap_precedes_words_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_passed_over_escrow_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1036.97,
+      "log_total_time_s": 1043.17,
+      "num_paths": [
+        24,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_passed_over_escrow_reaches_end.cmd",
+        "log": "check_guard_passed_over_escrow_reaches_end.log",
+        "json": "check_guard_passed_over_escrow_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "50d409d3c68e1b0304ab9d44ecff304cc66746b6c7e1646bbc2db38e4a4223e7",
+        "log": "c1907920d0cb71b454d0735a3e99ffe47c32ccf2ee21bdeb5305d1daa912d61d",
+        "json": "20f047b908287b9cf09ac9343d388bab22713dc6daacfd6c295fcbdd45392808"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_passed_over_escrow_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_reach_rule_accepts_max_forced_read_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 3.13,
+      "log_total_time_s": 9.37,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_reach_rule_accepts_max_forced_read_reaches_end.cmd",
+        "log": "check_guard_reach_rule_accepts_max_forced_read_reaches_end.log",
+        "json": "check_guard_reach_rule_accepts_max_forced_read_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "2ac4c5e219de1096db50fa0115bfc6ed0f8d7718a46d9604202f713dd9c89b7b",
+        "log": "e147069960b267ac99ab197a9b0a7a6ecc12129f87ed256b57a4fce7c2e4cbdf",
+        "json": "62fa98c1bf6430d68beca86d640949d8550ea3f0bfd3f6d8f541b7abd04c1715"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_reach_rule_accepts_max_forced_read_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_reach_rule_rejects_short_read_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.15,
+      "log_total_time_s": 8.37,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_reach_rule_rejects_short_read_reaches_end.cmd",
+        "log": "check_guard_reach_rule_rejects_short_read_reaches_end.log",
+        "json": "check_guard_reach_rule_rejects_short_read_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "0e368decb5328161c23ae3465148a7f34dd10c9ef5a6790af77c2d165da2dddb",
+        "log": "8f80e90ff0560399a857b1f4fd0b4372bd60608eecaf9fca4b197c7ae32a5c18",
+        "json": "6376722f0bb92a5519978df0f5a70b47ac81ad2ead814012600bb68dccbf668a"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_reach_rule_rejects_short_read_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_recent_landing_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 6.04,
+      "log_total_time_s": 12.26,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_recent_landing_reaches_end.cmd",
+        "log": "check_guard_recent_landing_reaches_end.log",
+        "json": "check_guard_recent_landing_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "0418133c36d0274cddf4637ebc4391a17b5bc9dfd3384ba4e8dc4b2108041a90",
+        "log": "4b7e83adefde9af3c93df0240329d0f7648433fc9124ad2447356c2f7c76b0df",
+        "json": "0fdd42a0c05aafc394c74ead73d3cc93416d0504ec4e3ac82fd5aee6b302e210"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_recent_landing_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_switch_tac_bad_token_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.16,
+      "log_total_time_s": 7.4,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_switch_tac_bad_token_reaches_end.cmd",
+        "log": "check_guard_switch_tac_bad_token_reaches_end.log",
+        "json": "check_guard_switch_tac_bad_token_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "ef7d5d30cb0caec23ee7f01c105f10235f03ad9c3d2674a20ee173db079e8e85",
+        "log": "2b6a979ee460674fe414d859aefae63f4ada4c9abc148b8bebdd8ae7b3f14318",
+        "json": "b4a31e85c879bed0541dbe3de3cce747945529ab0c4c214aaa1f4444c6fe66c4"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_switch_tac_bad_token_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_switch_tac_refused_after_freeze_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 5.91,
+      "log_total_time_s": 12.21,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_switch_tac_refused_after_freeze_reaches_end.cmd",
+        "log": "check_guard_switch_tac_refused_after_freeze_reaches_end.log",
+        "json": "check_guard_switch_tac_refused_after_freeze_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "b5116eeb530b4f059d10f68cff9747b853f79e125ae76aee35137a78ebabaa8d",
+        "log": "298d3c68e03b009b8f8c8b5e4ce1f6806357ac8a4ddff43c2e2ee66d082afef4",
+        "json": "73ee15cd187a15b571a6256e284b44024a10462617724fa41054984f3b2e155f"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_switch_tac_refused_after_freeze_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_guard_switch_tac_succeeds_untampered_reaches_end",
+      "result": "FAIL",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 7.57,
+      "log_total_time_s": 13.85,
+      "num_paths": [
+        1,
+        0,
+        0
+      ],
+      "num_models": 1,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_guard_switch_tac_succeeds_untampered_reaches_end.cmd",
+        "log": "check_guard_switch_tac_succeeds_untampered_reaches_end.log",
+        "json": "check_guard_switch_tac_succeeds_untampered_reaches_end.json"
+      },
+      "member_sha256": {
+        "cmd": "65dcab63ec737cda11ffdb6abf2a78bfffcb1205110daf8e299993d13488eda3",
+        "log": "de86101233bd9225b5bafd97936b1d5195968be9509d0d145d1da51cfd82e2c2",
+        "json": "b69653c6ef2ee8e6392bcad286066c295c93d73ba92be17a591207bb9340d9d1"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_guard_switch_tac_succeeds_untampered_reaches_end",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_255_is_refused",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.82,
+      "log_total_time_s": 8.05,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_255_is_refused.cmd",
+        "log": "check_max_spends_255_is_refused.log",
+        "json": "check_max_spends_255_is_refused.json"
+      },
+      "member_sha256": {
+        "cmd": "60b32d4e64da23012ce00c4d12dcfbac74c3959c5565facae70408bcafd0d26b",
+        "log": "043d2afb998a48a940b8c18efdf980e43a1c6d5d8036972995af55946a2072cc",
+        "json": "f98c60c5e8de6bed0bbbb6308ae1b0b8fe2f5f610877b9ddad65f1e8c75340ea"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_max_spends_255_is_refused",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_45_lands",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.9,
+      "log_total_time_s": 8.16,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_45_lands.cmd",
+        "log": "check_max_spends_45_lands.log",
+        "json": "check_max_spends_45_lands.json"
+      },
+      "member_sha256": {
+        "cmd": "9cea790559fc8d7b418ca0b858887315990a0a093727725605973fddaf606238",
+        "log": "3ca0e52c3550c20aa9304def635c1722d8bf276802712d8526f17efa06292e1d",
+        "json": "a5df291ab0da822f64f2ea4b87069979d82aba6565c137c4d9f883a12614df1a"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_max_spends_45_lands",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_45_reaches_the_verifier",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.19,
+      "log_total_time_s": 8.43,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_45_reaches_the_verifier.cmd",
+        "log": "check_max_spends_45_reaches_the_verifier.log",
+        "json": "check_max_spends_45_reaches_the_verifier.json"
+      },
+      "member_sha256": {
+        "cmd": "46d3db762dfc5d6c8e0a6396b718d1349f828bb4e8bbede7f9fe9ff0f1cc672f",
+        "log": "1d0030bbe70d57d5a0c95385e730ca93eb79443356810e415a0c1d2bbcb4ba6d",
+        "json": "d2b909ebee161d9fbb78e6690ef9af7ede946a502820ad7e22d93cb6c32c9c87"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_max_spends_45_reaches_the_verifier",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_46_is_refused_by_the_cap_alone",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.1,
+      "log_total_time_s": 7.3,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_46_is_refused_by_the_cap_alone.cmd",
+        "log": "check_max_spends_46_is_refused_by_the_cap_alone.log",
+        "json": "check_max_spends_46_is_refused_by_the_cap_alone.json"
+      },
+      "member_sha256": {
+        "cmd": "823b0419c9e1a563e807e065dc63d4bea4dd3c2f624e0d0b6a9aa2de31c64794",
+        "log": "e4cdd11cfd87510ee408fd27d868efd6a6d2ef7a4c8d53318d5b7676dad5cf75",
+        "json": "36d80556de39d28b321089f0f547467d8fdede68f9da506df3f3d14eebc93351"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_max_spends_46_is_refused_by_the_cap_alone",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_cap_precedes_the_words",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.63,
+      "log_total_time_s": 7.86,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_cap_precedes_the_words.cmd",
+        "log": "check_max_spends_cap_precedes_the_words.log",
+        "json": "check_max_spends_cap_precedes_the_words.json"
+      },
+      "member_sha256": {
+        "cmd": "b909d0da63c2557368c72faf37242676bd6a64200b685b1975062105097083f9",
+        "log": "5113490fdeefe4114b1920c50731f621c87c561142fef893d7660f5fe41ced1b",
+        "json": "ea5f643a8aef4d6eabfbaf9de5073c2164baeea339389eb3e9fff7d35cd5a1eb"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_max_spends_cap_precedes_the_words",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_max_spends_over_cap_is_refused_before_any_verifier",
+      "result": "PASS",
+      "loop": 400,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.03,
+      "log_total_time_s": 8.24,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_max_spends_over_cap_is_refused_before_any_verifier.cmd",
+        "log": "check_max_spends_over_cap_is_refused_before_any_verifier.log",
+        "json": "check_max_spends_over_cap_is_refused_before_any_verifier.json"
+      },
+      "member_sha256": {
+        "cmd": "e31586544f988fe0946881380ab45d0c9b40d3a01388e2f6bf099e7821589b5b",
+        "log": "54df2da4de50b66cc8bc01bcf1cfed78463cd45f35a1d7c916adfd2d5109d22e",
+        "json": "23a000d1085e2dcf5c1113c15e1fc29b05443e63f6700ca7387a525e29a83dca"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_max_spends_over_cap_is_refused_before_any_verifier",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1010.55,
+      "log_total_time_s": 1016.8,
+      "num_paths": [
+        24,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid.cmd",
+        "log": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid.log",
+        "json": "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid.json"
+      },
+      "member_sha256": {
+        "cmd": "8df5b82ae91b31bbda2a76522cc7a7b4735f8161914d35bb219fb766e2981d6a",
+        "log": "d39e640ffc522e3bc0e4f14bbf0be0d372a134176e943ccf8ddaf7279dba7c45",
+        "json": "5281b3618e5e9e4c37fa36ede9ac25e3a85ac331270cf7c70056c6bf1b89bf73"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_passed_over_escrow_stays_in_the_chain_and_is_not_paid",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_reach_rule_accepts_max_forced_read",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.81,
+      "log_total_time_s": 90.12,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_reach_rule_accepts_max_forced_read.cmd",
+        "log": "check_reach_rule_accepts_max_forced_read.log",
+        "json": "check_reach_rule_accepts_max_forced_read.json"
+      },
+      "member_sha256": {
+        "cmd": "f0391fe1064ef65fad6b23aa46d691e529f1a3e471052c01cc3c44b632be9250",
+        "log": "7875c0559321ea6a1f226655936902d1f21803c10bbaeb596aed1f2e55fd52a9",
+        "json": "fd4fc72c8f4d944d332eeb01e39ab563344e1809052c96d641bb4cda5a6c4ede"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_reach_rule_accepts_max_forced_read",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_reach_rule_rejects_short_read",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.84,
+      "log_total_time_s": 89.79,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_reach_rule_rejects_short_read.cmd",
+        "log": "check_reach_rule_rejects_short_read.log",
+        "json": "check_reach_rule_rejects_short_read.json"
+      },
+      "member_sha256": {
+        "cmd": "3b79362ca09eb1c47d4c52bc85b7733b702d694c7608382f5655bb2e7b689266",
+        "log": "2a98501ce24e62fe1d48f057819de91dbc93643717e9b99fa7fe86c38a913435",
+        "json": "f1543ad7e5a526598f7a4682a6a939f4bec6b48deb739394304242b6da79c6ff"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_reach_rule_rejects_short_read",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_recent_landing_does_not_postpone_exodus",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 5.72,
+      "log_total_time_s": 12.0,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_recent_landing_does_not_postpone_exodus.cmd",
+        "log": "check_recent_landing_does_not_postpone_exodus.log",
+        "json": "check_recent_landing_does_not_postpone_exodus.json"
+      },
+      "member_sha256": {
+        "cmd": "ed63d97043258282e8b97377ddba60dbe0dbbe3eed4043b34bc8b3f56aadb8fe",
+        "log": "992ca68ac586eba40ace788212049e7011ec72ab4648a959e065e9339b593cec",
+        "json": "0a53f0875a94f78f296222b48b472734e73096b018d69dc0805bffb7823408d7"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_tac_refused_after_freeze",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 5.55,
+      "log_total_time_s": 11.78,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_switch_tac_refused_after_freeze.cmd",
+        "log": "check_switch_tac_refused_after_freeze.log",
+        "json": "check_switch_tac_refused_after_freeze.json"
+      },
+      "member_sha256": {
+        "cmd": "0117105ea6fc06d981a39e935ad7878697b64ea94d7da66cf230dc975a959b86",
+        "log": "1ff5c3c3a85ab30e2aa50cc883e4dad9513d28ca6a5a60e0405638a3491c426a",
+        "json": "487a8382b4f0c40e52dcd07e29a0a923042bc344fd948f0fbcd28febe47a41d6"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_switch_tac_refused_after_freeze",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_tac_refuses_a_token_that_is_not_switched_tac",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 0.9,
+      "log_total_time_s": 7.11,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_switch_tac_refuses_a_token_that_is_not_switched_tac.cmd",
+        "log": "check_switch_tac_refuses_a_token_that_is_not_switched_tac.log",
+        "json": "check_switch_tac_refuses_a_token_that_is_not_switched_tac.json"
+      },
+      "member_sha256": {
+        "cmd": "a319ce708ff9377c972ae9fca2a89163e1a83bdb84661a4bbcee79a23a16bb3b",
+        "log": "7654fed6b40d95812fdb30aa811141cc7aba37a70fd16e8bb08fee8a6d0125c2",
+        "json": "caf6781b018ff33b6b8d50a0cba8428dd6200eae070475a32a72993f7b125169"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_switch_tac_refuses_a_token_that_is_not_switched_tac",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_tac_succeeds_untampered_before_freeze",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 6.94,
+      "log_total_time_s": 13.21,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-harness-e0a938f00/contracts/starfish",
+      "members": {
+        "cmd": "check_switch_tac_succeeds_untampered_before_freeze.cmd",
+        "log": "check_switch_tac_succeeds_untampered_before_freeze.log",
+        "json": "check_switch_tac_succeeds_untampered_before_freeze.json"
+      },
+      "member_sha256": {
+        "cmd": "0d6bdd68effaa59d8b2e50f62145ab063dad4db71df3f554f8c53ab346dcf389",
+        "log": "02f8efa09e18e2907beed21b193937ea16c1d0dfae5218c13a88bc2720b4438f",
+        "json": "e423843e48fd089af512fca52e1f550b9b36c7074b408b462ac24651c8903140"
+      },
+      "family": "harness-e0a938f00",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
+      "harness_sha256_at_run": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af",
+      "id": "harness-e0a938f00:TacitRound3Solvency.check_switch_tac_succeeds_untampered_before_freeze",
+      "rerun_at_e0a938f00": true,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_begin_only_records_zero",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.59,
+      "log_total_time_s": 116.98,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_begin_only_records_zero.cmd",
+        "log": "SettlementHalmos.check_begin_only_records_zero.log",
+        "json": "SettlementHalmos.check_begin_only_records_zero.json"
+      },
+      "member_sha256": {
+        "cmd": "c547102548c8e79c0c18838fc9bc03f582ba0a63bd0852d6b7d5011a0b178a0d",
+        "log": "098c913b5c0f034d6651942d0f0b64b1f8cebc91e3133d98bf254b48ca5578bc",
+        "json": "350bd022479f494aea11b8bfc6a932effd1530bb0c8cd6b211cfc9caf3dda1c9"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_begin_only_records_zero",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_cannot_skip_index",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.65,
+      "log_total_time_s": 116.49,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_cannot_skip_index.cmd",
+        "log": "SettlementHalmos.check_cannot_skip_index.log",
+        "json": "SettlementHalmos.check_cannot_skip_index.json"
+      },
+      "member_sha256": {
+        "cmd": "11c62c30e8ac1ea244c3088c1be9187ff2511c837f0a2f7dc38657557093c53e",
+        "log": "e2fe696a24abc8de4553604182cf57818a9794440f04c7772cd298083c25222f",
+        "json": "c6f6df663e1ef944d570baea45c08896075c23a2d01a131de313b5828097686c"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_cannot_skip_index",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_consumed_record_rejects_replay",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.44,
+      "log_total_time_s": 118.76,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_consumed_record_rejects_replay.cmd",
+        "log": "SettlementHalmos.check_consumed_record_rejects_replay.log",
+        "json": "SettlementHalmos.check_consumed_record_rejects_replay.json"
+      },
+      "member_sha256": {
+        "cmd": "e94a2504befd89454613d406f320154f6499f2099ddf8d513af75aae596c62ef",
+        "log": "1fb6682858521a9dbba6254287cc4d2db38c1d00d4a82daac904d3a6ce1db88d",
+        "json": "3ac2dfdc9fc732601b6d9788ce858c6aaa7750316fa3b375a4223fb9c7e0d296"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_consumed_record_rejects_replay",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_failed_calls_restore_record",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 1.12,
+      "log_total_time_s": 117.57,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_failed_calls_restore_record.cmd",
+        "log": "SettlementHalmos.check_failed_calls_restore_record.log",
+        "json": "SettlementHalmos.check_failed_calls_restore_record.json"
+      },
+      "member_sha256": {
+        "cmd": "072c08ddca1f8b6ac3e8596b2873e3de6e605779f18212dcfe534f1f919d419e",
+        "log": "0f259294dc3fc428f72b8a7449143a161da885d013176230414983139f413272",
+        "json": "c229e920fec244289041f01bc00c17ffbcfb817d39c363565b5b147add5c5f40"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_failed_calls_restore_record",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_restart_can_recreate_consumed_key",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 4.57,
+      "log_total_time_s": 9.86,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_restart_can_recreate_consumed_key.cmd",
+        "log": "SettlementHalmos.check_restart_can_recreate_consumed_key.log",
+        "json": "SettlementHalmos.check_restart_can_recreate_consumed_key.json"
+      },
+      "member_sha256": {
+        "cmd": "88db6834c7d6db68f2575ce697021ee7210bf0bae2d57f673d1b4729c8ef2911",
+        "log": "371a1ede5f5e74fc84eb75533c7cacec01122e615384f1a4f8757aabb547620b",
+        "json": "e50b38841e6b518acd7f0ec97edb65f3d7403aa81ff7dbd8c3ca0494f61f53ed"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_restart_can_recreate_consumed_key",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_stranger_can_advance",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.22,
+      "log_total_time_s": 118.4,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_stranger_can_advance.cmd",
+        "log": "SettlementHalmos.check_stranger_can_advance.log",
+        "json": "SettlementHalmos.check_stranger_can_advance.json"
+      },
+      "member_sha256": {
+        "cmd": "6ca06af420a3f1944ffc73aabfe020ef503e185281f1b476e59dd3da1a7f4474",
+        "log": "24fb629b84355c4d5cc49aac832d2b4bb1cc7e21deb9447173a85499f8ed04a7",
+        "json": "a6adf0c33cfb2665bf4682fad44f5b90716050573efa2bdeb9d338efebea1e43"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_stranger_can_advance",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_unrecorded_rejected",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 0.4,
+      "log_total_time_s": 117.03,
+      "num_paths": [
+        2,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_unrecorded_rejected.cmd",
+        "log": "SettlementHalmos.check_unrecorded_rejected.log",
+        "json": "SettlementHalmos.check_unrecorded_rejected.json"
+      },
+      "member_sha256": {
+        "cmd": "bf196557c3d64f6e1947a2509278e36afe909c8cc6aecbba1387e4865f8e0769",
+        "log": "00e897646de90b049d36c4a1c9a8baf993ac16d2935a19af9bef3530e862bd16",
+        "json": "ce8c1c401f7d6089cbd174374175004ff973b50d410ff5704eb068fc45a22fde"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_unrecorded_rejected",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_verified_stays_true",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.7,
+      "log_total_time_s": 119.38,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_verified_stays_true.cmd",
+        "log": "SettlementHalmos.check_verified_stays_true.log",
+        "json": "SettlementHalmos.check_verified_stays_true.json"
+      },
+      "member_sha256": {
+        "cmd": "31c12bf461aeb8ef059e7e44897edce7780a666001dd990bb170bc74bd95a371",
+        "log": "5118d5741b6cb70086ee0670c0d3d90befabdba19a2012a953277bb759da4bf8",
+        "json": "561d369796bea4d16e939f8249c915424d835bce70a2b4b3e2b3a4db82af2bf8"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_verified_stays_true",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_verifies_only_after_last",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.98,
+      "log_total_time_s": 118.26,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_verifies_only_after_last.cmd",
+        "log": "SettlementHalmos.check_verifies_only_after_last.log",
+        "json": "SettlementHalmos.check_verifies_only_after_last.json"
+      },
+      "member_sha256": {
+        "cmd": "638356e0afdebf02a26a8fe7ead6f23f131507e6d7e69dc36264cdbb6101c2e1",
+        "log": "3a629a034313ff28f96b740dadf4c1915d6ccd996541c269fd0df9a3f40928c9",
+        "json": "56dc5f0c7f4f1daed278ad4f9bff8430a7c081db1e23566443c4a2561a06dc28"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_verifies_only_after_last",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "SettlementHalmos",
+      "check": "check_wrong_accept_reverts_final",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 2.16,
+      "log_total_time_s": 118.29,
+      "num_paths": [
+        3,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "SettlementHalmos.check_wrong_accept_reverts_final.cmd",
+        "log": "SettlementHalmos.check_wrong_accept_reverts_final.log",
+        "json": "SettlementHalmos.check_wrong_accept_reverts_final.json"
+      },
+      "member_sha256": {
+        "cmd": "3cd36e12126b1da8b8a52b4c2c0120a242b5f6d0ad85656696cb8c856779e520",
+        "log": "20eeb806c7407d28e99e523e280b5b45ea651ae59407804353bdf0950f387ff4",
+        "json": "e2c64f2bb1eaf3ba0b3175e8fa4d825b325eba4b2af821fa8537dcd6c94a6657"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_note": "ZkStreamBase.sol sha256 ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "harness_sha256_at_run": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
+      "source_sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
+      "id": "original-225f01baf:SettlementHalmos.check_wrong_accept_reverts_final",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_bind_chain_id_domain",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 43.13,
+      "log_total_time_s": 160.66,
+      "num_paths": [
+        3,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_bind_chain_id_domain.cmd",
+        "log": "TacitRound3Solvency.check_bind_chain_id_domain.log",
+        "json": "TacitRound3Solvency.check_bind_chain_id_domain.json"
+      },
+      "member_sha256": {
+        "cmd": "7eca6736d27d0d56a0bce2e26ff8762f635fe9894564773e4fdf81e1a7938f4c",
+        "log": "c0b4d687e6a429ab5776f9c29fcded92e8cb87d781de2706c6e085154122fe02",
+        "json": "2a363b96da780af237085fde8544aa933ddb292635b3cb1910cc8b95251ad9b6"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_bind_chain_id_domain",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_cost_fit_blocks_early_reclaim",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 385.58,
+      "log_total_time_s": 502.35,
+      "num_paths": [
+        12,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_cost_fit_blocks_early_reclaim.cmd",
+        "log": "TacitRound3Solvency.check_cost_fit_blocks_early_reclaim.log",
+        "json": "TacitRound3Solvency.check_cost_fit_blocks_early_reclaim.json"
+      },
+      "member_sha256": {
+        "cmd": "1b38dfd682c08cff0f62325533bf72b252e10f37876c31a502d876770094d6c9",
+        "log": "ace2ba3919048563a5a3117509178095f6b0739aa0a3462d10aaa12918956139",
+        "json": "a2d0a2c74b77c2c0b8065c5175148630cb47a4b5a71ce91b00477e4168b20401"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_cost_fit_blocks_early_reclaim",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_failed_withdraw_rolls_back",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 353.8,
+      "log_total_time_s": 470.74,
+      "num_paths": [
+        11,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_failed_withdraw_rolls_back.cmd",
+        "log": "TacitRound3Solvency.check_failed_withdraw_rolls_back.log",
+        "json": "TacitRound3Solvency.check_failed_withdraw_rolls_back.json"
+      },
+      "member_sha256": {
+        "cmd": "3166cfcb8739ec873d847af3e0f727a5d28b49781f34f209ef57a02116812c3a",
+        "log": "b9df9a827e4f56bba2a84e0a83215da7f253f4d417cd3439fc51ed9f9e2cd6d1",
+        "json": "9fb796db2e65666e10cb52e1a856b12290ef6496533cd8bf614ea08eb6ef2b03"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_failed_withdraw_rolls_back",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_land_and_payout_keep_backing",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 486.66,
+      "log_total_time_s": 603.62,
+      "num_paths": [
+        19,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_land_and_payout_keep_backing.cmd",
+        "log": "TacitRound3Solvency.check_land_and_payout_keep_backing.log",
+        "json": "TacitRound3Solvency.check_land_and_payout_keep_backing.json"
+      },
+      "member_sha256": {
+        "cmd": "750ad4b7f4afb5814d13aeff032d39d17a6d3bd3b2a3ce3e3527624eeb583b50",
+        "log": "0635a37f01e42fb7303c789da327505aca12229c686a4a32bf2524569e84653b",
+        "json": "486ab35b4ea94247f6d7eeb2e7fd1cfb6e44c4175a74fed22e7c8560d01b7fec"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_land_and_payout_keep_backing",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_land_credits_a_refused_payout_and_keeps_backing",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 422.64,
+      "log_total_time_s": 539.38,
+      "num_paths": [
+        15,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_land_credits_a_refused_payout_and_keeps_backing.cmd",
+        "log": "TacitRound3Solvency.check_land_credits_a_refused_payout_and_keeps_backing.log",
+        "json": "TacitRound3Solvency.check_land_credits_a_refused_payout_and_keeps_backing.json"
+      },
+      "member_sha256": {
+        "cmd": "51196e3c6117bee48c0a6412b4041145140f147a9f324b7e2fa921b416ffe953",
+        "log": "885ed3c38f363be921d01df5f833d63366a1839619239decc788d625d60af892",
+        "json": "cb95483d908de052621a35d704ca8508471a988eda0bbcf04c05acc2616d87c3"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_land_credits_a_refused_payout_and_keeps_backing",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_over_cap_land_rolls_back_refund",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 454.72,
+      "log_total_time_s": 570.72,
+      "num_paths": [
+        13,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_over_cap_land_rolls_back_refund.cmd",
+        "log": "TacitRound3Solvency.check_over_cap_land_rolls_back_refund.log",
+        "json": "TacitRound3Solvency.check_over_cap_land_rolls_back_refund.json"
+      },
+      "member_sha256": {
+        "cmd": "8a66681ca9f06656f2bc7f23da062b244a79c2e38227835081878b8134d69ee4",
+        "log": "1c2918a58ef02dca6e7da093a0748601d21efa10d2727036ed337a9cd112e1e4",
+        "json": "ddc7c957b523dd64dea60abb5c27ae69f33b9e884541538e98e136d2edfa6fed"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_over_cap_land_rolls_back_refund",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_overfunded_land_refund",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 464.13,
+      "log_total_time_s": 1064.45,
+      "num_paths": [
+        16,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_overfunded_land_refund.cmd",
+        "log": "TacitRound3Solvency.check_overfunded_land_refund.log",
+        "json": "TacitRound3Solvency.check_overfunded_land_refund.json"
+      },
+      "member_sha256": {
+        "cmd": "829ad5bae77eb91fa06f90f0897fc2bb9b18d2b4176098d983f49e2baadfa225",
+        "log": "d38d4cad3e3bbc1487ad07749849a14aacddadd841bd8494a713bf60ef76cd02",
+        "json": "98d0ca284f65e6e64356bbee5491f8c3c421f0b3fe513f31688a9c8cda51fe61"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_overfunded_land_refund",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_overfunded_land_refund_is_pushed",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 482.95,
+      "log_total_time_s": 1064.45,
+      "num_paths": [
+        16,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_overfunded_land_refund.cmd",
+        "log": "TacitRound3Solvency.check_overfunded_land_refund.log",
+        "json": "TacitRound3Solvency.check_overfunded_land_refund.json"
+      },
+      "member_sha256": {
+        "cmd": "829ad5bae77eb91fa06f90f0897fc2bb9b18d2b4176098d983f49e2baadfa225",
+        "log": "d38d4cad3e3bbc1487ad07749849a14aacddadd841bd8494a713bf60ef76cd02",
+        "json": "98d0ca284f65e6e64356bbee5491f8c3c421f0b3fe513f31688a9c8cda51fe61"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_overfunded_land_refund_is_pushed",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_previous_cap_reclaim_boundary",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 235.02,
+      "log_total_time_s": 352.87,
+      "num_paths": [
+        9,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_previous_cap_reclaim_boundary.cmd",
+        "log": "TacitRound3Solvency.check_previous_cap_reclaim_boundary.log",
+        "json": "TacitRound3Solvency.check_previous_cap_reclaim_boundary.json"
+      },
+      "member_sha256": {
+        "cmd": "54437baf11f45e0978959ff8fc1e100a94d086fb95417046d1c80786f33432d8",
+        "log": "4478a5fe14f0029f2713715b10d24fb1fbf8d3563bb28673373a288f60e15166",
+        "json": "981cfca1a059b1415388761fa3309be784c62500dd4da29f8801a9da66426dd2"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_previous_cap_reclaim_boundary",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_recent_landing_does_not_postpone_exodus",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 10.98,
+      "log_total_time_s": 128.14,
+      "num_paths": [
+        1,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus.cmd",
+        "log": "TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus.log",
+        "json": "TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus.json"
+      },
+      "member_sha256": {
+        "cmd": "3a05eb916607eac273c8816c3590150f0adb4bc7ae1b2a4dcc469982bd1b0b37",
+        "log": "23d3f6b6996f5587244594ea9df7357e1311f8a4b004966982c80875c35dc62f",
+        "json": "b56b2724e6d167f7662e25ab10177e7c4d6aa35bd0df9450c7754fbfa609ea5c"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_recent_landing_does_not_postpone_exodus",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_currency_backing",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 458.26,
+      "log_total_time_s": 573.93,
+      "num_paths": [
+        17,
+        2,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_switch_currency_backing.cmd",
+        "log": "TacitRound3Solvency.check_switch_currency_backing.log",
+        "json": "TacitRound3Solvency.check_switch_currency_backing.json"
+      },
+      "member_sha256": {
+        "cmd": "f39b76dd73e558b1184bbd1cee266012875feef216c22cdf3829e5f48ab7c734",
+        "log": "5933e64f9d9eff070f3349420ac62543de2360cfdaad8bca38857a8cee2e369f",
+        "json": "3846aa0f312255822f64350058ca943c2d41f916f0db0a6ce88c57f3a546b5fc"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_switch_currency_backing",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_switch_refuses_pending",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 67.83,
+      "log_total_time_s": 185.27,
+      "num_paths": [
+        4,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_switch_refuses_pending.cmd",
+        "log": "TacitRound3Solvency.check_switch_refuses_pending.log",
+        "json": "TacitRound3Solvency.check_switch_refuses_pending.json"
+      },
+      "member_sha256": {
+        "cmd": "b34a17d125824fcb3fc2656f21e8d9adf76120b0e929064c4a8d0a9ac79f78d9",
+        "log": "4d5b870eab5de39d5c548bf3c144609a4c60739ff4557b236c15ba81b6a3dfe4",
+        "json": "aead45e755666b7d2003279462a0fc81be8be0c4926a6279ab327fd167d25112"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_switch_refuses_pending",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "check": "check_young_queue_after_skip_delays_freeze",
+      "result": "PASS",
+      "loop": 16,
+      "solver_timeout_branching_ms": 10000,
+      "solver_timeout_assertion_ms": 1800000,
+      "solver_threads": 4,
+      "solver_time_s": 45.09,
+      "log_total_time_s": 161.87,
+      "num_paths": [
+        2,
+        1,
+        0
+      ],
+      "num_models": 0,
+      "num_bounded_loops": 0,
+      "root": "/root/halmos-core/contracts/starfish",
+      "members": {
+        "cmd": "TacitRound3Solvency.check_young_queue_after_skip_delays_freeze.cmd",
+        "log": "TacitRound3Solvency.check_young_queue_after_skip_delays_freeze.log",
+        "json": "TacitRound3Solvency.check_young_queue_after_skip_delays_freeze.json"
+      },
+      "member_sha256": {
+        "cmd": "39a4eb17d739acf0060d797d6aafcddd66029e4dcfa4f4abe816d9f39f2f5edd",
+        "log": "dd40191c8f459c54d54485c3241ec6031fb9b70b84b7226d5eff3b23cce56453",
+        "json": "8b7c326ff9d673315470223aec3f31634191e382019988a63ca4f5959d068ef5"
+      },
+      "family": "original-225f01baf",
+      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "source_sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "harness_sha256_at_run": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+      "id": "original-225f01baf:TacitRound3Solvency.check_young_queue_after_skip_delays_freeze",
+      "rerun_at_e0a938f00": false,
+      "body_unchanged_in_bound_harness": true
+    }
+  ]
+}

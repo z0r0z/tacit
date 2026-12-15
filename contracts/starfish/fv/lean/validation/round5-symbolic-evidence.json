@@ -2,7 +2,7 @@
   "map_validation": "pass",
   "specification_count": 48,
   "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
-  "map_sha256": "878925c1318dc6eb527003ceb7ca168f8d3da763f53e2cfdda006a130189c6cc",
+  "map_sha256": "6c6190f03cc614a68252d59f7e228aae05ba5c601f552486b817ee1e94d76a00",
   "harness_sha256": {
     "symbolic/SettlementHalmos.t.sol": "da7a9b20bd29909ff105f64f2051d5a62a5592fa5126dfd6182addc25ec73b48",
     "symbolic/TacitRound3Solvency.t.sol": "e8c471ea7b60f13a412a2450259ec300c234a9616665c08629c27ec3f501f8af"
@@ -20,9 +20,12 @@
     }
   ],
   "user_reported_runs": false,
-  "result_artifacts_received": false,
-  "halmos_verified_results": 0,
+  "result_artifacts_received": true,
+  "halmos_runs_recomputed": 75,
+  "halmos_passing_checks": 35,
+  "halmos_vacuity_guards_failed_as_required": 13,
+  "halmos_evidence_sha256": "4e08a35ab7a66e1c01d9d7d1c087ca1882c35cc8820c355bd0d7644663f6a849",
   "kontrol_verified_results": 0,
   "contract_refinement_obligations_discharged_from_runner_evidence": 0,
-  "scope": "48 exact spec-to-Lean mappings and compiler provenance only. External symbolic results, solver completeness and runtime refinement have not been verified."
+  "scope": "48 exact spec-to-Lean mappings, compiler provenance and 75 recomputed Halmos runs. Halmos evidence is symbolic and bounded (loop bound recorded per run), from a patched tool with sha256 modelled as an uninterpreted function: not a proof of the deployed bytecode beyond what Halmos covers. The vacuity guards are no properties; their required failure only shows the guarded path is reachable. The original 23 runs were made at 225f01baf and are carried, not re-run at e0a938f00. No Kontrol result exists; solver completeness and runtime refinement have not been verified."
 }
