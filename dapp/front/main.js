@@ -32,7 +32,7 @@ import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
-import { PLACES, portfolio, byAsset } from '/portfolio.js?cb=7f4a025e';
+import { PLACES, portfolio, byAsset, marketRows } from '/portfolio.js?cb=c816c39b';
 import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=a9d5dc44';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
@@ -59,7 +59,8 @@ import { esploraGet, esploraBtcRoute } from '/esplora-route.js';
 // background voucher requests use their own route fetch with no direct path: a request the route cannot carry fails and waits for the next tick
 let quietRelayFetch = null;
 const noDirect = () => Promise.reject(new Error('background voucher requests go only by the private route'));
-import('/private-route.js?cb=b7fd5063').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
+// the plain URL, the one esplora-route.js (imported above) and the wallet's modules use, so the page runs one copy of the route and fetches it once
+import('/private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); quietRelayFetch = m.apiFetch({ ask: async () => false, fetchImpl: noDirect }); }, () => {});
 if (window.__tacitAway) await new Promise(() => {});
 document.querySelector('link[rel="stylesheet"][href^="/swap/card.css"]')?.setAttribute('media', 'all');
 
@@ -107,9 +108,12 @@ const ADDR = {
   precisionPool: '0x0155358241411dB868BA714aE7c83A27087e3D6E',
   precisionFarm: '0x0000003bF4BA0B21f5e0d35119b337F4d4CF82E0',
   precisionLens: '0x000000956bf20A41C54BaE4a4b6F5C8A166DAB4E',
+  marketFactory: '0x000000Eb27B557aB426d9E99cFd54EC455799e81',
+  usdc: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
 };
 const SEL = {
   reserve0: '443cb4bc', reserve1: '5a76f25e', totalSupply: '18160ddd', sqrtPrice: '2af1f249', balanceOf: '70a08231', allowance: 'dd62ed3e',
+  token0: '0dfe1681', token1: 'd21220a7', hook: '7f5a7c7b', countFor: '20e832ec', sliceFor: '64d69dc9',
   totalStaked: '817b1cd2', rewardRate: '7b0a47ee', periodFinish: 'ebe2b12b', staked: '98807d84', earned: '008cc262',
   previewZap: 'e7cddab0', previewAdd: 'e03ec807', zapETH: '8703a0d8', addAndStake: '6d15c09b', addAndStakeWithPermit: 'ddd9f3fb',
   claim: '4e71d92d', exitAndRemove: 'bccbe38a', aggregate3: '82ad56cb', timestamp: '0f28c97d', blockNumber: '42cbb15c',
@@ -1874,7 +1878,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPlanSet, brPlans, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=a733a5bd').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=e75461cd').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -2345,7 +2349,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=5ae85146';
+const TACIT_URL = '/tacit.js?cb=9096fee2';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -3158,7 +3162,7 @@ function paintWalletBal() {
 function refreshWalletBal() {
   if (wbReading || !S.key) return;
   wbReading = true; paintWalletBal(); paintPortfolio();
-  Promise.allSettled([loadBtc(true, { userRescan: true }), scanPrivate(true), loadLocks(true)]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); dashSoon(); });
+  Promise.allSettled([loadBtc(true, { userRescan: true }), scanPrivate(true), loadLocks(true), loadMarkets()]).finally(() => { wbReading = false; paintWalletBal(); paintPortfolio(); dashSoon(); });
 }
 const pfMark = (a) => a.icons ? html`<span class="pair">${a.icons.map((i) => icoHtml(i))}</span>` : a.mark ? html`<span class="tk letter" style="--c:${markColor(a.markId)}" aria-hidden="true">${a.mark.slice(0, 2).toUpperCase()}</span>` : icoHtml(a.icon);
 const pfWhere = (r) => (!r.note ? r.placeName : typeof r.note === 'string' ? `${r.placeName} · ${r.note}` : html`${r.placeName} · ${r.note}`);
@@ -3202,12 +3206,15 @@ function pfPageView() {
   const moving = listed().filter((x) => !actDone(x)).length;
   if (moving) needs.push(html`<div class="ppg-need"><span>${moving} thing${moving === 1 ? '' : 's'} in motion</span><button class="ppg-go" type="button" data-pf-act>Follow</button></div>`);
   const positions = [...pf.positions, ...pf.owed];
+  // liquidity in the vault tokens' markets is read apart from the rest (loadMarkets): until it is, or when it could not be, the card says so rather than "none"
+  const mw = mktWho().join(), mkFailed = !!mw && MKT.failed === mw, mkReading = !!mw && !mkFailed && MKT.who !== mw;
+  const mkNote = mkFailed ? html`<p class="note">Could not read your liquidity in the TACD and TACE markets just now.</p>` : '';
   return html`<div class="ppg-cols" id="dash-g"><div>${total}
     <div class="ppg-card ppg-o3"><div class="ppg-lbl"><span role="heading" aria-level="2">Assets</span><span>press one for where it is</span></div>${pf.assets.length ? html`<ul class="ppg-list">${pf.assets.map(asset)}</ul>` : dashId() ? html`<p class="note">Nothing held yet.</p>` : ''}
       ${S.key ? '' : html`<p class="note">Open your Tacit wallet to see what you hold privately. <button class="link" type="button" data-signin>Open wallet</button> · <a href="/#/defi">Explore DeFi</a></p>`}</div>
   </div><div>
     <div class="ppg-card ppg-o2"><h2>Needs you</h2>${needs.length ? html`<div class="ppg-needs">${needs}</div>` : html`<p class="note">Nothing is waiting on you.</p>`}</div>
-    <div class="ppg-card ppg-o4"><h2>Positions</h2>${positions.length ? html`<ul class="wbal">${positions.map(row)}</ul>` : html`<p class="note">No liquidity, farm or loan yet. <a href="/farm/">Farm</a> · <a href="/vault/">Borrow against BTC or TAC</a></p>`}</div>
+    <div class="ppg-card ppg-o4"><h2>Positions</h2>${positions.length ? html`<ul class="wbal">${positions.map(row)}</ul>${mkNote}` : mkFailed ? mkNote : mkReading ? html`<p class="note">Reading your liquidity…</p>` : html`<p class="note">No liquidity, farm or loan yet. <a href="/farm/">Farm</a> · <a href="/vault/">Borrow against BTC or TAC</a></p>`}</div>
     ${pf.earned.length ? html`<div class="ppg-card ppg-o5"><h2>Rewards</h2><ul class="wbal">${pf.earned.map(row)}</ul></div>` : ''}
   </div></div>`;
 }
@@ -6436,7 +6443,7 @@ function loadHeld(force = false) {
     for (const c of order) { if (S.key?.pubHex !== pub) return; await idle(); await one(c).catch(() => {}); }
   })()];
   const sats = (async () => {
-    const X = await import('/sats/secret.js?cb=d6aa5281');
+    const X = await import('/sats/secret.js?cb=ddc177df');
     const pw = X.poolWalletFor(priv, 'mainnet'), [all] = await Promise.all([X.poolNotes(pw), Promise.race([withKey((t) => ({ looking: X.syncPendingShields(t, pw) }), pub).then((s) => s.looking).catch(() => {}), new Promise((r) => setTimeout(r, 2500))])]);
     const held = X.livePoolAssets().map((a) => { const v = X.pendingView(all, a.id, pw); return { ...a, value: v.live.filter((n) => strip(n.asset).toLowerCase() === a.id).reduce((t, n) => t + BigInt(n.value), 0n), joining: v.settling, joinLine: X.shieldLine(v.shields), refused: v.refused }; });
     if (S.key?.pubHex === pub) { HELD.sats = held; dashSoon(); }
@@ -7723,6 +7730,10 @@ async function brChainDue(pub, rec, plan) {
 }
 const TACB = { who: null, erc: null, acct: null, err: null, fee: undefined, signIn: false };
 const PUBX = { who: null, eth: null, tacbtc: 0n, tacusd: 0n, tacd: 0n, tace: 0n };
+// what the wallet holds in the vault tokens' markets (loadMarkets): the pools found, and the shares read, for the addresses in `who`
+const MKT = { at: 0, pools: [], p: null, who: null, held: null, failed: null, seq: 0 };
+const MKT_EVERY = 300e3, MKT_MAX = 32;
+const mktWho = () => [...new Set([S.wallet, S.acct?.address].filter(Boolean).map((a) => a.toLowerCase()))];
 const tacMore = () => { if (!S.key) return; refreshScan().catch(() => {}).then(() => rerender('tac')); loadBtc().catch(() => {}); };
 async function loadTacHoldings(force = false) {
   const who = [...new Set([S.wallet, S.acct?.address].filter(Boolean).map((a) => a.toLowerCase()))];
@@ -8519,9 +8530,16 @@ async function chainYieldLoad() {
     const r = await fetch(`${API}/prover/rollup?${before != null ? `before=${before}&` : ''}limit=100`, { signal: AbortSignal.timeout(15e3) });
     if (!r.ok) throw new Error(`rollup ${r.status}`);
     const j = await r.json();
-    return { blocks: Array.isArray(j?.rollup) ? j.rollup : [], first: Number.isInteger(j?.first) ? j.first : 1 };
+    return { blocks: Array.isArray(j?.rollup) ? j.rollup : [], first: Number.isInteger(j?.first) ? j.first : 1, y: j && typeof j === 'object' && 'yield' in j ? j.yield : undefined };
   };
   const top = await page(null), have = new Map(top.blocks.map((b) => [b.height, b]));
+  // the API works the week's figure out from the blocks it keeps and sends it with the newest page: one read, not a week of pages and a head read
+  if (top.y !== undefined) {
+    if (!top.y || !Number.isFinite(top.y.apy)) return null;
+    const v = { apy: top.y.apy, per: top.y.per, at: Date.now() };
+    try { localStorage.setItem(CHY.key, JSON.stringify(v)); } catch { }
+    return v;
+  }
   if (!top.blocks.length) return null;
   const headEth = Number(BigInt(await rpc('eth_blockNumber').catch(() => '0x0'))) || top.blocks[0].ethBlock;
   let got = 1, y = null;
@@ -8694,8 +8712,58 @@ async function loadPaid(who, force = false) {
   const logs = await rpc('eth_getLogs', [{ address: ADDR.precisionFarm, topics: [REWARD_PAID, '0x' + who.slice(2).toLowerCase().padStart(64, '0')], fromBlock: '0x' + FARM_FIRST_BLOCK.toString(16), toBlock: 'latest' }], LOG_RPCS);
   if (S.address === who) FARM.paid = { who, at: Date.now(), v: logs.reduce((t, l) => t + BigInt(l.data), 0n) };
 }
+// The liquidity the wallet holds itself: in the TAC / ETH pool (shares not in the farm) and in the vault tokens' markets, the Precision pools the vault page lists (dapp/vault/pools.js). `marketPools`: each pool the
+// factory holds for TACD or TACE whose other side is the asset that token tracks (USDC, ether), and which side the token is, found again every few minutes.
+// `loadMarkets`: the wallet's shares in each, with the pool's reserves. readFarms starts it and does not wait for it, so the farm card is drawn as soon
+// as the farm is read; portfolio.js marketRows makes the Portfolio's rows from `MKT.held`, kept only for the addresses it was read for (`MKT.who`), and
+// `MKT.failed` names the addresses whose last read failed, so the Positions card says so instead of saying there is no liquidity.
+// A pool is left out as the vault page leaves it out (dapp/vault/pools.js read()): one that does not say its tokens, has a hook, or pairs the token with
+// something else.
+function marketPools() {
+  if (Date.now() - MKT.at < MKT_EVERY) return Promise.resolve(MKT.pools);
+  return (MKT.p ||= (async () => {
+    const f = ADDR.marketFactory, vaults = [['usd', ADDR.tacd, ADDR.usdc], ['eth', ADDR.tace, ZERO]];
+    const n = await multicall(vaults.map(([, t]) => ({ to: f, data: SEL.countFor + addrWord(t) })));
+    if (n.some((x) => !x)) throw new Error('the market factory did not answer');
+    const count = n.map((x) => Math.min(Number(wordAt(x, 0)), MKT_MAX));
+    const lists = await multicall(vaults.map(([, t], i) => ({ to: f, data: SEL.sliceFor + addrWord(t) + word(0) + word(count[i]) })));
+    if (lists.some((x) => !x)) throw new Error('the market factory did not list its pools');
+    const found = vaults.flatMap(([vault, token, quote], i) => Array.from({ length: count[i] }, (_, j) => ({ vault, token: token.toLowerCase(), quote: quote.toLowerCase(), pool: '0x' + strip(lists[i]).slice(64 * (2 + j) + 24, 64 * (3 + j)) })));
+    const sides = found.length ? await multicall(found.flatMap((x) => [{ to: x.pool, data: SEL.token0 }, { to: x.pool, data: SEL.token1 }, { to: x.pool, data: SEL.hook }])) : [];
+    const at = (h) => (h ? '0x' + strip(h).slice(24, 64) : null);
+    const pools = found.flatMap((x, i) => {
+      const [t0, t1, hook] = [0, 1, 2].map((j) => at(sides[3 * i + j]));
+      if (!t0 || !t1 || hook !== ZERO) return [];
+      return t0 === x.token && t1 === x.quote ? [{ vault: x.vault, pool: x.pool, synthIs0: true }] : t1 === x.token && t0 === x.quote ? [{ vault: x.vault, pool: x.pool, synthIs0: false }] : [];
+    });
+    Object.assign(MKT, { at: Date.now(), pools });
+    return pools;
+  })().finally(() => { MKT.p = null; }));
+}
+async function loadMarkets() {
+  const holders = mktWho(), who = holders.join(), my = ++MKT.seq;
+  if (!holders.length) { Object.assign(MKT, { who: null, held: null, failed: null }); return; }
+  const current = () => my === MKT.seq && mktWho().join() === who;
+  try {
+    // the vault tokens' markets, and the TAC / ETH pool (a fixed address: its shares left out of the farm are the wallet's own, whichever of the holders keeps them)
+    const pools = [...await marketPools(), { vault: 'tac', pool: ADDR.precisionPool }], per = 3 + holders.length;
+    const calls = pools.flatMap((m) => [{ to: m.pool, data: SEL.reserve0 }, { to: m.pool, data: SEL.reserve1 }, { to: m.pool, data: SEL.totalSupply }, ...holders.map((a) => ({ to: m.pool, data: SEL.balanceOf + addrWord(a) }))]);
+    const blkAt = calls.push({ to: ADDR.multicall, data: SEL.blockNumber }) - 1;
+    // as the farm read does: a node behind the newest block this page has seen is asked again, so shares just added on the vault page show
+    const { r } = await readFrom(seenFloor(), async (block, fresh) => { const r = await multicall(calls, block, fresh ? notLight() : RPCS); return { r, at: r[blkAt] ? Number(wordAt(r[blkAt], 0)) : null }; });
+    if (r.slice(0, blkAt).some((x) => !x)) throw new Error('a market did not answer');
+    const w = (i) => wordAt(r[i], 0);
+    const held = pools.map((m, i) => ({ ...m, r0: w(i * per), r1: w(i * per + 1), supply: w(i * per + 2), mine: holders.reduce((a, _, h) => a + w(i * per + 3 + h), 0n) }));
+    if (!current()) return;
+    Object.assign(MKT, { who, held, failed: null });
+  } catch (e) {
+    if (current()) MKT.failed = who;
+    throw e;
+  } finally { if (current()) dashSoon(); }
+}
 const loadFarms = (force = false, o = {}) => once(FARM, `${S.address}|${S.key?.pubHex}`, (cur) => readFarms(cur, force, o), force);
 async function readFarms(current, force = false, o = {}) {
+  loadMarkets().catch(() => {});
   const [pr, pg] = await Promise.allSettled([loadPrecision(), loadProgram(), S.key ? loadPositions() : null, S.key ? scanPrivate() : null,
     S.address ? ((who) => ethCall(WTAC, SEL.balanceOf + addrWord(who)).then((r) => { FARM.wtac = { who, v: wordAt(r, 0) }; }))(S.address) : null,
     loadTacPrice()]);
@@ -10597,6 +10665,8 @@ function dashItems() {
     }
   }
   { const x = FARM.precision; if (x && S.address && x.who === S.address && x.staked > 0n) out.push({ key: 'pubf', icons: ['tk-tac', 'tk-eth'], ring: true, label: 'TAC / ETH', unit: 'ETH', dec: 18, max: 4, v: x.mine.eth * 2n, noDelta: true, show: true, open: 'farm/public', meta: 'public, farming' }); }
+  // liquidity the wallet holds itself, out of the farm: its shares in the TAC / ETH pool and in the vault tokens' markets (loadMarkets)
+  if (MKT.who && MKT.who === mktWho().join()) out.push(...marketRows(MKT.held));
   { const rw = s ? spendable('rtac') : 0n, ww = wtacHere();
     if (rw > 0n || ww > 0n) out.push({ key: 'rtac', icon: 'tk-tac', label: 'wTAC', unit: 'wTAC', dec: 18, max: 2, v: rw * (big(FARM.program?.unitScale) || E10) + ww, show: true, open: 'farm',
       meta: rw && ww ? `private, and some in ${your()}` : rw ? 'private, farm rewards' : `in ${your()}, farm rewards` }); }
@@ -15403,7 +15473,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=18b0b945').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=8532f16d').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -15663,7 +15733,7 @@ function mobilePortfolioSummary() {
   const read = {
     private: scanned,
     pay: payIds.every((id) => devBal(id, pub) != null && !devBehind(id, pub)),
-    lp: scanned && Array.isArray(FARM.positions ?? P.scan?.farmPositions) && (!S.address || FARM.precision?.who === S.address),
+    lp: scanned && Array.isArray(FARM.positions ?? P.scan?.farmPositions) && (!S.address || FARM.precision?.who === S.address) && (!who || MKT.who === who),
     public: !who || (TACB.who === who && TACB.erc != null && PUBX.who === who),
     bitcoin: BTC.pub === pub && BTC.got === 3 && !BTC.part && !BTC.unread,
   };
@@ -16433,7 +16503,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=113def69')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=cfab08ab')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }

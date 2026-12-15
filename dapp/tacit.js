@@ -32610,32 +32610,43 @@ function publicIpfsUrl(cidOrUri) {
   return m ? `${IPFS_PUBLIC_GATEWAY}${m[1]}` : null;
 }
 
-let _ethFamilyIds = null;
-function _isEthFamilyAsset(assetIdHex) {
-  if (!assetIdHex) return false;
-  if (!_ethFamilyIds) {
-    const s = new Set();
-    const norm = (h) => String(h || '').toLowerCase().replace(/^0x/, '');
-    try { for (const [, dep] of Object.entries(TETH_DEPLOYMENTS)) if (dep.assetIdHex) s.add(norm(dep.assetIdHex)); } catch {}
-    try {
-      for (const [, dep] of Object.entries(CROSSLANE_DEPLOYMENTS)) {
-        for (const a of (dep.assets || [])) {
-          if (a.ticker === 'cETH') { if (a.assetId) s.add(norm(a.assetId)); if (a.bitcoinLink) s.add(norm(a.bitcoinLink)); }
-        }
+// Which built-in logo an asset may wear. A ticker is anyone's to claim, so it does not decide this: the asset's id does, and the ids are the ones the protocol
+// itself names (the ETH, cBTC, cUSD and TAC of each deployment, the tETH pilots, the canonical TAC). Not cached: it is a few table reads, and the tables fill as the page loads.
+function _brandOfAssetId(assetIdHex) {
+  const norm = (h) => String(h || '').toLowerCase().replace(/^0x/, '');
+  const want = norm(assetIdHex);
+  if (!/^[0-9a-f]{64}$/.test(want)) return null;
+  const BY_TICKER = new Map([['cETH', 'eth'], ['cBTC', 'cbtc'], ['cUSD', 'cusd'], ['cTAC', 'tac'], ['TAC', 'tac']]);
+  let found = null;
+  const is = (brand, id) => { if (!found && norm(id) === want) found = brand; };
+  try { for (const dep of Object.values(TETH_DEPLOYMENTS)) is('eth', dep.assetIdHex); } catch {}
+  try {
+    for (const dep of Object.values(CROSSLANE_DEPLOYMENTS)) {
+      for (const a of (dep.assets || [])) {
+        const brand = BY_TICKER.get(a.ticker);
+        if (brand) { is(brand, a.assetId); is(brand, a.bitcoinLink); }
       }
-    } catch {}
-    _ethFamilyIds = s;
-  }
-  return _ethFamilyIds.has(String(assetIdHex).toLowerCase().replace(/^0x/, ''));
+    }
+  } catch {}
+  try { is('tac', CANONICAL_TAC_ASSET_ID_HEX); } catch {}
+  try { is('cbtc', CBTC_ZK_ASSET_ID_HEX); } catch {}
+  return found;
 }
 
 function _dayOneLogoHtml(assetIdHex, ticker, sizePx) {
   const img = (src, alt) => `<img src="${src}" alt="${alt}" style="width:${sizePx}px;height:${sizePx}px;border-radius:50%;border:1px solid var(--ink);object-fit:contain;background:#fff;flex-shrink:0;">`;
-  const tk = String(ticker || '').toUpperCase();
-  if (typeof TETH_LOGO_DATA_URI !== 'undefined' && (_isEthFamilyAsset(assetIdHex) || tk === 'CETH' || tk === 'TETH')) return img(TETH_LOGO_DATA_URI, 'ETH');
-  if (tk === 'CBTC' || tk === 'TACBTC' || tk === 'BTC') return img(CBTC_LOGO_DATA_URI, 'cBTC');
-  if (tk === 'CUSD' || tk === 'USD') return img(CUSD_LOGO_DATA_URI, 'cUSD');
-  if (tk === 'TAC' || tk === 'CTAC') return img('tac-logo.png', 'TAC');
+  // An asset with an id wears the logo its id earns and no other: an etch that names itself TAC, cBTC or tETH is a look-alike, not the thing.
+  // Only a caller with no id to give (a row that has just a name) is read by its ticker, as before.
+  let brand;
+  if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(String(assetIdHex || ''))) brand = _brandOfAssetId(assetIdHex);
+  else {
+    const tk = String(ticker || '').toUpperCase();
+    brand = tk === 'CETH' || tk === 'TETH' ? 'eth' : tk === 'CBTC' || tk === 'TACBTC' || tk === 'BTC' ? 'cbtc' : tk === 'CUSD' || tk === 'USD' ? 'cusd' : tk === 'TAC' || tk === 'CTAC' ? 'tac' : null;
+  }
+  if (brand === 'eth' && typeof TETH_LOGO_DATA_URI !== 'undefined') return img(TETH_LOGO_DATA_URI, 'ETH');
+  if (brand === 'cbtc') return img(CBTC_LOGO_DATA_URI, 'cBTC');
+  if (brand === 'cusd') return img(CUSD_LOGO_DATA_URI, 'cUSD');
+  if (brand === 'tac') return img('tac-logo.png', 'TAC');
   return null;
 }
 
@@ -47809,6 +47820,25 @@ function _renderClaimMsgPreview() {
   }
 }
 
+// What the worker needs to see that a queued claim is the holder's own: the leaf (address, amount, index) and its proof under the drop's root.
+// The proof is checked here first, so a snapshot that does not hash to the root fails on this page and not at the worker.
+function _claimLeafFields() {
+  const snap = _claimSnapshot, row = _claimEligibleRow;
+  if (!snap || !row || !_claimEthAddr) throw new Error('not ready to submit');
+  if (!snap._layers) snap._layers = buildAirdropMerkle(snap._reconstructedRows.map(r => airdropLeafHash(r.ethAddrBytes, r.amount, r.index))).layers;
+  const proof = airdropMerkleProof(snap._layers, row.index);
+  if (!verifyAirdropMerkleProof(airdropLeafHash(row.ethAddrBytes, row.amount, row.index), proof, hexToBytes(snap.merkle_root))) {
+    throw new Error('your leaf does not verify under this drop\'s root: reload the snapshot');
+  }
+  return {
+    eth_address: '0x' + _claimEthAddr,
+    amount: row.amount.toString(),
+    ticker: snap.asset_ticker || '?',
+    decimals: Number.isInteger(snap.asset_decimals) ? snap.asset_decimals : 0,
+    proof: proof.map(bytesToHex),
+  };
+}
+
 async function _claimSign() {
   if (!_claimSnapshot || !_claimEthAddr || !_claimEligibleRow || !wallet.pub) {
     throw new Error('not ready to sign');
@@ -47973,6 +48003,7 @@ function _renderClaimResult() {
           leaf_index: _claimEligibleRow.index,
           tacit_pubkey: _claimSigned.tacitPubHex,
           eth_sig: _claimSigned.sigHex,
+          ..._claimLeafFields(),
         };
         if (_claimFundingTxids.length > 0) body.funding_txids = _claimFundingTxids.slice();
         const resp = await fetch(url, {
@@ -48217,6 +48248,7 @@ async function _renderClaimTreasuryFundPanel() {
           leaf_index: _claimEligibleRow.index,
           tacit_pubkey: _claimSigned.tacitPubHex,
           eth_sig: _claimSigned.sigHex,
+          ..._claimLeafFields(),
         }),
       });
       if (!r.ok) throw new Error(`worker returned ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
@@ -48336,6 +48368,7 @@ async function _renderClaimTreasuryFundPanel() {
               leaf_index: _claimEligibleRow.index,
               tacit_pubkey: _claimSigned.tacitPubHex,
               eth_sig: _claimSigned.sigHex,
+              ..._claimLeafFields(),
               funding_txids: _claimFundingTxids.slice(),
             }),
           });
@@ -63391,6 +63424,7 @@ export {
   parseAirdropCSV, mergeAirdropRows, computeAirdropCommitment,
   airdropLeafHash, buildAirdropMerkle, airdropMerkleProof, verifyAirdropMerkleProof,
   buildAirdropClaimMsg, verifyAirdropClaimSig, recoverEthAddrFromSig,
+  assetImageFallback, _dayOneLogoHtml,
   wallet,
   btcWallet, ethWallet, extWallet, prfWallet, setActiveWalletMode, getActiveWalletMode, clearActiveWalletMode,
   atomicOfferReview, thorchainQuoteProblem,

@@ -37,6 +37,17 @@ export function windowText(win) {
   const tac = weiOf(win.tac), eth = weiOf(win.eth);
   return { count: String(n), tac: tac !== null && tac > 0n ? volText(win.tac) : DASH, eth: eth !== null && eth > 0n ? volText(win.eth, true) : DASH, none: false };
 }
+// The market's headline, from `totals`: what sold in the last 24 h or, when nothing did, in the last 7 d, with the volume of each currency that traded; null when nothing sold in either
+// (the page then says nothing about sales: a count of zero is not news).
+export function marketLine(t) {
+  const w24 = windowText(t?.sales24h), w7 = windowText(t?.sales7d);
+  const day = !w24.none && w24.count !== DASH;
+  const w = day ? w24 : !w7.none && w7.count !== DASH ? w7 : null;
+  if (!w) return null;
+  return { count: Number(w.count), when: day ? 'in the last 24 h' : 'this week', volume: [w.tac !== DASH ? `${w.tac} TAC` : '', w.eth !== DASH ? `${w.eth} ETH` : ''].filter(Boolean).join(' + ') };
+}
+// The collections that sold something in the last 7 d: the only rows worth a line in the market table.
+export const activeRows = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => Number(r?.sales24h?.count) > 0 || Number(r?.sales7d?.count) > 0);
 // the last sale against today's floor in the same currency: +3.2% / -10% / 'at the floor' (null when there is no floor, no sale, or the currencies differ)
 export function vsFloor(last, floor) {
   if (!last || !floor) return null;

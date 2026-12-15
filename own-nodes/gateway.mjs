@@ -125,6 +125,8 @@ export function makeGateway(o = {}) {
   const isInternal = (req) => keyOk(req.headers['x-tacit-key']);
   // Takes `cost` units from the client's bucket. Returns 0 when allowed, else the seconds until it would be.
   const spend = (req, internal, cost) => {
+    // a cost that is not a finite number is never free: a NaN here would compare false and read as "no wait"
+    if (!Number.isFinite(cost) || cost < 0) return 60;
     const cap = internal ? cfg.internalBudget : cfg.budget;
     const id = crypto.createHash('sha256').update(idKey).update(internal ? 'internal' : ipOf(req)).digest('hex').slice(0, 24);
     const now = Date.now();
@@ -190,7 +192,8 @@ export function makeGateway(o = {}) {
     if (r.method === 'eth_sendRawTransaction' && cfg.internalSends && internal) return { cost: 5 };
     if ((r.method === 'debug_traceTransaction' || r.method === 'trace_transaction') && cfg.internalTrace && internal) return vetTrace(r);
     if (r.method === 'debug_traceBlockByNumber' && cfg.internalTrace && cfg.internalBlockTrace && internal) return vetBlockTrace(r);
-    if (!(r.method in READ_METHODS)) { noteRefused(r.method); return { err: rpcError(r.id, -32601, 'method not available here') }; }
+    // an own property only: `in` also finds what every object inherits (toString, constructor, __proto__), whose "cost" is not a number
+    if (!Object.hasOwn(READ_METHODS, r.method)) { noteRefused(r.method); return { err: rpcError(r.id, -32601, 'method not available here') }; }
     let cost = READ_METHODS[r.method];
     const p = r.params || [];
     if ((r.method === 'eth_getBlockByNumber' || r.method === 'eth_getBlockByHash') && p[1] === true) cost = FULL_TX_COST;

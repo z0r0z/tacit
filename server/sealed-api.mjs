@@ -14,6 +14,7 @@ import { Writable } from 'node:stream';
 import { makeServiceGateway } from '../worker-relay/src/lib/evm-pool-keeper-sealed.js';
 import { TOKEN, NOSTR_ROAD, senderAddress, ROAD_WRITERS, makeRoadSender } from '../worker-relay/src/lib/sealed-sender.js';
 import { clientIpFrom } from './harness.mjs';
+import { V2_CARRIED } from './v2-node.mjs';
 
 // the explorer reads: many by nature (a history is walked a page at a time), so they have an allowance of their own (see `bulk` below) and do not use the one the relay's writes need
 const CHAIN_MAIN_READ_ENTRY = ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/];
@@ -48,6 +49,7 @@ export const API_CARRIED = [
   CHAIN_MAIN_BATCH_ENTRY,
   CHAIN_MAIN_BROADCAST_ENTRY,
   ...CHAIN_TAC_ENTRIES,
+  ...V2_CARRIED,   // a v2 wallet's calls to the v2 node (server/v2-node.mjs): the node sees this service, the API the forwarder
 ];
 const json = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 

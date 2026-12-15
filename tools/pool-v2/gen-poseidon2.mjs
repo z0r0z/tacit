@@ -265,7 +265,9 @@ ${ZEROS.map((v, i) => `            mstore(add(z, ${i * 32}), ${hex(v)})`).join('
         pure
         returns (uint256 root)
     {
-        assembly ("memory-safe") {
+        // Not marked memory-safe: the table below is written past the free memory pointer without moving it (scratch that is dead
+        // when this block ends), which is outside what the annotation promises.
+        assembly {
             // Empty-subtree roots z[1..31] as a table past the free memory pointer (scratch, not allocated).
             let zt := mload(0x40)
 ${ZEROS.slice(1, 32).map((v, i) => `            mstore(add(zt, ${(i + 1) * 32}), ${hex(v)})`).join('\n')}
