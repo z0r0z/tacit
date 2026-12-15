@@ -1,5 +1,5 @@
 
-const SECRET_URL = '/sats/secret.js?cb=d6aa5281';
+const SECRET_URL = '/sats/secret.js?cb=ddc177df';
 const SATS_URL = '/tac/sats.js?cb=5d2cfd0c';
 const CLAIM_URL = '/tac/claim.js?cb=3191f575';
 const WORKER = 'https://api.tacit.finance';

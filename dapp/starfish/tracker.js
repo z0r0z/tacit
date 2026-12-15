@@ -10,7 +10,7 @@ import {
 } from '/starfish/tracker-core.js?cb=7dcaedcd';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
-for (const u of ["/private-route.js?cb=b7fd5063","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=f47bc154","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const root = document.getElementById('sf-tracker');
@@ -194,6 +194,9 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   const wait = !!d.notLive;
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
   status(d, wait);
+  // the page's live strip and its block clip (glyphs.js) read the headline figures from here
+  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes });
+  root.dispatchEvent(new Event('sf-view'));
   root.append(hero(d, wait));
   if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
   if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
@@ -239,7 +242,7 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=b7fd5063'), import('/json-rpc.js?cb=03f17406')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=f47bc154'), import('/json-rpc.js?cb=03f17406')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };

@@ -83,8 +83,35 @@ function concat(...parts) {
   return out;
 }
 
-export function makeTacArchive({ kv, network, dsha256, isTacit }) {
+export const ARCHIVE_CACHE_MAX = 12_000, ARCHIVE_CACHE_MS = 60_000;
+// `cacheMs`/`cacheMax`: the records a walk has read are kept in this process for that long (a record is whole bytes under its own txid: the only change is a height or block hash
+// after a reorganisation, and a record this process keeps is dropped from the cache as it is written), so a client that walks the same history again and again (one rescan after another,
+// 4,000 records an answer) reads storage once a minute for it, not on every request. 0 turns it off. A txid not found is kept too (a walk meets many: the ordinary transactions that fund
+// a Tacit one), and forgotten when this process keeps it, which is the only way the archive gains a record.
+export function makeTacArchive({ kv, network, dsha256, isTacit, cacheMs = ARCHIVE_CACHE_MS, cacheMax = ARCHIVE_CACHE_MAX, now = Date.now }) {
   if (!kv) throw new Error('tac-archive: kv required');
+  const cache = new Map();                                    // storage key -> { rec, at }; the oldest read is first
+  const cacheOn = cacheMs > 0 && cacheMax > 0;
+  const stats = { hits: 0, reads: 0 };
+  // One record, from memory when it was read within `cacheMs`, else from storage (and kept for the next).
+  async function recordAt(k) {
+    if (cacheOn) {
+      const c = cache.get(k);
+      if (c) {
+        if (now() - c.at < cacheMs) { stats.hits++; return c.rec; }
+        cache.delete(k);
+      }
+    }
+    stats.reads++;
+    let rec;
+    try { rec = await kv.get(k, 'json'); } catch { return null; }       // a failed read is not an answer: not kept
+    if (rec !== null && !(rec && typeof rec.hex === 'string')) rec = null;
+    if (cacheOn) {
+      cache.set(k, { rec, at: now() });
+      while (cache.size > cacheMax) cache.delete(cache.keys().next().value);
+    }
+    return rec;
+  }
   const key = (txid) => `tacarch:${network}:${String(txid).toLowerCase()}`;
   const fundKey = (txid) => `tacfund:${network}:${String(txid).toLowerCase()}`;
   const doneKey = (txid) => `tacfund:done:${network}:${String(txid).toLowerCase()}`;
@@ -139,7 +166,7 @@ export function makeTacArchive({ kv, network, dsha256, isTacit }) {
     const out = [], recs = new Map();
     for (const id of ids) {
       const [txid, vs] = id.split(':'), vout = Number(vs);
-      if (!recs.has(txid)) recs.set(txid, await kv.get(key(txid), 'json').catch(() => null));
+      if (!recs.has(txid)) recs.set(txid, await recordAt(key(txid)));
       const rec = recs.get(txid);
       const t = rec && parseTx(fromHex(rec.hex));
       const o = t && t.outs[vout];
@@ -156,6 +183,7 @@ export function makeTacArchive({ kv, network, dsha256, isTacit }) {
     const rec = { hex: toHex(d), h: height };
     if (typeof blockHash === 'string' && /^[0-9a-f]{64}$/i.test(blockHash)) rec.b = blockHash.toLowerCase();
     await kv.put(key(t.txid), JSON.stringify(rec));
+    cache.delete(key(t.txid));
     try { await indexTx(t.txid, d); } catch { /* the index is rebuilt from the archive by indexPage */ }
     return t.txid;
   }
@@ -170,7 +198,7 @@ export function makeTacArchive({ kv, network, dsha256, isTacit }) {
       for (const id of frontier) seen.add(id);
       const got = [];
       for (let i = 0; i < frontier.length; i += READ_CONCURRENCY) {
-        got.push(...await Promise.all(frontier.slice(i, i + READ_CONCURRENCY).map(async (id) => [id, await kv.get(key(id), 'json').catch(() => null)])));
+        got.push(...await Promise.all(frontier.slice(i, i + READ_CONCURRENCY).map(async (id) => [id, await recordAt(key(id))])));
       }
       const next = new Set();
       for (const [id, rec] of got) {
@@ -195,6 +223,7 @@ export function makeTacArchive({ kv, network, dsha256, isTacit }) {
     const rec = { hex: toHex(d), h: height };
     if (typeof blockHash === 'string' && /^[0-9a-f]{64}$/i.test(blockHash)) rec.b = blockHash.toLowerCase();
     await kv.put(fundKey(t.txid), JSON.stringify(rec));
+    cache.delete(fundKey(t.txid));
     return t.txid;
   }
 
@@ -210,7 +239,7 @@ export function makeTacArchive({ kv, network, dsha256, isTacit }) {
     }
     const ids = [...want].slice(0, cap), out = new Map();
     for (let i = 0; i < ids.length; i += READ_CONCURRENCY) {
-      const got = await Promise.all(ids.slice(i, i + READ_CONCURRENCY).map(async (id) => [id, await kv.get(fundKey(id), 'json').catch(() => null)]));
+      const got = await Promise.all(ids.slice(i, i + READ_CONCURRENCY).map(async (id) => [id, await recordAt(fundKey(id))]));
       for (const [id, rec] of got) if (rec && typeof rec.hex === 'string') out.set(id, rec);
     }
     return out;
@@ -259,5 +288,5 @@ export function makeTacArchive({ kv, network, dsha256, isTacit }) {
     return r;
   }
 
-  return { key, fundKey, keep, keepFunding, ancestry, fundingOf, catchUp, indexPage, notesAt };
+  return { key, fundKey, keep, keepFunding, ancestry, fundingOf, catchUp, indexPage, notesAt, cacheStats: () => ({ ...stats, held: cache.size }) };
 }
