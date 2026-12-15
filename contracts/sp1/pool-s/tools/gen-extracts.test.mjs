@@ -106,7 +106,7 @@ test('closure() reaches an item only through a name an entry or a reached item m
 const REQUIRED = [
   // bitcoin.rs
   'verify_witness_commitment', 'verify_header_chain', 'compute_txid', 'extract_inputs', 'extract_merkle_root',
-  'is_coinbase', 'extract_taproot_envelope', 'parse_burn_envelope', 'parse_cxfer_bound_envelope',
+  'is_coinbase', 'extract_taproot_envelope_keyed', 'parse_burn_envelope', 'parse_cxfer_bound_envelope',
   'parse_crossout_mint_envelope', 'note_spends_bind_outputs', 'output_p2tr_xonly', 'sha256_once', 'be_bytes_lte',
   // eth_reflection.rs
   'eth_crossout_imt',
