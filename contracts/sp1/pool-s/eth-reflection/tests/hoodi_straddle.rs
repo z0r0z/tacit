@@ -1,0 +1,113 @@
+//! Replays REAL Hoodi light-client data captured across the `gloas` fork (epoch 143,616 = slot 4,595,712, which is also the first
+//! slot of sync-committee period 561) through the guest's era verifier. Ignored by default: it needs the captured files.
+//!
+//!   HOODI_CAPTURE_DIR=<dir with out/*.json> cargo test --offline --test hoodi_straddle -- --ignored --nocapture
+//!
+//! For every captured finality update, in signature-slot order, it prints which era (if any) the update verifies under and checks it
+//! against the era the real chain was in when the committee signed (the signature domain is read from signature_slot - 1).
+
+use alloy_primitives::B256;
+use helios_consensus_core::types::{FinalityUpdate, LightClientHeader, LightClientStore, SyncCommittee, Update};
+use pool_s_eth_reflection_program::{BaseSchedule, ChainPins, Era, EraVerifier, Spec};
+use serde::de::DeserializeOwned;
+
+const FORK_EPOCH: u64 = 143_616;
+const BASE: BaseSchedule = [
+    (0, [0x10, 0, 0x09, 0x10]),
+    (0, [0x20, 0, 0x09, 0x10]),
+    (0, [0x30, 0, 0x09, 0x10]),
+    (0, [0x40, 0, 0x09, 0x10]),
+    (0, [0x50, 0, 0x09, 0x10]),
+    (2_048, [0x60, 0, 0x09, 0x10]),
+    (50_688, [0x70, 0, 0x09, 0x10]),
+];
+
+fn hex32(s: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = u8::from_str_radix(&s[2 + 2 * i..4 + 2 * i], 16).unwrap();
+    }
+    out
+}
+fn hoodi() -> ChainPins {
+    ChainPins {
+        genesis_validators_root: hex32("0x212f13fc4df078b6cb7db228f1c8307566dcecf900867401a92023d7ba99cb5f"),
+        base: BASE,
+        gloas_version: [0x80, 0, 0x09, 0x10], // the chain's own published GLOAS_FORK_VERSION (0x80000910)
+    }
+}
+fn read(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path:?}: {e}"))).unwrap()
+}
+fn data<T: DeserializeOwned>(path: &std::path::Path) -> T {
+    serde_json::from_value(read(path)["data"].clone()).unwrap_or_else(|e| panic!("{path:?}: {e}"))
+}
+fn store(committee: SyncCommittee<Spec>, slot: u64) -> LightClientStore<Spec> {
+    let mut header = LightClientHeader::default();
+    if let LightClientHeader::Bellatrix(h) = &mut header {
+        h.beacon.slot = slot;
+    }
+    LightClientStore { finalized_header: header.clone(), current_sync_committee: committee, optimistic_header: header, ..Default::default() }
+}
+fn real_era(sig_slot: u64) -> Era {
+    if (sig_slot - 1) / 32 >= FORK_EPOCH {
+        Era::Post
+    } else {
+        Era::Pre
+    }
+}
+
+#[test]
+#[ignore]
+fn captured_hoodi_data_straddling_the_fork_verifies_under_the_right_era() {
+    let dir = std::path::PathBuf::from(std::env::var("HOODI_CAPTURE_DIR").expect("set HOODI_CAPTURE_DIR")).join("out");
+    let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    // committees: period 560 from the fixture, period 561 from the `next_sync_committee` of the latest captured period-560 update
+    let c560: SyncCommittee<Spec> = serde_json::from_value(read(&fixtures.join("hoodi_committee_p560.json"))).unwrap();
+    let mut c561: Option<(u64, SyncCommittee<Spec>)> = None;
+    for f in files.iter().filter(|f| f.file_name().unwrap().to_string_lossy().starts_with("update_")) {
+        let u: Update<Spec> = data(f);
+        let att = u.attested_header().beacon().slot;
+        if att / 8192 == 560 && c561.as_ref().map_or(true, |(s, _)| att > *s) {
+            c561 = Some((att, u.next_sync_committee().clone()));
+        }
+    }
+    let c561 = c561.expect("no captured period-560 update: cannot build the period-561 committee").1;
+    let g = B256::from(hoodi().genesis_validators_root);
+
+    let mut ups: Vec<(u64, std::path::PathBuf, FinalityUpdate<Spec>)> = Vec::new();
+    for f in files.iter().filter(|f| f.file_name().unwrap().to_string_lossy().starts_with("finality_update_")) {
+        let u: FinalityUpdate<Spec> = data(f);
+        ups.push((*u.signature_slot(), f.clone(), u));
+    }
+    ups.sort_by_key(|(s, _, _)| *s);
+    assert!(!ups.is_empty(), "no captured finality updates");
+
+    let (mut pre_ok, mut post_ok, mut wrong, mut refused_post_window) = (0, 0, 0, 0);
+    let mut first_post_accept: Option<u64> = None;
+    let mut latched = EraVerifier::new(&hoodi());
+    println!("{:>9} {:>9} {:>6} {:>8}  result", "sig_slot", "fin_slot", "real", "ver");
+    for (sig, path, u) in &ups {
+        let committee = if sig / 8192 == 560 { c560.clone() } else { c561.clone() };
+        let st = store(committee, (sig / 8192) * 8192);
+        let want = real_era(*sig);
+        let fresh = EraVerifier::new(&hoodi()).verify_finality_update(u, *sig, &st, g);
+        let seq = latched.verify_finality_update(u, *sig, &st, g);
+        let ver = path.file_name().unwrap().to_string_lossy().rsplit('_').next().unwrap().trim_end_matches(".json").to_string();
+        println!("{:>9} {:>9} {:>6} {:>8}  fresh={:?} latched={:?}", sig, u.finalized_header().beacon().slot, format!("{want:?}"), ver, fresh, seq);
+        match (&fresh, want) {
+            (Ok(e), w) if *e == w => {
+                if w == Era::Pre { pre_ok += 1 } else { post_ok += 1; first_post_accept.get_or_insert(*sig); }
+            }
+            (Err(_), Era::Post) => refused_post_window += 1,
+            _ => wrong += 1,
+        }
+    }
+    println!("pre accepted as Pre: {pre_ok}; post accepted as Post: {post_ok}; post-fork refused: {refused_post_window}; WRONG: {wrong}");
+    if let Some(s) = first_post_accept {
+        println!("first post-fork update accepted at signature slot {s} = {} slots ({:.1} min) after the fork slot", s as i64 - (FORK_EPOCH * 32) as i64, (s as i64 - (FORK_EPOCH * 32) as i64) as f64 * 12.0 / 60.0);
+    }
+    assert_eq!(wrong, 0, "an update verified under the wrong era, or a pre-fork update was refused");
+}
