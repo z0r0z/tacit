@@ -1,0 +1,70 @@
+# Independent pass counts for the Praxis (txBTC) line, so a reviewer does not have to trust anyone's local log.
+# Foundry suites (no external libraries), the native Rust tests, and the self-contained JavaScript checks, on a clean checkout.
+name: praxis
+on:
+  push:
+    branches: [praxis-bls-signet]
+    paths:
+      - 'praxis/**'
+      - 'tests/praxis-*'
+      - '.github/workflows/praxis.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  forge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - name: Foundry suites
+        working-directory: praxis/sol
+        shell: bash
+        run: |
+          forge --version
+          forge test -vv 2>&1 | tee forge-test.log
+          test "${PIPESTATUS[0]}" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forge-test-log
+          path: praxis/sol/forge-test.log
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - name: tacit-praxis (all targets, locked)
+        working-directory: praxis
+        run: cargo test --locked 2>&1 | tee ../cargo-praxis.log
+        shell: bash
+      - name: praxis-gate-core (locked)
+        working-directory: praxis/gate/core
+        shell: bash
+        run: cargo test --locked 2>&1 | tee ../../../cargo-gate-core.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cargo-test-logs
+          path: |
+            cargo-praxis.log
+            cargo-gate-core.log
+  js:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: JavaScript checks
+        shell: bash
+        run: |
+          fail=0
+          for t in tests/praxis-tools.test.mjs tests/praxis-pool-checks.test.mjs; do
+            echo "== $t"
+            node "$t" || { echo "FAILED: $t"; fail=1; }
+          done
+          exit $fail
