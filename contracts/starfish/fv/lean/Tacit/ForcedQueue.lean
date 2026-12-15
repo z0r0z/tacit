@@ -28,7 +28,7 @@ def rangeFees (fee : Nat → Nat) (start : Nat) : Nat → List Nat
   | n + 1 => fee start :: rangeFees fee (start + 1) n
 
 /-- Positions the landing takes: `for (i = queueDone + skip; i < done; ++i) escrow += forcedFee(i)`
-(TacitBlocksV2.sol:1139-1143). -/
+(TacitBlocksV2.sol:1142-1146). -/
 def takenFees (fee : Nat → Nat) (queueDone skip done : Nat) : List Nat :=
   rangeFees fee (queueDone + skip) (done - (queueDone + skip))
 
@@ -118,7 +118,7 @@ theorem passed_over_escrow_stays {s t : State} {fee : Nat → Nat} {queueDone sk
   rw [passed_and_taken_partition fee queueDone skip done hskip, sum_append_nat] at covers
   exact ⟨ho, by omega⟩
 
-/-- `refundForced(i)`'s record test (TacitBlocksV2.sol:994-1006): a position before
+/-- `refundForced(i)`'s record test (TacitBlocksV2.sol:998-1010): a position before
 `queueDone`, at or past `queued`, or already without a fee is `NotPending`. -/
 def refundRecordOK (queueDone queued i fee : Nat) : Bool :=
   decide (queueDone ≤ i ∧ i < queued ∧ fee ≠ 0)

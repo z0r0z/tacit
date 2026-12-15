@@ -4,7 +4,7 @@ import Tacit.Block
 # Land admission order: the spend cap is checked before any proof is verified
 
 Source-directed projection of `TacitBlocksV2.land` at the 225f01baf core
-(TacitBlocksV2.sol:1027-1051). After the frozen and turn checks, `land` checks the proof
+(TacitBlocksV2.sol:1031-1054). After the frozen and turn checks, `land` checks the proof
 count, then `nSpends = lists.nullifiers.length <= MAX_SPENDS` (`TooManySpends(n)`), then
 `_admit` (public values, time, caps and queue guards), and only then runs the verifiers. A
 block that fails an earlier guard therefore costs no verification. A verifier that is
@@ -13,7 +13,7 @@ are inputs, not facts: no accepted-proof soundness is asserted.
 -/
 namespace Tacit.LandAdmission
 
-/-- `MAX_SPENDS` (TacitBlocksV2.sol:123): the most nullifiers a landed block may publish. The
+/-- `MAX_SPENDS` (TacitBlocksV2.sol:125): the most nullifiers a landed block may publish. The
 guest commits the nullifier list's own hash, so the count is what the block's proof attests. -/
 def maxSpends : Nat := 45
 

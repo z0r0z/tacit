@@ -39,9 +39,9 @@
     },
     {
       "repository": "z0r0z/tacit",
-      "commit": "225f01baf31f870580c2f6a4110f84f0c3dc2d66",
+      "commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
       "path": "contracts/starfish/src/TacitBlocksV2.sol",
-      "sha256": "3af820b22516cd582db5db78de6f5b7b12349ae5661591f501f7ce8428f6bb64",
+      "sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
       "role": "current source"
     },
     {

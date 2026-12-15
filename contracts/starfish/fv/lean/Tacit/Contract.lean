@@ -20,7 +20,7 @@ structure Book where
   withdrawn : Nat := 0
   exited : Nat := 0
   writtenOff : Nat := 0
-  /-- Cumulative `force` escrow ever posted (TacitBlocksV2.sol:935-966), in base
+  /-- Cumulative `force` escrow ever posted (TacitBlocksV2.sol:939-970), in base
       units. A side channel: this value enters `cash` but never `deposited`. -/
   forced : Nat := 0
   /-- Outstanding escrow not yet paid at land (`ForcedPaid`, lines 1137-1156) or
@@ -60,7 +60,7 @@ inductive Event where
   | reclaim (amount : Nat)
   | donate (amount : Nat)
   | freeze
-  /-- `force`'s own escrow payment (TacitBlocksV2.sol:935-966): `fee` whole value
+  /-- `force`'s own escrow payment (TacitBlocksV2.sol:939-970): `fee` whole value
       units, always paid in alongside the queued entry itself. -/
   | force (fee : Nat)
   /-- A landed block pays the escrow of every entry it took (not of those it passed over,
@@ -89,7 +89,7 @@ inductive Step : State → Event → State → Prop
       (enough : s.book.pending = n + rest) :
       Step s (.land n) { s with book := { s.book with
         pending := rest, chain := s.book.chain + n } }
-  /-- A landed deposit (TacitBlocksV2.sol:956-980): of its `taken + back`
+  /-- A landed deposit (TacitBlocksV2.sol:960-984): of its `taken + back`
       pending, the pool's `taken` (`Pool::cost`) moves to the chain and the
       `back` is credited to the refund address's `owed`, as an exit's payout. -/
   | landRefund (s : State) (taken back rest : Nat) (live : s.frozen = false)
@@ -123,13 +123,13 @@ inductive Step : State → Event → State → Prop
       Step s (.force fee) { s with book := { s.book with
         cash := s.book.cash + fee, escrow := s.book.escrow + fee,
         forced := s.book.forced + fee } }
-  /-- land's lump escrow payout (TacitBlocksV2.sol:1137-1156): credited like any
+  /-- land's lump escrow payout (TacitBlocksV2.sol:1140-1159): credited like any
       other exit, but drawn from `escrow`/backed by `forced`, not `pending`/`chain`. -/
   | escrowPay (s : State) (fee rest : Nat) (live : s.frozen = false)
       (enough : s.book.escrow = fee + rest) :
       Step s (.escrowPay fee) { s with book := { s.book with
         escrow := rest, owed := s.book.owed + fee, exited := s.book.exited + fee } }
-  /-- refundForced (TacitBlocksV2.sol:994-1006): only after the freeze, same
+  /-- refundForced (TacitBlocksV2.sol:998-1010): only after the freeze, same
       credit-into-owed shape as `escrowPay`, backed by `forced` the same way. -/
   | refundEscrow (s : State) (fee rest : Nat) (frozen : s.frozen = true)
       (enough : s.book.escrow = fee + rest) :
@@ -180,7 +180,7 @@ theorem paid_never_exceeds_deposits {s : State} (h : Reachable s) :
   unfold Accounting at ha
   omega
 
-/-- `force` (TacitBlocksV2.sol:906) and the land-time escrow payout `escrowPay`
+/-- `force` (TacitBlocksV2.sol:910) and the land-time escrow payout `escrowPay`
     (part of `land`, lines 1137-1156) both require the chain live. `refundEscrow`
     (`refundForced`, lines 994-1006) is the opposite: it requires the freeze, so it
     is deliberately absent here. -/

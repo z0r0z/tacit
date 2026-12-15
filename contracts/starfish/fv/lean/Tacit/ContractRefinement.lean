@@ -232,7 +232,7 @@ theorem withdraw_record_refines (s : Tacit.Contract.State) (records : List Nat)
 
 /-- Exact source freeze expression: max(balance-kept,0), capped by pool worth.
 `escrow` is the source's `(a == 0 ? uint256(forcedEscrow) * UNIT : 0)` term
-(TacitBlocksV2.sol:1330-1339, already in base units here): callers pass the
+(TacitBlocksV2.sol:1333-1342, already in base units here): callers pass the
 live escrow balance for the ETH instance and zero for every other asset, since
 only ETH ever carries a `force` escrow. Nat subtraction already saturates,
 including the source's balance≤kept branch. -/
@@ -439,7 +439,7 @@ def switchSupply (s : TacAccount) : Nat :=
 
 /-- Successful constructor creation is abstracted by its fixed fresh address.
 Actual token deployment and minting behavior are explicit external premises. The source
-(225f01baf, TacitBlocksV2.sol:735-753) refuses a chain already switched by
+(225f01baf, TacitBlocksV2.sol:739-757) refuses a chain already switched by
 `tacToken == SWITCHED_TAC` (`Switched`), and a creation that does not answer `SWITCHED_TAC`
 (`BadToken`); the model's `s.token = initialTac` is that once-only guard (see
 `not_switched_iff_initial`). The freeze guard is in `CurrencySolvency.Step.switchTac`. -/

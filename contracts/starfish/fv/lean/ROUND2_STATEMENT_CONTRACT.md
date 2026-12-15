@@ -50,7 +50,7 @@ Status: the mathematical encoding layer is closed for the stated field types, wi
 
 ## Model-scope finding: active currency across switchTac
 
-**Location:** `src/TacitBlocksV2.sol:643-650`; round-1 `Tacit/Contract.lean` cash/ghost accounting and generic `Step.other`.
+**Location:** `src/TacitBlocksV2.sol:647-654`; round-1 `Tacit/Contract.lean` cash/ghost accounting and generic `Step.other`.
 
 **Property that does not follow:** interpreting a TAC switch as `Step.other` while projecting `book.cash` to the balance of the currently active token.
 

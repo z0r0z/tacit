@@ -2070,6 +2070,12 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         l.nullifiers = nullifiers;
     }
 
+    /// A landing may have to take MAX_FORCED overdue entries of three keys each, so the key cap must hold them: raising MAX_FORCED
+    /// past MAX_SPENDS / 3 would make a landing that the rule obliges impossible.
+    function test_theKeyCapHoldsEveryEntryALandingMustTake() public view {
+        assertLe(3 * chain.MAX_FORCED(), chain.MAX_SPENDS(), "3 * MAX_FORCED <= MAX_SPENDS");
+    }
+
     function test_aBlockOverMaxSpendsIsRefused() public {
         (bytes memory w, TacitBlocksV2.Lists memory l) = _withNullifiers(chain.MAX_SPENDS() + 1);
         vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.TooManySpends.selector, chain.MAX_SPENDS() + 1));

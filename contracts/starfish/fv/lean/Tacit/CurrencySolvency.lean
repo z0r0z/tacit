@@ -31,7 +31,7 @@ structure State where
   chain : Nat := 0
   pending : Nat := 0
   owed : Nat := 0
-  /-- Outstanding `force` escrow (TacitBlocksV2.sol:251, `forcedEscrow`), in base
+  /-- Outstanding `force` escrow (TacitBlocksV2.sol:254, `forcedEscrow`), in base
       units. Real only for the ETH instance; every other asset's history simply
       never emits `.force`/`.escrowPay`/`.refundForced`, so this stays 0 there. -/
   escrow : Nat := 0
@@ -90,7 +90,7 @@ def donate (s : State) (n : Nat) : State :=
   put s s.token {s.books s.token with
     cash := activeCash s + n, donated := (s.books s.token).donated + n}
 
-/-- `force`'s own escrow payment (TacitBlocksV2.sol:935-966): `fee` whole value
+/-- `force`'s own escrow payment (TacitBlocksV2.sol:939-970): `fee` whole value
 units arrive as real `msg.value`, counted as `received` in the active token's
 cash book exactly like a deposit, and held in `escrow` until land or freeze. -/
 def force (s : State) (fee : Nat) : State :=
@@ -98,12 +98,12 @@ def force (s : State) (fee : Nat) : State :=
     cash := activeCash s + fee, received := (s.books s.token).received + fee}
     with escrow := s.escrow + fee}
 
-/-- land's lump escrow payout (TacitBlocksV2.sol:1137-1156): a credit into
+/-- land's lump escrow payout (TacitBlocksV2.sol:1140-1159): a credit into
 `owed`, drawn from `escrow`, exactly as `escrowPay` does in `Contract.lean`. -/
 def escrowPay (s : State) (fee : Nat) : State :=
   {s with escrow := s.escrow - fee, owed := s.owed + fee}
 
-/-- `refundForced` (TacitBlocksV2.sol:994-1006): the same credit-into-owed shape
+/-- `refundForced` (TacitBlocksV2.sol:998-1010): the same credit-into-owed shape
 as `escrowPay`, available only after the freeze. -/
 def refundForced (s : State) (fee : Nat) : State :=
   {s with escrow := s.escrow - fee, owed := s.owed + fee}
@@ -161,7 +161,7 @@ inductive Step (original replacement : Nat) : State → Event → State → Prop
       Step original replacement s (.escrowPay fee) (escrowPay s fee)
   | refundForced (s : State) (fee : Nat) (frozen : s.frozen = true) (funded : fee ≤ s.escrow) :
       Step original replacement s (.refundForced fee) (refundForced s fee)
-  /-- `live` is `switchTac`'s `if (frozen) revert Frozen()` (TacitBlocksV2.sol:745): never after the
+  /-- `live` is `switchTac`'s `if (frozen) revert Frozen()` (TacitBlocksV2.sol:749): never after the
       freeze, since an exodus is paid in the token the chain held when it froze.
       `different` is the constructor's `switched == tac` check (`BadToken`) and `initial`
       is `tacToken != SWITCHED_TAC` (`Switched`): the token is always one of the two.
@@ -261,7 +261,7 @@ theorem switch_preserves_old_book (s : State) (replacement : Nat)
   simp [switch, put, Ne.symm different]
 
 /-- `switchTac` never checks TAC's own escrow because TAC structurally never
-carries one: `force`'s escrow (TacitBlocksV2.sol:935-966) is ETH-only, so this
+carries one: `force`'s escrow (TacitBlocksV2.sol:939-970) is ETH-only, so this
 instance's `escrow` is always 0 by construction, not by an explicit source
 guard. The premise records that structural fact, matching `pending`'s role. -/
 theorem switch_exact_active_backing (s : State) (replacement : Nat)
@@ -288,7 +288,7 @@ theorem switch_cannot_repeat {original replacement : Nat} {s t u : State}
     | switchTac _ initial2 _ _ _ _ =>
       exact different initial2
 
-/-- `switchTac` is refused once the chain has frozen (TacitBlocksV2.sol:745, `Frozen`). -/
+/-- `switchTac` is refused once the chain has frozen (TacitBlocksV2.sol:749, `Frozen`). -/
 theorem no_switchTac_after_freeze {original replacement : Nat} {s t : State}
     (frozen : s.frozen = true) : ¬ Step original replacement s .switchTac t := by
   intro h

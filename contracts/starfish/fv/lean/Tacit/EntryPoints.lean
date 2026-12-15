@@ -38,16 +38,16 @@ def depositCall (s : State) (amount : Nat) (checkedGuards exactReceipt : Bool) :
   if s.frozen = false ∧ checkedGuards = true ∧ exactReceipt = true
   then some (deposit s amount) else none
 
-/-- `fee` is `msg.value / UNIT`, whole value units (TacitBlocksV2.sol:935-966). -/
+/-- `fee` is `msg.value / UNIT`, whole value units (TacitBlocksV2.sol:939-970). -/
 def forceCall (s : State) (fee : Nat) (checkedHeaderAndOwner : Bool) : Option State :=
   if s.frozen = false ∧ checkedHeaderAndOwner = true then some (force s fee) else none
 
-/-- `refundForced` (TacitBlocksV2.sol:994-1006): only after the freeze, and only
+/-- `refundForced` (TacitBlocksV2.sol:998-1010): only after the freeze, and only
 for an entry whose recorded fee is still outstanding. -/
 def refundForcedCall (s : State) (fee : Nat) (recordOK : Bool) : Option State :=
   if s.frozen = true ∧ recordOK = true ∧ fee ≤ s.escrow then some (refundForced s fee) else none
 
-/-- `switchTac` (TacitBlocksV2.sol:735-753): refused once switched (`Switched`), while a
+/-- `switchTac` (TacitBlocksV2.sol:739-757): refused once switched (`Switched`), while a
 TAC deposit is pending (`PendingTac`) and after the freeze (`Frozen`). `creationOK` is the
 successful creation of the token AND its address being `SWITCHED_TAC` (`BadToken`); the
 constructor's own `switched == tac` check (`BadToken`) is `replacement ≠ original`. -/
@@ -281,7 +281,7 @@ theorem land_failure_rolls_back (s : State) (cap expectedPool : Nat)
     atomic s (landCall s cap expectedPool deposits exits migrations checkedGuards) = s := by
   simp [h, atomic]
 
-/-- land's escrow summation (TacitBlocksV2.sol:1139-1143): the source sums the fee of every
+/-- land's escrow summation (TacitBlocksV2.sol:1142-1146): the source sums the fee of every
 queue entry the block TOOK (positions `queueDone + skip` up to `done`; the escrow of entries it
 passed over is not in the sum and stays in the chain, see `ForcedQueue`) into one lump then pays
 it once; folding `escrowPay` one entry at a time is the same total transfer, since each step
@@ -310,7 +310,7 @@ theorem pushMany_failure_rolls_back (s : State) (fees : List Nat)
     (h : pushMany s fees = none) : atomic s (pushMany s fees) = s := by
   simp [h, atomic]
 
-/-- The whole of `land` (TacitBlocksV2.sol:1027-1165): the deposit/exit/migration
+/-- The whole of `land` (TacitBlocksV2.sol:1031-1168): the deposit/exit/migration
 loop of `landCall`, then the one escrow payout for every entry the block took. -/
 def landPaidCall (s : State) (cap expectedPool : Nat) (deposits : List LandInput)
     (exits migrations feesTaken : List Nat) (checkedGuards : Bool) : Option State := do

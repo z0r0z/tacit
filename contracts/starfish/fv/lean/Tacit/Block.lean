@@ -230,7 +230,7 @@ def maxForced : Nat := 4
 
 /-- Contract queue guard, including the intentional MAX_FORCED work cap.
     `done` counts reached entries, including invalid/capped entries and skips.
-    Source: `_admit`, TacitBlocksV2.sol:1239 (`done - queueDone - skip < MAX_FORCED`).
+    Source: `_admit`, TacitBlocksV2.sol:1242 (`done - queueDone - skip < MAX_FORCED`).
     `dueAt` includes FORCE_DELAY. -/
 def queueAccepts (old done skipped queued judged : Nat) (dueAt : Nat → Nat) : Bool :=
   decide (old ≤ done ∧ done ≤ queued ∧ skipped ≤ done - old ∧

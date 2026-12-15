@@ -6,7 +6,7 @@ set_option maxRecDepth 700
 # N4: the 18-word public statement
 
 Faithful handwritten transcription of `block/src/lib.rs:146-190,751-851`
-and `src/TacitBlocksV2.sol:863-899,904-954,980-997` at
+and `src/TacitBlocksV2.sol:867-903,904-954,980-997` at
 d26310b301a38dbaf3d936671218566ec77bcf45. Words are unsigned big-endian
 integers; `encodeBytes` is the actual fixed-width byte layout. This is not
 an extraction of Rust or an EVM semantics. Seven list digests are fields:

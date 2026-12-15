@@ -207,7 +207,7 @@ theorem effectsArithmetic_priced (p : Block.Pool) (a : EffectArgs) (e : Effects)
       have h := Block.addFlow_priced hc (Block.addFlow_priced hp hf)
       simpa [effectFlow, returnedEffect, Block.addFlow] using h
 
-/-! ### Deposit cost and refund (lib.rs:1124-1127, TacitBlocksV2.sol:963-972) -/
+/-! ### Deposit cost and refund (lib.rs:1124-1127, TacitBlocksV2.sol:967-976) -/
 
 /-- The pool takes in `cost`; the depositor is refunded the rest, so nothing
 paid is lost or created: intake + refund = paidIn. -/

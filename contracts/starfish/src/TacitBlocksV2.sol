@@ -113,12 +113,15 @@ contract TacitBlocksV2 {
     ///         landing can read lets enough valid entries stop every landing until a pass-over. It is only a floor: a stronger prover reads
     ///         more per landing, and a queue deeper than the floor is read over several landings.
     uint256 public constant MAX_FORCED = 4;
-    /// @notice The most nullifiers (so spends) a landed block may publish, fixed at deployment: the guest commits
-    ///         `lists.nullifiers`'s own hash as a public value (`_listHash(2, ...)` against word 5), so this count is exactly what
-    ///         the block's proof attests to, not a claim `land` takes on faith. The real driver of the guest's own proving cost and
-    ///         work size is spends read, not deposits/exits/migrations (each already bounded by its own list or MAX_FORCED), so this
-    ///         is the one cap that keeps an operator's own prover-side batching choice (an off-chain config, not enforced anywhere
-    ///         else) from ever exceeding what the guest and its catalog of proof shapes were sized and tested for.
+    /// @notice The most keys a landed block may publish into the nullifier tree, fixed at deployment. The unit is keys, not spends: a
+    ///         spend carries one to three keys (up to two note inputs, plus its deposit's key), and the keys of the queue entries the
+    ///         block takes count too, so the cap is on `lists.nullifiers`, and every accepted spend carries at least one key, so
+    ///         spends are at most this many as well. The guest commits that list's hash as a public value (`_listHash(2, ...)` against
+    ///         word 5), so the count is exactly what the block's proof attests to, not a claim `land` takes on faith. It bounds what a
+    ///         block publishes and the key count the proof was sized and tested for (an operator's own batching choice, which nothing
+    ///         else on chain limits); it does not bound all prover work: an entry read and not taken, or a candidate whose proof is bad
+    ///         (one verification, no key), adds no key. A design rule ties it to MAX_FORCED: a landing may have to take MAX_FORCED
+    ///         overdue entries of three keys each, so 3 * MAX_FORCED must stay at most MAX_SPENDS (a test holds it).
     uint256 public constant MAX_SPENDS = 45;
     /// @notice The bounds of FORCE_DELAY. The contract takes a short one (a test chain, a replay of an older deployment's history); a
     ///         deployment that serves real blocks sets FORCE_DELAY + OVERDUE_SLACK at least TIME_WINDOW, so that an entry posted while a
@@ -401,6 +404,7 @@ contract TacitBlocksV2 {
     error NotYourTurn();
     error BadPublicValues();
     error BadProof(uint256 verifier);
+    /// @dev More keys than MAX_SPENDS in the nullifier list: the count is keys (a spend has one to three), whatever the name says.
     error TooManySpends(uint256 nullifiers);
     error NotOnTop();
     error WrongRelation();
@@ -1037,9 +1041,8 @@ contract TacitBlocksV2 {
             }
         }
         if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
-        // checked ahead of verification: the one list sized by an operator's own off-chain batching choice, not by another list's
-        // own length or MAX_FORCED, so this is the cap that keeps that choice inside what the guest and its proof shapes were sized
-        // and tested for (see MAX_SPENDS)
+        // checked ahead of verification, so a block over the cap costs no proof check: the keys published (see MAX_SPENDS; the error's
+        // name says spends, its unit is keys)
         uint256 nSpends = lists.nullifiers.length;
         if (nSpends > MAX_SPENDS) revert TooManySpends(nSpends);
         (bytes32[18] memory w, uint256 t, uint256 done, uint256 skip, bytes32 capsThen) = _admit(publicValues, backlog);
