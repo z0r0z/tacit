@@ -152,15 +152,24 @@ contract MockPraxisLocks {
     }
 }
 
-/// PraxisPool's book / deposit / redeem (praxis/sol/src/PraxisPool.sol) over MockPraxisLocks. `deposit` keeps the real
-/// signature; `height` stands in for the sats the payment carried.
+/// PraxisPool's pay-first deposit / redeem (praxis/sol/src/PraxisPool.sol) over MockPraxisLocks, with the same fields:
+/// `height` stands in for the sats the payment carried and `rawTx` is `abi.encode(to, ref, salt)`, the account and the
+/// 32-byte reference its OP_RETURN names (and anything else making the payment its own). The payment's id is
+/// `keccak256(abi.encode(keccak256(rawTx), vout))`, shown once; every payment mints `sats * UNIT_SCALE` to the account it
+/// names; `redeem` burns everything the lock minted (`mintedOn`), not `size`.
 contract MockPraxisPool {
     uint256 public constant UNIT_SCALE = 1e10;
     MockPraxisLocks public immutable locks;
     MockPraxisToken public immutable token;
     uint64 public immutable size;
-    mapping(bytes32 => address) public bookedBy;
-    mapping(bytes32 => uint256) public bookedAt;
+    struct Payment {
+        address to;
+        uint64 sats;
+        bytes32 ref;
+    }
+
+    mapping(bytes32 => Payment) public paymentOf;
+    mapping(bytes32 => uint256) public mintedOn;
 
     constructor(uint64 size_) {
         size = size_;
@@ -177,34 +186,43 @@ contract MockPraxisPool {
         return reserver == address(this);
     }
 
-    function book(bytes32 k) external {
-        require(_listed(k), "NotListed");
-        require(bookedBy[k] == address(0), "Taken");
-        bookedBy[k] = msg.sender;
-        bookedAt[k] = 1;
-    }
-
     function deposit(
         bytes32 k,
         bytes calldata,
         bytes calldata,
         uint256 height,
-        bytes calldata,
+        bytes calldata rawTx,
         bytes32[] calldata,
         uint256,
-        uint256
-    ) external {
-        address to = bookedBy[k];
-        require(to != address(0), "NotBooked");
-        locks.claim(k, uint64(height));
+        uint256 vout
+    ) external returns (bytes32) {
+        return _pay(k, height, rawTx, vout);
+    }
+
+    function _pay(bytes32 k, uint256 height, bytes memory rawTx, uint256 vout) internal returns (bytes32 paymentId) {
+        require(_listed(k), "NotListed");
+        (,,, bytes32 claimed, bytes32 redeemKey) = locks.locks(k);
+        require(redeemKey == 0, "AlreadyRedeemed");
+        (address to, bytes32 ref,) = abi.decode(rawTx, (address, bytes32, uint256));
+        paymentId = keccak256(abi.encode(keccak256(rawTx), vout));
+        require(paymentOf[paymentId].to == address(0), "AlreadyShown");
+        require(to != address(0), "NoMint");
         require(height >= size, "TooSmall");
-        token.mint(to, size * UNIT_SCALE);
+        paymentOf[paymentId] = Payment(to, uint64(height), ref);
+        // the first payment is the lock's claim; later ones add to what it minted
+        if (claimed == 0) locks.claim(k, uint64(height));
+        mintedOn[k] += height * UNIT_SCALE;
+        token.mint(to, height * UNIT_SCALE);
     }
 
     function redeem(bytes32 k, bytes32 redeemKey) external {
         require(_listed(k), "NotListed");
-        token.burn(msg.sender, size * UNIT_SCALE);
+        uint256 amount = mintedOn[k];
+        require(amount != 0, "NotPaid");
+        // a second redeem of one lock: PraxisLocks refuses the second key
+        token.burn(msg.sender, amount);
         locks.burn(k, redeemKey);
+        mintedOn[k] = 0;
     }
 }
 
