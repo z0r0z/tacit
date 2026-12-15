@@ -30,6 +30,7 @@ export function emptyStats(now) {
 export function feeOverMarket(q, dir) {
   if (!q || !q.mkt || !(big(q.mkt.num) > 0n) || !(big(q.mkt.den) > 0n)) return null;
   const num = big(q.mkt.num), den = big(q.mkt.den), btc = big(q.btcValue), eth = big(q.evmAmount);
+  if (btc <= 0n || eth <= 0n) return null;
   if (dir === 'fwd') return { sats: btc - (eth * den + num - 1n) / num };      // the sats taken, less what the ETH paid is worth (rounded up: never overstated)
   return { eth: eth - (btc * num + den - 1n) / den };                          // the ETH taken, less what the sats paid are worth
 }
@@ -104,8 +105,17 @@ export async function forwardEntry(rec, q, { txFee, relayFee }) {
   const amount = big(rec.offer && rec.offer.evm && rec.offer.evm.amount);
   if (rec.phase === 'done') {
     const f = feeOverMarket(q, 'fwd');
-    if (f) e.feeSats = f.sats > 0n ? f.sats : 0n;
-    for (const t of [...new Set([rec.takenBy, rec.take && rec.take.txid, ...(rec.takes || [])].filter(Boolean))]) { const fee = await txFee(t); if (fee != null) { e.costSats += big(fee); break; } }
+    if (!f) throw new Error('market quote unavailable');
+    e.feeSats = f.sats > 0n ? f.sats : 0n;
+    // Replacements are alternatives. Only one confirmed take paid a fee.
+    const takes = new Set([rec.takenBy, rec.take?.txid, ...(rec.takes || [])].filter(Boolean));
+    let fee;
+    for (const id of takes) {
+      fee = await txFee(id);
+      if (fee != null) break;
+    }
+    if (fee == null) throw new Error('take fee unavailable');
+    e.costSats = big(fee);
     if (rec.prepared) e.costEth += big(await relayFee());
   } else if (rec.phase === 'refunded') {
     if (rec.lock) e.costEth += big(await relayFee());          // the lock came back, less the relay's fee for the refund
@@ -117,9 +127,18 @@ export async function reverseEntry(rec, q, { txFee }) {
   if (!REV_END.has(rec.phase)) return null;
   const paid = rec.phase === 'done' || (rec.phase === 'counter-took' && rec.claimedAt);
   const e = { id: 'r:' + rec.id, dir: 'rev', end: paid ? 'done' : rec.phase === 'refunded' ? 'refunded' : 'lost', feeSats: 0n, feeEth: 0n, costSats: 0n, costEth: 0n, lossSats: 0n, lossEth: 0n };
-  for (const t of [rec.lock && rec.lock.commitTxid, rec.lock && rec.lock.txid, rec.refund && rec.refund.txid, rec.takeRefund && rec.takeRefund.txid].filter(Boolean)) { const fee = await txFee(t); if (fee != null) e.costSats += big(fee); }
-  if (paid) { const f = feeOverMarket(q, 'rev'); if (f) e.feeEth = f.eth > 0n ? f.eth : 0n; }
-  else if (e.end === 'lost') e.lossSats = big(rec.amount);
+  const costs = [rec.lock?.commitTxid, rec.lock?.txid, rec.refund?.txid, rec.takeRefund?.txid];
+  if (paid && !rec.lock?.txid) throw new Error('Bitcoin lock unavailable');
+  for (const id of new Set(costs.filter(Boolean))) {
+    const fee = await txFee(id);
+    if (fee == null) throw new Error('Bitcoin fee unavailable');
+    e.costSats += big(fee);
+  }
+  if (paid) {
+    const f = feeOverMarket(q, 'rev');
+    if (!f) throw new Error('market quote unavailable');
+    e.feeEth = f.eth > 0n ? f.eth : 0n;
+  } else if (e.end === 'lost') e.lossSats = big(rec.amount);
   return e;
 }
 

@@ -57,32 +57,47 @@ export function makeAutomation({ cfg, kv, rate, fwd, rev = null, fwdQuote, revQu
     if (!r) return 0;
     await seed();
     let n = 0;
-    const owe = !!(cfg.buyback.enabled && cur.above);
+    const terms = { rate: { num: String(r.num), den: String(r.den) }, owe: !!(cfg.buyback.enabled && cur.above) };
+    // A retry can straddle a restart, a price change or a move across the liquidity target.
+    function defer(id, error) {
+      st.deferred ||= {};
+      st.deferred[id] ||= terms;
+      fail('account', 'stats: a swap could not be counted yet', error);
+      return null;
+    }
     for (const rec of await fwd.list()) {
-      if (st.counted['f:' + rec.id]) continue;
-      const e = await forwardEntry(rec, rec.quoteId ? await fwdQuote(rec.quoteId).catch(() => null) : null, { txFee, relayFee }).catch((x) => { fail('account', 'stats: a swap could not be counted yet', x); return null; });
+      const id = 'f:' + rec.id;
+      if (st.counted[id]) continue;
+      const e = await forwardEntry(rec, rec.quoteId ? await fwdQuote(rec.quoteId).catch(() => null) : null, { txFee, relayFee }).catch((x) => defer(id, x));
       if (!e) continue;
-      addSwap(st, e, { rate: r, owe }); n++;
-      log({ level: 'info', msg: 'stats: a swap is counted', id: rec.id, dir: 'fwd', end: e.end, feeSats: String(e.feeSats), costSats: String(e.costSats), costEth: String(e.costEth), owed: owe });
+      const atClose = st.deferred?.[id] || terms;
+      addSwap(st, e, atClose); n++;
+      delete st.deferred?.[id];
+      log({ level: 'info', msg: 'stats: a swap is counted', id: rec.id, dir: 'fwd', end: e.end, feeSats: String(e.feeSats), costSats: String(e.costSats), costEth: String(e.costEth), owed: atClose.owe });
       if (e.end === 'lost') alert({ level: 'alert', msg: 'stats: a BTC -> ETH swap ended with nothing received for the ETH locked', id: rec.id, eth: String(e.lossEth) });
     }
     if (rev) for (const rec of await rev.list()) {
-      if (st.counted['r:' + rec.id]) continue;
-      const e = await reverseEntry(rec, rec.quoteId ? await revQuote(rec.quoteId).catch(() => null) : null, { txFee }).catch((x) => { fail('account', 'stats: a swap could not be counted yet', x); return null; });
+      const id = 'r:' + rec.id;
+      if (st.counted[id]) continue;
+      const e = await reverseEntry(rec, rec.quoteId ? await revQuote(rec.quoteId).catch(() => null) : null, { txFee }).catch((x) => defer(id, x));
       if (!e) continue;
-      addSwap(st, e, { rate: r, owe }); n++;
-      log({ level: 'info', msg: 'stats: a swap is counted', id: rec.id, dir: 'rev', end: e.end, feeEth: String(e.feeEth), costSats: String(e.costSats), owed: owe });
+      const atClose = st.deferred?.[id] || terms;
+      addSwap(st, e, atClose); n++;
+      delete st.deferred?.[id];
+      log({ level: 'info', msg: 'stats: a swap is counted', id: rec.id, dir: 'rev', end: e.end, feeEth: String(e.feeEth), costSats: String(e.costSats), owed: atClose.owe });
       if (e.end === 'lost') alert({ level: 'alert', msg: 'stats: an ETH -> BTC swap ended with its Bitcoin lock taken and no claim recorded', id: rec.id, sats: String(e.lossSats) });
     }
     // Both assets actually traversed by every finished swap. Quotes carry canonical amounts in both directions; unlike P&L, volume needs no historical market rate.
     let vol = 0;
     for (const [list, tag, ends] of [[await fwd.list(), 'f:', ['done']], [rev ? await rev.list() : [], 'r:', ['done']]]) {
       for (const rec of list) {
-        const c = st.counted[tag + rec.id];
-        if (c && ends.includes(rec.phase)) {
+        const id = tag + rec.id;
+        if ((st.counted[id] || st.deferred?.[id]) && ends.includes(rec.phase)) {
           const quote = rec.quoteId ? await (tag === 'f:' ? fwdQuote(rec.quoteId) : revQuote(rec.quoteId)).catch(() => null) : null;
+          // A temporary read failure must not make record.amount the permanent BTC volume.
+          if (rec.quoteId && st.counted[id] !== 'before' && !(big(quote?.btcValue) > 0n && big(quote?.evmAmount) > 0n)) continue;
           const eth = quote && quote.evmAmount != null ? quote.evmAmount : tag === 'f:' && rec.offer && rec.offer.evm ? rec.offer.evm.amount : null;
-          if (addVolume(st, { id: tag + rec.id, dir: tag === 'f:' ? 'fwd' : 'rev', sats: quote && quote.btcValue != null ? quote.btcValue : rec.amount, eth,
+          if (addVolume(st, { id, dir: tag === 'f:' ? 'fwd' : 'rev', sats: quote && quote.btcValue != null ? quote.btcValue : rec.amount, eth,
             quotedBtc: !!(quote && quote.btcValue != null), quotedEth: !!(quote && quote.evmAmount != null), at: Number(rec.created), secs: Number(rec.updated) - Number(rec.created) })) vol++;
         }
       }

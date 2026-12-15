@@ -294,6 +294,45 @@ test('the TAC bought: the provider\'s share of each buy, pro rata to its part of
 // ── the whole look ──
 const kvMem = () => { const m = new Map(); return { get: async (id) => (m.has(id) ? JSON.parse(m.get(id)) : null), put: async (r) => { m.set(r.id, JSON.stringify(r)); }, m }; };
 const autoCfg = (env = {}) => ({ recycle: recycleConfig({}, env), skew: skewConfig({}, env), notes: notesConfig({}, env), buyback: buybackConfig({}, env), target: targetConfig({}, env) });
+test('a late quote or miner fee leaves the net pending across a restart, in either direction', async () => {
+  for (const forward of [true, false]) for (const gap of ['quote', 'amount', 'reference', 'cost']) {
+    const kv = kvMem(), rows = [];
+    let ready = false;
+    const rate = { num: 32n, den: 1n };
+    const quote = async () => {
+      if (!ready && gap === 'quote') throw new Error('temporarily unavailable');
+      if (!ready && gap === 'amount') return { mkt: rate, btcValue: '1000000' };
+      return { btcValue: '1000000', evmAmount: forward ? '31968000' : '32032000', mkt: rate };
+    };
+    const start = () => makeAutomation({
+      kv, cfg: autoCfg({ FB_LP_BUYBACK: 'on' }), fwd: store(forward ? rows : []), rev: store(forward ? [] : rows),
+      fwdQuote: quote, revQuote: quote, rate: () => ready ? { num: 31n, den: 1n } : rate,
+      ethFree: async () => ready ? 0n : 1200000000n, btcSats: async () => 40000000n, feeAtMin: { fwd: 80, rev: 80 },
+      txFee: async (id) => id === T('x') || (id === T('t') && !ready && gap === 'cost') ? null : id === T('c') ? 0 : 700,
+    });
+    let a = start();
+    await a.tick();
+    rows.push({ id: 'one', phase: 'done', quoteId: 'q', amount: '17',
+      ...(forward ? { takes: [T('x'), T('t')] } : { lock: { commitTxid: T('c'), txid: T('t') } }) });
+    const original = rows[0];
+    if (gap === 'reference') rows[0] = { ...original, takes: [], lock: null };
+    await a.tick();
+    assert.equal(a.info().stats.swaps, 0);
+    assert.equal(a.info().stats.volumeSwaps, gap === 'cost' || gap === 'reference' ? 1 : 0);
+    assert.equal(a.info().buyback.owedEth, '0');
+    rows[0] = original;
+    ready = true;
+    a = start();
+    await a.tick(); await a.tick();
+    const s = a.info().stats;
+    assert.equal(s.swaps, 1); assert.equal(s.volumeSwaps, 1);
+    assert.equal(s.volumeSats, '1000000'); assert.equal(s.volumeEth, forward ? '31968000' : '32032000');
+    assert.equal(s.networkCostSats, '700');
+    // 1,000 sats of spread, less 700 sats of cost, at the original 32 units per sat.
+    assert.equal(s.netEth, '9600'); assert.equal(s.owedEth, '9600');
+  }
+});
+
 test('a look: swaps that ended before it began are not counted; then each new one is, the lean follows what is held, and /info carries it all', async () => {
   const fwd = [{ id: 'old', phase: 'done', quoteId: 'q0', amount: '17', takes: [], offer: { evm: { amount: '29000' } } }];
   const rev = [];
