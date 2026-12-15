@@ -23,7 +23,7 @@ export const CEREMONIES = {
   // pool, pool v2's keys (init-zkey's phase2-0, snarkjs's zkey new from the prepared ptau and transact.r1cs). Each base is the sha256 its
   // init prints (anyone re-derives it: verify-chain from 0); empty until the chain is started, and an empty pin credits nobody.
   wrap: { key: WRAP_KEY, base: { index: 0, sha256: '' } },
-  pool: { key: POOL_KEY, base: { index: 0, sha256: '' } },
+  pool: { key: POOL_KEY, base: { index: 0, sha256: '734cd47b32fe5dedaba29dea74479cfaafc617cc6f72e779f3fb5345404e9596' } },
 };
 
 export function addressOf(r) {
