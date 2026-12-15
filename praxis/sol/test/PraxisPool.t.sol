@@ -308,11 +308,17 @@ contract PraxisPoolTest {
     }
 
     /// the payment's neighbour in the block's tree: the first transaction, a coinbase
-    bytes32 constant SIBLING = keccak256("coinbase");
+    bytes constant COINBASE = hex"01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0451010151ffffffff0100f2052a01000000015100000000";
+    bytes32 immutable SIBLING = sha256(abi.encodePacked(sha256(COINBASE)));
 
-    function proofOne() internal pure returns (bytes32[] memory p) {
-        p = new bytes32[](1);
+    mapping(bytes32 => bytes32) internal madeTxid;
+
+    function proofOne(bytes memory raw) internal view returns (bytes memory) {
+        bytes32[] memory p = new bytes32[](1);
+        bytes32[] memory c = new bytes32[](1);
         p[0] = SIBLING;
+        c[0] = madeTxid[keccak256(raw)];
+        return abi.encode(p, COINBASE, c);
     }
 
     function txidOf(bytes memory raw) internal pure returns (bytes32) {
@@ -321,6 +327,7 @@ contract PraxisPoolTest {
 
     /// put `raw` in the block the relay vouches for, at index 1 beside the coinbase
     function show(bytes memory raw) internal {
+        madeTxid[keccak256(raw)] = sha256(abi.encodePacked(sha256(raw)));
         relay.set(sha256(abi.encodePacked(sha256(abi.encodePacked(SIBLING, txidOf(raw))))));
     }
 
@@ -330,7 +337,7 @@ contract PraxisPoolTest {
 
     /// show `raw` mined at `height`
     function sendAt(bytes32 key, bytes memory raw, uint256 height) internal {
-        pool.deposit(key, "", "", height, raw, proofOne(), 1, 0);
+        pool.deposit(key, "", "", height, raw, proofOne(raw), 1, 0);
     }
 
     function deposit(bytes32 key, bytes memory raw) internal {
@@ -375,7 +382,7 @@ contract PraxisPoolTest {
         show(raw);
         // anyone may send the proof, and it still mints to the account the payment names
         vm.prank(BOB);
-        bytes32 returned = pool.deposit(ONE, "", "", 1, raw, proofOne(), 1, 0);
+        bytes32 returned = pool.deposit(ONE, "", "", 1, raw, proofOne(raw), 1, 0);
         require(
             token.balanceOf(ALICE) == LOCKFUL && token.balanceOf(BOB) == 0 && token.totalSupply() == LOCKFUL, "minted"
         );
@@ -393,7 +400,7 @@ contract PraxisPoolTest {
         bytes memory hers = pays(ONE, SIZE, "her coin", ALICE);
         show(hers);
         vm.prank(BOB);
-        pool.deposit(ONE, "", "", 1, hers, proofOne(), 1, 0);
+        pool.deposit(ONE, "", "", 1, hers, proofOne(hers), 1, 0);
         require(token.balanceOf(BOB) == 0 && token.balanceOf(ALICE) == LOCKFUL, "hers");
         // a payment of his own mints for him, and costs him the coin
         fill(BOB, TWO);
@@ -426,7 +433,7 @@ contract PraxisPoolTest {
             hex"02000000", hex"01", inputOf("first"), hex"02", mintOutput(ALICE), lockOutput(ONE, SIZE), hex"00000000"
         );
         show(first);
-        pool.deposit(ONE, "", "", 1, first, proofOne(), 1, 1);
+        pool.deposit(ONE, "", "", 1, first, proofOne(first), 1, 1);
         require(token.balanceOf(ALICE) == LOCKFUL, "output 1 pays the lock");
     }
 
@@ -451,7 +458,7 @@ contract PraxisPoolTest {
         // only the pool shows a payment to its locks
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotReserver.selector);
-        locks.show(ONE, "", "", 1, raw, proofOne(), 1, 0);
+        locks.show(ONE, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
     /// a lock takes one payment: a second, of any account and of exactly `size`, mints nothing and uses nothing up
@@ -495,7 +502,7 @@ contract PraxisPoolTest {
         show(raw);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotReserver.selector);
-        locks.claim(ONE, "", "", 1, raw, proofOne(), 1, 0);
+        locks.claim(ONE, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
     function test_too_little_uses_nothing_up() public {
@@ -631,7 +638,7 @@ contract PraxisPoolTest {
         open.reserve(stray);
         bytes memory raw = pays(stray, SIZE, "coin", ALICE);
         show(raw);
-        open.claim(stray, "", "", 1, raw, proofOne(), 1, 0);
+        open.claim(stray, "", "", 1, raw, proofOne(raw), 1, 0);
         open.transfer(stray, address(pool));
         vm.prank(ALICE);
         vm.expectRevert(PraxisPool.NotListed.selector);
@@ -775,7 +782,7 @@ contract PraxisPoolTest {
         bytes memory raw = pays(ONE, SIZE, "coin", ALICE);
         show(raw);
         vm.expectRevert(PraxisLocks.BadTx.selector);
-        pool.deposit(ONE, "", "", 1, raw, new bytes32[](0), 0, 0);
+        pool.deposit(ONE, "", "", 1, raw, proofOne(raw), 0, 0);
         require(token.totalSupply() == 0, "nothing minted");
     }
 
@@ -790,7 +797,7 @@ contract PraxisPoolTest {
         open.reserve(ONE);
         show(raw);
         vm.expectRevert(PraxisLocks.BadTx.selector);
-        open.claim(ONE, "", "", 1, raw, proofOne(), 1, 0);
+        open.claim(ONE, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
     // ---- listing ----

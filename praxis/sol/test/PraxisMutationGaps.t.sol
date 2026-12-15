@@ -133,7 +133,8 @@ contract PraxisMutationGapsTest {
     uint256 constant HORIZON = 1_893_456_000; // 2030-01-01
     uint256 constant PER_DAY = 2;
     bytes32 constant NEW_KEY = 0x5560d779699793a271c114db0e356f47c25d778e3d3fd6587814c4c9340c98d3;
-    bytes32 constant SIBLING = keccak256("coinbase");
+    bytes constant COINBASE = hex"01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0451010151ffffffff0100f2052a01000000015100000000";
+    bytes32 immutable SIBLING = sha256(abi.encodePacked(sha256(COINBASE)));
 
     AnyBlock relay;
     PraxisLocks locks;
@@ -268,9 +269,14 @@ contract PraxisMutationGapsTest {
         );
     }
 
-    function proofOne() internal pure returns (bytes32[] memory p) {
-        p = new bytes32[](1);
+    mapping(bytes32 => bytes32) internal madeTxid;
+
+    function proofOne(bytes memory raw) internal view returns (bytes memory) {
+        bytes32[] memory p = new bytes32[](1);
+        bytes32[] memory c = new bytes32[](1);
         p[0] = SIBLING;
+        c[0] = madeTxid[keccak256(raw)];
+        return abi.encode(p, COINBASE, c);
     }
 
     function txidOf(bytes memory raw) internal pure returns (bytes32) {
@@ -279,12 +285,13 @@ contract PraxisMutationGapsTest {
 
     /// put `raw` in the block the relay vouches for, at index 1 beside the coinbase
     function show(bytes memory raw) internal {
+        madeTxid[keccak256(raw)] = sha256(abi.encodePacked(sha256(raw)));
         relay.set(sha256(abi.encodePacked(sha256(abi.encodePacked(SIBLING, txidOf(raw))))));
     }
 
     function deposit(bytes32 key, bytes memory raw) internal returns (bytes32) {
         show(raw);
-        return pool.deposit(key, "", "", 1, raw, proofOne(), 1, 0);
+        return pool.deposit(key, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
     function fill(address who, bytes32 key) internal {
@@ -420,7 +427,7 @@ contract PraxisMutationGapsTest {
         bytes memory raw = pays(nobody, SIZE, "coin", ALICE);
         show(raw);
         vm.expectRevert(PraxisPool.NotListed.selector);
-        pool.deposit(nobody, "", "", 1, raw, proofOne(), 1, 0);
+        pool.deposit(nobody, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
     function test_the_record_of_a_payment_keeps_what_it_paid() public {
@@ -439,10 +446,10 @@ contract PraxisMutationGapsTest {
             hex"02000000", hex"01", inputOf("both"), hex"03", lockOutput(key, SIZE), mintOutput(ALICE), lockOutput(key, SIZE), hex"00000000"
         );
         show(raw);
-        pool.deposit(key, "", "", 1, raw, proofOne(), 1, 0);
+        pool.deposit(key, "", "", 1, raw, proofOne(raw), 1, 0);
         uint256 count = pool.depositCount();
         vm.expectRevert(PraxisPool.AlreadyPaid.selector);
-        pool.deposit(key, "", "", 1, raw, proofOne(), 1, 2);
+        pool.deposit(key, "", "", 1, raw, proofOne(raw), 1, 2);
         require(!locks.shown(keccak256(abi.encode(txidOf(raw), uint256(2)))), "the second output was not taken");
         require(pool.depositCount() == count, "no place of the cap used");
         require(token.balanceOf(ALICE) == LOCKFUL && pool.mintedOn(key) == LOCKFUL, "one mints");
@@ -456,7 +463,7 @@ contract PraxisMutationGapsTest {
         );
         show(raw);
         vm.expectRevert(PraxisLocks.NoMint.selector);
-        pool.deposit(key, "", "", 1, raw, proofOne(), 1, 0);
+        pool.deposit(key, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
     /// `show` is for a lock the caller reserved; a reserver that never reserved a lock cannot show a payment to it
@@ -466,13 +473,13 @@ contract PraxisMutationGapsTest {
         bytes memory raw = pays(key, SIZE, "coin", ALICE);
         show(raw);
         vm.expectRevert(PraxisLocks.NotReserver.selector);
-        own.show(key, "", "", 1, raw, proofOne(), 1, 0);
+        own.show(key, "", "", 1, raw, proofOne(raw), 1, 0);
         own.reserve(key);
-        (bytes32 id, uint64 sats, address to,) = own.show(key, "", "", 1, raw, proofOne(), 1, 0);
+        (bytes32 id, uint64 sats, address to,) = own.show(key, "", "", 1, raw, proofOne(raw), 1, 0);
         require(id == keccak256(abi.encode(txidOf(raw), uint256(0))) && sats == SIZE && to == ALICE, "now it shows");
         vm.prank(BOB);
         vm.expectRevert(PraxisLocks.NotReserver.selector);
-        own.show(key, "", "", 1, raw, proofOne(), 1, 0);
+        own.show(key, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
 
@@ -492,7 +499,7 @@ contract PraxisMutationGapsTest {
             );
             show(raw);
             vm.expectRevert(PraxisLocks.NoMint.selector);
-            pool.deposit(key, "", "", 1, raw, proofOne(), 1, 0);
+            pool.deposit(key, "", "", 1, raw, proofOne(raw), 1, 0);
         }
     }
 
@@ -516,7 +523,7 @@ contract PraxisMutationGapsTest {
         bytes32 id = keccak256(abi.encode(txidOf(raw), uint256(0)));
         vm.expectEmit(true, true, false, true, address(pool));
         emit PraxisPool.Deposited(key, ALICE, id, SIZE, bytes32(0));
-        pool.deposit(key, "", "", 1, raw, proofOne(), 1, 0);
+        pool.deposit(key, "", "", 1, raw, proofOne(raw), 1, 0);
         vm.warp(block.timestamp + 3 days);
         vm.expectEmit(true, true, false, true, address(pool));
         emit PraxisPool.Redeemed(key, ALICE, NEW_KEY);
@@ -558,19 +565,26 @@ contract PraxisLocksMutationGapsTest {
         return abi.encodePacked(hex"02000000", inputCount, inputs, hex"01", le64(sats), hex"225120", key, hex"00000000");
     }
 
-    bytes32 constant SIBLING = keccak256("coinbase");
+    bytes constant COINBASE = hex"01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0451010151ffffffff0100f2052a01000000015100000000";
+    bytes32 immutable SIBLING = sha256(abi.encodePacked(sha256(COINBASE)));
 
-    function proofOne() internal pure returns (bytes32[] memory p) {
-        p = new bytes32[](1);
+    mapping(bytes32 => bytes32) internal madeTxid;
+
+    function proofOne(bytes memory raw) internal view returns (bytes memory) {
+        bytes32[] memory p = new bytes32[](1);
+        bytes32[] memory c = new bytes32[](1);
         p[0] = SIBLING;
+        c[0] = madeTxid[keccak256(raw)];
+        return abi.encode(p, COINBASE, c);
     }
 
-    function rootOf(bytes memory raw) internal pure returns (bytes32) {
+    function rootOf(bytes memory raw) internal view returns (bytes32) {
         return sha256(abi.encodePacked(sha256(abi.encodePacked(SIBLING, sha256(abi.encodePacked(sha256(raw)))))));
     }
 
     /// put `raw` in the block the relay vouches for, at index 1 beside the coinbase
     function show(bytes memory raw) internal {
+        madeTxid[keccak256(raw)] = sha256(abi.encodePacked(sha256(raw)));
         relay.set(rootOf(raw));
     }
 
@@ -582,7 +596,7 @@ contract PraxisLocksMutationGapsTest {
     function claim(PraxisLocks on, bytes32 key, bytes memory raw, uint256 vout) internal {
         show(raw);
         vm.prank(ALICE);
-        on.claim(key, "", "", 1, raw, proofOne(), 1, vout);
+        on.claim(key, "", "", 1, raw, proofOne(raw), 1, vout);
     }
 
     function satsOf(bytes32 key) internal view returns (uint64 sats) {
@@ -621,7 +635,7 @@ contract PraxisLocksMutationGapsTest {
         show(raw);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.BadTx.selector);
-        locks.claim(key, "", "", 1, raw, proofOne(), 1, 0);
+        locks.claim(key, "", "", 1, raw, proofOne(raw), 1, 0);
     }
 
     function test_the_output_must_be_a_34_byte_taproot_script() public {
@@ -634,7 +648,7 @@ contract PraxisLocksMutationGapsTest {
         show(longer);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotPaid.selector);
-        locks.claim(key, "", "", 1, longer, proofOne(), 1, 0);
+        locks.claim(key, "", "", 1, longer, proofOne(longer), 1, 0);
         // a taproot-looking script of another version: OP_0 PUSH32, a P2WSH output, is not a payment to the key
         bytes memory wsh = abi.encodePacked(
             hex"02000000", hex"01", input(hex"00", 0), hex"01", le64(10_000), hex"22", hex"0020", key, hex"00000000"
@@ -642,13 +656,13 @@ contract PraxisLocksMutationGapsTest {
         show(wsh);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotPaid.selector);
-        locks.claim(key, "", "", 1, wsh, proofOne(), 1, 0);
+        locks.claim(key, "", "", 1, wsh, proofOne(wsh), 1, 0);
         // an output past the last one
         bytes memory raw = build(hex"01", input(hex"00", 0), key, 10_000);
         show(raw);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotPaid.selector);
-        locks.claim(key, "", "", 1, raw, proofOne(), 1, 1);
+        locks.claim(key, "", "", 1, raw, proofOne(raw), 1, 1);
         claim(locks, key, raw, 0);
         require(satsOf(key) == 10_000, "the exact one");
     }
@@ -659,10 +673,10 @@ contract PraxisLocksMutationGapsTest {
         relay.set(bytes32(uint256(1)));
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.BadTx.selector);
-        locks.claim(key, "", "", 1, new bytes(64), proofOne(), 1, 0);
+        locks.claim(key, "", "", 1, new bytes(64), proofOne(new bytes(64)), 1, 0);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.NotInBlock.selector);
-        locks.claim(key, "", "", 1, new bytes(65), proofOne(), 1, 0);
+        locks.claim(key, "", "", 1, new bytes(65), proofOne(new bytes(65)), 1, 0);
     }
 
     // ---- depth and wait ----
@@ -685,10 +699,10 @@ contract PraxisLocksMutationGapsTest {
         vm.roll(109);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.TooSoon.selector);
-        slow.claim(key, "", headers, 1, raw, proofOne(), 1, 0);
+        slow.claim(key, "", headers, 1, raw, proofOne(raw), 1, 0);
         vm.roll(110);
         vm.prank(ALICE);
-        slow.claim(key, "", headers, 1, raw, proofOne(), 1, 0);
+        slow.claim(key, "", headers, 1, raw, proofOne(raw), 1, 0);
         (, uint64 sats,,,) = slow.locks(key);
         require(sats == 10_000, "claimed once it waited");
     }
@@ -706,7 +720,7 @@ contract PraxisLocksMutationGapsTest {
         vm.roll(10_000);
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.TooSoon.selector);
-        slow.claim(key, "", headers, 1, raw, proofOne(), 1, 0);
+        slow.claim(key, "", headers, 1, raw, proofOne(raw), 1, 0);
     }
 
     function test_headers_are_noted_whole_or_not_at_all() public {
@@ -753,9 +767,10 @@ contract PraxisLocksMutationGapsTest {
         bytes32 key = keccak256("extend");
         reserve(on, key);
         bytes memory raw = build(hex"01", input(hex"00", 0), key, 10_000);
+        show(raw);
         rec.set(rootOf(raw));
         vm.prank(ALICE);
-        on.claim(key, hex"aa55", hex"0102", 1, raw, proofOne(), 1, 0);
+        on.claim(key, hex"aa55", hex"0102", 1, raw, proofOne(raw), 1, 0);
         require(rec.advanced() == 1 && rec.lastAdvance() == keccak256(hex"aa55"), "advanced with the new headers");
     }
 
@@ -787,7 +802,7 @@ contract PraxisLocksMutationGapsTest {
         vm.expectEmit(true, true, false, true, address(locks));
         emit PraxisLocks.Claimed(key, ALICE, 10_000, sha256(abi.encodePacked(sha256(raw))), 1);
         vm.prank(ALICE);
-        locks.claim(key, "", "", 1, raw, proofOne(), 1, 0);
+        locks.claim(key, "", "", 1, raw, proofOne(raw), 1, 0);
 
         vm.expectEmit(true, true, true, true, address(locks));
         emit PraxisLocks.Transferred(key, ALICE, BOB);

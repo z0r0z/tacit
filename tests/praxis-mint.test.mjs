@@ -148,6 +148,7 @@ const spv = (tip) => ({
   hashAt: async (height) => height.toString(16).padStart(64, '0'),
   headers: async (from, to) => '00'.repeat(80 * Math.max(0, to - from + 1)),
   tx: async () => ({ status: { confirmed: true, block_height: 100 }, vout: [{ scriptpubkey: '5120' + KEY, value: 10000 }] }),
+  coinbaseTxid: async () => 'cb',
   merkleProof: async () => ({ block_height: 100, merkle: [], pos: 0 }),
   rawTx: async () => '02000000' + '00'.repeat(60),
 });

@@ -390,7 +390,7 @@ contract PraxisPool {
         bytes calldata headers,
         uint256 height,
         bytes calldata rawTx,
-        bytes32[] calldata proof,
+        bytes calldata proof,
         uint256 index,
         uint256 vout
     ) external returns (bytes32 paymentId) {

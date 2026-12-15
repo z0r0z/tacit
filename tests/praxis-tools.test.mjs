@@ -100,7 +100,8 @@ await test('the payment proven is the largest output to the lock', async () => {
   const chain = {
     ...chainOf(101),
     tx: async () => ({ status: { confirmed: true, block_height: 100 }, vout: [{ scriptpubkey: script, value: 600 }, { scriptpubkey: '00', value: 90000 }, { scriptpubkey: script, value: 10000 }] }),
-    merkleProof: async () => ({ block_height: 100, merkle: [], pos: 0 }),
+    coinbaseTxid: async () => 'cb',
+  merkleProof: async () => ({ block_height: 100, merkle: [], pos: 0 }),
     rawTx: async () => '02000000' + '00'.repeat(60),
   };
   const plan = await claimPlan({ chain, relay: relayAt(101, 101), txid: 'x', outputKey: KEY });

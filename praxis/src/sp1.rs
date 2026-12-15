@@ -2,6 +2,7 @@
 //! them, and the five public inputs from the proof's JSON
 use crate::g16_bls::{Proof, Vk};
 use ark_bls12_381::{Fq, Fq2, Fr, G1Affine, G2Affine};
+use ark_ff::PrimeField;
 use std::str::FromStr;
 
 fn fq(s: &str) -> Fq {
@@ -63,9 +64,39 @@ pub fn public_from_json(json: &str) -> Vec<Fr> {
         .map(|x| {
             let x = x.trim().trim_matches('"');
             assert!(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()), "public input is not a decimal number: {x:?}");
-            Fr::from_str(x).unwrap_or_else(|_| panic!("public input is not a field element: {x}"))
+            let f = Fr::from_str(x).unwrap_or_else(|_| panic!("public input is not a field element: {x}"));
+            assert!(f.into_bigint().to_string() == x, "public input is not canonical: {x}");
+            f
         })
         .collect();
     assert_eq!(inputs.len(), 5, "SP1's verifier has five public inputs");
     inputs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::public_from_json;
+    const R: &str = "52435875175126190479447740508185965837690552500527637822603658699938581184513";
+
+    fn json(first: &str) -> String {
+        format!("{{\"public_inputs\": [\"{first}\", \"1\", \"2\", \"3\", \"4\"]}}")
+    }
+
+    #[test]
+    fn a_canonical_input_is_read() {
+        assert_eq!(public_from_json(&json("25")).len(), 5);
+        assert_eq!(public_from_json(&json("0")).len(), 5);
+    }
+
+    #[test]
+    #[should_panic]
+    fn input_case_one() {
+        public_from_json(&json(R));
+    }
+
+    #[test]
+    #[should_panic]
+    fn input_case_two() {
+        public_from_json(&json("52435875175126190479447740508185965837690552500527637822603658699938581184538"));
+    }
 }

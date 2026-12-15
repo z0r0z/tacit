@@ -170,7 +170,8 @@ contract PraxisLocks {
     /// `CONFIRMATIONS`-th block on the payment's must have been noted at least `DELAY` Ethereum blocks ago.
     /// @param height of the payment's block
     /// @param rawTx the payment without witness data
-    /// @param proof merkle path from the txid, internal byte order
+    /// @param proof `abi.encode(bytes32[] path, bytes coinbase, bytes32[] coinbasePath)`: the merkle path from the txid, the
+    /// block's coinbase without witness data, and the merkle path from the coinbase's txid (internal byte order)
     /// @param index of the payment in its block
     /// @param vout the output that pays the lock
     function claim(
@@ -179,7 +180,7 @@ contract PraxisLocks {
         bytes calldata headers,
         uint256 height,
         bytes calldata rawTx,
-        bytes32[] calldata proof,
+        bytes calldata proof,
         uint256 index,
         uint256 vout
     ) external {
@@ -209,7 +210,7 @@ contract PraxisLocks {
         bytes calldata headers,
         uint256 height,
         bytes calldata rawTx,
-        bytes32[] calldata proof,
+        bytes calldata proof,
         uint256 index,
         uint256 vout
     ) external returns (bytes32 paymentId, uint64 sats, address to, bytes32 ref) {
@@ -230,7 +231,7 @@ contract PraxisLocks {
         bytes calldata headers,
         uint256 height,
         bytes calldata rawTx,
-        bytes32[] calldata proof,
+        bytes calldata proof,
         uint256 index
     ) private returns (bytes32 txid) {
         if (newHeaders.length != 0) relay.advanceTip(newHeaders);
@@ -243,8 +244,25 @@ contract PraxisLocks {
         // an inner node of the tree is 64 bytes and must not pass for a transaction, and the first transaction of a block
         // is its coinbase, which pays no one a lock's coin
         if (rawTx.length <= 64 || index == 0) revert BadTx();
+        (bytes32[] memory path, bytes memory coinbase, bytes32[] memory coinbasePath) =
+            abi.decode(proof, (bytes32[], bytes, bytes32[]));
+        // the proof carries the block's coinbase and its path as well
+        if (!_isCoinbase(coinbase)) revert BadTx();
+        if (coinbasePath.length != path.length || _climb(_hash(coinbase), coinbasePath, 0) != root) revert NotInBlock();
         txid = _hash(rawTx);
-        if (_climb(txid, proof, index) != root) revert NotInBlock();
+        if (_climb(txid, path, index) != root) revert NotInBlock();
+    }
+
+    /// the shape of a coinbase
+    function _isCoinbase(bytes memory t) private pure returns (bool) {
+        if (t.length <= 64 || t[4] != 0x01) return false;
+        bytes32 prevHash;
+        bytes32 prevIndex;
+        assembly ("memory-safe") {
+            prevHash := mload(add(t, 37))
+            prevIndex := mload(add(t, 69))
+        }
+        return prevHash == 0 && bytes4(prevIndex) == 0xffffffff;
     }
 
     function transfer(bytes32 outputKey, address to) external {
@@ -272,7 +290,7 @@ contract PraxisLocks {
     }
 
     /// the merkle root over `node` at position `index`
-    function _climb(bytes32 node, bytes32[] calldata proof, uint256 index) private pure returns (bytes32) {
+    function _climb(bytes32 node, bytes32[] memory proof, uint256 index) private pure returns (bytes32) {
         for (uint256 i; i < proof.length; ++i) {
             node = _hash(index & 1 == 0 ? abi.encodePacked(node, proof[i]) : abi.encodePacked(proof[i], node));
             index >>= 1;

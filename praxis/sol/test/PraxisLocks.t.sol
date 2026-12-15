@@ -98,13 +98,46 @@ contract PraxisLocksTest {
         p[7] = 0xd261ba8c14e5a6538d5c1e8773151e5d305db22eae7f43f63ab6136fdf5e61c6;
     }
 
+    /// the same block's coinbase, without its witness, and its path
+    bytes constant COINBASE = hex"02000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0f031217050a2f7369676e65743a332ffeffffff02640c1295000000001600141ebfbc64c4d28f44c7afac95df51b1281986e6de0000000000000000776a24aa21a9ed7654546d7b6e03f666e4358fa34b0a33d595804c4703d38bc300b9d0c3f1ae844c4fecc7daa24900473044022063888861e974ad52fa55f2d4b237ef7f9dbd05048612b74c9792c2ab1e13b86c02204e5d35c0dbdf9cd1465e2fcc1f685e0c68494588806cbed60c5162954f4b045c010011170500";
+
+    function coinbasePath() internal pure returns (bytes32[] memory p) {
+        p = new bytes32[](8);
+        p[0] = 0xe5fc07758e1114e3a51d44792da891fa5cda3d33cc755e442ff8fb0d987b20e6;
+        p[1] = 0x284fc1a5e47e659df7f4eeb80fab73d565d999ccf56d290d1e1d0c43e7b982ea;
+        p[2] = 0xde7619114b0a8dd16ce3d3c7ab99b249e1eef40857904905c330c731a4591052;
+        p[3] = 0x26a52e6c03be0b42703f46da713b76799a734182d8e23ac42a49ba5853366109;
+        p[4] = 0x3f256f42728bd7631b6a1646172d7660f57bde3b92f6fd148f28524822e15c27;
+        p[5] = 0x1408c543bd2c702e2b379b549607bdcd5c7ef544f900934fef9aa8d0d85313c2;
+        p[6] = 0xb2b512766a34847f5ae3768fbc6ff3e8f8b84acc7fda9fadd5ff46a8b4df8125;
+        p[7] = 0xd261ba8c14e5a6538d5c1e8773151e5d305db22eae7f43f63ab6136fdf5e61c6;
+    }
+
+    function proof() internal pure returns (bytes memory) {
+        return abi.encode(path(), COINBASE, coinbasePath());
+    }
+
+    function test_the_coinbase_must_be_the_blocks_own() public {
+        reserve(ALICE, KEY);
+        bytes memory other = COINBASE;
+        other[other.length - 1] = 0x01;
+        bytes memory bad = abi.encode(path(), other, coinbasePath());
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.NotInBlock.selector);
+        locks.claim(KEY, "", "", HEIGHT, TX, bad, INDEX, VOUT);
+        bad = abi.encode(path(), TX, coinbasePath());
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.BadTx.selector);
+        locks.claim(KEY, "", "", HEIGHT, TX, bad, INDEX, VOUT);
+    }
+
     function reserve(address who, bytes32 key) internal {
         vm.prank(who);
         locks.reserve(key);
     }
 
     function claim(bytes32 key, bytes memory raw, uint256 index, uint256 vout) internal {
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         vm.prank(ALICE);
         locks.claim(key, "", "", HEIGHT, raw, p, index, vout);
     }
@@ -124,7 +157,7 @@ contract PraxisLocksTest {
 
     function test_nobody_else_claims_a_reserved_lock() public {
         reserve(ALICE, KEY);
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         vm.prank(BOB);
         vm.expectRevert(PraxisLocks.NotReserver.selector);
         locks.claim(KEY, "", "", HEIGHT, TX, p, INDEX, VOUT);
@@ -135,7 +168,7 @@ contract PraxisLocksTest {
 
     function test_headers_extend_the_relay_first() public {
         reserve(ALICE, KEY);
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         vm.prank(ALICE);
         locks.claim(KEY, hex"00", "", HEIGHT, TX, p, INDEX, VOUT);
         require(relay.advanced() == 1, "advance");
@@ -157,7 +190,7 @@ contract PraxisLocksTest {
         bytes memory headers = twoHeaders();
         vm.prank(ALICE);
         slow.reserve(KEY);
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         // headers the relay does not hold are not noted
         vm.expectRevert();
         slow.note(headers, HEIGHT);
@@ -204,7 +237,7 @@ contract PraxisLocksTest {
         // DELAY blocks pass; the fork then overtakes, in the claim that brings its headers
         vm.roll(110);
         relay.setOffChain(hashOf(secondOf(fork)), false);
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.TooSoon.selector);
         slow.claim(KEY, "", fork, HEIGHT, TX, p, INDEX, VOUT);
@@ -215,7 +248,7 @@ contract PraxisLocksTest {
         bytes memory fork = twoHeaders();
         vm.prank(ALICE);
         slow.reserve(KEY);
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         // the relay follows the fork, and the fork's headers are noted
         vm.roll(100);
         slow.advance(fork, HEIGHT);
@@ -252,7 +285,7 @@ contract PraxisLocksTest {
         bytes memory fork = twoHeaders();
         vm.prank(ALICE);
         slow.reserve(KEY);
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         vm.roll(100);
         slow.advance(fork, HEIGHT);
         bytes32 forkTip = hashOf(secondOf(fork));
@@ -310,7 +343,7 @@ contract PraxisLocksTest {
     /// the coinbase is the first transaction of a block; it pays no one a lock's coin
     function test_a_coinbase_is_not_a_payment() public {
         reserve(ALICE, KEY);
-        bytes32[] memory p = path();
+        bytes memory p = proof();
         vm.prank(ALICE);
         vm.expectRevert(PraxisLocks.BadTx.selector);
         locks.claim(KEY, "", "", HEIGHT, TX, p, 0, VOUT);

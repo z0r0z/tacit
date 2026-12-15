@@ -2,11 +2,11 @@
 // The page and tools/praxis-gate.mjs both use this.
 
 export const SELECTOR = {
-  claim: '34a7e1c1', reserve: '432ced04', burn: 'd0f52984', transfer: '79ce9fac', publish: '3831694a',
+  claim: 'cd6847e6', reserve: '432ced04', burn: 'd0f52984', transfer: '79ce9fac', publish: '3831694a',
   locks: 'ed5e8437', advanceTip: 'b09e9e05', tipHeight: '1fd4827a', tip: '2755cd2d', blockHeight: '59a53331',
   initTestnetGenesis: 'adb2360e',
   // PraxisPool
-  book: '67cdfcaa', bookedBy: '8a1964b5', deposit: '197e9c95', redeem: 'b31597ad', poolLocks: 'f557ab03', size: '949d225d',
+  book: '67cdfcaa', bookedBy: '8a1964b5', deposit: '21690346', redeem: 'b31597ad', poolLocks: 'f557ab03', size: '949d225d',
   totalSupply: '18160ddd', balanceOf: '70a08231', relay: 'b59589d1',
   // the open-listing pool (praxis/DESIGN-open-listing.md): makers share, anyone lists by seed
   share: '8f765dbe', listSeed: 'eb8f70fb', header: '24e3047b', gateValues: '0bacc524', gateDigest: 'ef43d3b5', proofNonce: '003caae5',
@@ -72,9 +72,12 @@ export const burnData = (outputKey, redeemKey) => encodeCall(SELECTOR.burn, [['b
 export const advanceData = (headers) => encodeCall(SELECTOR.advanceTip, [['bytes', headers]]);
 export const publishData = ({ outputKey, header, shares, uri }) =>
   encodeCall(SELECTOR.publish, [['bytes32', outputKey], ['bytes', header], ['bytes', shares], ['string', uri]]);
+/** `abi.encode(bytes32[] path, bytes coinbase, bytes32[] coinbasePath)`: what a claim or a deposit takes as its proof */
+export const proofBytes = (c) =>
+  encodeCall('', [['bytes32[]', c.proof], ['bytes', c.coinbase], ['bytes32[]', c.coinbaseProof]]).slice(2);
 const shown = (selector, c) => encodeCall(selector, [
   ['bytes32', c.outputKey], ['bytes', c.newHeaders], ['bytes', c.headers], ['uint', c.height],
-  ['bytes', c.rawTx], ['bytes32[]', c.proof], ['uint', c.index], ['uint', c.vout],
+  ['bytes', c.rawTx], ['bytes', proofBytes(c)], ['uint', c.index], ['uint', c.vout],
 ]);
 export const claimData = (c) => shown(SELECTOR.claim, c);
 // the pool takes the same proof of a payment
@@ -157,6 +160,7 @@ export function esplora(base, fetchImpl = (...a) => fetch(...a)) {
     tx: (txid) => json(`/tx/${txid}`),
     rawTx: (txid) => text(`/tx/${txid}/hex`),
     merkleProof: (txid) => json(`/tx/${txid}/merkle-proof`),
+    coinbaseTxid: async (height) => text(`/block/${await hashAt(height)}/txid/0`),
     outspend: (txid, vout) => json(`/tx/${txid}/outspend/${vout}`),
     address: (a) => json(`/address/${a}`),
     utxos: (a) => json(`/address/${a}/utxo`),
@@ -241,6 +245,10 @@ export async function claimPlan({ chain, relay, txid, outputKey, confirmations =
 
   const proof = await chain.merkleProof(txid);
   if (proof.block_height !== height) throw new Error('the payment moved to another block, try again');
+  // the block's coinbase and its path
+  const coinbaseTxid = await chain.coinbaseTxid(height);
+  const coinbaseProof = await chain.merkleProof(coinbaseTxid);
+  if (coinbaseProof.block_height !== height || coinbaseProof.pos !== 0) throw new Error('the payment moved to another block, try again');
   return {
     advances: advances.slice(0, -1),
     // the height of the first header of the first batch, and the batch size: the locks contract notes headers by height
@@ -253,6 +261,8 @@ export async function claimPlan({ chain, relay, txid, outputKey, confirmations =
       height,
       rawTx: stripWitness(await chain.rawTx(txid)),
       proof: proof.merkle.map(reverseHex),
+      coinbase: stripWitness(await chain.rawTx(coinbaseTxid)),
+      coinbaseProof: coinbaseProof.merkle.map(reverseHex),
       index: proof.pos,
       vout,
     },
