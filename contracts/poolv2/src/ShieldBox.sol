@@ -142,11 +142,13 @@ contract ShieldBoxes {
     /// @notice Sends all of `token` (address(0) = ETH) in the intent's box to its refund address.
     function refund(Intent calldata i, address token) external returns (uint256 amount) {
         if (_running) revert Busy();
+        _running = true; // a token's transfer hook cannot re-enter `complete` or `refund` while the box is being emptied
         if (msg.sender != i.refund && block.timestamp <= i.deadline) revert NotYet();
         ShieldBox box = _box(i);
         amount = token == address(0) ? address(box).balance : token.balanceOf(address(box));
         if (amount != 0) box.move(token, i.refund, amount);
         emit Refunded(address(box), token, i.refund, amount);
+        _running = false;
     }
 
     function _salt(Intent calldata i) internal pure returns (bytes32) {

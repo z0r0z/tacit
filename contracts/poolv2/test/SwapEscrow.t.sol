@@ -170,6 +170,17 @@ contract SwapEscrowTest is Test {
         assertFalse(pool.spent(11));
     }
 
+    /// A lock of zero units could never settle (the pool refuses a zero-unit shield), so it would sit owed forever.
+    function test_aZeroUnitLockIsRefused() public {
+        SwapEscrow.Terms memory s = _terms();
+        s.units = 0;
+        ShieldedPoolV2.Transaction memory t = _tx(11, s);
+        assertEq(t.exit, 0);
+        vm.expectRevert(SwapEscrow.BadTerms.selector);
+        escrow.lock(t);
+        assertFalse(pool.spent(11));
+    }
+
     // ─────────── the degenerate secret ───────────
 
     /// t = −Gx⁻¹ mod N: with z = 1 the ecrecover input s = t·Gx + 1 is 0, which ecrecover refuses.
