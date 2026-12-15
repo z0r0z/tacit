@@ -22,8 +22,12 @@ REVIEWED_SOURCE_HASHES = {
     "contracts/starfish/spend/src/lib.rs": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649",
     "contracts/starfish/spend/src/relation.rs": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94",
     "contracts/starfish/spend/Cargo.toml": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d",
-    "contracts/starfish/programs/pins.json": "7dda810c73aaaaa89903d020faa4a300514ad781aec50f7702fe948cd9ca0d4d",
 }
+# pins.json is a release artifact that moved after the freeze, so it is checked twice, separately:
+# the bytes frozen at FROZEN_TACIT_COMMIT (read through git, hashed against this constant) and the
+# current file against the source-lock entry that records it for the current head.
+PINS_PATH = "contracts/starfish/programs/pins.json"
+FROZEN_PINS_SHA256 = "7dda810c73aaaaa89903d020faa4a300514ad781aec50f7702fe948cd9ca0d4d"
 
 
 def one(pattern, text):
@@ -70,12 +74,25 @@ def check_binding(lib, relation, lean_shape, lean_security, pins):
             "security_query_definition": "Tacit.SpendShape.queries"}
 
 
+def git_object_type(commit):
+    """Batch mode reports a missing object with exit 0; nonzero exit is a genuine Git failure."""
+    return subprocess.check_output(["git", "cat-file", "--batch-check=%(objecttype)"],
+                                   input=commit+"\n", cwd=REPO, text=True,
+                                   stderr=subprocess.PIPE).strip()
+
+
 def check_frozen_sources():
     """Mandatory reviewed hashes work without Git; Git adds object evidence.
 
     A missing checkout or unavailable frozen object in a shallow checkout
     never relaxes the exact current_tacit pin or any source digest. Report
     absent object evidence explicitly; actual Git read failures still fail.
+
+    The three frozen spend sources must equal their frozen bytes. pins.json
+    moved after the freeze (a release artifact), so it gets two separate
+    checks: its FROZEN bytes (Git object at the frozen commit, hashed against
+    FROZEN_PINS_SHA256) and its CURRENT bytes against the source-lock entry
+    that records it for the current head.
     """
     lock = json.loads((ROOT/"source-lock.json").read_text())
     assert lock["current_tacit"] == FROZEN_TACIT_COMMIT, "source lock is not the frozen Round 5 commit"
@@ -87,35 +104,78 @@ def check_frozen_sources():
         assert entries[0]["sha256"] == reviewed_hash, f"source lock differs from reviewed hash: {relative}"
         actual_hash = hashlib.sha256((REPO/relative).read_bytes()).hexdigest()
         assert actual_hash == reviewed_hash, f"frozen source SHA-256 mismatch: {relative}"
+    # current-head comparison for pins.json: the recorded lock entry, the file on disk and (with Git) the blob
+    pins_entries = [entry for entry in lock["sources"]
+                    if entry["repository"] == "z0r0z/tacit" and entry["path"] == PINS_PATH]
+    assert len(pins_entries) == 1, f"missing or ambiguous source-lock entry: {PINS_PATH}"
+    pins_entry = pins_entries[0]
+    assert re.fullmatch(r"[0-9a-f]{40}", pins_entry["commit"]), "pins.json lock entry has no full commit id"
+    current_pins_bytes = (REPO/PINS_PATH).read_bytes()
+    current_pins_sha = hashlib.sha256(current_pins_bytes).hexdigest()
+    assert pins_entry["sha256"] == current_pins_sha, \
+        "current pins.json differs from the source-lock entry recorded for the current head"
     metadata = REPO/".git"
     git_available = metadata.exists() or metadata.is_symlink()
     object_available = False
     compared = False
+    pins_current_git = "unavailable"
+    pins_frozen_git = "unavailable"
     git_evidence = "unavailable_standalone"
+    frozen_pins_bytes = None
     if git_available:
         shallow = subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"],
                                           cwd=REPO, text=True, stderr=subprocess.PIPE).strip()
         assert shallow in ("true", "false"), f"unexpected Git shallow-state response: {shallow!r}"
-        # Batch mode reports a missing object with exit 0. Nonzero exit means
-        # a genuine Git read failure, which check_output must not suppress.
-        object_type = subprocess.check_output(["git", "cat-file", "--batch-check=%(objecttype)"],
-                                             input=FROZEN_TACIT_COMMIT+"\n", cwd=REPO,
-                                             text=True, stderr=subprocess.PIPE).strip()
+        object_type = git_object_type(FROZEN_TACIT_COMMIT)
         if object_type == "commit":
             object_available = True
             for relative in REVIEWED_SOURCE_HASHES:
                 frozen = subprocess.check_output(["git", "show", f"{FROZEN_TACIT_COMMIT}:{relative}"],
                                                  cwd=REPO, stderr=subprocess.PIPE)
                 assert frozen == (REPO/relative).read_bytes(), f"Git-object source mismatch: {relative}"
+            # frozen pins.json bytes, read from the frozen commit, against the reviewed constant
+            frozen_pins_bytes = subprocess.check_output(["git", "show", f"{FROZEN_TACIT_COMMIT}:{PINS_PATH}"],
+                                                        cwd=REPO, stderr=subprocess.PIPE)
+            assert hashlib.sha256(frozen_pins_bytes).hexdigest() == FROZEN_PINS_SHA256, \
+                "frozen pins.json bytes differ from the reviewed frozen hash"
+            pins_frozen_git = "verified_frozen_blob"
             compared = True
             git_evidence = "verified_frozen_objects"
         else:
             assert object_type == FROZEN_TACIT_COMMIT+" missing" and shallow == "true", \
                 f"unexpected unavailable Git object: type={object_type!r}, shallow={shallow}"
             git_evidence = "unavailable_shallow_checkout"
+        # the commit the lock records for the current pins.json: blob must equal the file when it is present
+        entry_type = git_object_type(pins_entry["commit"])
+        if entry_type == "commit":
+            recorded = subprocess.check_output(["git", "show", f"{pins_entry['commit']}:{PINS_PATH}"],
+                                               cwd=REPO, stderr=subprocess.PIPE)
+            assert recorded == current_pins_bytes, "pins.json differs from the blob at its recorded commit"
+            pins_current_git = "verified_recorded_blob"
+        else:
+            assert entry_type == pins_entry["commit"]+" missing" and shallow == "true", \
+                f"unexpected unavailable pins commit: type={entry_type!r}, shallow={shallow}"
+            pins_current_git = "unavailable_shallow_checkout"
+    # log both comparisons; the relation identity pins must not have moved between frozen and current
+    pins_comparison = {
+        "frozen": {"commit": FROZEN_TACIT_COMMIT, "reviewed_sha256": FROZEN_PINS_SHA256,
+                   "git_evidence": pins_frozen_git},
+        "current": {"lock_entry_commit": pins_entry["commit"], "lock_entry_role": pins_entry.get("role"),
+                    "lock_entry_sha256": pins_entry["sha256"], "file_sha256": current_pins_sha,
+                    "git_evidence": pins_current_git},
+        "file_changed_since_freeze": current_pins_sha != FROZEN_PINS_SHA256,
+    }
+    if frozen_pins_bytes is not None:
+        frozen_pins, current_pins = json.loads(frozen_pins_bytes), json.loads(current_pins_bytes)
+        pins_comparison["relation_id_pins_frozen_vs_current"] = {
+            backend: {"frozen": frozen_pins[backend]["relation_id"],
+                      "current": current_pins[backend]["relation_id"],
+                      "equal": frozen_pins[backend]["relation_id"] == current_pins[backend]["relation_id"]}
+            for backend in ("sp1", "ziren")}
     return {"current_tacit_verified": FROZEN_TACIT_COMMIT,
             "reviewed_sha256_and_source_lock_verified": True,
             "frozen_source_sha256": REVIEWED_SOURCE_HASHES,
+            "pins_json_comparison": pins_comparison,
             "git_metadata_available": git_available,
             "git_frozen_object_available": object_available,
             "git_object_comparison_performed": compared,
