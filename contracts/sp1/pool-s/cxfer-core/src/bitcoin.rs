@@ -2657,9 +2657,11 @@ pub fn extract_taproot_envelope(tx_data: &[u8]) -> Option<Vec<u8>> {
     extract_taproot_envelope_keyed(tx_data).map(|(_key, payload)| payload)
 }
 
-/// [`extract_taproot_envelope`] plus the x-only key its tapscript commits to (`PUSH(32) <key> OP_CHECKSIG ...`). Bitcoin
-/// consensus only accepts the script-path spend if that key signed the input (the tapleaf hash is in the sighash), so the
-/// key names who authorized the envelope; it carries no authority over any OTHER input. Always from input 0's witness.
+/// [`extract_taproot_envelope`] plus the x-only key its tapscript commits to (`PUSH(32) <key> OP_CHECKSIG ...`). The key is
+/// NOT proof of anything about the notes in the transaction: the extractor reads only the pushes up to the first
+/// OP_ENDIF and ignores whatever follows, and never ties the script to a spent output, so any witness can name any key.
+/// Do not authorize anything with it (a 0x2B burn is authorized by the signature inside its envelope instead). Always
+/// from input 0's witness.
 pub fn extract_taproot_envelope_keyed(tx_data: &[u8]) -> Option<([u8; 32], Vec<u8>)> {
     if tx_data.len() < 6 || tx_data[4] != 0x00 || tx_data[5] != 0x01 { return None; }
     let mut pos = 6;

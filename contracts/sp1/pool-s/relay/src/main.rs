@@ -24,7 +24,7 @@
 //!     per detected spend: spent-set insert witness [r32 low_value, r32 low_next, u64 low_index, path, new_path]
 //!       (low_value == nu flags an already-spent nu: low_next/index/path then prove membership)
 //!     0x2B reflected burn (exactly one live spend whose nu == the envelope nu, asset matching, and an envelope that speaks
-//!       for that note: input 0 is the note's own, or its tapscript key is the note's key): burn insert witness
+//!       for that note: the 225-byte envelope carries a BIP-340 signature by the note's own key over the burn): burn insert witness
 //!       [r32 low_key, r32 low_next, r32 low_value, u64 low_index, path, new_path]
 //!     0x39 that conserves and whose every output is a P2TR key: one note-append path per output (any keyless output: none)
 //!     0x6F: u32 is_member, r32 m_next, r32 m_low_value, u64 m_index, path m_path, path note_path, then the
