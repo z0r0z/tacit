@@ -20,7 +20,10 @@ const s = sanitizeLedger(good);
 ok(s.cfg.buybackBps === 1000 && s.cfg.evil === undefined && s.secret === undefined && s.days['2026-10-15'].settled === 4, 'a ledger is copied field by field: what is not named is dropped');
 ok(sanitizeLedger(null) === null && sanitizeLedger('x') === null && sanitizeLedger([1]) === null, 'a ledger that is not an object is dropped');
 const bad = sanitizeLedger({ since: 'yesterday', owedEth: -3, cfg: { buybackBps: 'lots', splitter: 'not an address' }, days: { today: day(), '2026-10-15': { settled: Infinity, feeUsd: { eth: 'x' } } } });
-ok(bad.since === null && bad.owedEth === 0 && bad.cfg.buybackBps === 0 && bad.cfg.splitter === null && !('today' in bad.days) && bad.days['2026-10-15'].settled === 0 && bad.days['2026-10-15'].feeUsd.eth === 0, 'junk values read as zero or nothing, and a day not dated is dropped');
+ok(bad.since === null && bad.owedEth === 0 && bad.cfg.buybackBps === null && bad.cfg.splitter === null && !('today' in bad.days) && bad.days['2026-10-15'].settled === 0 && bad.days['2026-10-15'].feeUsd.eth === 0, 'junk values read as zero or nothing, and a day not dated is dropped');
+for (const [buybackBps, expected] of [[undefined, null], [null, null], [-1, null], [10001, null], [0, 0], [1, 1], [10000, 10000]]) {
+  ok(sanitizeLedger({ cfg: { buybackBps } }).cfg.buybackBps === expected, `only an explicit zero switches buybacks off (${buybackBps})`);
+}
 const many = { days: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`2026-09-${String(i + 1).padStart(2, '0')}`, day()])) };
 ok(Object.keys(sanitizeLedger(many).days).length === 10, 'no more than ten days are kept');
 

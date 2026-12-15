@@ -133,7 +133,7 @@ await ctx.addInitScript(() => {
 await ctx.route('https://api.tacit.finance/relay/economics', (route) => {
   if (mode === 'down') return route.fulfill({ status: 503, headers: CORS, body: 'down' });
   const body = mode === 'empty' ? { updatedAt: new Date().toISOString(), ledger: null, chain: { ...FULL.chain, tips: null, splitter: null, buyback: { ...FULL.chain.buyback, buys: 1, tacBought: 19.93, ethSpent: 0.00123, complete: false } }, prices: null }
-    : mode === 'quiet' ? { ...FULL, ledger: { ...FULL.ledger, since: null, stale: true, week: { days: 0 } } } : FULL;
+    : mode === 'quiet' ? { ...FULL, ledger: { ...FULL.ledger, cfg: { ...FULL.ledger.cfg, buybackBps: 0 }, since: null, stale: true, week: { days: 0 } } } : FULL;
   route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify(body) });
 });
 const page = await ctx.newPage();
@@ -172,6 +172,7 @@ ok(/Fees paid in TAC are kept, not sold/.test(tacNote) && !/\$/.test(tacNote), '
   await page.reload();
   await page.waitForFunction(() => /TAC bought/.test(document.querySelector('#p-buyback')?.textContent || ''));
   ok(/last report/.test(await text('#p-buyback')) && /last report/.test(await text('#p-fees')) && /last report/.test(await text('#p-costs')), 'a stale report stays labelled even in a quiet week');
+  ok(/CommitmentOff/.test(await text('#p-buyback')), 'an explicit zero is shown as off');
   ok(/No activity reported/.test(await text('#p-fees')) && /No activity reported/.test(await text('#p-costs')) &&
     !/1970|NaN/.test(await text('#p-fees')) && !/Sent in the last/.test(await text('#p-buyback')), 'an empty week has no invented amounts or start date');
 
@@ -180,7 +181,7 @@ ok(/Fees paid in TAC are kept, not sold/.test(tacNote) && !/\$/.test(tacNote), '
   await page.waitForFunction(() => /TAC bought/.test(document.querySelector('#p-buyback')?.textContent || ''), null, { timeout: 15000 });
   ok(/goes to the ops multisig/.test(await text('#flow-tips')), 'flow: with no splitter, the tip line says the multisig gets the tips');
   ok(/not reported its books yet/.test(await text('#p-fees')) && /not reported its books yet/.test(await text('#p-costs')), 'no books yet: fees and costs say so instead of showing zeros');
-  ok(/19\.93TAC bought/.test(await text('#p-buyback')) && /Still reading the contract/.test(await text('#p-buyback')) && /not set/.test(await text('#p-buyback')), 'no books yet: the buyback still shows what it bought, says it is still reading, and says no commitment is set');
+  ok(/19\.93TAC bought/.test(await text('#p-buyback')) && /Still reading the contract/.test(await text('#p-buyback')) && /CommitmentUnavailable/.test(await text('#p-buyback')), 'no books yet: purchases stay visible and the commitment is unknown');
 
   mode = 'down';
   await page.reload();

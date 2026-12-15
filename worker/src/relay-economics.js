@@ -33,7 +33,9 @@ export function sanitizeLedger(l) {
   if (!l || typeof l !== 'object' || Array.isArray(l)) return null;
   const out = { since: typeof l.since === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(l.since) ? l.since : null, owedEth: finite(l.owedEth), cfg: {}, days: {} };
   const c = l.cfg && typeof l.cfg === 'object' ? l.cfg : {};
-  for (const k of ['buybackBps', 'buybackKeepEth', 'buybackMinSendEth', 'buybackSurplusBps', 'replenishMin']) out.cfg[k] = finite(c[k]);
+  // Zero explicitly disables the commitment. Missing or invalid settings say nothing about it.
+  out.cfg.buybackBps = Number.isInteger(c.buybackBps) && c.buybackBps >= 0 && c.buybackBps <= 10000 ? c.buybackBps : null;
+  for (const k of ['buybackKeepEth', 'buybackMinSendEth', 'buybackSurplusBps', 'replenishMin']) out.cfg[k] = finite(c[k]);
   for (const k of ['splitter', 'buyback']) out.cfg[k] = isAddr(c[k]) ? c[k] : null;
   const days = l.days && typeof l.days === 'object' ? Object.keys(l.days).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().slice(-10) : [];
   for (const d of days) {

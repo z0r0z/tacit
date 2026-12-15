@@ -83,6 +83,14 @@ const shot = async (n) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/s
 const shares = async (addr) => decodeShares(await chain('eth_call', [{ to: addr, data: SEL.shares }, 'latest']));
 
 try {
+  const books = ECON.ledger;
+  for (const [ledger, expected] of [[null, 'Unavailable'], [{ ...books, cfg: { buybackBps: 0 } }, 'Off']]) {
+    ECON.ledger = ledger;
+    await page.goto(`${ROOT}/splitter/`);
+    await page.waitForSelector('#p-relay .kv');
+    ok((await text('#p-relay')).includes('Buyback share' + expected), `buyback share: ${expected}`);
+  }
+  ECON.ledger = books;
   // ── deploy ──
   await page.goto(`${ROOT}/splitter/`);
   await page.waitForSelector('#p-deploy .row');
@@ -111,7 +119,7 @@ try {
   ok(await page.$eval('#p-deploy', (e) => e.parentElement === document.querySelectorAll('.grid > .col')[1]), 'deploy: once there is a splitter the deploy panel steps aside');
   await until(() => !document.querySelector('#p-relay').hidden);
   const relayPanel = await text('#p-relay');
-  ok(/Settle wallet0\.0046 ETH · enough for about 23 settles/.test(relayPanel) && /Deployer wallet0\.0123 ETH/.test(relayPanel) && /PROVE held there31\.5 PROVE/.test(relayPanel) && /Buyback share of fee income10%/.test(relayPanel) && /Sponsored settles today14 of 300/.test(relayPanel) && /farming and bonds8 of 8 \(used up\)/.test(relayPanel) && /private sends2 of 3/.test(relayPanel) && /atomic swaps5 of 6/.test(relayPanel) && /wraps with no tip0, no limit/.test(relayPanel) && /Carried to the next pass0\.0003 ETH/.test(relayPanel), `relay: the operator sees each wallet, its runway in settles, and the commitments (${relayPanel.slice(0, 110)})`);
+  ok(/Settle wallet0\.0046 ETH · enough for about 23 settles/.test(relayPanel) && /Deployer wallet0\.0123 ETH/.test(relayPanel) && /PROVE held there31\.5 PROVE/.test(relayPanel) && /Buyback share10% of eligible fees/.test(relayPanel) && /Sponsored settles today14 of 300/.test(relayPanel) && /farming and bonds8 of 8 \(used up\)/.test(relayPanel) && /private sends2 of 3/.test(relayPanel) && /atomic swaps5 of 6/.test(relayPanel) && /wraps with no tip0, no limit/.test(relayPanel) && /Carried to the next pass0\.0003 ETH/.test(relayPanel), `relay: the operator sees each wallet, its runway in settles, and the commitments (${relayPanel.slice(0, 110)})`);
   await shot('deployed');
 
   // ── tips arrive ──

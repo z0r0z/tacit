@@ -8,6 +8,7 @@ import '/relay-route.js?cb=9b0e95c3';
 import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
 import { mountOpen } from '/relay/open.js?cb=eadb8558';
 import { mountProve } from '/relay/prove.js?cb=183a70ec';
+import { buybackShare } from '/splitter/abi.js?cb=1e9e23d8';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const API = 'https://api.tacit.finance';
@@ -42,14 +43,13 @@ const quietWeek = () => h('p', { class: 'mute' }, 'No activity reported in the '
 function paintBuyback(j) {
   const b = j.chain && j.chain.buyback, l = j.ledger, cfg = (l && l.cfg) || {}, week = l && l.week;
   if (!b) { mount($('#p-buyback'), h('p', { class: 'eyebrow' }, 'TAC buyback'), h('p', { class: 'mute' }, 'Could not read the chain. Try again in a moment.')); return; }
-  const pct = cfg.buybackBps ? `${num(cfg.buybackBps / 100, 2)}%` : null;
   mount($('#p-buyback'),
     h('p', { class: 'eyebrow' }, h('span', {}, 'TAC buyback'), scan(`address/${b.address}`, addrNode(b.address, 4, 8, true))),
     h('p', { class: 'big num' }, num(b.tacBought, b.tacBought < 100 ? 2 : b.tacBought < 1000 ? 1 : 0), h('small', {}, 'TAC bought')),
     h('p', { class: 'note' }, `${b.buys} ${b.buys === 1 ? 'buy' : 'buys'} for ${eth(b.ethSpent)} ETH${b.lastBuyBlock && j.chain.head ? `, the last ${ago(j.chain.head - b.lastBuyBlock)}` : ''}.`),
     b.complete ? null : h('p', { class: 'stale' }, 'Still reading the contract’s full history; the figures above can only grow.'),
     h('div', { class: 'rows' },
-      kv('Commitment', pct ? `${pct} of eligible fees` : 'not set'),
+      kv('Commitment', buybackShare(cfg.buybackBps)),
       week?.days ? kv('Sent in the ' + period, `${eth(week.buybackEth)} ETH`) : null,
       l && l.owedEth > 0 ? kv('Carried to the next pass', `${eth(l.owedEth)} ETH`) : null,
       kv('Waiting in the contract', `${eth(b.ethHeld)} ETH`)),
