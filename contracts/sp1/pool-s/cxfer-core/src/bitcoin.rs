@@ -543,30 +543,39 @@ pub fn parse_cmint(env: &[u8]) -> Option<([u8; 32], [u8; 32], [u8; 33], [u8; 8],
 }
 
 /// Parse a confidential bridge-burn envelope (opcode 0x2B) → (assetId, nullifier, destCommitment,
-/// targetChainBinding). `env` is the payload from `extract_taproot_envelope` (env[0] = opcode).
-/// Layout: opcode(1) ‖ assetId(32) ‖ bitcoinPoolRoot(32) ‖ nullifier(32) ‖ destCommitment(32) ‖
-/// targetChainBinding(32) = 161 bytes.
+/// targetChainBinding, authSig). `env` is the payload from `extract_taproot_envelope` (env[0] = opcode).
+/// Layout: opcode(1) ‖ assetId(32) ‖ bitcoinPoolRoot(32, not consumed) ‖ nullifier(32) ‖ destCommitment(32) ‖
+/// targetChainBinding(32) ‖ authSig(64) = 225 bytes.
 /// `targetChainBinding` is the CHAIN_BINDING (keccak(chainid, poolAddress)) of the deployment the
 /// burn targets; it is folded into `bridge_burn_id`, so a burn is redeemable in EXACTLY ONE generation and a
 /// successor that resumes the shared burn set can never pay a historical burn.
-/// No legacy 129-byte (target-less) burns are grandfathered, so the 161-byte target-bound format is
-/// REQUIRED unconditionally. None if malformed.
+/// `authSig` is the BIP-340 signature of the burned note's own auth key over `lib::burn_auth_message` (the first 161
+/// bytes, the deployment's chain binding and the burned outpoint). It is the ONLY thing that authorizes the burn.
+/// No unsigned (161-byte) or target-less burns are grandfathered. None if malformed.
 /// The reflection prover binds a reflected bridge-out's destCommitment (and ν + target) to this, so a
 /// burn's Ethereum mint cannot be redirected to a different destination or paid in the wrong generation.
-pub fn parse_burn_envelope(env: &[u8]) -> Option<([u8; 32], [u8; 32], [u8; 32], [u8; 32])> {
-    // EXACTLY 161 bytes, for both a reflected bridge-burn and a scan-free burn-deposit. The burn-deposit's
-    // provenance blob rides SP1 stdin (see reflect.rs), never the envelope, so the envelope is canonical and
-    // fixed-length. Requiring an exact length removes the trailing ignored-data channel a suffix would
-    // otherwise leave in a wtxid-committed envelope.
-    if env.len() != 161 || env[0] != 0x2B {
+pub fn parse_burn_envelope(env: &[u8]) -> Option<([u8; 32], [u8; 32], [u8; 32], [u8; 32], [u8; 64])> {
+    // EXACTLY 225 bytes: the 161-byte body, then the 64-byte BIP-340 signature of the burned note's own auth key over
+    // it (`burn_auth_message`). The envelope is read from input 0 and Bitcoin lets any input's owner put what they like
+    // there, so authority over the note comes from this signature and from nothing else: not from which input carries
+    // the envelope, and not from the key the tapscript commits to. The burn-deposit's provenance blob rides SP1 stdin
+    // (see reflect.rs), never the envelope, so the envelope is canonical and fixed-length. Requiring an exact length
+    // removes the trailing ignored-data channel a suffix would otherwise leave in a wtxid-committed envelope.
+    if env.len() != BURN_ENVELOPE_LEN || env[0] != 0x2B {
         return None;
     }
     let asset: [u8; 32] = env[1..33].try_into().ok()?;
     let nullifier: [u8; 32] = env[65..97].try_into().ok()?;
     let dest: [u8; 32] = env[97..129].try_into().ok()?;
     let target: [u8; 32] = env[129..161].try_into().ok()?;
-    Some((asset, nullifier, dest, target))
+    let sig: [u8; 64] = env[BURN_BODY_LEN..BURN_ENVELOPE_LEN].try_into().ok()?;
+    Some((asset, nullifier, dest, target, sig))
 }
+
+/// Length of the 0x2B burn envelope's signed body (opcode ‖ asset ‖ pool-root field ‖ nullifier ‖ dest ‖ target).
+pub const BURN_BODY_LEN: usize = 161;
+/// Length of the whole 0x2B burn envelope: the body plus the 64-byte BIP-340 authorization signature.
+pub const BURN_ENVELOPE_LEN: usize = 225;
 
 /// Parse a T_GATE_CROSSOUT_MINT envelope (opcode 0x6F, pool S) → (assetId, claimId, Cx, Cy, owner, units). Layout:
 /// opcode(1) ‖ assetId(32) ‖ claimId(32) ‖ Cx(32) ‖ Cy(32) ‖ owner(32) ‖ units(8, big-endian) = 169 bytes.
@@ -3976,6 +3985,8 @@ mod tests {
         payload.extend_from_slice(&[0x33u8; 32]); // nullifier
         payload.extend_from_slice(&[0x44u8; 32]); // dest commitment (ETH leaf)
         payload.extend_from_slice(&[0x7cu8; 32]); // target chain binding
+        payload.extend_from_slice(&[0x5au8; 64]); // authorization signature
+        assert_eq!(payload.len(), BURN_ENVELOPE_LEN);
         let tx = build_reveal_tx(&payload);
         let got = extract_taproot_envelope(&tx).expect("Some for valid reveal");
         assert_eq!(got[0], 0x2B, "opcode preserved at index 0");
@@ -3983,14 +3994,18 @@ mod tests {
         assert_eq!(&got[65..97], &[0x33u8; 32], "nullifier intact");
 
         // the reflection prover parses (assetId, ν, destCommitment, target) out of it
-        let (asset, nu, dest, target) = parse_burn_envelope(&got).expect("burn parse");
+        let (asset, nu, dest, target, sig) = parse_burn_envelope(&got).expect("burn parse");
         assert_eq!(asset, [0x11u8; 32], "assetId");
         assert_eq!(nu, [0x33u8; 32], "nullifier");
         assert_eq!(dest, [0x44u8; 32], "destCommitment");
         assert_eq!(target, [0x7cu8; 32], "targetChainBinding");
-        // wrong opcode / short payload reject
-        assert!(parse_burn_envelope(&[0x23u8; 161]).is_none(), "non-burn opcode rejected");
-        assert!(parse_burn_envelope(&got[..160]).is_none(), "truncated payload rejected");
+        assert_eq!(sig, [0x5au8; 64], "authorization signature");
+        // wrong opcode / short / unsigned / over-long payload reject
+        assert!(parse_burn_envelope(&[0x23u8; 225]).is_none(), "non-burn opcode rejected");
+        assert!(parse_burn_envelope(&got[..224]).is_none(), "truncated payload rejected");
+        assert!(parse_burn_envelope(&got[..161]).is_none(), "the unsigned 161-byte form is not a burn");
+        let mut long = got.clone(); long.push(0);
+        assert!(parse_burn_envelope(&long).is_none(), "trailing bytes rejected");
     }
 
     #[test]

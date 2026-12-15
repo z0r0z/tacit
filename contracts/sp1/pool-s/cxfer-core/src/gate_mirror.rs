@@ -284,9 +284,7 @@ impl GateAssembler {
             self.openings.remove(&s.outpoint);
         }
 
-        let keyed_env = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope_keyed(tx) } else { None };
-        let env_key: [u8; 32] = keyed_env.as_ref().map(|(k, _)| *k).unwrap_or([0u8; 32]);
-        let env: Option<Vec<u8>> = keyed_env.map(|(_, e)| e);
+        let env: Option<Vec<u8>> = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope(tx) } else { None };
         let burn = env.as_ref().and_then(|e| bitcoin::parse_burn_envelope(e));
         let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope(e));
 
@@ -299,8 +297,8 @@ impl GateAssembler {
             }
         }
 
-        if let Some((b_asset, env_nu, env_dest, env_target)) = &burn {
-            if spends.len() == 1 && &spends[0].nu == env_nu && &spends[0].asset == b_asset && burn_envelope_authorized(&spends[0], &env_key) {
+        if let Some((b_asset, env_nu, env_dest, env_target, env_sig)) = &burn {
+            if spends.len() == 1 && &spends[0].nu == env_nu && &spends[0].asset == b_asset && burn_envelope_authorized(&spends[0], cb, &env.as_ref().expect("burn implies env")[..bitcoin::BURN_BODY_LEN], env_sig) {
                 let s = &spends[0];
                 let src_leaf = match s.bound {
                     1 => btc_note_leaf_bound(&s.asset, &s.cx, &s.cy, &s.auth_key, cb),
@@ -431,7 +429,13 @@ mod tests {
     const CHAIN: u64 = 1;
     const GENESIS_COMMITTEE: [u8; 32] = [0xc0; 32];
     const ASSET: [u8; 32] = [0x11; 32];
-    const AUTH: [u8; 32] = [0x44; 32];
+    /// The x-only public key of the secret `[0x44; 32]` (`AUTH_SEED`): a note homed at `AUTH` can be burned only by a
+    /// signature from that secret.
+    const AUTH_SEED: [u8; 32] = [0x44; 32];
+    const AUTH: [u8; 32] = [
+        0x2c, 0x0b, 0x7c, 0xf9, 0x53, 0x24, 0xa0, 0x7d, 0x05, 0x39, 0x8b, 0x24, 0x01, 0x74, 0xdc, 0x0c, 0x2b, 0xe4, 0x44, 0xd9, 0x6b,
+        0x15, 0x9a, 0xa6, 0xc7, 0xf7, 0xb1, 0xe6, 0x68, 0x68, 0x09, 0x91,
+    ];
     const UNITS: u64 = 1000;
     /// The discovery memo the burners in these scenarios pin (a recipient's ciphertext; only its hash enters the proofs).
     const PINNED_MEMO: [u8; 40] = [0x5a; 40];
@@ -565,14 +569,30 @@ mod tests {
         e
     }
 
-    fn burn_env(nu: &[u8; 32], dest: &[u8; 32], target: &[u8; 32]) -> Vec<u8> {
+    /// The 161-byte body of a 0x2B burn envelope (everything the owner signs).
+    fn burn_body(asset: &[u8; 32], nu: &[u8; 32], dest: &[u8; 32], target: &[u8; 32]) -> Vec<u8> {
         let mut e = vec![0x2B];
-        e.extend_from_slice(&ASSET);
+        e.extend_from_slice(asset);
         e.extend_from_slice(&[0x99; 32]); // bitcoinPoolRoot field (not consumed by the fold)
         e.extend_from_slice(nu);
         e.extend_from_slice(dest);
         e.extend_from_slice(target);
         e
+    }
+
+    /// A 225-byte burn envelope: `body`, then a BIP-340 signature by `signer_seed`'s key over the burn of outpoint
+    /// `(txid, vout)` on the deployment `msg_cb`.
+    fn sign_burn(body: &[u8], msg_cb: &[u8; 32], txid: &[u8; 32], vout: u32, signer_seed: &[u8; 32]) -> Vec<u8> {
+        let msg = crate::burn_auth_message(msg_cb, body, txid, vout);
+        let (_px, sig) = crate::test_bip340_sign(signer_seed, &[0x07; 32], &msg);
+        let mut e = body.to_vec();
+        e.extend_from_slice(&sig);
+        e
+    }
+
+    /// The note's owner burns outpoint `(txid, 0)`: signed with `AUTH_SEED`, for the deployment `target`.
+    fn burn_env(nu: &[u8; 32], dest: &[u8; 32], target: &[u8; 32], txid: &[u8; 32]) -> Vec<u8> {
+        sign_burn(&burn_body(&ASSET, nu, dest, target), target, txid, 0, &AUTH_SEED)
     }
 
     struct Scenario {
@@ -630,7 +650,7 @@ mod tests {
         // The holder burns the minted note (an input spending its outpoint, a 0x2B envelope pinning inner + unitsOut).
         let src_leaf = btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH);
         let nu = nullifier(&src_leaf);
-        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&nu, &gate_dest_commitment(&inner, units_out, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb)));
+        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&nu, &gate_dest_commitment(&inner, units_out, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb, &sc.mint_txid)));
         let burn_txid = bitcoin::compute_txid(&burn_tx).unwrap();
         let (b102, _tip2) = block(sc.tip, 102, vec![burn_tx]);
         let mut w2 = StreamWriter::new();
@@ -742,7 +762,7 @@ mod tests {
         let mut sc = minted();
         let cb = sc.asm.chain_binding;
         let src_leaf = btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH);
-        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&nullifier(&src_leaf), &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb)));
+        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&nullifier(&src_leaf), &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb, &sc.mint_txid)));
         let (b102, _t) = block(sc.tip, 102, vec![burn_tx]);
         sc.asm.assemble_relay(&mut StreamWriter::new(), &[0xc2; 32], 102, &[b102]);
         let good = BurnRequest {
@@ -928,7 +948,7 @@ mod tests {
         let mut sc = minted();
         let cb = sc.asm.chain_binding;
         let src_leaf = btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH);
-        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&nullifier(&src_leaf), &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb)));
+        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&nullifier(&src_leaf), &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb, &sc.mint_txid)));
         let (blk, _t) = block(sc.tip, 102, vec![burn_tx]);
         let mut w = StreamWriter::new();
         sc.asm.assemble_relay(&mut w, &[0xc2; 32], 102, &[blk]);
@@ -946,7 +966,7 @@ mod tests {
         let mut sc = minted();
         let cb = sc.asm.chain_binding;
         // hostile but canonical: the 0x2B names a nullifier that is NOT the spent note's
-        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&[0x13; 32], &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb)));
+        let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&burn_env(&[0x13; 32], &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb, &sc.mint_txid)));
         let (blk, _t) = block(sc.tip, 102, vec![burn_tx]);
         let mut w = StreamWriter::new();
         let pv = sc.asm.assemble_relay(&mut w, &[0xc2; 32], 102, &[blk]);
@@ -960,8 +980,9 @@ mod tests {
         let mut sc = minted();
         let cb = sc.asm.chain_binding;
         let nu = nullifier(&btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH));
-        let mut env = burn_env(&nu, &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb);
-        env[1..33].copy_from_slice(&[0x12; 32]); // declared asset differs from the note's
+        // declared asset differs from the note's, and the owner signed exactly that
+        let body = burn_body(&[0x12; 32], &nu, &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &cb);
+        let env = sign_burn(&body, &cb, &sc.mint_txid, 0, &AUTH_SEED);
         let burn_tx = tx(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&env));
         let (blk, _t) = block(sc.tip, 102, vec![burn_tx]);
         let mut w = StreamWriter::new();
@@ -1095,14 +1116,25 @@ mod tests {
         assert_eq!(run_bound_block(&mut w4, t4), (0, 0), "a zero key is not a spend authority");
     }
 
-    // ── 0x2B: the burn envelope must be authorized by whoever can spend the note it burns. ──
+    // ── 0x2B: a burn is authorized by a BIP-340 signature of the note's own key INSIDE the envelope, and by nothing else. ──
 
-    /// A reveal in the wallet layout: vin[0] is a commit output whose script (and so whose signing key) is `script_key`,
-    /// vin[1] is the minted note, and the envelope is a burn of that note naming `dest`.
-    fn burn_at_vin1(sc: &Scenario, script_key: &[u8; 32], dest: &[u8; 32]) -> Vec<u8> {
-        let src_leaf = btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH);
-        let env = burn_env(&nullifier(&src_leaf), dest, &sc.asm.chain_binding);
-        tx_keyed(&[([0xcc; 32], 0), (sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&env), script_key)
+    fn mine() -> [u8; 32] {
+        gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO)
+    }
+
+    fn src_nu(sc: &Scenario) -> [u8; 32] {
+        nullifier(&btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH))
+    }
+
+    /// A reveal in the wallet layout, whichever way the burner arranges it: `vin[0]` is some other input whose script
+    /// key is `script_key`, `vin[1]` is the minted note, the envelope is `env`.
+    fn burn_at_vin1(sc: &Scenario, script_key: &[u8; 32], env: &[u8]) -> Vec<u8> {
+        tx_keyed(&[([0xcc; 32], 0), (sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(env), script_key)
+    }
+
+    /// The note itself is `vin[0]` and carries the envelope.
+    fn burn_at_vin0(sc: &Scenario, script_key: &[u8; 32], env: &[u8]) -> Vec<u8> {
+        tx_keyed(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(env), script_key)
     }
 
     fn fold_one(sc: &mut Scenario, t: Vec<u8>) {
@@ -1112,51 +1144,134 @@ mod tests {
         replay_relay(w.items, &pv);
     }
 
+    /// The burn was recorded (burn_count starts at 1: the genesis sentinel) and the note was retired either way.
+    fn burn_recorded(sc: &Scenario) -> bool {
+        assert_eq!(sc.asm.state.live.len(), 0, "the spend retires the note, authorized or not (fail-closed)");
+        sc.asm.state.burn_count == 2
+    }
+
+    #[test]
+    fn the_owners_signed_burn_is_honoured_at_the_notes_own_input() {
+        let mut sc = minted();
+        let env = burn_env(&src_nu(&sc), &mine(), &sc.asm.chain_binding, &sc.mint_txid);
+        let t = burn_at_vin0(&sc, &[0x01; 32], &env);
+        fold_one(&mut sc, t);
+        assert!(burn_recorded(&sc), "the owner's burn is recorded, whatever the tapscript key");
+    }
+
+    #[test]
+    fn the_owners_signed_burn_is_honoured_at_another_input_whatever_the_script_key() {
+        // The wallet's reveal: the envelope rides vin[0], the note vin[1]. The signature in the envelope is the authority,
+        // so which key the tapscript names does not matter.
+        let mut sc = minted();
+        let env = burn_env(&src_nu(&sc), &mine(), &sc.asm.chain_binding, &sc.mint_txid);
+        let t = burn_at_vin1(&sc, &[0xb0; 32], &env);
+        fold_one(&mut sc, t);
+        assert!(burn_recorded(&sc));
+    }
+
     #[test]
     fn a_burn_envelope_planted_by_a_co_input_does_not_burn_someone_elses_note() {
-        // Alice's note is at vin[1]; the envelope at vin[0] is signed by Bob's key, names her note's nullifier and a
-        // destination of Bob's. Her signature on vin[1] does not cover Bob's witness, so this is not her burn.
+        // Alice's note is at vin[1]; Bob controls vin[0], the tapscript key and the whole envelope: he names her note's
+        // nullifier and a destination of his and signs with HIS key. The signature does not verify under her note's key.
         let mut sc = minted();
+        let cb = sc.asm.chain_binding;
         let bobs_dest = gate_dest_commitment(&[0xb0; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO);
-        let t = burn_at_vin1(&sc, &[0xb0; 32], &bobs_dest);
+        let body = burn_body(&ASSET, &src_nu(&sc), &bobs_dest, &cb);
+        let env = sign_burn(&body, &cb, &sc.mint_txid, 0, &[0xb0; 32]);
+        let t = burn_at_vin1(&sc, &[0xb0; 32], &env);
         fold_one(&mut sc, t);
-        assert_eq!(sc.asm.state.burn_count, 1, "no burn is recorded for an envelope the note's owner did not sign");
-        assert_eq!(sc.asm.state.live.len(), 0, "the note is still retired by the spend (fail-closed)");
+        assert!(!burn_recorded(&sc), "no burn is recorded for an envelope the note's owner did not sign");
         assert_eq!(sc.asm.state.spent_count, 2);
     }
 
     #[test]
-    fn a_burn_envelope_signed_by_the_notes_own_key_at_another_input_is_honoured() {
-        // The wallet's reveal: the commit output's script key is the note's own authority, the note rides at vin[1].
-        let mut sc = minted();
-        let mine = gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO);
-        let t = burn_at_vin1(&sc, &AUTH, &mine);
-        fold_one(&mut sc, t);
-        assert_eq!(sc.asm.state.burn_count, 2, "the owner's burn is recorded");
-        assert_eq!(sc.asm.state.live.len(), 0);
+    fn an_envelope_with_an_empty_or_garbage_signature_burns_nothing() {
+        // The shape the NEON audit demonstrated: the attacker claims a victim's key as the tapscript signer and has no
+        // signature of the victim's. Whatever the script says, the 64 bytes must verify under the note's own key.
+        for sig in [[0u8; 64], [0xffu8; 64], [0x01u8; 64]] {
+            let mut sc = minted();
+            let mut env = burn_body(&ASSET, &src_nu(&sc), &mine(), &sc.asm.chain_binding);
+            env.extend_from_slice(&sig);
+            let t = burn_at_vin1(&sc, &AUTH, &env);
+            fold_one(&mut sc, t);
+            assert!(!burn_recorded(&sc), "a signature that does not verify authorizes nothing");
+        }
     }
 
     #[test]
-    fn a_burn_envelope_in_the_notes_own_input_is_honoured_whatever_its_script_key() {
-        // vin[0] IS the note: the envelope sits in the witness Bitcoin only accepted from whoever could spend the note.
+    fn an_unsigned_161_byte_burn_envelope_is_not_a_burn() {
         let mut sc = minted();
-        let src_leaf = btc_note_leaf(&ASSET, &sc.cx, &sc.cy, &AUTH);
-        let env = burn_env(&nullifier(&src_leaf), &gate_dest_commitment(&[0x2a; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO), &sc.asm.chain_binding);
-        let t = tx_keyed(&[(sc.mint_txid, 0)], &[(546, p2tr(&[0x55; 32]))], Some(&env), &[0x01; 32]);
+        let env = burn_body(&ASSET, &src_nu(&sc), &mine(), &sc.asm.chain_binding);
+        assert_eq!(env.len(), 161);
+        let t = burn_at_vin0(&sc, &AUTH, &env);
         fold_one(&mut sc, t);
-        assert_eq!(sc.asm.state.burn_count, 2);
+        assert!(!burn_recorded(&sc), "the legacy unsigned shape is not accepted");
+    }
+
+    #[test]
+    fn a_signed_burn_cannot_be_lifted_onto_another_outpoint_chain_destination_or_target() {
+        let cases: Vec<(&str, Box<dyn Fn(&Scenario) -> Vec<u8>>)> = vec![
+            ("another outpoint", Box::new(|sc| {
+                let cb = sc.asm.chain_binding;
+                sign_burn(&burn_body(&ASSET, &src_nu(sc), &mine(), &cb), &cb, &sc.mint_txid, 1, &AUTH_SEED)
+            })),
+            ("another txid", Box::new(|sc| {
+                let cb = sc.asm.chain_binding;
+                sign_burn(&burn_body(&ASSET, &src_nu(sc), &mine(), &cb), &cb, &[0xee; 32], 0, &AUTH_SEED)
+            })),
+            ("another deployment", Box::new(|sc| {
+                let cb = sc.asm.chain_binding;
+                sign_burn(&burn_body(&ASSET, &src_nu(sc), &mine(), &cb), &[0xdd; 32], &sc.mint_txid, 0, &AUTH_SEED)
+            })),
+            ("a swapped destination", Box::new(|sc| {
+                let cb = sc.asm.chain_binding;
+                let mut e = sign_burn(&burn_body(&ASSET, &src_nu(sc), &mine(), &cb), &cb, &sc.mint_txid, 0, &AUTH_SEED);
+                e[97..129].copy_from_slice(&[0x77; 32]);
+                e
+            })),
+            ("a swapped target generation", Box::new(|sc| {
+                let cb = sc.asm.chain_binding;
+                let mut e = sign_burn(&burn_body(&ASSET, &src_nu(sc), &mine(), &cb), &cb, &sc.mint_txid, 0, &AUTH_SEED);
+                e[129..161].copy_from_slice(&[0x66; 32]);
+                e
+            })),
+        ];
+        for (name, mk) in cases {
+            let mut sc = minted();
+            let env = mk(&sc);
+            let t = burn_at_vin0(&sc, &AUTH, &env);
+            fold_one(&mut sc, t);
+            assert!(!burn_recorded(&sc), "a signature for {name} must not authorize this burn");
+        }
     }
 
     #[test]
     fn the_burn_source_rule_is_the_one_the_guest_and_the_assembler_share() {
         use crate::gate_relay::burn_envelope_authorized;
-        let spend = |vin_index: usize, auth: [u8; 32]| crate::DetectedSpend {
-            outpoint: [0; 32], nu: [0; 32], prev_txid: [0; 32], prev_vout: 0, cx: [0; 32], cy: [0; 32], asset: ASSET, auth_key: auth,
-            bound: 0, vin_index,
+        let cb = [0x5c; 32];
+        let spend = |auth: [u8; 32]| crate::DetectedSpend {
+            outpoint: [0; 32], nu: [0; 32], prev_txid: [0x21; 32], prev_vout: 3, cx: [0; 32], cy: [0; 32], asset: ASSET, auth_key: auth,
+            bound: 0, vin_index: 0,
         };
-        assert!(burn_envelope_authorized(&spend(0, AUTH), &[0x01; 32]), "the note's own input carries the envelope");
-        assert!(burn_envelope_authorized(&spend(1, AUTH), &AUTH), "another input, signed by the note's key");
-        assert!(!burn_envelope_authorized(&spend(1, AUTH), &[0x01; 32]), "another input, someone else's key");
-        assert!(!burn_envelope_authorized(&spend(1, [0; 32]), &[0; 32]), "a keyless note cannot be matched by a zero key");
+        let body = burn_body(&ASSET, &[0x33; 32], &[0x44; 32], &cb);
+        let sig_of = |seed: &[u8; 32]| {
+            let msg = crate::burn_auth_message(&cb, &body, &[0x21; 32], 3);
+            crate::test_bip340_sign(seed, &[0x07; 32], &msg).1
+        };
+        assert!(burn_envelope_authorized(&spend(AUTH), &cb, &body, &sig_of(&AUTH_SEED)), "the note's own signature");
+        assert!(!burn_envelope_authorized(&spend(AUTH), &cb, &body, &sig_of(&[0xb0; 32])), "someone else's signature");
+        assert!(!burn_envelope_authorized(&spend(AUTH), &cb, &body, &[0u8; 64]), "an empty signature");
+        assert!(!burn_envelope_authorized(&spend(AUTH), &[0x5d; 32], &body, &sig_of(&AUTH_SEED)), "another deployment");
+        assert!(!burn_envelope_authorized(&spend(AUTH), &cb, &body[..160], &sig_of(&AUTH_SEED)), "a truncated body");
+        let b0 = crate::test_bip340_sign(&[0xb0; 32], &[0x07; 32], &[0u8; 32]).0;
+        assert!(!burn_envelope_authorized(&spend([0; 32]), &cb, &body, &sig_of(&[0xb0; 32])), "a keyless note cannot be burned by any key");
+        assert_ne!(b0, [0u8; 32]);
+    }
+
+    #[test]
+    fn auth_is_the_public_key_of_auth_seed() {
+        let (px, _) = crate::test_bip340_sign(&AUTH_SEED, &[0x07; 32], &[0u8; 32]);
+        assert_eq!(px, AUTH);
     }
 }

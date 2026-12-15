@@ -593,6 +593,46 @@ pub fn bip340_verify(sig: &[u8; 64], msg: &[u8; 32], pubkey_x: &[u8; 32]) -> boo
     rb[0] == 0x02 && &rb[1..] == rx
 }
 
+/// Domain tag of the 0x2B burn-authorization signature.
+pub const BURN_AUTH_TAG: &[u8] = b"tacit-pool-s/burn-auth/v1";
+
+/// The message the owner of a note signs to authorize its 0x2B reflected burn:
+/// `tagged(BURN_AUTH_TAG, chain_binding || body || prev_txid || prev_vout_le)`, where `body` is the first 161 bytes of
+/// the envelope (opcode, asset, pool-root field, nullifier, destCommitment, targetChainBinding: every payload byte
+/// but the signature), `chain_binding` is the deployment's (supplied by the reflection, never by the envelope) and
+/// `(prev_txid, prev_vout)` is the outpoint of the note being burned, in the byte order the scanner records it. The
+/// signature therefore names ONE note on ONE deployment, the destination it pays and the generation it pays in; it
+/// cannot be lifted onto another outpoint, chain, destination or target.
+pub fn burn_auth_message(chain_binding: &[u8; 32], body: &[u8], prev_txid: &[u8; 32], prev_vout: u32) -> [u8; 32] {
+    let mut m = Vec::with_capacity(32 + body.len() + 36);
+    m.extend_from_slice(chain_binding);
+    m.extend_from_slice(body);
+    m.extend_from_slice(prev_txid);
+    m.extend_from_slice(&prev_vout.to_le_bytes());
+    bip340_tagged(BURN_AUTH_TAG, &m)
+}
+
+/// Test-only BIP-340 signer (even-y P and R) shared by the crate's tests: returns (x-only pubkey, signature).
+#[cfg(test)]
+pub(crate) fn test_bip340_sign(d_seed: &[u8; 32], k_seed: &[u8; 32], msg: &[u8; 32]) -> ([u8; 32], [u8; 64]) {
+    let mut d = scalar_reduce_be(d_seed);
+    if compress(&(ProjectivePoint::generator() * d))[0] == 0x03 { d = -d; }
+    let pc = compress(&(ProjectivePoint::generator() * d));
+    let mut px = [0u8; 32]; px.copy_from_slice(&pc[1..]);
+    let mut k = scalar_reduce_be(k_seed);
+    if compress(&(ProjectivePoint::generator() * k))[0] == 0x03 { k = -k; }
+    let rc = compress(&(ProjectivePoint::generator() * k));
+    let mut rx = [0u8; 32]; rx.copy_from_slice(&rc[1..]);
+    let mut chal = Vec::with_capacity(96);
+    chal.extend_from_slice(&rx); chal.extend_from_slice(&px); chal.extend_from_slice(msg);
+    let e = scalar_reduce_be(&bip340_tagged(b"BIP0340/challenge", &chal));
+    let s = k + e * d;
+    let mut sig = [0u8; 64];
+    sig[0..32].copy_from_slice(&rx);
+    sig[32..64].copy_from_slice(s.to_bytes().as_slice());
+    (px, sig)
+}
+
 /// SPEC-BITCOIN-HOOK-AMENDMENT §1.4: verify a value-free Bitcoin-authorized call envelope. If its BIP-340
 /// signature by `caller_pubkey` over the domain-tagged call binding is valid, return (call_id, record_hash).
 /// The binding names both the deployment's `chain_binding` (keccak(chainid ‖ pool), supplied by the reflection,

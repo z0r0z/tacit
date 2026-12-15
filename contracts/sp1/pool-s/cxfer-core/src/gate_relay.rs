@@ -56,18 +56,21 @@ pub fn bound_output_auths(tx: &[u8], vouts: &[u32]) -> Option<Vec<[u8; 32]>> {
     vouts.iter().map(|v| bitcoin::output_p2tr_xonly(tx, *v as usize).filter(|k| *k != [0u8; 32])).collect()
 }
 
-/// Whether a Taproot burn envelope speaks for the note `spend` burns. The envelope is read from input 0 only, and
-/// Bitcoin lets any other input's owner put whatever they like there, so the envelope names `burnId -> destination` for
-/// a note only if the note's own authority stands behind it:
-///   * `vin_index == 0`: the envelope sits in the very input that spends the note, a witness Bitcoin accepted only
-///     from whoever could spend the note; or
-///   * the envelope's tapscript commits to the note's own spend-authority key (and is non-zero): Bitcoin accepted
-///     input 0 only with that key's signature over the script, envelope included.
-/// Anything else (a co-signer, or an observer prepending an input, planting an envelope that names someone else's note)
-/// is not that note's burn; the spend still retires the note, and no burn is recorded. The relay guest and the host
-/// assembler decide with this one function.
-pub fn burn_envelope_authorized(spend: &crate::DetectedSpend, envelope_key: &[u8; 32]) -> bool {
-    spend.vin_index == 0 || (spend.auth_key != [0u8; 32] && &spend.auth_key == envelope_key)
+/// Whether a 0x2B burn envelope speaks for the note `spend` burns. The envelope is read from input 0 only, and Bitcoin
+/// lets ANY input's owner put whatever they like there (and a tapscript can carry arbitrary opcodes after its last
+/// push), so neither the input that carries it nor the key its tapscript names says anything about who owns the note.
+/// Authority comes from one thing: the BIP-340 signature inside the envelope, by the note's own non-zero spend-authority
+/// key, over `burn_auth_message` (the envelope body, the deployment's chain binding and the burned outpoint). `body` is the
+/// envelope's first `BURN_BODY_LEN` bytes. Anything else (a co-signer, an observer planting an envelope that names
+/// someone else's note, a replay of a signed envelope on another outpoint, chain or destination) is not that note's burn;
+/// the spend still retires the note, and no burn is recorded. The relay guest and the host assembler decide with this
+/// one function.
+pub fn burn_envelope_authorized(spend: &crate::DetectedSpend, chain_binding: &[u8; 32], body: &[u8], sig: &[u8; 64]) -> bool {
+    if spend.auth_key == [0u8; 32] || body.len() != bitcoin::BURN_BODY_LEN {
+        return false;
+    }
+    let msg = crate::burn_auth_message(chain_binding, body, &spend.prev_txid, spend.prev_vout);
+    crate::bip340_verify(sig, &msg, &spend.auth_key)
 }
 
 /// One spent-set (or consumed-claim) IMT insert witness: low leaf value + next + index, its path, the new leaf's path.
@@ -203,9 +206,7 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
 
             // The Taproot envelope, consensus-bound only when the witness commitment verified. The coinbase is NEVER an
             // envelope source.
-            let keyed_env = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope_keyed(tx) } else { None };
-            let env_key: [u8; 32] = keyed_env.as_ref().map(|(k, _)| *k).unwrap_or([0u8; 32]);
-            let env: Option<Vec<u8>> = keyed_env.map(|(_, e)| e);
+            let env: Option<Vec<u8>> = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope(tx) } else { None };
             let burn = env.as_ref().and_then(|e| bitcoin::parse_burn_envelope(e));
             let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope(e));
 
@@ -224,11 +225,11 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
             }
 
             // 0x2B REFLECTED BURN: only the one-live-spend-with-matching-nu shape is a bridge-out, and only when the
-            // envelope speaks for that note (`burn_envelope_authorized`: input 0 is the note's own, or is signed by the
-            // note's key); a declared-asset mismatch or an envelope another input planted is a hostile-but-canonical tx
-            // and is SKIPPED, never aborted.
-            if let Some((b_asset, env_nu, env_dest, env_target)) = &burn {
-                if spends.len() == 1 && &spends[0].nu == env_nu && burn_envelope_authorized(&spends[0], &env_key) {
+            // envelope speaks for that note (`burn_envelope_authorized`: the envelope carries a BIP-340 signature by the
+            // note's own key over the burn); a declared-asset mismatch or an envelope another input planted, or one whose
+            // signature does not verify, is a hostile-but-canonical tx and is SKIPPED, never aborted.
+            if let Some((b_asset, env_nu, env_dest, env_target, env_sig)) = &burn {
+                if spends.len() == 1 && &spends[0].nu == env_nu && burn_envelope_authorized(&spends[0], &chain_binding, &env.as_ref().expect("burn implies env")[..bitcoin::BURN_BODY_LEN], env_sig) {
                     let s = &spends[0];
                     if &s.asset == b_asset {
                         let src_leaf = match s.bound {
