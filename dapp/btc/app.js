@@ -3,7 +3,7 @@
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
 
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=fde29ce7';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=c0d784f9';
 
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';

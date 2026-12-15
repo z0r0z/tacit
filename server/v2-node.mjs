@@ -11,7 +11,8 @@ import { clientIpFrom } from './harness.mjs';
 
 export const V2_CARRIED = [
   ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/],
-  ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/],
+  // an id starts with a letter or a digit: `.` and `..` are dot segments, which the forwarded address would resolve away (`/receipt/..` is the node's `/`)
+  ['GET', /^\/v2\/(receipt|address|register)\/\w[\w:.-]{0,159}$/],
   ['POST', /^\/v2\/(spend|forced|address|register)$/],
 ];
 export const V2_CLIENT_HEADER = 'x-tacit-v2-client';
@@ -37,7 +38,8 @@ export function makeV2NodeProxy({ url, env = {}, fetchImpl = (u, i) => fetch(u, 
   return async (nodeReq, nodeRes) => {
     const method = String(nodeReq.method || 'GET').toUpperCase();
     const [path, query = ''] = String(nodeReq.url).split(/\?(.*)/s);
-    if (!V2_CARRIED.some(([m, re]) => m === method && re.test(path))) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a v2 node call' }); }
+    // what is forwarded is what was allowed: no dot segment (the address would resolve it away) and no fragment, whatever the list says
+    if (!V2_CARRIED.some(([m, re]) => m === method && re.test(path)) || path.split('/').some((x) => x === '.' || x === '..') || query.includes('#')) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a v2 node call' }); }
     let body;
     if (method === 'POST') {
       const chunks = []; let n = 0;

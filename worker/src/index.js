@@ -13941,6 +13941,83 @@ function _buildAirdropMerkleRoot(leaves) {
   return layer[0];
 }
 
+// A claim is checked here against the drop it names, so that a record in the queue is always one its own leaf holder signed.
+// Same bytes as the dapp's verifyAirdropMerkleProof / buildAirdropClaimMsg / fmtAssetAmountPlain (tests pin the parity).
+function _airdropVerifyProof(leaf, proof, root) {
+  if (!(leaf instanceof Uint8Array) || leaf.length !== 32 || !(root instanceof Uint8Array) || root.length !== 32) return false;
+  let h = leaf;
+  for (const s of proof) {
+    if (!(s instanceof Uint8Array) || s.length !== 32) return false;
+    h = _airdropNodeHash(h, s);
+  }
+  return h.every((b, i) => b === root[i]);
+}
+function _airdropAmountPlain(amt, decimals) {
+  if (decimals === 0) return amt.toString();
+  const div = 10n ** BigInt(decimals);
+  const frac = (amt % div).toString().padStart(decimals, '0').replace(/0+$/, '');
+  return frac ? `${amt / div}.${frac}` : (amt / div).toString();
+}
+function airdropClaimMsg({ rootHex, network, assetIdHex, ethAddrHex, leafIndex, amount, ticker, decimals, tacitPubHex }) {
+  return [
+    'tacit airdrop claim v1',
+    '',
+    `Drop:    ${rootHex}`,
+    `Network: ${network}`,
+    `Asset:   ${assetIdHex}`,
+    `Address: 0x${ethAddrHex}`,
+    `Leaf:    ${leafIndex}`,
+    `Amount:  ${_airdropAmountPlain(amount, decimals)} ${ticker} (${amount.toString()})`,
+    `Tacit:   ${tacitPubHex}`,
+    '',
+    `By signing, you authorize the airdrop issuer to send the above amount of ${ticker} to the tacit pubkey listed.`,
+  ].join('\n');
+}
+function _airdropRecoverEthAddr(msg, sigHex) {
+  const clean = String(sigHex).toLowerCase().replace(/^0x/, '');
+  if (!/^[0-9a-f]{130}$/.test(clean)) throw new Error('eth signature must be 65 bytes');
+  const v = parseInt(clean.slice(128, 130), 16);
+  const recovery = v === 27 || v === 28 ? v - 27 : v === 0 || v === 1 ? v : -1;
+  if (recovery < 0) throw new Error('unsupported recovery v');
+  const text = new TextEncoder().encode(msg);
+  const hash = keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${text.length}`), text));
+  const pub = secp.Signature.fromCompact(clean.slice(0, 128)).addRecoveryBit(recovery).recoverPublicKey(hash).toRawBytes(false);
+  return bytesToHex(keccak_256(pub.slice(1)).slice(12));
+}
+const AIRDROP_PROOF_MAX = 40;
+const AIRDROP_CLAIM_NEEDS = 'a queued claim must carry eth_address, amount, ticker, decimals and proof (the leaf it signs for): reload the page and submit again';
+// Is this claim the leaf holder's own? The leaf (address, amount, index) must sit under the drop's root, and the signature must be the address's
+// over exactly this claim, tacit pubkey included: an EOA by recovery, a contract account by its own ERC-1271 answer. Nobody else can write the slot.
+async function _airdropCheckClaim(env, { body, rootHex, network, announcement, leafIndex, tacitPubHex, ethSigHex }) {
+  const bad = (error, status = 400, code = 'claim_unverified') => ({ ok: false, error, status, code });
+  const addr = String(body.eth_address ?? '').toLowerCase().replace(/^0x/, '');
+  const amountStr = typeof body.amount === 'string' || Number.isSafeInteger(body.amount) ? String(body.amount) : '';
+  const ticker = body.ticker;
+  const decimals = body.decimals;
+  const proofIn = body.proof;
+  if (!/^[0-9a-f]{40}$/.test(addr) || !/^[0-9]{1,20}$/.test(amountStr) || typeof ticker !== 'string' || ticker.length > 32
+      || !Number.isInteger(decimals) || decimals < 0 || decimals > 8
+      || !Array.isArray(proofIn) || proofIn.length > AIRDROP_PROOF_MAX) return bad(AIRDROP_CLAIM_NEEDS);
+  const amount = BigInt(amountStr);
+  if (amount >= (1n << 64n)) return bad(AIRDROP_CLAIM_NEEDS);
+  const proof = [];
+  for (const p of proofIn) {
+    const h = String(p ?? '').toLowerCase().replace(/^0x/, '');
+    if (!/^[0-9a-f]{64}$/.test(h)) return bad(AIRDROP_CLAIM_NEEDS);
+    proof.push(hexToBytes(h));
+  }
+  const leaf = _airdropLeafHash(hexToBytes(addr), amount, leafIndex);
+  if (!_airdropVerifyProof(leaf, proof, hexToBytes(rootHex))) return bad('that leaf is not under this drop\'s root', 403, 'claim_not_in_drop');
+  const msg = airdropClaimMsg({ rootHex, network, assetIdHex: announcement.asset_id, ethAddrHex: addr, leafIndex, amount, ticker, decimals, tacitPubHex });
+  let signer = null;
+  try { signer = _airdropRecoverEthAddr(msg, ethSigHex); } catch { /* not a recoverable signature: a contract account may still accept it */ }
+  if (signer === addr) return { ok: true };
+  const yes = await erc1271Signed(env, '0x' + addr, msg, '0x' + ethSigHex);
+  if (yes === true) return { ok: true };
+  if (yes === null) return bad('could not check a contract-account signature just now: try again shortly', 503, 'claim_unchecked');
+  return bad('eth_sig is not the signature of that leaf\'s address over this claim', 403, 'claim_bad_signature');
+}
+
 // ============== /pin-airdrop-snapshot — pin a tacit-airdrop-v1 snapshot ==============
 // The dapp's Drops tab pins a snapshot JSON keyed by merkle root; recipients
 // fetch it from IPFS to verify their leaf and sign their claim. The snapshot
@@ -24455,17 +24532,19 @@ async function handlePreauthBidVarDelete(assetIdHex, bidIdHex, req, env, network
 // Queued submissions require a live announcement: its issuer key authorizes
 // paid stamps and queue cleanup. Private drops can still exchange claim tuples
 // directly, but must announce before using this hosted queue.
-// The worker performs format validation only — it doesn't have the snapshot
-// rows, so it can't (and doesn't try to) verify the merkle proof or the eth
-// signature. The issuer's dapp re-verifies before broadcast. Worker is dumb
-// dropbox; the canonical truth is on-chain after fulfilment.
+// The worker has no snapshot rows, so the claimant sends the leaf with the claim
+// (eth_address, amount, ticker, decimals, proof): the worker checks the leaf
+// against the drop's root and the eth signature against that leaf's address
+// (_airdropCheckClaim), so a slot can only be written by its own holder.
+// The issuer's dapp re-verifies before broadcast; the canonical truth is
+// on-chain after fulfilment.
 //
 // KV layout:
 //   airdrop:claim:<root>:<padded_leaf_index>             (signet, legacy unprefixed)
 //   airdrop:claim:<network>:<root>:<padded_leaf_index>   (other networks)
-// One record per leaf_index per drop. Re-submission overwrites (latest wins),
-// so a recipient who switches tacit identities can re-sign without manual
-// cleanup.
+// One record per leaf_index per drop. Re-submission by the leaf's holder
+// overwrites (latest wins), so a recipient who switches tacit identities can
+// re-sign without manual cleanup.
 //
 // Format limits:
 //   - leaf_index: 0 ≤ idx < 2^32 (4_294_967_296). Bounds the KV key space.
@@ -24630,6 +24709,10 @@ async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
 
   const rl = await _airdropRateLimit(req, env, tacitPubHex, rootHex);
   if (!rl.ok) return jsonResponse({ error: `airdrop limit reached: ${rl.reason}` }, 429, cors);
+
+  // Only the leaf's own holder may write its slot: nothing below is read or written for a claim that does not check out.
+  const chk = await _airdropCheckClaim(env, { body, rootHex, network, announcement, leafIndex, tacitPubHex, ethSigHex });
+  if (!chk.ok) return jsonResponse({ error: chk.error, code: chk.code }, chk.status, cors);
 
   // Read the prior claim record so we MERGE new tips into the existing
   // list instead of overwriting. Without this, a re-POST with a fresh
@@ -30055,6 +30138,8 @@ export {
   // A regression here would silently let buggy snapshots through the pin
   // gate and surface only when recipients fail to claim.
   _airdropLeafHash, _buildAirdropMerkleRoot,
+  // The queued-claim check (leaf under the root, signature by the leaf's address): exported so tests pin its parity with the dapp.
+  _airdropVerifyProof, airdropClaimMsg, _airdropRecoverEthAddr, _airdropCheckClaim,
   // Wrapper convention — exported for parity tests against
   // the dapp side + standalone unit tests on the decoder, attestation_msg
   // construction, and metadata-blob parsing.
