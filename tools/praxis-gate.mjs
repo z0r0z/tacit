@@ -32,8 +32,8 @@
 //   pool-list    --pool 0x.. --seed <32 bytes> --output-key <32 bytes>  (anyone, once every maker shared)
 //   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account the payment's
 //                OP_RETURN names: praxis-signet `fund --pool .. --account ..` makes such a payment; nothing is booked)
-//   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>  (burns all the lock minted, REDEEM_WAIT after its
-//                last deposit)
+//   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>  (burns what the lock minted, one lockful,
+//                REDEEM_WAIT after its deposit)
 //   pool-state   --pool 0x.. [--of 0x..] [--output-key <32 bytes>]
 //
 // Common: --rpc <url> --key <file> [--key-name <NAME>] [--esplora <url>] [--chain-id 11155111]
@@ -369,7 +369,9 @@ async function poolDeposit() {
   if (await word(SELECTOR.redeemKeyOf, ['bytes32', seed])) throw new Error('this lock was redeemed: its key is named and a payment now mints nothing');
   const size = BigInt(await call(pool, '0x' + SELECTOR.size));
   const tx = await chain.tx(arg('txid'));
-  if (!tx.vout.some((o) => o.scriptpubkey === PREFIX + key && BigInt(o.value) >= size)) throw new Error(`that payment has no output of ${size} sats to the lock`);
+  // a lock takes one payment, of exactly `size`: a second, or any other amount, mints nothing
+  if (await word(SELECTOR.mintedOn, ['bytes32', key])) throw new Error('this lock already holds a payment: a second one mints nothing and its coin goes to the redeemer');
+  if (!tx.vout.some((o) => o.scriptpubkey === PREFIX + key && BigInt(o.value) === size)) throw new Error(`that payment has no output of exactly ${size} sats to the lock`);
   // the pool mints to the account the payment's own OP_RETURN names, and to nobody if it names none or two
   const mint = mintOf(tx.vout);
   if (!mint) throw new Error('that payment has no OP_RETURN naming the account to mint to (one, tag PXMINT): it would mint nothing');
@@ -383,6 +385,7 @@ async function poolRedeem() {
   const word = async (selector, ...args) => BigInt(await call(pool, encodeCall(selector, args)));
   const minted = await word(SELECTOR.mintedOn, ['bytes32', key]);
   if (!minted) throw new Error('nothing was deposited in this lock');
+  // one payment per lock, so this is the lock's deposit
   const waitsUntil = (await word(SELECTOR.lastDepositAt, ['bytes32', key])) + BigInt(await call(pool, '0x' + SELECTOR.redeemWait));
   if (BigInt(Math.floor(Date.now() / 1000)) < waitsUntil) throw new Error(`this lock was deposited into lately: it can be redeemed after ${new Date(Number(waitsUntil) * 1000).toISOString()}`);
   const token = await poolToken(pool), me = account().address;

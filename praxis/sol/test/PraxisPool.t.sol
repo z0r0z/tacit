@@ -444,7 +444,8 @@ contract PraxisPoolTest {
         bytes memory raw = pays(ONE, SIZE, "coin", ALICE);
         deposit(ONE, raw);
         show(raw);
-        vm.expectRevert(PraxisLocks.AlreadyShown.selector);
+        // the lock took its one payment: the same payment is refused as a second one, before `show` sees it again
+        vm.expectRevert(PraxisPool.AlreadyPaid.selector);
         sendAt(ONE, raw, 1);
         require(token.totalSupply() == LOCKFUL, "once");
         // only the pool shows a payment to its locks
@@ -453,12 +454,36 @@ contract PraxisPoolTest {
         locks.show(ONE, "", "", 1, raw, proofOne(), 1, 0);
     }
 
-    /// nobody books: any number of accounts pay and deposit one lock, and no account can keep another from it
-    function test_two_payments_to_one_lock_both_mint() public {
+    /// a lock takes one payment: a second, of any account and of exactly `size`, mints nothing and uses nothing up
+    function test_a_second_payment_to_one_lock_mints_nothing() public {
         fill(ALICE, ONE);
-        fill(BOB, ONE);
-        require(token.balanceOf(ALICE) == LOCKFUL && token.balanceOf(BOB) == LOCKFUL, "both");
-        require(pool.mintedOn(ONE) == 2 * LOCKFUL && token.totalSupply() == 2 * LOCKFUL, "the lock backs both");
+        uint256 stamp = pool.lastDepositAt(ONE);
+        uint256 count = pool.depositCount();
+        uint256 slot = pool.depositTime(count % PER_DAY);
+        vm.warp(block.timestamp + 1 hours);
+        bytes memory second = pays(ONE, SIZE, "coinBob", BOB);
+        refused(ONE, second, PraxisPool.AlreadyPaid.selector);
+        bytes32 id = keccak256(abi.encode(txidOf(second), uint256(0)));
+        require(!locks.shown(id), "the payment was not taken");
+        require(pool.depositCount() == count && pool.depositTime(count % PER_DAY) == slot, "no slot of the cap used");
+        require(pool.lastDepositAt(ONE) == stamp, "the redeem wait did not move");
+        require(token.balanceOf(BOB) == 0 && token.balanceOf(ALICE) == LOCKFUL, "nothing more minted");
+        require(pool.mintedOn(ONE) == LOCKFUL && token.totalSupply() == LOCKFUL, "the lock backs one lockful");
+    }
+
+    /// a payment that pays more than it should, or a second one, leaves the cap's count where it was, so those who
+    /// pay a lock they should not cannot use up the day's places for others
+    function test_refused_payments_leave_the_cap_alone() public {
+        fill(ALICE, ONE);
+        require(pool.depositCount() == 1, "one");
+        for (uint256 i = 0; i < 4; i++) {
+            bytes32 coin = keccak256(abi.encode("spam", i));
+            refused(ONE, pays(ONE, SIZE, string(abi.encodePacked(coin)), BOB), PraxisPool.AlreadyPaid.selector);
+            refused(TWO, pays(TWO, SIZE + 1, string(abi.encodePacked(coin)), BOB), PraxisPool.WrongAmount.selector);
+        }
+        require(pool.depositCount() == 1, "still one");
+        fill(BOB, TWO);
+        require(pool.depositCount() == 2 && token.totalSupply() == 2 * LOCKFUL, "a day still has its places");
     }
 
     function test_a_payment_to_one_lock_does_not_mint_for_another() public {
@@ -496,11 +521,15 @@ contract PraxisPoolTest {
 
     /// whatever the relay shows, a day mints at most perDay lockfuls
     function test_a_day_mints_at_most_perday_lockfuls() public {
+        bytes32 seed = keccak256("three");
+        bytes32 key = outputKey(seed);
+        shareAll(seed, key);
+        bytes32[2] memory keys = [ONE, TWO];
         for (uint256 i = 0; i < PER_DAY; i++) {
-            deposit(ONE, pays(ONE, SIZE, string(abi.encodePacked("d", i)), ALICE));
+            deposit(keys[i], pays(keys[i], SIZE, string(abi.encodePacked("d", i)), ALICE));
         }
         require(token.totalSupply() == PER_DAY * LOCKFUL, "perDay lockfuls and no more");
-        refused(ONE, pays(ONE, SIZE, "d-more", ALICE), PraxisPool.Capped.selector);
+        refused(key, pays(key, SIZE, "d-more", ALICE), PraxisPool.Capped.selector);
     }
 
     function test_any_holder_redeems_any_paid_lock() public {
@@ -547,46 +576,40 @@ contract PraxisPoolTest {
         pool.redeem(ONE, NEW_KEY);
     }
 
-    /// a lock backs everything minted on it, so it takes all of that to redeem it
+    /// a lock backs the one lockful it minted, so burning that is all it takes to redeem it
     function test_a_lock_is_redeemed_by_burning_all_it_minted() public {
         fill(ALICE, ONE);
-        fill(BOB, ONE);
         matured();
-        vm.prank(ALICE);
+        // not by someone who holds none of it
+        vm.prank(BOB);
         vm.expectRevert();
         pool.redeem(ONE, NEW_KEY);
-        vm.prank(BOB);
-        token.transfer(ALICE, LOCKFUL);
         vm.prank(ALICE);
         pool.redeem(ONE, NEW_KEY);
         require(token.totalSupply() == 0 && pool.redeemKeyOf(SEED_ONE) == NEW_KEY, "all burned, key named");
     }
 
-    /// the attack that makes a lock take every payment shown: a racer pays the lock a victim is paying, shows his
-    /// first and redeems it at once, to take the victim's coin with the lock's key
-    function test_a_racer_cannot_redeem_a_lock_before_the_other_payment_is_shown() public {
-        // the racer's payment is mined and shown first; the victim's is mined at about the same time
+    /// the racer's payment is shown first, and he cannot redeem before the wait; the victim's payment, to a lock that
+    /// already holds one, mints nothing and cannot move the wait. This is the cost of one payment per lock, and why
+    /// the docs say to pay only a lock with no payment on Bitcoin
+    function test_a_second_payment_cannot_move_the_redeem_wait() public {
         fill(BOB, ONE);
+        uint256 first = pool.lastDepositAt(ONE);
         vm.prank(BOB);
         vm.expectRevert(PraxisPool.TooSoon.selector);
         pool.redeem(ONE, NEW_KEY);
-        vm.warp(block.timestamp + 3 days - 1);
+        vm.warp(first + 3 days - 1);
         vm.prank(BOB);
         vm.expectRevert(PraxisPool.TooSoon.selector);
         pool.redeem(ONE, NEW_KEY);
-        // the victim shows his payment in time: it mints, and the lock now backs two
-        fill(ALICE, ONE);
-        require(token.balanceOf(ALICE) == LOCKFUL, "hers");
-        // the wait starts again from the victim's deposit
-        vm.warp(block.timestamp + 3 days - 1);
+        // the victim's payment is refused, and the wait stays where the first deposit put it
+        refused(ONE, pays(ONE, SIZE, "coinAlice", ALICE), PraxisPool.AlreadyPaid.selector);
+        require(token.balanceOf(ALICE) == 0, "nothing minted");
+        require(pool.lastDepositAt(ONE) == first, "wait unmoved");
+        vm.warp(first + 3 days);
         vm.prank(BOB);
-        vm.expectRevert(PraxisPool.TooSoon.selector);
         pool.redeem(ONE, NEW_KEY);
-        vm.warp(block.timestamp + 1);
-        // and he holds one lock's worth of the two that it backs
-        vm.prank(BOB);
-        vm.expectRevert();
-        pool.redeem(ONE, NEW_KEY);
+        require(pool.redeemKeyOf(SEED_ONE) == NEW_KEY && token.totalSupply() == 0, "redeemed at the first wait's end");
     }
 
     /// a payment shown after the lock was redeemed would mint tokens nothing backs: its coin is the redeemer's

@@ -431,17 +431,21 @@ contract PraxisMutationGapsTest {
         require(to == ALICE && sats == SIZE && ref == 0, "the lockful is on record");
     }
 
-    /// the id of a payment is its transaction and its output: two outputs of one transaction that pay one lock are two
-    /// payments
-    function test_two_outputs_of_one_transaction_are_two_payments() public {
+    /// the id of a payment is its transaction and its output, but a lock takes one payment: of two outputs of one
+    /// transaction that pay one lock the first mints and the second is refused, and leaves nothing used
+    function test_two_outputs_of_one_transaction_pay_one_lock_once() public {
         bytes32 key = listed(keccak256("one"));
         bytes memory raw = abi.encodePacked(
             hex"02000000", hex"01", inputOf("both"), hex"03", lockOutput(key, SIZE), mintOutput(ALICE), lockOutput(key, SIZE), hex"00000000"
         );
         show(raw);
         pool.deposit(key, "", "", 1, raw, proofOne(), 1, 0);
+        uint256 count = pool.depositCount();
+        vm.expectRevert(PraxisPool.AlreadyPaid.selector);
         pool.deposit(key, "", "", 1, raw, proofOne(), 1, 2);
-        require(token.balanceOf(ALICE) == 2 * LOCKFUL && pool.mintedOn(key) == 2 * LOCKFUL, "both mint");
+        require(!locks.shown(keccak256(abi.encode(txidOf(raw), uint256(2)))), "the second output was not taken");
+        require(pool.depositCount() == count, "no place of the cap used");
+        require(token.balanceOf(ALICE) == LOCKFUL && pool.mintedOn(key) == LOCKFUL, "one mints");
     }
 
     /// the script of the OP_RETURN starts with 6a: the same bytes after another opcode name no one

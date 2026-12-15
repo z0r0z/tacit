@@ -120,15 +120,27 @@ The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. An
 ## 6. Pay-first: no booking
 
 Booking let anyone hold every lock for free, so it is gone. A Bitcoin payment names who it mints to: the lock output
-(`OP_1 PUSH32 <outputKey>`, `size` satoshis or more) and, in the same transaction, one OP_RETURN: `6a`, a push of 26
+(`OP_1 PUSH32 <outputKey>`, exactly `size` satoshis) and, in the same transaction, one OP_RETURN: `6a`, a push of 26
 bytes (58 with a reference), `PXMINT`, the 20-byte account, the optional 32-byte reference (`src/pay.rs` builds and
 reads it; `sol/test/PraxisPool.t.sol` pins the bytes). `PraxisLocks.show` checks the payment's proof once for the pool
 (relay, depth, `DELAY`, the lock output, exactly one mint OP_RETURN, a payment shown once) and `PraxisPool.deposit`
 mints the payment's value to the account it names. Nobody can redirect or reuse a payment, or mint without paying.
 
-Because a competing payment to the same lock must not cost the first payer, every payment shown mints and a lock is
-redeemed by burning everything it minted, no sooner than `REDEEM_WAIT` after its last deposit (so a payment made at
-about the same time can still be shown before a racer redeems and sweeps the lock). The rolling `perDay` cap stays.
-What remains: a payment held in the Bitcoin mempool, or a deposit starved by a full cap, for longer than `REDEEM_WAIT`
-after another payment to its lock was shown can lose to a redeemer; and anyone's real deposits can fill the cap, at
-the cost of Bitcoin fees and gas. Pay a lock nothing was paid to, and show the payment promptly.
+A lock takes one payment, of exactly `size`: `deposit` refuses any other amount (`WrongAmount`) and a second payment to
+a lock that already minted (`AlreadyPaid`). A payment is read from a raw 64-bit field, so anything looser would let
+one payment mint far past `perDay`; and a second payment would add to `mintedOn`, move `REDEEM_WAIT` back, and break
+an integrator that redeems exactly `size`. A refused deposit reverts whole, so it uses no place of the `perDay` cap.
+The lock is redeemed by burning that one lockful, no sooner than `REDEEM_WAIT` after its deposit. The rolling
+`perDay` cap stays, and with exact payments it bounds what mints in a day to `perDay * size` satoshis.
+
+What remains, and what a payer must do:
+
+- Pay only a lock with nothing minted on it and no payment to its address on Bitcoin, in a block or in the mempool.
+  A second payment mints nothing and goes to whoever redeems the lock. If two payments to one fresh lock race, the
+  one shown first mints and the other is lost: choose among the free locks at random, and show your payment as soon as
+  it is deep enough.
+- A payment shown after the lock was redeemed mints nothing either (`AlreadyRedeemed`).
+- Anyone's real deposits can fill the cap: whoever pays `size` to each of `perDay` different listed locks fills a day,
+  at the cost of Bitcoin fees and gas and with `perDay * size` satoshis tied up (they get it back by redeeming what they
+  minted). Kept up through `DEPOSIT_GRACE`, that could shut out a late payer. Size `perDay` for real traffic, and show
+  a payment long before `listClose + DEPOSIT_GRACE`.
