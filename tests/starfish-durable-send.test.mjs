@@ -236,4 +236,24 @@ if (process.argv[2] === 'worker') {
     assert.equal(broadcast.length, 0);
     const j = f.store.load(); assert.equal(j.nonce, '0'); assert.equal(j.attempts.length, 1);
   }));
+  test('a revert found only during recovery is a revert, not a taken nonce', async () => fixture(async f => {
+    // The sender sees the count pass our nonce with no receipt and gives up as nonceTaken; recovery then reads our own reverted receipt.
+    let sawLatest = false, revealed = false; const timer = globalThis.setTimeout;
+    globalThis.setTimeout = cb => { queueMicrotask(cb); return 0; };
+    const rpc = { call: async (m, p) => {
+      if (m === 'eth_getTransactionCount') { if (p[1] !== 'latest') return '0x0'; sawLatest = true; return '0x1'; }
+      if (m === 'eth_sendRawTransaction') return hashOf(p[0]);
+      if (m === 'eth_getTransactionReceipt') { if (revealed) return { ...receipt(p[0]), status: '0x0' }; if (sawLatest) revealed = true; return null; }
+      throw new Error('unexpected ' + m);
+    } };
+    try {
+      await assert.rejects(sendDurable(rpc, key, to, data, { ...options, store: f.store, intent: 'land:1', giveUpWhenNonceTaken: true, bumpEvery: 60 }), e => {
+        const hash = f.store.load().attempts[0].hash;
+        assert.ok(!e.nonceTaken && !e.transactionPending && !e.transactionJournal, 'classified as a plain revert');
+        assert.ok(e.message.includes(hash) && /reverted/.test(e.message));
+        return true;
+      });
+      assert.equal(f.store.load().receipt.status, '0x0');
+    } finally { globalThis.setTimeout = timer; }
+  }));
 }

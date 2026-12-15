@@ -24,4 +24,4 @@ The new tests terminate and restart child processes with real disk state, real s
 
 These tests do not run the full leader service, real Ethereum execution, funded transactions, or a physical power-loss experiment. The unit suite reports unavailable ABI-artifact comparison and zk-fixture checks separately when their build artifacts are absent.
 
-On `starfish-spec` at `f670d9946`, the command above passes 47 checks on Node 25.2.1. A regression test recovers a pending receipt while the RPC node is behind. The leader records the mined step, waits for the node to reach the receipt block, then stops before the next payment when the chain check reports a competing landing.
+On `starfish-spec` at `f670d9946`, the command above passes 48 checks on Node 25.2.1. A regression test recovers a pending receipt while the RPC node is behind. The leader records the mined step, waits for the node to reach the receipt block, then stops before the next payment when the chain check reports a competing landing.

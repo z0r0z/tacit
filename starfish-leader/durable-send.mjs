@@ -57,6 +57,9 @@ export async function sendDurable(rpc, priv, to, data, { store, intent, ...optio
     // Preserve the record on send errors: RPC rejection can hide acceptance by another endpoint.
     const resolved = await recoverTransaction({ rpc, store, chainId, from });
     if (resolved?.receipt?.status === '0x1') return resolved.receipt;
-    throw e; // a known reverted receipt is saved and permits retry on the next attempt
+    // A known reverted receipt is saved and permits retry on the next attempt. It is our own call's failure: the send error
+    // (which may say the nonce was taken) must not reach callers that excuse a taken nonce from failure accounting.
+    if (resolved?.receipt?.status === '0x0') throw new Error(`tx ${resolved.receipt.transactionHash} reverted`);
+    throw e;
   }
 }
