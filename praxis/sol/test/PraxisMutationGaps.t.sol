@@ -833,6 +833,29 @@ contract CurveGapsTest {
         require(!h.isMulG(n, yn, 1), "an x at the order is no t*G, any t");
     }
 
+    /// A coordinate at or above the field's prime is no coordinate: y + P is the same point to the curve equation. (x, 1) is
+    /// on the curve (x is the cube root of -6 mod P, found with x = (y^2 - 7)^(1/3 mod (P-1)/3)), and its alias
+    /// y = P + 1 still fits 256 bits. The scalar of that point is unknown, so what this pins is the guard, not the answer
+    /// ecrecover would give for a point whose scalar one knew.
+    function test_a_coordinate_past_the_prime_is_refused() public {
+        uint256 p = Secp256k1.P;
+        uint256 x = 0x1fe1e5ef3fceb5c135ab7741333ce5a6e80d68167653f6b2b24bcbcfaaaff507;
+        uint256 y = 1;
+        uint256 alias_ = y + p;
+        require(mulmod(y, y, p) == addmod(mulmod(mulmod(x, x, p), x, p), 7, p), "the point is on the curve");
+        require(mulmod(alias_, alias_, p) == addmod(mulmod(mulmod(x, x, p), x, p), 7, p), "and so is its alias");
+        require(alias_ >= p && alias_ > y, "the alias is out of the field");
+        for (uint256 t = 1; t <= 4; ++t) {
+            require(!h.isMulG(x, alias_, t), "out of the field is refused");
+        }
+        // the largest value there is
+        require(!h.isMulG(x, type(uint256).max, 1), "y at 2^256 - 1");
+        require(!h.isMulG(x, p, 1), "y at the prime");
+        // a real point is still taken
+        Wallet memory w = vm.createWallet(5);
+        require(w.publicKeyY < p && h.isMulG(w.publicKeyX, w.publicKeyY, 5), "in the field it holds");
+    }
+
     /// the sum of two points on one x is a doubling or the point at infinity, neither of which the formula gives
     function test_adding_two_points_on_one_x_is_refused() public {
         Wallet memory w = vm.createWallet(5);

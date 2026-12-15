@@ -81,7 +81,8 @@ library Secp256k1 {
     /// s in 1..N−1, v 27 or 28, R on the curve), so an empty result can only mean equality. This compares the whole
     /// point, where comparing the addresses ecrecover gives for two points would compare 160 bits of a hash.
     function isMulG(uint256 x, uint256 y, uint256 t) internal view returns (bool) {
-        if (x == 0 || x >= N || t == 0 || t >= N) return false;
+        // y is a field element: y + P satisfies the curve equation as well, and reads as the other parity
+        if (x == 0 || x >= N || y >= P || t == 0 || t >= N) return false;
         if (mulmod(y, y, P) != addmod(mulmod(mulmod(x, x, P), x, P), 7, P)) return false;
         (bool ok, bytes memory out) = address(1).staticcall(abi.encode(bytes32(t), 27 + (y & 1), bytes32(x), bytes32(uint256(1))));
         // a call that failed (out of gas) is not an answer
