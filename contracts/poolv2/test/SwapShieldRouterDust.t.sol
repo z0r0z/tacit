@@ -74,4 +74,22 @@ contract SwapShieldRouterDustTest is Test {
         assertEq(address(refuser).balance, got - shielded, "the refusing relayer got the dust");
         assertEq(address(router).balance, 0, "router keeps nothing");
     }
+
+    function test_runNeedsAnExit() public {
+        ShieldedPoolV2.Transaction memory t = _tx(address(0));
+        t.exit = 0;
+        vm.expectRevert(SwapShieldRouter.ZeroExit.selector);
+        router.run(t);
+        assertFalse(pool.spent(11));
+    }
+
+    function test_venueCannotBeAListedToken() public {
+        ShieldedPoolV2.Transaction memory t = _tx(address(0));
+        (, SwapShieldRouter.Swap memory s) = abi.decode(t.exitData, (uint8, SwapShieldRouter.Swap));
+        s.venue = address(txbtc);
+        t.exitData = abi.encode(uint8(1), s);
+        vm.expectRevert(SwapShieldRouter.BadVenue.selector);
+        router.run(t);
+        assertFalse(pool.spent(11));
+    }
 }

@@ -45,6 +45,7 @@ contract SwapShieldRouter {
     error Expired();
     error SameAsset();
     error BadVenue();
+    error ZeroExit();
     error VenueFailed(bytes reason);
     error InputLeft();
     error BelowMinOut();
@@ -67,7 +68,8 @@ contract SwapShieldRouter {
         if (kind != SWAP_SHIELD) revert BadKind();
         if (block.timestamp > s.deadline) revert Expired();
         if (s.assetOut == t.asset) revert SameAsset();
-        if (s.venue == address(pool) || s.venue.code.length == 0) revert BadVenue();
+        if (t.exit == 0) revert ZeroExit();
+        if (s.venue == address(pool) || s.venue.code.length == 0 || pool.assetOfToken(s.venue) != 0) revert BadVenue();
 
         address tokenOut = pool.tokenOf(s.assetOut);
         uint256 outBefore = _balance(tokenOut);

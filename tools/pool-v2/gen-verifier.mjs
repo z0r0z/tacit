@@ -18,6 +18,15 @@ const vk = JSON.parse(readFileSync(vkPath, 'utf8'));
 if (vk.protocol !== 'groth16' || vk.curve !== 'bls12381') throw new Error(`not a groth16/bls12381 key: ${vk.protocol}/${vk.curve}`);
 const n = vk.nPublic;
 if (vk.IC.length !== n + 1) throw new Error('IC length');
+// Takes a finished ceremony key only.
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const G2_GENERATOR = [
+  ['352701069587466618187139116011060144890029952792775240219908644239793785735715026873347600343865175952761926303160', '3059144344244213709971259814753781636986470325476647558659373206291635324768958432433509563104347017837885763365758'],
+  ['1985150602287291935568054521177171638300868978215655730859378665066344726373823718423869104263333984641494340347905', '927553665492332455747201965776037880757740193453592970025027978793976877002675564980949289727957565575433344219582'],
+  ['1', '0'],
+];
+if (same(vk.vk_delta_2, vk.vk_gamma_2) || same(vk.vk_delta_2, G2_GENERATOR)) throw new Error('not a finished ceremony key');
+if (vk.IC.some((p) => BigInt(p[2]) === 0n)) throw new Error('bad IC point');
 
 // Gas for the precompile calls. Each call is given gas(), everything left (the EVM passes at most 63/64 of it). The pool is immutable, and a
 // call given less than its price fails and reads as "proof invalid": any fixed allowance, however generous, would freeze every exit for
