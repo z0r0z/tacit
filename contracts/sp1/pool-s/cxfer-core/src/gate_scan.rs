@@ -364,7 +364,7 @@ pub struct GateEthAdmit {
     pub gate: [u8; 20],
     /// Root of the units-bound cross-out set `fold_crossout` proves membership against.
     pub crossout_set_root: [u8; 32],
-    /// Cross-outs the eth proof covers (the gate requires it == its live `crossOutCount`).
+    /// Cross-outs the eth proof covers (the gate accepts a prefix: this may be below its live `crossOutCount`, not above).
     pub crossout_count: u64,
 }
 
@@ -465,6 +465,15 @@ mod tests {
         let prior = if st.eth_refl_digest == [0u8; 32] { gate_eth_refl_genesis_digest(&GATE) } else { st.eth_refl_digest };
         let prev = if st.eth_sync_committee == [0u8; 32] { GENESIS_COMMITTEE } else { st.eth_sync_committee };
         pv(prior, word(0x11), addr_word(&GATE), word(0x22), 3, word(0xd1), prev)
+    }
+
+    /// The deployment's genesis resume digests, computed independently on the Solidity side with `cast keccak` from the deploy
+    /// script's constants (not from this code). Both sides must agree byte for byte, or the first proof can never verify.
+    #[test]
+    fn the_genesis_digests_match_the_solidity_deploy_script() {
+        let hex = |d: [u8; 32]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(GateScan::genesis_at(0).digest()), "6d9156810e88f0c2955b6beb15b2be6ea50e9a9fa76c724ab926941e84c37f73");
+        assert_eq!(hex(GateScan::genesis_at(880_000).digest()), "1e555449f02fda88d02b6d1f79e69eea0f2dbdb3416310f69da1ef6c60f593c0");
     }
 
     #[test]

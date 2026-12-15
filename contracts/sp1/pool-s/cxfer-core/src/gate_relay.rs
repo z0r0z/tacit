@@ -143,8 +143,9 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
     let mut state = read_prior_state(io);
     let prior_digest = state.digest();
 
-    // ── The gate's Ethereum-side proof, EVERY cycle. The gate requires crossOutCount == its live count on every
-    // attest, so a stale cross-out set can never fold a 0x6F; there is no forward-only mode.
+    // ── The gate's Ethereum-side proof, EVERY cycle. The gate accepts a PREFIX: crossOutCount may be below its
+    // live count (the cross-outs recorded as of the attested Ethereum slot), never above it. A set that lags only means a
+    // 0x6F for a newer cross-out folds nothing until a later cycle covers it; there is no forward-only mode.
     let eth_pv: Vec<u8> = io.bytes();
     io.verify_eth_proof(&eth_pv);
     let eth = admit_gate_eth_proof(&mut state, &eth_pv, eth_genesis_committee, &gate_address).expect("gate eth public values");
