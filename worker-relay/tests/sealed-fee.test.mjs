@@ -254,6 +254,55 @@ test('a receipt arriving during a failed read and an abandoned settle correction
   assert.deepEqual([acked, books.peekBuybackBase(), Object.values(books.snapshot().days)[0].gasEth], [1, 1, 0.0001]);
 });
 
+test('a timed-out single resumes accounting after restart without the job or its exit recipe', async () => {
+  let cases = 0;
+  for (const posted of [false, true]) for (const replaced of [false, true]) for (const oursPaid of [false, true]) {
+    const books = makeLedger(), next = makeLedger();
+    const late = makeAbandonedSettles({
+      onPending: (fee, hashes) => bookSettled([fee], hashes, { ...offline, books }),
+    });
+    const job = { ...batch[0], feeUsd: posted ? null : 1, exit: { privateExit: true } };
+    await late.remember(job, replaced ? [other, hash] : [hash], posted ? 10n ** 15n : 0n);
+    const saved = checkpoint(books);
+    assert.equal(saved.pendingUsd, 0);
+    assert.equal(saved.receipts.pending.length, 1);
+    assert.doesNotMatch(JSON.stringify(saved), /private-|privateExit|neverKeep/);
+    assert.ok(!JSON.stringify(sanitizeLedger(books.snapshot())).includes(hash));
+    let later;
+    const final = { ...ours, from: oursPaid ? sender : tac };
+    const client = { getTransactionReceipt: async ({ hash: h }) => h === hash ? final : { ...ours, transactionHash: other, status: 'reverted' } };
+    const opts = { books: next, client, sender, price: async () => 2000, schedule: fn => { later = fn; } };
+    await restoreSettlements({ ...opts, fetchBooks: async () => ({ ledger: saved }) }).start();
+    await later();
+    if (replaced) await later();
+    assert.equal(checkpoint(next).receipts.pending.length, 0);
+    assert.equal(next.takeBuybackBase(), oursPaid ? (posted ? 2 : 1) : 0);
+    await bookSettled([job], hash, { ...opts, receipt: final });
+    assert.equal(next.peekBuybackBase(), 0);
+    assert.equal(Object.values(next.snapshot().days)[0]?.settled ?? 0, oursPaid ? 1 : 0);
+    cases++;
+  }
+  assert.equal(cases, 8);
+});
+
+test('a late posted fee priced during restore is kept once and an invalid pending amount is rejected', async () => {
+  const books = makeLedger(), opts = { ...offline, books };
+  const posted = { postedWei: 10n ** 15n };
+  const previous = makeLedger();
+  await bookSettled([posted], [hash], { ...offline, books: previous });
+  const restore = restoreSettlements({ ...opts, fetchBooks: async () => ({ ledger: checkpoint(previous) }) });
+  await bookSettled([posted], [hash], opts);
+  await bookSettled([{ feeToken: ETH, feeUsd: 2 }], hash, { ...opts, receipt: ours });
+  await restore.start();
+  assert.equal(books.takeBuybackBase(), 2);
+  await bookSettled([posted], [other], opts);
+  const saved = checkpoint(books);
+  for (const bad of [0, '-1', '1e18', '1'.repeat(79)]) {
+    saved.receipts.pending[0].postedWei = bad;
+    assert.equal(sanitizeBooks(saved), null);
+  }
+});
+
 test('a timed-out batch keeps one fee total across replacements and single-job fallback', async () => {
   let cases = 0;
   for (const second of [{ type: 'transfer' }, { type: 'swap' }]) for (const fallback of [false, true]) for (const reverted of [false, true]) {

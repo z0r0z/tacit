@@ -64,9 +64,9 @@ const log = (...a) => console.log(`[settle ${new Date().toISOString()}]`, ...a);
 
 // A direct settle pays the sender. Another sender can finish a job without earning us the fee.
 // The receipt reader can only check the books. It never submits, acknowledges or activates a job.
-function receiptOptions({ client = publicClient, sender = settleWallet?.account?.address, sleep, schedule, log: report = log }) {
+function receiptOptions({ client = publicClient, sender = settleWallet?.account?.address, price = ethUsdPrice, sleep, schedule, log: report = log }) {
   const scope = keccak256(toHex([CFG.network, CFG.chainId, POOL, sender].join(':').toLowerCase()));
-  return { client, sender, pool: POOL, scope, sleep, schedule, log: report, cron: CFG.runMode === 'cron' };
+  return { client, sender, pool: POOL, scope, price, sleep, schedule, log: report, cron: CFG.runMode === 'cron' };
 }
 export async function bookSettled(jobs, txHash, { books = ledger, receipt, ...options } = {}) {
   try {
@@ -726,7 +726,7 @@ async function settleOne(j) {
     // The revert's selector, in the "(0x…)" form the pages turn into words, as the other two settle paths carry it (a refusal here said only "for an unknown reason").
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId: j.jobId, error: `${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
-    abandoned.remember(j, e.broadcastHashes);
+    await abandoned.remember(j, e.broadcastHashes);
   }
 }
 
@@ -972,7 +972,7 @@ async function settleSealed(job, memos) {
     const pending = Array.isArray(e.broadcastHashes) && e.broadcastHashes.length ? ` — broadcast and possibly still pending: ${e.broadcastHashes.join(', ')}` : '';
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
-    abandoned.remember(job, e.broadcastHashes);
+    await abandoned.remember(job, e.broadcastHashes);
     return true;
   }
   log(`settled: job=${jobId} tx=${txHash} (board, sealed)`);
@@ -1214,7 +1214,7 @@ async function openCycle() {
     const requeue = !job.posted && !!job.op && STALE_PROOF_SELECTORS.includes(e.revertSelector || '');
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 180 - sel.length)}${sel}`, broadcastHashes: e.broadcastHashes, requeue });
-    abandoned.remember(job, e.broadcastHashes, postedFeeWei(job));
+    await abandoned.remember(job, e.broadcastHashes, postedFeeWei(job));
     return true;
   }
   log(`settled from the open board: job=${jobId} tx=${txHash}`);
@@ -1404,7 +1404,7 @@ async function cycle() {
     // The revert's selector, in the "(0x…)" form the pages turn into words (see lib/revert-data.js).
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
-    abandoned.remember(job, e.broadcastHashes);
+    await abandoned.remember(job, e.broadcastHashes);
     return true;
   }
 
@@ -1435,6 +1435,10 @@ const transientDone = (jobId) => { transientTries.delete(jobId); };
 // relayed exit that lands late is activated as one that settled in time.
 const abandoned = makeAbandonedSettles({
   getReceipt: (hash) => publicClient.getTransactionReceipt({ hash }),
+  onPending: async (fee, hashes) => {
+    await bookSettled([fee], hashes);
+    await beat('checking a late confirmation');
+  },
   onLanded: bookLanded,
   ack: confidentialAck,
   activate: activateRelayedExit,

@@ -1,8 +1,8 @@
 // Settles that were acked failed although a broadcast of theirs may still be included. A private endpoint keeps
 // re-submitting an accepted bundle well past the window the rounds wait, so "we stopped waiting" and "it did not land"
 // stay different facts after the ack too. The hashes were already named in the error so a user could check them by
-// hand; these get checked for them. In memory only: a restart forgets, and the durable version of this belongs on the
-// worker, which owns the job record. settle-relay.js supplies the chain and worker I/O; the registry is pure so it is
+// hand; these get checked for them. The fee summary can be checkpointed separately. Job corrections and exit
+// recipes stay in memory. settle-relay.js supplies the chain and worker I/O; the registry is pure so it is
 // unit-tested (worker-relay/tests/abandoned-settles.test.mjs).
 //
 // A relayed exit that settles late is finished as one that settled in time: its escrow is funded, so the exit is
@@ -13,15 +13,17 @@ export const ABANDON_MAX = 256;
 
 // getReceipt(hash) → the receipt or throws; ack({ jobId, txHash }) → { ok, status }; activate(job, settleTx) activates a
 // settled exit that carried its recipe (it reports its own refusals).
-export function makeAbandonedSettles({ getReceipt, ack, activate, onLanded, log = () => {}, now = Date.now, ttlMs = ABANDON_TTL_MS, max = ABANDON_MAX }) {
+export function makeAbandonedSettles({ getReceipt, ack, activate, onPending, onLanded, log = () => {}, now = Date.now, ttlMs = ABANDON_TTL_MS, max = ABANDON_MAX }) {
   const abandoned = [];
 
   // Only an exit needs the job itself. The books need just the fee, never the witness.
   function remember(job, hashes, postedWei = 0n) {
     if (!Array.isArray(hashes) || !hashes.length) return;
     const { feeToken, feeAsset, feeUsd } = job;
-    abandoned.push({ jobId: job.jobId, job: job.exit ? job : null, fee: { feeToken, feeAsset, feeUsd, postedWei }, hashes: hashes.slice(), at: now() });
+    const fee = { feeToken, feeAsset, feeUsd, postedWei };
+    abandoned.push({ jobId: job.jobId, job: job.exit ? job : null, fee, hashes: hashes.slice(), at: now() });
     while (abandoned.length > max) abandoned.shift();
+    return onPending?.(fee, hashes);
   }
 
   async function sweep() {
@@ -30,9 +32,14 @@ export function makeAbandonedSettles({ getReceipt, ack, activate, onLanded, log 
       if (now() - a.at > ttlMs) { abandoned.splice(i, 1); continue; }
       for (const h of a.hashes) {
         const r = await getReceipt(h).catch(() => null);
-        if (!r) continue;
+        if (r?.status === 'reverted') {
+          // A nonce refresh can leave a second broadcast that still lands.
+          a.hashes = a.hashes.filter(candidate => candidate !== h);
+          if (!a.hashes.length) { abandoned.splice(i, 1); break; }
+          continue;
+        }
+        if (r?.status !== 'success') continue;
         abandoned.splice(i, 1);
-        if (r.status !== 'success') { log(`job ${a.jobId}: abandoned settle ${h} reverted — failed stands`); break; }
         log(`job ${a.jobId}: abandoned settle LANDED as ${h} after it was acked failed — correcting the record`);
         if (onLanded) {
           try { Promise.resolve(onLanded(a.fee, h, r)).catch(() => log('late settle booking failed')); }

@@ -1,7 +1,7 @@
 // One direct pool transaction pays one whole batch. Keep only the fee totals needed for a
 // delayed receipt. No job ids, witnesses or user addresses go in the private checkpoint.
 const MAX_SEEN = 256, MAX_PENDING = 256, MAX_CANDIDATES = 32;
-const BATCH_WAIT_MS = 2 * 3600_000; // same horizon as abandoned single-job broadcasts
+const BROADCAST_WAIT_MS = 2 * 3600_000;
 const hashOk = (h) => typeof h === 'string' && /^0x[0-9a-f]{64}$/.test(h);
 const uint = (n) => Number.isSafeInteger(n) && n >= 0 && n < Number.MAX_SAFE_INTEGER;
 const usd = (n) => Number.isFinite(n) && n >= 0 && n < 1e12;
@@ -40,6 +40,10 @@ export function sanitizeReceipts({ receipts: s, pendingUsd, owedWei, days, since
         keys.add(h);
       }
       row.replacements = p.replacements.slice();
+    }
+    if (p.postedWei !== undefined) {
+      if (!row.replacements || settled !== 1 || priced || typeof p.postedWei !== 'string' || !/^[1-9]\d{0,77}$/.test(p.postedWei)) return null;
+      row.postedWei = p.postedWei;
     }
     pending.push(row);
   }
@@ -96,9 +100,9 @@ export function makeReceiptBook({ summarize, apply, now = Date.now }) {
   async function check(row, opts, retry = false) {
     const { hash } = row;
     if (busy.has(hash) || pending.get(hash) !== row) return;
-    if (row.replacements && now() - row.at > BATCH_WAIT_MS) {
+    if (row.replacements && now() - row.at > BROADCAST_WAIT_MS) {
       pending.delete(hash);
-      opts.log?.('unconfirmed batch expired, check relay books');
+      opts.log?.('unconfirmed broadcast expired, check relay books');
       return;
     }
     busy.add(hash);
@@ -125,6 +129,11 @@ export function makeReceiptBook({ summarize, apply, now = Date.now }) {
         if (retry) opts.log?.('settle receipt pending, retrying in background');
         return;
       }
+      if (result && row.postedWei) {
+        const amount = Number(row.postedWei) / 1e18 * await opts.price();
+        if (pending.get(hash) !== row) return;
+        if (usd(amount) && amount > 0) { row.feeUsd.eth = amount; row.priced = 1; }
+      }
       finish(row, result);
     } catch {
       opts.log?.('settle receipt check failed, keeping it pending');
@@ -140,10 +149,19 @@ export function makeReceiptBook({ summarize, apply, now = Date.now }) {
     for (const p of queue.values()) if (p.replacements?.includes(hash)) return p;
   }
 
+  // The job watcher can return a price with the receipt during either restore or a background read.
+  function takePrice(prior, row) {
+    if (!prior?.postedWei || !row.priced) return;
+    prior.feeUsd = row.feeUsd;
+    prior.priced = row.priced;
+    delete prior.postedWei;
+  }
+
   function accept(row, result, opts, defer = false) {
     const { hash } = row;
     if (seen.has(hash) || row.replacements?.some((h) => seen.has(h))) return;
     const prior = find(pending, hash);
+    if (result) takePrice(prior, row);
     if (result === false && prior?.replacements?.length) return; // the sweep checks each candidate
     if (result !== null) return finish(prior || row, result);
     if (prior) return;
@@ -172,9 +190,12 @@ export function makeReceiptBook({ summarize, apply, now = Date.now }) {
       scope = opts.scope;
       const row = { hash, after: through, ...summarize(jobs) };
       if (Array.isArray(txHash)) row.replacements = others;
+      const wei = jobs.length === 1 && jobs[0]?.postedWei;
+      if (row.replacements && !row.priced && typeof wei === 'bigint' && wei > 0n) row.postedWei = String(wei);
       const result = receiptDecision(receipt, hash, opts);
       if (!held) return accept(row, result, opts);
       const prior = find(held, hash);
+      if (result) takePrice(prior, row);
       if (prior) { if (result || (result === false && !prior.replacements?.length && !prior.result)) prior.result = result; }
       else if (held.size < MAX_PENDING) held.set(hash, { ...row, result });
       else opts.log?.('settle receipt backlog full during restore, check relay books');
