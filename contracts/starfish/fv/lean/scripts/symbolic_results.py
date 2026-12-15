@@ -48,6 +48,21 @@ def main() -> None:
         assert spec['halmos_evidence_status'] == 'not_provided'
         assert spec['kontrol_evidence_status'] == 'not_provided'
         assert spec['reviewed_contract_discharge'] is False
+    # A vacuity guard is no property: it must name the spec whose body it runs, the harness must really
+    # call that body before asserting false, and every check_guard_* function must be declared as one.
+    by_name = {s['spec']: s for s in specs}
+    for spec in specs:
+        is_guard_name = spec['spec'].startswith('check_guard_')
+        target = spec.get('vacuity_guard_for')
+        assert is_guard_name == (target is not None), f"{spec['spec']}: check_guard_* names and vacuity_guard_for go together"
+        if target is None:
+            continue
+        assert target in by_name and not target.startswith('check_guard_'), spec['spec']
+        text = (ROOT / spec['harness']).read_text()
+        body = re.search(r'function\s+' + re.escape(spec['spec']) + r'\s*\([^)]*\)\s*public\s*\{(.*?)\n    \}', text, re.S)
+        assert body, f"guard body not found: {spec['spec']}"
+        assert re.fullmatch(r'\s*' + re.escape(target) + r'\([^)]*\);\s*assert\(false\);\s*', body.group(1)), \
+            f"{spec['spec']} must be exactly: run {target}, then assert(false)"
     assert mapping['result_artifacts_received'] is False
     compile_reports = []
     source_commit = json.loads((ROOT / 'source-lock.json').read_text())['current_tacit']

@@ -257,16 +257,16 @@ Warning: Natspec memory-safe-assembly special comment for inline assembly is dep
 670 |         assembly {
     |         ^ (Relevant source part starts here and spans across multiple lines).
 
-Warning: Contract code size is 63577 bytes and exceeds 24576 bytes (a limit introduced in Spurious Dragon). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
-  --> contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:62:1:
+Warning: Contract code size is 67789 bytes and exceeds 24576 bytes (a limit introduced in Spurious Dragon). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
+  --> contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:70:1:
    |
-62 | contract TacitRound3Solvency {
+70 | contract TacitRound3Solvency {
    | ^ (Relevant source part starts here and spans across multiple lines).
 
-Warning: Contract initcode size is 63603 bytes and exceeds 49152 bytes (a limit introduced in Shanghai). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
-  --> contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:62:1:
+Warning: Contract initcode size is 67817 bytes and exceeds 49152 bytes (a limit introduced in Shanghai). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
+  --> contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:70:1:
    |
-62 | contract TacitRound3Solvency {
+70 | contract TacitRound3Solvency {
    | ^ (Relevant source part starts here and spans across multiple lines).
 
 
