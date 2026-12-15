@@ -7,7 +7,9 @@
 //!   `crossOutAt[i]` (the log), `crossOutCommitment[claimId]` (the destination note) and
 //!   `crossOutUnits[claimId]` (the public value the gate escrowed, bound into the set leaf), plus
 //!   `crossOutCount` as the freshness anchor (the fold must cover every cross-out recorded as of the block).
-//! The light-client and zero-tolerant storage verification are the v1 code, unchanged.
+//! The light client is NOT the v1 code: it is the fork-agnostic `advance_light_client` of this crate's lib (helios 0.12.1, two
+//! fixed fork schedules, strict head advance), and the zero-tolerant storage verification below mirrors
+//! `sp1_helios_primitives::verify_storage_slot_proofs` except that a zero-valued slot is proven absent.
 //!
 //! Two CBOR inputs: (1) sp1-helios `ProofInputs` (LC + storage), (2) `GateReflInputs` (the accumulator
 //! resume + per-cross-out witnesses). Commits `GateReflectionPublicValues`.
