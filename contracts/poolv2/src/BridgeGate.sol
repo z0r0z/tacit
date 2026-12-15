@@ -69,6 +69,8 @@ contract BridgeGate {
     uint16 internal constant DEST_CHAIN_BITCOIN = 1;
     uint16 internal constant MINT_VERSION = 1;
     uint256 internal constant MEMO_BYTES = 1152;
+    /// Bytes of one `Mint` in the public values (seven static words).
+    uint256 internal constant MINT_BYTES = 224;
     /// How far below the matured anchor a batch tip may sit (about two weeks of Bitcoin blocks).
     uint256 internal constant REFLECTION_MAX_LAG = GATE_REFLECTION_MAX_LAG;
     uint256 internal constant MAX_REFLECTION_CONFIRMATIONS = 144;
@@ -83,13 +85,16 @@ contract BridgeGate {
     /// never reflect. Two days outlasts a prover or relay outage and a lagging-lane recovery; and anyone can attest, so a stale lane is
     /// revived by one proof, never locked. Burns an attestation already recorded still mint (`bridgeMint` needs no new attestation).
     uint256 internal constant MAX_LANE_STALE = 14_400;
-    /// Seconds per beacon slot, and the most a proof's finalized Ethereum slot may trail the block it lands in (two days). The Ethereum-reflection
+    /// Seconds per beacon slot, and the most a proof's finalized Ethereum slot may trail the block it lands in (six hours). The Ethereum-reflection
     /// guest runs in a zkVM with no clock: the slot it treats as "now" is a prover input it can only check against the sync committee's own
     /// signatures, so a prover holding old committee data could fold cross-outs as of a long-gone slot. The guest commits the finalized slot
-    /// it proved and the gate bounds it against its own clock here. A proof that is hours old is fine; one from days ago is refused, and a
-    /// fresh one is always available from any prover.
+    /// it proved and the gate bounds it against its own clock here. A cross-out recorded after the proof's slot is not in the batch, so the
+    /// window is also the longest a hostile prover can keep a cross-out out of a batch by submitting one pinned to an old slot. The honest
+    /// path is an Ethereum-reflection proof and a relay proof that take on the order of an hour to prove and submit, and a slot finalizes in
+    /// about thirteen minutes, so six hours leaves several times that to absorb a slow prover, a busy proving network or a few reverted
+    /// submissions, and a fresh proof is always available from any prover.
     uint256 internal constant SECONDS_PER_SLOT = 12;
-    uint256 internal constant MAX_ETH_FINALIZED_AGE = 2 days;
+    uint256 internal constant MAX_ETH_FINALIZED_AGE = 6 hours;
 
     // ─────────────────────────── immutables ───────────────────────────
 
@@ -184,6 +189,7 @@ contract BridgeGate {
     error AlreadyMinted();
     error InsufficientEscrow();
     error BadMemos();
+    error BadPublicValues();
     error BadMemo();
     error ZeroSteps();
     error EmptyBatch();
@@ -477,10 +483,31 @@ contract BridgeGate {
 
     /// The mint public values in place in calldata (no copy into memory). They are exactly the bytes the SP1 proof was
     /// made over, so they are the guest's own canonical encoding; the struct's leading word is the offset of its body.
+    /// The shape is checked here as well, so the read never depends on the proof alone: the struct's five head words and the
+    /// `mints` array (its length word and every element) all lie inside `publicValues`.
     function _mintPV(bytes calldata publicValues) internal pure returns (MintPV calldata p) {
+        bool ok;
         assembly ("memory-safe") {
-            p := add(publicValues.offset, calldataload(publicValues.offset))
+            let len := publicValues.length
+            let base := publicValues.offset
+            ok := iszero(lt(len, 192)) // the offset word, then the five head words
+            let off := 0
+            let arr := 0
+            if ok {
+                off := calldataload(base)
+                ok := iszero(gt(off, sub(len, 160))) // the head words fit after the offset
+            }
+            if ok {
+                arr := calldataload(add(base, add(off, 128)))
+                ok := iszero(gt(arr, sub(sub(len, off), 32))) // the array's length word fits
+            }
+            if ok {
+                // and so do its elements
+                ok := iszero(gt(calldataload(add(base, add(off, arr))), div(sub(sub(sub(len, off), arr), 32), MINT_BYTES)))
+            }
+            p := add(base, off)
         }
+        if (!ok) revert BadPublicValues();
     }
 
     function _balance(address token) internal view returns (uint256) {

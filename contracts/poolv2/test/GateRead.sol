@@ -73,7 +73,7 @@ library GateRead {
     }
 
     function MAX_ETH_FINALIZED_AGE(BridgeGate) internal pure returns (uint256) {
-        return 2 days;
+        return 6 hours;
     }
 
     function REFLECTION_MAX_LAG(BridgeGate) internal pure returns (uint256) {

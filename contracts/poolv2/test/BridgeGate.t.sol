@@ -1018,6 +1018,58 @@ contract BridgeGateTest is Test {
         assertTrue(gate.minted(keccak256("burn-1")));
     }
 
+    /// The mint public values are shape-checked on their own (the verifier here accepts anything): a truncated or inflated encoding
+    /// is refused, whatever the proof says.
+    function test_bridgeMintRefusesMalformedPublicValues() public {
+        _out(ETH, 11, 1e8);
+        _attest(1);
+        bytes memory pv = _mintPV(_one(_mint(ethId, keccak256("burn-short"), 6e7, 1e6, 777)));
+        // too short to hold the offset word and the five head words
+        vm.expectRevert(BridgeGate.BadPublicValues.selector);
+        gate.bridgeMint("", "", _memos(1));
+        vm.expectRevert(BridgeGate.BadPublicValues.selector);
+        gate.bridgeMint(_cut(pv, 191), "", _memos(1));
+        // the body's offset points past the head words
+        bytes memory bad = _cut(pv, pv.length);
+        _setWord(bad, 0, pv.length - 159);
+        vm.expectRevert(BridgeGate.BadPublicValues.selector);
+        gate.bridgeMint(bad, "", _memos(1));
+        // the array's offset points outside
+        bad = _cut(pv, pv.length);
+        _setWord(bad, 32 + 128, pv.length);
+        vm.expectRevert(BridgeGate.BadPublicValues.selector);
+        gate.bridgeMint(bad, "", _memos(1));
+        // the array claims more elements than the bytes hold
+        bad = _cut(pv, pv.length);
+        _setWord(bad, 32 + 160, 2);
+        vm.expectRevert(BridgeGate.BadPublicValues.selector);
+        gate.bridgeMint(bad, "", _memos(2));
+        bad = _cut(pv, pv.length);
+        _setWord(bad, 32 + 160, type(uint256).max);
+        vm.expectRevert(BridgeGate.BadPublicValues.selector);
+        gate.bridgeMint(bad, "", _memos(1));
+        // the last byte cut off: the element no longer fits
+        vm.expectRevert(BridgeGate.BadPublicValues.selector);
+        gate.bridgeMint(_cut(pv, pv.length - 1), "", _memos(1));
+        // the well-formed encoding still mints
+        vm.prank(relayer);
+        gate.bridgeMint(pv, "", _memos(1));
+        assertTrue(gate.minted(keccak256("burn-short")));
+    }
+
+    function _cut(bytes memory b, uint256 len) internal pure returns (bytes memory c) {
+        c = new bytes(len);
+        for (uint256 i; i < len; ++i) {
+            c[i] = b[i];
+        }
+    }
+
+    function _setWord(bytes memory b, uint256 at, uint256 v) internal pure {
+        assembly {
+            mstore(add(add(b, 32), at), v)
+        }
+    }
+
     function test_roundTripToken() public {
         _out(TXBTC, 12, 2e8);
         _attest(1);
