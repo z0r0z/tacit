@@ -1,5 +1,5 @@
 // Pool v2's note model and tree, shared by the wallet (browser) and the tools and tests (node, through
-// tools/pool-v2/model.mjs). Design: /Users/z/praxis-notes/designs/confidential-pool-v2.md §3-§5.
+// tools/pool-v2/model.mjs).
 //
 //   npk   = h2(NPK; nk, 0)          inner = h2(INNER; npk, rho)
 //   leaf  = h3(LEAF; asset, v, inner)
