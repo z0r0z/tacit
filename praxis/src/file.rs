@@ -48,12 +48,20 @@ fn bad(why: &str) -> io::Error {
 fn put_len(w: &mut impl Write, n: usize) -> io::Result<()> {
     w.write_all(&(n as u64).to_le_bytes())
 }
+/// no list in a lock is near this long
+const MAX_LIST: u64 = 1 << 32;
+
 fn get_len(r: &mut impl Read) -> io::Result<usize> {
+    get_len_max(r, MAX_LIST as usize)
+}
+/// a list's length, refused if it is past `max`: where the header fixes a list's length, the file is held to it before
+/// anything is read for it. Nothing here reserves room for a length a file claims: lists grow as their bytes arrive, so
+/// a file costs memory in proportion to its own size.
+fn get_len_max(r: &mut impl Read, max: usize) -> io::Result<usize> {
     let mut b = [0u8; 8];
     r.read_exact(&mut b)?;
     let n = u64::from_le_bytes(b);
-    // no list in a lock is near this long; refuse before allocating
-    if n > 1 << 32 { return Err(bad("length out of range")); }
+    if n > MAX_LIST || n > max as u64 { return Err(bad("length out of range")); }
     Ok(n as usize)
 }
 fn put<T: CanonicalSerialize>(w: &mut impl Write, t: &T) -> io::Result<()> {
@@ -78,12 +86,12 @@ fn put_points<P: CurveGroup>(w: &mut impl Write, v: impl ExactSizeIterator<Item 
 }
 
 /// the same points, decompressed on every core
-fn get_points<A, P>(r: &mut impl Read, wrap: impl Fn(A) -> P) -> io::Result<Vec<P>>
+fn get_points<A, P>(r: &mut impl Read, max: usize, wrap: impl Fn(A) -> P) -> io::Result<Vec<P>>
 where
     A: CanonicalDeserialize + CanonicalSerialize + Send + Default,
     P: Send,
 {
-    let n = get_len(r)?;
+    let n = get_len_max(r, max)?;
     let size = A::default().compressed_size();
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
     let mut out = Vec::new();
@@ -108,11 +116,11 @@ where
     Ok(out)
 }
 
-fn g1s(r: &mut impl Read) -> io::Result<Vec<G1>> {
-    get_points(r, |a: G1Affine| G1(a.into()))
+fn g1s(r: &mut impl Read, max: usize) -> io::Result<Vec<G1>> {
+    get_points(r, max, |a: G1Affine| G1(a.into()))
 }
-fn g2s(r: &mut impl Read) -> io::Result<Vec<G2>> {
-    get_points(r, |a: G2Affine| G2(a.into()))
+fn g2s(r: &mut impl Read, max: usize) -> io::Result<Vec<G2>> {
+    get_points(r, max, |a: G2Affine| G2(a.into()))
 }
 fn w1(w: &mut impl Write, v: &[G1]) -> io::Result<()> {
     put_points::<G1Projective>(w, v.iter().map(|p| p.0))
@@ -259,44 +267,70 @@ pub fn read_header(r: &mut impl Read) -> io::Result<Header> {
     Ok(Header { unknowns: u(0), n: u(1), k1: u(2), k2: u(3), jq: u(4), jr: u(5), k: u(6), d_r: u(7), g: x[8], seed, public })
 }
 
+/// the lengths of every list in a lock that its header fixes: the f rows and the legs have one pair for each of the
+/// unknowns and one more, there are `3 K2` legs and K1 rows, the chunked columns have `jq` and `jr` entries, and the
+/// tie lists follow the index set `grid::I`. The quotient and remainder lists depend on the system's own size (its
+/// QAP), which a header does not carry: `grid::combine` meets those.
+fn check_dims(h: &Header, ct: &Ciphertext<Fr, Bls12>) -> io::Result<()> {
+    let (legs, n1) = (3 * h.k2, h.unknowns + 1);
+    if ct.f.len() != h.k1 || ct.f.iter().any(|row| row.len() != n1) { return Err(bad("the f rows do not match the header")); }
+    if ct.ycol.len() != n1 { return Err(bad("the y column does not match the header")); }
+    for part in [&ct.h, &ct.ah] {
+        if part.len() != legs || part.iter().any(|leg| leg.len() != n1) { return Err(bad("the legs do not match the header")); }
+    }
+    for (cube, width) in [(&ct.bquo, h.jq), (&ct.abquo, h.jq), (&ct.brem, h.jr), (&ct.abrem, h.jr)] {
+        let fits = cube.len() == h.k1 && cube.iter().all(|row| row.len() == legs && row.iter().all(|chunks| chunks.len() == width));
+        if !fits { return Err(bad("the chunked columns do not match the header")); }
+    }
+    for tie in [&ct.btie, &ct.abtie] {
+        if tie.len() != crate::grid::I.len() { return Err(bad("the tie lists do not match the header")); }
+        for ((a, iota, bases), (want_a, want_iota)) in tie.iter().zip(crate::grid::I) {
+            let want = if want_iota == 0 { h.n - 1 } else { 2 * h.n - 1 };
+            if *a != want_a || *iota != want_iota || bases.len() != want { return Err(bad("the tie lists do not match the header")); }
+        }
+    }
+    Ok(())
+}
+
 pub fn read(r: &mut impl Read) -> io::Result<(Header, Ciphertext<Fr, Bls12>)> {
     let h = read_header(r)?;
+    let (legs, n1) = (3 * h.k2, h.unknowns + 1);
     let pairs1 = |r: &mut _| -> io::Result<Vec<Vec<[G1; 2]>>> {
-        (0..get_len(r)?).map(|_| {
-            let (a, b) = (g1s(r)?, g1s(r)?);
+        (0..get_len_max(r, h.k1)?).map(|_| {
+            let (a, b) = (g1s(r, n1)?, g1s(r, n1)?);
             if a.len() != b.len() { return Err(bad("uneven pair")); }
             Ok(a.into_iter().zip(b).map(|(x, y)| [x, y]).collect())
         }).collect()
     };
     let f = pairs1(r)?;
     if f.len() != h.k1 { return Err(bad("the f rows do not match the header")); }
-    let quo = g1s(r)?;
+    let quo = g1s(r, MAX_LIST as usize)?;
     let keys: Vec<usize> = (0..get_len(r)?).map(|_| get_len(r)).collect::<io::Result<_>>()?;
-    let rem_points = g1s(r)?;
+    let rem_points = g1s(r, MAX_LIST as usize)?;
     if keys.len() != rem_points.len() { return Err(bad("uneven remainder")); }
     let rem = keys.into_iter().zip(rem_points).collect();
-    let ycol = g1s(r)?;
-    let mut legs = || -> io::Result<Vec<Vec<[G2; 2]>>> {
-        (0..get_len(r)?).map(|_| {
-            let (a, b) = (g2s(r)?, g2s(r)?);
+    let ycol = g1s(r, n1)?;
+    let mut legs_of = || -> io::Result<Vec<Vec<[G2; 2]>>> {
+        (0..get_len_max(r, legs)?).map(|_| {
+            let (a, b) = (g2s(r, n1)?, g2s(r, n1)?);
             if a.len() != b.len() { return Err(bad("uneven pair")); }
             Ok(a.into_iter().zip(b).map(|(x, y)| [x, y]).collect())
         }).collect()
     };
-    let (hh, ah) = (legs()?, legs()?);
-    let (s, as_) = (g2s(r)?, g2s(r)?);
+    let (hh, ah) = (legs_of()?, legs_of()?);
+    let (s, as_) = (g2s(r, legs)?, g2s(r, legs)?);
     // one leg of each kind for each of the K2 exponents
-    if [hh.len(), ah.len(), s.len(), as_.len()].iter().any(|&l| l != 3 * h.k2) { return Err(bad("the legs do not match the header")); }
-    let mut cube = || -> io::Result<Vec<Vec<Vec<G2>>>> {
-        (0..get_len(r)?).map(|_| (0..get_len(r)?).map(|_| g2s(r)).collect()).collect()
+    if [hh.len(), ah.len(), s.len(), as_.len()].iter().any(|&l| l != legs) { return Err(bad("the legs do not match the header")); }
+    let mut cube = |width: usize| -> io::Result<Vec<Vec<Vec<G2>>>> {
+        (0..get_len_max(r, h.k1)?).map(|_| (0..get_len_max(r, legs)?).map(|_| g2s(r, width)).collect()).collect()
     };
-    let (bquo, abquo, brem, abrem) = (cube()?, cube()?, cube()?, cube()?);
+    let (bquo, abquo, brem, abrem) = (cube(h.jq)?, cube(h.jq)?, cube(h.jr)?, cube(h.jr)?);
     let mut tie = || -> io::Result<Vec<(usize, i8, Vec<G2>)>> {
-        (0..get_len(r)?).map(|_| {
+        (0..get_len_max(r, crate::grid::I.len())?).map(|_| {
             let a = get_len(r)?;
             let mut i = [0u8; 1];
             r.read_exact(&mut i)?;
-            Ok((a, i[0] as i8, g2s(r)?))
+            Ok((a, i[0] as i8, g2s(r, 2 * h.n)?))
         }).collect()
     };
     let (btie, abtie) = (tie()?, tie()?);
@@ -306,5 +340,6 @@ pub fn read(r: &mut impl Read) -> io::Result<(Header, Ciphertext<Fr, Bls12>)> {
     let ct = Ciphertext {
         n: h.unknowns, g: h.g, f, quo, rem, ycol, h: hh, ah, s, as_, bquo, abquo, brem, abrem, btie, abtie, akappa, masked,
     };
+    check_dims(&h, &ct)?;
     Ok((h, ct))
 }
