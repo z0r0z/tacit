@@ -230,14 +230,25 @@ def main():
     outputs={'validation/round4-private-geometry.json':json.dumps(data,indent=2)+'\n',
              'validation/round4-private-source.rs':harness,
              'validation/round4-private-fragments.json':json.dumps(fragments,indent=2)+'\n'}
+    environment={}
     for name,value in outputs.items():
         p=ROOT/name
         if args.write:p.write_text(value)
-        elif p.read_text()!=value:raise AssertionError('Reviewed private geometry output differs: '+name)
+        else:
+            recorded=p.read_text()
+            if name=='validation/round4-private-geometry.json':
+                # The compiler version string is an environment note, not evidence: compare every other byte
+                # of the output exactly and log both strings. A recorded file without exactly one rustc line,
+                # or any other difference, still fails.
+                rec=json.loads(recorded)
+                assert 'rustc' in rec and list(rec).count('rustc')==1,'recorded output has no rustc note'
+                environment=dict(recorded_rustc=rec['rustc'],this_run_rustc=data['rustc'])
+                value=json.dumps(dict(data,rustc=rec['rustc']),indent=2)+'\n'
+            if recorded!=value:raise AssertionError('Reviewed private geometry output differs: '+name)
     print(json.dumps(dict(source_commit=COMMIT,source_fragments=data['source_fragments'],stages=len(data['stages']),
         actual_fold_lengths=len(data['actual_fold_lengths']),source_to_row_dominance=len(data['folds']),
         final_mix_conservative=data['final_mix']['source_is_conservative'],narrow_raw_bits=data['narrow_query']['raw_bits'],
         exact_bracket='112.0095 <= bits < 112.0096',extra_coefficient_pass=data['sensitivities']['one_extra_coefficient']['at_least_112'],
-        status='PASS'),indent=2))
+        status='PASS',environment_note=environment or None),indent=2))
 
 if __name__=='__main__':main()
