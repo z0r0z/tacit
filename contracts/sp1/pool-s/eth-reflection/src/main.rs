@@ -14,52 +14,13 @@
 #![no_main]
 sp1_zkvm::entrypoint!(main);
 
-use alloy_primitives::{Address, FixedBytes, B256};
+use alloy_primitives::{Address, B256};
 use alloy_sol_types::{sol, SolValue};
-use helios_consensus_core::types::{Fork, Forks, LightClientHeader};
-use helios_consensus_core::{apply_finality_update, apply_update, verify_finality_update, verify_update};
+use pool_s_eth_reflection_program::{advance_light_client, exec_state_root, LcStep, MAINNET_PINS};
 use serde::{Deserialize, Serialize};
 use sp1_helios_primitives::types::ProofInputs;
-use tree_hash::TreeHash;
 
-use cxfer_core::gate_reflection::{
-    check_finalized_head, fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot, MAINNET_FORK_SCHEDULE, MAINNET_GLOAS_FORK,
-};
-
-/// Ethereum mainnet's fork schedule, from the natively tested `MAINNET_FORK_SCHEDULE`. The `forks` field of the CBOR
-/// `ProofInputs` is NOT read: the epochs select the Merkle depth/index of the finality and committee branches and the
-/// fork versions enter the sync-committee signing domain, so a schedule the prover chose would be a verification rule the
-/// prover chose.
-fn mainnet_forks() -> Forks {
-    let fork = |i: usize| {
-        let (epoch, version) = MAINNET_FORK_SCHEDULE[i];
-        Fork { epoch, fork_version: FixedBytes::<4>::from(version) }
-    };
-    let (gloas_epoch, gloas_version) = MAINNET_GLOAS_FORK;
-    Forks {
-        genesis: fork(0),
-        altair: fork(1),
-        bellatrix: fork(2),
-        capella: fork(3),
-        deneb: fork(4),
-        electra: fork(5),
-        fulu: fork(6),
-        gloas: Fork { epoch: gloas_epoch, fork_version: FixedBytes::<4>::from(gloas_version) },
-    }
-}
-
-/// The finalized execution state root. Up to `fulu` the light-client header carries the execution payload header, so the
-/// root is read from it. A `gloas` header commits only to the execution BLOCK HASH, so the prover supplies the execution
-/// header and it must hash to exactly that committed block hash (the hash is authenticated by the sync-committee
-/// signature and the SSZ branch; the header is then fixed by keccak, so its `state_root` is the finalized one).
-fn exec_state_root(header: &LightClientHeader, execution: Option<&alloy_consensus::Header>) -> B256 {
-    if let LightClientHeader::Gloas(h) = header {
-        let e = execution.expect("eth-reflection: a gloas header needs its execution header");
-        assert_eq!(e.hash_slow(), h.execution_block_hash, "eth-reflection: the execution header is not the finalized block");
-        return e.state_root;
-    }
-    *header.execution().expect("execution payload missing").state_root()
-}
+use cxfer_core::gate_reflection::{fold_gate_crossouts, gate_eth_refl_digest, GateCrossOutWitness, ProvenSlot};
 
 sol! {
     /// Public values: the gate's cross-out set @ a finalized Ethereum slot. The Bitcoin reflection guest
@@ -150,99 +111,24 @@ fn verify_storage_slot_proofs_allow_zero(
 }
 
 pub fn main() {
-    // 1. Light-client verification (verbatim from sp1-helios `light_client.rs`): apply sync-committee
-    //    updates, then the finality update, against the resumed store / genesis / forks.
-    let ProofInputs {
-        updates,
-        finality_update,
-        expected_current_slot,
-        mut store,
-        genesis_root,
-        forks: _prover_forks,
-        contract_storage,
-    } = serde_cbor::from_slice(&sp1_zkvm::io::read_vec()).unwrap();
-    let forks = mainnet_forks();
-
-    // Chain binding + weak-subjectivity on the witnessed `store`. Without these the resumed store (raw
-    // CBOR) admits two forgeries that the recursion + on-chain address gate do not catch: (1) a store
-    // bootstrapped on a DIFFERENT chain whose pool shares the CREATE3 address (free testnet cross-outs
-    // satisfying a mainnet ethPool gate), and (2) a pre-loaded `next_sync_committee` letting an
-    // attacker-chosen committee sign a forged period+1 chain past the genesis committee. The honest host
-    // serializes a fresh genesis bootstrap pinned at ETH_GENESIS_SLOT with next=None and never applies
-    // updates to it (prover-host eth_prove.rs:189-202,335-339), so all three checks are liveness-safe.
+    // 1. Light-client verification (the lib's `advance_light_client`: chain binding on the witnessed store, every update and
+    //    the finality update verified under the two FIXED fork schedules (before / after `gloas`, no epoch pinned), and a
+    //    strict head advance). The `forks` field of the CBOR `ProofInputs` is NOT read: a prover-chosen schedule would be a
+    //    prover-chosen verification rule. See the lib's header for the argument, and its tests for the real-data checks.
     //
-    // VALUES are the MAINNET anchor, in lockstep with ETH_GENESIS_SYNC_COMMITTEE (reflect.rs): mainnet
-    // genesis_validators_root = 0x4b363db94e286120d76eb905340fdd4e54bfe9f06bf33ff6cf5ad27f511bfe95, chain-genesis
-    // constant (never changes with a re-pin). ETH_GENESIS_SLOT documents the weak-subjectivity bootstrap slot the
-    // v1-final re-pin (2026-09-17) used to derive ETH_GENESIS_SYNC_COMMITTEE — period 1859 boundary, slot
-    // 15,228,928 (== deployments/1.json ethGenesisValidatorsRoot / ethGenesisSlot). See ops/CHECKLIST-mainnet-reprove.md.
-    const ETH_GENESIS_VALIDATORS_ROOT: [u8; 32] = [
-        0x4b, 0x36, 0x3d, 0xb9, 0x4e, 0x28, 0x61, 0x20, 0xd7, 0x6e, 0xb9, 0x05, 0x34, 0x0f, 0xdd, 0x4e,
-        0x54, 0xbf, 0xe9, 0xf0, 0x6b, 0xf3, 0x3f, 0xf6, 0xcf, 0x5a, 0xd2, 0x7f, 0x51, 0x1b, 0xfe, 0x95,
-    ];
-    const ETH_GENESIS_SLOT: u64 = 15228928;
-    assert_eq!(
-        genesis_root.0, ETH_GENESIS_VALIDATORS_ROOT,
-        "eth-reflection: wrong genesis_validators_root (chain pin)"
-    );
-    assert!(
-        store.next_sync_committee.is_none(),
-        "eth-reflection: resumed store must be a next=None bootstrap (a pre-set next_sync_committee admits a forged period+1 chain)"
-    );
-    // The store resumes from the LAST-PROVEN committee, not necessarily genesis: the current_sync_committee's
-    // root (prev_sync_committee_hash, surfaced as prevSyncCommitteeRoot) must equal the committee the Bitcoin
-    // guest's last Mode-B cycle ended on, which starts at ETH_GENESIS_SYNC_COMMITTEE and only advances. So a resume
-    // cannot roll back to an earlier committee (root wouldn't match) and cannot skip ahead (next=None bars a
-    // pre-loaded period+1). ETH_GENESIS_SLOT is no longer pinned here — the head-advance gate below (which reads
-    // exec_state_root only from the REPLACED header) is what keeps the resumed header's exec root out of the
-    // proof, independent of the exact resume slot.
-    let _ = ETH_GENESIS_SLOT;
-
-    let prev_head = store.finalized_header.beacon().slot;
-    let prev_sync_committee_hash: B256 = store.current_sync_committee.tree_hash_root(); // anchor chained FROM
-    for update in updates.iter() {
-        verify_update(update, expected_current_slot, &store, genesis_root, &forks).expect("update invalid");
-        apply_update(&mut store, update);
-    }
-    verify_finality_update(&finality_update, expected_current_slot, &store, genesis_root, &forks)
-        .expect("finality update invalid");
-    apply_finality_update(&mut store, &finality_update);
-
-    let head = store.finalized_header.beacon().slot;
-    // STRICT advance — this is a safety gate, not a freshness one.
-    //
-    // The witnessed bootstrap `store` is raw CBOR. We pin its genesis_validators_root, its
-    // next_sync_committee == None, its current_sync_committee (via prev_sync_committee_hash, which
-    // reflect.rs chains to the committee its last Mode-B cycle ended on) and its finalized SLOT — but NOT its
-    // finalized_header's execution payload. Nothing here proves the bootstrap header's
-    // execution_state_root is real; a host could fabricate it.
-    //
-    // With `>=`, a prover could supply a bootstrap carrying an ATTACKER-CHOSEN execution root, then a
-    // genuine finality update that verifies but does NOT advance the finalized slot (helios replaces
-    // `finalized_header` only on a strictly greater slot). The fabricated header survives, and every
-    // storage proof below is then checked against an attacker-chosen root — letting them forge Tacit's
-    // crossOut storage, fold it into Bitcoin state, and mint unbacked pool value.
-    //
-    // Requiring `>` forces `finalized_header` to have been REPLACED by a header that
-    // verify_finality_update authenticated against the resumed sync committee, so exec_state_root below
-    // is always signed-for. The resumed bootstrap header (whatever its slot) can therefore never be the
-    // source of exec_state_root — it is always overwritten before exec_state_root is read.
-    //
-    // The idempotence this gives up is a LIVENESS convenience only: a prover run that lands on an
-    // already-finalized slot must retry with a fresher finality update. That is the correct trade —
-    // the contract's resume-digest chain already handles freshness, and it never needed this to be
-    // the mechanism.
-    //
-    // Nothing requires `head % 32 == 0`: the finalized checkpoint of an epoch whose boundary slot was missed names the
-    // latest block BEFORE the boundary, a genuine finalized header with `head % 32 != 0`. The light client already
-    // authenticated the header (sync-committee signature + SSZ finality branch); see `check_finalized_head`.
-    check_finalized_head(prev_head, head).expect("eth-reflection: finalized head");
+    // The chain pins: mainnet genesis_validators_root 0x4b363db9...bfe95 (chain-genesis constant, never changes with a
+    // re-pin); the resumed store is a `next = None` bootstrap whose current committee is chained through
+    // `prev_sync_committee_hash` (reflect.rs); the head must be REPLACED by a header the finality update authenticated, so
+    // the bootstrap header's unproven execution root can never be the source of `exec_state_root`.
+    let proof: ProofInputs = serde_cbor::from_slice(&sp1_zkvm::io::read_vec()).unwrap();
+    let (lc, contract_storage) = advance_light_client(&MAINNET_PINS, proof).expect("eth-reflection: light client");
+    let LcStep { store, head, prev_sync_committee_hash, sync_committee_hash, .. } = lc;
 
     // The gate inputs ride the second CBOR input; they are read here so the Gloas execution-header witness is at hand
     // (the read ORDER of the two inputs is unchanged).
     let ethr: GateReflInputs = serde_cbor::from_slice(&sp1_zkvm::io::read_vec()).unwrap();
-    let exec_state_root: B256 = exec_state_root(&store.finalized_header, ethr.execution_header.as_ref());
-    let sync_committee_hash: B256 = store.current_sync_committee.tree_hash_root();
+    let exec_state_root: B256 =
+        exec_state_root(&store.finalized_header, ethr.execution_header.as_ref()).expect("eth-reflection: finalized execution state root");
 
     // 2. Verify the contract storage-slot MPT proofs against the finalized execution state root.
     let mut verified = Vec::new();

@@ -35,6 +35,9 @@ tree_hash = "0.10.0"
 serde = { version = "1", features = ["derive"] }
 serde_cbor = "0.11.2"
 
+[dev-dependencies]
+serde_json = "1"
+
 [workspace]
 
 # Integer overflow must abort the proof, not wrap (the relay and mint guests set the same).

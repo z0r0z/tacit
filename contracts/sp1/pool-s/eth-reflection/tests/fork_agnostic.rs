@@ -1,0 +1,338 @@
+//! The fork-agnostic light-client half, on REAL data from public no-auth beacon endpoints (captured 2026-12-15):
+//!   * Ethereum mainnet and Hoodi, still `fulu` (the pre-`gloas` era);
+//!   * Sepolia, which has run `gloas` since epoch 353,024: the last pre-fork sync-committee update (period 1378), the first
+//!     post-fork one (period 1379) and a live finality update with its finalized execution header.
+//! Testnets use a test-only base schedule and genesis root through `ChainPins`; the guest's own pins are mainnet's.
+
+use alloy_primitives::B256;
+use helios_consensus_core::types::{FinalityUpdate, Forks, LightClientHeader, LightClientStore, SyncCommittee, Update};
+use helios_consensus_core::{verify_finality_update, verify_update};
+use pool_s_eth_reflection_program::{
+    advance_light_client, exec_state_root, BaseSchedule, ChainPins, Era, EraVerifier, ForkEras, Spec, MAINNET_PINS,
+};
+use serde::de::DeserializeOwned;
+use sp1_helios_primitives::types::ProofInputs;
+
+fn raw(name: &str) -> serde_json::Value {
+    let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap()
+}
+/// A beacon-API response file: `{"version":..,"data":{..}}`.
+fn data<T: DeserializeOwned>(name: &str) -> T {
+    serde_json::from_value(raw(name)["data"].clone()).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+fn committee(name: &str) -> SyncCommittee<Spec> {
+    serde_json::from_value(raw(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// A store resumed at `slot` (the first slot of the signing period) with `committee` as the current committee.
+fn store(committee: SyncCommittee<Spec>, slot: u64) -> LightClientStore<Spec> {
+    let mut header = LightClientHeader::default();
+    if let LightClientHeader::Bellatrix(h) = &mut header {
+        h.beacon.slot = slot;
+    }
+    LightClientStore { finalized_header: header.clone(), current_sync_committee: committee, optimistic_header: header, ..Default::default() }
+}
+
+fn hex32(s: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = u8::from_str_radix(&s[2 + 2 * i..4 + 2 * i], 16).unwrap();
+    }
+    out
+}
+
+const SEPOLIA_BASE: BaseSchedule = [
+    (0, [0x90, 0, 0, 0x69]),
+    (50, [0x90, 0, 0, 0x70]),
+    (100, [0x90, 0, 0, 0x71]),
+    (56_832, [0x90, 0, 0, 0x72]),
+    (132_608, [0x90, 0, 0, 0x73]),
+    (222_464, [0x90, 0, 0, 0x74]),
+    (272_640, [0x90, 0, 0, 0x75]),
+];
+/// Sepolia's real `gloas` fork: epoch 353,024, version 0x90000076. NOT given to the guest's schedules (it pins no epoch);
+/// the tests below use it only to state what the real chain did.
+const SEPOLIA_GLOAS_EPOCH: u64 = 353_024;
+fn sepolia() -> ChainPins {
+    ChainPins {
+        genesis_validators_root: hex32("0xd8ea171f3c94aea21ebc42a1ed61052acf3f9209c00e4efbaaddac09ed9b8078"),
+        base: SEPOLIA_BASE,
+        gloas_version: [0x90, 0, 0, 0x76],
+    }
+}
+fn hoodi() -> ChainPins {
+    ChainPins {
+        genesis_validators_root: hex32("0x212f13fc4df078b6cb7db228f1c8307566dcecf900867401a92023d7ba99cb5f"),
+        base: [
+            (0, [0x10, 0, 0x09, 0x10]),
+            (0, [0x20, 0, 0x09, 0x10]),
+            (0, [0x30, 0, 0x09, 0x10]),
+            (0, [0x40, 0, 0x09, 0x10]),
+            (0, [0x50, 0, 0x09, 0x10]),
+            (2_048, [0x60, 0, 0x09, 0x10]),
+            (50_688, [0x70, 0, 0x09, 0x10]),
+        ],
+        // Hoodi's `gloas` version is not published yet; no pre-fork test depends on it.
+        gloas_version: [0x80, 0, 0x09, 0x10],
+    }
+}
+
+fn genesis(p: &ChainPins) -> B256 {
+    B256::from(p.genesis_validators_root)
+}
+
+fn finality(name: &str) -> FinalityUpdate<Spec> {
+    data(name)
+}
+fn finality_sig_slot(f: &FinalityUpdate<Spec>) -> u64 {
+    *f.signature_slot()
+}
+fn update_sig_slot(u: &Update<Spec>) -> u64 {
+    *u.signature_slot()
+}
+
+fn only(eras: &ForkEras, era: Era) -> &Forks {
+    eras.get(era)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// pre-fork era: real mainnet and real Hoodi (still `fulu`)
+// ---------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_real_mainnet_finality_update_verifies_under_the_pre_schedule_and_only_there() {
+    let f = finality("mainnet_finality_update");
+    let st = store(committee("mainnet_committee_p1937"), 1937 * 8192);
+    let g = genesis(&MAINNET_PINS);
+    let mut v = EraVerifier::new(&MAINNET_PINS);
+    assert_eq!(v.verify_finality_update(&f, finality_sig_slot(&f), &st, g), Ok(Era::Pre));
+    // the POST schedule reads every epoch from fulu+1 as `gloas`, so a real `fulu` header is refused there
+    let eras = ForkEras::new(&MAINNET_PINS);
+    assert!(verify_finality_update(&f, finality_sig_slot(&f), &st, g, only(&eras, Era::Pre)).is_ok());
+    let post = verify_finality_update(&f, finality_sig_slot(&f), &st, g, only(&eras, Era::Post));
+    assert!(post.is_err(), "a pre-fork header must not verify under the post schedule: {post:?}");
+}
+
+#[test]
+fn a_real_hoodi_finality_update_verifies_under_the_pre_schedule() {
+    let f = finality("hoodi_finality_update");
+    let st = store(committee("hoodi_committee_p560"), 560 * 8192);
+    let mut v = EraVerifier::new(&hoodi());
+    assert_eq!(v.verify_finality_update(&f, finality_sig_slot(&f), &st, genesis(&hoodi())), Ok(Era::Pre));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// both sides of a real fork: Sepolia
+// ---------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn the_last_pre_fork_sepolia_update_is_accepted_pre_and_refused_post() {
+    let u: Update<Spec> = data("sepolia_update_p1378");
+    assert!(matches!(u, Update::Electra(_)), "a fulu-era update has the electra shape: {:?}", std::mem::discriminant(&u));
+    let attested_epoch = u.attested_header().beacon().slot / 32;
+    assert!(attested_epoch < SEPOLIA_GLOAS_EPOCH, "captured before the fork");
+    let st = store(committee("sepolia_committee_p1378"), 1378 * 8192);
+    let g = genesis(&sepolia());
+    let mut v = EraVerifier::new(&sepolia());
+    assert_eq!(v.verify_update(&u, update_sig_slot(&u), &st, g), Ok(Era::Pre));
+    let eras = ForkEras::new(&sepolia());
+    assert!(verify_update(&u, update_sig_slot(&u), &st, g, only(&eras, Era::Post)).is_err());
+}
+
+#[test]
+fn the_first_post_fork_sepolia_update_is_accepted_post_and_refused_pre() {
+    let u: Update<Spec> = data("sepolia_update_p1379");
+    assert!(matches!(u, Update::Gloas(_)), "a gloas-era update has the gloas shape");
+    let attested_epoch = u.attested_header().beacon().slot / 32;
+    assert!(attested_epoch >= SEPOLIA_GLOAS_EPOCH, "captured after the fork");
+    // committee of period 1379 = the next committee the last pre-fork update announced
+    let prev: Update<Spec> = data("sepolia_update_p1378");
+    let st = store(prev.next_sync_committee().clone(), 1379 * 8192);
+    let g = genesis(&sepolia());
+    let mut v = EraVerifier::new(&sepolia());
+    assert_eq!(v.verify_update(&u, update_sig_slot(&u), &st, g), Ok(Era::Post));
+    let eras = ForkEras::new(&sepolia());
+    assert!(verify_update(&u, update_sig_slot(&u), &st, g, only(&eras, Era::Pre)).is_err(), "gloas data is refused by the pre schedule");
+}
+
+#[test]
+fn a_live_sepolia_finality_update_verifies_post_and_its_gloas_execution_header_yields_the_state_root() {
+    let f = finality("sepolia_finality_update");
+    let st = store(committee("sepolia_committee_p1440"), 1440 * 8192);
+    let g = genesis(&sepolia());
+    let mut v = EraVerifier::new(&sepolia());
+    assert_eq!(v.verify_finality_update(&f, finality_sig_slot(&f), &st, g), Ok(Era::Post));
+    let eras = ForkEras::new(&sepolia());
+    assert!(verify_finality_update(&f, finality_sig_slot(&f), &st, g, only(&eras, Era::Pre)).is_err());
+
+    // exec_state_root on the real finalized gloas header with the real execution header (from the chain's EL)
+    let header = f.finalized_header();
+    assert!(matches!(header, LightClientHeader::Gloas(_)));
+    let el: alloy_consensus::Header = serde_json::from_value(raw("sepolia_finalized_exec_header")).expect("execution header JSON");
+    let want = B256::from(hex32(raw("sepolia_finalized_exec_header")["stateRoot"].as_str().unwrap()));
+    assert_eq!(exec_state_root(&header, Some(&el)), Ok(want), "the supplied header hashes to the committed block hash");
+    // a header that is not the finalized block, or none at all, is refused
+    let mut wrong = el.clone();
+    wrong.gas_used += 1;
+    assert!(exec_state_root(&header, Some(&wrong)).unwrap_err().contains("not the finalized block"));
+    assert!(exec_state_root(&header, None).unwrap_err().contains("needs its execution header"));
+    let mut other_state = el.clone();
+    other_state.state_root = B256::repeat_byte(0x11);
+    assert!(exec_state_root(&header, Some(&other_state)).is_err(), "changing the state root changes the block hash");
+}
+
+#[test]
+fn a_fulu_header_reads_its_state_root_from_the_payload_header() {
+    let f = finality("mainnet_finality_update");
+    let want = B256::from(hex32(raw("mainnet_finality_update")["data"]["finalized_header"]["execution"]["state_root"].as_str().unwrap()));
+    assert_eq!(exec_state_root(&f.finalized_header(), None), Ok(want));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the latch: once a post-fork update is accepted, a pre-fork one is refused
+// ---------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn once_a_post_update_is_accepted_a_pre_update_is_refused() {
+    let pre: Update<Spec> = data("sepolia_update_p1378");
+    let post: Update<Spec> = data("sepolia_update_p1379");
+    let st_pre = store(committee("sepolia_committee_p1378"), 1378 * 8192);
+    let st_post = store(pre.next_sync_committee().clone(), 1379 * 8192);
+    let g = genesis(&sepolia());
+    // control: pre then post is the real order and works
+    let mut ok = EraVerifier::new(&sepolia());
+    assert_eq!(ok.verify_update(&pre, update_sig_slot(&pre), &st_pre, g), Ok(Era::Pre));
+    assert_eq!(ok.verify_update(&post, update_sig_slot(&post), &st_post, g), Ok(Era::Post));
+    // post first: the pre update, which verifies on its own, is now refused
+    let mut v = EraVerifier::new(&sepolia());
+    assert_eq!(v.verify_update(&post, update_sig_slot(&post), &st_post, g), Ok(Era::Post));
+    let err = v.verify_update(&pre, update_sig_slot(&pre), &st_pre, g).unwrap_err();
+    assert!(err.contains("no fork schedule"), "{err}");
+    assert!(EraVerifier::new(&sepolia()).verify_update(&pre, update_sig_slot(&pre), &st_pre, g).is_ok(), "it verifies on its own");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// refusals
+// ---------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_wrong_genesis_root_is_refused_in_both_eras() {
+    let st_main = store(committee("mainnet_committee_p1937"), 1937 * 8192);
+    let f = finality("mainnet_finality_update");
+    let wrong = genesis(&sepolia());
+    assert!(EraVerifier::new(&MAINNET_PINS).verify_finality_update(&f, finality_sig_slot(&f), &st_main, wrong).is_err());
+    let fs = finality("sepolia_finality_update");
+    let st_sep = store(committee("sepolia_committee_p1440"), 1440 * 8192);
+    assert!(EraVerifier::new(&sepolia()).verify_finality_update(&fs, finality_sig_slot(&fs), &st_sep, genesis(&MAINNET_PINS)).is_err());
+}
+
+#[test]
+fn a_tampered_fork_version_is_refused_in_both_eras() {
+    // mainnet fulu data under a schedule whose fulu version is off by one bit
+    let mut bad = MAINNET_PINS.clone();
+    bad.base[6].1 = [0x06, 0x00, 0x00, 0x01];
+    let f = finality("mainnet_finality_update");
+    let st = store(committee("mainnet_committee_p1937"), 1937 * 8192);
+    assert!(EraVerifier::new(&bad).verify_finality_update(&f, finality_sig_slot(&f), &st, genesis(&MAINNET_PINS)).is_err());
+    // sepolia gloas data under a wrong gloas version
+    let mut bad_gloas = sepolia();
+    bad_gloas.gloas_version = [0x07, 0, 0, 0];
+    let fs = finality("sepolia_finality_update");
+    let st_sep = store(committee("sepolia_committee_p1440"), 1440 * 8192);
+    assert!(EraVerifier::new(&bad_gloas).verify_finality_update(&fs, finality_sig_slot(&fs), &st_sep, genesis(&sepolia())).is_err());
+    // control: the right version verifies
+    assert!(EraVerifier::new(&sepolia()).verify_finality_update(&fs, finality_sig_slot(&fs), &st_sep, genesis(&sepolia())).is_ok());
+}
+
+#[test]
+fn wrong_shape_and_tampered_data_are_refused() {
+    let st_sep = store(committee("sepolia_committee_p1440"), 1440 * 8192);
+    let g = genesis(&sepolia());
+    let check = |mutate: &dyn Fn(&mut serde_json::Value)| -> Option<Result<Era, String>> {
+        let mut v = raw("sepolia_finality_update");
+        mutate(&mut v["data"]);
+        let f: FinalityUpdate<Spec> = serde_json::from_value(v["data"].clone()).ok()?; // wrong shapes may not even parse
+        Some(EraVerifier::new(&sepolia()).verify_finality_update(&f, finality_sig_slot(&f), &st_sep, g))
+    };
+    assert!(check(&|_| {}).unwrap().is_ok(), "control");
+    // a flipped finality-branch node
+    let r = check(&|d| d["finality_branch"][3] = serde_json::json!("0x00000000000000000000000000000000000000000000000000000000000000ab")).unwrap();
+    assert!(r.is_err());
+    // a finalized header swapped for another one (the branch no longer proves it)
+    let r = check(&|d| d["finalized_header"]["beacon"]["slot"] = serde_json::json!("11797000")).unwrap();
+    assert!(r.is_err());
+    // a forged execution block hash on the finalized header
+    let r = check(&|d| d["finalized_header"]["execution_block_hash"] = serde_json::json!("0x00000000000000000000000000000000000000000000000000000000000000cd")).unwrap();
+    assert!(r.is_err());
+    // a signature signed over something else
+    let r = check(&|d| d["attested_header"]["beacon"]["proposer_index"] = serde_json::json!("1")).unwrap();
+    assert!(r.is_err());
+    // an eight-node branch is not any fork's shape: it must not even parse
+    assert!(check(&|d| d["finality_branch"].as_array_mut().unwrap().truncate(8)).is_none());
+    // a pre-fork-shaped (electra: payload-header) finalized header in a gloas-shaped update does not parse either
+    let mainnet_fin = raw("mainnet_finality_update");
+    assert!(check(&|d| d["finalized_header"] = mainnet_fin["data"]["finalized_header"].clone()).is_none());
+}
+
+#[test]
+fn the_pre_and_post_schedules_differ_only_in_the_gloas_epoch() {
+    for pins in [MAINNET_PINS.clone(), sepolia(), hoodi()] {
+        let eras = ForkEras::new(&pins);
+        assert_eq!(eras.pre.gloas.epoch, u64::MAX);
+        assert_eq!(eras.post.gloas.epoch, pins.base[6].0 + 1);
+        assert_eq!(eras.pre.gloas.fork_version, eras.post.gloas.fork_version);
+        assert_eq!(eras.pre.fulu.epoch, eras.post.fulu.epoch);
+        assert_eq!(eras.pre.electra.fork_version, eras.post.electra.fork_version);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the guest entry: a prover-supplied schedule is never read
+// ---------------------------------------------------------------------------------------------------------------------
+
+fn proof_inputs(f: FinalityUpdate<Spec>, st: LightClientStore<Spec>, g: B256, forks: Forks) -> ProofInputs {
+    let slot = finality_sig_slot(&f);
+    ProofInputs { updates: vec![], finality_update: f, expected_current_slot: slot, store: st, genesis_root: g, forks, contract_storage: vec![] }
+}
+
+#[test]
+fn a_prover_supplied_schedule_is_ignored() {
+    let pins = sepolia();
+    let make = |forks: Forks| {
+        proof_inputs(finality("sepolia_finality_update"), store(committee("sepolia_committee_p1440"), 1440 * 8192), genesis(&pins), forks)
+    };
+    // the honest schedule, a hostile one that would break the real data if it were used, and the all-zero default
+    let mut hostile = ForkEras::new(&pins).post;
+    hostile.gloas.fork_version = [9, 9, 9, 9].into();
+    hostile.gloas.epoch = 0;
+    hostile.electra.epoch = 0;
+    for forks in [ForkEras::new(&pins).post, hostile, Forks::default()] {
+        let (lc, storage) = advance_light_client(&pins, make(forks)).expect("the schedule the prover sent is not read");
+        assert_eq!(lc.finality_era, Era::Post);
+        assert!(storage.is_empty());
+        assert!(lc.head > lc.prev_head);
+    }
+    // and the converse: a "convenient" schedule cannot rescue data that does not verify under the pinned ones
+    let mut bad = make(ForkEras::new(&pins).post);
+    bad.genesis_root = genesis(&MAINNET_PINS);
+    assert!(advance_light_client(&pins, bad).is_err(), "wrong genesis root");
+    let mut bad_pins = pins.clone();
+    bad_pins.gloas_version = [1, 2, 3, 4];
+    assert!(advance_light_client(&bad_pins, make(ForkEras::new(&pins).post)).is_err(), "a tampered pinned version");
+}
+
+#[test]
+fn the_resumed_store_is_bound_to_a_next_none_bootstrap_and_the_head_must_advance() {
+    let pins = sepolia();
+    let f = finality("sepolia_finality_update");
+    // a pre-set next committee is refused
+    let mut st = store(committee("sepolia_committee_p1440"), 1440 * 8192);
+    st.next_sync_committee = Some(committee("sepolia_committee_p1440"));
+    assert!(advance_light_client(&pins, proof_inputs(f, st, genesis(&pins), Forks::default())).unwrap_err().contains("next=None"));
+    // a store already at (or past) the finalized slot cannot be "advanced" to it
+    let f = finality("sepolia_finality_update");
+    let finalized = f.finalized_header().beacon().slot;
+    let st = store(committee("sepolia_committee_p1440"), finalized);
+    assert!(advance_light_client(&pins, proof_inputs(f, st, genesis(&pins), Forks::default())).is_err());
+}

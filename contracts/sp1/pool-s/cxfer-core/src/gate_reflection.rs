@@ -103,10 +103,10 @@ pub fn check_finalized_head(prev_head: u64, head: u64) -> Result<(), &'static st
 }
 
 /// Ethereum MAINNET's consensus fork schedule `(activation epoch, fork version)`, genesis first, in the order the light
-/// client's `Forks` lists them (genesis, altair, bellatrix, capella, deneb, electra, fulu): the values helios 0.11.1 ships for
-/// mainnet. The eth-reflection guest uses THESE, never a schedule the prover hands it: the epochs pick the Merkle depth and
-/// index of the finality / committee branches and the fork versions enter the sync-committee signing domain, so a
-/// prover-chosen schedule is a prover-chosen verification rule.
+/// client's `Forks` lists them (genesis, altair, bellatrix, capella, deneb, electra, fulu; `gloas` is the pair of
+/// schedules below): the values helios ships for mainnet. The eth-reflection guest uses THESE, never a schedule the prover
+/// hands it: the epochs pick the Merkle depth and index of the finality / committee branches and the fork versions enter
+/// the sync-committee signing domain, so a prover-chosen schedule is a prover-chosen verification rule.
 pub const MAINNET_FORK_SCHEDULE: [(u64, [u8; 4]); 7] = [
     (0, [0x00, 0x00, 0x00, 0x00]),
     (74_240, [0x01, 0x00, 0x00, 0x00]),
@@ -117,11 +117,25 @@ pub const MAINNET_FORK_SCHEDULE: [(u64, [u8; 4]); 7] = [
     (411_392, [0x06, 0x00, 0x00, 0x00]),
 ];
 
-/// The `gloas` fork on mainnet: NOT scheduled yet, so the epoch is `u64::MAX` (never reached) and every header is still
-/// read under the earlier rules. When mainnet schedules it, the real epoch is set HERE and the guest rebuilt BEFORE the
-/// fork activates: the epoch selects the branch depth of the execution-block-hash proof, and the version enters the
-/// sync-committee signing domain.
-pub const MAINNET_GLOAS_FORK: (u64, [u8; 4]) = (u64::MAX, [0x07, 0x00, 0x00, 0x00]);
+/// The mainnet `gloas` fork version (consensus-specs `configs/mainnet.yaml`: `GLOAS_FORK_VERSION: 0x07000000`). The
+/// activation epoch is NOT scheduled yet (`GLOAS_FORK_EPOCH` is `FAR_FUTURE_EPOCH`), and the guest never pins one: the two
+/// fixed schedules below stand in for "before" and "after" the fork, whichever epoch it lands on.
+pub const GLOAS_FORK_VERSION: [u8; 4] = [0x07, 0x00, 0x00, 0x00];
+
+/// The `gloas` epoch of the PRE schedule: never reached, so every slot is read under the pre-`gloas` rules.
+pub const GLOAS_EPOCH_PRE: u64 = u64::MAX;
+
+/// The `gloas` epoch of the POST schedule for a chain whose `fulu` activates at `fulu_epoch`: the first epoch after it. The
+/// real activation epoch is strictly later than `fulu`, so this is at or below every real `gloas` slot's epoch; the POST
+/// schedule therefore reads every real `gloas` block as `gloas`, and (because it also treats every epoch from here on as
+/// `gloas`) refuses every real pre-`gloas` header from that epoch on. Fixed from constants, so no activation announcement
+/// can change the guest.
+pub const fn gloas_epoch_post(fulu_epoch: u64) -> u64 {
+    fulu_epoch + 1
+}
+
+/// The POST schedule's `gloas` epoch on mainnet.
+pub const MAINNET_GLOAS_EPOCH_POST: u64 = gloas_epoch_post(MAINNET_FORK_SCHEDULE[6].0);
 
 /// Folds the gate's proven cross-out slots into the cross-out IMT.
 ///
@@ -229,9 +243,11 @@ mod tests {
         // the two forks whose epoch selects the branch depth / index of the finality and committee proofs
         assert_eq!(s[5].0, 364_032, "electra");
         assert_eq!(s[6].0, 411_392, "fulu");
-        // gloas: unscheduled (never reached), version 0x07000000, strictly after fulu
-        assert_eq!(MAINNET_GLOAS_FORK, (u64::MAX, [7, 0, 0, 0]));
-        assert!(MAINNET_GLOAS_FORK.0 > s[6].0);
+        // gloas: version 0x07000000 (consensus-specs mainnet.yaml); PRE never reaches it, POST starts right after fulu
+        assert_eq!(GLOAS_FORK_VERSION, [7, 0, 0, 0]);
+        assert_eq!(GLOAS_EPOCH_PRE, u64::MAX);
+        assert_eq!(MAINNET_GLOAS_EPOCH_POST, 411_393, "the epoch after fulu");
+        assert!(MAINNET_GLOAS_EPOCH_POST > s[6].0 && MAINNET_GLOAS_EPOCH_POST < GLOAS_EPOCH_PRE);
     }
 
     fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
