@@ -136,7 +136,7 @@ durable design and a much larger one.
 
 ## 7. Quantum
 
-The redeem key `K` and the lock's taproot output are secp256k1, and Groth16 rests on BN254: Shor breaks all three.
+The redeem key `K` and the lock's taproot output are secp256k1, and the Groth16 key and the lock group are BLS12-381 (`STATEMENT-v2.md`): Shor breaks all three.
 Nothing here makes the path quantum-resistant.
 
 ## 8. Steps

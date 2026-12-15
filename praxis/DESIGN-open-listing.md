@@ -1,7 +1,9 @@
 # Listing a Praxis lock without a curator
 
-Status: design, with a contract draft (`sol/src/PraxisPool.sol`). Nothing here is deployed. The gate program it
-names does not exist yet.
+Status: implemented in `sol/src/PraxisPool.sol` and `sol/src/PraxisLocks.sol`; no mainnet pool is deployed. The gate
+program it names exists in `praxis/gate`, built for Sepolia only (its chain constants, anchor and fork schedule are the
+Sepolia ones): a mainnet build, with the mainnet anchor and schedule, is still to be made, and with it the pool's
+`gateVkey`.
 
 ## 1. Why the pool has a curator today
 
@@ -101,9 +103,9 @@ The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. An
 
 - Every maker must be online for every lock, and each ciphertext is large.
 - One maker who stops sharing stops new locks. Existing locks are unaffected.
-- **Front-running the reservation** is closed by listing inside the last share: the output key is public only from
-  that transaction on. A last share sent without the key leaves the gap open: anyone could `PraxisLocks.reserve` the
-  key first, and the makers would start again from a new seed.
+- **Front-running the reservation** is closed on the pool's locks contract: `PraxisLocks.RESERVER` is the pool, and the
+  pool's constructor refuses a locks contract that names anyone else, so nobody else can reserve a key there, whether or
+  not it is public yet. Listing inside the last share still keeps the key from being public before it is the pool's.
 - Gas, 3 makers: about 110k per share and 123k to list.
 - Tested (`sol/test/PraxisPool.t.sol`): shares and keys are made with Foundry's own secp256k1 (`vm.createWallet`),
   not with the pool's code: wrong seed, gate, pool or key, a point whose scalar the sender lacks, a sum that is not
@@ -115,7 +117,8 @@ The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. An
 - `tools/praxis-gate.mjs` speaks open listing (`pool-deploy --makers`, `pool-header`, `pool-share`, `pool-list --seed`),
   run end to end on anvil: deploy, header, three shares with the last listing the lock. The curator's calls stay for
   the pool deployed on Sepolia, which the signet page still uses.
-- Not done: the gate program (its checks after the light client are in `praxis/gate/core`); any deploy.
+- Not done: the gate program for mainnet (the Sepolia build is in `praxis/gate`, its checks after the light client in
+  `praxis/gate/core`); any mainnet deploy.
 
 ## 6. Pay-first: no booking
 
