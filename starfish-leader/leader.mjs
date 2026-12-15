@@ -147,6 +147,8 @@ const MIN_SPENDS = Number(env.MIN_SPENDS || 1), MAX_WAIT = Number(env.MAX_WAIT_S
 const BATCH_GWEI = Number(env.BATCH_GWEI ?? 0), BATCH_TARGET = Number(env.BATCH_TARGET || 4), BATCH_WAIT = Number(env.BATCH_WAIT_SECS ?? 90) * 1000;
 const MAX_SPENDS = Number(env.MAX_SPENDS || 45);
 const SUBSIDY_BUDGET = env.SUBSIDY_BUDGET_WEI ? BigInt(env.SUBSIDY_BUDGET_WEI) : null, MIN_BALANCE = env.MIN_BALANCE_WEI ? BigInt(env.MIN_BALANCE_WEI) : null;
+// RESERVE_BLOCKS: how many landings the wallet must still hold before a block that does not pay for itself is built (SOFT_LIMITS=1). 3 by default, whole number 1..10.
+const RESERVE_BLOCKS = Math.min(10, Math.max(1, Math.floor(Number(env.RESERVE_BLOCKS)) || 3));
 const LAND_BYTES = Number(env.LAND_BYTES || 120_000), PROOF_BYTES = Number(env.PROOF_BYTES || 1024);
 const POLL = Number(env.POLL_SECS || 6) * 1000;
 const SEATS_WANT = Number(env.LEADER_SEATS || 0);
@@ -746,7 +748,7 @@ async function step() {
   waitingSaid = '';
   const have = await rpc.call('eth_getBalance', [me, 'latest']), tipWei = await suggestedTip(rpc);
   // a block that does not pay for itself is the leader's own money: it is built within the daily budget, never while paused or below the minimum balance
-  const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei, spends: Number(ready) || 0 }), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused(), soft: env.SOFT_LIMITS === '1' });
+  const verdict = blockPays({ worth: BigInt(readyWorth ?? 0), cost: blockCostWei(terms, { baseFee, tipWei, spends: Number(ready) || 0}), spent: ledger.spent(Date.now()), budget: SUBSIDY_BUDGET, forced: due, have, minBalance: MIN_BALANCE, paused: isPaused(), soft: env.SOFT_LIMITS === '1', reserveBlocks: RESERVE_BLOCKS });
   if (verdict.warn && Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ softLimit: verdict.warn, shortfall: String(verdict.shortfall), waiting: ready }); }
   if (!verdict.ok) {
     if (Date.now() - gateAt > 60_000) { gateAt = Date.now(); log({ notBuilt: verdict.why, shortfall: String(verdict.shortfall), waiting: ready }); }

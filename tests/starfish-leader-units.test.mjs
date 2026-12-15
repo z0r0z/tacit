@@ -282,6 +282,9 @@ assert.equal(blockPays({ worth: 0n, cost, spent: 0n, budget: cost }).ok, true, '
   assert.equal(blockPays({ worth: 0n, cost, spent: cost * 3n, budget: cost, soft: true }).ok, true, 'soft: below four times the budget it still warns and builds');
   assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n - 1n, soft: true }).ok, false, 'soft: a wallet under three blocks cost builds no block that does not pay');
   assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n, soft: true }).ok, true);
+  assert.equal(blockPays({ worth: 0n, cost, have: cost, soft: true, reserveBlocks: 1 }).ok, true, 'soft: with a one block reserve a wallet holding one block builds');
+  assert.equal(blockPays({ worth: 0n, cost, have: cost - 1n, soft: true, reserveBlocks: 1 }).ok, false, 'and one wei less does not');
+  assert.equal(blockPays({ worth: 0n, cost, have: cost * 2n, soft: true }).why, 'the leader wallet holds less than three blocks cost, kept for forced entries', 'the default reserve is still three blocks, same message');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, soft: true }).ok, true, 'soft: a block that pays for itself is built whatever the wallet holds');
   assert.equal(blockPays({ worth: 0n, cost, have: 1n, spent: cost * 9n, budget: cost, forced: true, soft: true }).ok, true, 'soft: a due forced entry is always served');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).warn, 'the leader wallet is below its minimum balance', 'soft: a low balance warns');

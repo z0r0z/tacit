@@ -152,7 +152,7 @@ export const shortfallAccount = ({ due, spends }) => (due && !(Number(spends) > 
 /// (the operator's kill switch) and a wallet below `minBalance` (wei, null for none) build nothing at all: a block already proven is still landed.
 /// `soft` (SOFT_LIMITS=1, the demo days): the budget and the minimum balance only warn (`warn` in the answer, ok stays true) and never stop a build, so costs and
 /// subsidies can be worked out by hand; the operator's pause and the landing wallet check (landCover) stay hard.
-export function blockPays({ worth, cost, spent = 0n, budget = null, forced = false, have = null, minBalance = null, paused = false, soft = false }) {
+export function blockPays({ worth, cost, spent = 0n, budget = null, forced = false, have = null, minBalance = null, paused = false, soft = false, reserveBlocks = 3 }) {
   const shortfall = BigInt(cost) > BigInt(worth) ? BigInt(cost) - BigInt(worth) : 0n;
   if (paused) return { ok: false, why: 'paused by the operator', shortfall };
   let warn;
@@ -161,9 +161,9 @@ export function blockPays({ worth, cost, spent = 0n, budget = null, forced = fal
     warn = 'the leader wallet is below its minimum balance';
   }
   if (shortfall === 0n || forced) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
-  // a soft limit only warns, but a block that does not pay for itself is never built past two hard stops: the wallet keeps what three landings
+  // a soft limit only warns, but a block that does not pay for itself is never built past two hard stops: the wallet keeps what `reserveBlocks` landings (3 by default)
   // cost (a due forced entry must still be served), and the subsidy never runs past four times its daily budget
-  if (soft && have != null && BigInt(have) < BigInt(cost) * 3n) return { ok: false, why: 'the leader wallet holds less than three blocks cost, kept for forced entries', shortfall };
+  if (soft && have != null && BigInt(have) < BigInt(cost) * BigInt(reserveBlocks)) return { ok: false, why: `the leader wallet holds less than ${reserveBlocks === 3 ? 'three' : reserveBlocks} blocks cost, kept for forced entries`, shortfall };
   if (soft && budget != null && BigInt(spent) + shortfall > BigInt(budget) * 4n) return { ok: false, why: 'the block does not pay for itself and four times the daily subsidy is spent', shortfall };
   if (budget == null) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
   if (BigInt(spent) + shortfall > BigInt(budget)) {
