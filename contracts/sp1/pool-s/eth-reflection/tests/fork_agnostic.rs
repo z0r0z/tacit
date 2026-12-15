@@ -475,3 +475,90 @@ fn the_proofs_do_not_verify_under_a_different_execution_header() {
     el.gas_used += 1;
     assert!(run_storage(contract_storage(), &el).unwrap_err().contains("not the finalized block"));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// One store across Sepolia's real fork, through the guest's own entry point. Ignored by default: it needs the 63 real period
+// updates (3.4 MB, not shipped; any beacon node with the light-client API serves them):
+//
+//   curl -s -H 'Accept: application/json' 'https://lodestar-sepolia.chainsafe.io/eth/v1/beacon/light_client/updates?start_period=1378&count=63' > updates.json
+//   SEPOLIA_UPDATES_FILE=$PWD/updates.json cargo test --offline --test fork_agnostic -- --ignored --nocapture
+//
+// The store starts as a `next=None` bootstrap at the start of period 1378 (the last `fulu` period; Sepolia's `gloas` epoch 353,024 is the
+// first slot of period 1379), takes the period updates for periods 1378..=1439 in order (the first signed under the pre-fork domain, the rest
+// under the post-fork one), and then the live post-fork finality update, with the contract-storage proofs of the capture above: the whole
+// path `main.rs` runs, in one call, over a real fork.
+fn sepolia_period_updates() -> Vec<Update<Spec>> {
+    let path = std::env::var("SEPOLIA_UPDATES_FILE").expect("set SEPOLIA_UPDATES_FILE to the 63 captured period updates");
+    let list: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap();
+    let all: Vec<Update<Spec>> = list.iter().map(|u| serde_json::from_value(u["data"].clone()).expect("update")).collect();
+    let periods: Vec<u64> = all.iter().map(|u| u.attested_header().beacon().slot / 8192).collect();
+    assert_eq!(periods, (1378..=1440).collect::<Vec<u64>>(), "one update per period, 1378 to 1440");
+    all.into_iter().filter(|u| u.attested_header().beacon().slot / 8192 <= 1439).collect()
+}
+
+fn entry(updates: Vec<Update<Spec>>) -> Result<(pool_s_eth_reflection_program::LcStep, Vec<ContractStorage>), String> {
+    let pins = sepolia();
+    let f: FinalityUpdate<Spec> = serde_json::from_value(raw("sepolia_b")["finality"]["data"].clone()).expect("finality update");
+    let sig = *f.signature_slot();
+    advance_light_client(
+        &pins,
+        ProofInputs {
+            updates,
+            finality_update: f,
+            expected_current_slot: sig,
+            store: store(committee("sepolia_committee_p1378"), 1378 * 8192),
+            genesis_root: B256::from(pins.genesis_validators_root),
+            forks: Default::default(),
+            contract_storage: vec![contract_storage()],
+        },
+    )
+}
+
+#[test]
+#[ignore]
+fn one_store_crosses_sepolias_real_fork_through_the_guests_entry_point() {
+    let updates = sepolia_period_updates();
+    assert_eq!(updates.len(), 62);
+    let real_post = |u: &Update<Spec>| (update_sig_slot(u) - 1) / 32 >= SEPOLIA_GLOAS_EPOCH;
+    let pre = updates.iter().filter(|u| !real_post(u)).count();
+    let post = updates.iter().filter(|u| real_post(u)).count();
+    println!("updates signed before the fork: {pre}, after it: {post}");
+    assert!(pre >= 1 && post >= 1, "the update chain really crosses the fork");
+
+    let (lc, storage) = entry(updates.clone()).expect("the guest's entry point accepts the real chain across the fork");
+    assert_eq!(lc.finality_era, Era::Post);
+    assert!(matches!(lc.store.finalized_header, LightClientHeader::Gloas(_)));
+    assert!(lc.head > lc.prev_head);
+    println!("head {} -> {}; era {:?}", lc.prev_head, lc.head, lc.finality_era);
+    assert_ne!(lc.prev_sync_committee_hash, lc.sync_committee_hash, "the committee advanced 62 periods");
+
+    // then the state root from the finalized gloas header and the storage proofs, exactly as main.rs
+    let el = sepolia_b_el_header();
+    let root = exec_state_root(&lc.store.finalized_header, Some(&el)).expect("state root");
+    let mut values = Vec::new();
+    for c in &storage {
+        for s in verify_storage_slot_proofs(root, c).expect("storage proofs") {
+            values.push(s.value);
+        }
+    }
+    assert_eq!(values.len(), 2);
+    assert_eq!(&values[0][..13], b"Wrapped Ether");
+    println!("state root {root:?}; slot 0 = {:?}", values[0]);
+
+    // a chain with a missing, repeated or reordered update does not verify
+    let mut skip_first_post = updates.clone();
+    skip_first_post.remove(1); // the period-1379 update, the first signed under the post-fork domain
+    assert!(entry(skip_first_post).is_err(), "a gap at the fork");
+    let mut skip_pre = updates.clone();
+    skip_pre.remove(0); // without the period-1378 update the store never learns period 1379's committee
+    assert!(entry(skip_pre).is_err(), "no pre-fork update");
+    let mut swapped = updates.clone();
+    swapped.swap(0, 1);
+    assert!(entry(swapped).is_err(), "out of order across the fork");
+    let mut doubled = updates.clone();
+    doubled.insert(1, updates[1].clone());
+    println!("a repeated update across the fork is {}", if entry(doubled).is_err() { "refused" } else { "accepted" });
+    let mut short = updates.clone();
+    short.truncate(40);
+    assert!(entry(short).is_err(), "a chain that stops before the head's period");
+}
