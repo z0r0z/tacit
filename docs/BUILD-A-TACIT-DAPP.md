@@ -1231,6 +1231,7 @@ const w = await makeEvmPoolWallet({
 
 await w.sync();                             // { balance, notes, leaves, block }
 await w.deposit(10n ** 16n);                // from the connected wallet, into a private note
+await w.depositTo('bp1…', 10n ** 16n);      // the same, into a private note for someone else
 await w.send('bp1…', 5n * 10n ** 15n);      // private payment to another Secret Sats address
 await w.withdraw('0x…', 10n ** 15n);        // out to a public address
 ```
@@ -1242,9 +1243,9 @@ rather than the files themselves, and opening, `sync`, `balance` and the address
 proving files; opening never asks the wallet to connect either.
 
 Full surface: `sync()`, `balance()`, `address`, `notes()`, `receive.address` / `receive.waiting()` /
-`receive.sweep()`, `deposit(wei)`, `send(bp1, wei)`, `withdraw(0x…, wei)`, `quote()`,
+`receive.sweep()`, `deposit(wei)`, `depositTo(bp1, wei)`, `send(bp1, wei)`, `withdraw(0x…, wei)`, `quote()`,
 `bridgeOut(toChainId, wei, { l2Rpc })`, `toV1(wei, commit, { via })`, `held()`, `finishHeld(box)`, `rescan()`,
-`setArtifacts({ wasm, zkey, vk })`, `terminate()`. `deposit`/`send`/`withdraw`/`toV1`/`receive.sweep` each
+`setArtifacts({ wasm, zkey, vk })`, `terminate()`. `deposit`/`depositTo`/`send`/`withdraw`/`toV1`/`receive.sweep` each
 take a trailing `{ via: 'self' | 'relay', onStep(msg) }` (`bridgeOut`'s is `{ l2Rpc, onStep }`); with no `relay` configured,
 every action is proved on-device and sent from `provider` (no fee beyond gas), and with one, spends go through
 it unless called with `{ via: 'self' }`.
