@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test, Vm} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {BridgeGate, IGateSP1Verifier, IGateRelay} from "../src/BridgeGate.sol";
 import {FlagVerifier, MockToken} from "./PoolV2Mocks.sol";
 import {MockSP1, MockGateRelay} from "./BridgeGateMocks.sol";
@@ -95,7 +96,7 @@ contract BridgeGateTest is Test {
 
     function setUp() public {
         vm.warp(ETH_GENESIS + 1000 days);
-        hasher = new Poseidon2Hasher();
+        hasher = HasherStack.make();
         verifier = new FlagVerifier();
         token = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
@@ -656,6 +657,20 @@ contract BridgeGateTest is Test {
         _attestWithSlot(_slotAt(block.timestamp)); // the current slot's own start is not later than now
     }
 
+    /// The gate is created in one transaction on a chain that prices code by the byte (Sepolia today: about 1,549 gas per byte,
+    /// 16,777,216 gas per transaction, so about 10,700 bytes at most). Growth past it would stop a deploy there.
+    function test_theGateFitsOneRepricedTransaction() public view {
+        assertLt(address(gate).code.length, 10_700);
+        assertLt(address(walker).code.length, 10_700);
+    }
+
+    function test_theGateNeedsItsAncestrySibling() public {
+        bytes32 anchor = relay.at(10);
+        vm.expectRevert(BridgeGate.ZeroAddress.selector);
+        new BridgeGate(pool, sp1, RELAY_KEY, MINT_KEY, relay, CONF, anchor, GENESIS_DIGEST, ETH_GENESIS, IGateAncestry(address(0)));
+        assertEq(address(gate.ANCESTRY()), address(walker));
+    }
+
     function test_theBeaconGenesisTimeIsAConstructorConstant() public {
         assertEq(gate.ETH_GENESIS_TIME(), ETH_GENESIS);
         bytes32 anchor = relay.at(10);
@@ -799,6 +814,10 @@ contract BridgeGateTest is Test {
         vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
         g.advanceReflectionAncestry(2016);
         _settle(g);
+        // the new settled anchor is on the new chain, so the old checkpoint (below the fork point, still canonical) is not usable: it
+        // was reached from an anchor that is no longer the settled anchor or an ancestor of it
+        vm.expectRevert(BridgeGate.UnanchoredReflection.selector);
+        g.attestReflection(abi.encode(p), "");
         // a fresh walk from the new settled anchor restores a usable checkpoint
         g.advanceReflectionAncestry(2016);
         g.advanceReflectionAncestry(2016);

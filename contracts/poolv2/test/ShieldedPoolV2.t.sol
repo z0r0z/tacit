@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {Poseidon2H2, Poseidon2H3, Poseidon2Climb} from "../src/Poseidon2Parts.sol";
 import {SwapShieldRouter} from "../src/SwapShieldRouter.sol";
 import {MockToken, MockVenue} from "./PoolV2Mocks.sol";
 import {TransactVerifierDEV} from "./TransactVerifierDEV.sol"; // for deployCodeTo: forge only links what a test imports
@@ -33,7 +34,11 @@ contract ShieldedPoolV2Test is Test {
         assertEq(block.chainid, vm.parseJsonUint(json, ".chainId"));
         recipient = _addr("recipient");
         relayer = _addr("relayer");
-        deployCodeTo("src/Poseidon2Hasher.sol:Poseidon2Hasher", _addr("hasher"));
+        deployCodeTo(
+            "src/Poseidon2Hasher.sol:Poseidon2Hasher",
+            abi.encode(new Poseidon2H2(), new Poseidon2H3(), new Poseidon2Climb()),
+            _addr("hasher")
+        );
         deployCodeTo("test/TransactVerifierDEV.sol:TransactVerifierDEV", _addr("verifier"));
         deployCodeTo("test/PoolV2Mocks.sol:MockToken", _addr("txbtc"));
         txbtc = MockToken(_addr("txbtc"));

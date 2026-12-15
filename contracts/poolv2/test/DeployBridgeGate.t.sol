@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {MockToken, FlagVerifier} from "./PoolV2Mocks.sol";
 import {MockSP1, MockGateRelay} from "./BridgeGateMocks.sol";
 import {DeployBridgeGate} from "../script/DeployBridgeGate.s.sol";
@@ -87,7 +88,7 @@ contract DeployBridgeGateTest is Test {
         script = new PinnedGate();
         ShieldedPoolV2.AssetConfig[] memory a = new ShieldedPoolV2.AssetConfig[](1);
         a[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
-        pool = new ShieldedPoolV2(IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), a);
+        pool = new ShieldedPoolV2(IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(HasherStack.make())), a);
         sp1 = new MockSP1();
         sp1.setRefuse(true); // a real verifier refuses an empty proof; the script checks that
         relay = new MockGateRelay(50);

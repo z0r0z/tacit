@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {V2DepositRouter, ITacitBlocksV2} from "../src/V2DepositRouter.sol";
 import {ShieldBoxes} from "../src/ShieldBox.sol";
 import {FlagVerifier} from "./PoolV2Mocks.sol";
@@ -49,7 +50,7 @@ contract V2DepositRouterForkTest is Test {
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](1);
         cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
         pool = new ShieldedPoolV2(
-            IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), cfg
+            IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(HasherStack.make())), cfg
         );
         router = new V2DepositRouter(pool, ITacitBlocksV2(V2));
         boxes = new ShieldBoxes(pool);

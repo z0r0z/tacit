@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {SwapEscrow} from "../src/SwapEscrow.sol";
 import {FlagVerifier, MockToken} from "./PoolV2Mocks.sol";
 
@@ -36,7 +37,7 @@ contract SwapEscrowTest is Test {
     address ops2 = makeAddr("ops2");
 
     function setUp() public {
-        hasher = new Poseidon2Hasher();
+        hasher = HasherStack.make();
         verifier = new FlagVerifier();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
         cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);

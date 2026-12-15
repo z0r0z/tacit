@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {ERC20} from "solady/tokens/ERC20.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {MockToken, FeeToken, FlagVerifier, RefusesEth} from "./PoolV2Mocks.sol";
 
 /// A plain token with chosen decimals.
@@ -48,7 +49,7 @@ contract PoolV2RegistryTest is Test {
     address bob = makeAddr("bob");
 
     function setUp() public {
-        hasher = new Poseidon2Hasher();
+        hasher = HasherStack.make();
         verifier = new FlagVerifier();
         txbtc = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);

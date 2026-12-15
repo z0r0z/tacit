@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Script, console2} from "forge-std/Script.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {Poseidon2H2, Poseidon2H3, Poseidon2Climb} from "../src/Poseidon2Parts.sol";
 import {SwapEscrow} from "../src/SwapEscrow.sol";
 import {SwapShieldRouter} from "../src/SwapShieldRouter.sol";
 import {ShieldBoxes} from "../src/ShieldBox.sol";
@@ -61,7 +62,10 @@ contract DeployPoolV2 is Script {
 
     struct Suite {
         address deployer;
-        address hasher;
+        address hasher; // the address the pool holds; it forwards to the three parts below (each under one Sepolia transaction's code)
+        address hasherH2;
+        address hasherH3;
+        address hasherClimb;
         address verifier;
         address pool;
         address escrow;
@@ -94,6 +98,9 @@ contract DeployPoolV2 is Script {
     function plan(address deployer, string memory tag) public view returns (Suite memory s) {
         s.deployer = deployer;
         s.hasher = predict(deployer, saltOf(deployer, tag, "hasher"));
+        s.hasherH2 = predict(deployer, saltOf(deployer, tag, "hasher-h2"));
+        s.hasherH3 = predict(deployer, saltOf(deployer, tag, "hasher-h3"));
+        s.hasherClimb = predict(deployer, saltOf(deployer, tag, "hasher-climb"));
         s.verifier = predict(deployer, saltOf(deployer, tag, "verifier"));
         s.pool = predict(deployer, saltOf(deployer, tag, "pool"));
         s.escrow = predict(deployer, saltOf(deployer, tag, "escrow"));
@@ -157,7 +164,16 @@ contract DeployPoolV2 is Script {
         }
 
         vm.startBroadcast(deployer);
-        _land(s.hasher, deployer, tag, "hasher", type(Poseidon2Hasher).creationCode);
+        _land(s.hasherH2, deployer, tag, "hasher-h2", type(Poseidon2H2).creationCode);
+        _land(s.hasherH3, deployer, tag, "hasher-h3", type(Poseidon2H3).creationCode);
+        _land(s.hasherClimb, deployer, tag, "hasher-climb", type(Poseidon2Climb).creationCode);
+        _land(
+            s.hasher,
+            deployer,
+            tag,
+            "hasher",
+            abi.encodePacked(type(Poseidon2Hasher).creationCode, abi.encode(s.hasherH2, s.hasherH3, s.hasherClimb))
+        );
         _land(s.verifier, deployer, tag, "verifier", verifierInit);
         _land(
             s.pool,
@@ -241,8 +257,16 @@ contract DeployPoolV2 is Script {
 
     function _check(Suite memory s, bytes memory verifierRuntime, ShieldedPoolV2.AssetConfig[] memory assets) internal view {
         // every contract of the suite is this build's code (a rerun after a partial deploy finds what an earlier run landed, and this
-        // holds it to the suite): the hasher and the verifier exactly (they have no immutables), the rest with their immutables left out
-        require(keccak256(s.hasher.code) == keccak256(type(Poseidon2Hasher).runtimeCode), "hasher code");
+        // holds it to the suite): the hasher parts and the verifier exactly (they have no immutables), the rest with their immutables left out
+        require(keccak256(s.hasherH2.code) == keccak256(type(Poseidon2H2).runtimeCode), "hasher h2 code");
+        require(keccak256(s.hasherH3.code) == keccak256(type(Poseidon2H3).runtimeCode), "hasher h3 code");
+        require(keccak256(s.hasherClimb.code) == keccak256(type(Poseidon2Climb).runtimeCode), "hasher climb code");
+        require(sameCode(s.hasher, "Poseidon2Hasher.sol", "Poseidon2Hasher"), "hasher code");
+        Poseidon2Hasher h = Poseidon2Hasher(s.hasher);
+        require(
+            address(h.PART_H2()) == s.hasherH2 && address(h.PART_H3()) == s.hasherH3 && address(h.PART_CLIMB()) == s.hasherClimb,
+            "hasher wiring"
+        );
         require(keccak256(s.verifier.code) == keccak256(verifierRuntime), "verifier code");
         smoke(s.verifier);
         require(sameCode(s.pool, "ShieldedPoolV2.sol", "ShieldedPoolV2"), "pool code");
@@ -306,6 +330,9 @@ contract DeployPoolV2 is Script {
         console2.log("chain", block.chainid);
         console2.log("deployer", s.deployer);
         console2.log("hasher", s.hasher);
+        console2.log("hasher h2 part", s.hasherH2);
+        console2.log("hasher h3 part", s.hasherH3);
+        console2.log("hasher climb part", s.hasherClimb);
         console2.log("verifier", s.verifier);
         console2.log("pool", s.pool);
         console2.log("escrow", s.escrow);

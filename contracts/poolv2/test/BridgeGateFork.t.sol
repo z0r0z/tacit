@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {FlagVerifier} from "./PoolV2Mocks.sol";
 import {BridgeGate} from "../src/BridgeGate.sol";
 import {DeployPoolV2} from "../script/DeployPoolV2.s.sol";
@@ -186,6 +187,7 @@ contract BridgeGateForkTest is Test {
         assertEq(again, gate);
 
         MockSP1 other = new MockSP1();
+        other.setRefuse(true);
         script.setPins(address(other), keccak256("relay-vkey"), keccak256("mint-vkey"));
         vm.expectRevert(bytes("gate SP1_VERIFIER"));
         script.run();
@@ -212,7 +214,7 @@ contract BridgeGateForkTest is Test {
 
         ShieldedPoolV2.AssetConfig[] memory a = new ShieldedPoolV2.AssetConfig[](1);
         a[0] = ShieldedPoolV2.AssetConfig(0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34, address(0), 1e10);
-        ShieldedPoolV2 pool2 = new ShieldedPoolV2(IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), a);
+        ShieldedPoolV2 pool2 = new ShieldedPoolV2(IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(HasherStack.make())), a);
         script.configure(deployer, "fork-gate-f", false, address(pool2), address(relay), relay.at(3), _dg(relay));
         vm.expectRevert(bytes("gate POOL"));
         script.run();

@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {V2DepositRouter, ITacitBlocksV2} from "../src/V2DepositRouter.sol";
 import {FlagVerifier, MockToken, MockTacitBlocksV2} from "./PoolV2Mocks.sol";
 
@@ -29,7 +30,7 @@ contract V2DepositRouterTest is Test {
     address refund = makeAddr("refund");
 
     function setUp() public {
-        hasher = new Poseidon2Hasher();
+        hasher = HasherStack.make();
         verifier = new FlagVerifier();
         txbtc = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);

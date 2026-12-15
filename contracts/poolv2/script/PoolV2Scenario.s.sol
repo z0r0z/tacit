@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Script} from "forge-std/Script.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "../test/HasherStack.sol";
 import {SwapShieldRouter} from "../src/SwapShieldRouter.sol";
 import {MockToken, MockVenue} from "../test/PoolV2Mocks.sol";
 import {TransactVerifierDEV} from "../test/TransactVerifierDEV.sol";
@@ -43,7 +44,7 @@ contract PoolV2Scenario is Script {
         json = vm.readFile("test/fixtures/transact.json");
         require(block.chainid == vm.parseJsonUint(json, ".chainId"), "chain id");
         vm.startBroadcast();
-        Poseidon2Hasher hasher = new Poseidon2Hasher();
+        Poseidon2Hasher hasher = HasherStack.make();
         TransactVerifierDEV verifier = new TransactVerifierDEV();
         MockToken txbtc = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);

@@ -5,11 +5,11 @@ import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {Poseidon2BLS} from "./Poseidon2BLS.sol";
 
 interface IPoolV2Hasher {
-    function h2(uint256 tag, uint256 a, uint256 b) external pure returns (uint256);
-    function h3(uint256 tag, uint256 a, uint256 b, uint256 c) external pure returns (uint256);
+    function h2(uint256 tag, uint256 a, uint256 b) external view returns (uint256);
+    function h3(uint256 tag, uint256 a, uint256 b, uint256 c) external view returns (uint256);
     function insertPair(uint256 left, uint256 right, uint256 index, uint256[31] calldata frontier)
         external
-        pure
+        view
         returns (uint256 root, uint256[31] memory nodes);
 }
 
