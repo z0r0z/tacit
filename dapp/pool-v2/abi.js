@@ -16,6 +16,7 @@ const addr = (a) => {
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(a))) throw new Error(`abi: not an address: ${a}`);
   return strip(a).padStart(64, '0');
 };
+const ZERO_ADDR = '0x' + '0'.repeat(40);
 const tail = (b) => { const h = hexOf(b); return word(h.length / 2) + h.padEnd(Math.ceil(h.length / 64) * 64, '0'); };
 
 const TX = '(bytes,uint256,uint256,uint256[2],uint256[2],address,uint64,address,uint64,address,bytes,bytes,bytes)';
@@ -24,14 +25,17 @@ export const SEL = Object.freeze({
   run: selector(`run(${TX})`), // SwapShieldRouter, V2DepositRouter
   lock: selector(`lock(${TX})`), // SwapEscrow
   redeem: selector(`redeem(${TX})`), // PraxisAdapter
+  crossOut: selector(`crossOut(${TX})`), // BridgeGate
   shield: selector('shield(uint256,uint64,uint256,bytes)'),
-  root: selector('root()'), nextIndex: selector('nextIndex()'), room: selector('room(uint256)'), unitOf: selector('unitOf(uint256)'),
+  root: selector('root()'), nextIndex: selector('nextIndex()'), unitOf: selector('unitOf(uint256)'),
   spent: selector('spent(uint256)'), knownRoot: selector('knownRoot(uint256)'),
+  register: selector('register(address)'), assetOfToken: selector('assetOfToken(address)'), // the open ERC-20 registry
 });
 export const TOPIC = Object.freeze({
   Shielded: topicOf('Shielded(uint256,address,uint256,uint256,uint64,uint256,bytes)'),
   Transacted: topicOf('Transacted(uint256,uint256,uint256,uint256,uint256,uint256,bytes,bytes)'),
   Exited: topicOf('Exited(uint256,address,uint64,address,uint64,address,bytes)'),
+  AssetListed: topicOf('AssetListed(uint256,address,uint256)'),
 });
 
 /** The Transaction tuple (ShieldedPoolV2.Transaction) as ABI hex, without a selector or the leading offset. */
@@ -44,7 +48,7 @@ export function encodeTx(t) {
     + addr(t.recipient) + word(t.exit) + addr(t.relayer) + word(t.fee) + addr(t.caller)
     + word(off[1]) + word(off[2]) + word(off[3]) + dyn.join('');
 }
-/** Calldata for a function taking one Transaction (`transact`, a router's `run`, the escrow's `lock`, the adapter's `redeem`). */
+/** Calldata for a function taking one Transaction (`transact`, a router's `run`, the escrow's `lock`, the adapter's `redeem`, the gate's `crossOut`). */
 export const txCall = (fn, t) => '0x' + SEL[fn] + word(32) + encodeTx(t);
 export const shieldCall = (asset, units, inner, memo = new Uint8Array()) =>
   '0x' + SEL.shield + word(asset) + word(units) + word(inner) + word(128) + tail(memo);
@@ -56,7 +60,7 @@ export const shieldCall = (asset, units, inner, memo = new Uint8Array()) =>
 export function decodeTxCall(data) {
   const h = strip(data);
   if (!/^[0-9a-f]*$/.test(h) || h.length % 64 !== 8 || h.length < 8 + 64 * 16) return null;
-  const fn = ['transact', 'run', 'lock', 'redeem'].find((k) => SEL[k] === h.slice(0, 8));
+  const fn = ['transact', 'run', 'lock', 'redeem', 'crossOut'].find((k) => SEL[k] === h.slice(0, 8));
   if (!fn || BigInt('0x' + h.slice(8, 72)) !== 32n) return null;
   const b = h.slice(72), w = (i) => BigInt('0x' + b.slice(64 * i, 64 * i + 64));
   const a = (i) => { const v = w(i); if (v >> 160n) throw new Error('abi: not an address'); return '0x' + v.toString(16).padStart(40, '0'); };
@@ -85,11 +89,17 @@ export const exitData = Object.freeze({
   none: () => new Uint8Array(),
   /** V2_DEPOSIT (3): abi.encode(uint8(3), bytes32 v2Asset, uint256 shareCount, uint256 amount, bytes32 body, address refund). */
   v2Deposit: ({ v2Asset, shareCount, amount, body, refund }) => hexToBytes(word(3) + word(v2Asset) + word(shareCount) + word(amount) + word(body) + addr(refund)),
-  /** ESCROW_LOCK (4): abi.encode(uint8(4), Terms); Terms is all static, so 11 words. */
+  /** ESCROW_LOCK (4): abi.encode(uint8(4), Terms); Terms is all static, so 12 words (adaptor point and hashlock: exactly one is set; the other is zero). */
   escrowLock: (x) => hexToBytes(word(4) + escrowTerms(x)),
+  /** BridgeGate.crossOut: abi.encode(bytes32 destCommitment), the Bitcoin-side destination the proof binds (non-zero). */
+  crossOut: (dest) => {
+    if (BigInt(dest) === 0n) throw new Error('abi: a cross-out destination commitment is non-zero');
+    return hexToBytes(word(dest));
+  },
 });
-export const escrowTerms = ({ asset, units, adaptor, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
-  word(asset) + word(units) + addr(adaptor) + word(deadline) + word(claimInner) + word(claimMemoHash) + addr(claimFallback)
+/** adaptorX / adaptorOdd: the x coordinate and the y parity (0 or 1) of the adaptor point T; both zero for a hash lock. */
+export const escrowTerms = ({ asset, units, adaptorX = 0n, adaptorOdd = 0, hashlock = 0n, deadline, claimInner, claimMemoHash, claimFallback, refundInner, refundMemoHash, refundFallback }) =>
+  word(asset) + word(units) + word(adaptorX) + word(adaptorOdd) + word(hashlock) + word(deadline) + word(claimInner) + word(claimMemoHash) + addr(claimFallback)
   + word(refundInner) + word(refundMemoHash) + addr(refundFallback);
 
 // ── events ──

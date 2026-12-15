@@ -3,12 +3,13 @@
 //   - the Suite the script returned, against the contracts CreateX's ContractCreation logs name in the receipts (all status 1);
 //   - each address against the CREATE3 address of its salt for the deployer and tag (DeployPoolV2.s.sol saltOf / predict);
 //   - code on chain at each address, and the verifier's code against the local build of TransactVerifierDEV (--dev) when built;
-//   - escrow, swap router, boxes and adapter point at the pool; the pool's caps and txBTC token as it reads them.
+//   - escrow, swap router, boxes and adapter point at the pool; the pool's txBTC token as it reads it.
 // Prints { chainId, deployBlock (the pool's own block), saltTag, verifier, contracts, read } as JSON.
 //
 //   node tools/pool-v2/deployment-entry.mjs contracts/poolv2/broadcast/DeployPoolV2.s.sol/11155111/run-latest.json <rpc> <tag> [--dev]
 import { readFileSync, existsSync } from 'node:fs';
 import { keccak_256, bytesToHex, hexToBytes } from '../../dapp/vendor/tacit-deps.min.js';
+import { ASSET } from '../../dapp/pool-v2/model.js';
 
 const [file, rpc, tag] = process.argv.slice(2);
 const dev = process.argv.includes('--dev');
@@ -72,9 +73,9 @@ if (dev) {
   else console.error('note: no local TransactVerifierDEV build to compare the verifier with');
 }
 for (const n of ['escrow', 'swapRouter', 'boxes', 'adapter', 'v2Router'].filter((n) => deployed.includes(n))) check(lc(addrOf(await view(suite[n], 'pool()'))) === lc(suite.pool), `${n}.pool() is not the pool`);
-const read = { capOf: {}, tokenOf: {} };
-for (const a of [1, 5]) {
-  try { read.capOf[a] = BigInt(await view(suite.pool, 'capOf(uint256)', a)).toString(); read.tokenOf[a] = addrOf(await view(suite.pool, 'tokenOf(uint256)', a)); } catch { /* not listed */ }
+const read = { tokenOf: {} };
+for (const a of [ASSET.ETH, ASSET.TXBTC]) {
+  try { read.tokenOf[a] = addrOf(await view(suite.pool, 'tokenOf(uint256)', a)); } catch { /* not listed */ }
 }
 if (deployed.includes('adapter')) check(lc(addrOf(await view(suite.adapter, 'praxis()'))) === lc(suite.praxis), 'adapter.praxis() is not the suite\'s PraxisPool');
 

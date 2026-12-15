@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Script} from "forge-std/Script.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "../test/HasherStack.sol";
 import {SwapShieldRouter} from "../src/SwapShieldRouter.sol";
 import {MockToken, MockVenue} from "../test/PoolV2Mocks.sol";
 import {TransactVerifierDEV} from "../test/TransactVerifierDEV.sol";
@@ -12,7 +13,7 @@ import {TransactVerifierDEV} from "../test/TransactVerifierDEV.sol";
 /// (cold storage, 21,000 base, calldata). Only for a fresh anvil --hardfork prague with its dev account 0, whose first
 /// six deploys land on the fixture's addresses. Run by tools/pool-v2/anvil-pool-check.sh.
 contract PoolV2Scenario is Script {
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
     string json;
@@ -43,12 +44,12 @@ contract PoolV2Scenario is Script {
         json = vm.readFile("test/fixtures/transact.json");
         require(block.chainid == vm.parseJsonUint(json, ".chainId"), "chain id");
         vm.startBroadcast();
-        Poseidon2Hasher hasher = new Poseidon2Hasher();
+        Poseidon2Hasher hasher = HasherStack.make();
         TransactVerifierDEV verifier = new TransactVerifierDEV();
         MockToken txbtc = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         ShieldedPoolV2 pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
         SwapShieldRouter router = new SwapShieldRouter(pool);
         MockVenue venue = new MockVenue(txbtc);

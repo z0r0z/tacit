@@ -3,8 +3,7 @@
 //   node tests/pool-v2-transact.test.mjs
 //
 // A refusal here means the witness calculator hit a failed constraint. The cases where the circuit alone does not
-// refuse (the same note in both slots, an unknown root, a spent nullifier) are the contract's job and are tested in
-// contracts/poolv2 (forge test).
+// refuse (an unknown root, a spent nullifier) are the contract's job and are tested in contracts/poolv2 (forge test).
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -137,16 +136,23 @@ await refuses('empty input slot with a non-zero value and no nullifier', {
   ...base, ins: [spend(notes[0]), null],
 }, (i) => { i.inV[1] = '5'; i.outV[1] = (BigInt(i.outV[1]) + 5n).toString(); return i; });
 
-// Not refused by the circuit: the same note in both slots gives equal nullifiers (the contract refuses nf0 == nf1).
+// The same note in both slots gives equal nullifiers: the circuit refuses it (and the contract refuses nf0 == nf1 too).
 {
   const { pub } = transactInput({
     root, asset: ASSET.ETH, ins: [spend(notes[1]), spend(notes[1])], outs: [{ v: 50_000_000n, inner: aInner(13n) }, null],
     publicOut: 0n, extHash: EXT,
   });
   assert.equal(pub[2], pub[3]);
-  await accepts('same note twice (equal nullifiers: the contract refuses)', {
+  await refuses('same note twice (equal nullifiers), the value counted twice into an output', {
     root, asset: ASSET.ETH, ins: [spend(notes[1]), spend(notes[1])], outs: [{ v: 50_000_000n, inner: aInner(13n) }, null],
     publicOut: 0n, extHash: EXT,
+  });
+  await refuses('same note twice, withdrawing double: a 0.25 ETH note pays out 0.5 ETH', {
+    root, asset: ASSET.ETH, ins: [spend(notes[1]), spend(notes[1])], outs: [null, null], publicOut: 50_000_000n, extHash: EXT,
+  });
+  // Two different notes with different nullifiers are still fine, in either order.
+  await accepts('two different notes, slots swapped', {
+    root, asset: ASSET.ETH, ins: [spend(notes[1]), spend(notes[0])], outs: [null, null], publicOut: 125_000_000n, extHash: EXT,
   });
 }
 
