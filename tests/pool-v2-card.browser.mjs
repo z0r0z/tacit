@@ -17,7 +17,7 @@ import { startPool, startRelay, missing, ROOT, UNIT } from './pool-v2-anvil.mjs'
 import { formatUnits, parseUnits } from '../dapp/pool-v2/card.js';
 
 if (missing().length) { console.log(`skip: ${missing().join(', ')} missing`); process.exit(0); }
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
 const P = await startPool({ port: Number(process.env.PORT || 18548) });
 const R = await startRelay(P);
 const DAPP = join(ROOT, 'dapp');
