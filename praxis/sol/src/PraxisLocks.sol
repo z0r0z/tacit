@@ -25,8 +25,9 @@ interface ISignetRelay {
 /// - `sats` and `deposit` say what was shown to the relay, once. Before relying on a claim, and before a lock is
 ///   opened for one, check on Bitcoin itself that the payment is there and unspent.
 ///
-/// A pool over these locks does not use the claim: `show` takes any number of payments to a lock, each once, and reads
-/// the account each is for from an OP_RETURN in the same transaction (see `PraxisPool`).
+/// A pool over these locks does not use the claim: `show` takes any number of payments to a lock, each once (the pool
+/// then takes one per lock), and reads the account each is for from an OP_RETURN in the same transaction (see
+/// `PraxisPool`).
 ///
 /// How deep a payment must be, and for how long that depth must have been on the relay, are fixed at deploy:
 /// - `CONFIRMATIONS` blocks must sit on top of the payment's block.
@@ -37,7 +38,12 @@ interface ISignetRelay {
 /// - Only a header on the relay's chain can be noted, so a branch that never was the relay's chain cannot be noted ahead
 ///   of the claim that overtakes with it: its wait starts when the relay first follows it. A header that the relay's
 ///   chain left (another is noted at its height) loses its note, and waits afresh if the relay returns to it. That
-///   needs somebody to note the chain the relay went back to, as whoever moves the relay back does (`advance`).
+///   needs somebody to note the chain the relay went back to, as whoever moves the relay back does (`advance`). A relay
+///   shared with keepers who extend it directly (`advanceTip`) does not give this for free: until somebody calls `note`
+///   with the chain's headers, a branch the relay left keeps its note, and if the relay returns to it after `DELAY` its
+///   claims need no further wait. Whoever runs a pool on a shared relay must keep noting (`tools/praxis-gate.mjs
+///   advance` re-notes any height at which the note is not Bitcoin's header). The branch has to out-weigh Bitcoin's
+///   chain twice for this, once to be noted and once to return.
 /// - `RESERVER`, if not zero, is the one account that may reserve: a pool names itself, so that nobody can take a
 ///   lock's key on this contract before the pool lists it.
 ///

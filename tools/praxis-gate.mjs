@@ -8,7 +8,7 @@
 //           [--relay 0x..] takes up a run that stopped after its relay was anchored at --anchor
 //           with --salt the claims contract goes through CreateX CREATE3; a salt that starts with the signer's address and
 //           a zero byte can be used by that signer alone. --dry-run checks the anchor and the address and sends nothing.
-//   advance --gate 0x..   bring the relay up to signet's tip (anyone may); through the locks contract when it has a
+//   advance --gate 0x.. [--lookback n, 100]   bring the relay up to signet's tip (anyone may); through the locks contract when it has a
 //           DELAY, so that the headers are noted and their wait starts
 //   publish --gate 0x.. --output-key <32 bytes> --header <hex> --shares <hex> --uri <text>
 //   reserve --gate 0x.. --output-key <32 bytes>
@@ -49,7 +49,7 @@ import {
   shareData, listSeedData, headerData, returnedBytes, witnessAddress, mintOf, BATCH_SIZE,
 } from '../dapp/praxis/signet/gate.js';
 import { taprootAddress, verifyShare } from './praxis-signet.mjs';
-import { checkPoolDates, checkEtchSymbol, checkHrp } from './praxis-pool-checks.mjs';
+import { checkPoolDates, checkEtchSymbol, checkHrp, lowestStaleNote } from './praxis-pool-checks.mjs';
 
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(sha256, key, concatBytes(...m));
 
@@ -432,7 +432,31 @@ async function advance() {
   for (const [i, headers] of (await headerBatches({ chain, above, to: tip })).entries()) {
     await send('headers', delay ? gate : relay, delay ? noteData('advance', headers, above + 1 + i * BATCH_SIZE) : advanceData(headers));
   }
+  // The relay may have been moved back onto signet's chain by someone who did not note it (the shared relay's other
+  // keepers advance it directly), and then nothing above is missing yet a fork's header is still noted at its height, with
+  // its wait armed. Note signet's chain again from the lowest such height, so the fork's note is cleared.
+  if (delay) await renoteStale(gate, view, tip);
   console.log(`relay at ${await view.tipHeight()}, signet at ${tip}`);
+}
+
+// `PraxisLocks.notedAt(uint256)`
+const NOTED_AT = '25b8e7f1';
+const MAX_NOTE = 300; // headers in one note: 45k gas each, within one transaction's 16.7M (EIP-7825)
+
+async function renoteStale(gate, view, tip) {
+  const top = Math.min(await view.tipHeight(), tip);
+  // a note must end at the relay's chain within a few blocks of its tip, so the relay must be on signet's chain up to there
+  if ((await view.tipHeight()) - top > 5) { console.log('the relay is past signet\'s tip: not re-noting'); return; }
+  const lookback = Math.min(Number(arg('lookback', '100')), MAX_NOTE);
+  const stale = await lowestStaleNote({
+    notedAt: async (h) => call(gate, '0x' + NOTED_AT + h.toString(16).padStart(64, '0')),
+    hashAt: async (h) => reverseHex(await chain.hashAt(h)),
+    from: Math.max(1, top - lookback + 1),
+    to: top,
+  });
+  if (stale === null) return;
+  console.log(`a header noted at ${stale} is not on signet's chain: noting ${stale}..${top} again`);
+  await send('note', gate, noteData('note', await chain.headers(stale, top), stale));
 }
 
 async function state() {

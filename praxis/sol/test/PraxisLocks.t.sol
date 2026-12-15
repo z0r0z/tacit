@@ -245,6 +245,34 @@ contract PraxisLocksTest {
         slow.claim(KEY, "", fork, HEIGHT, TX, p, INDEX, VOUT);
     }
 
+    /// the relay's other keepers move it with `advanceTip` and note nothing: the fork's note then stays armed until
+    /// somebody notes the honest headers (`praxis-gate.mjs advance` does), and noting them clears it
+    function test_noting_the_chain_after_an_unnoted_return_clears_the_forks_wait() public {
+        PraxisLocks slow = new PraxisLocks(relay, 1, 10, address(0));
+        bytes memory fork = twoHeaders();
+        vm.prank(ALICE);
+        slow.reserve(KEY);
+        bytes32[] memory p = path();
+        vm.roll(100);
+        slow.advance(fork, HEIGHT);
+        bytes32 forkTip = hashOf(secondOf(fork));
+        bytes memory honest = abi.encodePacked(keccak256("e"), keccak256("f"), bytes16(0), keccak256("g"), keccak256("h"), bytes16(0));
+        relay.setOffChain(forkTip, true);
+        vm.roll(105);
+        // moved back by a keeper that does not note
+        relay.advanceTip(honest);
+        require(slow.seenAt(forkTip) == 100 && slow.notedAt(HEIGHT + 1) == forkTip, "the fork's note is still armed");
+        // anyone notes the chain the relay is on
+        slow.note(honest, HEIGHT);
+        require(slow.seenAt(forkTip) == 0 && slow.notedAt(HEIGHT + 1) == hashOf(secondOf(honest)), "cleared");
+        // the fork overtakes again after its DELAY: it has no wait behind it
+        vm.roll(110);
+        relay.setOffChain(forkTip, false);
+        vm.prank(ALICE);
+        vm.expectRevert(PraxisLocks.TooSoon.selector);
+        slow.claim(KEY, "", fork, HEIGHT, TX, p, INDEX, VOUT);
+    }
+
     function secondOf(bytes memory two) internal pure returns (bytes memory h) {
         h = new bytes(80);
         for (uint256 i; i < 80; ++i) {
