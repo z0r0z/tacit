@@ -23,6 +23,12 @@ cxfer-core = { path = "../cxfer-core" }
 [profile.release]
 overflow-checks = true
 
+# BUILD-TEAM CHECKLIST (not done where the SP1 toolchain and network are unavailable, so nothing here was changed):
+#   * no Cargo.lock for this crate: generate one on the build machine, review it, check it in, build with --locked.
+#   * `cxfer-core` hashes with `tiny-keccak`; the SP1 `tiny-keccak` patch (as in the eth-reflection guest, at the SAME
+#     SP1 tag as the two below) is not applied here, so keccak runs as plain RISC-V code instead of the SP1 precompile.
+#     That is correct but costs cycles: add the patch at the sp1-6.2.0 tag once it is confirmed to exist, then rebuild.
+#   * the eth-reflection guest still names `sp1-6.0.0` tags: align all three guests on one tag before freezing the ELFs.
 [patch.crates-io]
 sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.8-sp1-6.2.0" }
 k256 = { git = "https://github.com/sp1-patches/elliptic-curves", package = "k256", tag = "patch-k256-13.4-sp1-6.2.0" }

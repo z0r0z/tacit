@@ -46,6 +46,14 @@ overflow-checks = true
 
 # zkVM-critical: sp1-patched crypto (bls12_381 carries the sync-committee BLS verify). Mirror of
 # sp1-helios's workspace [patch]; tags are sp1-6.0.0 (compatible across SP1 6.x).
+#
+# BUILD-TEAM CHECKLIST (not done in a session without network, so nothing below was changed):
+#   * `sp1-zkvm` here is "6.2" and the relay and mint guests patch `sha2` / `k256` at the `sp1-6.2.0` tags, while the tags
+#     below are `sp1-6.0.0`. Move every patch of all three guests to ONE tag (6.2.0) once each of the crates below
+#     (`sha2` 0.9.9 and 0.10.9, `sha3` 0.10.8, `tiny-keccak` 2.0.2, `bls12_381` 0.8.0) is confirmed to have that tag;
+#     if a crate has none, keep its 6.0.0 tag and say so next to it. The patched crates and the SP1 syscalls they call
+#     must come from the same SP1 release as the `sp1-zkvm` the guest links.
+#   * this crate has no Cargo.lock: generate one on the build machine, review it and check it in, then build with --locked.
 [patch.crates-io]
 sha2-v0-9-9 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.9.9-sp1-6.0.0" }
 sha2-v0-10-9 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.0.0" }
