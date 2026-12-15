@@ -166,15 +166,24 @@ export function makeAutomation({ cfg, kv, rate, fwd, rev = null, fwdQuote, revQu
 
   // the TAC the contract bought, the provider's share of each buy, from its Bought events after the provider's first send
   async function scanBuys() {
-    const b = st.buyback, pending = big(b.routedEth) - big(b.attributed);
+    const b = st.buyback, retry = b.scanRetry;
+    const pending = retry ? big(retry.pending) : big(b.routedEth) - big(b.attributed);
     if (!readBought || !balanceAt || !b.sends || pending <= 0n || b.fromBlock == null) return;
     const got = await readBought(b.fromBlock);
-    if (!got) return;
-    const res = await attributeBuys({ events: got.events, pending: pending * 10n ** 10n, balanceBefore: (ev) => balanceAt(ev.block - 1) });
+    if (!got || (retry && got.toBlock < retry.through)) return;
+    // Commit a whole range once. A deposit made while retrying belongs to a later range.
+    const through = retry ? retry.through : got.toBlock;
+    const events = retry ? got.events?.filter((e) => e.block <= through) : got.events;
+    const res = events && await attributeBuys({ events, pending: pending * 10n ** 10n, balanceBefore: (ev) => balanceAt(ev.block - 1) });
+    if (!res || res.incomplete) {
+      b.scanRetry = { through, pending: String(pending) };
+      throw new Error(res ? 'historical balance unavailable' : 'buyback events unavailable');
+    }
+    delete b.scanRetry;
     b.tacBought = String(big(b.tacBought) + res.tac);
     b.attributed = String(big(b.attributed) + res.used / 10n ** 10n);
-    b.fromBlock = got.toBlock + 1;
-    if (res.tac > 0n) log({ level: 'info', msg: 'buyback: TAC bought with the provider\'s ETH', tac: String(res.tac), buys: got.events.length });
+    b.fromBlock = through + 1;
+    if (res.tac > 0n) log({ level: 'info', msg: 'buyback: TAC bought with the provider\'s ETH', tac: String(res.tac), buys: events.length });
   }
 
   async function tick() {

@@ -76,8 +76,9 @@ export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, servi
     const latest = Number(BigInt(await ux.rpc('eth_blockNumber', [])));
     if (latest < fromBlock) return null;
     const to = Math.min(latest, fromBlock + 9999);
-    const logs = await ux.rpc('eth_getLogs', [{ address: cfg.buyback.to, topics: [topic], fromBlock: '0x' + fromBlock.toString(16), toBlock: '0x' + to.toString(16) }]);
-    const events = (logs || []).map((l) => ({ block: Number(BigInt(l.blockNumber)), index: Number(BigInt(l.logIndex || '0x0')), tx: l.transactionHash, ethIn: BigInt('0x' + l.data.slice(2, 66)), tacOut: BigInt('0x' + l.data.slice(66, 130)) }))
+    const logs = await ux.rpc('eth_getLogs', [{ address: cfg.buyback.to, topics: [topic], fromBlock: '0x' + fromBlock.toString(16), toBlock: '0x' + to.toString(16) }]).catch(() => null);
+    if (!Array.isArray(logs)) return { events: null, toBlock: to };
+    const events = logs.map((l) => ({ block: Number(BigInt(l.blockNumber)), index: Number(BigInt(l.logIndex || '0x0')), tx: l.transactionHash, ethIn: BigInt('0x' + l.data.slice(2, 66)), tacOut: BigInt('0x' + l.data.slice(66, 130)) }))
       .sort((a, b) => a.block - b.block || a.index - b.index);
     return { events, toBlock: to };
   };
