@@ -55,7 +55,7 @@ const MUTANTS = [
   { id: 'adapter/shield-gas-floor-too-low', file: 'PraxisAdapter.sol', from: 'uint256 internal constant SHIELD_GAS = 800_000;', to: 'uint256 internal constant SHIELD_GAS = 300_000;' },
   { id: 'pool/frontier-wrong-side', file: 'ShieldedPoolV2.sol', from: 'if ((index >> l) & 1 == 0) _frontier[l] = nodes[l - 1];', to: 'if ((index >> l) & 1 == 1) _frontier[l] = nodes[l - 1];' },
   // Poseidon2Hasher
-  { id: 'hasher/odd-index', file: 'Poseidon2Hasher.sol', from: 'index & 1 != 0', to: 'false' },
+  { id: 'hasher/odd-index', file: 'Poseidon2Parts.sol', from: 'index & 1 != 0', to: 'false' },
   // PraxisAdapter
   { id: 'adapter/no-recipient-check', file: 'PraxisAdapter.sol', from: 'if (to != address(this)) revert NotForThisAdapter();', to: '' },
   { id: 'adapter/no-intent-check', file: 'PraxisAdapter.sol', from: 'if (named != ref) revert BadIntent();', to: '' },
@@ -94,7 +94,7 @@ const MUTANTS = [
   { id: 'escrow/owed-to-wrong-side', file: 'SwapEscrow.sol', from: 'stateOf[lockId] = State.ClaimOwed;\n        emit Claimed(lockId, t);', to: 'stateOf[lockId] = State.RefundOwed;\n        emit Claimed(lockId, t);' },
   { id: 'escrow/claimhash-owed-to-wrong-side', file: 'SwapEscrow.sol', from: 'stateOf[lockId] = State.ClaimOwed;\n        emit ClaimedHash(lockId, preimage);', to: 'stateOf[lockId] = State.RefundOwed;\n        emit ClaimedHash(lockId, preimage);' },
   { id: 'escrow/anyone-withdraws', file: 'SwapEscrow.sol', from: 'if (msg.sender != to) revert NotFallback();', to: '' },
-  { id: 'escrow/terms-not-checked', file: 'SwapEscrow.sol', from: 'terms.asset != t.asset || terms.units != t.exit\n                || ', to: '' },
+  { id: 'escrow/terms-not-checked', file: 'SwapEscrow.sol', from: 'terms.asset != t.asset || terms.units != t.exit || terms.units == 0\n                || ', to: '' },
 ];
 
 const args = process.argv.slice(2);
