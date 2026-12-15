@@ -1187,7 +1187,7 @@ mod tests {
 
     #[test]
     fn an_envelope_with_an_empty_or_garbage_signature_burns_nothing() {
-        // The shape the NEON audit demonstrated: the attacker claims a victim's key as the tapscript signer and has no
+        // The attack shape: the attacker claims a victim's key as the tapscript signer and has no
         // signature of the victim's. Whatever the script says, the 64 bytes must verify under the note's own key.
         for sig in [[0u8; 64], [0xffu8; 64], [0x01u8; 64]] {
             let mut sc = minted();
