@@ -48,11 +48,16 @@ const RETRY: Duration = Duration::from_secs(3600);
 
 // The phase-2 ceremonies: one tool (tacit-bls-p2ceremony, ceremony-bls-phase2/release.sh) for both chains, each chain with its own
 // coordinator and key. Empty until each is set up; the /prove card (dapp/prove/phase1.js) pins the same release, hashes and keys.
-const P2_RELEASE: &str = ""; // https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0 once released
+const P2_RELEASE: &str = "https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0"; // https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0 once released
 const WRAP_KEY: &str = ""; // the lock-key (wrap circuit) coordinator's ed25519 key (hex)
-const POOL_KEY: &str = ""; // the pool-key (transact circuit) coordinator's ed25519 key (hex)
+const POOL_KEY: &str = "01d49af0ade5734108aa290ae437619553f343ac4d4b9d648b140374b06ba64c"; // the pool-key (transact circuit) coordinator's ed25519 key (hex)
 // SHA256SUMS of the phase-2 release, one line each marked `// p2` (tests/prove-phase1.test.mjs reads them); empty until it is released
-const P2_TOOLS: &[(&str, &str, &str)] = &[];
+const P2_TOOLS: &[(&str, &str, &str)] = &[
+    ("macos", "aarch64", "8d3ecdd7ebb6ff03a2f91025fe8bfa64b249efb9c3035e780e7c72dfe28bd492"), // p2
+    ("macos", "x86_64", "41a8eb1ef252ccbfae2f2b891ca621ccc6c11eefcf2c50a61b57a76f9ccc3da0"), // p2
+    ("linux", "x86_64", "0bdec670bd89a87a12a866a7221483367cdc13d426891df47e84e457827c37cb"), // p2
+    ("linux", "aarch64", "e19bec4d8f11d673925f6c042030251f253f7e6ba6adae715e7ccaec7348a5f5"), // p2
+];
 
 // One ceremony the job takes a turn on.
 pub struct Chain {
