@@ -50,7 +50,8 @@ interface ICanonicalToken {
 /// - the seed was never listed, and the key was never reserved.
 ///
 /// Rules for depositors:
-/// - Pay a listed lock `size` satoshis or more in one output, and in the same transaction add one OP_RETURN output:
+/// - Pay a listed lock exactly `size` satoshis in one output (any other amount mints nothing, and its coin goes to
+///   whoever redeems the lock: do not pay more or less), and in the same transaction add one OP_RETURN output:
 ///   `6a`, a push of 26 bytes, `PXMINT`, and the 20 bytes of the Ethereum account to mint to (a push of 58 bytes
 ///   carries 32 more, a reference the pool keeps for an integrator). A payment with no such output, or two, or a zero
 ///   account, mints nothing: its coin goes to whoever redeems the lock. See praxis/DESIGN-open-listing.md.
@@ -64,8 +65,9 @@ interface ICanonicalToken {
 /// - A lock cannot be redeemed until `REDEEM_WAIT` after its last deposit, so a payment made to a lock around the same
 ///   time as another can still be shown. A payment shown later than that, to a lock that was then redeemed, mints
 ///   nothing and goes to the redeemer; show yours promptly.
-/// - At most `perDay` deposits mint in any 24 hours; a deposit past that waits. A cap anyone's real deposits can fill
-///   costs them Bitcoin fees and gas, and delays others by up to a day at a time.
+/// - At most `perDay` deposits mint in any 24 hours; a deposit past that waits. Every deposit is exactly `size`, so
+///   that also caps what mints in a day at `perDay * size` satoshis. A cap anyone's real deposits can fill costs them
+///   Bitcoin fees and gas, and delays others by up to a day at a time.
 ///
 /// Dates, fixed at deploy: `listClose` ends listing, deposits end `DEPOSIT_GRACE` later, and redeeming ends
 /// `REDEEM_MARGIN` before `horizon`, the date by which the gate program may no longer follow Ethereum (a fork it does
@@ -185,7 +187,7 @@ contract PraxisPool {
     error SeedListed();
     error NotTheKey();
     error NotListed();
-    error TooSmall();
+    error WrongAmount();
     error Zero();
     error BadGate();
     error BadWords();
@@ -357,7 +359,7 @@ contract PraxisPool {
     }
 
     /// Show a payment to a listed lock and mint its value to the account its transaction names: `PraxisLocks.show` checks
-    /// that the transaction is on the relay's chain, pays this lock at least `size` satoshis in output `vout` and carries
+    /// that the transaction is on the relay's chain, pays this lock in output `vout` and carries
     /// one OP_RETURN naming the account (and optionally a reference), and that this payment was not shown before. Anyone
     /// may send this; the arguments are those of `PraxisLocks.claim`. A lock whose key was named by a redeem takes no more.
     /// Returns the payment's id (`paymentOf` holds its record): a contract that is named as the account (PraxisAdapter)
@@ -385,7 +387,10 @@ contract PraxisPool {
         bytes32 ref;
         (paymentId, sats, to, ref) = locks.show(outputKey, newHeaders, headers, height, rawTx, proof, index, vout);
         // reverting also undoes the show, so a small payment does not use up anything
-        if (sats < size) revert TooSmall();
+        // exactly one lockful. A payment is read from a raw 64-bit field, so anything looser lets one payment mint
+        // up to 2^64 satoshis (184 billion txBTC2) past a `perDay` that counts only deposits. With one lockful per
+        // deposit the pool never mints more than `perDay * size` satoshis in 24 hours, whatever a branch of the relay shows.
+        if (sats != size) revert WrongAmount();
 
         uint256 amount = uint256(sats) * UNIT_SCALE;
         mintedOn[outputKey] += amount;

@@ -425,10 +425,10 @@ contract PraxisMutationGapsTest {
 
     function test_the_record_of_a_payment_keeps_what_it_paid() public {
         bytes32 key = listed(keccak256("one"));
-        bytes memory raw = pays(key, SIZE * 3, "coin", ALICE);
+        bytes memory raw = pays(key, SIZE, "coin", ALICE);
         bytes32 id = deposit(key, raw);
         (address to, uint64 sats, bytes32 ref) = pool.paymentOf(id);
-        require(to == ALICE && sats == SIZE * 3 && ref == 0, "all three lockfuls are on record");
+        require(to == ALICE && sats == SIZE && ref == 0, "the lockful is on record");
     }
 
     /// the id of a payment is its transaction and its output: two outputs of one transaction that pay one lock are two

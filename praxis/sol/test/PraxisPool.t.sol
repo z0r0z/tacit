@@ -475,16 +475,32 @@ contract PraxisPoolTest {
 
     function test_too_little_uses_nothing_up() public {
         bytes memory small = pays(ONE, SIZE - 1, "short", ALICE);
-        refused(ONE, small, PraxisPool.TooSmall.selector);
+        refused(ONE, small, PraxisPool.WrongAmount.selector);
         bytes32 id = keccak256(abi.encode(txidOf(small), uint256(0)));
         require(!locks.shown(id) && pool.depositCount() == 0 && pool.mintedOn(ONE) == 0, "undone");
         fill(ALICE, ONE);
         require(token.balanceOf(ALICE) == LOCKFUL, "then a full payment mints");
     }
 
-    function test_a_payment_mints_what_it_paid() public {
-        deposit(ONE, pays(ONE, SIZE * 3, "coin", ALICE));
-        require(token.totalSupply() == 3 * LOCKFUL && pool.mintedOn(ONE) == 3 * LOCKFUL, "all of it");
+    /// the pool mints one lockful per payment and nothing else: a payment of any other amount, up to the 64-bit field
+    /// a raw transaction can hold, is refused, so no single payment mints more than `size` and `perDay` caps the day
+    function test_a_payment_of_any_other_amount_mints_nothing() public {
+        uint64[4] memory amounts = [SIZE + 1, SIZE * 3, type(uint64).max, uint64(type(uint64).max - SIZE)];
+        for (uint256 i = 0; i < amounts.length; i++) {
+            refused(ONE, pays(ONE, amounts[i], string(abi.encodePacked("big", i)), ALICE), PraxisPool.WrongAmount.selector);
+        }
+        require(token.totalSupply() == 0 && pool.mintedOn(ONE) == 0 && pool.depositCount() == 0, "nothing minted");
+        fill(ALICE, ONE);
+        require(token.totalSupply() == LOCKFUL && pool.mintedOn(ONE) == LOCKFUL, "exactly one lockful");
+    }
+
+    /// whatever the relay shows, a day mints at most perDay lockfuls
+    function test_a_day_mints_at_most_perday_lockfuls() public {
+        for (uint256 i = 0; i < PER_DAY; i++) {
+            deposit(ONE, pays(ONE, SIZE, string(abi.encodePacked("d", i)), ALICE));
+        }
+        require(token.totalSupply() == PER_DAY * LOCKFUL, "perDay lockfuls and no more");
+        refused(ONE, pays(ONE, SIZE, "d-more", ALICE), PraxisPool.Capped.selector);
     }
 
     function test_any_holder_redeems_any_paid_lock() public {
