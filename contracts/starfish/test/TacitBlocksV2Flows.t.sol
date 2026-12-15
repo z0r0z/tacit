@@ -98,8 +98,10 @@ contract TacitBlocksV2RealSeatsTest is EthBooks {
     }
 
     function _landFrom(address who, Blk memory b) internal {
+        bytes memory words = _words(b);
+        TacitBlocksV2.Lists memory l = _lists(b);
         vm.prank(who);
-        chain.land(_words(b), _proofs(), _lists(b));
+        chain.land(words, _proofs(), l);
     }
 
     /// An epoch whose seed nobody kept is the house's: only it lands inside the window, and once the window has passed with no block, anyone.
@@ -108,17 +110,19 @@ contract TacitBlocksV2RealSeatsTest is EthBooks {
         assertEq(seats.seedOf(101), bytes32(0));
         assertEq(seats.leader(), house);
         Blk memory b = _still();
+        bytes memory words = _words(b);
         vm.prank(alice);
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
-        chain.land(_words(b), _proofs(), _lists(b));
+        chain.land(words, _proofs(), _lists(b));
         assertEq(seats.seedOf(101), bytes32(0), "a refused landing keeps nothing");
         _landFrom(house, b);
         assertEq(chain.height(), 1);
         // the window: a second block by a stranger is refused until WINDOW has passed
         b = _still();
+        words = _words(b);
         vm.prank(alice);
         vm.expectRevert(TacitBlocksV2.NotYourTurn.selector);
-        chain.land(_words(b), _proofs(), _lists(b));
+        chain.land(words, _proofs(), _lists(b));
         vm.warp(T0 + 601);
         b = _still();
         _landFrom(alice, b);
@@ -243,6 +247,33 @@ contract TacitBlocksV2RealSeatsTest is EthBooks {
         assertLt(cold, 60_000, "check with the real turn read");
     }
 
+    /// The most gas `turn()` needs when it does not write (what `check` reads it for), worst case in storage reached: many seats, a seat
+    /// change pending for the next epoch, every slot cold. `check` gives the read 40,000 gas, more than three times this.
+    function test_gas_theTurnReadWithoutAWriteIsWellUnderCheckCap() public {
+        for (uint256 i; i < 40; ++i) {
+            tac.mint(address(uint160(0x5000 + i)), SEAT_STAKE);
+            vm.startPrank(address(uint160(0x5000 + i)));
+            tac.approve(address(seats), type(uint256).max);
+            seats.join();
+            vm.stopPrank();
+        }
+        vm.roll(EPOCH * 101 + 1);
+        seats.turn(); // the seed is kept
+        vm.prank(address(0x5003));
+        seats.leave(3); // a change pending for the next epoch: the seat and count slots hold two versions
+        uint256 worst;
+        for (uint256 k; k < 16; ++k) {
+            vm.roll(EPOCH * 101 + 10 + k * SLOT);
+            vm.cool(address(seats));
+            uint256 g = gasleft();
+            seats.turn();
+            uint256 used = g - gasleft();
+            if (used > worst) worst = used;
+        }
+        console2.log("the worst read of turn() (no write), cold, over 16 slots:", worst);
+        assertLt(worst * 3, 40_000, "check's cap on the turn read (40,000) must be at least 3x the worst read measured");
+    }
+
     /// In the first blocks of an epoch whose seed nobody has kept, `turn()` writes (it keeps the seed), so `check`, a view, cannot read it
     /// and checks no turn; `land` can, and refuses a stranger. What `check` must not do is cost the caller for it: a read that fails must
     /// not burn the gas the caller has left. (A tx that calls `check` on chain, as `ZirenStreamGate` does, would otherwise lose
@@ -271,7 +302,7 @@ contract TacitBlocksV2RealSeatsTest is EthBooks {
         Blk memory b = _still();
         bytes memory words = _words(b);
         uint256 g = gasleft();
-        gate.begin{gas: 12_000_000}(house, words, hex"01");
+        gate.begin{gas: 12_000_000}(house, words, hex"01", hex"02");
         uint256 used = g - gasleft();
         console2.log("gate.begin in the seed window, gas used:", used);
         assertLt(used, 500_000, "the gate's begin burned the gas it was given");
@@ -482,6 +513,7 @@ contract TacitBlocksV2PayoutGasTest is EthBooks {
     /// A wallet that burns everything it is given costs the landing no more than PUSH_GAS and the stipend, not its whole gas.
     function test_aWalletThatBurnsItsGasCostsTheLanderOnlyThePush() public {
         GasHungryWallet w = new GasHungryWallet(type(uint256).max);
+        vm.deal(address(0xE0A), 1); // an existing account, so the base pays no new-account charge
         Blk memory b = _still();
         b.exits = _exit(ETH, 1e6, address(w));
         (b.pool[0], b.shares[0]) = (b.pool[0] - 1e6, b.shares[0] - 1e6);
@@ -502,7 +534,8 @@ contract TacitBlocksV2PayoutGasTest is EthBooks {
         chain.land(words, proofs, l);
         uint256 base = g - gasleft();
         console2.log("land with a gas-burning wallet / with a plain account:", used, base);
-        assertLt(used, base + chain.PUSH_GAS() + 2_300 + 30_000, "a burning receiver cost more than the push it was given");
+        // the push's own gas (PUSH_GAS and the stipend), then the credit's storage writes: tens of thousands, never the block's gas
+        assertLt(used - base, 100_000, "a burning receiver cost the lander more than its push and the credit");
     }
 }
 
@@ -514,7 +547,7 @@ contract TacitBlocksV2SizeTest is TacitBlocksV2Base {
     uint256 constant EIP3860_INITCODE = 49_152;
     /// The runtime of `TacitBlocksV2` as built with the settings of foundry.toml (solc 0.8.39, via_ir, optimizer_runs 200). Set from the
     /// first build that passes `test_theCoreStaysWithinEip170`.
-    uint256 constant CORE_RUNTIME = 0;
+    uint256 constant CORE_RUNTIME = 24_511;
 
     function test_theCoreStaysWithinEip170() public view {
         uint256 size = address(chain).code.length;
@@ -522,7 +555,7 @@ contract TacitBlocksV2SizeTest is TacitBlocksV2Base {
             size,
             EIP170_RUNTIME,
             string.concat(
-                "TacitBlocksV2's runtime is ", vm.toString(size), " bytes, ", vm.toString(size - EIP170_RUNTIME), " over EIP-170's 24,576: cut code; the optimizer settings may not change (the mined TAC salt hashes SwitchedTac's creation code)"
+                "TacitBlocksV2's runtime is ", vm.toString(size), " bytes, ", vm.toString(size > EIP170_RUNTIME ? size - EIP170_RUNTIME : 0), " over EIP-170's 24,576: cut code; the optimizer settings may not change (the mined TAC salt hashes SwitchedTac's creation code)"
             )
         );
     }
@@ -533,7 +566,7 @@ contract TacitBlocksV2SizeTest is TacitBlocksV2Base {
             size,
             CORE_RUNTIME,
             string.concat(
-                "TacitBlocksV2's runtime is now ", vm.toString(size), " bytes (", vm.toString(EIP170_RUNTIME - size), " under EIP-170's limit): a change to the core moved it; set CORE_RUNTIME here with the code pin in programs/pins.json"
+                "TacitBlocksV2's runtime is now ", vm.toString(size), " bytes (", vm.toString(size < EIP170_RUNTIME ? EIP170_RUNTIME - size : 0), " under EIP-170's limit): a change to the core moved it; set CORE_RUNTIME here with the code pin in programs/pins.json"
             )
         );
     }

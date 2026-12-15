@@ -1216,12 +1216,14 @@ contract TacitBlocksV2 {
         if (block.timestamp < uint256(lastLanded) + WINDOW) {
             backlog = backlogged();
             if (!backlog) {
-                // `turn()` by a staticcall: no answer (the call writes, or fails) checks nothing
+                // `turn()` by a staticcall: no answer (the call writes, or fails) checks nothing. It is given 40,000 gas, over three times
+                // the most a read needs (11,309 cold, measured), because a write under a staticcall (Seats keeping an epoch's seed) halts it
+                // and burns all the gas it was given: with `gas()` a transaction that called `check` would lose nearly all of its own
                 address turns = address(TURNS);
                 address lead;
                 assembly ("memory-safe") {
                     mstore(0, 0x8b29990300000000000000000000000000000000000000000000000000000000)
-                    let ok := staticcall(gas(), turns, 0, 4, 0, 32)
+                    let ok := staticcall(40000, turns, 0, 4, 0, 32)
                     if and(ok, eq(returndatasize(), 32)) { lead := and(mload(0), 0xffffffffffffffffffffffffffffffffffffffff) }
                 }
                 if (lead != address(0) && lander != lead) revert NotYourTurn();
