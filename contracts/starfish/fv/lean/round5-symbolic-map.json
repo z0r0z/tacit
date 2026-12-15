@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
-  "specification_count": 21,
+  "specification_count": 23,
   "user_reported_runs": false,
   "result_artifacts_received": false,
   "historical_user_reported_runs": "Round-four claim retained in historical map; no current runner artifacts reviewed.",
@@ -217,6 +217,26 @@
     },
     {
       "contract": "TacitRound3Solvency",
+      "spec": "check_land_credits_a_refused_payout_and_keeps_backing",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.creditMany_refines",
+        "Tacit.EntryPoints.landCall_keeps_solvency",
+        "Tacit.EntryPoints.withdrawCall_refines",
+        "Tacit.EntryPoints.solvent_withdraw_needs_no_extra_cash_guard",
+        "Tacit.CurrencySolvency.step_payout_has_cash_backing"
+      ],
+      "specified_property": "When the token refuses the exit payout at landing, the exit is credited to owed (the landing's credit step) and stays backed (liabilities at most cash); a later withdraw pays the credited amount and leaves nothing owed.",
+      "discharge_limit": "Lean models a landing exit as the credit step followed by a separate withdraw, which is exactly this refused-payout branch. No Lean theorem states 'pays exactly once' by itself: it follows from the withdraw guard (amount at most owed) and the debit of owed, and the exact-transfer mock token and the constructed deposit fixture are outside the model. Compiled only; reviewed at the commit below, not at the frozen round-five commit.",
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false,
+      "current_source_execution": "not_run",
+      "compiler_evidence": "validation/round5-solvency-solc.json"
+    },
+    {
+      "contract": "TacitRound3Solvency",
       "spec": "check_young_queue_after_skip_delays_freeze",
       "harness": "symbolic/TacitRound3Solvency.t.sol",
       "lean_statements": [
@@ -247,6 +267,27 @@
       "halmos_evidence_status": "not_provided",
       "kontrol_evidence_status": "not_provided",
       "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_overfunded_land_refund_is_pushed",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [],
+      "no_lean_counterpart": "Lean's landRefund event credits the funded excess to owed and makes no external payment at landing (Tacit.Contract.landRefund_no_external_payment: cash, withdrawn and refunded unchanged), so it models the token-refuses branch, which is check_overfunded_land_refund. The branch this specification covers, where the contract pushes the excess to the refund address inside land and owes nothing afterwards, is the composition of a landRefund credit and an immediate withdraw of the excess. No Lean theorem states that composition or its exact post-state (owed unchanged, refund address holds the excess, liabilities equal cash), and landRefund_no_external_payment must not be read as describing this branch.",
+      "related_lean_statements": [
+        "Tacit.CurrencySolvency.landRefund_excess_credit_exact",
+        "Tacit.CurrencySolvency.landRefund_liabilities_exact",
+        "Tacit.EntryPoints.withdrawCall_refines",
+        "Tacit.CurrencySolvency.step_payout_has_cash_backing"
+      ],
+      "specified_property": "Deposit cost is the initial 1:1 share price; the funded excess is paid to the authenticated refund address as the block lands, nothing is owed afterwards, and a withdraw pays nothing more.",
+      "discharge_limit": "Solvency of the pushed branch follows from composing two modelled steps (credit, then payout bounded by cash), but the exact post-state is checked only by the Halmos harness. Compiled only; reviewed at the commit below.",
+      "reviewed_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false,
+      "current_source_execution": "not_run",
+      "compiler_evidence": "validation/round5-solvency-solc.json"
     },
     {
       "contract": "TacitRound3Solvency",

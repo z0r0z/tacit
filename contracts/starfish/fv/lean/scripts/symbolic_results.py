@@ -32,6 +32,18 @@ def main() -> None:
         assert names == {s['spec'] for s in specs if s['harness'] == file}
     for spec in specs:
         assert set(spec['lean_statements']) <= theorem_names, spec['spec']
+        # Every specification either maps to Lean statements or says, with a reason, that none states it.
+        # Statements that only partly relate must be listed apart, never as the mapping itself.
+        none_reason = spec.get('no_lean_counterpart')
+        assert bool(spec['lean_statements']) != (none_reason is not None), \
+            f"{spec['spec']}: needs Lean statements XOR an explicit no_lean_counterpart reason"
+        if none_reason is not None:
+            assert isinstance(none_reason, str) and len(none_reason) >= 80, spec['spec']
+        assert set(spec.get('related_lean_statements', [])) <= theorem_names, spec['spec']
+        if 'related_lean_statements' in spec:
+            assert none_reason is not None, f"{spec['spec']}: related statements only belong with a no-counterpart entry"
+        # Entries added after the frozen review record the commit they were reviewed at.
+        assert re.fullmatch(r'[0-9a-f]{40}', spec.get('reviewed_commit', '0' * 40)), spec['spec']
         # No result artifacts have been supplied for this reviewed snapshot.
         assert spec['halmos_evidence_status'] == 'not_provided'
         assert spec['kontrol_evidence_status'] == 'not_provided'
@@ -43,7 +55,15 @@ def main() -> None:
     for file in ['round5-settlement-specs.json', 'round5-solvency-solc.json']:
         report_path = ROOT / 'validation' / file
         report = json.loads(report_path.read_text())
-        assert report['source_commit'] == source_commit
+        if file == 'round5-solvency-solc.json':
+            # compiled from the contract at its own recorded commit, not the frozen round-five label
+            lock = json.loads((ROOT / 'source-lock.json').read_text())['sources']
+            entries = [e for e in lock if e['path'] == 'contracts/starfish/src/TacitBlocksV2.sol']
+            assert len(entries) == 1
+            assert report['source_commit'] == entries[0]['commit'], 'solvency compile is not at the locked contract commit'
+            assert report['source_sha256'] == entries[0]['sha256'], 'solvency compile is not of the locked contract bytes'
+        else:
+            assert report['source_commit'] == source_commit
         if file == 'round5-settlement-specs.json':
             assert report['compile_status'] == 'pass'
             assert set(report['checks']) == found['symbolic/SettlementHalmos.t.sol']
@@ -69,7 +89,9 @@ def main() -> None:
               'External symbolic results, solver completeness and runtime refinement have not been verified.'
     )
     (ROOT / 'validation/round5-symbolic-evidence.json').write_text(json.dumps(report, indent=2) + '\n')
-    print(f'PASS: all {len(specs)} symbolic specification names map to existing Lean statements and matching compiler inputs.')
+    unmapped = sorted(s['spec'] for s in specs if not s['lean_statements'])
+    print(f'PASS: all {len(specs)} symbolic specification names are accounted for: {len(specs) - len(unmapped)} map to existing Lean '
+          f'statements, {len(unmapped)} carry an explicit no-Lean-counterpart reason ({", ".join(unmapped) or "none"}); compiler inputs match.')
     print('PENDING: actual Halmos/Kontrol result artifacts; zero runner discharges claimed.')
 
 

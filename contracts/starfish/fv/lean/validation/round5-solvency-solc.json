@@ -1,27 +1,27 @@
 {
   "status": "compiled",
-  "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Linux.g++",
-  "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Darwin.appleclang",
+  "source_commit": "e0a938f005c6b9fcaea7e555ffa78af105e5eb9e",
   "solady_tag": "v0.1.26",
   "solady_commit": "acd959aa4bd04720d640bf4e6a5c71037510cc4b",
   "solady_used_source_sha256": {
     "tokens/ERC20.sol": "0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d",
     "utils/SafeTransferLib.sol": "9d3f890f184b26b67f56097085e8a3286089a1c77e390f1a5bd4498cbeb0956e"
   },
-  "harness_sha256": "52568bce737fdf4ff58f25d8712c5bdf6bc896c0ebb785d99640f2a76ab689a4",
-  "source_sha256": "fb326480d98043b026255263aa53671309987476fdb99e26d3e94d98c9ad31b3",
+  "harness_sha256": "a9b3d655711b4dc51bb409977df267f2b1ec938f0d75ea8e4d629b142cde2df9",
+  "source_sha256": "e8f21d75bd58124c6b5e5f0417035024a41012b2f17a1e3551b4b6b0efefda1c",
   "contracts": {
     "contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:TacitRound3Solvency": {
-      "creation_bytes": 58435,
-      "runtime_bytes": 58409,
-      "creation_sha256": "307ea07549c607a37c925863f06aad4ab6f0dd7c6283ad4104d79ead8ef50cbe",
-      "runtime_template_sha256": "8c53248f4572411a0d818410ab3af59d19d4e3a4a25c347e4d52e2ebd02e2d44"
+      "creation_bytes": 63603,
+      "runtime_bytes": 63577,
+      "creation_sha256": "bd5a4a4b6bee22c9f31111aac0a7bdc4ffebb7c7001745b5ee6a93b5e2d6c15d",
+      "runtime_template_sha256": "bc8eed9d859c85061cfd26b731c4555b223542015400692f0760b7d15e7e50dd"
     },
     "contracts/starfish/src/TacitBlocksV2.sol:TacitBlocksV2": {
-      "creation_bytes": 28336,
-      "runtime_bytes": 23742,
-      "creation_sha256": "736e05f4616148339aa5c56a24d0464701964ec16fd22c12c43a491d9dbe6b78",
-      "runtime_template_sha256": "bab47471482f9f258a80af4448a0783bfcf6689920198cfd5511ee1f53ba7f90"
+      "creation_bytes": 29566,
+      "runtime_bytes": 24569,
+      "creation_sha256": "959ce2287738cbcaf7f54b718aea5ff794c1ff43e861a4c687eab794480337cc",
+      "runtime_template_sha256": "cc87e2103f0b98f22d267b4bf772aceebd18e129848ae16cf6b72c4a58a8ffe7"
     }
   },
   "symbolic_execution": "NOT RUN",
@@ -31,8 +31,10 @@
     "check_cost_fit_blocks_early_reclaim",
     "check_failed_withdraw_rolls_back",
     "check_land_and_payout_keep_backing",
+    "check_land_credits_a_refused_payout_and_keeps_backing",
     "check_over_cap_land_rolls_back_refund",
     "check_overfunded_land_refund",
+    "check_overfunded_land_refund_is_pushed",
     "check_previous_cap_reclaim_boundary",
     "check_recent_landing_does_not_postpone_exodus",
     "check_switch_currency_backing",

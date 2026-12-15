@@ -16,10 +16,15 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[3]
-COMMIT = "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45"
 SOLADY_COMMIT = "acd959aa4bd04720d640bf4e6a5c71037510cc4b"
 SOURCE = Path("contracts/starfish/src/TacitBlocksV2.sol")
-SOURCE_SHA256 = "fb326480d98043b026255263aa53671309987476fdb99e26d3e94d98c9ad31b3"
+SOURCE_ENTRY = [e for e in json.loads((ROOT / "source-lock.json").read_text())["sources"]
+                if e["repository"] == "z0r0z/tacit" and e["path"] == str(SOURCE)]
+assert len(SOURCE_ENTRY) == 1, "missing or ambiguous source-lock entry for the compiled contract"
+# The compiled contract is bound to the commit and bytes the source lock records for it (check_sources.py
+# separately binds those bytes to the file on disk), not to the frozen round-five label.
+COMMIT = SOURCE_ENTRY[0]["commit"]
+SOURCE_SHA256 = SOURCE_ENTRY[0]["sha256"]
 HARNESS = Path("contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol")
 SOLADY_FILES = {
     "tokens/ERC20.sol": "0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d",

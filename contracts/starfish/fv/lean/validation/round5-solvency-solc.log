@@ -1,4 +1,4 @@
-/workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/fv/lean/.cache/tools/solc-0.8.39 --base-path /workspace/scratch/2162f1931c11/tacit-round5 --via-ir --optimize --optimize-runs 200 --evm-version prague --metadata-hash none --no-cbor-metadata --combined-json abi,bin,bin-runtime,storage-layout solady/=contracts/lib/solady/src/ contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
+'/Users/z/Library/Application Support/svm/0.8.39/solc-0.8.39' --base-path /Users/z/fv-work/wts/lean-225f01baf --via-ir --optimize --optimize-runs 200 --evm-version prague --metadata-hash none --no-cbor-metadata --combined-json abi,bin,bin-runtime,storage-layout solady/=contracts/lib/solady/src/ contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol
 Warning: Natspec memory-safe-assembly special comment for inline assembly is deprecated and scheduled for removal. Use the memory-safe block annotation instead.
    --> contracts/lib/solady/src/tokens/ERC20.sol:149:9:
     |
@@ -257,13 +257,13 @@ Warning: Natspec memory-safe-assembly special comment for inline assembly is dep
 670 |         assembly {
     |         ^ (Relevant source part starts here and spans across multiple lines).
 
-Warning: Contract code size is 58409 bytes and exceeds 24576 bytes (a limit introduced in Spurious Dragon). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
+Warning: Contract code size is 63577 bytes and exceeds 24576 bytes (a limit introduced in Spurious Dragon). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
   --> contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:62:1:
    |
 62 | contract TacitRound3Solvency {
    | ^ (Relevant source part starts here and spans across multiple lines).
 
-Warning: Contract initcode size is 58435 bytes and exceeds 49152 bytes (a limit introduced in Shanghai). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
+Warning: Contract initcode size is 63603 bytes and exceeds 49152 bytes (a limit introduced in Shanghai). This contract may not be deployable on Mainnet. Consider enabling the optimizer (with a low "runs" value!), turning off revert strings, or using libraries.
   --> contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:62:1:
    |
 62 | contract TacitRound3Solvency {
