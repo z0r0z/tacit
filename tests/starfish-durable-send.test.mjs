@@ -209,4 +209,31 @@ if (process.argv[2] === 'worker') {
     assert.ok(broadcast.every(raw => nonceOf(raw) === 0));
   });
 
+  // The V1 leader shares this key: a node holding its call at our nonce answers "replacement transaction underpriced" and rpc.send moves to the next nonce.
+  const takenFirst = (saved) => {
+    let pending = 0, rejected = false; const broadcast = [];
+    const rpc = { call: async (m, p) => {
+      if (m === 'eth_getTransactionCount') return '0x' + pending.toString(16);
+      if (m === 'eth_sendRawTransaction') {
+        assert.ok(saved.includes(p[0]), 'broadcast before checkpoint');
+        if (!rejected) { rejected = true; pending = 1; throw new Error('replacement transaction underpriced'); }
+        broadcast.push(p[0]); return hashOf(p[0]);
+      }
+      if (m === 'eth_getTransactionReceipt') return receipt(p[0]);
+      throw new Error('unexpected ' + m);
+    } };
+    return { rpc, broadcast };
+  };
+  test('a call moved to the next nonce after underpriced is checkpointed before it is sent', async () => {
+    const saved = [], nonces = [], { rpc, broadcast } = takenFirst(saved);
+    const r = await send(rpc, key, to, data, { ...options, giveUpWhenNonceTaken: true, beforeBroadcast: tx => { saved.push(tx.raw); nonces.push(tx.nonce); } });
+    assert.deepEqual(nonces, ['0', '1']);
+    assert.equal(broadcast.length, 1); assert.equal(nonceOf(broadcast[0]), 1); assert.equal(r.transactionHash, hashOf(broadcast[0]));
+  });
+  test('journaled send never broadcasts at a new nonce after underpriced', async () => fixture(async f => {
+    const saved = [], { rpc, broadcast } = takenFirst(saved), store = { load: () => f.store.load(), save: j => { f.store.save(j); saved.push(...j.attempts.map(a => a.raw)); } };
+    await assert.rejects(sendDurable(rpc, key, to, data, { ...options, store, intent: 'land:1', giveUpWhenNonceTaken: true }), e => e.transactionJournal && /replacement changed nonce/.test(e.message));
+    assert.equal(broadcast.length, 0);
+    const j = f.store.load(); assert.equal(j.nonce, '0'); assert.equal(j.attempts.length, 1);
+  }));
 }

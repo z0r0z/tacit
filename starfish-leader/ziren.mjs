@@ -161,6 +161,7 @@ export async function settle({ rpc, send, from, verifier, calls, log = () => {},
     }
   }
   const sent = new Array(calls.length).fill(0);
+  let takenCount = 0;
   let i = await resume(outs.length);
   while (i >= 0) {
     if (stillOnTop) {
@@ -186,6 +187,9 @@ export async function settle({ rpc, send, from, verifier, calls, log = () => {},
       if (e.transactionPending || e.transactionJournal) throw e;
       log({ zirenSettleFailed: i + 1, of: calls.length, error: String(e?.message || e).slice(0, 200) });
       if (progress.pending) throw e;
+      // a nonce another process took (the V1 leader sends from this key too) is no fault of the call: it is sent again at the next nonce and the try is not counted
+      // (at most 20 times in one settlement, so a key that is always taken cannot hold it for ever)
+      if (e?.nonceTaken && ++takenCount <= 20) sent[i] = Math.max(0, sent[i] - 1);
       if (await settled()) return;
       i = await resume(i + 1);
       if (i < 0) throw e;

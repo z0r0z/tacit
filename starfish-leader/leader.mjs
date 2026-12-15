@@ -883,7 +883,12 @@ async function landHeld() {
     if (!fitsMempool(data.length)) { log({ landTooLarge: height, bytes: data.length, waiting: 'a landing must be one transaction of the public mempool (LAND_BYTES)' }); return letGo(); }
     try {
       return await sendHeld(h, BLOCKS, data, { intent: `land:${height}:${pv}` });
-    } catch (e) { log({ landFailed: height, error: said(e) }); heldFailed(h, 'landing', e); return null; }
+    } catch (e) {
+      log({ landFailed: height, error: said(e) });
+      // (a nonce the V1 leader took is no failure of the block: it is landed again at the next nonce)
+      if (!e?.nonceTaken || (h.takenN = (h.takenN || 0) + 1) > 20) heldFailed(h, 'landing', e);
+      return null;
+    }
   });
   if (!receipt) { firstSeen = null; return; }
   letGo();

@@ -60,4 +60,68 @@ assert.ok(laterRanAt < 20_000, `released within seconds (${laterRanAt} ms), not 
   await payExits({ ledger, owed: async () => 5n, pay: async () => '0xtx', now: () => 1_000_000, log: () => {} });
   assert.equal(ledger.has('0xa'), false);
 }
+// the V1 leader's call at the same nonce with a higher fee drops this one from the pool: it is not waited on until that call is mined (a block, and a look every
+// 5 s after it): when the node has not known the call for 3 looks, it is sent again as it was, and "replacement transaction underpriced" says another call holds the nonce
+{
+  const mk = ({ known, resend }) => { const st = { sends: 0, lookups: 0, receiptAfter: null }; st.rpc = { urls: ['u'], call: async (m) => {
+    if (m === 'eth_getTransactionCount') return '0x30';                      // the chain's count never passes the nonce: V1's call is not mined yet
+    if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+    if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (m === 'eth_sendRawTransaction') { if (++st.sends >= 2 && resend === 'underpriced') throw new Error('eth_sendRawTransaction: replacement transaction underpriced'); return '0xhash'; }
+    if (m === 'eth_getTransactionByHash') { st.lookups++; return known ? { hash: '0xhash' } : null; }
+    if (m === 'eth_getTransactionReceipt') return st.receiptAfter && Date.now() > st.receiptAfter ? { status: '0x1', transactionHash: '0xhash', blockNumber: '0x1', gasUsed: '0x5208' } : null;
+    throw new Error(`unexpected ${m}`);
+  } }; return st; };
+  // 1: not known, and the node holds another call at the nonce: given up in seconds, long before the 5 s look after a block
+  { const st = mk({ known: false, resend: 'underpriced' }); const t = Date.now();
+    await assert.rejects(send(st.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 120_000, giveUpWhenNonceTaken: true, keepPolling: true }), (e) => e.nonceTaken === true && /pool holds another call/.test(e.message));
+    assert.ok(Date.now() - t < 8_000, `given up in ${Date.now() - t} ms`); assert.equal(st.sends, 2, 'sent again once, as it was'); }
+  // 2: not known, and the node takes it again (it was evicted): no give-up, the call is mined in the end
+  { const st = mk({ known: false, resend: 'accepted' }); st.receiptAfter = Date.now() + 6_000;
+    const r = await send(st.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 120_000, giveUpWhenNonceTaken: true, keepPolling: true });
+    assert.equal(r.status, '0x1'); assert.ok(st.sends >= 2, 'it was sent again'); }
+  // 3: known to the node: never sent again, never given up (before a count that passes the nonce)
+  { const st = mk({ known: true, resend: 'underpriced' }); st.receiptAfter = Date.now() + 5_000;
+    await send(st.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 120_000, giveUpWhenNonceTaken: true, keepPolling: true });
+    assert.equal(st.sends, 1, 'a call the node knows is not sent again'); }
+  // 4: without the setting (the V1 leader's sends) nothing of this is done
+  { const st = mk({ known: false, resend: 'underpriced' }); st.receiptAfter = Date.now() + 5_000;
+    await send(st.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 120_000 });
+    assert.equal(st.lookups, 0, 'no lookups'); assert.equal(st.sends, 1); }
+}
+// the other process's call is in the pool first: this one is refused as underpriced, and goes at the next nonce at once (and only with the setting)
+{
+  const mk = () => { const st = { raws: [] }; st.rpc = { urls: ['u'], call: async (m) => {
+    if (m === 'eth_getTransactionCount') return '0x30';
+    if (m === 'eth_getBlockByNumber') return { baseFeePerGas: '0x3b9aca00' };
+    if (m === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (m === 'eth_sendRawTransaction') { st.raws.push(p0); if (st.raws.length === 1) throw new Error('eth_sendRawTransaction: replacement transaction underpriced'); return '0xhash'; }
+    if (m === 'eth_getTransactionReceipt') return { status: '0x1', transactionHash: '0xhash', blockNumber: '0x1', gasUsed: '0x5208' };
+    throw new Error(`unexpected ${m}`);
+  } }; return st; };
+  const p0 = 1;
+  const a = mk();
+  const r = await send(a.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 120_000, giveUpWhenNonceTaken: true, keepPolling: true });
+  assert.equal(r.status, '0x1'); assert.equal(a.raws.length, 2, 'signed again at once');
+  const b = mk();
+  await assert.rejects(send(b.rpc, key, to, new Uint8Array([1]), { chainId: 1, gas: 120_000 }), /underpriced/, 'without the setting the refusal is the caller\'s, as before');
+}
+
+// `settle`: a nonce the other process took is no failure of the call: it is sent again at the next nonce, and the three tries are not used up
+{
+  const { settle } = await import('../starfish-leader/ziren.mjs');
+  const { encode, hexOf } = await import('../starfish-leader/abi.mjs');
+  const run = async (takenTimes) => {
+    let taken = 0, sent = 0;
+    const rpc = { call: async (m) => { if (m === 'eth_call') return hexOf(encode(['bytes'], ['0x'])); if (m === 'eth_blockNumber') return '0x10'; throw new Error('unexpected ' + m); } };
+    const send = async () => {
+      if (taken < takenTimes) { taken++; throw Object.assign(new Error('nonce 4603 of 0xme was taken by another transaction'), { nonceTaken: true }); }
+      sent++; return { transactionHash: '0x1', gasUsed: '0x1', blockNumber: '0x10' };
+    };
+    await settle({ rpc, send, from: '0xme', verifier: '0x' + 'ab'.repeat(20), calls: [{ data: '0x12345678' }], log: () => {}, verified: async () => sent > 0 });
+    return sent;
+  };
+  assert.equal(await run(7), 1, 'taken 7 times in a row (more than the 3 tries), and the call is sent once in the end');
+  await assert.rejects(run(40), /failed 3 times|no call/, 'a key that is always taken does not hold the settlement for ever');
+}
 console.log('starfish leader nonce taken: ok');
