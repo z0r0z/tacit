@@ -19,6 +19,9 @@
 //	tacit-bls-p2ceremony close --dir <dir>                                             close a chain whose coordinator is stopped
 //	tacit-bls-p2ceremony beacon [--signature <hex>] <bitcoin-block-hash> <quicknet-round>   the sealing beacon
 //	tacit-bls-p2ceremony seal [--compressed-pk] <head> <evals> <commons> <beacon-hex> <pk-out> <vk-out>   seal with the beacon, write the keys
+//
+// A chain of snarkjs zkeys (a circom circuit's phase 2, e.g. pool v2) runs on the same queue: init-zkey starts it, contribute,
+// contribute-file, upload and verify take its files as they come, and verify-chain, seal and rehearse-seal take --snarkjs (zkey.go).
 package main
 
 import (
@@ -65,7 +68,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) < 1 {
-		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|serve|queue|kick|ban|beacon-plan|close|beacon|seal|rehearse-seal ...")
+		return usageErr("contribute|contribute-file|upload|verify|verify-chain|version|init|init-zkey|serve|queue|kick|ban|beacon-plan|close|beacon|seal|rehearse-seal ...")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -77,7 +80,11 @@ func run(args []string) error {
 		if len(rest) != 2 {
 			return usageErr("contribute-file <in> <out>")
 		}
-		h, err := ceremony.Contribute(rest[0], rest[1])
+		contributef := ceremony.Contribute
+		if ceremony.IsZkey(rest[0]) {
+			contributef = ceremony.ContributeZkey
+		}
+		h, err := contributef(rest[0], rest[1])
 		if err != nil {
 			os.Remove(rest[1] + ".tmp")
 			return err
@@ -106,6 +113,8 @@ func run(args []string) error {
 		return nil
 	case "init":
 		return initChain(rest)
+	case "init-zkey":
+		return initZkey(rest)
 	case "serve":
 		return serve(rest)
 	case "queue", "kick", "close", "ban":
@@ -377,6 +386,12 @@ func upload(args []string) error {
 
 // verifyLink checks next on prev: streamed (the coordinator's check), or with gnark's own Read and Verify.
 func verifyLink(prev, next string, gn bool) error {
+	if ceremony.IsZkey(prev) {
+		if gn {
+			return errors.New("--gnark checks gnark's Phase2 files; a zkey's second check is snarkjs's (verify-chain --snarkjs)")
+		}
+		return ceremony.VerifyZkeyLink(prev, next)
+	}
 	if !gn {
 		return ceremony.VerifyStream(prev, next, 0)
 	}
@@ -397,14 +412,17 @@ func verifyChain(args []string) error {
 	commons := fs.String("commons", "", "the sealed phase-1 commons (with --circuit: re-run Initialize and compare phase2-0 and evals)")
 	circuit := fs.String("circuit", "", "the compiled circuit (R1CS)")
 	pin := fs.String("commons-sha256", ceremony.PinnedCommonsSHA256, "with --commons: the sealed phase-1 commons' SHA-256 (pinned once phase 1 is sealed)")
+	ptau := fs.String("ptau", "", "a zkey chain: the prepared ptau it was started from (with --circuit and --snarkjs: re-run zkey new, and snarkjs's check of the chain)")
+	ptauPin := fs.String("ptau-sha256", "", "with --ptau: its SHA-256 (re-derived from the sealed phase-1 commons)")
+	script := fs.String("snarkjs", snarkjsDefault(), "a zkey chain: zkey/snarkjs.mjs, with snarkjs installed beside it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	args = fs.Args()
 	var closed *ceremony.State
 	if len(args) == 1 { // a closed chain: from its start to the closed head, with the coordinator's signatures
-		if *commons == "" || *circuit == "" {
-			return usageErr("verify-chain --commons <f> --circuit <f> [--commons-sha256 <hex>] <dir>   (a closed chain, from the start re-derived)")
+		if (*commons == "" && *ptau == "") || *circuit == "" {
+			return usageErr("verify-chain --commons <f> --circuit <f> [--commons-sha256 <hex>] <dir>   (a closed chain, from the start re-derived; a zkey chain: --ptau <f> --circuit <f> --snarkjs <s>)")
 		}
 		s, _, err := ceremony.ClosedChain(args[0])
 		if err != nil {
@@ -427,6 +445,9 @@ func verifyChain(args []string) error {
 		return usageErr("verify-chain <dir> <from> <to>")
 	}
 	start := filepath.Join(args[0], fmt.Sprintf("phase2-%d", from))
+	if ceremony.IsZkey(start) {
+		return verifyChainZkey(args[0], from, to, closed, *script, *ptau, *circuit, *ptauPin)
+	}
 	checkedStart := false
 	if from == ceremony.BaseIndex && *commons != "" && *circuit != "" {
 		if err := ceremony.CheckCommons(*commons, *pin); err != nil {
@@ -593,6 +614,7 @@ func serve(args []string) error {
 	fs.StringVar(&cfg.ClientIPHeader, "client-ip-header", "", "behind a proxy: the header with the client address (e.g. X-Forwarded-For); used only for connections from --trusted-proxies")
 	proxies := fs.String("trusted-proxies", "", "comma-separated CIDRs of proxies whose --client-ip-header is believed")
 	adminAddr := fs.String("admin", "127.0.0.1:8081", "loopback address for the operator's endpoints (queue, kick, close); empty to turn off")
+	script := fs.String("snarkjs", snarkjsDefault(), "a zkey chain: zkey/snarkjs.mjs, to check every upload a second time with snarkjs (verifyFromInit)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -627,6 +649,18 @@ func serve(args []string) error {
 		return err
 	}
 	c.Config = cfg
+	if c.State().Format == ceremony.FormatZkey {
+		if *script == "" {
+			return errors.New("a zkey chain is served with --snarkjs (snarkjs checks every upload a second time)")
+		}
+		// snarkjs runs here, and the head (after a restart, the chain so far) passes its check
+		st := c.State()
+		at := func(i int) string { return filepath.Join(fs.Arg(0), fmt.Sprintf("phase2-%d", i)) }
+		if err := runSnarkjs(*script, "verify-init", at(st.BaseIndex), filepath.Join(fs.Arg(0), "ptau"), at(st.HeadIndex)); err != nil {
+			return fmt.Errorf("the head does not pass snarkjs's check, or snarkjs does not run here: %w", err)
+		}
+		c.ZkeyCheck = zkeyCheck(*script)
+	}
 	c.TrimNetworks()
 	c.TrimNames()
 	c.TrimPool()
@@ -799,6 +833,8 @@ func seal(args []string) error {
 	pin := fs.String("commons-sha256", ceremony.PinnedCommonsSHA256, "the sealed phase-1 commons' SHA-256 (pinned once phase 1 is sealed)")
 	sig := fs.String("signature", "", "the planned quicknet round's signature (hex), to seal offline; fetched from drand otherwise")
 	api := fs.String("bitcoin-api", ceremony.BitcoinAPIURL, "an Esplora API, to check the block hash is the planned height's, with 6 confirmations (\"\": skip; then check it against your own node)")
+	script := fs.String("snarkjs", snarkjsDefault(), "a zkey chain: zkey/snarkjs.mjs, with snarkjs installed beside it")
+	ptauPin := fs.String("ptau-sha256", "", "a zkey chain: the prepared ptau's SHA-256 (then <commons> is that ptau, <pk-out> the final zkey, <vk-out> the verification key JSON)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -831,6 +867,19 @@ func seal(args []string) error {
 		}
 	}
 	start := time.Now()
+	if s.Format == ceremony.FormatZkey {
+		r, err := sealZkey(dir, commons, *ptauPin, *script, bh, *sig, pkOut, vkOut)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(r, "", "  ")
+		if err := os.WriteFile(vkOut+".seal.json", append(b, '\n'), 0o644); err != nil {
+			return err
+		}
+		fmt.Println(string(b))
+		fmt.Printf("sealed in %s\n%s sha256 %s\n%s sha256 %s\nthe record is in %s.seal.json\n", time.Since(start).Round(time.Second), pkOut, r.ZkeySHA256, vkOut, r.VKSHA256, vkOut)
+		return nil
+	}
 	r, err := ceremony.SealChain(dir, commons, *pin, bh, *sig, pkOut, vkOut, *compressed)
 	if err != nil {
 		return err
@@ -849,12 +898,13 @@ func seal(args []string) error {
 func rehearseSeal(args []string) error {
 	fs := flag.NewFlagSet("rehearse-seal", flag.ContinueOnError)
 	compressed := fs.Bool("compressed-pk", false, "write the proving key with gnark's WriteTo (compressed) instead of WriteDump")
+	script := fs.String("snarkjs", snarkjsDefault(), "a zkey head: zkey/snarkjs.mjs, with snarkjs installed beside it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	args = fs.Args()
 	if len(args) != 6 {
-		return usageErr("rehearse-seal [--compressed-pk] <head> <evals> <commons> <beacon-hex> <pk-out> <vk-out>   (a rehearsal: NOT the ceremony's seal, which is seal <chain-dir> ...)")
+		return usageErr("rehearse-seal [--compressed-pk] <head> <evals> <commons> <beacon-hex> <pk-out> <vk-out>   (a zkey head: --snarkjs <s> <head.zkey> <circuit.r1cs> <ptau> <beacon-hex> <zkey-out> <vk-out.json>; a rehearsal: NOT the ceremony's seal, which is seal <chain-dir> ...)")
 	}
 	b, err := hex.DecodeString(args[3])
 	if err != nil || len(b) != 32 {
@@ -862,6 +912,14 @@ func rehearseSeal(args []string) error {
 	}
 	fmt.Println("REHEARSAL: these keys are not the ceremony's; the ceremony is sealed with seal <chain-dir> under its announced beacon plan")
 	start := time.Now()
+	if ceremony.IsZkey(args[0]) {
+		zs, vs, err := sealZkeyFile(*script, args[0], args[1], args[2], b, args[4], args[5])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("sealed in %s\n%s sha256 %s\n%s sha256 %s\n", time.Since(start).Round(time.Second), args[4], zs, args[5], vs)
+		return nil
+	}
 	pk, vk, err := ceremony.Seal(args[0], args[1], args[2], b, args[4], args[5], *compressed)
 	if err != nil {
 		return err

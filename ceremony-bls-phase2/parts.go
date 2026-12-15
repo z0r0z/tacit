@@ -165,7 +165,7 @@ func (c *Coordinator) handlePart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	size := c.upSize()
+	size, floor := c.upSize(), c.diskFloor()
 	c.mu.Unlock()
 	if off+r.ContentLength > size {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the contribution is %d bytes in all", size)})
@@ -174,7 +174,7 @@ func (c *Coordinator) handlePart(w http.ResponseWriter, r *http.Request) {
 	p := c.partPath(tok)
 	if off == 0 {
 		// a new upload: no one else's leftovers stay behind
-		if free, err := diskFree(c.Dir); err == nil && int64(free) < size+c.minFree() {
+		if free, err := diskFree(c.Dir); err == nil && int64(free) < size+floor {
 			writeJSON(w, 503, map[string]string{"error": "the coordinator is short of disk space; the operator has been told, try again later"})
 			return
 		}

@@ -42,14 +42,16 @@ func (r Receipt) signedBytes() []byte {
 
 // State of the chain: the file it continues from, the head, and every receipt.
 type State struct {
-	Label       string    `json:"label"`
-	BaseIndex   int       `json:"base_index"` // the last file of the transcript this chain extends (phase2-0, written by Initialize)
-	BaseSHA256  string    `json:"base_sha256"`
-	HeadIndex   int       `json:"head_index"`
-	HeadSHA256  string    `json:"head_sha256"`
-	CoordPubKey string    `json:"coordinator_pubkey"`
-	Receipts    []Receipt `json:"receipts"`
-	Closed      bool      `json:"closed"`
+	Label       string `json:"label"`
+	BaseIndex   int    `json:"base_index"` // the last file of the transcript this chain extends (phase2-0, written by Initialize)
+	BaseSHA256  string `json:"base_sha256"`
+	HeadIndex   int    `json:"head_index"`
+	HeadSHA256  string `json:"head_sha256"`
+	CoordPubKey string `json:"coordinator_pubkey"`
+	// the files' kind: "" for gnark's Phase2 (the wrap circuit), FormatZkey for snarkjs zkeys (zkey.go)
+	Format   string    `json:"format,omitempty"`
+	Receipts []Receipt `json:"receipts"`
+	Closed   bool      `json:"closed"`
 	// the seal's beacon, set and announced while the chain is open, any plan it replaced, and the head fixed at the close
 	// (closing.go); all signed with the coordinator key
 	Beacon        *BeaconPlan  `json:"beacon_plan,omitempty"`
@@ -201,6 +203,23 @@ type Coordinator struct {
 	now       func() time.Time
 	// tests: runs after an upload is verified and before it is committed
 	beforeCommit func()
+	// ZkeyCheck, for a zkey chain: a second check of each upload after zkey.go's own, snarkjs's verifyFromInit against the chain's
+	// first file and its powers of tau (serve --snarkjs); nil: zkey.go's check alone
+	ZkeyCheck func(first, ptau, upload string) error
+}
+
+// FormatZkey names a chain of snarkjs zkey files (zkey.go).
+const FormatZkey = "zkey"
+
+func (c *Coordinator) zkey() bool { return c.state.Format == FormatZkey }
+
+// diskFloor is the free disk an upload must leave behind: Config.MinFree when set, else 12 GiB, or 1 GiB on a zkey chain (its files
+// are megabytes). Called with mu held.
+func (c *Coordinator) diskFloor() int64 {
+	if c.MinFree <= 0 && c.zkey() {
+		return 1 << 30
+	}
+	return c.minFree()
 }
 
 var nameRe = regexp.MustCompile(`^[\x20-\x7e]{1,64}$`)
@@ -217,14 +236,28 @@ func (c *Coordinator) logf(f string, a ...any) {
 
 // Init a chain from a base file (copied into the directory as phase2-<baseIndex>).
 func Init(dir, base string, baseIndex int, label string) (*Coordinator, error) {
+	return InitFormat(dir, base, baseIndex, label, "")
+}
+
+// InitFormat: Init for a chain of the given kind of file ("" or FormatZkey).
+func InitFormat(dir, base string, baseIndex int, label, format string) (*Coordinator, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	if _, err := os.Stat(filepath.Join(dir, "state.json")); err == nil {
 		return nil, errors.New("a chain already lives in this directory")
 	}
-	if _, err := CheckShape(base); err != nil { // its points are checked link by link: the first upload is checked against it
-		return nil, fmt.Errorf("the base file does not read as a Phase2 file: %w", err)
+	switch format {
+	case "":
+		if _, err := CheckShape(base); err != nil { // its points are checked link by link: the first upload is checked against it
+			return nil, fmt.Errorf("the base file does not read as a Phase2 file: %w", err)
+		}
+	case FormatZkey:
+		if _, err := ReadZkey(base); err != nil {
+			return nil, fmt.Errorf("the base file does not read as a zkey: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("unknown kind of chain %q", format)
 	}
 	c := &Coordinator{Dir: dir}
 	dst := c.path(baseIndex)
@@ -245,7 +278,7 @@ func Init(dir, base string, baseIndex int, label string) (*Coordinator, error) {
 		return nil, err
 	}
 	c.key = priv
-	st := State{Label: label, BaseIndex: baseIndex, BaseSHA256: sum, HeadIndex: baseIndex, HeadSHA256: sum, CoordPubKey: hex.EncodeToString(pub)}
+	st := State{Label: label, BaseIndex: baseIndex, BaseSHA256: sum, HeadIndex: baseIndex, HeadSHA256: sum, CoordPubKey: hex.EncodeToString(pub), Format: format}
 	if err := c.saveState(st); err != nil {
 		return nil, err
 	}
@@ -358,6 +391,12 @@ func (c *Coordinator) loadHeadSize() error {
 		return fmt.Errorf("the head file: %w", err)
 	}
 	c.headSize = st.Size()
+	if c.zkey() {
+		if _, err := ReadZkey(c.path(c.state.HeadIndex)); err != nil {
+			return fmt.Errorf("the head file: %w", err)
+		}
+		return nil
+	}
 	s, _, err := ReadShape(c.path(c.state.HeadIndex))
 	if err != nil {
 		return fmt.Errorf("the head file: %w", err)
@@ -368,7 +407,13 @@ func (c *Coordinator) loadHeadSize() error {
 
 // upSize is the size every contribution has: the head's layout with the 32-byte challenge. The file Initialize writes has
 // no challenge, so the first contribution is 32 bytes bigger than the head it builds on; every later one is the head's size.
-func (c *Coordinator) upSize() int64 { return c.shape.Size(32) }
+// A zkey contribution adds its record (ZkeyContributionSize) to the head.
+func (c *Coordinator) upSize() int64 {
+	if c.zkey() {
+		return c.headSize + ZkeyContributionSize
+	}
+	return c.shape.Size(32)
+}
 
 func (c *Coordinator) saveState(s State) error {
 	b, _ := json.MarshalIndent(s, "", "  ")
@@ -1117,7 +1162,7 @@ func (c *Coordinator) beginUpload(tok string, length int64) (*ticket, time.Time,
 	if length != c.upSize() {
 		return nil, time.Time{}, refuse(400, fmt.Sprintf("the upload must be exactly %d bytes (the size of a contribution)", c.upSize()), nil)
 	}
-	if free, err := diskFree(c.Dir); err == nil && int64(free) < c.upSize()+c.minFree() {
+	if free, err := diskFree(c.Dir); err == nil && int64(free) < c.upSize()+c.diskFloor() {
 		c.logf("upload: refused, the disk has %d bytes free", free)
 		return nil, time.Time{}, refuse(503, "the coordinator is short of disk space; the operator has been told, try again later", nil)
 	}
@@ -1198,7 +1243,7 @@ func (c *Coordinator) accept(upload, name, handle string, owner *ticket) (*Recei
 		c.mu.Unlock()
 		return nil, err
 	}
-	headIdx, headSHA, size := c.state.HeadIndex, c.state.HeadSHA256, c.upSize()
+	headIdx, headSHA, size, zk, base := c.state.HeadIndex, c.state.HeadSHA256, c.upSize(), c.zkey(), c.state.BaseIndex
 	c.mu.Unlock()
 
 	if st, err := os.Stat(upload); err != nil || st.Size() != size {
@@ -1208,7 +1253,20 @@ func (c *Coordinator) accept(upload, name, handle string, owner *ticket) (*Recei
 	defer c.verifyMu.Unlock()
 	// streamed (vstream.go): the checks of gnark's Phase2.Verify, a block of points at a time on every core; every point must be in
 	// its canonical encoding, so the file's SHA-256 is the contribution hash gnark would compute
-	if err := VerifyStream(c.path(headIdx), upload, 0); err != nil {
+	if zk {
+		// zkey.go: the last record and the sections it changes, against the head; then snarkjs's own check, when configured
+		if err := VerifyZkeyLink(c.path(headIdx), upload); err != nil {
+			if errors.Is(err, ErrNotZkey) {
+				return nil, refuse(400, "the upload is not a zkey of this circuit", err)
+			}
+			return nil, refuse(400, fmt.Sprintf("the contribution does not verify against the head, phase2-%d", headIdx), err)
+		}
+		if c.ZkeyCheck != nil {
+			if err := c.ZkeyCheck(c.path(base), filepath.Join(c.Dir, "ptau"), upload); err != nil {
+				return nil, refuse(400, fmt.Sprintf("the contribution does not pass snarkjs's check against phase2-%d", base), err)
+			}
+		}
+	} else if err := VerifyStream(c.path(headIdx), upload, 0); err != nil {
 		if errors.Is(err, ErrNotPhase2) {
 			return nil, refuse(400, "the upload is not a Phase2 file of this circuit", err)
 		}

@@ -26,6 +26,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	curve "github.com/consensys/gnark-crypto/ecc/bls12-381"
 	"github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
@@ -55,6 +56,21 @@ func pointSize(g2 bool) int {
 // ContributeStream reads the accumulator at in, adds a contribution with fresh secrets and writes it to out (atomically,
 // through out.tmp). workers <= 0 uses every core. It returns the contribution hash (the SHA-256 of out).
 func ContributeStream(in, out string, workers int) (string, error) {
+	return ContributeStreamTail(in, out, workers, nil)
+}
+
+// streamPause is a test knob: how long each block of work waits, so a test can watch the upload run while the file is still being
+// written. Zero in production.
+var streamPause time.Duration
+
+// ContributeStreamTail is ContributeStream with a Growing that follows the bytes as they reach out.tmp (nil: none), so an upload can
+// start before the file is finished. On failure the Growing reports the error to its readers.
+func ContributeStreamTail(in, out string, workers int, g *Growing) (hash string, err error) {
+	defer func() {
+		if err != nil {
+			g.fail(err)
+		}
+	}()
 	if workers <= 0 {
 		workers = runtime.NumCPU()
 	}
@@ -90,6 +106,7 @@ func ContributeStream(in, out string, workers int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	g.start(tmp)
 	ok := false
 	defer func() {
 		if !ok {
@@ -98,7 +115,11 @@ func ContributeStream(in, out string, workers int) (string, error) {
 		}
 	}()
 	h := sha256.New()
-	w := bufio.NewWriterSize(io.MultiWriter(o, h), 1<<22)
+	var file io.Writer = o
+	if g != nil {
+		file = &growWriter{w: o, g: g}
+	}
+	w := bufio.NewWriterSize(io.MultiWriter(file, h), 1<<22)
 
 	// the input's three proofs: checked to decode and re-encode exactly, then replaced by this contribution's
 	for i := 0; i < 3; i++ {
@@ -134,6 +155,7 @@ func ContributeStream(in, out string, workers int) (string, error) {
 		return "", err
 	}
 	ok = true
+	g.finish(out)
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
@@ -293,6 +315,11 @@ func scaleSections(r io.Reader, w io.Writer, secs []section, tau *fr.Element, wo
 			if _, err := w.Write(b.data); err != nil {
 				first = err
 				stop.Store(true)
+			} else if streamPause > 0 {
+				if f, ok := w.(interface{ Flush() error }); ok {
+					_ = f.Flush()
+				}
+				time.Sleep(streamPause)
 			}
 		}
 	}

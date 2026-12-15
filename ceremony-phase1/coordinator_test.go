@@ -326,9 +326,17 @@ func TestSlotNeedsProgress(t *testing.T) {
 	a, _, _ := c.Join("alice", "", "192.0.2.1")
 	c.Claim(a)
 	clk.add(30 * time.Second)
-	c.headServed(a, c.headSize/3) // a download at a fair pace that never completes
-	if err := pollFor(a, 73*time.Minute); err != nil {
-		t.Fatalf("a slot whose download is running is kept: %v", err)
+	var have int64 // a download a little ahead of the pace that finishes by DownloadBy, which stops just short of complete
+	for el := 30 * time.Second; el < 73*time.Minute; el += 30 * time.Second {
+		want := int64(1.1 * float64(c.headSize) * max(0, float64(el+time.Minute-downloadPaceGrace)/float64(55*time.Minute)))
+		want = min(max(want, c.headSize/10), c.headSize*99/100)
+		if want > have {
+			c.headServed(a, want-have)
+			have = want
+		}
+		if err := pollFor(a, 30*time.Second); err != nil {
+			t.Fatalf("a slot whose download is running is kept (%s in): %v", el, err)
+		}
 	}
 	if err := pollFor(a, 2*time.Minute); err == nil {
 		t.Fatal("a slot whose download is not complete by DownloadBy is dropped")
@@ -1031,5 +1039,129 @@ func TestDownloadFloorScalesWithTheHead(t *testing.T) {
 	}
 	if downloadTooSlow(size, 0, downloadFloorAfter, by) {
 		t.Fatal("judged before the floor")
+	}
+}
+
+// A restart does not drop the places whose clients are still backing off from the outage: they keep their turn for the grace, and no longer.
+func TestRestoredPlacesGetAGraceToReturn(t *testing.T) {
+	f := newFixture(t)
+	c := f.chain(t)
+	clk := withClock(c)
+	a, _, _ := c.Join("alice", "@a", "192.0.2.1")
+	c.Join("bob", "", "192.0.2.2")
+	if _, err := c.Claim(a); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := open(c.Dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(10 * time.Minute) // longer than a minute without a poll
+	if q := c2.Queue(); len(q) != 2 {
+		t.Fatalf("both places keep their turn while their clients retry: %+v", q)
+	}
+	if st, err := c2.Poll(a); err != nil || st.State != "active" {
+		t.Fatalf("the claimed slot answers its client again: %+v %v", st, err)
+	}
+	for i := 0; i < 36; i++ { // alice polls every 30 s through the grace and beyond; bob never comes back
+		clk.add(30 * time.Second)
+		if _, err := c2.Poll(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q := c2.Queue(); len(q) != 1 || q[0].Name != "alice" {
+		t.Fatalf("a place that never returns is dropped once the grace is over: %+v", q)
+	}
+}
+
+// A connection that dropped can stay open on the coordinator's side for minutes; the retry from the same slot takes over from it at once, and is
+// not refused as "already in progress" while the contributor's tool runs out of patience.
+func TestRetryTakesOverFromAnUploadThatWentQuiet(t *testing.T) {
+	f := newFixture(t)
+	c := f.chain(t)
+	c.PerIP = -1
+	srv := httptest.NewServer(c.Handler())
+	defer srv.Close()
+	tok := joinHTTP(t, srv, "alice")
+	if r := call(t, srv, "POST", "/api/claim", tok, nil, -1); r.Code != 200 {
+		t.Fatalf("claim: %v", r.Body)
+	}
+	out := filepath.Join(f.dir, "next")
+	if _, err := Contribute(c.path(0), out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out)
+	// the first upload sends half of its body and then goes quiet, without closing
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	first := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest("PUT", srv.URL+"/api/upload", pr)
+		req.Header.Set(TokenHeader, tok)
+		req.ContentLength = int64(len(data))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			first <- -1
+			return
+		}
+		resp.Body.Close()
+		first <- resp.StatusCode
+	}()
+	if _, err := pw.Write(data[:len(data)/2]); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ { // wait until the coordinator has the first upload in progress
+		c.mu.Lock()
+		busy := len(c.queue) > 0 && c.queue[0].uploading
+		c.mu.Unlock()
+		if busy {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	r := call(t, srv, "PUT", "/api/upload", tok, bytes.NewReader(data), int64(len(data)))
+	if r.Code != 200 || c.State().HeadIndex != 1 {
+		t.Fatalf("the retry takes over and is accepted: %d %v (head %d)", r.Code, r.Body, c.State().HeadIndex)
+	}
+	select {
+	case code := <-first:
+		if code == 200 {
+			t.Fatal("the cut-off upload must not be accepted too")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the cut-off upload's request never ended")
+	}
+	if left := uploadsLeft(t, c.Dir); len(left) != 0 {
+		t.Fatalf("upload files left behind: %v", left)
+	}
+}
+
+// A download that crawls past the floor is cut once it falls behind the pace that finishes in time, and one that keeps the pace (or starts late, or is
+// complete and being worked on) is not.
+func TestDownloadPaceAfterTheFloor(t *testing.T) {
+	const size = 9663676793
+	by := 3 * time.Hour
+	mbs := func(rate float64, d time.Duration) int64 { return int64(rate * 1e6 * d.Seconds()) }
+	for _, tc := range []struct {
+		name  string
+		rate  float64 // MB/s from the first byte
+		start time.Duration
+		in    time.Duration
+		cut   bool
+	}{
+		{"0.7 MB/s from the start, an hour in", 0.7, 0, 60 * time.Minute, false},
+		{"0.7 MB/s from the start, ninety minutes in", 0.7, 0, 90 * time.Minute, true},
+		{"1.2 MB/s from the start, two hours in", 1.2, 0, 2 * time.Hour, false},
+		{"a tool that starts 19 minutes late at 2 MB/s", 2, 19 * time.Minute, 31 * time.Minute, false},
+		{"0.45 MB/s passes the floor but not the pace", 0.45, 0, 45 * time.Minute, true},
+		{"1 MB/s is the pace that finishes in 2h40", 1, 0, 150 * time.Minute, false},
+	} {
+		got := downloadTooSlow(size, mbs(tc.rate, tc.in-tc.start), tc.in, by)
+		if got != tc.cut {
+			t.Errorf("%s: cut=%v, want %v", tc.name, got, tc.cut)
+		}
+	}
+	if downloadTooSlow(size, size, 4*time.Hour, by) {
+		t.Error("a complete download is never judged on its pace")
 	}
 }

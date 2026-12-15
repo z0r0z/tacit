@@ -132,6 +132,21 @@ await check('a write is never sent straight on its own: with no forwarder the pe
   forwarderUp = true;
 });
 
+await check('pool v2\'s relayer reads that name what the person does (a spend\'s state, a quote, its terms) ask before they go straight, like a write', async () => {
+  reset(); forwarderUp = false;
+  const asked = [];
+  const no = f({ ask: (t) => { asked.push(t); return false; } });
+  const id = 'ab'.repeat(32);
+  await assert.rejects(no(`https://api.test/pool-v2/relay/status?chain=1&id=${id}`), (e) => e.message === API_DIRECT_NO && e.routeDown);
+  await assert.rejects(no('https://api.test/pool-v2/relay/quote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"chainId":"1","to":"0x","asset":"1"}' }), (e) => e.message === API_DIRECT_NO);
+  await assert.rejects(no('https://api.test/pool-v2/relay/info?chain=1'), (e) => e.message === API_DIRECT_NO);
+  assert.equal(asked.length, 1, 'asked once while the road rests'); assert.equal(direct.length, 0, 'nothing went direct');
+  // through the road again once it answers
+  forwarderUp = true; clock += 61_000;
+  const r = await no(`https://api.test/pool-v2/relay/status?chain=1&id=${id}`);
+  assert.deepEqual(await r.json(), { ok: true }); assert.equal(direct.length, 0);
+});
+
 await check('a read the road failed does not send the next write straight: the write still tries the road', async () => {
   reset(); forwarderUp = false; const g = f();
   await g('https://api.test/confidential/relay');

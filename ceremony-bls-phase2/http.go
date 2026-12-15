@@ -91,7 +91,11 @@ func (c *Coordinator) Handler() http.Handler {
 		c.expireL()
 		s, size, q := c.state, c.headSize, len(c.queue)
 		c.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"index": s.HeadIndex, "sha256": s.HeadSHA256, "size": size, "url": fmt.Sprintf("/f/phase2-%d", s.HeadIndex), "closed": s.Closed, "queue": q})
+		h := map[string]any{"index": s.HeadIndex, "sha256": s.HeadSHA256, "size": size, "url": fmt.Sprintf("/f/phase2-%d", s.HeadIndex), "closed": s.Closed, "queue": q}
+		if s.Format != "" {
+			h["format"] = s.Format
+		}
+		writeJSON(w, 200, h)
 	})
 	mux.HandleFunc("GET /f/{name}", func(w http.ResponseWriter, r *http.Request) {
 		n := r.PathValue("name")

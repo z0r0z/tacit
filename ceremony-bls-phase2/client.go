@@ -169,6 +169,8 @@ type Head struct {
 	URL    string `json:"url"`
 	Closed bool   `json:"closed"`
 	Queue  int    `json:"queue"`
+	// "" for gnark's Phase2 files, FormatZkey for snarkjs zkeys
+	Format string `json:"format,omitempty"`
 }
 
 func (c *Client) head(ctx context.Context) (Head, error) {
@@ -385,7 +387,11 @@ func (c *Client) Contribute(ctx context.Context) (*Receipt, string, error) {
 	est := EstimateContribute(slot.Size)
 	c.o.Log(fmt.Sprintf("contributing: fresh randomness, discarded when this program exits (rough estimate for this machine: %s)", est.Round(time.Minute)))
 	stop := c.ticker("contributing", est)
-	hash, err := Contribute(in, out)
+	contribute := Contribute
+	if h.Format == FormatZkey {
+		contribute = ContributeZkey
+	}
+	hash, err := contribute(in, out)
 	stop()
 	if err != nil {
 		return nil, "", err
@@ -413,7 +419,12 @@ func (c *Client) UploadFile(ctx context.Context, in, out string) (*Receipt, erro
 	if err != nil {
 		return nil, err
 	}
-	if _, err := CheckShape(out); err != nil {
+	zk := IsZkey(out)
+	if zk {
+		if _, err := ReadZkey(out); err != nil {
+			return nil, err
+		}
+	} else if _, err := CheckShape(out); err != nil {
 		return nil, err
 	}
 	outSHA, err := FileSHA256(out)
@@ -434,6 +445,15 @@ func (c *Client) UploadFile(ctx context.Context, in, out string) (*Receipt, erro
 	if h.SHA256 != inSHA {
 		return stale(h.Index, h.SHA256)
 	}
+	if zk != (h.Format == FormatZkey) {
+		return nil, errors.New("the contribution is not the kind of file this chain holds")
+	}
+	if zk {
+		if err := VerifyZkeyLink(in, out); err != nil {
+			return nil, fmt.Errorf("the contribution does not follow the head: %w", err)
+		}
+		return c.uploadChecked(ctx, in, out, inSHA, outSHA, stale)
+	}
 	os_, _, err := ReadShape(out)
 	if err != nil {
 		return nil, err
@@ -444,11 +464,16 @@ func (c *Client) UploadFile(ctx context.Context, in, out string) (*Receipt, erro
 	if st, err := os.Stat(out); err != nil || st.Size() != os_.Size(32) {
 		return nil, fmt.Errorf("the contribution must be %d bytes, the size of a contribution to this chain", os_.Size(32))
 	}
+	return c.uploadChecked(ctx, in, out, inSHA, outSHA, stale)
+}
+
+// uploadChecked: UploadFile once out is known to fit the head in: join, wait, claim, and upload if the head is still in.
+func (c *Client) uploadChecked(ctx context.Context, in, out, inSHA, outSHA string, stale func(int, string) (*Receipt, error)) (*Receipt, error) {
 	if err := c.join(ctx); err != nil {
 		return nil, err
 	}
 	stopCommunity := c.startCommunity(ctx)
-	err = c.waitTurn(ctx)
+	err := c.waitTurn(ctx)
 	stopCommunity()
 	if err != nil {
 		return nil, err

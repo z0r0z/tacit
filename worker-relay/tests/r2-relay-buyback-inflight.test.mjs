@@ -1,7 +1,7 @@
 // A buyback transfer still unmined when its receipt wait ends stays in flight: it is not owed again, and the next pass sends nothing
 // until the chain shows it mined, its nonce taken by another transaction, or it reverted.
-// ~/.nvm/versions/node/v22.22.3/bin/node --experimental-test-module-mocks worker-relay/tests/r2-relay-buyback-inflight.test.mjs
-import { test, mock } from 'node:test';
+//   node worker-relay/tests/r2-relay-buyback-inflight.test.mjs
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.RPC_URL ||= 'http://127.0.0.1:9';
@@ -28,9 +28,10 @@ const wallet = {
   sendTransaction: async (req) => { const hash = '0x' + String(chainState.sends.length + 1).padStart(64, '0'); chainState.sends.push({ ...req, hash }); return hash; },
   request: async ({ method }) => { assert.equal(method, 'eth_getTransactionCount'); return '0x' + chainState.pendingNonce.toString(16); },
 };
+// The real client's methods are replaced in place (no module mocking, which Node 20 — what CI runs — does not have). ethUsdPrice reads the feed through publicClient.call, so it answers 3000 USD from the stub.
 const real = await import('../src/lib/chain.js');
-mock.module('../src/lib/chain.js', {
-  namedExports: { ...real, publicClient, ethUsdPrice: async () => 3000 },
+Object.assign(real.publicClient, publicClient, {
+  call: async () => ({ data: '0x' + '00'.repeat(32) + (3000n * 10n ** 8n).toString(16).padStart(64, '0') + '00'.repeat(64) }),
 });
 const { payIncomeBuyback } = await import('../src/replenish.js');
 const { ledger } = await import('../src/lib/income-ledger.js');
