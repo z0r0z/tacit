@@ -78,6 +78,12 @@ contract TacitV2Calls {
     /// @notice The box code every escrow is a clone of.
     address public immutable BOX_IMPL;
     uint256 internal immutable ASSETS;
+    /// @dev Contracts that can never pass funds on, none of which may be an intent's refund or output address: the periphery that
+    ///      takes no deposit from a stranger, and the token TAC was when this router was made (the core's other tokens are asked
+    ///      each time, so the switched TAC is covered).
+    address internal immutable BOXES;
+    address internal immutable ZAP;
+    address internal immutable FIRST_TAC;
 
     bool private transient locked;
 
@@ -104,10 +110,14 @@ contract TacitV2Calls {
         locked = false;
     }
 
-    constructor(ICallsCore core) {
+    /// @param boxes The deposit boxes contract and `zap` the zap of this deployment: neither may be paid by an intent (zero for none).
+    constructor(ICallsCore core, address boxes, address zap) {
         if (address(core).code.length == 0) revert BadCore();
         CORE = core;
+        BOXES = boxes;
+        ZAP = zap;
         ASSETS = core.ASSETS();
+        FIRST_TAC = ASSETS > 1 ? core.tokenOf(bytes32(uint256(2))) : address(0);
         BOX_IMPL = address(new TacitV2CallBox(address(core)));
     }
 
@@ -169,8 +179,8 @@ contract TacitV2Calls {
     }
 
     /// @dev What an intent must be for `execute`: an asset of the core, an amount that covers the bounty, matching outputs and floors,
-    ///      and addresses that can be paid (a refund always, an output address when there are outputs), none of which is the core
-    ///      or this router.
+    ///      and addresses that can be paid (a refund always, an output address when there are outputs), none of which is the core,
+    ///      this router, a token of the core, the escrow's code, the boxes or the zap.
     function _check(Intent calldata intent) internal view {
         if (intent.asset == 0 || uint256(intent.asset) > ASSETS || intent.amount == 0 || intent.bounty > intent.amount) revert BadIntent();
         if (intent.outTokens.length != intent.minOuts.length) revert BadIntent();
@@ -178,8 +188,13 @@ contract TacitV2Calls {
         if (intent.outTokens.length != 0) _checkAddress(intent.to);
     }
 
+    /// @dev An address an intent may pay: not zero, this router, the core, an escrow's code, the boxes or the zap, and not one of the
+    ///      core's tokens (a token contract holds what it is sent for good).
     function _checkAddress(address a) internal view {
-        if (a == address(0) || a == address(this) || a == address(CORE)) revert BadIntent();
+        if (a == address(0) || a == address(this) || a == address(CORE) || a == BOX_IMPL || a == BOXES || a == ZAP || a == FIRST_TAC) revert BadIntent();
+        for (uint256 k = 2; k <= ASSETS; ++k) {
+            if (a == CORE.tokenOf(bytes32(k))) revert BadIntent();
+        }
     }
 
     function _salt(Intent calldata intent) internal view returns (bytes32) {
@@ -221,7 +236,7 @@ contract TacitV2CallBox {
     /// @notice Runs an intent from this escrow's funds: the bounty to the keeper, the calls in order, each output's whole balance to
     ///         `c.to` (at least its floor), and what is left of the exit's asset (`token`) to `c.refund`. Only the router, which has
     ///         checked the escrow holds the amount. A call to the core, the router, this escrow or the zero address (where a call with value
-    ///         burns it) is refused.
+    ///         burns it) is refused, and so is a call with data to an address with no code (it would succeed and do nothing).
     function run(Intent calldata c, address token, address keeper) external {
         if (msg.sender != ROUTER) revert NotRouter();
         _send(token, keeper, c.bounty);
@@ -229,6 +244,8 @@ contract TacitV2CallBox {
             Call calldata k = c.calls[i];
             address target = k.target;
             if (target == address(0) || target == CORE || target == ROUTER || target == address(this)) revert BadTarget();
+            // a call with data to an address with no code succeeds and does nothing: a mistyped target must not look like a run that worked
+            if (target.code.length == 0 && k.data.length != 0) revert BadTarget();
             bool moves = k.token != address(0) && k.amount != 0;
             if (moves) {
                 if (k.push) SafeTransferLib.safeTransfer(k.token, target, k.amount);

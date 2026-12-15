@@ -187,13 +187,14 @@ contract TacitSeatsV2 is ITurns {
         bool payA = a.amount != 0 && block.timestamp >= a.until;
         bool payB = b.amount != 0 && block.timestamp >= b.until;
         if (!payA && !payB) revert TooSoon();
+        // both records are deleted before either stake is paid: a token that calls back while it pays finds nothing left to claim
+        if (payA) delete leaving[msg.sender];
+        if (payB) delete leavingSwitched[msg.sender];
         if (payA) {
-            delete leaving[msg.sender];
             _call(address(TAC), abi.encodeWithSelector(0xa9059cbb, msg.sender, uint256(a.amount)));
             emit Claimed(msg.sender, a.amount);
         }
         if (payB) {
-            delete leavingSwitched[msg.sender];
             _call(stakeToken(), abi.encodeWithSelector(0xa9059cbb, msg.sender, uint256(b.amount)));
             emit Claimed(msg.sender, b.amount);
         }

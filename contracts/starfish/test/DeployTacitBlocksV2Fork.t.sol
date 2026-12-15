@@ -25,7 +25,7 @@ contract TwoStepShape {
 /// real kernels come from the Ziren build, which this tree does not hold), so their hash cannot be `ziren_kernels_hash` of `pins.json`;
 /// it answers that pinned value. Every other check, `checkCanonical` (the pins and code pins of `pins.json`, whole) included, is the script's.
 contract KernelStubbedScript is DeployTacitBlocksV2 {
-    /// The mined TAC pair of mainnet is a placeholder until z's values for the new chain place arrive: the fork suite stands in for it with
+    /// The mined TAC pair of mainnet is a placeholder until the values for the new chain place are set: the fork suite stands in for it with
     /// the pair of the scratch chain place (set by the test), so the script's own checks run on it.
     bytes32 scratchSalt;
     address scratchTac;
@@ -132,9 +132,10 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.relation = c.pins.relationId;
         c.emptyRoot = script.emptyNoteRoot(address(new TacitV2Hasher()));
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
-        c.window = 600;
+        c.window = 1200;
         c.forceDelay = 1 hours;
         c.minForcedLen = 65_536;
+        c.forceFee = 0.001 ether;
         // the canonical mainnet policy: the house's seats (no leader, no turns), on the live seats' terms
         c.leader = address(0);
         c.turns = address(0);
@@ -165,13 +166,13 @@ contract DeployTacitBlocksV2ForkTest is Test {
 
     /// The NEW deployment's places file (`script/create3.json`, from `script/gen-create3-places.py`) on the live CreateX: every core place is
     /// the deployer's, is where CreateX's CREATE3 puts its salt and holds no code yet; the Ziren places hold their code; no two places are
-    /// alike. And the mined TAC pair (z confirmed the chain place) gives its address from the chain place.
+    /// alike. And the mined TAC pair (the chain place was fixed on 14 Dec 2026) gives its address from the chain place.
     function test_fork_theNewPlacesFileIsFreeAndItsSaltsGiveItsAddresses() public {
         DeployTacitBlocksV2 plain = new DeployTacitBlocksV2();
         DeployTacitBlocksV2.Places memory p = plain.readPlaces(vm.readFile(plain.placesFile()));
         plain.checkPlaces(p, true);
         plain.checkZirenPlaces(p, false);
-        assertEq(p.chain.addr, 0x000000000000001a8f86d612db457d7c0252a282, "the core place z confirmed");
+        assertEq(p.chain.addr, 0x000000000000001a8f86d612db457d7c0252a282, "the core place fixed on 14 Dec 2026");
         plain.requireTacMined();
         address tac = address(
             uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), p.chain.addr, plain.tacSaltMainnet(), keccak256(type(SwitchedTac).creationCode)))))
@@ -219,7 +220,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(chain.WSTETH(), c.wsteth);
         assertEq(address(chain.TURNS()), d.turns);
         assertEq(TacitSeatsV2(d.turns).house(), HOUSE, "the house seats are the turns");
-        assertEq(chain.WINDOW(), 600);
+        assertEq(chain.WINDOW(), 1200);
         assertEq(chain.FORCE_DELAY(), 1 hours);
         assertEq(chain.capOf(chain.ETH_ASSET()), 1e9, "10 ETH in value units");
         assertEq(chain.capOf(chain.TAC_ASSET()), 1e13);
@@ -280,7 +281,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
 
         bad = c;
         bad.emptyRoot = bytes32(uint256(0xe0));
-        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note tree's root"));
+        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note root the pins record"));
         script.deploy(bad);
 
         bad = c;
@@ -356,10 +357,10 @@ contract DeployTacitBlocksV2ForkTest is Test {
         vm.expectRevert(bytes("ops: not the ops multisig of deployments/1.json"));
         script.deploy(bad);
 
-        // (b) caps above the pilot's
+        // (b) caps other than the pilot's starting ones
         bad = c;
         bad.caps = [uint256(10 ether) + 1, 100_000 ether, 25_000 ether, 10 ether];
-        vm.expectRevert(bytes("CAP: over the pilot's caps"));
+        vm.expectRevert(bytes("CAP: not the pilot's starting caps"));
         script.deploy(bad);
 
         // (c) another entry in the pins

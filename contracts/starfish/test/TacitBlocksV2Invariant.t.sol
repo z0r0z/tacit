@@ -461,9 +461,10 @@ contract V2Handler is Test {
             left[token(ai)] += back * UNIT; // sent to the refund address as the block lands
         }
         _credit(b.exits);
-        // the escrow of the entries the block took (read or passed over) is paid to its tips' address, an account that takes ETH
+        // the escrow of the entries the block read (not those it passed over, which stays counted in the chain) is paid to its tips'
+        // address, an account that takes ETH
         uint256 escrow;
-        for (uint256 k = queueDone; k < b.done; ++k) {
+        for (uint256 k = queueDone + b.skip; k < b.done; ++k) {
             escrow += feeAt[k];
         }
         escrowUnits -= escrow;

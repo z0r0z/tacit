@@ -446,14 +446,21 @@ contract AdvHandler is Test {
         return sha256(abi.encodePacked("tacit-v2-list", tag, uint64(count), items));
     }
 
+    /// The escrow of the entries blocks passed over, which stays in the chain (in value units).
+    uint256 public keptUnits;
+
     function _afterLand(Pre memory pre, Blk memory b, bool ok0, bool ok1) internal {
         // C3: a landing needs every verifier not dropped to accept these public values
         if ((pre.disabled & 1 == 0 && !ok0) || (pre.disabled & 2 == 0 && !ok1)) _break("C3", "landed without every verifier's yes");
         // C5: time, the queue and the escape rule
         if (b.t > time || time > b.t + 1 hours || b.t < pre.lastTime) _break("C5", "block time outside its window or back in time");
         uint256 judged = time > b.t + 10 minutes ? time - 10 minutes : b.t;
-        if (b.done < pre.queued && judged >= chain.queuedAt(b.done) + FORCE_DELAY && b.done - pre.queueDone - b.skip < 16) {
+        if (b.done < pre.queued && judged >= chain.queuedAt(b.done) + FORCE_DELAY && b.done - pre.queueDone - b.skip < chain.MAX_FORCED()) {
             _break("C5", "an overdue entry left unreached");
+        }
+        // the escrow of the entries passed over is paid to no one: it stays counted in the book
+        for (uint256 k = pre.queueDone; k < pre.queueDone + b.skip && k < b.done; ++k) {
+            keptUnits += chain.forcedFee(k);
         }
         if (b.skip != 0) {
             if (b.skip > b.done - pre.queueDone) _break("C5", "passed over more than it reached");
@@ -607,9 +614,9 @@ contract AdvHandler is Test {
         vm.warp(time);
     }
 
-    /// A burst of entries, more than MAX_FORCED, so a block may read 16 and leave an overdue one unreached.
+    /// A burst of entries, more than MAX_FORCED, so a block may read MAX_FORCED and leave an overdue one unreached.
     function forceMany(uint256 n) external {
-        n = 17 + n % 8;
+        n = 5 + n % 8;
         for (uint256 i; i < n; ++i) {
             _post(actors[i % 4]);
         }
@@ -916,14 +923,14 @@ contract TacitBlocksV2AdversarialTest is Test {
         }
     }
 
-    /// The forced-entry escrow book is the sum of the fees of the entries not yet taken.
+    /// The forced-entry escrow book is the sum of the fees of the entries not yet taken, and of the entries passed over (kept for good).
     function invariant_forced_escrow_books() public view {
         _broken();
-        uint256 sum;
+        uint256 sum = h.keptUnits();
         for (uint256 i = chain.queueDone(); i < chain.queued(); ++i) {
             sum += chain.forcedFee(i);
         }
-        assertEq(sum, uint256(chain.forcedEscrow()), "the escrow book is the sum of the pending entries' fees");
+        assertEq(sum, uint256(chain.forcedEscrow()), "the escrow book is the pending entries' fees and the kept escrow of those passed over");
     }
 
     /// C3 to C8, C12, C13: the per-call checks (recorded in `broken`) and the standing ones.

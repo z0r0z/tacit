@@ -127,7 +127,7 @@ assert.equal(callTraceFromParity(null), null);
 const ME = '0x' + 'aa'.repeat(20), LEAD = '0x' + 'bb'.repeat(20), NONE = '0x' + '00'.repeat(20), T = 1_000_000;
 // public values naming time t (word 12, after whom its tips go to) and leaving the queue at `done` (word 10)
 const timed = (t, done) => { const x = b(32 * 18, 0); x.set(encode(['uint256'], [BigInt(done)]), 320); x.set(encode(['uint256'], [(BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
-const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 16, overdueSlack: 600, timeWindow: 3600, caps: '0x' + '00'.repeat(32) };
+const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 4, overdueSlack: 600, timeWindow: 3600, caps: '0x' + '00'.repeat(32) };
 const refusal = (t, done, at, more = {}) => landRefusal(timed(t, done), { ...onChain, ...more }, at, ME);
 assert.equal(refusal(T, 0, T + 30), null, 'out of the leader\'s window with nothing queued, only the time counts');
 assert.equal(refusal(T, 0, T + 3600), null);
@@ -145,8 +145,8 @@ assert.equal(refusal(T, 0, T + 1099, q1), null, 'not yet overdue by the clock le
 assert.match(refusal(T, 0, T + 1100, q1), /overdue/, 'overdue by the clock less OVERDUE_SLACK, however early the block\'s time');
 assert.equal(refusal(T, 1, T + 1100, q1), null, 'a block that reaches it');
 assert.match(refusal(T + 500, 0, T + 510, q1), /overdue/, 'overdue by the block\'s own time');
-assert.equal(refusal(T, 16, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), null, 'a block that takes MAX_FORCED entries');
-assert.match(refusal(T, 15, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), /overdue/);
+assert.equal(refusal(T, 4, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), null, 'a block that takes MAX_FORCED entries');
+assert.match(refusal(T, 3, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), /overdue/);
 assert.match(refusal(T, 2, T, q1), /leaves the queue/, 'past the end of the queue');
 // in the leader's window, its turn only, unless an entry has waited FORCE_DELAY + WINDOW: then anyone's, and only a block that reaches past it
 const inWindow = { lastLanded: T - 10 };
@@ -177,8 +177,8 @@ assert.match(skipRefusal(2, 2, { queuedAt: (i) => [T - 7 * DAY - 599, T - 9 * DA
 assert.equal(skipRefusal(2, 2, { queuedAt: (i) => [T - 7 * DAY - 600, T - 9 * DAY, T - 100][i] }), null, 'overdue for exactly SKIP_AFTER');
 assert.match(skipRefusal(2, 2, { queueDone: 0, queued: 0 }), /leaves the queue/, 'nothing queued');
 const flood = { queued: 20, queuedAt: () => T - 9 * DAY };
-assert.equal(skipRefusal(18, 2, flood), null, 'MAX_FORCED counts the entries read, those passed over aside');
-assert.match(skipRefusal(17, 2, flood), /overdue/);
+assert.equal(skipRefusal(6, 2, flood), null, 'MAX_FORCED counts the entries read, those passed over aside');
+assert.match(skipRefusal(5, 2, flood), /overdue/);
 // stuckAt: the leader's reading of the same rule
 const at = (now, more = {}) => stuckAt({ done: 0, queued: 3, queuedAt: (i) => posts[i], lastLanded: T - 8 * DAY, forceDelay: 600, skipAfter: 7 * DAY, now, ...more });
 assert.equal(at(T), true);

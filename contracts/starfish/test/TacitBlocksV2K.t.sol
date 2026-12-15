@@ -91,6 +91,64 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         assertEq(chain.switchTac.selector, bytes4(0x3be5e48c), "the lever keeps the live selector");
     }
 
+    /// The token a switch makes is the one fixed at deployment: the stored creation code is trusted only as far as the address it makes
+    /// (CREATE2 commits to the init code). A deployment whose stored code was other bytes (storage, so the runtime code hash does not
+    /// cover it) makes another token, and the switch is refused. The code is stored in slot 26, a long `bytes` (the slot holds 2 * length + 1,
+    /// the data starts at keccak256(26)).
+    function test_switchTacRefusesATokenThatIsNotTheOneFixedAtDeployment() public {
+        _seed();
+        bytes memory real = type(SwitchedTac).creationCode;
+        assertEq(uint256(vm.load(address(chain), bytes32(uint256(26)))), real.length * 2 + 1, "slot 26 holds the stored creation code");
+        bytes memory other = type(OtherTac).creationCode;
+        vm.store(address(chain), bytes32(uint256(26)), bytes32(other.length * 2 + 1));
+        uint256 base = uint256(keccak256(abi.encode(uint256(26))));
+        for (uint256 i; i < (other.length + 31) / 32; ++i) {
+            bytes32 word;
+            assembly {
+                word := mload(add(add(other, 32), mul(i, 32)))
+            }
+            vm.store(address(chain), bytes32(base + i), word);
+        }
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.BadToken.selector);
+        chain.switchTac();
+        assertEq(chain.tacToken(), address(tac), "nothing switched");
+        assertEq(chain.switchingSupply(), 0);
+    }
+
+    /// After the freeze the exodus is paid in the token the chain held when it froze, so the switch is refused then: it would strand the
+    /// old token the exodus pays in. Before the freeze it works (above).
+    function test_switchTacIsRefusedOnceTheChainHasFrozen() public {
+        _seed();
+        chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), new bytes(10)));
+        vm.warp(chain.queuedAt(0) + chain.FORCE_DELAY() + chain.EXODUS_AFTER());
+        bytes memory st = _genesisState();
+        vm.store(address(chain), bytes32(uint256(0)), sha256(abi.encodePacked("tacit-v2-state", st)));
+        chain.freeze(st);
+        assertTrue(chain.frozen());
+        vm.prank(gov);
+        vm.expectRevert(TacitBlocksV2.Frozen.selector);
+        chain.switchTac();
+        assertEq(chain.tacToken(), address(tac));
+    }
+
+    /// FORCE_DELAY lies between MIN_FORCE_DELAY and MAX_FORCE_DELAY, both ends taken. (The contract takes a short delay so that an older
+    /// deployment's history can be replayed through it; the deploy script takes only the launch value on mainnet, one hour, so that
+    /// FORCE_DELAY + OVERDUE_SLACK is at least TIME_WINDOW.)
+    function test_theConstructorTakesAForceDelayWithinItsBounds() public {
+        address[] memory set = new address[](2);
+        (set[0], set[1]) = (address(v0), address(v1));
+        uint256 lo = chain.MIN_FORCE_DELAY();
+        uint256 hi = chain.MAX_FORCE_DELAY();
+        uint256[2] memory bad = [lo - 1, hi + 1];
+        for (uint256 i; i < 2; ++i) {
+            vm.expectRevert(TacitBlocksV2.BadForceDelay.selector);
+            new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, bad[i], address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0);
+        }
+        assertEq(new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, lo, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0).FORCE_DELAY(), lo);
+        assertEq(new TacitBlocksV2(set, gov, SPEND_VK, turns, 600, hi, address(tac), address(dai), address(wst), EMPTY_ROOT, [NONE, NONE, NONE, NONE], bytes32(0), hasher, 0, 0).FORCE_DELAY(), hi);
+    }
+
     /// `SwitchedTac`'s constructor reads the supply from the contract that makes it: this test contract makes one, with nothing to mint.
     function switchingSupply() external pure returns (uint256) {
         return 0;
@@ -578,24 +636,6 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         assertEq(address(c).balance, 0);
     }
 
-    /// The state bytes of the genesis chain this test deploys (the block program's `State::to_bytes`): the empty note tree, the
-    /// nullifier tree's head record, the recent roots with the empty root newest, the chain's id, and every pool empty.
-    function _genesisState() internal view returns (bytes memory) {
-        return abi.encodePacked(
-            EMPTY_ROOT,
-            uint64(0),
-            new bytes(32 * 32),
-            bytes32(0xf17b0f821760732c27b2f8e967a3e18c976a57e176de5164378fdaf3e1796f0c),
-            uint64(1),
-            new bytes(32 * 31),
-            EMPTY_ROOT,
-            chain.CHAIN(),
-            uint64(0),
-            bytes32(0),
-            new bytes(16 * 4)
-        );
-    }
-
     // ── payouts as the block lands ──
 
     /// A successor that cannot take its totals as the block lands is credited them, and `withdraw` passes them on, as the alpha
@@ -682,21 +722,32 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         }
     }
 
-    /// A token that calls back into the chain as it pays (a hook, as ERC-777 has) cannot re-enter it: every entry point is refused while
-    /// a landing pays, and a payout whose token stops on that is credited, one that goes on is paid, whichever the token does.
+    /// A token that calls back into the chain as it pays (a hook, as ERC-777 has) cannot re-enter it: every entry point that moves value or
+    /// state a stranger can call is refused with `Reentered` while a landing pays (the revert data names the lock, not some other
+    /// check), and a payout whose token stops on that is credited, one that goes on is paid, whichever the token does. Removing
+    /// `nonReentrant` from any one of these entries fails this test (each was removed in turn and the test failed; `switchTac` is
+    /// governance's alone, so a token cannot reach it, and its lock is the same modifier).
     function test_aTokenThatCallsBackWhileItPaysCannotReenter() public {
         _seed();
-        bytes[5] memory calls = [
+        bytes[7] memory calls = [
             abi.encodeCall(TacitBlocksV2.withdraw, (DAI, alice)),
             abi.encodeCall(TacitBlocksV2.force, (hex"00")),
             abi.encodeCall(TacitBlocksV2.reclaim, (DAI, 1, 1, bytes32(uint256(1)), alice)),
             abi.encodeCall(TacitBlocksV2.deposit, (DAI, 1, 1, bytes32(uint256(1)), alice)),
-            abi.encodeCall(TacitBlocksV2.land, (hex"", new bytes[](0), _lists(_still())))
+            abi.encodeCall(TacitBlocksV2.land, (hex"", new bytes[](0), _lists(_still()))),
+            abi.encodeCall(TacitBlocksV2.refundForced, (0)),
+            abi.encodeCall(TacitBlocksV2.freeze, (hex""))
         ];
-        for (uint256 k; k < 5; ++k) {
+        string[7] memory names = ["withdraw", "force", "reclaim", "deposit", "land", "refundForced", "freeze"];
+        for (uint256 k; k < calls.length; ++k) {
             for (uint256 strict; strict < 2; ++strict) {
                 uint256 snap = vm.snapshotState();
                 dai.setHook(address(chain), calls[k], strict == 1);
+                // the hook is the DAI token itself: it must be able to pass every check but the lock
+                vm.deal(address(dai), 1 ether);
+                dai.mint(address(dai), 10e18);
+                vm.prank(address(dai));
+                dai.approve(address(chain), type(uint256).max);
                 Blk memory b = _still();
                 b.exits = _exit(DAI, 1e6, bob);
                 b.pool[2] -= 1e6;
@@ -705,14 +756,16 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
                 _land(b);
                 if (strict == 1) {
                     // the token stopped the transfer (and with it its own record of the hook): credited, as a refusal always is
-                    assertEq(dai.balanceOf(bob), paid);
-                    assertEq(chain.owed(DAI, bob), 1e6 * UNIT);
+                    assertEq(dai.balanceOf(bob), paid, names[k]);
+                    assertEq(chain.owed(DAI, bob), 1e6 * UNIT, names[k]);
                 } else {
                     assertEq(dai.hookCalls(), 1, "the hook ran");
-                    assertFalse(dai.hookOk(), "and the chain refused it");
-                    assertEq(dai.balanceOf(bob), paid + 1e6 * UNIT);
-                    assertEq(chain.owed(DAI, bob), 0);
+                    assertFalse(dai.hookOk(), string.concat(names[k], ": the chain refused it"));
+                    assertEq(dai.balanceOf(bob), paid + 1e6 * UNIT, names[k]);
+                    assertEq(chain.owed(DAI, bob), 0, names[k]);
                 }
+                // (a token that stops on the hook's failure reverts its own transfer, and its record of the answer with it)
+                if (strict == 0) assertEq(bytes4(dai.hookRet()), TacitBlocksV2.Reentered.selector, string.concat(names[k], ": refused by the lock"));
                 assertEq(chain.height(), 2);
                 vm.revertToState(snap);
             }
@@ -809,6 +862,15 @@ contract TacitBlocksV2KTest is TacitBlocksV2Base {
         uint256 used = g - gasleft();
         assertLt(used, 8 * (chain.PUSH_GAS() + 30_000) + 600_000, "each refusal costs at most PUSH_GAS and a credit");
         assertEq(chain.owed(ETH, address(burner)), 8e6 * UNIT);
+    }
+}
+
+/// A token that is not `SwitchedTac` (other creation code, so another address).
+contract OtherTac {
+    mapping(address => uint256) public balanceOf;
+
+    constructor() {
+        balanceOf[address(0xBAD)] = 1e30;
     }
 }
 

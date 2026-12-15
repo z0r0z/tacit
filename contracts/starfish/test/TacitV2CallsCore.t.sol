@@ -20,7 +20,7 @@ contract TacitV2CallsCoreTest is TacitBlocksV2Base {
 
     function setUp() public override {
         super.setUp();
-        router = new TacitV2Calls(ICallsCore(address(chain)));
+        router = new TacitV2Calls(ICallsCore(address(chain)), address(0), address(0));
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(0)));
         dex = new CallsDex();
         vm.deal(address(dex), 1_000 ether);

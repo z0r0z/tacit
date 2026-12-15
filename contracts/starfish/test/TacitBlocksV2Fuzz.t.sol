@@ -814,7 +814,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bool badHash = wrongHash != bytes32(0) && wrongHash != w[11] && uint256(wrongHash) % 2 == 0;
         if (badHash) w[11] = wrongHash;
         if (done > n || badHash) vm.expectRevert(TacitBlocksV2.BadQueue.selector);
-        else if (done < n && judged >= chain.queuedAt(done) + FORCE_DELAY && done < 16) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
+        else if (done < n && judged >= chain.queuedAt(done) + FORCE_DELAY && done < chain.MAX_FORCED()) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
         // a block can never go back through the queue
         if (!(done > n || badHash) && done > 0 && chain.queueDone() == done) {
@@ -862,7 +862,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
                 t += c.midGap % 10 days;
                 vm.warp(t);
                 uint256 r = bound(c.midReach, 0, m);
-                if (r < m && t >= posted[r] + FORCE_DELAY && r < 16) r = m;
+                if (r < m && t >= posted[r] + FORCE_DELAY && r < chain.MAX_FORCED()) r = m;
                 Blk memory mb = _still(t);
                 (mb.upTo, mb.reach) = (true, r);
                 _land(mb);
@@ -885,7 +885,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             && (skip > done - qd || time < landed + 7 days || time < posted[qd] + FORCE_DELAY + 7 days || time < posted[qd + skip - 1] + FORCE_DELAY);
         uint256 judged = lag > 10 minutes ? clock - 10 minutes : time;
         bool backlog = clock < landed + WINDOW && qd < n && clock >= posted[qd] + FORCE_DELAY + WINDOW;
-        bool overdue = !badSkip && ((done < n && judged >= posted[done] + FORCE_DELAY && done - qd - skip < 16) || (backlog && done == qd));
+        bool overdue = !badSkip && ((done < n && judged >= posted[done] + FORCE_DELAY && done - qd - skip < chain.MAX_FORCED()) || (backlog && done == qd));
         Blk memory b = _still(time);
         (b.upTo, b.reach) = (true, done);
         bytes32[18] memory w = _words(b);
@@ -1026,18 +1026,18 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
 
     /// With entries overdue, a block that takes MAX_FORCED of them may leave the rest; one that takes fewer may not.
     function test_maxForcedAtItsEdge() public {
-        for (uint256 k; k < 17; ++k) {
+        for (uint256 k; k <= chain.MAX_FORCED(); ++k) {
             chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), abi.encode(k)));
         }
         vm.warp(T0 + FORCE_DELAY);
         Blk memory b = _still(T0 + FORCE_DELAY);
-        (b.upTo, b.reach) = (true, 15);
-        bytes memory fifteen = abi.encode(_words(b));
+        (b.upTo, b.reach) = (true, chain.MAX_FORCED() - 1);
+        bytes memory fewer = abi.encode(_words(b));
         vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
-        chain.land(fifteen, _proofs(), _lists(b));
-        b.reach = 16;
+        chain.land(fewer, _proofs(), _lists(b));
+        b.reach = chain.MAX_FORCED();
         _land(b);
-        assertEq(chain.queueDone(), 16);
+        assertEq(chain.queueDone(), chain.MAX_FORCED());
         assertTrue(chain.backlogged() == false, "the one left was posted FORCE_DELAY ago, not FORCE_DELAY + WINDOW");
     }
 

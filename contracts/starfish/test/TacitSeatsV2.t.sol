@@ -17,7 +17,7 @@ contract SeatToken {
         return true;
     }
 
-    function transfer(address to, uint256 a) external returns (bool) {
+    function transfer(address to, uint256 a) external virtual returns (bool) {
         balanceOf[msg.sender] -= a;
         balanceOf[to] += a;
         return true;
@@ -28,6 +28,55 @@ contract SeatToken {
         balanceOf[f] -= a;
         balanceOf[to] += a;
         return true;
+    }
+}
+
+/// A token that tells a recipient it has been paid (a hook, as ERC-777 has): the recipient may call back into whatever paid it.
+contract HookingSeatToken is SeatToken {
+    bool public armed;
+    bytes public lastAnswer;
+
+    function arm() external {
+        armed = true;
+    }
+
+    function transfer(address to, uint256 a) external override returns (bool) {
+        balanceOf[msg.sender] -= a;
+        balanceOf[to] += a;
+        if (armed && to.code.length != 0) {
+            (, bytes memory ret) = to.call(abi.encodeWithSignature("tokensReceived()"));
+            lastAnswer = ret;
+        }
+        return true;
+    }
+}
+
+/// A seat holder that claims again when its stake arrives.
+contract ReclaimingHolder {
+    TacitSeatsV2 public seats;
+
+    constructor(TacitSeatsV2 s) {
+        seats = s;
+    }
+
+    function approveAll(SeatToken t) external {
+        t.approve(address(seats), type(uint256).max);
+    }
+
+    function join() external {
+        seats.join();
+    }
+
+    function leave(uint256 i) external {
+        seats.leave(i);
+    }
+
+    function claim() external {
+        seats.claim();
+    }
+
+    function tokensReceived() external {
+        seats.claim();
     }
 }
 
@@ -149,6 +198,42 @@ contract TacitSeatsV2Test is Test {
         seats.claim();
         vm.stopPrank();
         assertEq(tac.balanceOf(stranger), 10_000e18);
+    }
+
+    /// A claim deletes both of the caller's records before it pays either stake, so a token that calls the holder back as it pays the
+    /// first finds nothing left to claim: the second stake is paid once, not once for the call back and once for the claim that went on.
+    function test_aClaimIsPaidOnceWhateverTheTokenDoesAsItPays() public {
+        HookingSeatToken old = new HookingSeatToken();
+        SeatToken fresh = new SeatToken();
+        SeatChain chain = new SeatChain(address(old));
+        TacitSeatsV2 s = new TacitSeatsV2(IERC20Seats(address(old)), 1000e18, SLOT, house, 10, address(chain));
+        ReclaimingHolder h = new ReclaimingHolder(s);
+        old.mint(address(h), 1000e18);
+        fresh.mint(address(h), 1000e18);
+        // another holder's stake in the new token sits in the seats contract: what a double payment would take
+        fresh.mint(stranger, 1000e18);
+        h.approveAll(old);
+        h.join(); // a TAC seat
+        chain.switchTo(address(fresh));
+        h.approveAll(fresh);
+        h.join(); // a seat of the new token
+        vm.startPrank(stranger);
+        fresh.approve(address(s), type(uint256).max);
+        s.join();
+        vm.stopPrank();
+        h.leave(1);
+        h.leave(0);
+        assertEq(fresh.balanceOf(address(s)), 2000e18);
+        old.arm();
+        vm.warp(block.timestamp + 7 days);
+        h.claim();
+        assertEq(old.balanceOf(address(h)), 1000e18, "the TAC stake back");
+        assertEq(fresh.balanceOf(address(h)), 1000e18, "the new token's stake once, not twice");
+        assertEq(fresh.balanceOf(address(s)), 1000e18, "the other holder's stake untouched");
+        assertEq(bytes4(old.lastAnswer()), TacitSeatsV2.Nothing.selector, "the call back found nothing to claim");
+        (uint192 a,) = s.leaving(address(h));
+        (uint192 b,) = s.leavingSwitched(address(h));
+        assertEq(uint256(a) + uint256(b), 0);
     }
 
     /// A seat joined after the chain switched its TAC locks the new token; one joined before stays in the TAC it locked, and each

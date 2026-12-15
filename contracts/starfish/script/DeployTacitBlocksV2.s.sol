@@ -74,15 +74,30 @@ interface ICreateX {
 ///           a seat's stake and slot length are the live TacitSeats' terms on mainnet, else SEAT_STAKE and SLOT_BLOCKS), LEADER (one
 ///           leader for every turn, `FixedTurns`) or TURNS (an `ITurns` already deployed); on mainnet, with none set, HOUSE is the
 ///           protocol's leader (`HOUSE_LEADER`);
-///         - WINDOW and FORCE_DELAY (seconds; default 600 and 3,600);
+///         - WINDOW and FORCE_DELAY (seconds; default 1,200 and 3,600, the only values mainnet takes), MIN_FORCED_LEN (default 65,536) and
+///           FORCE_FEE (default 0.001 ether), both also fixed on mainnet;
 ///         - TAC_SALT (default zero off mainnet; on mainnet fixed to `TAC_SALT_MAINNET`, whose address is `SWITCHED_TAC_MAINNET`; both are a
-///           pair mined for the core place z confirmed (14 Dec 2026), and mainnet refuses with a named message while either is zero): the
+///           pair mined for the core place fixed on 14 Dec 2026, and mainnet refuses with a named message while either is zero): the
 ///           CREATE2 salt of the TAC `switchTac` would make, which fixes its address now (`SWITCHED_TAC`); mine it against
 ///           `keccak256(type(SwitchedTac).creationCode)` and the chain's own CREATE3 address for a short one;
 ///         - CREATE3 (default true on mainnet, false elsewhere): deploy to the addresses of the places file, `script/create3.json` or the file
 ///           CREATE3_PLACES names (the new deployment's places: drop its file in, no code to edit);
 ///         - DAI, WSTETH, PERMIT2 and LIVE_CHAIN may stand in for the mainnet ones on another chain only (LIVE_CHAIN defaults to
 ///           none there: no TAC box then collects a live-chain credit).
+///
+///         RECOVERY (by hand, with `cast`, after a run that stopped part way). Each contract is one transaction (CreateX makes the proxy
+///         and the contract atomically), so a place is either empty or holds a finished contract. Nothing can be squatted meanwhile:
+///         every salt starts with the deployer's address, so no one else reaches a place. To go on: (1) `cast codesize <place>` for each
+///         of the eight places in `script/create3.json`, and `cast nonce <deployer>`; (2) for each place that holds code, `cast keccak
+///         $(cast code <place>)` must equal the runtime hash its creation code gives at that address (`check()` states it, and a
+///         place that holds anything else is lost: a place is never made twice, so a different contract needs a different salt, and
+///         every contract whose constructor names it is made again); (3) re-run `check()`'s creation checks on each finished place
+///         (`checkCreationFound`, `checkCreation`); (4) send the missing ones in the script's order (turns, sp1, zirenLeg, sp1Leg, hasher,
+///         chain, boxes, zap) with `cast send <CreateX> "deployCreate3(bytes32,bytes)" <salt> <init code>` from the deployer, the
+///         init code being `creationOf` for that place (the pinned creation code and its constructor arguments); (5) run `check()`.
+///         `forge script --resume` over the saved broadcast file is the other way. A place that has been sent ETH or tokens before it
+///         is made makes the genesis check refuse (the contract itself tolerates it: only the freeze reads balances): that
+///         message is the signal to stop, never to edit the check; the extra value stays with the place.
 interface ITacitSeatsTerms {
     function SEAT() external view returns (uint256);
     function SLOT_BLOCKS() external view returns (uint256);
@@ -107,10 +122,14 @@ contract DeployTacitBlocksV2 is Script {
     uint256 public constant PILOT_CAP_TAC = 100_000 ether;
     uint256 public constant PILOT_CAP_DAI = 25_000 ether;
     uint256 public constant PILOT_CAP_WSTETH = 10 ether;
-    /// @notice Mainnet's WINDOW (the leader's exclusive turn after a landing) lies in this range, in seconds, and FORCE_DELAY in its own.
-    uint256 public constant MIN_WINDOW = 300;
-    uint256 public constant MAX_WINDOW = 1 hours;
-    uint256 public constant MAX_FORCE_DELAY = 1 days;
+    /// @notice The launch values mainnet takes exactly, whatever the environment says (a deployment's timings and policy are fixed
+    ///         at deploy, so a mistyped one is a different protocol, not a tuning): WINDOW (the leader's exclusive turn after a landing,
+    ///         seconds), FORCE_DELAY (seconds), MIN_FORCED_LEN (bytes), FORCE_FEE (wei) and the seats the house starts with.
+    uint256 public constant LAUNCH_WINDOW = 1200;
+    uint256 public constant LAUNCH_FORCE_DELAY = 1 hours;
+    uint256 public constant LAUNCH_MIN_FORCED_LEN = 65_536;
+    uint256 public constant LAUNCH_FORCE_FEE = 0.001 ether;
+    uint256 public constant LAUNCH_HOUSE_SEATS = 10;
     uint256 internal constant ENTRY_SLOTS = 80;
     /// @dev What CreateX's `deployCreate3` emits, in this order (read from its verified ABI and from the real creation transactions of this
     ///      deployment): `Create3ProxyContractCreation(address indexed newContract, bytes32 indexed salt)` for the proxy it makes (`newContract`
@@ -120,13 +139,13 @@ contract DeployTacitBlocksV2 is Script {
     bytes32 internal constant CREATE3_PROXY_CREATION = keccak256("Create3ProxyContractCreation(address,bytes32)");
     /// @dev The init code of the proxy CreateX makes with CREATE2 (guarded salt) to create the contract at a CREATE3 place.
     bytes32 internal constant CREATE3_PROXY_INITCODE_HASH = keccak256(hex"67363d3d37363d34f03d5260086018f3");
-    /// @notice CONFIRMED BY z (14 Dec 2026) for the core place below: the CREATE2 salt of the TAC a switch would make on mainnet
+    /// @notice Fixed on 14 Dec 2026 for the core place below: the CREATE2 salt of the TAC a switch would make on mainnet
     ///         (`TAC_SALT_MAINNET`) and the address it gives from the chain's own CREATE3 address in the places file (`SWITCHED_TAC_MAINNET`,
     ///         50 leading zero bits). Mined 2026-12-14 (`vanity/TAC-SALT-REPORT.txt`) for the core place
     ///         0x000000000000001a8f86d612db457d7c0252a282 (the 59-bit banked salt, which `script/create3.json` gives the chain, and which
-    ///         z confirmed as the core's place) and this
+    ///         fixed as the core's place) and this
     ///         exact `SwitchedTac` creation code (`keccak256` 0xea629bb9...b947 at solc 0.8.39 with the settings of `foundry.toml`, optimizer
-    ///         runs 200). If z picks another core place, or the creation code moves (the optimizer setting, the compiler, SwitchedTac),
+    ///         runs 200). If another core place is picked, or the creation code moves (the optimizer setting, the compiler, SwitchedTac),
     ///         the pair is wrong and must be mined again: `test_theMainnetTacSaltGivesItsAddress` fails then, and mainnet `check` refuses.
     ///         The alpha's own pair (0x4000000018ed...0756300, 0x000000000000dEF8...253f) belongs to the alpha's chain address. While
     ///         either value is zero, mainnet `config`, `deploy` and `check` refuse with a message naming them (`requireTacMined`).
@@ -199,6 +218,9 @@ contract DeployTacitBlocksV2 is Script {
         /// The spend relation's id the `pin` binaries print (`relation_id`, the same in both legs): mainnet's `RELATION_ID` must be it. Zero
         /// until the pins record it.
         bytes32 relationId;
+        /// The root of the empty note tree (32 levels), the chain's genesis root: written in the pins as a value of its own, so the
+        /// hasher's code and the root it computes are each checked against a number that does not depend on the other.
+        bytes32 emptyNoteRoot;
     }
 
     /// What `programs/pins.json` fixes of the contracts' own code (`code`): each one's creation code hash, and the Ziren entry's
@@ -279,23 +301,23 @@ contract DeployTacitBlocksV2 is Script {
         c.relation = vm.envBytes32("RELATION_ID");
         c.emptyRoot = vm.envBytes32("EMPTY_ROOT");
         c.caps = [
-            vm.envOr("CAP_ETH", uint256(10 ether)),
-            vm.envOr("CAP_TAC", uint256(100_000 ether)),
-            vm.envOr("CAP_DAI", uint256(25_000 ether)),
-            vm.envOr("CAP_WSTETH", uint256(10 ether))
+            vm.envOr("CAP_ETH", PILOT_CAP_ETH),
+            vm.envOr("CAP_TAC", PILOT_CAP_TAC),
+            vm.envOr("CAP_DAI", PILOT_CAP_DAI),
+            vm.envOr("CAP_WSTETH", PILOT_CAP_WSTETH)
         ];
         c.tacSalt = vm.envOr("TAC_SALT", block.chainid == 1 ? tacSaltMainnet() : bytes32(0));
-        c.window = vm.envOr("WINDOW", uint256(600));
-        c.forceDelay = vm.envOr("FORCE_DELAY", uint256(1 hours));
-        c.minForcedLen = vm.envOr("MIN_FORCED_LEN", uint256(65_536));
+        c.window = vm.envOr("WINDOW", LAUNCH_WINDOW);
+        c.forceDelay = vm.envOr("FORCE_DELAY", LAUNCH_FORCE_DELAY);
+        c.minForcedLen = vm.envOr("MIN_FORCED_LEN", LAUNCH_MIN_FORCED_LEN);
         // what a forced entry escrows for the leader that must land it (a deploy-time constant, a whole number of 1e10 wei)
-        c.forceFee = vm.envOr("FORCE_FEE", uint256(0.001 ether));
+        c.forceFee = vm.envOr("FORCE_FEE", LAUNCH_FORCE_FEE);
         c.leader = vm.envOr("LEADER", address(0));
         c.turns = vm.envOr("TURNS", address(0));
         // on mainnet the turns default to a TacitSeatsV2 with the protocol's leader as HOUSE: leaders hold staked TAC seats
         bool none = c.leader == address(0) && c.turns == address(0);
         c.house = vm.envOr("HOUSE", block.chainid == 1 && none ? HOUSE_LEADER : address(0));
-        c.houseSeats = vm.envOr("HOUSE_SEATS", uint256(10));
+        c.houseSeats = vm.envOr("HOUSE_SEATS", LAUNCH_HOUSE_SEATS);
         if (block.chainid == 1) {
             c.seatStake = ITacitSeatsTerms(TACIT_SEATS).SEAT();
             c.slotBlocks = ITacitSeatsTerms(TACIT_SEATS).SLOT_BLOCKS();
@@ -433,19 +455,24 @@ contract DeployTacitBlocksV2 is Script {
     }
 
     /// @notice That the deployment's inputs are mainnet's canonical ones, whatever the environment says: governance is the ops
-    ///         multisig literal (`OPS_MULTISIG`), no cap is above the pilot's, the turns are the house's TacitSeatsV2 (no `LEADER`, no
-    ///         `TURNS`), WINDOW and FORCE_DELAY lie in their ranges, and `RELATION_ID` is the relation id the pins record. Run by
-    ///         `config()` on chain id 1, so `run`, `check` and `checkCreation` all take it.
+    ///         multisig literal (`OPS_MULTISIG`), the starting caps are the pilot's exactly, the turns are the house's TacitSeatsV2 (no
+    ///         `LEADER`, no `TURNS`) with its ten seats, WINDOW, FORCE_DELAY, MIN_FORCED_LEN and FORCE_FEE are the launch values
+    ///         exactly (a range check would let a mistyped value deploy a different protocol, which is fixed for good), `RELATION_ID` is
+    ///         the relation id the pins record and `EMPTY_ROOT` is the empty note root the pins record. Run by `config()` on chain id 1,
+    ///         so `run`, `check` and `checkCreation` all take it.
     function checkMainnetConfig(Config memory c) public pure {
         require(c.ops == OPS_MULTISIG, "ops: not the ops multisig of deployments/1.json");
         require(
-            c.caps[0] <= PILOT_CAP_ETH && c.caps[1] <= PILOT_CAP_TAC && c.caps[2] <= PILOT_CAP_DAI && c.caps[3] <= PILOT_CAP_WSTETH,
-            "CAP: over the pilot's caps"
+            c.caps[0] == PILOT_CAP_ETH && c.caps[1] == PILOT_CAP_TAC && c.caps[2] == PILOT_CAP_DAI && c.caps[3] == PILOT_CAP_WSTETH,
+            "CAP: not the pilot's starting caps"
         );
         require(c.leader == address(0) && c.turns == address(0) && c.house == HOUSE_LEADER, "turns: mainnet takes the house's seats only");
-        require(c.houseSeats != 0 && c.houseSeats <= 10, "HOUSE_SEATS: not between 1 and 10");
-        require(c.window >= MIN_WINDOW && c.window <= MAX_WINDOW, "WINDOW: outside the range mainnet takes");
-        require(c.forceDelay >= 1 hours && c.forceDelay <= MAX_FORCE_DELAY, "FORCE_DELAY: outside the range mainnet takes");
+        require(c.houseSeats == LAUNCH_HOUSE_SEATS, "HOUSE_SEATS: not the launch value");
+        require(c.window == LAUNCH_WINDOW, "WINDOW: not the launch value");
+        require(c.forceDelay == LAUNCH_FORCE_DELAY, "FORCE_DELAY: not the launch value");
+        require(c.minForcedLen == LAUNCH_MIN_FORCED_LEN, "MIN_FORCED_LEN: not the launch value");
+        require(c.forceFee == LAUNCH_FORCE_FEE, "FORCE_FEE: not the launch value");
+        require(c.pins.emptyNoteRoot != 0 && c.emptyRoot == c.pins.emptyNoteRoot, "EMPTY_ROOT: not the empty note root the pins record");
         require(c.pins.relationId != 0 && c.relation == c.pins.relationId, "RELATION_ID: not the relation id the pins record");
     }
 
@@ -697,13 +724,13 @@ contract DeployTacitBlocksV2 is Script {
             require(uint256(ch.capOf(asset)) == (cap > type(uint64).max ? type(uint64).max : cap), "chain: not the caps given");
             require(ch.inChain(asset) == 0 && ch.pendingIn(asset) == 0 && ch.totalOwed(asset) == 0, "chain: holds value at genesis");
         }
-        require(address(ch).balance == 0, "chain: holds value at genesis");
+        require(address(ch).balance == 0, "chain: the place held ETH sent to it before it was made (see RECOVERY in this file)");
         // the tokens' balances where they are the real ones (a test's stand-ins may not answer)
         if (block.chainid == 1) {
             require(
                 IERC20Metadata(c.tac).balanceOf(address(ch)) == 0 && IERC20Metadata(c.dai).balanceOf(address(ch)) == 0
                     && IERC20Metadata(c.wsteth).balanceOf(address(ch)) == 0,
-                "chain: holds value at genesis"
+                "chain: the place held tokens sent to it before it was made (see RECOVERY in this file)"
             );
         }
         // seats made here: the house the deployment gave (it can change hands later, only by its own proposal, so the code check
@@ -1152,8 +1179,10 @@ contract DeployTacitBlocksV2 is Script {
         p.zirenVkey = vm.parseJsonBytes32(json, ".ziren.program_vkey");
         p.zirenEntry = vm.parseJsonBytes32(json, ".ziren.entry_codehash");
         p.hasher = vm.parseJsonBytes32(json, ".exodus.hasher_codehash");
+        p.emptyNoteRoot = vm.parseJsonBytes32(json, ".exodus.empty_note_root");
         require(
-            p.sp1Elf != 0 && p.sp1Vkey != 0 && p.zirenElf != 0 && p.zirenVkey != 0 && p.zirenEntry != 0 && p.hasher != 0,
+            p.sp1Elf != 0 && p.sp1Vkey != 0 && p.zirenElf != 0 && p.zirenVkey != 0 && p.zirenEntry != 0 && p.hasher != 0
+                && p.emptyNoteRoot != 0,
             "pins: a pin is zero"
         );
         // the relation id, printed by both legs' `pin` binaries: the two agree, and a pin file that names one leg's and not the other's

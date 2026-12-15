@@ -226,11 +226,22 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(p.zirenVkey, bytes32(uint256(4)));
         assertEq(p.zirenEntry, bytes32(uint256(5)));
         assertEq(p.hasher, bytes32(uint256(6)));
+        assertEq(p.emptyNoteRoot, bytes32(uint256(7)));
     }
 
     /// The exodus hasher's pin is the code this repository compiles for it: the deploy script refuses any other.
     function test_theHasherPinIsTheCompiledHasher() public {
         assertEq(address(new TacitV2Hasher()).codehash, vm.parseJsonBytes32(vm.readFile("programs/pins.json"), ".exodus.hasher_codehash"));
+    }
+
+    /// The genesis empty note root is pinned as a number of its own, apart from the hasher: the pinned hasher computes it, and so does the
+    /// one value the live alpha chain carries (so a hasher that drifted and a root that drifted with it cannot pass together).
+    function test_theEmptyNoteRootPinIsWhatThePinnedHasherComputes() public {
+        string memory json = vm.readFile("programs/pins.json");
+        bytes32 pinned = vm.parseJsonBytes32(json, ".exodus.empty_note_root");
+        assertEq(pinned, 0x22b9a0ca0ab64bc716cc0d725d4a01805724e64e08c28ee65c1bd5364be067fd, "the value the alpha chain carries");
+        assertEq(d.emptyNoteRoot(address(new TacitV2Hasher())), pinned, "the pinned hasher's empty tree");
+        assertEq(d.readPins(json).emptyNoteRoot, pinned);
     }
 
     /// The code pins are the code this repository compiles: the deploy script refuses any other compile (`checkCode`). The Ziren
@@ -251,7 +262,7 @@ contract DeployTacitBlocksV2Test is Test {
         assertEq(have.box, keccak256(type(TacitV2Box).creationCode));
     }
 
-    /// The mined mainnet TAC pair (confirmed by z, 14 Dec 2026, for the core place 0x000000000000001a8f86d612db457d7c0252a282):
+    /// The mined mainnet TAC pair (fixed on 14 Dec 2026 for the core place 0x000000000000001a8f86d612db457d7c0252a282):
     /// the salt gives the vanity address from the chain's own CREATE3 address in the places file and the SwitchedTac creation code of this
     /// compile. It fails if the places file's chain place, SwitchedTac, its imports, the compiler or foundry.toml move; if the pair were ever
     /// the zero placeholder again, mainnet refuses by name, never silently.
@@ -264,7 +275,7 @@ contract DeployTacitBlocksV2Test is Test {
         }
         d.requireTacMined();
         address chain = vm.parseJsonAddress(vm.readFile(d.placesFile()), ".TacitBlocksV2.address");
-        assertEq(chain, 0x000000000000001a8f86d612db457d7c0252a282, "the core place z confirmed");
+        assertEq(chain, 0x000000000000001a8f86d612db457d7c0252a282, "the core place fixed on 14 Dec 2026");
         bytes32 h = keccak256(type(SwitchedTac).creationCode);
         assertEq(h, 0xea629bb9671e53ad9db4128be130aa42dae77cec1c84f4c5978ffc24a2a6b947, "the creation code the salt was mined for");
         address a = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), chain, d.TAC_SALT_MAINNET(), h)))));
@@ -556,7 +567,7 @@ contract DeployTacitBlocksV2Test is Test {
         d.checkGenesis(c, dep);
         vm.revertToState(snap);
         vm.deal(address(dep.chain), 1);
-        vm.expectRevert(bytes("chain: holds value at genesis"));
+        vm.expectRevert(bytes("chain: the place held ETH sent to it before it was made (see RECOVERY in this file)"));
         d.checkGenesis(c, dep);
         vm.deal(address(dep.chain), 0);
         DeployTacitBlocksV2.Config memory other = _copy(c);
@@ -706,7 +717,7 @@ contract DeployTacitBlocksV2Test is Test {
         c.permit2 = address(new Plain());
         c.pins = DeployTacitBlocksV2.Pins(
             bytes32(uint256(1)), bytes32(uint256(0x5b1)), bytes32(uint256(3)), bytes32(uint256(4)), entry.codehash,
-            address(new TacitV2Hasher()).codehash, bytes32(uint256(0x5bd))
+            address(new TacitV2Hasher()).codehash, bytes32(uint256(0x5bd)), d.emptyNoteRoot(address(new TacitV2Hasher()))
         );
         c.code = d.compiledCode();
         c.code.zirenKernels = d.zirenKernels(entry);
@@ -946,14 +957,15 @@ contract DeployTacitBlocksV2Test is Test {
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
         c.house = 0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d;
         c.houseSeats = 10;
-        c.window = 600;
+        c.window = 1200;
         c.forceDelay = 1 hours;
+        c.minForcedLen = 65_536;
+        c.forceFee = 0.001 ether;
         c.relation = bytes32(uint256(0x5bd));
         c.pins.relationId = bytes32(uint256(0x5bd));
+        c.pins.emptyNoteRoot = bytes32(uint256(0xe0));
+        c.emptyRoot = bytes32(uint256(0xe0));
         d.checkMainnetConfig(c);
-        c.caps = [uint256(1 ether), 1_000 ether, 1_000 ether, 1 ether];
-        d.checkMainnetConfig(c);
-        c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
         // each override outside the canonical one is refused
         DeployTacitBlocksV2.Config memory b = _copy(c);
         b.ops = address(0x1234);
@@ -962,7 +974,11 @@ contract DeployTacitBlocksV2Test is Test {
         for (uint256 i; i < 4; ++i) {
             b = _copy(c);
             b.caps[i] += 1;
-            vm.expectRevert(bytes("CAP: over the pilot's caps"));
+            vm.expectRevert(bytes("CAP: not the pilot's starting caps"));
+            d.checkMainnetConfig(b);
+            b = _copy(c);
+            b.caps[i] -= 1; // a lower start is another protocol too: the launch values are exact
+            vm.expectRevert(bytes("CAP: not the pilot's starting caps"));
             d.checkMainnetConfig(b);
         }
         b = _copy(c);
@@ -980,18 +996,40 @@ contract DeployTacitBlocksV2Test is Test {
         d.checkMainnetConfig(b);
         b = _copy(c);
         b.houseSeats = 11;
-        vm.expectRevert(bytes("HOUSE_SEATS: not between 1 and 10"));
+        vm.expectRevert(bytes("HOUSE_SEATS: not the launch value"));
+        d.checkMainnetConfig(b);
+        b.houseSeats = 9;
+        vm.expectRevert(bytes("HOUSE_SEATS: not the launch value"));
+        d.checkMainnetConfig(b);
+        // each timing and policy value is the launch value exactly, either side
+        uint256[2] memory off = [uint256(1199), 1201];
+        for (uint256 n; n < 2; ++n) {
+            b = _copy(c);
+            b.window = off[n];
+            vm.expectRevert(bytes("WINDOW: not the launch value"));
+            d.checkMainnetConfig(b);
+            b = _copy(c);
+            b.forceDelay = n == 0 ? 1 hours - 1 : 1 hours + 1;
+            vm.expectRevert(bytes("FORCE_DELAY: not the launch value"));
+            d.checkMainnetConfig(b);
+            b = _copy(c);
+            b.minForcedLen = n == 0 ? 65_535 : 65_537;
+            vm.expectRevert(bytes("MIN_FORCED_LEN: not the launch value"));
+            d.checkMainnetConfig(b);
+            b = _copy(c);
+            b.forceFee = n == 0 ? 0.001 ether - 1e10 : 0.001 ether + 1e10;
+            vm.expectRevert(bytes("FORCE_FEE: not the launch value"));
+            d.checkMainnetConfig(b);
+        }
+        // the genesis root is the pinned one, and a pin file without one reads as zero and is refused
+        b = _copy(c);
+        b.emptyRoot = bytes32(uint256(0xe1));
+        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note root the pins record"));
         d.checkMainnetConfig(b);
         b = _copy(c);
-        b.window = 299;
-        vm.expectRevert(bytes("WINDOW: outside the range mainnet takes"));
-        d.checkMainnetConfig(b);
-        b.window = 1 hours + 1;
-        vm.expectRevert(bytes("WINDOW: outside the range mainnet takes"));
-        d.checkMainnetConfig(b);
-        b = _copy(c);
-        b.forceDelay = 1 days + 1;
-        vm.expectRevert(bytes("FORCE_DELAY: outside the range mainnet takes"));
+        b.pins.emptyNoteRoot = 0;
+        b.emptyRoot = 0;
+        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note root the pins record"));
         d.checkMainnetConfig(b);
         b = _copy(c);
         b.relation = bytes32(uint256(0x5be));
@@ -1032,7 +1070,7 @@ contract DeployTacitBlocksV2Test is Test {
             '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))), '", "relation_id": "', vm.toString(bytes32(uint256(0x5bd))),
             '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
             '", "entry_codehash": "', vm.toString(bytes32(uint256(5))), '", "relation_id": "', vm.toString(bytes32(uint256(0x5bd))),
-            '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '"}}'
+            '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '", "empty_note_root": "', vm.toString(bytes32(uint256(7))), '"}}'
         );
         assertEq(d.readPins(both).relationId, bytes32(uint256(0x5bd)));
     }
@@ -1041,7 +1079,7 @@ contract DeployTacitBlocksV2Test is Test {
         string memory one = string.concat(
             '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))), '", "relation_id": "', vm.toString(bytes32(uint256(0x5bd))),
             '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
-            '", "entry_codehash": "', vm.toString(bytes32(uint256(5))), '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '"}}'
+            '", "entry_codehash": "', vm.toString(bytes32(uint256(5))), '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '", "empty_note_root": "', vm.toString(bytes32(uint256(7))), '"}}'
         );
         vm.expectRevert(bytes("pins: the relation id is pinned for one leg only"));
         d.readPins(one);
@@ -1067,7 +1105,7 @@ contract DeployTacitBlocksV2Test is Test {
         return string.concat(
             '{"sp1": {"elf_sha256": "', vm.toString(bytes32(uint256(1))), '", "vkey": "', vm.toString(bytes32(uint256(2))),
             '"}, "ziren": {"elf_sha256": "', vm.toString(bytes32(uint256(3))), '", "program_vkey": "', vm.toString(bytes32(uint256(4))),
-            '", "entry_codehash": "', vm.toString(entry), '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '"}}'
+            '", "entry_codehash": "', vm.toString(entry), '"}, "exodus": {"hasher_codehash": "', vm.toString(bytes32(uint256(6))), '", "empty_note_root": "', vm.toString(bytes32(uint256(7))), '"}}'
         );
     }
 }

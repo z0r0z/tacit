@@ -170,7 +170,7 @@ contract CallsBase is Test {
         wst = new CallsToken();
         out = new CallsToken();
         core = new CallsCoreMock(address(tac), address(dai), address(wst));
-        router = new TacitV2Calls(ICallsCore(address(core)));
+        router = new TacitV2Calls(ICallsCore(address(core)), address(0), address(0));
         dex = new CallsDex();
         vm.deal(address(core), 1_000 ether);
         vm.deal(address(dex), 1_000 ether);
@@ -303,7 +303,7 @@ contract TacitV2CallsTest is CallsBase {
         assertTrue(router.escrowOf(i) != e, "another chain");
         vm.chainId(id);
         assertEq(router.escrowOf(i), e);
-        TacitV2Calls second = new TacitV2Calls(ICallsCore(address(core)));
+        TacitV2Calls second = new TacitV2Calls(ICallsCore(address(core)), address(0), address(0));
         assertTrue(second.escrowOf(i) != e, "another router");
         assertTrue(second.BOX_IMPL() != router.BOX_IMPL());
     }
@@ -535,7 +535,7 @@ contract TacitV2CallsTest is CallsBase {
 
     function test_theConstructorTakesACoreWithCode() public {
         vm.expectRevert(TacitV2Calls.BadCore.selector);
-        new TacitV2Calls(ICallsCore(address(0xdead)));
+        new TacitV2Calls(ICallsCore(address(0xdead)), address(0), address(0));
         assertEq(address(router.CORE()), address(core));
     }
 
@@ -587,6 +587,77 @@ contract TacitV2CallsTest is CallsBase {
         vm.expectRevert(TacitV2CallBox.BadTarget.selector);
         router.execute(j);
         assertEq(dai.balanceOf(address(0)), 0, "no token pushed to the zero address");
+    }
+
+    /// A call with data to an address with no code succeeds and does nothing, so a mistyped target would look like a run that worked
+    /// and the intent's outputs would be paid out of a swap that never happened: it is refused. An empty call with value to a plain
+    /// address is still a payment.
+    function test_aCallWithDataToAnAddressWithNoCodeIsRefused() public {
+        address nobody = address(0xDEADBEEF);
+        assertEq(nobody.code.length, 0);
+        Intent memory i = _intent(ETH, 1 ether);
+        i.calls = _calls(_call(nobody, 0, hex"12345678"));
+        _push(i);
+        address box = router.escrowOf(i);
+        vm.expectRevert(TacitV2CallBox.BadTarget.selector);
+        router.execute(i);
+        assertEq(box.balance, 1 ether, "the funds stay");
+        // the same with value: still refused
+        i.nonce = 2;
+        i.calls = _calls(_call(nobody, 0.5 ether, hex"12345678"));
+        _push(i);
+        vm.expectRevert(TacitV2CallBox.BadTarget.selector);
+        router.execute(i);
+        assertEq(nobody.balance, 0);
+        // an empty call with value is a payment to a plain address, and still works
+        i.nonce = 3;
+        i.calls = _calls(_call(nobody, 0.5 ether, ""));
+        _push(i);
+        router.execute(i);
+        assertEq(nobody.balance, 0.5 ether);
+        // a target with code still takes data
+        i.nonce = 4;
+        i.calls = _calls(_call(address(dex), 0.2 ether, abi.encodeCall(CallsDex.pay, ())));
+        _push(i);
+        router.execute(i);
+    }
+
+    /// An address that holds what it is sent for good is no `refund` or `to`: any of the core's tokens, the escrow's code, the boxes and
+    /// the zap. The checks hold in every order the intent names them.
+    function test_theTokensTheEscrowCodeTheBoxesAndTheZapAreNoRefundOrOutputAddress() public {
+        address boxes = address(0xB0B5);
+        address zap = address(0x2A9);
+        TacitV2Calls r = new TacitV2Calls(ICallsCore(address(core)), boxes, zap);
+        address[7] memory refused =
+            [address(tac), address(dai), address(wst), r.BOX_IMPL(), boxes, zap, address(r)];
+        for (uint256 n; n < refused.length; ++n) {
+            Intent memory i = _intent(ETH, 1 ether);
+            i.refund = refused[n];
+            vm.expectRevert(TacitV2Calls.BadIntent.selector);
+            r.execute(i);
+            vm.expectRevert(TacitV2Calls.BadIntent.selector);
+            r.refund(i, address(0));
+            i = _intent(ETH, 1 ether);
+            (i.outTokens, i.minOuts) = _outs(address(out), 0);
+            i.to = refused[n];
+            vm.expectRevert(TacitV2Calls.BadIntent.selector);
+            r.execute(i);
+        }
+        // a token the core is switched to later is refused too (the router asks the core each time)
+        CallsToken switched = new CallsToken();
+        core.setToken(bytes32(uint256(2)), address(switched));
+        Intent memory j = _intent(ETH, 1 ether);
+        j.refund = address(switched);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        r.execute(j);
+        // the token TAC was when the router was made stays refused after the switch
+        j.refund = address(tac);
+        vm.expectRevert(TacitV2Calls.BadIntent.selector);
+        r.execute(j);
+        // an ordinary address is fine
+        j.refund = user;
+        vm.deal(r.escrowOf(j), 1 ether);
+        r.execute(j);
     }
 
     function test_aFailingCallRevertsWholeWithItsOwnReasonAndTheFundsStay() public {

@@ -1047,21 +1047,20 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         assertEq(chain.totalOwed(ETH), 0);
     }
 
-    /// Governance after the freeze: a TAC switch pays the rest of every TAC exit in the new TAC, at the share the freeze fixed;
-    /// retiring and verifier drops change nothing an exit does.
+    /// Governance after the freeze: a TAC switch is refused (an exodus is paid in the token the chain held when it froze, so a switch then
+    /// would strand it), and retiring and verifier drops change nothing an exit does.
     function test_governanceAfterTheFreezeReachesNoExit() public {
         _bindSettled(0, aliceOut);
         chain.exit(ownerOf(0), one(exitOf(4)));
         vm.startPrank(gov);
+        vm.expectRevert(TacitBlocksV2.Frozen.selector);
         chain.switchTac();
         chain.retire(address(v1)); // any contract that is no dead end
         chain.scheduleDrop(1);
         vm.stopPrank();
         vm.warp(now_() + chain.DROP_DELAY());
         chain.drop();
-        address newTac = chain.tacToken();
-        assertTrue(newTac != address(tac));
-        // what the old TAC paid stays in old TAC, owed; the new supply covers it and every TAC note yet to exit
+        assertEq(chain.tacToken(), address(tac), "the token the chain froze with");
         chain.commit(commitmentOf(secretOf(1), bobOut));
         vm.warp(now_() + 1 hours);
         chain.bind(secretOf(1), nkFor(secretOf(1)), bobOut);
@@ -1069,10 +1068,10 @@ contract TacitBlocksV2ExodusTest is ExodusWorld {
         chain.exit(ownerOf(1), one(exitOf(6)));
         (, uint256 amount) = payoutOf(6);
         chain.withdraw(TAC, bobOut);
-        assertEq(TokenV2(newTac).balanceOf(bobOut), amount);
+        assertEq(TokenV2(address(tac)).balanceOf(bobOut), amount);
         (, amount) = payoutOf(4);
         chain.withdraw(TAC, aliceOut);
-        assertEq(TokenV2(newTac).balanceOf(aliceOut), amount);
+        assertEq(TokenV2(address(tac)).balanceOf(aliceOut), amount);
     }
 
     // ── gas ──

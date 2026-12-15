@@ -41,7 +41,7 @@ contract TacitV2CallsNewCoreForkTest is TacitBlocksV2Base {
             require(who[k].code.length == 0 && who[k].balance == 0, "the test's own account holds code or ether on this chain");
             require(IDai(REAL_DAI).balanceOf(who[k]) == 0, "the test's own account holds DAI on this chain");
         }
-        router = new TacitV2Calls(ICallsCore(address(chain)));
+        router = new TacitV2Calls(ICallsCore(address(chain)), address(0), address(0));
     }
 
     function _exitBlock(bytes32 asset, uint256 units, address to) internal view returns (Blk memory b) {

@@ -85,6 +85,8 @@ contract TokenV2 {
     bool public hookStrict;
     uint256 public hookCalls;
     bool public hookOk;
+    /// What the hook's call answered (the revert data of a call that failed).
+    bytes public hookRet;
 
     function setHook(address to, bytes calldata data, bool strict) external {
         (hookTo, hookData, hookStrict) = (to, data, strict);
@@ -95,9 +97,10 @@ contract TokenV2 {
         balanceOf[msg.sender] -= a;
         balanceOf[to] += a;
         if (hookTo != address(0)) {
-            (bool ok,) = hookTo.call(hookData);
+            (bool ok, bytes memory ret) = hookTo.call(hookData);
             ++hookCalls;
             hookOk = ok;
+            hookRet = ret;
             if (hookStrict) require(ok, "hook failed");
         }
         return true;
@@ -310,6 +313,24 @@ abstract contract TacitBlocksV2Base is Test {
         tac.setRefuses(who, false);
         dai.setRefuses(who, false);
         wst.setRefuses(who, false);
+    }
+
+    /// The state bytes of the genesis chain this test deploys (the block program's `State::to_bytes`): the empty note tree, the
+    /// nullifier tree's head record, the recent roots with the empty root newest, the chain's id, and every pool empty.
+    function _genesisState() internal view returns (bytes memory) {
+        return abi.encodePacked(
+            EMPTY_ROOT,
+            uint64(0),
+            new bytes(32 * 32),
+            bytes32(0xf17b0f821760732c27b2f8e967a3e18c976a57e176de5164378fdaf3e1796f0c),
+            uint64(1),
+            new bytes(32 * 31),
+            EMPTY_ROOT,
+            chain.CHAIN(),
+            uint64(0),
+            bytes32(0),
+            new bytes(16 * 4)
+        );
     }
 
     /// One block taking in 5 ETH, 1,000 TAC, 2,000 DAI and 2 wstETH (in units of 1e-8), each buying as many shares as units.
@@ -1759,10 +1780,11 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         chain.refundForced(0);
     }
 
-    /// The escrow of the entries a block passes over unread is paid like the others': to the block's payee, once, with the escrow of the
-    /// entry it reads after them. The poster of an entry passed over loses its place and its escrow, nothing is left in the chain, and
-    /// no one can have it back afterwards (the freeze's refund reaches only entries no block took).
-    function test_theEscrowOfEntriesPassedOverIsPaidToTheBlocksPayeeWithTheRest() public {
+    /// The escrow of the entries a block passes over unread is paid to no one: the block's payee gets the escrow of the entries it
+    /// read, and what the passed-over ones escrowed stays in the chain for good, counted in `forcedEscrow` (the books stay equal), out
+    /// of reach of the freeze's refund and out of the exodus's share. Paying it to the lander would let one who posts junk entries,
+    /// waits for the pass-over and lands the block itself take its escrow back: a stall priced at nothing.
+    function test_theEscrowOfEntriesPassedOverIsPaidToNoOne() public {
         uint256 t = T0;
         vm.deal(bob, 10 ether);
         vm.prank(bob);
@@ -1783,16 +1805,60 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         // passes the first two over and reads the third
         bytes32[18] memory w = abi.decode(_skipping(b, 3, 2), (bytes32[18]));
         vm.expectEmit(address(chain));
-        emit TacitBlocksV2.ForcedPaid(1, carol, 7 ether);
+        emit TacitBlocksV2.ForcedPaid(1, carol, 4 ether);
         vm.prank(alice);
         chain.land(abi.encode(w), _proofs(), _lists(b));
         assertEq(chain.queueDone(), 3);
-        assertEq(carol.balance - before, 7 ether, "every entry's escrow, the two passed over and the one read");
-        assertEq(chain.forcedEscrow(), 0);
-        assertEq(address(chain).balance, 0);
-        // paid is paid: neither the freeze nor a refund reaches an entry the queue is past
+        assertEq(carol.balance - before, 4 ether, "the escrow of the entry it read, and only that");
+        assertEq(uint256(chain.forcedEscrow()) * UNIT, 3 ether, "the two passed over stay counted");
+        assertEq(address(chain).balance, 3 ether, "and held: the books are equal");
+        // an entry the queue is past is refunded by no one
         vm.expectRevert(TacitBlocksV2.NotFrozen.selector);
         chain.refundForced(0);
+        // a block that passes over every entry it reaches pays no one at all
+        vm.warp(edge + 7 days);
+        vm.prank(bob);
+        chain.force{value: 5 ether}(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"04"));
+        vm.warp(edge + 21 days + 100 minutes); // the second pass-over waits 14 days after the first landing
+        b.time = edge + 21 days + 100 minutes;
+        before = carol.balance;
+        vm.prank(alice);
+        chain.land(_skipping(b, 4, 1), _proofs(), _lists(b));
+        assertEq(carol.balance, before, "nothing paid for entries all passed over");
+        assertEq(uint256(chain.forcedEscrow()) * UNIT, 8 ether);
+        assertEq(address(chain).balance, 8 ether);
+    }
+
+    /// The escrow kept for entries passed over stays out of the exodus: the freeze sets aside for the notes only what the chain holds
+    /// beyond it, and the entries still waiting are refunded to their posters as before.
+    function test_theEscrowOfEntriesPassedOverIsNoPartOfTheExodus() public {
+        uint256 t = T0;
+        vm.deal(bob, 10 ether);
+        vm.prank(bob);
+        chain.force{value: 1 ether}(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"01"));
+        uint256 edge = t + 7 days + 10 minutes;
+        vm.warp(edge);
+        Blk memory b;
+        b.time = edge;
+        vm.prank(alice);
+        chain.land(_skipping(b, 1, 1), _proofs(), _lists(b));
+        assertEq(uint256(chain.forcedEscrow()) * UNIT, 1 ether);
+        // another entry posted, left overdue past the freeze's wait
+        vm.prank(bob);
+        chain.force{value: 2 ether}(abi.encodePacked(bytes32(0), ETH, uint8(0), hex"02"));
+        vm.warp(chain.queuedAt(1) + chain.FORCE_DELAY() + chain.EXODUS_AFTER());
+        bytes memory s = _genesisState();
+        vm.store(address(chain), bytes32(uint256(0)), sha256(abi.encodePacked("tacit-v2-state", s)));
+        chain.freeze(s);
+        assertEq(chain.exodusHeld(ETH), 0, "no notes: nothing is set aside, and the kept escrow is not it");
+        vm.expectRevert(TacitBlocksV2.NotPending.selector);
+        chain.refundForced(0);
+        uint256 had = bob.balance;
+        chain.refundForced(1);
+        chain.withdraw(ETH, bob);
+        assertEq(bob.balance - had, 2 ether, "the entry still waiting is refunded");
+        assertEq(uint256(chain.forcedEscrow()) * UNIT, 1 ether, "what was passed over stays");
+        assertEq(address(chain).balance, 1 ether);
     }
 
     /// An idle chain is no stuck one: a month with no landing lets no block pass over an entry posted at its end, which must wait
@@ -1839,13 +1905,42 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         vm.warp(t + 7 days + 10 minutes);
         Blk memory b;
         b.time = t + 7 days + 10 minutes;
-        _check(alice, _skipping(b, 16, 16), b, TacitBlocksV2.QueueOverdue.selector);
-        _check(alice, _skipping(b, 31, 16), b, TacitBlocksV2.QueueOverdue.selector);
+        uint256 m = chain.MAX_FORCED();
+        assertEq(m, 4);
+        _check(alice, _skipping(b, m, m), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _skipping(b, 2 * m - 1, m), b, TacitBlocksV2.QueueOverdue.selector);
         uint256 snap = vm.snapshotState();
         _check(alice, _skipping(b, 40, 40), b, bytes4(0));
         vm.revertToState(snap);
-        _check(alice, _skipping(b, 32, 16), b, bytes4(0));
-        assertEq(chain.queueDone(), 32);
+        _check(alice, _skipping(b, 2 * m, m), b, bytes4(0));
+        assertEq(chain.queueDone(), 2 * m);
+    }
+
+    /// The most a landing must read of the overdue entries is MAX_FORCED (4): every valid forced spend costs the prover the work of an
+    /// own spend, and the floor is what the weakest landing the design counts on can prove, so a deeper queue is read over several
+    /// landings. A block that reads fewer than that while a longer overdue run waits is refused, and one that reads that many lands.
+    function test_aBlockMustReadAtMostFourOverdueEntries() public {
+        uint256 t = T0;
+        assertEq(chain.MAX_FORCED(), 4);
+        for (uint256 i; i < 9; ++i) {
+            _poison(abi.encodePacked(uint8(i)));
+        }
+        vm.warp(t + 1 hours);
+        Blk memory b;
+        b.time = t + 1 hours;
+        _check(alice, _wordsUpTo(b, 0), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _wordsUpTo(b, 3), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _wordsUpTo(b, 4), b, bytes4(0));
+        assertEq(chain.queueDone(), 4);
+        // the next four, then the last one (fewer than four wait: it must be read, being overdue, all of them)
+        vm.warp(t + 1 hours + 1 minutes);
+        b.time = t + 1 hours + 1 minutes;
+        _check(alice, _wordsUpTo(b, 7), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _wordsUpTo(b, 8), b, bytes4(0));
+        vm.warp(t + 1 hours + 2 minutes);
+        b.time = t + 1 hours + 2 minutes;
+        _check(alice, _wordsUpTo(b, 8), b, TacitBlocksV2.QueueOverdue.selector);
+        _check(alice, _wordsUpTo(b, 9), b, bytes4(0));
     }
 
     /// The count must be borne out by the queue: no more than the block reached, so none past the queue's end, however large; and
@@ -1959,5 +2054,32 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         w[10] = bytes32(done);
         w[11] = chain.queueHash(done);
         return abi.encode(w);
+    }
+
+    /// `_words(_still())` and a `Lists` naming `n` nullifiers (dummy values; `TooManySpends` is checked ahead of any list binding
+    /// to the notes they spend), word 5 matching as the block program would commit it.
+    function _withNullifiers(uint256 n) internal view returns (bytes memory w, TacitBlocksV2.Lists memory l) {
+        bytes32[] memory nullifiers = new bytes32[](n);
+        for (uint256 i; i < n; ++i) {
+            nullifiers[i] = keccak256(abi.encode("nullifier", i));
+        }
+        bytes32[18] memory ws = abi.decode(_words(_still()), (bytes32[18]));
+        ws[5] = _lh(2, n, abi.encodePacked(nullifiers));
+        w = abi.encode(ws);
+        l = _lists(_still());
+        l.nullifiers = nullifiers;
+    }
+
+    function test_aBlockOverMaxSpendsIsRefused() public {
+        (bytes memory w, TacitBlocksV2.Lists memory l) = _withNullifiers(chain.MAX_SPENDS() + 1);
+        vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.TooManySpends.selector, chain.MAX_SPENDS() + 1));
+        chain.land(w, _proofs(), l);
+    }
+
+    function test_aBlockAtMaxSpendsLands() public {
+        (bytes memory w, TacitBlocksV2.Lists memory l) = _withNullifiers(chain.MAX_SPENDS());
+        uint64 h = chain.height();
+        chain.land(w, _proofs(), l);
+        assertEq(chain.height(), h + 1);
     }
 }

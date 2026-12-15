@@ -107,18 +107,32 @@ contract TacitBlocksV2 {
     uint256 public constant RECLAIM_AFTER = 7 days;
     /// @notice The longest WINDOW a deployment may set.
     uint256 public constant MAX_WINDOW = 1 days;
-    /// @notice The most queue entries a block must read before it may stop short of an overdue one.
-    uint256 public constant MAX_FORCED = 16;
-    /// @notice The bounds of FORCE_DELAY.
+    /// @notice The most queue entries a block must read before it may stop short of an overdue one. Design rule: this floor is what the
+    ///         weakest landing the design counts on can prove (a leader reads about three spends a block in the time one landing has), not
+    ///         what a strong prover can: every valid forced spend costs the prover the work of an own spend, so a floor above what a
+    ///         landing can read lets enough valid entries stop every landing until a pass-over. It is only a floor: a stronger prover reads
+    ///         more per landing, and a queue deeper than the floor is read over several landings.
+    uint256 public constant MAX_FORCED = 4;
+    /// @notice The most nullifiers (so spends) a landed block may publish, fixed at deployment: the guest commits
+    ///         `lists.nullifiers`'s own hash as a public value (`_listHash(2, ...)` against word 5), so this count is exactly what
+    ///         the block's proof attests to, not a claim `land` takes on faith. The real driver of the guest's own proving cost and
+    ///         work size is spends read, not deposits/exits/migrations (each already bounded by its own list or MAX_FORCED), so this
+    ///         is the one cap that keeps an operator's own prover-side batching choice (an off-chain config, not enforced anywhere
+    ///         else) from ever exceeding what the guest and its catalog of proof shapes were sized and tested for.
+    uint256 public constant MAX_SPENDS = 45;
+    /// @notice The bounds of FORCE_DELAY. The contract takes a short one (a test chain, a replay of an older deployment's history); a
+    ///         deployment that serves real blocks sets FORCE_DELAY + OVERDUE_SLACK at least TIME_WINDOW, so that an entry posted while a
+    ///         block is proven is not overdue at its landing (see OVERDUE_SLACK): the deploy script takes only the launch value.
     uint256 public constant MIN_FORCE_DELAY = 10 minutes;
     uint256 public constant MAX_FORCE_DELAY = 1 days;
     /// @notice How long past FORCE_DELAY, by the clock, an entry may wait before every landing must reach it: a block names its own
     ///         time (up to TIME_WINDOW before it lands), and an entry is overdue once it has waited FORCE_DELAY by that time or
     ///         FORCE_DELAY + OVERDUE_SLACK by the clock, so an entry posted while a block is proven makes it late only if proving and
-    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK. A landing reaches every overdue entry or reads MAX_FORCED of
-    ///         them, so it leaves an entry older than that unreached only behind a queue deeper than MAX_FORCED: whoever proves
-    ///         blocks with no one to compete could pace its landings (each costing it junk entries of its own to read) to keep a
-    ///         deep queue's head waiting, and only a competing prover, who may land once WINDOW passes, shortens that wait. That
+    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK (so a block must be proven and landed within that of the entry's
+    ///         posting: 70 minutes at the launch FORCE_DELAY of 1 hour). A landing reaches every overdue
+    ///         entry or reads MAX_FORCED of them, so it leaves an entry older than that unreached only behind a queue deeper than
+    ///         MAX_FORCED: whoever proves blocks with no one to compete could pace its landings (each costing it junk entries of its
+    ///         own to read) to keep a deep queue's head waiting, and only a competing prover, who may land once WINDOW passes, shortens that wait. That
     ///         wait is bounded by the exodus all the same: an entry unreached FORCE_DELAY + EXODUS_AFTER after it was posted makes
     ///         the chain freezable (`freeze`), whatever landed meanwhile.
     uint256 public constant OVERDUE_SLACK = 10 minutes;
@@ -127,15 +141,19 @@ contract TacitBlocksV2 {
     uint256 public constant MAX_FORCED_LEN = 126_976;
     /// @notice A forced entry's least size, fixed at deployment (at most MAX_FORCED_LEN): every entry a block can take carries a
     ///         spend proof (119 to 123 KB), so a floor well under that costs a real spend nothing and makes each junk entry pay for
-    ///         its bytes, where whoever proves blocks reads up to MAX_FORCED of them a block.
+    ///         its bytes, where whoever proves blocks reads at least MAX_FORCED of them a block.
     uint256 public immutable MIN_FORCED_LEN;
     /// @notice The least ETH (wei, a whole number of value units) a forced entry escrows (`force`): paid to whoever lands the block
-    ///         that takes the entry, so a spend nobody wants to serve still pays the leader that must. Fixed at deployment; zero for none.
+    ///         that takes the entry, so a spend nobody wants to serve still pays the leader that must. The escrow of an entry a block
+    ///         passes over unread is paid to no one and stays in the chain for good (counted in `forcedEscrow`, never distributed): a
+    ///         stalled round costs the entries' poster its escrow, where paying it back to the lander (who may be the poster) would
+    ///         price the stall at nothing. Fixed at deployment; zero for none.
     uint256 public immutable FORCE_FEE;
-    /// @notice The gas a landing spends to carry one forced entry of the largest size (MAX_FORCED_LEN bytes of calldata at 35.4 gas a
-    ///         byte: the EIP-7623 floor's 40 for a nonzero byte, about 37 for the mix of a real landing's lists, less a margin for the
-    ///         zero bytes a payload has): `force` asks for this much gas at the block's base fee, so the escrow follows the price
-    ///         of the work it pays for. A constant, not governed.
+    /// @notice The gas `force` prices an entry's escrow at: what posting a forced spend of the largest size costs its poster (MAX_FORCED_LEN
+    ///         bytes of calldata at 35.4 gas a byte: the EIP-7623 floor's 40 for a nonzero byte, about 37 for a real mix, less a margin for
+    ///         the zero bytes a payload has). A landing carries a forced entry's hash and output lists, not its payload, so this is a policy
+    ///         price (the emergency door costs about what it costs to post, and a junk entry pays for the work it makes a prover do),
+    ///         not a recovery of the landing's gas; it follows the base fee so the price follows the cost of posting. A constant, not governed.
     uint256 internal constant FORCE_FEE_GAS = 4_500_000;
     /// @notice The most `force` asks to escrow however high the base fee goes (0.01 ether, a multiple of UNIT): the emergency door
     ///         is never priced out of reach by a gas spike. At least FORCE_FEE (the constructor checks). A constant, not governed.
@@ -383,6 +401,7 @@ contract TacitBlocksV2 {
     error NotYourTurn();
     error BadPublicValues();
     error BadProof(uint256 verifier);
+    error TooManySpends(uint256 nullifiers);
     error NotOnTop();
     error WrongRelation();
     error BadList(uint8 list);
@@ -537,9 +556,12 @@ contract TacitBlocksV2 {
         tacToken = tac;
         TAC_SALT = tacSalt;
         tacCode = type(SwitchedTac).creationCode;
-        SWITCHED_TAC = address(
+        address switched = address(
             uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), tacSalt, keccak256(type(SwitchedTac).creationCode)))))
         );
+        // `switchTac` tells a chain already switched by `tacToken == SWITCHED_TAC`, so the two must differ
+        if (switched == tac) revert BadToken();
+        SWITCHED_TAC = switched;
         DAI = dai;
         WSTETH = wsteth;
         caps = _packCaps(caps_);
@@ -707,15 +729,23 @@ contract TacitBlocksV2 {
     ///         an unreadable entry for a TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the
     ///         chain). The remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (after `skipWait`, 7, 14 or
     ///         28 days) or the exodus freeze (the fourth pass-over). Minting for pending deposits was refused: it is unbacked supply.
+    ///         No delay stands between governance's call and the switch, and the old TAC is stranded in the chain by it (design: the
+    ///         ops multisig is the one party that can switch, once); it is refused once the chain has frozen (an exodus is paid in the
+    ///         token the chain held when it froze), and the token it makes must be the one at `SWITCHED_TAC` (`BadToken`).
     function switchTac() external onlyGovernance nonReentrant {
-        if (tacToken != TAC) revert Switched();
+        if (tacToken == SWITCHED_TAC) revert Switched();
         // pending TAC counts nothing against any cap, so a supply that covered it would mint what a forger parked there ahead of
         // the switch, and every reclaim of it would pay the new token: the switch waits until none is pending (set the TAC cap to
         // zero, so none is made and any pending goes back at once, then reclaim, then switch)
         if (pendingIn[TAC_ASSET] != 0) revert PendingTac();
+        // never after the freeze: an exodus is paid in the token the chain held when it froze
+        if (frozen) revert Frozen();
         uint256 supply = inChain(TAC_ASSET) * UNIT + totalOwed[TAC_ASSET];
         switchingSupply = supply;
         address token = _newTac();
+        // the token made is the one wallets and the seats contract were told (SWITCHED_TAC commits to the creation code): code kept in
+        // storage by the constructor is trusted only so far as this address says
+        if (token != SWITCHED_TAC) revert BadToken();
         switchingSupply = 0;
         tacToken = token;
         emit TacSwitched(token, supply);
@@ -1007,6 +1037,11 @@ contract TacitBlocksV2 {
             }
         }
         if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
+        // checked ahead of verification: the one list sized by an operator's own off-chain batching choice, not by another list's
+        // own length or MAX_FORCED, so this is the cap that keeps that choice inside what the guest and its proof shapes were sized
+        // and tested for (see MAX_SPENDS)
+        uint256 nSpends = lists.nullifiers.length;
+        if (nSpends > MAX_SPENDS) revert TooManySpends(nSpends);
         (bytes32[18] memory w, uint256 t, uint256 done, uint256 skip, bytes32 capsThen) = _admit(publicValues, backlog);
         // the proofs last: a block that cannot land on these grounds costs no verification
         for (uint256 i; i < VERIFIER_COUNT; ++i) {
@@ -1015,7 +1050,7 @@ contract TacitBlocksV2 {
         }
 
         _checkOutputs(lists.leaves, lists.memos, w[4]);
-        if (_listHash(2, lists.nullifiers.length, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);
+        if (_listHash(2, nSpends, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);
         if (_listHash(3, lists.anchors.length, abi.encodePacked(lists.anchors)) != w[6]) revert BadList(3);
         for (uint256 i; i < lists.anchors.length; ++i) {
             if (!knownRoot[lists.anchors[i]]) revert UnknownAnchor(lists.anchors[i]);
@@ -1099,12 +1134,11 @@ contract TacitBlocksV2 {
             lastSkipped = uint64(block.timestamp);
             emit Skipped(h, queueDone, skip);
         }
-        // the escrow of the entries this block took, to whom its tips go (or to the lander when it names no one)
+        // the escrow of the entries this block took (not of those it passed over, which stays in the chain), to whom its tips go (or to
+        // the lander when it names no one)
         uint256 escrow;
-        if (forcedEscrow != 0) {
-            for (uint256 i = queueDone; i < done; ++i) {
-                escrow += forcedFee(i);
-            }
+        for (uint256 i = queueDone + skip; i < done; ++i) {
+            escrow += forcedFee(i);
         }
         queueDone = uint64(done);
         height = h;
@@ -1216,8 +1250,10 @@ contract TacitBlocksV2 {
         if (block.timestamp < uint256(lastLanded) + WINDOW) {
             backlog = backlogged();
             if (!backlog) {
-                // `turn()` by a staticcall: no answer (the call writes, or fails) checks nothing. It is given 40,000 gas, over three times
-                // the most a read needs (11,309 cold, measured), because a write under a staticcall (Seats keeping an epoch's seed) halts it
+                // `turn()` by a staticcall: no answer (the call writes, or fails) checks nothing. It is given 40,000 gas, about 15 percent
+                // over the most a read needs (34.9k for 40 seats with a change pending, every slot cold, measured on forge 1.10.1; 11.3k in the
+                // plain case),
+                // because a write under a staticcall (Seats keeping an epoch's seed) halts it
                 // and burns all the gas it was given: with `gas()` a transaction that called `check` would lose nearly all of its own
                 address turns = address(TURNS);
                 address lead;
