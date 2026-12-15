@@ -11,8 +11,22 @@
 //! the vin scan (fail-closed), and it onboards nothing. See `cxfer_core::gate_scan` for the state and the folds, which are
 //! natively tested (differentially against the v1 folds); this file is only the SP1 wiring around them.
 //!
+//! COST BOUNDS NOT YET MEASURED (to settle before `RELAY_VKEY` is frozen). This guest has not been built or benchmarked on SP1.
+//! Two costs are bounded only by what Bitcoin and the wire format allow, not by a rule in the guest:
+//!   * one Bitcoin block is one indivisible unit of the proof (a batch cannot end mid-block), and every `0x39` in it re-verifies
+//!     its kernel and one aggregated range proof over up to 8 outputs (the format allows 1, 2, 4 or 8). A block filled with
+//!     8-output `0x39` transfers is the worst case for cycles and memory;
+//!   * the live UTXO set is handed in whole every cycle, kept sorted (an `O(n)` insert per new note) and hashed into the
+//!     digest, so cost grows with the number of live notes, and `0x39` can create up to 7 more per transaction.
+//! The guest deliberately adds no rule to cap either: a `0x39` it refuses is skipped, which retires its inputs (they are
+//! already nullified by the vin scan) and strands the notes of an honest sender. Zero-value outputs in particular are a normal
+//! change output. Before freezing, benchmark the densest block of valid 8-output `0x39` transfers against the prover's
+//! memory and cycle limits, and a live set at the size the pool is expected to reach; the gate's `MAX_LANE_STALE` is the
+//! liveness budget a stalled proof would burn. If the numbers do not fit, the fix is a protocol-level change (an output cap
+//! or an indexed live-set tree), made before the freeze and not by silently skipping transfers.
+//!
 //! WITNESS STREAM (the host/assembler must emit exactly this order; it is the v1 reflection stream minus every v1 lane):
-//!   u64 gate_chain_id, [u8;20] gate_address        -> chainBinding = keccak(be32(chainid) || gate), derived not witnessed
+//!   u64 gate_chain_id, Vec<u8> gate_address (read as 20 fixed bytes: any other length aborts) -> chainBinding = keccak(be32(chainid) || gate), derived not witnessed
 //!   resume state: r32 pool_root, u64 note_count, r32 spent_root, u64 spent_count, u32 n_live then n_live x
 //!                 (r32 key, r32 commitment_hash, r32 asset, r32 auth_key, u8 bound), r32 burn_root, u64 burn_count,
 //!                 u64 height, r32 eth_refl_digest, r32 eth_sync_committee, r32 consumed_crossout_root,
