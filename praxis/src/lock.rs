@@ -253,6 +253,28 @@ pub fn lock_point(h: &Header, shares: &[(Maker, Share)]) -> Option<[u8; 33]> {
     sum.to_affine().to_encoded_point(true).as_bytes().try_into().ok()
 }
 
+/// The BIP-341 output key (x-only, no script tree) of the lock whose internal point is `point`: the key its Bitcoin output
+/// pays (`OP_1 PUSH32 <key>`) and `PraxisPool` lists (`outputKeyOf`). None if the tweak is not a scalar.
+pub fn output_key(point: &[u8; 33]) -> Option<[u8; 32]> {
+    let pk = PublicKey::from_sec1_bytes(point).ok()?;
+    // the key signs for the point with an even y: negate an odd one
+    let even = if point[0] == 3 { -pk.to_projective() } else { pk.to_projective() };
+    let tweak = Sha256::digest(b"TapTweak");
+    let t: [u8; 32] = Sha256::new().chain_update(tweak).chain_update(tweak).chain_update(&point[1..]).finalize().into();
+    let t = Option::<Scalar>::from(Scalar::from_repr(t.into()))?;
+    let q = (even + ProjectivePoint::GENERATOR * t).to_affine().to_encoded_point(true);
+    q.as_bytes()[1..33].try_into().ok()
+}
+
+/// Whether the shares that were opened add up to the lock the pool listed: their points' output key must be `expected`
+/// (`PraxisPool.outputKeyOf(seed)`, which is what the lock's Bitcoin output pays). Every proof of a lock opens every file of
+/// its statement, a substituted one included, and a share's own signature is by its own scalar, so nothing in a file or its
+/// `.share` record binds it to the maker's share the pool lists; this is the check that does.
+pub fn check_output_key(point: &[u8; 33], expected: &[u8; 32]) -> Result<(), String> {
+    if output_key(point).as_ref() == Some(expected) { return Ok(()); }
+    Err("the opened shares do not add up to the lock's output key: a lock file or its .share record is not the one the pool lists. The key is not written".into())
+}
+
 /// The lock's INTERNAL private key, the sum of the shares' scalars: the caller writes it out and then `zeroize`s it.
 /// It is the key of `lock_point`, not of the lock's address. The lock pays a taproot output whose key is the BIP-341
 /// tweak of that point with no script tree, so to spend it a redeemer applies BIP-341 first: if the point's y is odd,

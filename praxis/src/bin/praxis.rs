@@ -5,8 +5,9 @@
 //!       Ethereum account that will send the share to the pool, which the signature names. --pool-header is what
 //!       `praxis-gate.mjs pool-header` prints (0x and hex, or a file holding it): the share is refused before any
 //!       encrypting if the seed's statement does not encode to that header, which the pool would refuse after it
-//!   praxis open [--wait | --wait-proof] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
-//!       opens every share with one proof and writes the lock's private key to a.lock.key; --wait-proof reads the
+//!   praxis open --output-key <64 hex> [--wait | --wait-proof] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
+//!       opens every share with one proof and writes the lock's private key to a.lock.key, only if the shares add up to
+//!       --output-key, the lock's Bitcoin output key as the pool lists it (`outputKeyOf(seed)`); --wait-proof reads the
 //!       locks first and then waits for the proof files
 //!   praxis pay-script <account: 40 hex> [<reference: 64 hex>]
 //!       prints the OP_RETURN script (hex) a deposit into a PraxisPool carries, naming the account the pool mints to;
@@ -27,7 +28,7 @@ use zeroize::Zeroize;
 use tacit_praxis::enc::Builder;
 use tacit_praxis::file::read;
 use tacit_praxis::g16_bls::{encode, p_big};
-use tacit_praxis::lock::{check_pool_header, check_statement, header, lock_point, lock_secret, make_seed_to, make_to, open, open_seed, Share, TABLE4};
+use tacit_praxis::lock::{check_output_key, check_pool_header, check_statement, header, lock_point, lock_secret, make_seed_to, make_to, open, open_seed, Share, TABLE4};
 use tacit_praxis::sp1::{proof_from_export, public_from_json, vk_from_export};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -162,7 +163,10 @@ fn open_all(args: &[String]) -> Result<()> {
     // rename), so the read overlaps the proving
     let wait = args.iter().any(|a| a == "--wait");
     let wait_proof = args.iter().any(|a| a == "--wait-proof");
-    let args: Vec<String> = args.iter().filter(|a| *a != "--wait" && *a != "--wait-proof").cloned().collect();
+    // the lock's output key, from the pool (`outputKeyOf(seed)`) and never from the files: what the shares must add up to
+    let at = args.iter().position(|a| a == "--output-key").ok_or("open needs --output-key <64 hex>: the lock's output key as the pool lists it")?;
+    let output_key = unhex::<32>(args.get(at + 1).ok_or("--output-key takes 64 hex characters")?)?;
+    let args: Vec<String> = args.iter().enumerate().filter(|(i, a)| *a != "--wait" && *a != "--wait-proof" && *i != at && *i != at + 1).map(|(_, a)| a.clone()).collect();
     let [export, proof_json, locks @ ..] = &args[..] else { return Err("open takes an export file, a proof file and lock files".into()) };
     if locks.is_empty() { return Err("no lock files".into()); }
     let mut read_first = Vec::new();
@@ -203,6 +207,7 @@ fn open_all(args: &[String]) -> Result<()> {
         shares.push((maker, share));
     }
     let point = lock_point(&first.expect("at least one lock"), &shares).ok_or("a share does not verify")?;
+    check_output_key(&point, &output_key)?;
     let out = format!("{}.key", locks[0]);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
