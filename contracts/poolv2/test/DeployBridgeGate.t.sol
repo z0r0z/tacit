@@ -279,8 +279,8 @@ contract DeployBridgeGateTest is Test {
     /// Values printed by cxfer-core's `GateScan::genesis_at(height).digest()` (the same functions, run natively): the script's recomputation
     /// from the genesis state's fixed roots must give the same words.
     function test_theGenesisDigestMatchesTheRustTool() public view {
-        assertEq(script.genesisDigestAt(880000), bytes32(hex"ac4fbd90211b8e89c0ffc51e6e810d074e26be86abf7059564240d4b840e8f3d"));
-        assertEq(script.genesisDigestAt(0), bytes32(hex"8c31c0295e019386360670a6aacc36ef897b90d1eeee781544a7dcb07c350343"));
+        assertEq(script.genesisDigestAt(880000), bytes32(hex"1e555449f02fda88d02b6d1f79e69eea0f2dbdb3416310f69da1ef6c60f593c0"));
+        assertEq(script.genesisDigestAt(0), bytes32(hex"6d9156810e88f0c2955b6beb15b2be6ea50e9a9fa76c724ab926941e84c37f73"));
     }
 
     function test_aDigestForAnotherHeightOrNoneIsRefused() public {

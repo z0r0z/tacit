@@ -72,13 +72,13 @@ contract DeployBridgeGate is Script {
     bytes32 internal constant ERC1967_IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     /// GateScan::genesis().digest() is keccak256(GENESIS_HEAD ‖ uint256(height) ‖ GENESIS_TAIL): everything but the Bitcoin start height is a
     /// constant of the genesis state (an empty note tree, the sentinel-seeded spent, burn and consumed sets, an empty live set, no Ethereum
-    /// chaining values). HEAD is the domain tag "tacit-gate-scan-v1", the empty-tree root, note count 0, the empty spent-set root, spent count 1,
+    /// chaining values). HEAD is the domain tag "tacit-gate-scan-v2", the empty-tree root, note count 0, the empty spent-set root, spent count 1,
     /// the empty-tree root, live count 0, the sentinel burn-set root and burn count 1. TAIL is two zero words (the Ethereum digest and sync
-    /// committee), the empty consumed-cross-out root and its count 1. Checked against the Rust tool's output in DeployBridgeGate.t.sol.
+    /// committee), the empty consumed-cross-out root and its count 1, then the last finalized Ethereum slot (a zero word at genesis). Checked against the Rust tool's output in DeployBridgeGate.t.sol.
     bytes internal constant GENESIS_HEAD =
-        hex"74616369742d676174652d7363616e2d763127ae5ba08d7291c96c8cbddcc148bf48a6d68c7974b94356f53754ef6171d75700000000000000000000000000000000000000000000000000000000000000005f3e94ca833807f1196d5ebe6d8f764b8dbc4edd0f473ff628fb4fd9abd17eb0000000000000000000000000000000000000000000000000000000000000000127ae5ba08d7291c96c8cbddcc148bf48a6d68c7974b94356f53754ef6171d7570000000000000000000000000000000000000000000000000000000000000000ae277ba2588457dbaf81ba23ca8cf28373074420e4dccce0fde1eeeb901fc2410000000000000000000000000000000000000000000000000000000000000001";
+        hex"74616369742d676174652d7363616e2d763227ae5ba08d7291c96c8cbddcc148bf48a6d68c7974b94356f53754ef6171d75700000000000000000000000000000000000000000000000000000000000000005f3e94ca833807f1196d5ebe6d8f764b8dbc4edd0f473ff628fb4fd9abd17eb0000000000000000000000000000000000000000000000000000000000000000127ae5ba08d7291c96c8cbddcc148bf48a6d68c7974b94356f53754ef6171d7570000000000000000000000000000000000000000000000000000000000000000ae277ba2588457dbaf81ba23ca8cf28373074420e4dccce0fde1eeeb901fc2410000000000000000000000000000000000000000000000000000000000000001";
     bytes internal constant GENESIS_TAIL =
-        hex"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005f3e94ca833807f1196d5ebe6d8f764b8dbc4edd0f473ff628fb4fd9abd17eb00000000000000000000000000000000000000000000000000000000000000001";
+        hex"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005f3e94ca833807f1196d5ebe6d8f764b8dbc4edd0f473ff628fb4fd9abd17eb000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000";
     uint256 internal constant MOCK_CHAIN_LENGTH = 400; // blocks in the mock relay (the gate needs the anchor plus CONFIRMATIONS and lag headroom)
 
     /// Where the pins are read from (virtual so a test can stand in values of its own).
