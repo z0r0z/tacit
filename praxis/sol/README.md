@@ -24,18 +24,18 @@ One token over many locks of one size: `size` satoshis' worth redeems against an
 `txBTC2` is one of Tacit's canonical ERC-20s, issued by `CanonicalAssetFactory` with the pool as its only minter: 18 decimals, 1e10 units to a satoshi, as for `tacBTC`. The factory is `0x0000000042c2D57499Df64BAF81bfA2C6E100535` on mainnet and `0x00000000dF5b1e2237F59C52B9954467aCd5059c` on Sepolia: different addresses, the same code.
 
 1. The makers, fixed at deploy, each `share` into a lock; the last share (or anyone) `list`s it: the pool reserves the lock.
-2. Pay a listed lock `size` satoshis or more, and in the same transaction one OP_RETURN naming the Ethereum account to mint to: `6a`, a push of 26 bytes, `PXMINT`, the 20-byte account (58 bytes with a 32-byte reference after it, which the pool stores for an integrator).
+2. Pay a listed lock exactly `size` satoshis (any other amount mints nothing), and in the same transaction one OP_RETURN naming the Ethereum account to mint to: `6a`, a push of 26 bytes, `PXMINT`, the 20-byte account (58 bytes with a 32-byte reference after it, which the pool stores for an integrator).
 3. Anyone sends the payment's proof to `deposit`; the payment's value is minted to the account its OP_RETURN names, whoever sends the proof. A payment with no such OP_RETURN, or two, mints nothing.
-4. `redeem(outputKey, redeemKey)` burns everything the lock minted and records your Bitcoin key on it, no sooner than `REDEEM_WAIT` (3 days) after its last deposit.
+4. `redeem(outputKey, redeemKey)` burns the one lockful the lock minted and records your Bitcoin key on it, no sooner than `REDEEM_WAIT` (3 days) after its deposit.
 
-Every payment shown mints, so two payments to one lock both mint, and a payer who races another to a lock takes nothing from them. A lock that minted more than once is redeemed by burning all of it. See `../DESIGN-open-listing.md` and the design note on pay-first.
+A lock takes one payment. A second payment to a lock that already minted (or to one that was redeemed) mints nothing: `deposit` reverts `AlreadyPaid`, and the coin goes to whoever redeems the lock. If two payments to one fresh lock race, the one shown first mints and the other is lost. So a wallet reads Bitcoin before paying and never pays a lock that already has a payment, in a block or in the mempool, and chooses among the free locks at random. See `../DESIGN-open-listing.md` and the design note on pay-first.
 
 Limits:
 
 - Redeeming records a key. No program opens a lock for it yet, and locks made before there is one are not tied to it.
 - Pay before `listClose`, and show the payment as soon as it is deep enough, at latest `DEPOSIT_GRACE` after `listClose`. Past some 1,500 headers its proof no longer fits one transaction, and the payment then mints nothing.
-- Pay only a lock nothing was paid to. A payment shown after the lock was redeemed mints nothing and goes to the redeemer.
-- At most `perDay` deposits mint in any 24 hours. Anyone's real deposits can fill that, at their own cost, and delay others by up to a day.
+- Pay only a lock nothing was paid to, and exactly `size`. A payment shown after the lock was redeemed mints nothing and goes to the redeemer.
+- At most `perDay` deposits mint in any 24 hours, each exactly `size`, so at most `perDay * size` satoshis in a day. Whoever pays `size` to each of `perDay` different listed locks fills a day, at their own cost, and could shut out a late payer by keeping that up through `DEPOSIT_GRACE`: show a payment long before it ends.
 - The makers are trusted as in `../DESIGN-open-listing.md` section 4: one forgot its share, and every ciphertext opens.
 - The signet relay does not check signet's block signature. It is for testing.
 

@@ -1,5 +1,5 @@
 //! The Bitcoin side of a deposit into `PraxisPool`: the outputs of the payment transaction. A payment pays the lock
-//! (`OP_1 PUSH32 <output key>`, `size` satoshis or more) and carries, in the same transaction, one OP_RETURN that names
+//! (`OP_1 PUSH32 <output key>`, exactly `size` satoshis) and carries, in the same transaction, one OP_RETURN that names
 //! who the pool mints to. `PraxisLocks.show` reads the same bytes: `sol/test/PraxisPool.t.sol` pins the vectors below.
 //!
 //! The OP_RETURN script is `6a`, one direct push of 26 or 58 bytes, `PXMINT`, the 20 bytes of the Ethereum account

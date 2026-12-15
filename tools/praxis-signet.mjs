@@ -8,9 +8,9 @@
 //         contract, for a lock that is to carry no claim.
 //         with --pool <PraxisPool> --account <the Ethereum account to mint to> [--ref <32 bytes>] [--rpc <url>]: a deposit.
 //         Nothing is booked: the payment carries an OP_RETURN naming --account (and --ref), which is what the pool mints
-//         to. It pays only a listed lock nothing has been paid to, before the pool's listClose, with the pool's size or
-//         more. Show the payment promptly (pool-deposit): every payment shown mints, and a lock is not redeemable
-//         until REDEEM_WAIT after its last deposit.
+//         to. It pays only a listed lock nothing has been paid to, before the pool's listClose, exactly the pool's size.
+//         Show the payment promptly (pool-deposit): a lock takes one payment, and is not redeemable until REDEEM_WAIT
+//         after its deposit.
 //   spend <share file> <key file> [--send]     spend the lock back with the opened key
 //   broadcast <hex file> [--send]               send a transaction made elsewhere (a PQSB spend)
 //
