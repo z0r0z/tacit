@@ -684,6 +684,43 @@ function checkTypedAddress(raw) {
   const body = raw.slice(2);
   if (body !== body.toLowerCase() && body !== body.toUpperCase() && checksumAddress(raw) !== `0x${body}`) throw new Error('That Ethereum address has a bad checksum: a character was mistyped. Nothing was sent.');
 }
+// Gas link (ERC-5564 H5, as in the ephemeral snap 0.8.1). A fresh account (a one-time stealth address) holds no ETH of its own: whoever sent it
+// the ETH for gas is public, and the deposit or forced entry it sends ties that sender to it. Checked only for an account the page names fresh
+// (`options.oneTime`, else `cfg.oneTime(who)`). Where the network logs plain ETH transfers (EIP-7708, from block `cfg.ethTransferLogsFrom`) the
+// senders are read, and the send is refused when one is a wallet tied to the user (`cfg.linked()`: [{ address, why }]) or has an ERC-6538
+// meta-address (scheme 1 or 3); a read that fails refuses too. Where it does not, the user is told before confirming. Returns the warnings.
+const SYSTEM_ADDRESS = '0xfffffffffffffffffffffffffffffffffffffffe';
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const GAS_UNSEEN = 'This network does not log plain ETH transfers yet, so this page cannot see where the ETH for gas on this one-time address came from. If it came from a wallet tied to you, this transaction links the two.';
+async function gasSources(who) {
+  if (cfg.ethTransferLogsFrom == null) return { read: 'unavailable', from: [] };
+  try {
+    const logs = await cfg.getLogs({ address: SYSTEM_ADDRESS, topics: [TRANSFER_TOPIC, null, `0x${addr(who)}`], fromBlock: hex(BigInt(cfg.ethTransferLogsFrom).toString(16)), toBlock: 'latest' });
+    const from = [...new Set(logs.filter((l) => String(l?.address).toLowerCase() === SYSTEM_ADDRESS && l.topics?.length === 3 && String(l.topics[0]).toLowerCase() === TRANSFER_TOPIC).map((l) => `0x${strip(l.topics[1]).slice(24).toLowerCase()}`))];
+    const registered = [];
+    for (const a of from) for (const scheme of [1, 3]) if (readWord(await read(configuredContracts().registry, `0x${SEL.registryMeta}${addr(a)}${word(scheme)}`), 1) > 0n) { registered.push(a); break; }
+    return { read: 'ok', from, registered };
+  } catch { return { read: 'failed', from: [] }; }
+}
+function gasLinkChecks(ev, linked) {
+  if (ev.read === 'failed') return [{ level: 'block', text: 'Could not read where the ETH for gas on this one-time address came from. Nothing was sent, try again.' }];
+  if (ev.read === 'unavailable') return [{ level: 'warn', text: GAS_UNSEEN }];
+  for (const g of ev.from) {
+    const hit = linked.find((l) => strip(l.address).toLowerCase() === strip(g));
+    if (hit) return [{ level: 'block', text: `The ETH for gas on this one-time address came from ${hit.why} (${g}). Sending from it links the two. Nothing was sent.` }];
+    if (ev.registered.includes(g)) return [{ level: 'block', text: `The ETH for gas on this one-time address came from ${g}, which has a stealth meta-address in the ERC-6538 registry. Sending from it links the two. Nothing was sent.` }];
+  }
+  return [];
+}
+async function checkGasLink(options = {}) {
+  if (options.oneTime === false || (options.oneTime == null && typeof cfg.oneTime !== 'function')) return [];
+  const who = owner();
+  if (!(options.oneTime ?? (await cfg.oneTime(who)))) return [];
+  const checks = gasLinkChecks(await gasSources(who), (typeof cfg.linked === 'function' ? await cfg.linked() : null) || []);
+  const stop = checks.find((x) => x.level === 'block');
+  if (stop) throw said(stop.text, { gasLink: true });
+  return checks.map((x) => x.text);
+}
 // What the user is shown before anything is proven or sent: the amount, the node's fee, and where it goes. `options.confirm` answers.
 async function confirmSpend(options, info) {
   if (typeof options.confirm !== 'function') return;
@@ -721,7 +758,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
-  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the v2 zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined });
+  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the v2 zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined, gasLink: options.gasLink?.length ? options.gasLink : undefined });
   const refund = refundAddress();
   const spent = wallet.deposit(terms, shares, value, fee, refund);
   return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind };
@@ -729,7 +766,8 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
 async function deposit(wallet, asset, amount, options = {}) {
   options.onStage?.('sending', { asset, amount: String(amount), kind: 'deposit' });
   const who = owner();
-  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), Number(asset) === 4 ? options.kind : null, options);
+  const gasLink = await checkGasLink(options);
+  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), Number(asset) === 4 ? options.kind : null, { ...options, gasLink });
   saveCounters(wallet, wallet.shortAddress());
   const info = await initWallet();
   const c = configuredContracts(), body = built.spent.body();
@@ -850,9 +888,13 @@ async function reclaim(wallet, id) {
   const data = `0x${SEL.reclaim}${strip(r.asset)}${word(r.shares)}${word(r.amount)}${strip(r.body)}${addr(r.refund)}`;
   return { txHash: await sendTx({ to: c.chain, data, value: 0n, label: 'Reclaim a v2 deposit' }) };
 }
-async function force(wallet, payload, { confirmAnyway, refusal } = {}) {
+async function force(wallet, payload, options = {}) {
+  const { confirmAnyway, refusal } = options;
   const p = bytes(payload);
   checkForcedFits(p);
+  // H5 gas link: a fresh one-time address whose gas ETH came from a linked wallet is refused, an unreadable source is warned about
+  const gasLink = await checkGasLink(options);
+  if (gasLink.length) await confirmSpend(options, { kind: 'force', gasLink });
   const checkInputs = () => {
     if (scannedSpend(wallet, p)) throw new Error('The wallet verified that an input was already spent. No transaction was sent.');
   };
@@ -978,7 +1020,7 @@ function adapter(root) {
     clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
     pendingIncoming: async () => pendingIncoming(await use()),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
-    force: async (payload, options) => force(await use(), payload, options),
+    force: async (payload, options = {}) => force(await use(), payload, options),
     reclaim: async (id) => reclaim(await use(), id),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
@@ -994,7 +1036,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, checkGasLink, gasLinkChecks, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   return { forRoot(root) { const k = keyOf(root); if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };
