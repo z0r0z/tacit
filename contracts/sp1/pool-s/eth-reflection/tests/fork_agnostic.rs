@@ -339,6 +339,34 @@ fn the_resumed_store_is_bound_to_a_next_none_bootstrap_and_the_head_must_advance
     assert!(advance_light_client(&pins, proof_inputs(f, st, genesis(&pins), Forks::default())).is_err());
 }
 
+#[test]
+fn the_auxiliary_store_fields_the_prover_sends_are_not_read() {
+    let pins = sepolia();
+    let run = |st: LightClientStore<Spec>| {
+        advance_light_client(&pins, proof_inputs(finality("sepolia_finality_update"), st, genesis(&pins), Forks::default()))
+            .expect("a store that differs only in auxiliary fields verifies the same")
+            .0
+    };
+    let clean = run(store(committee("sepolia_committee_p1440"), 1440 * 8192));
+    // the same resumed store with every auxiliary field set to something hostile
+    let mut hostile = store(committee("sepolia_committee_p1440"), 1440 * 8192);
+    hostile.previous_max_active_participants = u64::MAX;
+    hostile.current_max_active_participants = u64::MAX;
+    if let LightClientHeader::Bellatrix(h) = &mut hostile.optimistic_header {
+        h.beacon.slot = u64::MAX / 2;
+    }
+    let out = run(hostile);
+    assert_eq!(out.head, clean.head);
+    assert_eq!(out.prev_head, clean.prev_head);
+    assert_eq!(out.prev_sync_committee_hash, clean.prev_sync_committee_hash);
+    assert_eq!(out.sync_committee_hash, clean.sync_committee_hash);
+    // nothing the prover put in those fields survives into the result
+    assert_eq!(out.store.previous_max_active_participants, 0);
+    assert_eq!(out.store.current_max_active_participants, clean.store.current_max_active_participants);
+    assert_eq!(out.store.optimistic_header.beacon().slot, clean.store.optimistic_header.beacon().slot);
+    assert!(out.store.next_sync_committee.is_none());
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Storage proofs on POST-fork state. The guest proves a cross-out by (1) verifying a finalized `gloas` light-client header,
 // (2) taking the execution state root from the supplied execution header (checked against the committed block hash), and

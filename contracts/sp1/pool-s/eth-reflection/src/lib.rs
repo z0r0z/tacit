@@ -216,14 +216,36 @@ pub struct LcStep {
 /// storage proof would then be checked against the attacker's root. Requiring `>` forces `finalized_header` to have been
 /// REPLACED by a header the finality update authenticated against the resumed committee. The cost is a liveness one only:
 /// a run that lands on an already-finalized slot must retry with a fresher finality update.
+///
+/// NEVER CALL THIS WITHOUT [`exec_state_root`] ON THE RETURNED `store.finalized_header`. During the two or so epochs around the
+/// `gloas` activation this function alone is not enough to say the finalized header is the one the committee signed over:
+/// a `gloas`-shaped finality update may verify against a header of the earlier (`fulu`) shape. What closes that is
+/// `exec_state_root`: for a `gloas` header it requires the supplied execution header to hash to the committed
+/// `execution_block_hash` before it yields a state root. A caller that read the state root any other way would not have
+/// that check.
 pub fn advance_light_client(pins: &ChainPins, proof: ProofInputs) -> Result<(LcStep, Vec<ContractStorage>), String> {
-    let ProofInputs { updates, finality_update, expected_current_slot, mut store, genesis_root, forks: _prover_forks, contract_storage } = proof;
+    let ProofInputs { updates, finality_update, expected_current_slot, store, genesis_root, forks: _prover_forks, contract_storage } = proof;
     if genesis_root.0 != pins.genesis_validators_root {
         return Err("eth-reflection: wrong genesis_validators_root (chain pin)".into());
     }
     if store.next_sync_committee.is_some() {
         return Err("eth-reflection: resumed store must be a next=None bootstrap (a pre-set next_sync_committee admits a forged period+1 chain)".into());
     }
+    // Rebuild the store from the only two fields the verification rests on and zero every other one, exactly as helios's own
+    // `apply_bootstrap` initialises it. The rest of what the prover sent (`optimistic_header`, both max-participant counters,
+    // `best_valid_update`) is state a later helios release could start to read (a force update, a participation-based
+    // safety threshold); a prover must not get to choose it. `finalized_header` is kept as sent: its slot picks the signing
+    // period the updates verify in, and it is replaced by a header the finality update authenticated (strict advance below).
+    let LightClientStore { finalized_header, current_sync_committee, .. } = store;
+    let mut store = LightClientStore {
+        optimistic_header: finalized_header.clone(),
+        finalized_header,
+        current_sync_committee,
+        next_sync_committee: None,
+        previous_max_active_participants: 0,
+        current_max_active_participants: 0,
+        best_valid_update: None,
+    };
     let prev_head = store.finalized_header.beacon().slot;
     let prev_sync_committee_hash: B256 = store.current_sync_committee.tree_hash_root();
     let mut verifier = EraVerifier::new(pins);
