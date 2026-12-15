@@ -63,7 +63,10 @@ pub fn main() {
     // the header read below must be one the committee signed for, never the anchor's own
     let head = store.finalized_header.beacon().slot;
     assert!(head > chain::ANCHOR_SLOT, "the finalized head did not move past the anchor");
-    assert!(head % 32 == 0, "the finalized head is not a checkpoint");
+    // The head need not sit on an epoch boundary: the finalized checkpoint names the latest block at or before the
+    // boundary slot, so when that slot was missed the finalized header is at a lower slot and is as final. What
+    // authenticates it is the committee's signature and the finality branch the light client verified, not its slot's
+    // alignment, and `header_format_fits` reads the header's own slot.
 
     // 2–3. the burn in that state and the redeemer's signature
     let root = state_root(&store.finalized_header, input.execution_header.as_ref());
