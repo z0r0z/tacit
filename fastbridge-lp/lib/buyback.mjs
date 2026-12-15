@@ -54,10 +54,12 @@ export function planBuyback({ owed, ethFree, targetEth, aboveTarget, dayRouted =
 
 // The TAC bought with the provider's ETH. The contract's ETH is one pot: at each buy (in order), the provider's part of it is what it sent and has not yet been
 // counted spent, over the contract's ETH just before the buy (`balanceBefore(ev)` -> wei, read at the block before). Its share of the buy's ETH, and of the TAC, follow.
-export async function attributeBuys({ events, pending, balanceBefore }) {
-  let p = BigInt(pending), tac = 0n, used = 0n;
+export async function attributeBuys({ events, pending, deposits = [], balanceBefore }) {
+  let p = BigInt(pending), tac = 0n, used = 0n, i = 0;
   for (const ev of events) {
-    if (p <= 0n) break;
+    // The denominator is the previous block's balance. Include exactly the deposits it can contain.
+    while (i < deposits.length && deposits[i].block < ev.block) p += BigInt(deposits[i++].amount) * 10n ** 10n;
+    if (p <= 0n) continue;
     const ethIn = BigInt(ev.ethIn), tacOut = BigInt(ev.tacOut);
     if (ethIn <= 0n) continue;
     let bal = null;

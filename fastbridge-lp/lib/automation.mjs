@@ -4,7 +4,7 @@
 // and the sends; nothing here holds a key.
 //
 //   const a = makeAutomation({ cfg, kv, rate, fwd, rev, fwdQuote, revQuote, ethFree, ethNotes, btcSats, txFee, relayFee, quiet, gate, merge, sendBuyback,
-//                              readBought, balanceAt, recycler, feeAtMin, now, log, alert })
+//                              depositBlock, readBought, balanceAt, recycler, feeAtMin, now, log, alert })
 //   await a.tick()      a.skew()      a.info() -> the fields /info adds
 
 import { emptyStats, addSwap, addVolume, addCost, sampleCapacity, forwardEntry, reverseEntry, statsView, satsToEth, ethToSats } from './stats.mjs';
@@ -17,7 +17,7 @@ const big = (v) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 const err = (e) => String((e && e.message) || e).slice(0, 200);
 
 export function makeAutomation({ cfg, kv, rate, fwd, rev = null, fwdQuote, revQuote = async () => null, ethFree, ethNotes = async () => [], btcSats = async () => null, txFee, relayFee = async () => 0n,
-  quiet = async () => false, gate = (fn) => fn(), merge = null, sendBuyback = null, readBought = null, balanceAt = null, recycler = null, feeAtMin = {}, now = () => Math.floor(Date.now() / 1000), log = () => {}, alert = () => {} }) {
+  quiet = async () => false, gate = (fn) => fn(), merge = null, sendBuyback = null, depositBlock = null, readBought = null, balanceAt = null, recycler = null, feeAtMin = {}, now = () => Math.floor(Date.now() / 1000), log = () => {}, alert = () => {} }) {
   let st = null, cur = { skewBps: 0, above: false, eth: null, sats: null, notes: null, at: 0 };
   const due = new Map(), saidAt = new Map();
   const every = (k, secs) => { const t = now(); if (t - (due.get(k) ?? -Infinity) < secs) return false; due.set(k, t); return true; };
@@ -154,8 +154,9 @@ export function makeAutomation({ cfg, kv, rate, fwd, rev = null, fwdQuote, revQu
   }
   function record({ amount, fee, txHash, block = null }, r) {
     const b = st.buyback, got = amount > fee ? amount - fee : 0n;
-    // the buys counted as the provider's start after its first send reached the contract
-    if (b.fromBlock == null && Number.isInteger(block)) b.fromBlock = block;
+    // Keep unscanned deposits separate. A spent note alone cannot date a contribution.
+    if (block != null || txHash) (b.deposits ||= []).push({ block, tx: txHash, amount: String(got) });
+    else b.undatedEth = String(big(b.undatedEth) + got);
     st.owedEth = String(big(st.owedEth) > amount ? big(st.owedEth) - amount : 0n);
     if (fee > 0n) { st.networkCostEth = String(big(st.networkCostEth) + fee); }
     b.routedEth = String(big(b.routedEth) + got); b.feesEth = String(big(b.feesEth) + fee); b.sends += 1; b.dayRouted = String(big(b.dayRouted) + amount);
@@ -166,20 +167,33 @@ export function makeAutomation({ cfg, kv, rate, fwd, rev = null, fwdQuote, revQu
 
   // the TAC the contract bought, the provider's share of each buy, from its Bought events after the provider's first send
   async function scanBuys() {
-    const b = st.buyback, retry = b.scanRetry;
-    const pending = retry ? big(retry.pending) : big(b.routedEth) - big(b.attributed);
-    if (!readBought || !balanceAt || !b.sends || pending <= 0n || b.fromBlock == null) return;
+    const b = st.buyback, retry = b.scanRetry, deposits = b.deposits || [];
+    if (!readBought || !balanceAt || !b.sends) return;
+    // Only the opening balance belongs to the whole range. Resolve receipts after
+    // saving the send, so a failed read can never cause a second transfer.
+    const pending = retry ? big(retry.pending) : big(b.routedEth) - big(b.attributed) - big(b.undatedEth)
+      - deposits.reduce((sum, d) => sum + big(d.amount), 0n);
+    if (pending <= 0n && !deposits.length) return;
+    for (const d of deposits) {
+      const block = d.block ?? await depositBlock(d.tx);
+      if (!Number.isSafeInteger(block) || block <= 0) throw new Error('buyback deposit receipt unavailable');
+      d.block = block;
+    }
+    deposits.sort((a, b) => a.block - b.block);
+    if (b.fromBlock == null && deposits.length) b.fromBlock = deposits[0].block + 1;
+    if (b.fromBlock == null) return;
     const got = await readBought(b.fromBlock);
     if (!got || (retry && got.toBlock < retry.through)) return;
     // Commit a whole range once. A deposit made while retrying belongs to a later range.
     const through = retry ? retry.through : got.toBlock;
     const events = retry ? got.events?.filter((e) => e.block <= through) : got.events;
-    const res = events && await attributeBuys({ events, pending: pending * 10n ** 10n, balanceBefore: (ev) => balanceAt(ev.block - 1) });
+    const res = events && await attributeBuys({ events, pending: pending * 10n ** 10n, deposits, balanceBefore: (ev) => balanceAt(ev.block - 1) });
     if (!res || res.incomplete) {
       b.scanRetry = { through, pending: String(pending) };
       throw new Error(res ? 'historical balance unavailable' : 'buyback events unavailable');
     }
     delete b.scanRetry;
+    b.deposits = deposits.filter(d => d.block > through);
     b.tacBought = String(big(b.tacBought) + res.tac);
     b.attributed = String(big(b.attributed) + res.used / 10n ** 10n);
     b.fromBlock = through + 1;
