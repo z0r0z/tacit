@@ -9,10 +9,11 @@ import {FlagVerifier} from "./PoolV2Mocks.sol";
 import {BridgeGate} from "../src/BridgeGate.sol";
 import {DeployPoolV2} from "../script/DeployPoolV2.s.sol";
 import {DeployBridgeGate} from "../script/DeployBridgeGate.s.sol";
-import {MockSP1, MockGateRelay} from "./BridgeGateMocks.sol";
+import {SmokeSP1, MockGateRelay} from "./BridgeGateMocks.sol";
+import {SmokePins} from "./SmokePins.sol";
 
 /// The gate script with the deployer, tag, pool and optional variables supplied by the test (not the shared process environment).
-contract ForkGateScript is DeployBridgeGate {
+contract ForkGateScript is SmokePins {
     address public who;
     string public tagged;
     bool public mocking;
@@ -157,8 +158,8 @@ contract BridgeGateForkTest is Test {
 
     /// Pinned mode on the fork: the pins name a verifier and keys, the env names a relay and an anchor it knows; the gate lands wired to them.
     function test_landsTheGateWithPinsOnASepoliaFork() public {
-        MockSP1 sp1 = new MockSP1();
-        sp1.setRefuse(true); // a real verifier refuses an empty proof, and the script checks that
+        SmokeSP1 sp1 = new SmokeSP1(); // refuses all but the pinned smoke proofs, as a real verifier does
+        script.teach(sp1, keccak256("relay-vkey"), keccak256("mint-vkey"));
         MockGateRelay relay = new MockGateRelay(40);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
         script.configure(deployer, "fork-gate-c", false, address(pool), address(relay), relay.at(3), _dg(relay));
@@ -177,8 +178,8 @@ contract BridgeGateForkTest is Test {
 
     /// A rerun holds a landed gate to every value it was wired to: change any one of them and the run refuses.
     function test_aRerunHoldsTheGateToItsWiring() public {
-        MockSP1 sp1 = new MockSP1();
-        sp1.setRefuse(true); // a real verifier refuses an empty proof, and the script checks that
+        SmokeSP1 sp1 = new SmokeSP1(); // refuses all but the pinned smoke proofs, as a real verifier does
+        script.teach(sp1, keccak256("relay-vkey"), keccak256("mint-vkey"));
         MockGateRelay relay = new MockGateRelay(40);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
         script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), _dg(relay));
@@ -186,16 +187,18 @@ contract BridgeGateForkTest is Test {
         (address again,) = script.run(); // the same wiring passes
         assertEq(again, gate);
 
-        MockSP1 other = new MockSP1();
-        other.setRefuse(true);
+        SmokeSP1 other = new SmokeSP1();
+        script.teach(other, keccak256("relay-vkey"), keccak256("mint-vkey"));
         script.setPins(address(other), keccak256("relay-vkey"), keccak256("mint-vkey"));
         vm.expectRevert(bytes("gate SP1_VERIFIER"));
         script.run();
 
+        script.teach(sp1, keccak256("other relay key"), keccak256("mint-vkey"));
         script.setPins(address(sp1), keccak256("other relay key"), keccak256("mint-vkey"));
         vm.expectRevert(bytes("gate RELAY_VKEY"));
         script.run();
 
+        script.teach(sp1, keccak256("relay-vkey"), keccak256("other mint key"));
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("other mint key"));
         vm.expectRevert(bytes("gate MINT_VKEY"));
         script.run();
@@ -236,8 +239,8 @@ contract BridgeGateForkTest is Test {
 
     /// The anchor must be a block the relay knows, even on a fork.
     function test_refusesAnAnchorTheRelayDoesNotKnow() public {
-        MockSP1 sp1 = new MockSP1();
-        sp1.setRefuse(true); // a real verifier refuses an empty proof, and the script checks that
+        SmokeSP1 sp1 = new SmokeSP1(); // refuses all but the pinned smoke proofs, as a real verifier does
+        script.teach(sp1, keccak256("relay-vkey"), keccak256("mint-vkey"));
         MockGateRelay relay = new MockGateRelay(40);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
         script.configure(deployer, "fork-gate-e", false, address(pool), address(relay), keccak256("unknown block"), keccak256("d"));

@@ -20,6 +20,48 @@ contract MockSP1 is IGateSP1Verifier {
     }
 }
 
+/// A verifier that accepts only the (key, public values, proof) triples registered with `allow`, as a real one does, so a deploy
+/// script's smoke proofs can be driven. `ignoreProof` and `ignorePv` model a broken verifier that does not read that argument.
+contract SmokeSP1 is IGateSP1Verifier {
+    bool public acceptAll;
+    bool public ignoreProof;
+    bool public ignorePv;
+    bytes32 public ignoreKey; // nonzero: ignoreProof / ignorePv apply to this key only
+    mapping(bytes32 => bool) public allowed;
+    mapping(bytes32 => bool) public allowedPv;
+    mapping(bytes32 => bool) public allowedProof;
+
+    function setAcceptAll(bool a) external {
+        acceptAll = a;
+    }
+
+    function setIgnoreProof(bool a) external {
+        ignoreProof = a;
+    }
+
+    function setIgnorePv(bool a) external {
+        ignorePv = a;
+    }
+
+    function setIgnoreKey(bytes32 k) external {
+        ignoreKey = k;
+    }
+
+    function allow(bytes32 key, bytes calldata pv, bytes calldata proof) external {
+        allowed[keccak256(abi.encode(key, pv, proof))] = true;
+        allowedPv[keccak256(abi.encode(key, pv))] = true;
+        allowedProof[keccak256(abi.encode(key, proof))] = true;
+    }
+
+    function verifyProof(bytes32 key, bytes calldata pv, bytes calldata proof) external view override {
+        if (acceptAll) return;
+        bool lax = ignoreKey == 0 || ignoreKey == key;
+        if (lax && ignoreProof && proof.length != 0) require(allowedPv[keccak256(abi.encode(key, pv))], "bad proof");
+        else if (lax && ignorePv && pv.length != 0) require(allowedProof[keccak256(abi.encode(key, proof))], "bad proof");
+        else require(allowed[keccak256(abi.encode(key, pv, proof))], "bad proof");
+    }
+}
+
 /// A header relay with a canonical chain (blocks 0..n-1, height BASE + i) that tests can fork and reorg: every block it
 /// has ever seen keeps its height and parent (as the real relay does), and `tip` is whatever the test last set.
 contract MockGateRelay is IGateRelay {

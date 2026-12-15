@@ -35,7 +35,8 @@ import {ICreateX} from "./DeployPoolV2.s.sol";
 ///         Before a gate that is not on mocks is built, the script reads the chain it is wired to and refuses what it can see is wrong:
 ///         the anchor must be on the header relay's canonical chain, buried by the confirmations and within the lag the gate walks (an
 ///         orphaned block has a height too, so a height alone proves nothing); the SP1 verifier must refuse an empty proof (a verifier
-///         that accepts one is a mock) and must have no owner and no proxy slot (the Succinct gateway is ownable: its owner can add or
+///         that accepts one is a mock), must accept one pinned known-good proof per program key (RELAY_SMOKE_*, MINT_SMOKE_*: public values and
+///         proof) and refuse each with one byte flipped in the proof, and in the public values, and must have no owner and no proxy slot (the Succinct gateway is ownable: its owner can add or
 ///         freeze routes, which an immutable gate must not depend on, so pin a concrete verifier).
 ///
 ///         A TEST CHAIN (the same list as DeployPoolV2: Sepolia, Holesky, Hoodi, anvil) may use mocks (GATE_MOCKS=true): an SP1 verifier
@@ -58,6 +59,14 @@ contract DeployBridgeGate is Script {
     bytes32 internal constant RELAY_VKEY_PIN = bytes32(0);
     /// The mint guest's program key. Zero until the guest is built for SP1.
     bytes32 internal constant MINT_VKEY_PIN = bytes32(0);
+
+    /// One known-good proof per program key, as (public values, proof) the pinned verifier accepts for that key: the deploy runs
+    /// them, then runs them again with one byte flipped and requires a revert. Empty until the guests are built and each has a real
+    /// proof; while one is empty a deploy that is not on test mocks refuses.
+    bytes internal constant RELAY_SMOKE_PUBLIC_VALUES = hex"";
+    bytes internal constant RELAY_SMOKE_PROOF = hex"";
+    bytes internal constant MINT_SMOKE_PUBLIC_VALUES = hex"";
+    bytes internal constant MINT_SMOKE_PROOF = hex"";
 
     /// Mock-mode keys and digest: fixed words so a mock gate's constructor args are the same on every run.
     bytes32 internal constant MOCK_RELAY_VKEY = keccak256("tacit.bridge-gate.mock.relay-vkey");
@@ -92,6 +101,22 @@ contract DeployBridgeGate is Script {
 
     function mintVKeyPin() public view virtual returns (bytes32) {
         return MINT_VKEY_PIN;
+    }
+
+    function relaySmokePublicValues() public view virtual returns (bytes memory) {
+        return RELAY_SMOKE_PUBLIC_VALUES;
+    }
+
+    function relaySmokeProof() public view virtual returns (bytes memory) {
+        return RELAY_SMOKE_PROOF;
+    }
+
+    function mintSmokePublicValues() public view virtual returns (bytes memory) {
+        return MINT_SMOKE_PUBLIC_VALUES;
+    }
+
+    function mintSmokeProof() public view virtual returns (bytes memory) {
+        return MINT_SMOKE_PROOF;
     }
 
     /// Where the optional variables are read from (virtual so a test supplies its own without touching the shared process environment).
@@ -276,7 +301,7 @@ contract DeployBridgeGate is Script {
         w.relayVKey = _pinnedKey("GATE_RELAY_VKEY", relayVKeyPin());
         w.mintVKey = _pinnedKey("GATE_MINT_VKEY", mintVKeyPin());
         require(w.sp1Verifier.code.length != 0, "the pinned SP1 verifier has no code on this chain");
-        _checkVerifier(w.sp1Verifier, w.relayVKey);
+        _checkVerifier(w.sp1Verifier, w.relayVKey, w.mintVKey);
 
         w.headerRelay = envAddr("GATE_HEADER_RELAY", address(0));
         require(w.headerRelay.code.length != 0, "GATE_HEADER_RELAY has no code");
@@ -321,15 +346,43 @@ contract DeployBridgeGate is Script {
     }
 
     /// The SP1 verifier is a verifier, and one the gate can rely on to stay what it is.
-    function _checkVerifier(address verifier, bytes32 vkey) internal view {
+    function _checkVerifier(address verifier, bytes32 relayVKey, bytes32 mintVKey) internal view {
+        // Both smoke proofs are pinned before the verifier is asked anything.
+        _requireSmokePin(relaySmokePublicValues(), relaySmokeProof(), "relay");
+        _requireSmokePin(mintSmokePublicValues(), mintSmokeProof(), "mint");
         // A verifier that accepts an empty proof accepts anything (the test mock does): refuse it. A real one reverts.
-        try IGateSP1Verifier(verifier).verifyProof(vkey, "", "") {
+        try IGateSP1Verifier(verifier).verifyProof(relayVKey, "", "") {
             revert("the SP1 verifier accepted an empty proof");
         } catch {}
         // The Succinct SP1VerifierGateway is Ownable: its owner can add or freeze routes, so the gate's proofs would depend on a key.
         (bool ok, bytes memory ret) = verifier.staticcall(abi.encodeWithSignature("owner()"));
         require(!(ok && ret.length >= 32 && abi.decode(ret, (address)) != address(0)), "the SP1 verifier has an owner: pin a concrete, immutable verifier, not a gateway");
         require(uint256(vm.load(verifier, ERC1967_IMPLEMENTATION_SLOT)) == 0, "the SP1 verifier is an upgradeable proxy");
+        // A real proof per key: the verifier, the key and the public-values encoding must agree, or the immutable gate could never verify anything.
+        _smoke(verifier, relayVKey, relaySmokePublicValues(), relaySmokeProof(), "relay");
+        _smoke(verifier, mintVKey, mintSmokePublicValues(), mintSmokeProof(), "mint");
+    }
+
+    function _requireSmokePin(bytes memory pv, bytes memory proof, string memory which) internal pure {
+        require(pv.length != 0 && proof.length != 0, string.concat("no value is pinned in this script yet for the ", which, " smoke proof"));
+    }
+
+    /// The pinned (public values, proof) verify under `vkey`, and the same with one byte of the proof, and separately of the public values, flipped do not.
+    function _smoke(address verifier, bytes32 vkey, bytes memory pv, bytes memory proof, string memory which) internal view {
+        try IGateSP1Verifier(verifier).verifyProof(vkey, pv, proof) {}
+        catch {
+            revert(string.concat("the SP1 verifier refused the pinned ", which, " smoke proof"));
+        }
+        bytes memory badProof = bytes.concat(proof);
+        badProof[badProof.length - 1] ^= 0x01;
+        try IGateSP1Verifier(verifier).verifyProof(vkey, pv, badProof) {
+            revert(string.concat("the SP1 verifier accepted a tampered ", which, " proof"));
+        } catch {}
+        bytes memory badPv = bytes.concat(pv);
+        badPv[badPv.length - 1] ^= 0x01;
+        try IGateSP1Verifier(verifier).verifyProof(vkey, badPv, proof) {
+            revert(string.concat("the SP1 verifier accepted tampered ", which, " public values"));
+        } catch {}
     }
 
     /// An address that is pinned in this script; an env var may only repeat the pin, and a deploy refuses while the pin is zero.

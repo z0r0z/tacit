@@ -6,7 +6,8 @@ import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoo
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
 import {HasherStack} from "./HasherStack.sol";
 import {MockToken, FlagVerifier} from "./PoolV2Mocks.sol";
-import {MockSP1, MockGateRelay} from "./BridgeGateMocks.sol";
+import {SmokeSP1, MockGateRelay} from "./BridgeGateMocks.sol";
+import {SmokePins} from "./SmokePins.sol";
 import {DeployBridgeGate} from "../script/DeployBridgeGate.s.sol";
 
 /// A verifier that refuses an empty proof, as a real one does, and reports an owner (as the Succinct gateway does).
@@ -21,7 +22,7 @@ contract OwnedVerifier {
 }
 
 /// The script with pins of the test's choosing.
-contract PinnedGate is DeployBridgeGate {
+contract PinnedGate is SmokePins {
     address public sp;
     bytes32 public rk;
     bytes32 public mk;
@@ -80,7 +81,7 @@ contract DeployBridgeGateTest is Test {
 
     PinnedGate script;
     ShieldedPoolV2 pool;
-    MockSP1 sp1;
+    SmokeSP1 sp1;
     MockGateRelay relay;
     address deployer = makeAddr("deployer");
 
@@ -89,14 +90,14 @@ contract DeployBridgeGateTest is Test {
         ShieldedPoolV2.AssetConfig[] memory a = new ShieldedPoolV2.AssetConfig[](1);
         a[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(HasherStack.make())), a);
-        sp1 = new MockSP1();
-        sp1.setRefuse(true); // a real verifier refuses an empty proof; the script checks that
+        sp1 = new SmokeSP1(); // refuses everything but the pinned smoke proofs, as a real verifier does
         relay = new MockGateRelay(50);
         vm.chainId(31337);
         vm.warp(1_606_824_023 + 1000 days);
         script.put("GATE_ETH_GENESIS_TIME", bytes32(uint256(1_606_824_023))); // anvil is not a chain the script knows: it is named
         _env(address(pool), false, address(0), bytes32(0), bytes32(0), address(relay), relay.at(0), keccak256("digest"), 6);
         script.setPins(address(sp1), keccak256("relay-vkey"), keccak256("mint-vkey"));
+        script.teach(sp1, keccak256("relay-vkey"), keccak256("mint-vkey"));
     }
 
     /// Every variable the script reads, set in one place; zero stands for "not said".
@@ -360,8 +361,90 @@ contract DeployBridgeGateTest is Test {
     // ───────── the SP1 verifier is a verifier, and not an owned one ─────────
 
     function test_aVerifierThatAcceptsAnEmptyProofIsRefused() public {
-        sp1.setRefuse(false); // the mock accepts every proof
+        sp1.setAcceptAll(true); // the mock accepts every proof
         vm.expectRevert(bytes("the SP1 verifier accepted an empty proof"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    // ───────── a real proof per key: pinned, accepted, and refused once tampered ─────────
+
+    function test_aZeroSmokePinRefuses() public {
+        bytes memory e = "";
+        bytes memory x = "x";
+        script.setSmoke(e, x, x, x);
+        vm.expectRevert(bytes("no value is pinned in this script yet for the relay smoke proof"));
+        script.wiringFor(deployer, "v1");
+        script.setSmoke(x, e, x, x);
+        vm.expectRevert(bytes("no value is pinned in this script yet for the relay smoke proof"));
+        script.wiringFor(deployer, "v1");
+        script.setSmoke(x, x, e, x);
+        vm.expectRevert(bytes("no value is pinned in this script yet for the mint smoke proof"));
+        script.wiringFor(deployer, "v1");
+        script.setSmoke(x, x, x, e);
+        vm.expectRevert(bytes("no value is pinned in this script yet for the mint smoke proof"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    /// The shipped script pins no smoke proof yet, so a live deploy refuses until it does.
+    function test_theShippedScriptPinsNoSmokeProofYet() public {
+        DeployBridgeGate shipped = new DeployBridgeGate();
+        assertEq(shipped.relaySmokePublicValues().length, 0);
+        assertEq(shipped.relaySmokeProof().length, 0);
+        assertEq(shipped.mintSmokePublicValues().length, 0);
+        assertEq(shipped.mintSmokeProof().length, 0);
+    }
+
+    function test_aVerifierThatRefusesTheRelaySmokeProofIsRefused() public {
+        SmokeSP1 other = new SmokeSP1(); // knows no proof
+        script.setPins(address(other), keccak256("relay-vkey"), keccak256("mint-vkey"));
+        vm.expectRevert(bytes("the SP1 verifier refused the pinned relay smoke proof"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    function test_aVerifierThatRefusesTheMintSmokeProofIsRefused() public {
+        SmokeSP1 other = new SmokeSP1();
+        other.allow(keccak256("relay-vkey"), script.rPv(), script.rProof());
+        script.setPins(address(other), keccak256("relay-vkey"), keccak256("mint-vkey"));
+        vm.expectRevert(bytes("the SP1 verifier refused the pinned mint smoke proof"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    /// A proof pinned for the relay key does not stand in for the mint key.
+    function test_theSmokeProofIsHeldToItsOwnKey() public {
+        SmokeSP1 other = new SmokeSP1();
+        other.allow(keccak256("relay-vkey"), script.rPv(), script.rProof());
+        other.allow(keccak256("relay-vkey"), script.mPv(), script.mProof()); // the mint proof under the wrong key
+        script.setPins(address(other), keccak256("relay-vkey"), keccak256("mint-vkey"));
+        vm.expectRevert(bytes("the SP1 verifier refused the pinned mint smoke proof"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    function test_aVerifierThatIgnoresTheProofBytesIsRefused() public {
+        sp1.setIgnoreProof(true);
+        vm.expectRevert(bytes("the SP1 verifier accepted a tampered relay proof"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    function test_aVerifierThatIgnoresThePublicValuesIsRefused() public {
+        sp1.setIgnorePv(true);
+        vm.expectRevert(bytes("the SP1 verifier accepted tampered relay public values"));
+        script.wiringFor(deployer, "v1");
+    }
+
+    /// The mint key is tampered too: a verifier that is strict for the relay proof only is caught on the mint one.
+    function test_theMintProofIsTamperedToo() public {
+        SmokeSP1 other = new SmokeSP1();
+        other.allow(keccak256("relay-vkey"), script.rPv(), script.rProof());
+        other.allow(keccak256("mint-vkey"), script.mPv(), script.mProof());
+        script.setPins(address(other), keccak256("relay-vkey"), keccak256("mint-vkey"));
+        script.wiringFor(deployer, "v1"); // strict for both: passes
+        other.setIgnoreProof(true);
+        other.setIgnoreKey(keccak256("mint-vkey"));
+        vm.expectRevert(bytes("the SP1 verifier accepted a tampered mint proof"));
+        script.wiringFor(deployer, "v1");
+        other.setIgnoreProof(false);
+        other.setIgnorePv(true);
+        vm.expectRevert(bytes("the SP1 verifier accepted tampered mint public values"));
         script.wiringFor(deployer, "v1");
     }
 
