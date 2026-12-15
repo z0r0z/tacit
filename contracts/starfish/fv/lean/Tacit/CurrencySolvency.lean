@@ -161,10 +161,15 @@ inductive Step (original replacement : Nat) : State → Event → State → Prop
       Step original replacement s (.escrowPay fee) (escrowPay s fee)
   | refundForced (s : State) (fee : Nat) (frozen : s.frozen = true) (funded : fee ≤ s.escrow) :
       Step original replacement s (.refundForced fee) (refundForced s fee)
-  /-- `escrow : s.escrow = 0` is not a Solidity guard: TAC's own `force` escrow
+  /-- `live` is `switchTac`'s `if (frozen) revert Frozen()` (TacitBlocksV2.sol:745): never after the
+      freeze, since an exodus is paid in the token the chain held when it froze.
+      `different` is the constructor's `switched == tac` check (`BadToken`) and `initial`
+      is `tacToken != SWITCHED_TAC` (`Switched`): the token is always one of the two.
+      `escrow : s.escrow = 0` is not a Solidity guard: TAC's own `force` escrow
       is structurally always 0 (escrow is ETH-only), same role as `pending`. -/
-  | switchTac (s : State) (initial : s.token = original) (pending : s.pending = 0)
-      (escrow : s.escrow = 0) (different : replacement ≠ original) (fresh : s.books replacement = {}) :
+  | switchTac (s : State) (live : s.frozen = false) (initial : s.token = original)
+      (pending : s.pending = 0) (escrow : s.escrow = 0) (different : replacement ≠ original)
+      (fresh : s.books replacement = {}) :
       Step original replacement s .switchTac (switch s replacement)
   | reverted (s : State) : Step original replacement s .reverted s
   | other (s : State) : Step original replacement s .other s
@@ -228,7 +233,7 @@ theorem step_preserves_currency_accounting {original replacement : Nat}
   | force fee _ => exact force_balanced _ fee balanced
   | escrowPay => exact balanced
   | refundForced => exact balanced
-  | switchTac _ _ _ _ => exact switch_balanced _ replacement balanced
+  | switchTac _ _ _ _ _ => exact switch_balanced _ replacement balanced
   | reverted => exact balanced
   | other => exact balanced
 
@@ -277,11 +282,31 @@ theorem switch_cannot_repeat {original replacement : Nat} {s t u : State}
     (h : Step original replacement s .switchTac t) :
     ¬ Step original replacement t .switchTac u := by
   cases h with
-  | switchTac initial pending escrow different fresh =>
+  | switchTac live initial pending escrow different fresh =>
     intro h2
     cases h2 with
-    | switchTac initial2 _ _ _ _ =>
+    | switchTac _ initial2 _ _ _ _ =>
       exact different initial2
+
+/-- `switchTac` is refused once the chain has frozen (TacitBlocksV2.sol:745, `Frozen`). -/
+theorem no_switchTac_after_freeze {original replacement : Nat} {s t : State}
+    (frozen : s.frozen = true) : ¬ Step original replacement s .switchTac t := by
+  intro h
+  cases h with
+  | switchTac live => simp [frozen] at live
+
+/-- Once frozen a chain stays frozen, whatever step follows. -/
+theorem frozen_step_stays_frozen {original replacement : Nat} {s t : State} {e : Event}
+    (frozen : s.frozen = true) (h : Step original replacement s e t) : t.frozen = true := by
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate,
+    switch, put, force, escrowPay, refundForced]
+
+/-- After the freeze the active token never changes: an exodus is paid in the token the
+chain held when it froze (`switchTac`'s `Frozen` guard is what rules the switch out). -/
+theorem frozen_step_keeps_token {original replacement : Nat} {s t : State} {e : Event}
+    (frozen : s.frozen = true) (h : Step original replacement s e t) : t.token = s.token := by
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate,
+    switch, put, force, escrowPay, refundForced]
 
 /-- All non-switch steps preserve token identity; a switch changes it once to
 replacement. This also covers reverted transactions. -/
@@ -344,6 +369,16 @@ theorem execution_preserves_currency_accounting {original replacement : Nat}
   induction h with
   | nil => exact balanced
   | cons head tail ih => exact ih (step_preserves_currency_accounting head balanced)
+
+/-- Across any finite continuation from a frozen chain the active token is unchanged: the exodus
+is paid in the token the chain held when it froze. -/
+theorem frozen_execution_keeps_token {original replacement : Nat} {s t : State}
+    {events : List Event} (frozen : s.frozen = true)
+    (h : Execution original replacement s events t) : t.token = s.token := by
+  induction h with
+  | nil => rfl
+  | cons step tail ih =>
+    rw [ih (frozen_step_stays_frozen frozen step), frozen_step_keeps_token frozen step]
 
 theorem execution_preserves_solvency {original replacement : Nat}
     {s t : State} {events : List Event} (h : Execution original replacement s events t)

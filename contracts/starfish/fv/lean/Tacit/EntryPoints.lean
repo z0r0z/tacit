@@ -47,9 +47,13 @@ for an entry whose recorded fee is still outstanding. -/
 def refundForcedCall (s : State) (fee : Nat) (recordOK : Bool) : Option State :=
   if s.frozen = true ∧ recordOK = true ∧ fee ≤ s.escrow then some (refundForced s fee) else none
 
+/-- `switchTac` (TacitBlocksV2.sol:735-753): refused once switched (`Switched`), while a
+TAC deposit is pending (`PendingTac`) and after the freeze (`Frozen`). `creationOK` is the
+successful creation of the token AND its address being `SWITCHED_TAC` (`BadToken`); the
+constructor's own `switched == tac` check (`BadToken`) is `replacement ≠ original`. -/
 def switchCall (original replacement : Nat) (s : State) (creationOK : Bool) : Option State :=
-  if s.token = original ∧ s.pending = 0 ∧ s.escrow = 0 ∧ replacement ≠ original ∧
-      s.books replacement = ({} : CashBook) ∧ creationOK = true
+  if s.frozen = false ∧ s.token = original ∧ s.pending = 0 ∧ s.escrow = 0 ∧
+      replacement ≠ original ∧ s.books replacement = ({} : CashBook) ∧ creationOK = true
   then some (switch s replacement) else none
 
 theorem withdrawCall_refines {original replacement : Nat} {s t : State}
@@ -122,8 +126,24 @@ theorem switchCall_refines {original replacement : Nat} {s t : State} {creationO
   split at h
   · rename_i hg
     cases Option.some.inj h
-    exact Step.switchTac s hg.1 hg.2.1 hg.2.2.1 hg.2.2.2.1 hg.2.2.2.2.1
+    exact Step.switchTac s hg.1 hg.2.1 hg.2.2.1 hg.2.2.2.1 hg.2.2.2.2.1 hg.2.2.2.2.2.1
   · contradiction
+
+/-- A frozen chain refuses `switchTac` (`Frozen`): no state change, whatever else holds. -/
+theorem switchCall_refused_when_frozen (original replacement : Nat) (s : State)
+    (creationOK : Bool) (frozen : s.frozen = true) :
+    switchCall original replacement s creationOK = none := by
+  simp [switchCall, frozen]
+
+theorem switchCall_frozen_rolls_back (original replacement : Nat) (s : State)
+    (creationOK : Bool) (frozen : s.frozen = true) :
+    atomic s (switchCall original replacement s creationOK) = s := by
+  simp [switchCall_refused_when_frozen original replacement s creationOK frozen, atomic]
+
+/-- A creation that does not answer `SWITCHED_TAC` (`BadToken`) reverts the whole switch. -/
+theorem switchCall_bad_token_rolls_back (original replacement : Nat) (s : State) :
+    atomic s (switchCall original replacement s false) = s := by
+  simp [switchCall, atomic]
 
 theorem failed_transfer_rolls_back (s : State) (amount : Nat) (guards : Bool) :
     atomic s (withdrawCall s amount guards false) = s ∧

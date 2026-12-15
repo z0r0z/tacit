@@ -222,26 +222,51 @@ theorem nullifier_cannot_be_respent {used keys final : List Nat}
     spendNullifier final key = none :=
   spendNullifier_rejects_present final key (nullifier_run_keeps_used h key hk)
 
+/-- `MAX_FORCED` (TacitBlocksV2.sol:115): the floor of queue entries a landing must read
+    before it may stop short of an overdue one. Four since the 225f01baf core (it was 16):
+    it is what the weakest landing the design counts on can prove, so a queue of valid
+    entries cannot stop every landing. -/
+def maxForced : Nat := 4
+
 /-- Contract queue guard, including the intentional MAX_FORCED work cap.
     `done` counts reached entries, including invalid/capped entries and skips.
-    Source: TacitBlocksV2.sol:878-897. `dueAt` includes FORCE_DELAY. -/
+    Source: `_admit`, TacitBlocksV2.sol:1239 (`done - queueDone - skip < MAX_FORCED`).
+    `dueAt` includes FORCE_DELAY. -/
 def queueAccepts (old done skipped queued judged : Nat) (dueAt : Nat → Nat) : Bool :=
   decide (old ≤ done ∧ done ≤ queued ∧ skipped ≤ done - old ∧
-    ¬(done < queued ∧ dueAt done ≤ judged ∧ done - old - skipped < 16))
+    ¬(done < queued ∧ dueAt done ≤ judged ∧ done - old - skipped < maxForced))
 
 theorem queue_due_progress {old done skipped queued judged : Nat} {dueAt : Nat → Nat}
     (h : queueAccepts old done skipped queued judged dueAt = true)
     (hleft : done < queued) (hdue : dueAt done ≤ judged) :
-    16 ≤ done - old - skipped := by
+    maxForced ≤ done - old - skipped := by
   simp only [queueAccepts, decide_eq_true_eq] at h
   omega
+
+/-- The cap is the deployed value, not a model parameter. -/
+theorem maxForced_is_four : maxForced = 4 := rfl
+
+/-- With an overdue entry still unreached, the guard accepts a landing exactly when it
+    read at least `maxForced` entries beyond its explicit skips (and the counters are
+    consistent): the cap is both necessary (`queue_due_progress`) and sufficient. -/
+theorem queue_overdue_head_accepts_iff {old done skipped queued judged : Nat}
+    {dueAt : Nat → Nat} (hleft : done < queued) (hdue : dueAt done ≤ judged) :
+    queueAccepts old done skipped queued judged dueAt = true ↔
+      (old ≤ done ∧ done ≤ queued ∧ skipped ≤ done - old ∧
+        maxForced ≤ done - old - skipped) := by
+  simp only [queueAccepts, decide_eq_true_eq]
+  constructor
+  · intro h
+    omega
+  · intro h
+    omega
 
 /-- Below the work cap, no overdue entry remains unreached, provided queue
     timestamps are ordered. This does NOT assert every entry executes. -/
 theorem queue_no_due_left_below_cap {old done skipped queued judged : Nat}
     {dueAt : Nat → Nat}
     (h : queueAccepts old done skipped queued judged dueAt = true)
-    (hcap : done - old - skipped < 16)
+    (hcap : done - old - skipped < maxForced)
     (ordered : ∀ i j, i ≤ j → dueAt i ≤ dueAt j)
     {j : Nat} (hlo : done ≤ j) (hhi : j < queued) : judged < dueAt j := by
   have ht := ordered done j hlo
