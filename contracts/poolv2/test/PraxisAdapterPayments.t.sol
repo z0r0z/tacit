@@ -169,11 +169,16 @@ contract PraxisAdapterPaymentsTest is Test {
         assertEq(txbtc.balanceOf(address(adapter)), 0);
     }
 
-    function test_theAdapterTakesTheSameLockAgain() public {
-        // there is no booking to lapse: a lock takes payment after payment, each its own, each shielded for its own intent
+    function test_aLockTakesOnePaymentAndTheAdapterSettlesIt() public {
+        // PraxisPool takes one payment of exactly `size` per lock: the first is shielded for its own intent, a second is refused
+        bytes32 hers = adapter.intentRef(INNER_VICTIM, _memo(), victim);
         bytes32 a = _show(K_ATTACK, address(adapter), adapter.intentRef(INNER_MALLORY, "", mallory), 1);
-        bytes32 b = _show(K_ATTACK, address(adapter), adapter.intentRef(INNER_VICTIM, _memo(), victim), 2);
+        vm.expectRevert(bytes("AlreadyPaid"));
+        praxis.deposit(K_ATTACK, "", "", SIZE, abi.encode(address(adapter), hers, uint256(2)), new bytes32[](0), 0, 0);
         adapter.settle(a, INNER_MALLORY, mallory, "");
+        assertEq(pool.held(TXBTC), SIZE);
+        // the other lock is its own
+        bytes32 b = _show(K_VICTIM, address(adapter), hers, 3);
         adapter.settle(b, INNER_VICTIM, victim, _memo());
         assertEq(pool.held(TXBTC), 2 * SIZE);
         assertEq(txbtc.balanceOf(address(adapter)), 0);

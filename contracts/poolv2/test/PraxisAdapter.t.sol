@@ -201,16 +201,24 @@ contract PraxisAdapterTest is Test {
         assertEq(pool.root(), _rootOfOne(hasher.h3(3, TXBTC, SIZE, INNER)));
     }
 
-    function test_aLargerPaymentIsShieldedInFull() public {
-        uint64 sats = SIZE + 2_500;
-        bytes32 id = _idOf(address(adapter), _ref(1), 1);
+    /// PraxisPool takes exactly one lockful per payment (a larger or smaller one is refused, and mints nothing), so nothing but `size` is ever shielded.
+    function test_aPaymentOfAnotherSizeIsRefused() public {
+        bytes memory big = _alicePays(K1, SIZE + 2_500, 1, 1);
+        bytes memory small = _alicePays(K1, SIZE - 1, 1, 1);
+        bytes memory raw = _raw(address(adapter), _ref(1), 1);
+        bytes memory memo = _memo(1);
         vm.prank(keeper);
-        assertTrue(adapter.deposit(_alicePays(K1, sats, 1, 1), INNER, alice, _memo(1)));
-        assertTrue(adapter.done(id));
-        assertEq(pool.held(TXBTC), sats);
-        assertEq(txbtc.balanceOf(address(pool)), uint256(sats) * UNIT);
-        assertEq(txbtc.balanceOf(address(adapter)), 0);
-        assertEq(pool.root(), _rootOfOne(hasher.h3(3, TXBTC, sats, INNER)));
+        vm.expectRevert(bytes("WrongAmount"));
+        adapter.deposit(big, INNER, alice, memo);
+        vm.expectRevert(bytes("WrongAmount"));
+        adapter.deposit(small, INNER, alice, memo);
+        vm.expectRevert(bytes("WrongAmount"));
+        praxis.deposit(K1, "", "", SIZE + 700, raw, new bytes32[](0), 0, 0);
+        assertEq(txbtc.totalSupply(), 0);
+        assertEq(praxis.mintedOn(K1), 0);
+        // the lock is still open to its one payment of `size`
+        _payAndDeposit(K1, 1);
+        assertEq(pool.held(TXBTC), SIZE);
     }
 
     function test_depositWithTooLittleGasRevertsInsteadOfLeavingItPending() public {
@@ -327,22 +335,32 @@ contract PraxisAdapterTest is Test {
         adapter.withdraw(hers, INNER, keccak256(_memo(1)), alice);
     }
 
-    function test_twoPaymentsToOneLockSettleIndependently() public {
+    function test_paymentsToTwoLocksSettleIndependently() public {
         bytes32 a = _payDirect(K1, SIZE, 1, 1);
-        bytes32 b = _payDirect(K1, SIZE + 40, 1, 2); // the same intent, paid twice (a second payer, or a second payment)
+        bytes32 b = _payDirect(K2, SIZE, 1, 2);
         assertTrue(a != b);
-        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT + (uint256(SIZE) + 40) * UNIT);
+        assertEq(txbtc.balanceOf(address(adapter)), 2 * AMOUNT);
         adapter.settle(b, INNER, alice, _memo(1));
-        assertEq(pool.held(TXBTC), SIZE + 40);
+        assertEq(pool.held(TXBTC), SIZE);
         assertFalse(adapter.done(a));
         adapter.settle(a, INNER, alice, _memo(1));
-        assertEq(pool.held(TXBTC), 2 * SIZE + 40);
+        assertEq(pool.held(TXBTC), 2 * SIZE);
         assertEq(txbtc.balanceOf(address(adapter)), 0);
+    }
+
+    /// A lock takes one payment: a second one on it (a second payer, or a second payment) is refused and mints nothing.
+    function test_aSecondPaymentToOneLockIsRefused() public {
+        _payDirect(K1, SIZE, 1, 1);
+        bytes memory raw = _raw(address(adapter), _ref(1), 2);
+        vm.expectRevert(bytes("AlreadyPaid"));
+        praxis.deposit(K1, "", "", SIZE, raw, new bytes32[](0), 0, 0);
+        assertEq(praxis.mintedOn(K1), AMOUNT);
+        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
     }
 
     function test_depositRefusalsBubbleAndMintNothing() public {
         bytes memory small = _alicePays(K1, SIZE - 1, 1, 1);
-        vm.expectRevert(bytes("TooSmall"));
+        vm.expectRevert(bytes("WrongAmount"));
         adapter.deposit(small, INNER, alice, _memo(1));
         assertEq(txbtc.totalSupply(), 0);
 
@@ -397,13 +415,6 @@ contract PraxisAdapterTest is Test {
         adapter.withdraw(id2, INNER, memoHash, alice);
     }
 
-    function test_aLargerPaymentIsWithdrawnInFull() public {
-        bytes32 id = _payDirect(K1, SIZE + 700, 1, 1);
-        vm.prank(alice);
-        adapter.withdraw(id, INNER, keccak256(_memo(1)), alice);
-        assertEq(txbtc.balanceOf(alice), (uint256(SIZE) + 700) * UNIT);
-    }
-
     // ─────────── redeem ───────────
 
     function test_redeemSpendsANoteAndBurnsIt() public {
@@ -448,42 +459,29 @@ contract PraxisAdapterTest is Test {
         assertEq(pool.held(TXBTC), 2 * SIZE);
     }
 
-    /// PraxisPool burns everything a lock minted. A lock with two payments on it would burn another payment's txBTC out of
-    /// the adapter's balance: the whole redeem reverts instead, and the note stays unspent.
+    /// PraxisPool takes one payment of exactly `size` per lock, so what it burns on a redeem is one lockful. If a pool ever broke that
+    /// rule (`forceMint` stands in for one), PraxisPool would burn everything the lock minted: the adapter's own balance check then
+    /// refuses the whole redeem, and the note stays unspent.
     function test_aLockWithMoreMintedThanOneLockRefusesToRedeem() public {
         _payAndDeposit(K1, 1);
         _payAndDeposit(K2, 2);
-        // a second payment on K1 (a second payer, or an overpayment): held here, pending
-        _payDirect(K1, SIZE, 1, 3);
-        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
+        // txBTC held here for another payment, which a burn of more than one lockful would eat into
+        _payDirect(K3, SIZE, 1, 3);
+        praxis.forceMint(K1, address(adapter), AMOUNT);
         assertEq(praxis.mintedOn(K1), 2 * AMOUNT);
         ShieldedPoolV2.Transaction memory t = _redeemTx(K1, 77, 0);
         vm.expectRevert(PraxisAdapter.WrongBurn.selector);
         adapter.redeem(t);
         assertFalse(pool.spent(77));
-        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT, "the pending payment's txBTC is untouched");
-
-        // and one paid more than a lock's worth in a single payment
-        _payAndDeposit(K4, 4);
-        _payDirect(K4, SIZE, 1, 5);
-        assertEq(praxis.mintedOn(K4), 2 * AMOUNT);
-        t = _redeemTx(K4, 78, 0);
-        vm.expectRevert(PraxisAdapter.WrongBurn.selector);
-        adapter.redeem(t);
-        assertFalse(pool.spent(78));
+        assertEq(txbtc.balanceOf(address(adapter)), 2 * AMOUNT, "the pending payments' txBTC is untouched");
     }
 
-    function test_aLockPaidMoreThanItsSizeReverts() public {
-        // one payment of more than `size`: PraxisPool would burn it all, the exit is `size`
-        bytes32 id = _idOf(address(adapter), _ref(1), 9);
-        vm.prank(keeper);
-        assertTrue(adapter.deposit(_alicePays(K1, SIZE + 100, 1, 9), INNER, alice, _memo(1)));
-        assertTrue(adapter.done(id));
-        _payAndDeposit(K2, 2);
-        // the burn of (SIZE + 100) * UNIT from an adapter holding nothing: PraxisPool's burn reverts; with other txBTC here
-        // it would be burned from it (the case above)
-        ShieldedPoolV2.Transaction memory t = _redeemTx(K1, 77, 0);
-        vm.expectRevert();
+    /// A lock nobody paid cannot be redeemed (PraxisPool: NotPaid), whatever the adapter holds.
+    function test_aLockNobodyPaidCannotBeRedeemed() public {
+        _payAndDeposit(K1, 1);
+        _payDirect(K3, SIZE, 1, 3);
+        ShieldedPoolV2.Transaction memory t = _redeemTx(K4, 77, 0);
+        vm.expectRevert(bytes("NotPaid"));
         adapter.redeem(t);
         assertFalse(pool.spent(77));
     }

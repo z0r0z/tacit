@@ -43,11 +43,12 @@ interface IPraxisPool {
 ///
 ///         Out: `redeem` submits a pool transaction whose proof names this adapter as recipient and caller, the txBTC
 ///         asset, exit = size and exitData = abi.encode(PRAXIS_REDEEM, outputKey, redeemKey). The pool pays the exit
-///         here and the adapter burns it at once in PraxisPool.redeem, which records redeemKey on that lock. PraxisPool
-///         burns everything the lock minted (`mintedOn`), not `size`; the adapter requires its balance to be what it was
-///         before the spend, so a lock with anything but exactly one lock's worth minted on it reverts the whole
-///         transaction (the note stays unspent) instead of burning txBTC held for other payments. The proof binds
-///         exitData, so no submitter can change the lock or the key.
+///         here and the adapter burns it at once in PraxisPool.redeem, which records redeemKey on that lock. A lock takes
+///         one payment of exactly `size`, so what PraxisPool burns (`mintedOn` of the lock) is one lock's worth or, for a
+///         lock nobody paid, nothing (the redeem then reverts and the note stays unspent). The adapter also requires its
+///         balance to be what it was before the spend, so a pool that ever burned more than the exit would revert the
+///         whole transaction instead of burning txBTC held for other payments. The proof binds exitData, so no
+///         submitter can change the lock or the key.
 ///
 ///         Rules for depositors:
 ///         - The payment must name THIS adapter as `to` and `intentRef(...)` as its reference. A payment that names
@@ -57,7 +58,8 @@ interface IPraxisPool {
 ///         - Only the payer knows the intent (inner, memo, refund): nothing about it is published until `settle`,
 ///           `deposit` or `withdraw` is sent. Whoever sends it, the note is the payer's. Keep the intent: with a lost
 ///           memo or inner the txBTC cannot be settled, and `withdraw` needs the intent too.
-///         - A payment worth more than `size` is shielded in full (`sats` notes' worth).
+///         - PraxisPool takes exactly `size` satoshis per lock, once: another amount, or a second payment to a lock, is
+///           refused there and mints nothing. A payment's txBTC is shielded in full (the `sats` the pool recorded).
 ///
 ///         The adapter holds txBTC only for payments that are shown and not yet settled or withdrawn.
 contract PraxisAdapter {
@@ -237,8 +239,8 @@ contract PraxisAdapter {
     // ─────────────────────────── out ───────────────────────────
 
     /// @notice Spends a note for one lock's worth of txBTC and burns it in PraxisPool.redeem(outputKey, redeemKey).
-    ///         The relayer's fee, if any, is paid by the pool in txBTC. Reverts, with the spend, unless the lock has
-    ///         exactly one lock's worth minted on it.
+    ///         The relayer's fee, if any, is paid by the pool in txBTC. Reverts, with the spend, unless the lock was paid
+    ///         (PraxisPool's one payment of `size`) and the burn takes exactly what the spend paid here.
     function redeem(ShieldedPoolV2.Transaction calldata t) external oneAtATime {
         if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisAdapter();
         if (t.asset != asset) revert WrongAsset();
@@ -250,10 +252,10 @@ contract PraxisAdapter {
         uint256 before = token.balanceOf(address(this));
         pool.transact(t);
         if (token.balanceOf(address(this)) - before != amount) revert ShortArrival();
-        // burns everything the lock minted from this adapter; reverts (and with it the spend) unless PraxisPool holds
-        // that lock's claim
+        // burns what the lock minted (one lock's worth) from this adapter; reverts (and with it the spend) if the lock
+        // was never paid or was redeemed before
         praxis.redeem(outputKey, redeemKey);
-        // a lock with more minted on it would have burned txBTC held for other payments
+        // defence in depth: a burn of more than the exit would have taken txBTC held for other payments
         if (token.balanceOf(address(this)) != before) revert WrongBurn();
         emit Redeemed(outputKey, redeemKey, t.nf[0]);
     }

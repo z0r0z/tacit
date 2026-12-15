@@ -155,8 +155,9 @@ contract MockPraxisLocks {
 /// PraxisPool's pay-first deposit / redeem (praxis/sol/src/PraxisPool.sol) over MockPraxisLocks, with the same fields:
 /// `height` stands in for the sats the payment carried and `rawTx` is `abi.encode(to, ref, salt)`, the account and the
 /// 32-byte reference its OP_RETURN names (and anything else making the payment its own). The payment's id is
-/// `keccak256(abi.encode(keccak256(rawTx), vout))`, shown once; every payment mints `sats * UNIT_SCALE` to the account it
-/// names; `redeem` burns everything the lock minted (`mintedOn`), not `size`.
+/// `keccak256(abi.encode(keccak256(rawTx), vout))`, shown once. A lock takes ONE payment of exactly `size` satoshis
+/// (`WrongAmount` otherwise, `AlreadyPaid` for a second), which mints `size * UNIT_SCALE` to the account it names, so
+/// `mintedOn` of a lock is `size * UNIT_SCALE` or zero; `redeem` burns that.
 contract MockPraxisPool {
     uint256 public constant UNIT_SCALE = 1e10;
     MockPraxisLocks public immutable locks;
@@ -207,12 +208,20 @@ contract MockPraxisPool {
         paymentId = keccak256(abi.encode(keccak256(rawTx), vout));
         require(paymentOf[paymentId].to == address(0), "AlreadyShown");
         require(to != address(0), "NoMint");
-        require(height >= size, "TooSmall");
+        require(mintedOn[k] == 0, "AlreadyPaid");
+        require(height == size, "WrongAmount");
         paymentOf[paymentId] = Payment(to, uint64(height), ref);
-        // the first payment is the lock's claim; later ones add to what it minted
+        // the one payment is the lock's claim
         if (claimed == 0) locks.claim(k, uint64(height));
-        mintedOn[k] += height * UNIT_SCALE;
+        mintedOn[k] = height * UNIT_SCALE;
         token.mint(to, height * UNIT_SCALE);
+    }
+
+    /// NOT a PraxisPool path: stands in for a pool that broke its own one-payment rule, so a test can show that the adapter's own
+    /// balance check still refuses a redeem that would burn more than one lock's worth.
+    function forceMint(bytes32 k, address to, uint256 amount) external {
+        mintedOn[k] += amount;
+        token.mint(to, amount);
     }
 
     function redeem(bytes32 k, bytes32 redeemKey) external {
