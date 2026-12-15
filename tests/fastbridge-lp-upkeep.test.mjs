@@ -218,6 +218,42 @@ test('a finished record into an entry: the confirmed take\'s fee, the relay\'s c
   const robbed = await reverseEntry({ id: 'i', phase: 'counter-took', amount: '1000000', lock: { txid: T('l') } }, rq, io); assert.equal(robbed.lossSats, 1000000n);
 });
 
+test('a refund pays for the confirmed spend, even if a later replacement never lands', async () => {
+  const lock = { txid: T('a') }, refund = { txid: T('c') }, refunds = [T('b'), T('c')];
+  for (const winner of refunds) for (const takenBy of [winner, undefined]) {
+    const kv = kvMem(), rows = [];
+    let confirmed = false;
+    const start = () => makeAutomation({
+      kv, cfg: autoCfg(), fwd: store([]), rev: store(rows), rate: () => ({ num: 32n, den: 1n }),
+      ethFree: async () => 0n, btcSats: async () => 0n,
+      txFee: async (id) => id === lock.txid ? 700 : id === winner && confirmed ? 300 : null,
+    });
+    const first = start();
+    await first.tick();
+    rows.push({ id: 'r', phase: 'refunded', lock, refund, refunds, takenBy });
+    await first.tick();
+    assert.equal(first.info().stats.swaps, 0);
+    confirmed = true;
+    const next = start();
+    await next.tick(); await next.tick();
+    assert.equal(next.info().stats.networkCostSats, '1000');
+    assert.equal(next.info().stats.refunds, 1);
+  }
+});
+
+test('a competing spend is not our refund, and a distinct return of the take has its own cost', async () => {
+  const rec = { id: 'r', lock: { txid: T('a') }, refund: { txid: T('c') }, takenBy: T('b') };
+  const io = { txFee: async id => ({ [T('a')]: 700, [T('b')]: 300, [T('d')]: 100 })[id] ?? null };
+  assert.equal((await reverseEntry({ ...rec, phase: 'counter-took' }, null, io)).costSats, 700n);
+  const refunded = { ...rec, phase: 'refunded', takeRefund: { txid: T('d') } };
+  assert.equal((await reverseEntry(refunded, null, io)).costSats, 1100n);
+  const pair = { ...refunded, refund: { commitTxid: T('d'), txid: T('b') } };
+  assert.equal((await reverseEntry({ ...pair, takeRefund: null }, null, io)).costSats, 1100n);
+  assert.equal((await reverseEntry(pair, null, io)).costSats, 1100n);
+  await assert.rejects(reverseEntry({ ...refunded, takenBy: T('e'), refunds: [T('b')] }, null, io), /fee unavailable/);
+  await assert.rejects(reverseEntry({ ...refunded, takenBy: null, refund: null }, null, io), /fee unavailable/);
+});
+
 // ── the lean ──
 test('the lean: nothing in the dead band, toward the side running low, at most maxBps, and never past the guard with the fee at the minimum', () => {
   const c = skewConfig({}, {});
