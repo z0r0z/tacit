@@ -49,7 +49,7 @@ export const P2_TOOL_SHA256 = {
   'linux-arm64': 'e19bec4d8f11d673925f6c042030251f253f7e6ba6adae715e7ccaec7348a5f5',
   'windows-amd64': 'ffdc7ec0e1986d7695b35154c3a8a3621b9a9b4cd9f9340287f60721726b8e04',
 };   // the release's SHA256SUMS, as for phase 1 (device-prover ceremony.rs P2_TOOLS pins the same)
-export const WRAP_API = '', WRAP_COORD = '', WRAP_KEY = '';
+export const WRAP_API = 'https://tacit-p2-wrap.onrender.com', WRAP_COORD = 'http://62.182.199.113:40229', WRAP_KEY = 'b98378934e80ff2a2d1c724d27927646fa7ec3c2bccbf404d3dddaf5b0ecc363';
 export const POOL_API = 'https://tacit-p2-pool.onrender.com', POOL_COORD = 'http://62.182.199.113:40491', POOL_KEY = '01d49af0ade5734108aa290ae437619553f343ac4d4b9d648b140374b06ba64c';
 const PHASE1 = { id: 'phase1', name: 'Phase 1', file: 'phase1', tool: 'tacit-p1ceremony', src: 'ceremony-phase1', release: RELEASE, sha: TOOL_SHA256, disk: 22, api: PHASE1_API, coord: PHASE1_COORD, key: PHASE1_KEY,
   kind: 'Setup ceremony · BLS12-381', title: 'Add your randomness to the setup',

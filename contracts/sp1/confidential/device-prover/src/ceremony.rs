@@ -49,7 +49,7 @@ const RETRY: Duration = Duration::from_secs(3600);
 // The phase-2 ceremonies: one tool (tacit-bls-p2ceremony, ceremony-bls-phase2/release.sh) for both chains, each chain with its own
 // coordinator and key. Empty until each is set up; the /prove card (dapp/prove/phase1.js) pins the same release, hashes and keys.
 const P2_RELEASE: &str = "https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0"; // https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0 once released
-const WRAP_KEY: &str = ""; // the lock-key (wrap circuit) coordinator's ed25519 key (hex)
+const WRAP_KEY: &str = "b98378934e80ff2a2d1c724d27927646fa7ec3c2bccbf404d3dddaf5b0ecc363"; // the lock-key (wrap circuit) coordinator's ed25519 key (hex)
 const POOL_KEY: &str = "01d49af0ade5734108aa290ae437619553f343ac4d4b9d648b140374b06ba64c"; // the pool-key (transact circuit) coordinator's ed25519 key (hex)
 // SHA256SUMS of the phase-2 release, one line each marked `// p2` (tests/prove-phase1.test.mjs reads them); empty until it is released
 const P2_TOOLS: &[(&str, &str, &str)] = &[
