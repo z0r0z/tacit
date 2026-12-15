@@ -49,6 +49,15 @@ interface ICanonicalToken {
 /// - every maker put in a share, and the shares' points add up to the lock's taproot key (no script tree);
 /// - the seed was never listed, and the key was never reserved.
 ///
+/// The encoder's words are pinned once for every lock, and the first of them, the unknown count of the statement's
+/// encoding, is not a constant of the statement: the encoder sizes some of its equations from the values of the public
+/// inputs, which carry the seed's gate digest and proof nonce. A seed whose statement encodes to another size than the
+/// pinned words (or chunks its remainder differently, `words[5]`) has a header this pool does not build, so its shares
+/// are refused (`BadShare`) and it is never listed. The pin has no margin to widen: it is the exact size of the
+/// statements the makers produce, found by trying seeds. A maker tool must therefore check a seed against this pool's
+/// `header(seed)` before it encrypts (`praxis share --pool-header`, `v2statement` with the header), and take another
+/// seed when it does not fit.
+///
 /// Rules for depositors:
 /// - Pay a listed lock exactly `size` satoshis in one output (any other amount mints nothing, and its coin goes to
 ///   whoever redeems the lock: do not pay more or less), and in the same transaction add one OP_RETURN output:

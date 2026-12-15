@@ -106,6 +106,13 @@ The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. An
 - **Front-running the reservation** is closed on the pool's locks contract: `PraxisLocks.RESERVER` is the pool, and the
   pool's constructor refuses a locks contract that names anyone else, so nobody else can reserve a key there, whether or
   not it is public yet. Listing inside the last share still keeps the key from being public before it is the pool's.
+- **A seed must fit the pinned words.** The pool pins the encoder's nine words once, and the unknown count is among
+  them; but the encoder sizes some of its carry and quotient widths from the values of the statement's public inputs,
+  which carry the seed's gate digest and proof nonce. So the encoding's size can differ from seed to seed (the code
+  allows it; a count over many seeds at full size has not been taken). A seed that does not encode to the pinned words
+  has a header the pool does not build, and its shares are refused. There is no margin in the pin to widen. The maker
+  tools check before encrypting: `v2statement` and `praxis share` take the pool's header for the seed
+  (`praxis-gate.mjs pool-header`) and stop with the word that differs; the remedy is another seed.
 - Gas, 3 makers: about 110k per share and 123k to list.
 - Tested (`sol/test/PraxisPool.t.sol`): shares and keys are made with Foundry's own secp256k1 (`vm.createWallet`),
   not with the pool's code: wrong seed, gate, pool or key, a point whose scalar the sender lacks, a sum that is not

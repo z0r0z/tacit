@@ -7,7 +7,7 @@ use ark_ff::{BigInteger, PrimeField};
 use k256::SecretKey;
 use sha2::{Digest, Sha256};
 use tacit_praxis::file::{ciphertext_id, proof_nonce, proof_nonce_input, read_header, write_header, KOALABEAR};
-use tacit_praxis::lock::sign_share;
+use tacit_praxis::lock::{check_pool_header, sign_share};
 
 const POOL_HEADER: &str = "50584c4f434b303164000000000000008000000000000000080000000000000008000000000000000300000000000000010000000000000001000000000000004000000000000000400000000000000074c59be22ab30bdd03fb63a11013185138bb17b3464540ef8b82c02f84658cc0e5d4c3f2e1a3b1d0c2d0c7e3f2a3d6161e4b1cbab3a1d0a20ece46cd8b5daa0094b0bd335ba64dc4bf13c1382cd0455d50ba836976bd466de993abde30798f1400000000000000000000000000000000000000000000000000000000000000005253f257d0403257286d46defa5bc098b01408cd500ec06c4d9798e90e852f00b2f833708a6c3893b67f1c007fb4450e00000000000000000000000000000000";
 const POOL: &str = "5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9";
@@ -101,4 +101,31 @@ fn a_share_made_here_for_the_pool() {
     println!("RUST_POINT {}\nRUST_PROOF {}", enc(&share.point), enc(&share.proof));
     assert_eq!(enc(&share.point), RUST_POINT);
     assert_eq!(enc(&share.proof), RUST_PROOF);
+}
+
+/// a seed whose statement encodes to another size than the pool pins is refused before any encrypting, naming the word
+#[test]
+fn a_header_that_is_not_the_pools_is_refused_before_a_share_is_made() {
+    let pool = hex(POOL_HEADER);
+    let h = read_header(&mut &pool[..]).unwrap();
+    check_pool_header(&h, &pool).expect("the pool's own header fits");
+
+    let mut other = h.clone();
+    other.unknowns += 1;
+    let why = check_pool_header(&other, &pool).unwrap_err();
+    assert!(why.contains("unknowns = 101") && why.contains("pins unknowns = 100") && why.contains("another seed"), "{why}");
+
+    let mut other = h.clone();
+    other.jr += 1;
+    assert!(check_pool_header(&other, &pool).unwrap_err().contains("jr"));
+
+    let mut other = h.clone();
+    other.seed[0] ^= 1;
+    assert!(check_pool_header(&other, &pool).is_err());
+
+    let mut other = h.clone();
+    other.public[4] += Fr::from(1u64);
+    assert!(check_pool_header(&other, &pool).unwrap_err().contains("public inputs"));
+
+    assert!(check_pool_header(&h, &pool[..100]).is_err(), "a cut header does not read");
 }

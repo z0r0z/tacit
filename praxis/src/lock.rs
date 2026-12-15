@@ -3,7 +3,7 @@
 //! so no maker holds its private key while any one of them has forgotten their share. Opening every share's file with one
 //! accepting proof gives the scalars, and their sum is the private key.
 use crate::ext::Ext;
-use crate::file::{proof_nonce, proof_nonce_input, write_header, Header};
+use crate::file::{proof_nonce, proof_nonce_input, read_header, write_header, Header};
 use crate::forms::RingForms;
 use crate::grid::{decrypt, encrypt, encrypt_split, sample, Ciphertext};
 use crate::opening::Qap;
@@ -66,6 +66,29 @@ pub fn header(system: &System<Fr>, p: &Params, seed: [u8; 32], public: [Fr; 5]) 
     // the largest divisor of the constraint count up to 12 keeps the remainder in chunks
     let jr = (1..=12).rev().find(|j| system.core().len() % j == 0).unwrap();
     Header { unknowns: system.n, n: p.n, k1: p.k1, k2: p.k2, jq: p.jq, jr, k: p.k, d_r: p.d_r, g: p.g, seed, public }
+}
+
+/// Whether the header this seed's statement encodes to is the one a pool builds for it (`PraxisPool.header(seed)`, as the
+/// bytes `praxis-gate.mjs pool-header` prints). A pool pins the encoder's words once, among them the unknown count and the
+/// chunking of the remainder, for every lock; but the system's size follows from its public inputs, which carry the seed's
+/// gate digest and proof nonce, so a seed can encode to a different size than the pinned one. A share for such a lock
+/// would be signed over a header the pool does not build and refused when it is sent, after the hours of encrypting and
+/// the tens of gigabytes written: this refuses it before either, naming the word that differs. Another seed is the remedy.
+pub fn check_pool_header(h: &Header, pool_header: &[u8]) -> Result<(), String> {
+    let theirs = read_header(&mut &pool_header[..]).map_err(|e| format!("the pool's header does not read: {e}"))?;
+    let words = |h: &Header| [h.unknowns as u64, h.n as u64, h.k1 as u64, h.k2 as u64, h.jq as u64, h.jr as u64, h.k as u64, h.d_r as u64, h.g];
+    let names = ["unknowns", "n", "k1", "k2", "jq", "jr", "k", "d_r", "g"];
+    for ((name, ours), pinned) in names.iter().zip(words(h)).zip(words(&theirs)) {
+        if ours != pinned {
+            return Err(format!(
+                "this seed's statement encodes to {name} = {ours}, and the pool pins {name} = {pinned}: a share would be refused by the pool. \
+                 The encoding's size depends on the seed (through its gate digest and proof nonce), so pick another seed"
+            ));
+        }
+    }
+    if h.seed != theirs.seed { return Err("the pool's header is for another seed".into()); }
+    if h.public != theirs.public { return Err("the statement's public inputs are not the ones the pool builds for this seed".into()); }
+    Ok(())
 }
 
 /// the Ethereum account of the maker who puts a share into a pool (`PraxisPool.share` is sent by it)
@@ -230,7 +253,11 @@ pub fn lock_point(h: &Header, shares: &[(Maker, Share)]) -> Option<[u8; 33]> {
     sum.to_affine().to_encoded_point(true).as_bytes().try_into().ok()
 }
 
-/// the lock's private key, the sum of the shares' scalars: the caller writes it out and then `zeroize`s it
+/// The lock's INTERNAL private key, the sum of the shares' scalars: the caller writes it out and then `zeroize`s it.
+/// It is the key of `lock_point`, not of the lock's address. The lock pays a taproot output whose key is the BIP-341
+/// tweak of that point with no script tree, so to spend it a redeemer applies BIP-341 first: if the point's y is odd,
+/// negate this scalar (the key signs for the even-y point); then add `H_TapTweak(x(point))` modulo the group order. The
+/// result signs for the output key, and the unmodified scalar signs for nothing on Bitcoin.
 pub fn lock_secret(scalars: &[Scalar]) -> [u8; 32] {
     scalars.iter().fold(Scalar::ZERO, |a, s| a + s).to_bytes().into()
 }

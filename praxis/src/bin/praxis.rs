@@ -1,15 +1,17 @@
 //! Make a share of a lock, or open a lock. Both need a large machine at full size (hundreds of GB of memory).
 //!
-//!   praxis share <export.txt> <statement.json> <seed: 64 hex> <maker: 40 hex> <out.lock>
+//!   praxis share [--pool-header <hex>] <export.txt> <statement.json> <seed: 64 hex> <maker: 40 hex> <out.lock>
 //!       writes out.lock (the encrypted share) and out.lock.share (its point, signature and maker); the maker is the
-//!       Ethereum account that will send the share to the pool, which the signature names
+//!       Ethereum account that will send the share to the pool, which the signature names. --pool-header is what
+//!       `praxis-gate.mjs pool-header` prints (0x and hex, or a file holding it): the share is refused before any
+//!       encrypting if the seed's statement does not encode to that header, which the pool would refuse after it
 //!   praxis open [--wait | --wait-proof] <export.txt> <proof.json> <a.lock> [<b.lock> ...]
 //!       opens every share with one proof and writes the lock's private key to a.lock.key; --wait-proof reads the
 //!       locks first and then waits for the proof files
 //!   praxis pay-script <account: 40 hex> [<reference: 64 hex>]
 //!       prints the OP_RETURN script (hex) a deposit into a PraxisPool carries, naming the account the pool mints to;
 //!       the payment's other output pays the lock (`OP_1 PUSH32 <output key>`), see src/pay.rs
-//!   praxis seed [--write-seed] <export.txt> <statement.json> <seed: 64 hex> <out.lock>
+//!   praxis seed [--write-seed] [--pool-header <hex>] <export.txt> <statement.json> <seed: 64 hex> <out.lock>
 //!       a lock that holds a 32-byte seed (for a PQSB P2WSH output, praxis/pqsb/): writes out.lock and out.lock.commit
 //!       (the seed's hash commitment, public). The seed itself is written to out.lock.maker.seed (mode 0600: derive the
 //!       output from it, then delete it) only with --write-seed; without it the seed is not kept anywhere
@@ -25,7 +27,7 @@ use zeroize::Zeroize;
 use tacit_praxis::enc::Builder;
 use tacit_praxis::file::read;
 use tacit_praxis::g16_bls::{encode, p_big};
-use tacit_praxis::lock::{check_statement, header, lock_point, lock_secret, make_seed_to, make_to, open, open_seed, Share, TABLE4};
+use tacit_praxis::lock::{check_pool_header, check_statement, header, lock_point, lock_secret, make_seed_to, make_to, open, open_seed, Share, TABLE4};
 use tacit_praxis::sp1::{proof_from_export, public_from_json, vk_from_export};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -48,7 +50,8 @@ fn stage<T>(name: &str, f: impl FnOnce() -> T) -> T {
 }
 
 fn share(args: &[String]) -> Result<()> {
-    let [export, statement, seed, maker, out] = args else { return Err("share takes five arguments".into()) };
+    let (pool_header, args) = split_pool_header(args)?;
+    let [export, statement, seed, maker, out] = &args[..] else { return Err("share takes five arguments".into()) };
     let vk = vk_from_export(&std::fs::read_to_string(export)?);
     let public = public_from_json(&std::fs::read_to_string(statement)?);
     let mut b = Builder::<Fr>::new(p_big(), 8);
@@ -57,6 +60,7 @@ fn share(args: &[String]) -> Result<()> {
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
     check_statement(&h)?;
+    if let Some(pool) = &pool_header { check_pool_header(&h, pool)?; }
     let maker = unhex::<20>(maker)?;
     // encrypted and written a row at a time (`lock::make_to`): the lock's points are never all in memory
     let share = stage("encrypt and write the share", || make_to(&system, &h, &maker, &mut BufWriter::new(std::fs::File::create(out)?)))?;
@@ -83,13 +87,26 @@ fn check_opens(h: &tacit_praxis::file::Header, public: &[Fr], unknowns: usize) -
     Ok(())
 }
 
+/// `--pool-header <hex or a file of it>`: the header the pool builds for the seed, and the other arguments
+fn split_pool_header(args: &[String]) -> Result<(Option<Vec<u8>>, Vec<String>)> {
+    let Some(at) = args.iter().position(|a| a == "--pool-header") else { return Ok((None, args.to_vec())) };
+    let value = args.get(at + 1).ok_or("--pool-header takes the header, in hex or as a file")?;
+    let text = if std::path::Path::new(value).is_file() { std::fs::read_to_string(value)? } else { value.clone() };
+    let text = text.trim().trim_start_matches("0x");
+    if text.len() % 2 != 0 || !text.bytes().all(|c| c.is_ascii_hexdigit()) { return Err("--pool-header is not hex".into()); }
+    let bytes = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16)).collect::<std::result::Result<Vec<u8>, _>>()?;
+    let rest = args.iter().enumerate().filter(|(i, _)| *i != at && *i != at + 1).map(|(_, a)| a.clone()).collect();
+    Ok((Some(bytes), rest))
+}
+
 /// `--write-seed` is the one switch of `seed`: returns it and the other arguments
 fn split_write_seed(args: &[String]) -> (bool, Vec<String>) {
     (args.iter().any(|a| a == "--write-seed"), args.iter().filter(|a| *a != "--write-seed").cloned().collect())
 }
 
 fn seed_lock(args: &[String]) -> Result<()> {
-    let (write_seed, args) = split_write_seed(args);
+    let (pool_header, args) = split_pool_header(args)?;
+    let (write_seed, args) = split_write_seed(&args);
     let [export, statement, seed, out] = &args[..] else { return Err("seed takes four arguments".into()) };
     let vk = vk_from_export(&std::fs::read_to_string(export)?);
     let public = public_from_json(&std::fs::read_to_string(statement)?);
@@ -99,6 +116,7 @@ fn seed_lock(args: &[String]) -> Result<()> {
     let public: [Fr; 5] = public.try_into().map_err(|_| "five public inputs")?;
     let h = header(&system, &TABLE4, unhex::<32>(seed)?, public);
     check_statement(&h)?;
+    if let Some(pool) = &pool_header { check_pool_header(&h, pool)?; }
     let (mut secret, commitment) = stage("encrypt and write the seed", || make_seed_to(&system, &h, &mut BufWriter::new(std::fs::File::create(out)?)))?;
     if write_seed {
         write_private(&format!("{out}.maker.seed"), &format!("{}\n", hex(&secret)))?;
@@ -193,7 +211,7 @@ fn open_all(args: &[String]) -> Result<()> {
     let mut key = lock_secret(&scalars);
     writeln!(options.open(&out)?, "{}", hex(&key))?;
     key.zeroize();
-    println!("opened the lock {}: private key written to {out}", hex(&point));
+    println!("opened the lock {}: its INTERNAL private key is written to {out} (spend with the BIP-341 tweak applied: negate it if the point's y is odd, then add H_TapTweak(x))", hex(&point));
     Ok(())
 }
 
