@@ -612,6 +612,33 @@ pub fn burn_auth_message(chain_binding: &[u8; 32], body: &[u8], prev_txid: &[u8;
     bip340_tagged(BURN_AUTH_TAG, &m)
 }
 
+/// Domain tag of the 0x39 bound-transfer authorization signatures.
+pub const BOUND_AUTH_TAG: &[u8] = b"tacit-pool-s/bound-auth/v1";
+
+/// The message each spent note's owner signs to authorize a 0x39 bound transfer:
+/// `tagged(BOUND_AUTH_TAG, chain_binding || u32le(len(body)) || body || n_in || (prev_txid || prev_vout_le)* || n_out ||
+/// output_auth_key*)`, where `body` is the envelope without its trailing signatures (target, asset, kernel, every output
+/// commitment and the range proof), `(prev_txid, prev_vout)` are ALL the tracked notes the transfer spends in vin order and
+/// `output_auth_key` are the x-only keys of the canonical output vouts, i.e. who each new note is homed to. One signature
+/// by each spent note's own key over this message is the only thing that lets a transfer move that note: the envelope is
+/// read from input 0, which another party may control, and a kernel is forgeable by anyone who knows the notes' openings.
+pub fn bound_auth_message(chain_binding: &[u8; 32], body: &[u8], in_outpoints: &[([u8; 32], u32)], output_auths: &[[u8; 32]]) -> [u8; 32] {
+    let mut m = Vec::with_capacity(32 + 4 + body.len() + 2 + in_outpoints.len() * 36 + output_auths.len() * 32);
+    m.extend_from_slice(chain_binding);
+    m.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    m.extend_from_slice(body);
+    m.push(in_outpoints.len() as u8);
+    for (txid, vout) in in_outpoints {
+        m.extend_from_slice(txid);
+        m.extend_from_slice(&vout.to_le_bytes());
+    }
+    m.push(output_auths.len() as u8);
+    for k in output_auths {
+        m.extend_from_slice(k);
+    }
+    bip340_tagged(BOUND_AUTH_TAG, &m)
+}
+
 /// Test-only BIP-340 signer (even-y P and R) shared by the crate's tests: returns (x-only pubkey, signature).
 #[cfg(test)]
 pub(crate) fn test_bip340_sign(d_seed: &[u8; 32], k_seed: &[u8; 32], msg: &[u8; 32]) -> ([u8; 32], [u8; 64]) {

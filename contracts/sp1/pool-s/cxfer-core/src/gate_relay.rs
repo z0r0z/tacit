@@ -73,6 +73,27 @@ pub fn burn_envelope_authorized(spend: &crate::DetectedSpend, chain_binding: &[u
     crate::bip340_verify(sig, &msg, &spend.auth_key)
 }
 
+/// Whether a 0x39 bound transfer speaks for every note it spends: one BIP-340 signature per spent note, in vin order, by
+/// that note's own non-zero spend-authority key over `bound_auth_message` (the envelope body, the deployment's chain
+/// binding, every spent outpoint and the keys the new notes are homed to). The envelope is read from input 0 and Bitcoin
+/// lets another input's owner author it, so nothing but these signatures says the notes' owners meant this transfer. A
+/// transfer that fails is a hostile-but-canonical tx like any other failed 0x39: its spends are already nullified and
+/// nothing is onboarded. The relay guest and the host assembler decide with this one function.
+pub fn bound_transfer_authorized(
+    spends: &[crate::DetectedSpend],
+    chain_binding: &[u8; 32],
+    body: &[u8],
+    sigs: &[[u8; 64]],
+    output_auths: &[[u8; 32]],
+) -> bool {
+    if spends.is_empty() || sigs.len() != spends.len() || spends.len() > 255 || output_auths.len() > 255 {
+        return false;
+    }
+    let outpoints: Vec<([u8; 32], u32)> = spends.iter().map(|s| (s.prev_txid, s.prev_vout)).collect();
+    let msg = crate::bound_auth_message(chain_binding, body, &outpoints, output_auths);
+    spends.iter().zip(sigs).all(|(s, sig)| s.auth_key != [0u8; 32] && crate::bip340_verify(sig, &msg, &s.auth_key))
+}
+
 /// One spent-set (or consumed-claim) IMT insert witness: low leaf value + next + index, its path, the new leaf's path.
 fn read_spent_insert<I: GuestIo>(io: &mut I) -> ([u8; 32], [u8; 32], u64, Vec<[u8; 32]>, Vec<[u8; 32]>) {
     let low_value = io.r32();
@@ -208,7 +229,7 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
             // envelope source.
             let env: Option<Vec<u8>> = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope(tx) } else { None };
             let burn = env.as_ref().and_then(|e| bitcoin::parse_burn_envelope(e));
-            let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope(e));
+            let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope_signed(e));
 
             // Fold each detected spend's nu into the spent set; an already-spent nu arrives with low_value == nu, a
             // membership-GATED no-op.
@@ -254,7 +275,7 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
             // 0x39 BOUND TRANSFER: its outputs are new bound notes, but only if it conserves value and preserves the
             // asset, targets THIS deployment, has canonical vouts and every note-spend input commits to all outputs. A
             // failing tx onboards nothing (its spends are already nullified) and reads no output witnesses.
-            if let Some((target, asset, kernel_sig, commitments, range_proof)) = &cxfer_bound {
+            if let Some(((target, asset, kernel_sig, commitments, range_proof), body_len, auth_sigs)) = &cxfer_bound {
                 let in_outpoints: Vec<([u8; 32], u32)> = spends.iter().map(|s| (s.prev_txid, s.prev_vout)).collect();
                 let in_points: Vec<Point> =
                     spends.iter().map(|s| from_affine_xy(&s.cx, &s.cy).expect("input commitment xy")).collect();
@@ -273,6 +294,9 @@ pub fn run_relay<I: GuestIo>(io: &mut I, eth_genesis_committee: &[u8; 32]) -> Ve
                     && canon_vouts.is_some()
                     && output_auths.is_some()
                     && dest_bound
+                    && output_auths.as_ref().is_some_and(|oa| {
+                        bound_transfer_authorized(&spends, &chain_binding, &env.as_ref().expect("bound implies env")[..*body_len], auth_sigs, oa)
+                    })
                     && verify_cxfer_conservation(asset, &in_outpoints, &in_points, commitments, range_proof, kernel_sig)
                 {
                     let vouts = canon_vouts.expect("canon_vouts is_some checked");

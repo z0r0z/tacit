@@ -286,7 +286,7 @@ impl GateAssembler {
 
         let env: Option<Vec<u8>> = if witness_committed && ti != 0 { bitcoin::extract_taproot_envelope(tx) } else { None };
         let burn = env.as_ref().and_then(|e| bitcoin::parse_burn_envelope(e));
-        let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope(e));
+        let cxfer_bound = env.as_ref().and_then(|e| bitcoin::parse_cxfer_bound_envelope_signed(e));
 
         for s in &spends {
             let (sv, sn, si, sp, snew) = imt_insert_or_dup(&self.spent, &s.nu);
@@ -315,7 +315,7 @@ impl GateAssembler {
             }
         }
 
-        if let Some((target, asset, kernel_sig, commitments, range_proof)) = &cxfer_bound {
+        if let Some(((target, asset, kernel_sig, commitments, range_proof), body_len, auth_sigs)) = &cxfer_bound {
             let in_outpoints: Vec<([u8; 32], u32)> = spends.iter().map(|s| (s.prev_txid, s.prev_vout)).collect();
             let in_points: Vec<Point> = spends.iter().map(|s| from_affine_xy(&s.cx, &s.cy).expect("input xy")).collect();
             let in_assets: Vec<[u8; 32]> = spends.iter().map(|s| s.asset).collect();
@@ -327,6 +327,9 @@ impl GateAssembler {
                 && canon_vouts.is_some()
                 && output_auths.is_some()
                 && bitcoin::note_spends_bind_outputs(tx, &in_outpoints)
+                && output_auths.as_ref().is_some_and(|oa| {
+                    crate::gate_relay::bound_transfer_authorized(&spends, cb, &env.as_ref().expect("bound implies env")[..*body_len], auth_sigs, oa)
+                })
                 && verify_cxfer_conservation(asset, &in_outpoints, &in_points, commitments, range_proof, kernel_sig)
             {
                 let vouts = canon_vouts.unwrap();
@@ -1056,12 +1059,36 @@ mod tests {
         (w.asm.state.note_count, w.asm.state.live.len())
     }
 
-    fn bound_tx(w: &BoundWorld, outputs: &[(u64, Vec<u8>)]) -> Vec<u8> {
-        // vin[0] is the commit output carrying the envelope, the note inputs follow (the wallet's reveal layout).
+    /// The x-only key each of the first `n` outputs is homed at (zero where an output is not P2TR).
+    fn output_keys(outputs: &[(u64, Vec<u8>)], n: usize) -> Vec<[u8; 32]> {
+        outputs.iter().take(n).map(|(_, spk)| if spk.len() == 34 && spk[0] == 0x51 { spk[2..34].try_into().unwrap() } else { [0u8; 32] }).collect()
+    }
+
+    /// The vector's envelope, then (when `signer` is given) one authorization signature per spent note by that seed's key over
+    /// `bound_auth_message` for a transfer homing its outputs at `keys`.
+    fn bound_env_signed(w: &BoundWorld, keys: &[[u8; 32]], signer: Option<&[u8; 32]>) -> Vec<u8> {
+        let mut env = bound_env(&w.asm.chain_binding, &w.asset, &w.sig, &w.outs, &w.rp);
+        if let Some(seed) = signer {
+            let msg = crate::bound_auth_message(&w.asm.chain_binding, &env, &w.notes, keys);
+            let sig = crate::test_bip340_sign(seed, &[0x07; 32], &msg).1;
+            for _ in &w.notes {
+                env.extend_from_slice(&sig);
+            }
+        }
+        env
+    }
+
+    /// vin[0] is the commit output carrying `env`, the note inputs follow (the wallet's reveal layout).
+    fn bound_tx_with_env(w: &BoundWorld, outputs: &[(u64, Vec<u8>)], env: &[u8]) -> Vec<u8> {
         let mut ins = vec![([0xee; 32], 0u32)];
         ins.extend(w.notes.iter().cloned());
-        let env = bound_env(&w.asm.chain_binding, &w.asset, &w.sig, &w.outs, &w.rp);
-        tx(&ins, outputs, Some(&env))
+        tx(&ins, outputs, Some(env))
+    }
+
+    /// A transfer the notes' owner (`AUTH_SEED`) authorized.
+    fn bound_tx(w: &BoundWorld, outputs: &[(u64, Vec<u8>)]) -> Vec<u8> {
+        let env = bound_env_signed(w, &output_keys(outputs, w.outs.len()), Some(&AUTH_SEED));
+        bound_tx_with_env(w, outputs, &env)
     }
 
     #[test]
@@ -1267,6 +1294,94 @@ mod tests {
         let b0 = crate::test_bip340_sign(&[0xb0; 32], &[0x07; 32], &[0u8; 32]).0;
         assert!(!burn_envelope_authorized(&spend([0; 32]), &cb, &body, &sig_of(&[0xb0; 32])), "a keyless note cannot be burned by any key");
         assert_ne!(b0, [0u8; 32]);
+    }
+
+    // ── leads B (co-signer / forged input): extra angles on the 0x2B authority, checked against the current guest ──
+
+    #[test]
+    fn attacker_signed_burn_under_a_script_that_names_the_victims_key_burns_nothing() {
+        // The "forged input script" shape: vin[0] is the attacker's; its tapscript names the VICTIM's key (the extractor never
+        // ties the script to a spent output and ignores anything after the first OP_ENDIF), and the envelope is signed
+        // by the ATTACKER's key over the exactly-correct message for the victim's outpoint. Only the note's own key counts.
+        let mut sc = minted();
+        let cb = sc.asm.chain_binding;
+        let bobs_dest = gate_dest_commitment(&[0xb0; 32], 900, &memo_hash(&PINNED_MEMO), &FEE_TO);
+        let env = sign_burn(&burn_body(&ASSET, &src_nu(&sc), &bobs_dest, &cb), &cb, &sc.mint_txid, 0, &[0xb0; 32]);
+        let t = burn_at_vin1(&sc, &AUTH, &env);
+        fold_one(&mut sc, t);
+        assert!(!burn_recorded(&sc), "a script naming the victim's key authorizes nothing");
+    }
+
+    #[test]
+    fn a_script_sig_that_spells_a_tracked_outpoint_is_not_a_spend_of_it() {
+        // The vin scan resolves the PREVOUT outpoint field only. A scriptSig that carries the victim's outpoint bytes does
+        // not make the input claim the note.
+        let sc = minted();
+        let mut t = vec![0x02, 0, 0, 0, 0x00, 0x01, 0x01];
+        t.extend_from_slice(&[0xcc; 32]);
+        t.extend_from_slice(&0u32.to_le_bytes());
+        t.push(36);
+        t.extend_from_slice(&sc.mint_txid);
+        t.extend_from_slice(&0u32.to_le_bytes());
+        t.extend_from_slice(&[0xfd, 0xff, 0xff, 0xff]);
+        t.push(0x01);
+        t.extend_from_slice(&546u64.to_le_bytes());
+        t.extend(varint(p2tr(&[0x55; 32]).len()));
+        t.extend_from_slice(&p2tr(&[0x55; 32]));
+        t.extend_from_slice(&[0x01, 0x40]);
+        t.extend_from_slice(&[0u8; 0x40]);
+        t.extend_from_slice(&[0u8; 4]);
+        let mut live = sc.asm.state.live.clone();
+        let spends = crate::scan_tx_spends(&t, &mut live, &sc.asm.chain_binding, || panic!("no opening may be read")).expect("scan");
+        assert!(spends.is_empty(), "the outpoint spelled inside a scriptSig is not an input of the tx");
+        assert_eq!(live.len(), 1, "the victim's note stays live");
+    }
+
+    #[test]
+    fn a_bound_transfer_whose_payload_the_notes_owner_never_signed_must_not_onboard() {
+        // The notes (homed at AUTH) are spent at vin[1] and vin[2]; vin[0], the input that carries the envelope, is another
+        // party's (0xee), and so are the keys of both outputs. Nothing in the envelope is authorized by AUTH's key. The only
+        // other things asked of the note spends are a witness sig that commits to the outputs (a real
+        // owner's signature would be there on Bitcoin) and the kernel, whose secret is the blinding difference, which the
+        // envelope's author knows for any note whose opening is public (every 0x6F-minted note: zero blinding).
+        let attacker = [0xa7u8; 32];
+        let outs = [(546, p2tr(&attacker)), (546, p2tr(&attacker))];
+        let keys = output_keys(&outs, 2);
+        let cases: Vec<(&str, Option<[u8; 32]>)> = vec![
+            ("no authorization at all", None),
+            ("signed by the co-signer's own key", Some([0xb0; 32])),
+        ];
+        for (name, signer) in cases {
+            let mut w = bound_world();
+            let env = bound_env_signed(&w, &keys, signer.as_ref());
+            let t = bound_tx_with_env(&w, &outs, &env);
+            assert_eq!(run_bound_block(&mut w, t), (0, 0), "{name}: a transfer no spent note's key authorized onboards nothing");
+        }
+    }
+
+    #[test]
+    fn an_owner_signed_bound_transfer_cannot_be_lifted_onto_other_outputs_or_another_deployment() {
+        // The owner signs a transfer homing its outputs at k1, k2. The same signed body re-used in a transaction that homes
+        // them at the attacker's keys (or a body re-targeted at another deployment) is not what the owner signed.
+        let (k1, k2, attacker) = ([0x61u8; 32], [0x62u8; 32], [0xa7u8; 32]);
+        let honest = [(546, p2tr(&k1)), (546, p2tr(&k2))];
+        let hostile = [(546, p2tr(&attacker)), (546, p2tr(&k2))];
+        let mut w = bound_world();
+        let env = bound_env_signed(&w, &output_keys(&honest, 2), Some(&AUTH_SEED));
+        let t = bound_tx_with_env(&w, &hostile, &env);
+        assert_eq!(run_bound_block(&mut w, t), (0, 0), "a signature for other output keys authorizes nothing");
+
+        // one note's signature missing (a single signature for two spent notes)
+        let mut w = bound_world();
+        let mut short = bound_env_signed(&w, &output_keys(&honest, 2), Some(&AUTH_SEED));
+        short.truncate(short.len() - 64);
+        let t = bound_tx_with_env(&w, &honest, &short);
+        assert_eq!(run_bound_block(&mut w, t), (0, 0), "one signature per spent note is required");
+
+        // the honest transfer still folds
+        let mut w = bound_world();
+        let t = bound_tx(&w, &honest);
+        assert_eq!(run_bound_block(&mut w, t), (2, 2), "the owner's own signed transfer is honoured");
     }
 
     #[test]

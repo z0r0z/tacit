@@ -1131,6 +1131,41 @@ pub fn parse_cxfer_bound_envelope(env: &[u8]) -> Option<([u8; 32], [u8; 32], [u8
     Some((target, asset, kernel_sig, commitments, range_proof))
 }
 
+/// `parse_cxfer_bound_envelope` for the authorized shape: the same body, then ZERO OR MORE 64-byte BIP-340 signatures, one
+/// per tracked note the transfer spends, in vin order (`lib::bound_auth_message`). Returns the body fields, the length of
+/// the body (the bytes the signatures cover) and the signatures. The relay requires exactly one signature per spent note, so
+/// an envelope with none parses (and is then refused) rather than being a second wire shape.
+pub fn parse_cxfer_bound_envelope_signed(
+    env: &[u8],
+) -> Option<(([u8; 32], [u8; 32], [u8; 64], Vec<[u8; 33]>, Vec<u8>), usize, Vec<[u8; 64]>)> {
+    if env.first().copied()? != T_CXFER_BOUND || env.len() < 1 + 32 + 32 + 64 + 1 {
+        return None;
+    }
+    let target: [u8; 32] = env[1..33].try_into().ok()?;
+    let asset: [u8; 32] = env[33..65].try_into().ok()?;
+    let kernel_sig: [u8; 64] = env[65..129].try_into().ok()?;
+    let mut p = 1 + 32 + 32 + 64;
+    let n = env[p] as usize;
+    p += 1;
+    if ![1usize, 2, 4, 8].contains(&n) || p + n * (33 + 8) + 2 > env.len() {
+        return None;
+    }
+    let mut commitments = Vec::with_capacity(n);
+    for _ in 0..n {
+        commitments.push(env[p..p + 33].try_into().ok()?);
+        p += 33 + 8;
+    }
+    let rp_len = (env[p] as usize) | ((env[p + 1] as usize) << 8);
+    p += 2;
+    let body_len = p.checked_add(rp_len)?;
+    if body_len > env.len() || (env.len() - body_len) % 64 != 0 || (env.len() - body_len) / 64 > 255 {
+        return None;
+    }
+    let range_proof = env[p..body_len].to_vec();
+    let sigs: Vec<[u8; 64]> = env[body_len..].chunks(64).map(|c| c.try_into().expect("64-byte chunk")).collect();
+    Some(((target, asset, kernel_sig, commitments, range_proof), body_len, sigs))
+}
+
 /// The `T_PREAUTH_BID_VAR` (0x5C) inline section between `asset_input_count` and `kernel_sig`:
 /// `bid_id(16) ‖ recipient_pubkey(33) ‖ price_per_unit(8) ‖ max_fill(8) ‖ fill_increment(8) ‖
 /// fill_amount(8) ‖ recipient_blinding(32) ‖ refund_script_hash(20) ‖ decimals_scale(1)`.
