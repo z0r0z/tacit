@@ -220,8 +220,9 @@ contract BridgeGateForkTest is Test {
         script.run();
         script.configure(deployer, "fork-gate-f", false, address(pool), address(relay), relay.at(3), _dg(relay));
 
-        // the same landed gate read on another chain id: its binding is to the chain it was deployed on
-        vm.chainId(10);
+        // the same landed gate read on another chain id (a test chain, so the live-chain confirmations floor does not stop the script
+        // first): its binding is to the chain it was deployed on
+        vm.chainId(31337);
         vm.expectRevert(bytes("gate CHAIN_BINDING"));
         script.run();
     }
