@@ -92,6 +92,7 @@ contract SwapEscrow {
     event Withdrawn(bytes32 indexed lockId, address to);
 
     error Busy();
+    error OnlyPool();
     error NotForThisEscrow();
     error BadKind();
     error BadTerms();
@@ -159,8 +160,9 @@ contract SwapEscrow {
         emit AdminChanged(msg.sender);
     }
 
-    /// ETH comes only from the pool's payout, during `lock`.
+    /// ETH comes only from the pool's payout, during `lock`: from the pool itself, and only while a lock is open.
     receive() external payable {
+        if (msg.sender != address(pool)) revert OnlyPool();
         if (!_busy) revert Busy();
     }
 

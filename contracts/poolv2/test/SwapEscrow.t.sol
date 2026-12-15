@@ -182,6 +182,22 @@ contract SwapEscrowTest is Test {
         assertFalse(pool.spent(11));
     }
 
+    /// Plain ETH is refused from anyone but the pool, and from the pool too unless a lock is open (the pool's payout during `lock` still lands).
+    function test_onlyThePoolMaySendEthAndOnlyDuringALock() public {
+        vm.prank(alice);
+        (bool ok, bytes memory ret) = address(escrow).call{value: 1}("");
+        assertFalse(ok);
+        assertEq(bytes4(ret), SwapEscrow.OnlyPool.selector);
+        assertEq(address(escrow).balance, 0);
+
+        vm.deal(address(pool), 1);
+        vm.prank(address(pool));
+        (ok, ret) = address(escrow).call{value: 1}("");
+        assertFalse(ok);
+        assertEq(bytes4(ret), SwapEscrow.Busy.selector);
+        assertEq(address(escrow).balance, 0);
+    }
+
     /// A lock of zero units could never settle (the pool refuses a zero-unit shield), so it would sit owed forever.
     function test_aZeroUnitLockIsRefused() public {
         SwapEscrow.Terms memory s = _terms();
