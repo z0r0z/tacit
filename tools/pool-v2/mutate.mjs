@@ -57,11 +57,14 @@ const MUTANTS = [
   // Poseidon2Hasher
   { id: 'hasher/odd-index', file: 'Poseidon2Hasher.sol', from: 'index & 1 != 0', to: 'false' },
   // PraxisAdapter
-  { id: 'adapter/no-claimed-check', file: 'PraxisAdapter.sol', from: 'if (claimedBy == 0) revert NotClaimed();', to: '' },
-  { id: 'adapter/anyone-withdraws', file: 'PraxisAdapter.sol', from: 'if (msg.sender != i.refund) revert NotRefund();', to: '' },
+  { id: 'adapter/no-recipient-check', file: 'PraxisAdapter.sol', from: 'if (to != address(this)) revert NotForThisAdapter();', to: '' },
+  { id: 'adapter/no-intent-check', file: 'PraxisAdapter.sol', from: 'if (named != ref) revert BadIntent();', to: '' },
+  { id: 'adapter/payment-settles-twice', file: 'PraxisAdapter.sol', from: 'if (done[paymentId]) revert Done();', to: '' },
+  { id: 'adapter/anyone-withdraws', file: 'PraxisAdapter.sol', from: 'if (msg.sender != refund) revert NotRefund();', to: '' },
+  { id: 'adapter/no-burn-check', file: 'PraxisAdapter.sol', from: 'if (token.balanceOf(address(this)) != before) revert WrongBurn();', to: '' },
+  { id: 'adapter/failed-shield-stays-done', file: 'PraxisAdapter.sol', from: '            done[paymentId] = false;\n', to: '' },
   { id: 'adapter/any-exit', file: 'PraxisAdapter.sol', from: 'if (t.exit != size) revert WrongExit();', to: '' },
-  { id: 'adapter/approval-left', file: 'PraxisAdapter.sol', from: '            token.safeApprove(address(pool), 0);\n            emit Pending(outputKey);', to: '            emit Pending(outputKey);' },
-  { id: 'adapter/no-memo-check', file: 'PraxisAdapter.sol', from: 'if (keccak256(memo) != i.memoHash) revert BadMemo();', to: '' },
+  { id: 'adapter/approval-left', file: 'PraxisAdapter.sol', from: '            token.safeApprove(address(pool), 0);\n            done[paymentId] = false;', to: '            done[paymentId] = false;' },
   {
     id: 'adapter/no-balance-delta', file: 'PraxisAdapter.sol', from: 'if (token.balanceOf(address(this)) - before != amount) revert ShortArrival();', to: '',
     equivalent: 'the pool pays exactly exit * unit by plain transfer (ShieldedPoolV2._pay), and exit == size is checked first; defence in depth only',
