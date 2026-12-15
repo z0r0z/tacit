@@ -20,7 +20,7 @@ interface ICreateX {
 ///         is named), SwapEscrow, SwapShieldRouter, ShieldBoxes, the PraxisAdapter for that PraxisPool, and V2DepositRouter when the chain
 ///         has TacitBlocksV2. Every contract lands through CreateX's CREATE3 on a salt permissioned to the deployer (bytes 0..19 = the
 ///         deployer, byte 20 = 0x00), so only the deployer can land these addresses, and it lands the same ones on every chain whatever the
-///         bytecode or arguments. Nothing here has an owner: ETH and txBTC are fixed by this deploy (any other plain ERC-20 is listed by anyone with `register`) and there is no deposit cap (design D2).
+///         bytecode or arguments. Nothing here has an owner: ETH, and txBTC when a PraxisPool is given, are fixed by this deploy (any other plain ERC-20 is listed by anyone with `register`) and there is no deposit cap (design D2).
 ///
 ///         The verifier is the ceremony's, pinned by its init code hash (POOL_V2_VERIFIER_INITCODE_HASH; artifact POOL_V2_VERIFIER_ARTIFACT,
 ///         default TransactVerifier.sol:TransactVerifier), or on a test network the development key's (POOL_V2_DEV_VERIFIER=true:
@@ -308,11 +308,15 @@ contract DeployPoolV2 is Script {
     /// The proof is a JSON file {proof, pub[8]} (POOL_V2_SMOKE_PROOF, default smoke/transact-proof.json); a test chain may leave it out,
     /// every other chain must have it.
     function smoke(address verifier) public view {
+        smokeAt(verifier, vm.envOr("POOL_V2_SMOKE_PROOF", string("smoke/transact-proof.json")));
+    }
+
+    /// `smoke` with the proof's path given, so a test does not have to set a process-wide variable that tests running in parallel would share.
+    function smokeAt(address verifier, string memory path) public view {
         (bool ok, bytes memory r) = address(0x0b).staticcall(new bytes(256)); // G1ADD of two points at infinity
         require(ok && r.length == 128, "this chain has no EIP-2537 precompiles");
         uint256[8] memory zero;
         require(!IPoolV2Verifier(verifier).verifyProof(new bytes(512), zero), "verifier accepts an empty proof");
-        string memory path = vm.envOr("POOL_V2_SMOKE_PROOF", string("smoke/transact-proof.json"));
         if (!vm.exists(path)) {
             require(isTestChain(block.chainid), "no smoke proof (POOL_V2_SMOKE_PROOF): a real proof made with this verifier's key is required");
             return;

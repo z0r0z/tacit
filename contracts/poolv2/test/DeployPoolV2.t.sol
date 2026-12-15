@@ -127,29 +127,26 @@ contract DeployPoolV2Test is Test {
     }
 
     function test_theSmokeProofPassesOnItsOwnVerifier() public {
-        vm.setEnv("POOL_V2_SMOKE_PROOF", "test/fixtures/smoke-dev.json");
-        script.smoke(address(new TransactVerifierDEV()));
+        script.smokeAt(address(new TransactVerifierDEV()), "test/fixtures/smoke-dev.json");
     }
 
     function test_theSmokeRefusesAVerifierThatCannotVerify() public {
-        vm.setEnv("POOL_V2_SMOKE_PROOF", "test/fixtures/smoke-dev.json");
         // a verifier that says no to everything (a wrong circuit, curve or a chain without the precompiles)
         verifier.set(false);
         vm.expectRevert(bytes("the verifier rejects its own smoke proof"));
-        script.smoke(address(verifier));
+        script.smokeAt(address(verifier), "test/fixtures/smoke-dev.json");
         // and one that says yes to everything
         verifier.set(true);
         vm.expectRevert(bytes("verifier accepts an empty proof"));
-        script.smoke(address(verifier));
+        script.smokeAt(address(verifier), "test/fixtures/smoke-dev.json");
     }
 
     function test_noSmokeProofIsOnlyForTestChains() public {
-        vm.setEnv("POOL_V2_SMOKE_PROOF", "test/fixtures/no-such-proof.json");
         verifier.set(false);
         vm.chainId(11155111);
-        script.smoke(address(verifier)); // a test chain may go without
+        script.smokeAt(address(verifier), "test/fixtures/no-such-proof.json"); // a test chain may go without
         vm.chainId(1);
         vm.expectRevert(bytes("no smoke proof (POOL_V2_SMOKE_PROOF): a real proof made with this verifier's key is required"));
-        script.smoke(address(verifier));
+        script.smokeAt(address(verifier), "test/fixtures/no-such-proof.json");
     }
 }

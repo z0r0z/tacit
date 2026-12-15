@@ -20,7 +20,8 @@ interface IPoolV2Verifier {
 
 /// @title ShieldedPoolV2
 /// @notice A shielded pool with no owner: no admin, pause, upgrade or retire. Design: confidential pool v2 (§4-§5).
-///         ETH and txBTC are fixed at deploy (ETH is v1's tETH id, txBTC is 5). Any other plain ERC-20 is listed by anyone with
+///         ETH is fixed at deploy (v1's tETH id), and so is txBTC (id 5) when the deploy is given a PraxisPool (the deploy script refuses to
+///         omit it unless told to, because anyone could then list the real txBTC token under another id). Any other plain ERC-20 is listed by anyone with
 ///         `register`, the way v1's `registerWrappedAuto` lists one: its id and unit are derived from the token, never chosen
 ///         by the caller, and a listing can never be changed or removed.
 ///
@@ -139,7 +140,7 @@ contract ShieldedPoolV2 {
     ///      that can change a balance or freeze the pool's address leaves `held` above the real balance (the last to
     ///      exit is short) or freezes every exit of that asset. The accounting is per asset, so a bad token harms only
     ///      the holders of its own notes, never another asset. A token that pays out less than it was sent is refused at
-    ///      `shield` (ShortArrival). ETH and txBTC are the intended core list.
+    ///      `shield` (ShortArrival). ETH, and txBTC where the deploy lists it, are the intended core list.
     constructor(IPoolV2Verifier verifier_, IPoolV2Hasher hasher_, AssetConfig[] memory assets) {
         if (address(verifier_).code.length == 0 || address(hasher_).code.length == 0) revert BadConfig();
         if (assets.length == 0) revert BadConfig();

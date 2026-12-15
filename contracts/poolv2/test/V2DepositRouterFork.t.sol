@@ -21,8 +21,8 @@ interface ITacitBlocksV2Live {
 
 /// V2DepositRouter into the DEPLOYED Starfish V2 (mainnet 0x0000000000000C9e1D42cBD694a1DD3715e22D83) on a mainnet fork at
 /// the latest block: pool v2 (stub verifier: proofs are ShieldedPoolV2.t.sol's job) spends a note into V2.deposit with
-/// the refund named as a ShieldBoxes box; after RECLAIM_AFTER, V2.reclaim pays the box and the box shields it back into
-/// pool v2. Skipped without MAINNET_RPC_URL:
+/// the refund named as a ShieldBoxes box; after RECLAIM_AFTER, V2.reclaim pays the box (the deposit was only pending in V2),
+/// and a second call, ShieldBoxes.complete, shields it back into pool v2. Skipped without MAINNET_RPC_URL:
 ///   MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com forge test --match-contract V2DepositRouterFork -vv
 contract V2DepositRouterForkTest is Test {
     address constant V2 = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;

@@ -79,7 +79,7 @@ contract V2DepositRouter {
     ///         pool asset's token. Reverts with UnmappedAsset for any other listed asset, and with the pool's UnknownAsset for an id it does not list.
     function v2AssetOf(uint256 poolAsset) public view returns (bytes32) {
         if (poolAsset == POOL_ETH) return V2_ETH;
-        address token = pool.tokenOf(poolAsset); // address(0) for an id the pool does not list
+        address token = pool.tokenOf(poolAsset); // reverts UnknownAsset for an id the pool does not list
         if (token != address(0)) {
             for (uint256 a = 2; a <= V2_LAST_ASSET; ++a) {
                 if (v2.tokenOf(bytes32(a)) == token) return bytes32(a);
