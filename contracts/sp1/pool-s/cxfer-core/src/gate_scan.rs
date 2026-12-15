@@ -379,6 +379,14 @@ pub struct GateEthAdmit {
 ///   * its priorDigest continues the digest the last cycle committed (the genesis digest for the first), which bars a
 ///     witnessed forged prior accumulator. The new digest is carried forward;
 ///   * its `finalizedSlot` is a u64 no earlier than the last cycle's, so an older snapshot cannot replace a newer one.
+///
+/// Why the slot check is `>=` and not `>`: the relay guest takes an eth proof EVERY cycle (there is no cycle without one), and
+/// the gate's `attestReflection` only requires the slot to be recent, never new. Ethereum finalizes about every 6.4 minutes
+/// while a Bitcoin batch can land inside one finalized epoch (or while finality stalls), and a strict rule would then leave
+/// no valid proof for the cycle and stall the Bitcoin lane. A strict rule would also not stop a prover from pinning the
+/// OLDEST slot the gate still accepts (`last + 1` instead of `last`), so it would add liveness cost without closing that
+/// race. What bounds staleness is the gate's own age window and its `crossOutCount` prefix rule; a `0x6F` whose cross-out is
+/// not yet covered folds nothing and can be re-broadcast, it is never consumed.
 pub fn admit_gate_eth_proof(
     state: &mut GateScan,
     eth_pv: &[u8],
