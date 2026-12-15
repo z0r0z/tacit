@@ -50,6 +50,12 @@ fn store(committee: SyncCommittee<Spec>, slot: u64) -> LightClientStore<Spec> {
     }
     LightClientStore { finalized_header: header.clone(), current_sync_committee: committee, optimistic_header: header, ..Default::default() }
 }
+/// `HOODI_REQUIRE_CROSSING=1` turns the replay from a report into a release check: it must have accepted at least one update on each side of the
+/// fork, and the entry-point test must have produced a finalized state root from a `gloas` header's execution header, equal to that header's own `stateRoot`.
+fn require_crossing() -> bool {
+    std::env::var("HOODI_REQUIRE_CROSSING").map(|v| v == "1").unwrap_or(false)
+}
+
 fn real_era(sig_slot: u64) -> Era {
     if (sig_slot - 1) / 32 >= FORK_EPOCH {
         Era::Post
@@ -110,7 +116,15 @@ fn captured_hoodi_data_straddling_the_fork_verifies_under_the_right_era() {
     if let Some(s) = first_post_accept {
         println!("first post-fork update accepted at signature slot {s} = {} slots ({:.1} min) after the fork slot", s as i64 - (FORK_EPOCH * 32) as i64, (s as i64 - (FORK_EPOCH * 32) as i64) as f64 * 12.0 / 60.0);
     }
+    let last_pre = ups.iter().map(|(s, _, _)| *s).filter(|s| real_era(*s) == Era::Pre).max();
+    let first_post = ups.iter().map(|(s, _, _)| *s).filter(|s| real_era(*s) == Era::Post).min();
+    println!("boundary: last pre-fork signature slot {last_pre:?}, first post-fork signature slot {first_post:?} (fork slot {})", FORK_EPOCH * 32);
     assert_eq!(wrong, 0, "an update verified under the wrong era, or a pre-fork update was refused");
+    if require_crossing() {
+        assert!(pre_ok >= 1, "HOODI_REQUIRE_CROSSING: no pre-fork update was accepted as Pre");
+        assert!(post_ok >= 1, "HOODI_REQUIRE_CROSSING: no post-fork update was accepted as Post");
+        assert!(last_pre.is_some() && first_post.is_some(), "HOODI_REQUIRE_CROSSING: the capture does not cover both sides of the boundary");
+    }
 }
 
 /// The guest's OWN entry point (`advance_light_client`, the function `main.rs` calls with the chain pins) on the same captured data, shaped
@@ -136,6 +150,7 @@ fn the_guests_entry_point_runs_across_the_fork() {
         }
     }
     let roll = roll.expect("no captured period-560 update");
+    let el_json: Vec<serde_json::Value> = files.iter().filter(|f| name(f).starts_with("exec_header_")).map(|f| read(f)).collect();
     let el_headers: Vec<(String, alloy_consensus::Header)> = files
         .iter()
         .filter(|f| name(f).starts_with("exec_header_"))
@@ -144,7 +159,7 @@ fn the_guests_entry_point_runs_across_the_fork() {
     let pins = hoodi();
     let g = B256::from(pins.genesis_validators_root);
 
-    let (mut ok_pre, mut ok_post, mut roots, mut bad) = (0, 0, 0, 0);
+    let (mut ok_pre, mut ok_post, mut roots, mut bad, mut gloas_roots) = (0, 0, 0, 0, 0);
     let mut ups: Vec<FinalityUpdate<Spec>> =
         files.iter().filter(|f| name(f).starts_with("finality_update_")).map(|f| data(f)).collect();
     ups.sort_by_key(|u| *u.signature_slot());
@@ -171,6 +186,15 @@ fn the_guests_entry_point_runs_across_the_fork() {
                 println!("sig {sig}: real={want:?} guest={:?} head={} state_root={root:?}", lc.finality_era, lc.head);
                 if lc.finality_era == want { if want == Era::Pre { ok_pre += 1 } else { ok_post += 1 } } else { bad += 1 }
                 if root.is_some() { roots += 1 }
+                // a post-fork root from a `gloas` finalized header: the supplied execution header hashed to the committed block hash, and the root
+                // the guest read is that header's own `stateRoot` field as the execution client reported it
+                if matches!(header, LightClientHeader::Gloas(_)) && want == Era::Post {
+                    if let (Some(r), Some(hit)) = (root, el_headers.iter().position(|(_, el)| exec_state_root(&header, Some(el)).is_ok())) {
+                        let want_root = el_json[hit]["stateRoot"].as_str().expect("stateRoot");
+                        assert_eq!(format!("{r:?}"), want_root.to_lowercase(), "the guest's root differs from the execution client's");
+                        gloas_roots += 1;
+                    }
+                }
             }
             Err(e) => {
                 println!("sig {sig}: real={want:?} guest REFUSED: {e}");
@@ -178,6 +202,11 @@ fn the_guests_entry_point_runs_across_the_fork() {
             }
         }
     }
-    println!("entry point: pre ok {ok_pre}, post ok {ok_post}, with a finalized state root {roots}, WRONG {bad}");
+    println!("entry point: pre ok {ok_pre}, post ok {ok_post}, with a finalized state root {roots} ({gloas_roots} from a post-fork gloas header), WRONG {bad}");
     assert_eq!(bad, 0);
+    if require_crossing() {
+        assert!(ok_pre >= 1, "HOODI_REQUIRE_CROSSING: the entry point accepted no pre-fork update");
+        assert!(ok_post >= 1, "HOODI_REQUIRE_CROSSING: the entry point accepted no post-fork update");
+        assert!(gloas_roots >= 1, "HOODI_REQUIRE_CROSSING: no post-fork finalized execution state root was produced from a gloas header");
+    }
 }
