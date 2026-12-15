@@ -12,6 +12,8 @@
 //                                 'ceremony' (the phase-2 key, section 10 of the design)
 //   rpc, keeper                   where the page reads the chain: the keeper's sealed /rpc when there is one for the chain, else that node
 //   api                           the relay API (/pool-v2/relay/*, on the private route)
+//   relayers                      the relayer addresses a quote may name (the card refuses a quote that names another, so a relay API that
+//                                 was changed cannot have the person pay someone else); a new relayer key is added here before it is used
 //   wasm, wasmSha256, zkey, zkeySha256   the circuit and its proving key; the card checks the bytes against the sha256 before proving
 //   logStep                       blocks per log read when the keeper carries pool v2's wider scan (evm-pool-keeper-rpc.js), else omitted
 export const POOL_V2_DEPLOYMENTS = Object.freeze({
@@ -24,6 +26,7 @@ export const POOL_V2_DEPLOYMENTS = Object.freeze({
       swapRouter: '0x5A3085D3e74a198447bABaa507A8196511d75126', boxes: '0x63429882Ca2ba28F7BdA9D8535Da4117a7829e42', adapter: '0x90968aeBd4cda4EA2e2dCE7f1a78489129ED70eB', v2Router: null,
     }),
     rpc: 'https://ethereum-sepolia-rpc.publicnode.com', keeper: null, api: 'https://api.tacit.finance',
+    relayers: Object.freeze(['0xD086fAf73a018E567a139264d2eaDa2207BE5E85']),
     // pinned on Filebase by tools/pool-v2/pin-dev-artifacts.sh (read back through the gateway and checked against these sha256s)
     wasm: 'https://ipfs.filebase.io/ipfs/QmRQCCBRgHDrHg4r1PvEuZEALCcbRF1Pvjq7w4R9uKVxxn', wasmSha256: '3f8a88f6e79a45b8742e2eaa447f3ad26e0aa541b29fd3db95645fb567c1fb21',
     zkey: 'https://ipfs.filebase.io/ipfs/QmePRaRzs1VygvDThbowZmYHx4MBBckYC2TM9n7f9fMCZU', zkeySha256: '9375fb3a349b47ef02874e7bd8272b8422c02d1a072a541245737cf3b30c14ba',
@@ -33,12 +36,28 @@ export const POOL_V2_DEPLOYMENTS = Object.freeze({
 // The chain the card shows when nothing else is configured: Sepolia while pool v2 is a preview.
 export const POOL_V2_CHAIN = 11155111;
 
-/** The card's config for `chainId`, or null when pool v2 is not deployed there. */
+/**
+ * What an entry that is not a dev preview lacks before the card may use it: the sha256 of the circuit and of the proving key (without
+ * them snarkjs reads whatever the URL serves), and the relayer list (without it a quote may name any address as the relayer).
+ * A dev entry (test key, nothing of value) may leave them out.
+ */
+export function pinProblems(d) {
+  if (!d || d.verifier === 'dev') return [];
+  const bad = [];
+  const sha = (x) => /^[0-9a-f]{64}$/i.test(String(x ?? ''));
+  if (!sha(d.wasmSha256)) bad.push('wasmSha256');
+  if (!sha(d.zkeySha256)) bad.push('zkeySha256');
+  if (!Array.isArray(d.relayers) || !d.relayers.length) bad.push('relayers');
+  return bad;
+}
+
+/** The card's config for `chainId`, or null when pool v2 is not deployed there or its entry is not fully pinned (see `pinProblems`). */
 export function deploymentConfig(chainId = POOL_V2_CHAIN, deployments = POOL_V2_DEPLOYMENTS) {
   const d = deployments[String(chainId)];
   if (!d?.contracts?.pool) return null;
+  if (pinProblems(d).length) return null;
   return {
     chainId: String(d.chainId), pool: d.contracts.pool, deployBlock: String(d.deployBlock), rpc: d.rpc, keeper: d.keeper ?? null, api: d.api,
-    wasm: d.wasm, wasmSha256: d.wasmSha256, zkey: d.zkey, zkeySha256: d.zkeySha256, ...(d.logStep ? { logStep: String(d.logStep) } : {}),
+    verifier: d.verifier ?? null, relayers: d.relayers ? [...d.relayers] : null, wasm: d.wasm, wasmSha256: d.wasmSha256, zkey: d.zkey, zkeySha256: d.zkeySha256, ...(d.logStep ? { logStep: String(d.logStep) } : {}),
   };
 }

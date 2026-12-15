@@ -211,10 +211,11 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
   ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/], ['POST', /^\/prover\/pool\/request$/], ['GET', /^\/prover\/pool\/result$/],
   ['GET', /^\/crossout\/(relay|minted)$/], ['POST', /^\/crossout\/relay$/], ['GET', /^\/reflection\/eth-state\/covers$/],
-  // pool v2's relayer (dapp/pool-v2/relay.js): its terms and a spend's state are reads, a quote is a POST that only reads, a submission (the proven spend) is a write
-  ['GET', /^\/pool-v2\/relay\/(info|status)$/], ['POST', /^\/pool-v2\/relay\/quote$/, 'read'], ['POST', /^\/pool-v2\/relay\/submit$/],
+  // pool v2's relayer (dapp/pool-v2/relay.js): its terms, a spend's state (asked by the job's id, a hash of the spend) and a quote (the asset about to be spent) are reads that
+  // name what the person does, so when the road fails they are asked about like a write ('named'); a submission (the proven spend) is a write
+  ['GET', /^\/pool-v2\/relay\/(info|status)$/, 'named'], ['POST', /^\/pool-v2\/relay\/quote$/, 'named'], ['POST', /^\/pool-v2\/relay\/submit$/],
   // the v2 node (server/v2-node.mjs): what a wallet reads of it (fee, state, blocks, deposits, a spend's receipt, the address book) and the posting of a spend, a forced spend, an address or a registration
-  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/]];
+  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API
@@ -241,8 +242,10 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
     const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
     const hit = paths.find(([m, re]) => m === method && re.test(path));
     if (!hit) return direct();
-    // a POST that only reads (an entry marked 'read') is a read: it is waited on, and when the road fails it fails, not asks (its optional fourth member is how long it is waited on)
-    const read = method === 'GET' || hit[2] === 'read';
+    // a POST that only reads (an entry marked 'read') is a read: it is waited on, and when the road fails it fails, not asks (its optional fourth member is how long it is waited on).
+    // A read marked 'named' names what the person does: it is waited on like a read, but when the road fails the person is asked, as for a write.
+    const named = hit[2] === 'named';
+    const read = method === 'GET' || hit[2] === 'read' || named;
     const wait = hit[3] || readWait;
     if (!read || now() >= skipUntil) {
       try {
@@ -259,8 +262,8 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
         if (!(e?.slow && !restOnSlow)) skipUntil = now() + RPC_PAUSE_MS;
       }
     }
-    if (read) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
-    if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw new Error(API_DIRECT_NO); }
+    if (read && !named) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
+    if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw Object.assign(new Error(API_DIRECT_NO), { routeDown: true }); }
     return direct();
   };
 }

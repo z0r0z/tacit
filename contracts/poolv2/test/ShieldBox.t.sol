@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {ShieldBox, ShieldBoxes} from "../src/ShieldBox.sol";
 import {FlagVerifier, MockToken, RefusesEth} from "./PoolV2Mocks.sol";
 
@@ -31,8 +32,41 @@ contract ReenteringKeeper {
     }
 }
 
+/// A token whose transfer hook tries to re-enter the factory while a refund is moving it, and records why it could not.
+contract ReenteringToken is MockToken {
+    ShieldBoxes public boxes;
+    ShieldBoxes.Intent public intent;
+    bytes public lastError;
+    bool public armed;
+
+    function arm(ShieldBoxes b, ShieldBoxes.Intent calldata i) external {
+        boxes = b;
+        intent = i;
+        armed = true;
+    }
+
+    function transfer(address to, uint256 amount) public override returns (bool ok) {
+        if (armed) {
+            armed = false;
+            ShieldBoxes.Intent memory i = intent;
+            try boxes.refund(i, address(this)) {}
+            catch (bytes memory e) {
+                lastError = e;
+            }
+        }
+        return super.transfer(to, amount);
+    }
+}
+
+/// A payer that forwards only Solidity's 2300-gas stipend.
+contract StipendPayer {
+    function pay(address payable to, uint256 value) external {
+        to.transfer(value);
+    }
+}
+
 contract ShieldBoxTest is Test {
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 
@@ -47,12 +81,12 @@ contract ShieldBoxTest is Test {
     address stranger = makeAddr("stranger");
 
     function setUp() public {
-        hasher = new Poseidon2Hasher();
+        hasher = HasherStack.make();
         verifier = new FlagVerifier();
         txbtc = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8); // 10 ETH, +10 a week
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         pool = new ShieldedPoolV2(IPoolV2Verifier(address(verifier)), IPoolV2Hasher(address(hasher)), cfg);
         boxes = new ShieldBoxes(pool);
         vm.deal(payer, 1000 ether);
@@ -106,6 +140,48 @@ contract ShieldBoxTest is Test {
         assertEq(pool.held(ETH), units + got);
     }
 
+    /// A deployed box takes a plain payment without running its proxy: a payer forwarding 2300 gas (`transfer`) pays it
+    /// after its first complete, again and again, and a cold call to the box's code (2600 gas alone) never happens.
+    function test_deployedBoxTakesAStipendPayment() public {
+        ShieldBoxes.Intent memory i = _intent(ETH, 0);
+        address box = boxes.boxOf(i);
+        _pay(box, 1 ether);
+        boxes.complete(i, _memo());
+        assertTrue(box.code.length != 0);
+        StipendPayer p = new StipendPayer();
+        vm.deal(address(p), 10 ether);
+        for (uint256 k = 0; k < 3; k++) {
+            // as in a transaction of its own: the box's code not yet touched (a proxy call to it would cost 2600 gas)
+            vm.cool(boxes.boxCode());
+            vm.cool(box);
+            uint256 before = box.balance;
+            p.pay(payable(box), 1 ether);
+            assertEq(box.balance, before + 1 ether);
+            boxes.complete(i, _memo());
+        }
+        assertEq(pool.held(ETH), 4 ether / UNIT);
+        // the stipend alone (a call with value and no gas of its own) is enough
+        vm.cool(boxes.boxCode());
+        (bool ok,) = box.call{value: 1, gas: 0}("");
+        assertTrue(ok);
+    }
+
+    function test_boxCodeIsTheProxyBehindThePaymentCheck() public {
+        ShieldBoxes.Intent memory i = _intent(ETH, 0);
+        address box = boxes.boxOf(i);
+        assertEq(keccak256(boxes.boxInitCode()), boxes.boxInitCodeHash());
+        _pay(box, 1 ether);
+        boxes.complete(i, _memo());
+        assertEq(
+            box.code,
+            abi.encodePacked(hex"36600557005b", hex"3d3d3d3d363d3d37363d73", boxes.boxCode(), hex"5af43d3d93803e603057fd5bf3")
+        );
+        // a call with calldata runs ShieldBox's code: the factory it names, and its refusal of anyone else's `move`
+        assertEq(ShieldBox(payable(box)).factory(), address(boxes));
+        vm.expectRevert(ShieldBox.NotFactory.selector);
+        ShieldBox(payable(box)).move(address(0), stranger, 1);
+    }
+
     function test_tokenBoxCompletes() public {
         ShieldBoxes.Intent memory i = _intent(TXBTC, 100 * UNIT);
         address box = boxes.boxOf(i);
@@ -142,16 +218,11 @@ contract ShieldBoxTest is Test {
         boxes.complete(j, _memo());
     }
 
-    function test_fullCapRevertsAndTheBoxKeepsItsFunds() public {
+    /// There is no cap: a box worth more than the old 10 ETH limit shields whole.
+    function test_aLargeBoxShieldsWhole() public {
         ShieldBoxes.Intent memory i = _intent(ETH, 0);
         address box = boxes.boxOf(i);
-        _pay(box, 11 ether); // over the 10 ETH cap
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        boxes.complete(i, _memo());
-        assertEq(box.balance, 11 ether);
-        assertEq(pool.held(ETH), 0);
-
-        vm.warp(block.timestamp + 7 days); // the cap is now 20 ETH
+        _pay(box, 11 ether);
         boxes.complete(i, _memo());
         assertEq(pool.held(ETH), 11e8);
         assertEq(box.balance, 0);
@@ -198,6 +269,19 @@ contract ShieldBoxTest is Test {
         vm.prank(address(r));
         boxes.refund(i, address(0));
         assertEq(address(r).balance, 2 ether);
+    }
+
+    /// While a refund is moving a token, the token's own transfer hook cannot re-enter the factory.
+    function test_reentryFromARefundedTokenIsRefused() public {
+        ReenteringToken rt = new ReenteringToken();
+        ShieldBoxes.Intent memory i = _intent(ETH, 0);
+        address box = boxes.boxOf(i);
+        rt.mint(box, 7);
+        rt.arm(boxes, i);
+        vm.prank(alice);
+        boxes.refund(i, address(rt));
+        assertEq(rt.balanceOf(alice), 7);
+        assertEq(bytes4(rt.lastError()), ShieldBoxes.Busy.selector, "the hook was refused, not served");
     }
 
     // ─────────── guards ───────────
