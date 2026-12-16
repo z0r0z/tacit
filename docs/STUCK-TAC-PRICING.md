@@ -80,7 +80,7 @@ Without the rule the inventory reaches zero after 2,000 such bridges; with it, i
 ## What was not tested
 
 - No live or signet bridge was run: the screen was tested against fabricated verdicts and quotes, offline
-  (`tests/fastbridge-lineage-policy.test.mjs`, 11 checks), and the existing lineage fee suite still passes (5/5).
+  (`tests/fastbridge-lineage-policy.test.mjs`, 12 checks), and the existing lineage fee suite still passes (5/5).
   The page-provider wiring — including the holdings read that feeds the caps and the slope — is checked by reading
   the wired source in the tests, not by running a provider page, so that read has not been run against a live book.
 - The daemon (`fastbridge-lp/`) was not wired to the rule: it takes the page's policy shape as a config object via
