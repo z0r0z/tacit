@@ -96,14 +96,14 @@ ok('derivation follows the recipe in the header', () => {
   assert.equal(d.rotationHash, C.hex(rh));
   assert.equal(d.alg, ALG_MLDSA44);
 });
-ok('the ERC-8810 seed vector', () => {
+ok('the ERC-8543 seed vector', () => {
   const d = C.derive({ entropy: E, account: A });
   assert.equal(C.hex(sha256(d.publicKey)), '0x684431a8574eedb0808095a1783caa1c44a6b4db41aa466a55a3ac43302995a8');
   assert.equal(d.commitment, '0xc251c642014d96a4e928a3df1daa6fe84bb3809946e8356133303f16876a270e');
   assert.equal(d.secret, '0x65dc925a47735651a83ecad741612d4dee4988489c8588047191bc695fcd4558');
   assert.equal(d.rotationHash, '0x2806ebe5525632616a296ea98737df76ed1e1a0bdcef0b3fa71fb6b7d49a3c4e');
 });
-ok('rotation hash and seal: the ERC-8810 vectors', () => {
+ok('rotation hash and seal: the ERC-8543 vectors', () => {
   const a = '0x0000000000000000000000000000000000000001', secret = '0x' + '11'.repeat(32);
   assert.equal(C.rotationHashOf({ account: a, secret }), '0xbba4c63cd84a5354ae49b8b8d6e18ba1e41da24df60005bbb1bfa88eeb6f9c79');
   assert.equal(C.sealOf({ account: a, alg: 2, commitment: '0xb22c9c1b6aa397011057df77b9353dcf86a8f3ea68a1c71e5070ed941a08fdcf', nextRotationHash: '0x' + '22'.repeat(32), secret }),

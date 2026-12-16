@@ -61,6 +61,34 @@ test('the same for a provider that serves HTTP, and an ad that names its assets 
   assert.equal((await discoverProviders({ providers: p, boards: [], fetchImpl: serve({ ...info(TAC, TAC), btcAsset: undefined, evmAsset: undefined }) })).length, 1, 'one that names no assets (an old one) is taken as TAC\'s');
 });
 
+test('a provider that serves HTTP and has an ad on a board under the same key and assets keeps its HTTP terms and mark, and is called through the board; one whose ad differs is not', async () => {
+  const pairAssets = { btcAsset: SATS_ASSET, evmAsset: ETH_ASSET };
+  const ads = [pairAd(6, { reverse }), ad(7)];
+  const infoOf = (claimPub, btcAsset, evmAsset) => ({ claimPub, btcAsset, evmAsset, minAmount: '60000', maxAmount: '7000000', available: '3000000', feeBps: 25, flatFee: '900', csvBlocks: 144, evmWindowSecs: 14400 });
+  const infos = { 'https://pair.example': infoOf(ads[0].claimPub, SATS_ASSET, ETH_ASSET), 'https://tac.example': infoOf(ads[1].claimPub, SATS_ASSET, ETH_ASSET) };
+  const asked = [];
+  const fetchImpl = async (url) => {
+    const u = String(url); asked.push(u);
+    if (u === 'https://board.example/ads') return json({ ads });
+    for (const [b, i] of Object.entries(infos)) {
+      if (u === b + '/info') return json(i);
+      if (u === b + '/reverse/info') return json({ direction: 'out', btcAsset: SATS_ASSET, evmAsset: ETH_ASSET, ...reverse, minAmount: '2000000' });
+    }
+    return json({ error: 'no' }, 404);
+  };
+  const providers = [{ name: 'Tacit', base: 'https://pair.example', claimPub: ads[0].claimPub }, { name: 'Other', base: 'https://tac.example', claimPub: ads[1].claimPub }];
+  const list = await discoverProviders({ providers, boards: ['https://board.example'], fetchImpl, assets: pairAssets });
+  assert.equal(list.length, 2);
+  const merged = list.find((p) => p.id === ads[0].claimPub);
+  assert.deepEqual(merged.ref, { kind: 'mailbox', boardBase: 'https://board.example', gateway: ads[0].gateway, claimPub: ads[0].claimPub });
+  assert.equal(merged.http, true); assert.equal(merged.name, 'Tacit');
+  assert.equal(merged.terms.feeBps, 25, 'the terms are the ones its /info gives');
+  assert.equal(merged.reverse.minAmount, 2000000n, 'and the other direction\'s from its /reverse/info');
+  const other = list.find((p) => p.id === ads[1].claimPub);
+  assert.equal(other.ref.kind, 'http', 'an ad of other assets is not taken as its twin');
+  assert.ok(asked.includes('https://pair.example/info'));
+});
+
 // the pool's RPC answers Chainlink's ETH / BTC aggregator with a real round (see tests/fastbridge-rate.test.mjs)
 const REAL_ROUND = '0x000000000000000000000000000000000000000000000002000000000000637e00000000000000000000000000000000000000000000000000000000002ad77e000000000000000000000000000000000000000000000000000000006b042d18000000000000000000000000000000000000000000000000000000006b042d2f000000000000000000000000000000000000000000000002000000000000637e';
 const uxFor = (rpc) => ({ cfg: { pool: POOL }, chainBindingHex: () => '0x' + '11'.repeat(32), rpc, pool: {}, balance: async () => ({ byAsset: {} }) });

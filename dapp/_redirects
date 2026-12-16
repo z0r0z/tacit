@@ -25,6 +25,7 @@
 /spx      /spx/      301
 /trade    /trade/tac/    301
 /trade/tac  /trade/tac/  301
+/trade/tac/orders  /trade/tac/orders/  301
 /teth  /teth/  301
 /trade/teth  /teth/  301
 /cbtc  /cbtc/  301
@@ -36,6 +37,8 @@
 /crowd    /crowd/    301
 /quantum    /quantum/    301
 /starfish    /starfish/    301
+/starfish/docs    /starfish/docs/    301
+/zombi    /zombi/    301
 /gov    /gov/    301
 /nodes    /nodes/    301
 /sats    /sats/    301

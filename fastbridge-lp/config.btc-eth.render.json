@@ -53,7 +53,7 @@
   },
   "policy": {
     "minCsv": 72,
-    "evmWindowSecs": 14400,
+    "evmWindowSecs": 7200,
     "minClaimSecs": 3600,
     "claimSlackSecs": 7200,
     "roundSecs": 600,
@@ -62,13 +62,14 @@
     "holdAgeSecs": 3600,
     "confs": [
       ["0", 1],
-      ["1000000", 2],
+      ["250000", 2],
       ["10000000", 3],
       ["100000000", 6]
     ]
   },
   "reverse": {
     "enabled": false,
+    "evmWindowSecs": 14400,
     "minAmount": "4000000",
     "maxAmount": "25000000",
     "feeBps": 20,

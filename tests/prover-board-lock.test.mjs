@@ -5,7 +5,7 @@
 //   node --test tests/prover-board-lock.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeBoardLock, makeProverBoard } from '../worker/src/prover-board.js';
+import { makeBoardLock, makeProverBoard, PROVER_BOARD } from '../worker/src/prover-board.js';
 
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const stdin = (n) => Buffer.from(`program input ${n}`).toString('base64');
@@ -71,7 +71,8 @@ test('a house worker\'s claim reads each retained job once, in rounds, not one a
 
 test('a community ask and the public summary read the list in one round too', async () => {
   const st = slowStore(), N = 48; st.seed(seedJobs(N));
-  const b = makeProverBoard({ storage: st, now: () => T0 });
+  // the finished-job cache off: this is about how a pass reads the list (all at once), which the cache would leave nothing to show of after the first ask (prover-board-done-cache.test.mjs)
+  const b = makeProverBoard({ storage: st, now: () => T0, cfg: { ...PROVER_BOARD, doneMs: 0 } });
   await b.claim({ worker: { name: 'c-0x01', classes: ['public'], community: true, client: 'x' }, classes: ['public'] });
   assert.ok(st.reads <= N + 2, `community ask: ${st.reads} reads for ${N} jobs`);
   st.reads = 0; st.peak = 0;

@@ -11,7 +11,7 @@
 //               3 reply key, 4 reply iv (the first 12 bytes of each iv)
 //   ct ‖ tag  AES-256-GCM (WebCrypto) of the plaintext under that key and iv, the bytes before ct as additional data
 //   plaintext be32(n) ‖ JSON { t, m, p, b } (time, method, path, body), or { t, r: [{ m, p, b }, …] } for up to 24 requests
-//             ‖ zeros, up to the next of 4, 8, 16, 32, 64, 128, 256, 512 KiB
+//             ‖ zeros, up to the next of 4, 8, 16, 32, 64 KiB
 //   reply     0x02 ‖ reply nonce (16) ‖ ct ‖ tag (16); plaintext be32(n) ‖ JSON { s, h, z, l } (status, headers, gzip,
 //             body length), or { r: [{ s, h, z, l }, …] } one for each request ‖ the bodies in order ‖ zeros, up to the next
 //             of 1, 4, 16, 64 KiB and then each 64 KiB
@@ -37,8 +37,7 @@ const N = secp.CURVE.n;
 const VERSION = 2;
 const TAG = te.encode('tacit-sealed-v2');
 const KID_TAG = te.encode('tacit-sealed-kid-v1');
-// the three largest carry a v2 spend (the proof is 112 KB and up, hex in JSON twice that, a forced entry up to 126,976 bytes)
-const REQUEST_SIZES = [4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288];
+const REQUEST_SIZES = [4096, 8192, 16384, 32768, 65536];
 const REPLY_SIZES = [1024, 4096, 16384, 65536];
 const REPLY_STEP = 65536;
 export const MAX_REPLY = 8 << 20;
@@ -220,19 +219,37 @@ export function makeSealedFetch({ keeper, chainId, gateway, forwarders = [], nos
   if (!forwarders?.length && !nostr) fail('the private route needs a forwarder');
   pointOf(hexToBytes(String(gateway).replace(/^0x/, '')));
   const cap = Math.max(1, Math.min(maxBatch, MAX_BATCH));
+  // The gateway refuses a request more than CLOCK_WINDOW from its own clock. When a forwarder refuses an envelope and its answer's Date is that far from this
+  // clock, the difference is kept and every later request is sealed with it.
+  const local = () => (now ? now() : Math.floor(Date.now() / 1000));
+  let skew = 0;
+  const clock = () => local() + skew;
+  const offClock = (r) => {
+    const d = Date.parse(r.headers?.get?.('date') || '');
+    if (!Number.isFinite(d)) return false;
+    const off = Math.round(d / 1000) - local();
+    if (Math.abs(off - skew) <= CLOCK_WINDOW / 2) return false;
+    skew = off;
+    return true;
+  };
 
   // One envelope, to a forwarder chosen at random and then to the next if that one fails → the answer to each request.
   async function carry(reqs, signal) {
     let last = new SealedError('the private route did not answer');
-    for (const fw of shuffled(forwarders)) {
-      const sealed = await sealRequest(gateway, reqs.length === 1 ? reqs[0] : reqs, { now });
+    const order = shuffled(forwarders);
+    let resealed = false;
+    for (let i = 0; i < order.length; i++) {
+      const fw = order[i];
+      const sealed = await sealRequest(gateway, reqs.length === 1 ? reqs[0] : reqs, { now: clock });
       let r;
       try {
         r = await fetchImpl(pathOf ? pathOf(String(fw).replace(/\/+$/, '')) : `${String(fw).replace(/\/+$/, '')}/f/${chainId}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: sealed.bytes, signal });
       } catch (e) { last = e; continue; }
       if (r.status !== 200) {
         last = new SealedError(`a forwarder answered ${r.status}`);
-        if (r.status < 500 && r.status !== 429) throw last;
+        // a refusal is tried at the next forwarder and then over Nostr (the gateway ran nothing, so a write is not doubled); one that shows this clock is off
+        // is sealed again once at the same forwarder, with the forwarder's time
+        if (r.status >= 400 && r.status < 500 && r.status !== 429 && !resealed && offClock(r)) { resealed = true; i--; }
         continue;
       }
       try {
@@ -244,7 +261,7 @@ export function makeSealedFetch({ keeper, chainId, gateway, forwarders = [], nos
     // a blob, not what is in it. Still never a direct request.
     if (nostr) {
       try {
-        const sealed = await sealRequest(gateway, reqs.length === 1 ? reqs[0] : reqs, { now });
+        const sealed = await sealRequest(gateway, reqs.length === 1 ? reqs[0] : reqs, { now: clock });
         const out = await sealed.open(await nostr.carry(sealed.bytes, { signal }));
         return reqs.length === 1 ? [out] : out;
       } catch (e) { last = e; }
