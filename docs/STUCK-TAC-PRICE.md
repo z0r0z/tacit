@@ -30,7 +30,11 @@ start({ settings: { feeBps: 30, flatFee, minAmount, maxAmount, anyTac: false,
 ```
 
 Without `stuck` nothing changes: `anyTac` providers take everything and screening providers keep `lineageScreen`, quotes and ads
-included. With `stuck` set, no cheaper `lineageBps` quote is advertised for the screen to refuse. An incomplete or mistyped `stuck`
+included. With `stuck` set, the dearest haircut is advertised as the provider's `lineageBps` (`stuckLineageBps`), so a holder is
+quoted up front: the page already asks providers that name a price for a lineage quote, the quoter seals it (version 02) at the base
+fee plus that rate, and a lock at that price passes the screen for every class taken (the screen allows the quoter's two floorings,
+up to 2 base units, on a sealed quote). The ad carries one rate, so a cheaper class overpays by the difference, and a class with no
+haircut set is refused even on a sealed quote. An incomplete or mistyped `stuck`
 (no `haircutBps`, an empty one, a class name that does not exist, no `maxStuck`, a fee over the whole lock) is a config error at
 start, not a silent refusal of every stuck lock. A daemon wiring the screen itself can still do so directly, with its real holding:
 
@@ -44,7 +48,8 @@ policy.screen = stuckPriceScreen(vet, { baseFeeBps: 30, haircutBps: { long: 200,
 
 Two, both small. `dapp/fastbridge-el.js` passes `{ value, amount }` of the offer as a second argument to `policy.screen`;
 `lineageScreen` ignores it. `dapp/fast/wire.js` builds the screen from the provider settings above (kept across starts of the page,
-so a stop/start does not reset the cap). No quote, ad, request, reply, contract, key or proof changes, and a page or provider that
+so a stop/start does not reset the cap) and advertises the dearest haircut as `lineageBps` in the quote config, which `/info` and the
+signed ad already carry. No new quote, ad, request, reply, contract, key or proof format, and a page or provider that
 knows nothing of this keeps working.
 
 ## What it assumes
@@ -52,9 +57,10 @@ knows nothing of this keeps working.
 - The fee a lock pays is `offer.btc.value - offer.evm.amount` (same asset, base units), already held equal to the quote. What the
   provider keeps is what counts, so a `flatFee` already in the quote counts toward covering the haircut; amounts that do not add up
   (a payout over the locked value, a non-positive value) are refused, never priced.
-- Today a quote is made before the notes are known, so a holder of stuck TAC gets a refusal that names the fee needed and the largest
-  payout that would pass. They then ask for a quote at that fee. A later step, not in this entry, is an optional `stuck` field in the
-  ad's terms (`{ long, poolExit }` in bps) so pages can quote it up front.
+- A quote is made before the notes are known, so the up-front price is the dearest class's: a `long` lock quoted at the `poolExit`
+  rate overpays by the difference. A per-class ad field (`{ long, poolExit }` in bps) would price each class exactly; it needs a new
+  ad member and the rollout that goes with it, so this entry reuses the one `lineageBps` rate that already ships. A holder who locks
+  against a plain quote still gets a refusal naming the fee needed and the largest payout that would pass.
 - The cap is a reservation, not just a check: cap decisions run one at a time, a lock that passes reserves its value synchronously,
   a failed holding read reserves nothing, and the same lock screened again reserves once. Two locks screened at once cannot both
   pass a cap that fits one. The reservation is weighed as `max(reported holding, reserved)`, so a lock the holding already counts is
@@ -94,16 +100,17 @@ more than taking everything; it only turns negative near a 1,480 bps haircut, wh
 
 ## Tests
 
-`node tests/fastbridge-stuck-price.test.mjs`: 17 offline checks (classes, worst input, config checks including mistyped and
+`node tests/fastbridge-stuck-price.test.mjs`: 18 offline checks (classes, worst input, config checks including mistyped and
 impossible configs, rounding up, fee floor naming the payout that would pass, refused classes, no-ctx fallback, amounts that do not
 add up, cap with and without a reported holding, a lock that can never fit the cap refused without retry, the provider-settings
 wiring through the exact call wire.js makes, concurrent cap reservation, rollback on a failed or negative holding read, same-lock
-retry, model and its sensitivity table). `fastbridge-bl-guards` and `fastbridge-el-prepare` still pass.
+retry, the advertised `lineageBps` and a sealed lineage quote from the real quoter passing the screen at awkward sizes, model and
+its sensitivity table). `fastbridge-bl-guards` and `fastbridge-el-prepare` still pass.
 
 ## Not tested
 
 Not run against a live provider, signet or a fork; wire.js itself only loads in a page, so its one-line screen choice is covered
-through `stuckScreenForSettings`, not by importing wire.js in Node. The ad-terms field above is not built. The haircut a real
+through `stuckScreenForSettings`/`stuckLineageBps`, not by importing wire.js in Node. The per-class ad field above is not built. The haircut a real
 market gives stuck TAC is not measured.
 
 ## Risks

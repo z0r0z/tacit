@@ -9,6 +9,10 @@
 // A provider opts in through its settings (wire.js `openProvider`): `anyTac: false` with
 // `stuck: { haircutBps: { long, poolExit }, maxStuck }` swaps this screen in for `lineageScreen`, priced off the settings' `feeBps`.
 // Without `stuck` nothing changes: `anyTac` providers take everything and screening providers keep `lineageScreen`.
+// With `stuck`, the provider also advertises the dearest class's haircut as its `lineageBps` (stuckLineageBps), so a holder is quoted
+// up front at a price that passes this screen: the quote is sealed (version 02, fastbridge-provider.js), its fee is the base fee plus
+// that haircut, and the page already asks for such a quote when a history is turned away. A cheaper class then overpays by the
+// difference (the ad carries one rate); a class with no haircut set is still refused, sealed quote or not.
 // `ctx` is { value, amount } of the offer in base units (the TAC locked on Bitcoin and the TAC paid on Ethereum); a caller that passes no ctx
 // gets the plain lineage screen's answer for anything not clean (refuse), so the rule is never looser than the screen it replaces.
 //
@@ -99,8 +103,11 @@ export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
     const need = requiredFee(rule, cls, value);
     if (need == null) return { why: `this provider does not take ${cls === 'long' ? 'TAC with a history over the bridge\'s bound' : 'TAC that left the shielded pool'}` };
     const fee = value - amount;
+    // a sealed lineage quote (ctx.lineage, fastbridge-el.js) was priced by the quoter flooring the base fee and the haircut
+    // separately, so it can land up to 2 base units under the rounded-up need: that quote was the price named up front, let it pass
+    const slack = ctx.lineage === true ? 2n : 0n;
     // name the payout that would pass, so the holder can ask for a quote at that fee instead of guessing
-    if (fee < need) return { why: `TAC of this kind (${cls}) is taken at a fee of at least ${rule.baseFeeBps + rule.haircutBps[cls]} bps; this lock pays ${fee * BPS / value} bps, and a quote paying out at most ${value - need} of ${value} (base units) would meet it` };
+    if (fee + slack < need) return { why: `TAC of this kind (${cls}) is taken at a fee of at least ${rule.baseFeeBps + rule.haircutBps[cls]} bps; this lock pays ${fee * BPS / value} bps, and a quote paying out at most ${value - need} of ${value} (base units) would meet it` };
     if (value > rule.maxStuck) return { why: 'this lock alone is more TAC that cannot go home than this provider takes in all' };   // no retry: it can never fit the cap
     const lockKey = `${inputs.map((n) => `${n.txid}:${n.vout}`).sort().join(',')}|${value}`;
     return underCap(async () => {
@@ -119,12 +126,27 @@ export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
 // The screen for a provider's settings (wire.js), or null when the provider has not opted in. Opting in is `anyTac: false` (screening) plus
 // `stuck: { haircutBps, maxStuck }`; the base fee is the settings' own `feeBps`, so the surcharge always sits on the quoted fee. An opted-in
 // `stuck` with no `haircutBps` or no `maxStuck` is a config error, said at once rather than silently refusing every stuck lock.
-export function stuckScreenForSettings(vet, settings = {}) {
+function ruleForSettings(settings) {
   if (!settings || settings.anyTac !== false || !settings.stuck) return null;
   const s = settings.stuck;
   if (typeof s !== 'object' || !s.haircutBps || typeof s.haircutBps !== 'object' || (s.haircutBps.long == null && s.haircutBps.poolExit == null)) throw new Error('stuck-price: settings.stuck.haircutBps { long, poolExit } is required to take stuck TAC');
   if (s.maxStuck == null) throw new Error('stuck-price: settings.stuck.maxStuck (base units) is required to take stuck TAC');
-  return stuckPriceScreen(vet, { baseFeeBps: settings.feeBps ?? 0, haircutBps: s.haircutBps, maxStuck: s.maxStuck });
+  return makeRule({ baseFeeBps: settings.feeBps ?? 0, haircutBps: s.haircutBps, maxStuck: s.maxStuck });
+}
+
+export function stuckScreenForSettings(vet, settings = {}) {
+  const rule = ruleForSettings(settings);
+  return rule ? stuckPriceScreen(vet, rule) : null;
+}
+
+// The `lineageBps` a stuck provider advertises (wire.js configOf, thence /info and the signed ad): the dearest configured haircut,
+// so a holder quoted up front (a sealed lineage quote, priced base fee + this rate) passes the screen for every class taken, and
+// the page's existing lineage-quote path needs no change. Null when not opted in; a mistyped config throws, as for the screen.
+export function stuckLineageBps(settings = {}) {
+  const rule = ruleForSettings(settings);
+  if (!rule) return null;
+  const dearest = Math.max(...Object.values(rule.haircutBps));
+  return dearest > 0 ? dearest : null;   // a zero haircut needs no priced quote: the plain quote's fee already passes
 }
 
 // What a provider holds after `n` bridges with and without the rule, for the write-up: a plain model, not a forecast.

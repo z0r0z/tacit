@@ -32,7 +32,7 @@ import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.j
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-import { stuckScreenForSettings } from '/fast/stuck-price.js';   // opt-in stuck-TAC pricing screen (docs/STUCK-TAC-PRICE.md)
+import { stuckScreenForSettings, stuckLineageBps } from '/fast/stuck-price.js';   // opt-in stuck-TAC pricing screen (docs/STUCK-TAC-PRICE.md)
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -622,8 +622,9 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   };
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    // with `stuck` set the pricing screen is the floor, so no cheaper `lineageBps` quote is advertised for it to refuse
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && !s.stuck && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    // with `stuck` set, the dearest haircut is advertised as `lineageBps` (stuckLineageBps): a holder is quoted up front, sealed,
+    // at base fee + that rate and passes the pricing screen; without it, a screening provider's own `lineageBps` stands as before
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(() => { const lin = s.anyTac === false && s.stuck ? stuckLineageBps(s) : (s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? s.lineageBps : null); return lin ? { lineageBps: lin } : {}; })() },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
       minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen: screenOf(s) } : {}),

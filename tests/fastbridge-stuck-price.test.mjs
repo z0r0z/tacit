@@ -5,7 +5,8 @@
 //   node tests/fastbridge-stuck-price.test.mjs        (Node 22)
 
 import assert from 'node:assert/strict';
-import { classOf, worstClass, makeRule, requiredFee, stuckPriceScreen, stuckScreenForSettings, model, sensitivity } from '../dapp/fast/stuck-price.js';
+import { classOf, worstClass, makeRule, requiredFee, stuckPriceScreen, stuckScreenForSettings, stuckLineageBps, model, sensitivity } from '../dapp/fast/stuck-price.js';
+import { makeQuoter } from '../dapp/fastbridge-provider.js';   // the real quoter, for the sealed-quote test below
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -174,6 +175,36 @@ test('model: with the rule a provider no longer loses on stuck TAC', () => {
   assert.ok(m.with.pnl > m.without.pnl && m.with.pnl > 0);
   console.log('  model n=1000 size=1000 5% stuck, fee 30bps, haircut 400bps, surcharge 500bps, cap 30k:', JSON.stringify(m));
 });
+
+test('quoted up front: the dearest haircut is advertised as lineageBps and a sealed lineage quote passes the screen', async () => {
+  const settings = { feeBps: 30, flatFee: 0, anyTac: false, stuck: { haircutBps: { long: 200, poolExit: 500 }, maxStuck: 10n ** 15n } };
+  assert.equal(stuckLineageBps(settings), 500);                                    // the dearest class is the one rate the ad carries
+  assert.equal(stuckLineageBps({ ...settings, stuck: { haircutBps: { long: 200 }, maxStuck: 1n } }), 200);
+  assert.equal(stuckLineageBps({ feeBps: 30, anyTac: true, stuck: settings.stuck }), null);
+  assert.equal(stuckLineageBps({ feeBps: 30, anyTac: false }), null);
+  assert.equal(stuckLineageBps({ ...settings, stuck: { haircutBps: { long: 0 }, maxStuck: 1n } }), null);
+  assert.throws(() => stuckLineageBps({ ...settings, stuck: { haircutBps: { long: 5, pool_exit: 5 }, maxStuck: 1n } }), /no class/);
+  // the real quoter, priced as wire.js configOf prices it: base fee + the advertised rate, sealed version 02
+  const quoter = makeQuoter({ store: { put: async () => {}, get: async () => null }, now: () => 1_800_000_000, macKey: new Uint8Array(32).fill(7),
+    params: { minAmount: 1, maxAmount: 10n ** 15n, feeBps: settings.feeBps, flatFee: 0, lineageBps: stuckLineageBps(settings),
+      claimPub: '02' + 'ab'.repeat(32), btcAsset: 'ab'.repeat(32), evmAsset: 'ab'.repeat(32), csvBlocks: 144, evmWindowSecs: 14400, minConfsFor: () => 1, validSecs: 600 } });
+  for (const state of ['long', 'unprovable']) {
+    const screen = stuckScreenForSettings(vetOf({ [id(A)]: { state } }), settings);
+    for (const a of [10n ** 11n, 999_983n, 12_345n]) {                            // awkward sizes: the quoter's two floorings vs the screen's rounding up
+      const q = await quoter.quote(a, { lineage: true });
+      assert.ok(q.id.startsWith('02') && q.lineage === true, 'sealed as a lineage quote');
+      const ctx = { lineage: q.lineage === true, value: BigInt(q.btcValue), amount: BigInt(q.evmAmount) };   // as fastbridge-el.js passes it
+      assert.equal(await screen([A], ctx), null, `${state} at ${a} passes at the quoted price`);
+    }
+    const plain = await quoter.quote(10n ** 11n);                                  // a plain quote does not pass for a stuck lock
+    assert.ok(await screen([A], { lineage: false, value: BigInt(plain.btcValue), amount: BigInt(plain.evmAmount) }));
+  }
+  // a class with no haircut set is refused even on a sealed lineage quote priced for the other class
+  const longOnly = { ...settings, stuck: { haircutBps: { long: 200 }, maxStuck: 10n ** 15n } };
+  const s2 = stuckScreenForSettings(vetOf({ [id(A)]: { state: 'unprovable' } }), longOnly);
+  assert.ok(await s2([A], { lineage: true, value: 100_000n, amount: 90_000n }));
+});
+
 
 let failed = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, e); } }
