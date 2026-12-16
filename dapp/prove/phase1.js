@@ -58,13 +58,13 @@ const PHASE1 = { id: 'phase1', name: 'Phase 1', file: 'phase1', tool: 'tacit-p1c
 export const CEREMONIES = [
   PHASE1,
   { id: 'wrap', name: 'Lock keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 4, api: WRAP_API, coord: WRAP_COORD, key: WRAP_KEY,
-    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Add your randomness to the lock keys',
-    what: 'The proving key for Praxis locks: SP1\'s wrap circuit on BLS12-381, built on the finished phase 1. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.',
-    about: 'Your computer streams about 1.6 GB down, works on it for under an hour, and sends about 1.6 GB back.' },
+    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Help unlock txBTC',
+    what: 'Lock keys unlock txBTC: lock real bitcoin on Bitcoin, prove it, mint txBTC on Ethereum, and use it across DeFi. No custodian holding your coins, just a proof anyone can check. These are the keys that check it, and one honest contribution is enough to keep them safe. Add yours.',
+    about: 'Takes about an hour on most computers (1.6 GB down and back). Copy the line, paste it in a terminal, and leave it open: it waits in line and takes your turn by itself. In a hurry? Pool keys takes a few minutes.' },
   { id: 'pool', name: 'Pool keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 1, api: POOL_API, coord: POOL_COORD, key: POOL_KEY,
-    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Add your randomness to the pool keys',
-    what: 'The proving key for the private pool on BLS12-381, built on the finished phase 1. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.',
-    about: 'A few MB down and back, a few seconds of work.' },
+    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Help unlock private Ethereum',
+    what: 'Pool keys unlock Tacit\'s new private pool: shield ETH and tokens, send them without showing who paid whom or how much, and swap straight into a private balance. Immutable, on BLS12-381, with no admin keys. One honest contribution is enough to keep these keys safe. Add yours.',
+    about: 'Takes a few minutes. Copy the line, paste it in a terminal, done. If someone is ahead of you, leave it open and it takes your turn by itself.' },
 ];
 
 // The visitor's computer, from the browser: arch is navigator.userAgentData's 'architecture' where the browser gives it ('arm' or 'x86');
