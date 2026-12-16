@@ -889,6 +889,12 @@ fn the_address_book_serves_whole_addresses_by_the_wallets_short_form_and_queues_
     bad[40] ^= 1;
     assert_eq!(post(&mut l, "/address", json!({ "address": format!("tacit2:{}", hex::encode(&bad)) }), 1).unwrap_err().0, 400);
     assert_eq!(post(&mut l, "/address", json!({ "address": short }), 1).unwrap_err().0, 400, "a short address is not a whole one");
+    // a deployment's own address (version 2) is kept by the same hash; a version the node does not know is not
+    let there = tacit_wallet_v2::Keys::at(&[1u8; 32], 31337, &[0x11; 20]);
+    assert_eq!(post(&mut l, "/address", json!({ "address": there.address().encode() }), 1).unwrap()["short"], there.address().encode_short());
+    let mut unknown = there.address().to_bytes();
+    unknown[0] = 3;
+    assert_eq!(post(&mut l, "/address", json!({ "address": format!("tacit2:{}", hex::encode(&unknown)) }), 1).unwrap_err().0, 400);
     assert_eq!(post(&mut l, "/address", json!({ "address": "tacit2:zz" }), 1).unwrap_err().0, 400);
 
     // kept in its file, read back (and hashed afresh) at start, and held to its cap

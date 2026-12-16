@@ -129,7 +129,7 @@ fn main() {
         "send" => {
             let t = terms(asset());
             let fee = t.fee_for_tip(tip, true).unwrap_or_else(|| fail("no fee tips that much"));
-            let to = Keys::from_seed(&fixed::<32>(&op["toSeed"])).address().clone();
+            let to = Keys::for_chain(&fixed::<32>(&op["toSeed"]), &w.chain).address().clone();
             spent(&finish(w.send(&t, &to, int(&op["value"]), fee).unwrap_or_else(|e| fail(&e))), fee, tip)
         }
         "exit" => {

@@ -166,8 +166,7 @@ contract TacitV2PeripheryForkTest is Signatures {
         set[1] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, makeAddr("gov"), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, TAC, DAI, WSTETH, bytes32(uint256(0xe0)),
-            [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0
-        );
+            [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 0);
         zap = new TacitV2Zap(chain, PERMIT2);
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(LIVE));
         alice = vm.addr(alicePk);
@@ -283,7 +282,7 @@ contract TacitV2PeripheryForkTest is Signatures {
         view
         returns (bytes memory)
     {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, boxes.completeDigest(asset, amount, amount, body, refund, tip, tipTo, until));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, boxes.completeDigest(vm.addr(pk), asset, amount, amount, body, refund, tip, tipTo, until));
         return abi.encodePacked(r, s, v);
     }
 

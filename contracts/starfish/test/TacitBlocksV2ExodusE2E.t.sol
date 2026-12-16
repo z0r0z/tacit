@@ -53,7 +53,9 @@ contract TacitBlocksV2ExodusE2ETest is Test {
                 vm.parseJsonBytes32(json, ".emptyRoot"),
                 [none, none, none, none],
                 bytes32(0),
-                address(new TacitV2Hasher())
+                address(new TacitV2Hasher()),
+                uint256(0),
+                uint256(0)
             ),
             vm.parseJsonAddress(json, ".lander")
         );
@@ -76,15 +78,15 @@ contract TacitBlocksV2ExodusE2ETest is Test {
         vm.warp(lastTime + 1);
         vm.prank(anyone);
         chain.force(new bytes(65));
-        vm.warp(lastTime + 1 + chain.FORCE_DELAY() + chain.EXODUS_AFTER());
+        vm.warp(lastTime + 1 + chain.FORCE_DELAY() + uint256(30 days));
         bytes memory s = vm.parseJsonBytes(json, ".stateBytes");
         uint256 g = gasleft();
         vm.prank(anyone);
-        chain.freeze(s);
-        console2.log("freeze gas", g - gasleft(), "calldata", abi.encodeCall(chain.freeze, (s)).length);
+        chain.freeze(s, 0);
+        console2.log("freeze gas", g - gasleft(), "calldata", abi.encodeCall(chain.freeze, (s, 0)).length);
         assertTrue(chain.frozen());
         assertEq(chain.noteRoot(), vm.parseJsonBytes32(json, ".noteRoot"));
-        assertEq(chain.exodusNfRoot(), vm.parseJsonBytes32(json, ".nfRoot"));
+        assertEq(vm.load(address(chain), bytes32(uint256(20))), vm.parseJsonBytes32(json, ".nfRoot"));
         uint256[] memory pools = vm.parseJsonUintArray(json, ".pools");
         for (uint256 a; a < 4; ++a) {
             (uint64 p, uint64 sh) = chain.pools(bytes32(a + 1));
@@ -96,7 +98,7 @@ contract TacitBlocksV2ExodusE2ETest is Test {
         // Bob and Carol commit after the freeze; an hour on each binds, and a day after that each binding pays
         _send(_owner(1, "commitCall"));
         _send(_owner(2, "commitCall"));
-        vm.warp(vm.getBlockTimestamp() + chain.REVEAL_DELAY());
+        vm.warp(vm.getBlockTimestamp() + uint256(1 hours));
         for (uint256 o; o < 3; ++o) {
             bytes memory bind = _owner(o, "bindCall");
             g = _send(bind);
@@ -104,7 +106,7 @@ contract TacitBlocksV2ExodusE2ETest is Test {
             (address to,,) = chain.bindings(vm.parseJsonBytes32(json, _key(o, "owner")));
             assertEq(to, vm.parseJsonAddress(json, _key(o, "to")));
         }
-        vm.warp(vm.getBlockTimestamp() + chain.BIND_SETTLE());
+        vm.warp(vm.getBlockTimestamp() + uint256(1 days));
 
         // every spent note is refused: by the frozen tree's record just below its nullifier (which points at it), and by the record
         // that showed it absent after block 1, before it was spent (a root the freeze did not keep)
@@ -170,7 +172,7 @@ contract TacitBlocksV2ExodusE2ETest is Test {
         assertEq(chain.noteRoot(), vm.parseJsonBytes32(json, ".noteRoot"));
         // and before the chain stalls nobody can freeze it
         vm.expectRevert(TacitBlocksV2.NotStuck.selector);
-        chain.freeze(s);
+        chain.freeze(s, 0);
     }
 
     function _landAll() internal {

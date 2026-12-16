@@ -70,10 +70,20 @@ pub struct BoxesContract {
 
 /// EIP-712's domain type, and the two messages a box's owner signs.
 pub const DOMAIN_TYPE: &str = "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
-pub const COMPLETE_TYPE: &str = "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil)";
-pub const RECLAIM_TYPE: &str = "Reclaim(bytes32 asset,address token,address to,uint64 validUntil)";
+pub const COMPLETE_TYPE: &str = "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil,uint256 epoch)";
+pub const RECLAIM_TYPE: &str = "Reclaim(bytes32 asset,address token,address to,uint64 validUntil,uint256 epoch)";
+/// The same two messages as the alpha's boxes contract takes them: it was deployed before boxes had an epoch, and its code is fixed.
+pub const ALPHA_COMPLETE_TYPE: &str = "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil)";
+pub const ALPHA_RECLAIM_TYPE: &str = "Reclaim(bytes32 asset,address token,address to,uint64 validUntil)";
+/// The alpha's boxes contract (chain 1), 0x000000000000405778dce503380cfc52cd3b4116.
+pub const ALPHA_BOXES: [u8; 20] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x57, 0x78, 0xdc, 0xe5, 0x03, 0x38, 0x0c, 0xfc, 0x52, 0xcd, 0x3b, 0x41, 0x16];
 
 impl BoxesContract {
+    /// Whether this is the alpha's boxes contract, whose messages name no epoch (a `BoxComplete` or `BoxReclaim`'s is not signed).
+    pub fn is_alpha(&self) -> bool {
+        self.chain_id == crate::keys::ALPHA_CHAIN_ID && self.address == ALPHA_BOXES
+    }
+
     /// The address of the box of `asset` (its 32-byte word) owned by `owner`: CREATE2 by the boxes contract with the salt
     /// keccak256(abi.encode(asset, owner)).
     pub fn box_of(&self, asset: &[u8; 32], owner: &[u8; 20]) -> [u8; 20] {
@@ -94,14 +104,24 @@ impl BoxesContract {
     /// The digest a box's owner signs to complete it into the deposit `deposit(asset, shares, amount, body, refund)`, paying `tip`
     /// base units of the asset's token to `tip_to` (zero: whoever sends the call).
     pub fn complete_digest(&self, c: &BoxComplete) -> [u8; 32] {
+        let (asset, shares, amount) = (c.asset, uint(c.shares), uint(c.amount));
+        let (refund, tip, tip_to, until, epoch) = (word(&c.refund), uint(c.tip), word(&c.tip_to), uint(c.valid_until), uint(c.epoch));
+        if self.is_alpha() {
+            let t = keccak(&[ALPHA_COMPLETE_TYPE.as_bytes()]);
+            return self.digest(&keccak(&[&t, &asset, &shares, &amount, &c.body, &refund, &tip, &tip_to, &until]));
+        }
         let t = keccak(&[COMPLETE_TYPE.as_bytes()]);
-        self.digest(&keccak(&[&t, &c.asset, &uint(c.shares), &uint(c.amount), &c.body, &word(&c.refund), &uint(c.tip), &word(&c.tip_to), &uint(c.valid_until)]))
+        self.digest(&keccak(&[&t, &asset, &shares, &amount, &c.body, &refund, &tip, &tip_to, &until, &epoch]))
     }
 
     /// The digest a box's owner signs to send the box's whole balance of `token` (zero: ETH) to `to`.
     pub fn reclaim_digest(&self, r: &BoxReclaim) -> [u8; 32] {
+        if self.is_alpha() {
+            let t = keccak(&[ALPHA_RECLAIM_TYPE.as_bytes()]);
+            return self.digest(&keccak(&[&t, &r.asset, &word(&r.token), &word(&r.to), &uint(r.valid_until)]));
+        }
         let t = keccak(&[RECLAIM_TYPE.as_bytes()]);
-        self.digest(&keccak(&[&t, &r.asset, &word(&r.token), &word(&r.to), &uint(r.valid_until)]))
+        self.digest(&keccak(&[&t, &r.asset, &word(&r.token), &word(&r.to), &uint(r.valid_until), &uint(r.epoch)]))
     }
 }
 
@@ -128,6 +148,8 @@ pub struct BoxComplete {
     pub tip: u128,
     pub tip_to: [u8; 20],
     pub valid_until: u64,
+    /// `TacitV2Boxes.epoch(owner, asset)` when the message is signed: it is signed, and not an argument of the call.
+    pub epoch: u64,
     /// r ‖ s ‖ v, s at most half the group order and v 27 or 28.
     pub signature: [u8; 65],
 }
@@ -140,6 +162,8 @@ pub struct BoxReclaim {
     pub token: [u8; 20],
     pub to: [u8; 20],
     pub valid_until: u64,
+    /// `TacitV2Boxes.epoch(owner, asset)` when the message is signed: it is signed, and not an argument of the call.
+    pub epoch: u64,
     pub signature: [u8; 65],
 }
 

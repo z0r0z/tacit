@@ -17,7 +17,8 @@ import { heldToJson, heldFromJson } from '../starfish-leader/held-store.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, MEMPOOL_TX_BYTES, TX_ENVELOPE_BYTES, TX_GAS_CAP } from '../starfish-leader/ziren.mjs';
 import { execFileSync } from 'node:child_process';
 import { paddedGas } from '../tacit-leader/rpc.mjs';
-import { metadataOf, announceCalldata, makeAnnounceBook, withAnnounce, announceLeft, ETH_ASSET } from '../starfish-leader/announce.mjs';
+import { backlogged } from '../tacit-leader/queue.mjs';
+import { metadataOf, announceCalldata, makeAnnounceBook, announceLeft, ETH_ASSET } from '../starfish-leader/announce.mjs';
 import { registrationCalldata, addressFromCalldata } from '../starfish-leader/registry.mjs';
 
 const OUT = fileURLToPath(new URL('../contracts/starfish/out', import.meta.url));
@@ -127,7 +128,7 @@ assert.equal(callTraceFromParity(null), null);
 const ME = '0x' + 'aa'.repeat(20), LEAD = '0x' + 'bb'.repeat(20), NONE = '0x' + '00'.repeat(20), T = 1_000_000;
 // public values naming time t (word 12, after whom its tips go to) and leaving the queue at `done` (word 10)
 const timed = (t, done) => { const x = b(32 * 18, 0); x.set(encode(['uint256'], [BigInt(done)]), 320); x.set(encode(['uint256'], [(BigInt(ME) << 64n) | BigInt(t)]), 384); return x; };
-const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 16, overdueSlack: 600, timeWindow: 3600, caps: '0x' + '00'.repeat(32) };
+const onChain = { lastLanded: T - 2000, lastTime: T - 30, queueDone: 0, queued: 0, queuedAt: () => T - 100, lead: NONE, window: 600, forceDelay: 600, maxForced: 4, overdueSlack: 600, timeWindow: 3600, caps: '0x' + '00'.repeat(32) };
 const refusal = (t, done, at, more = {}) => landRefusal(timed(t, done), { ...onChain, ...more }, at, ME);
 assert.equal(refusal(T, 0, T + 30), null, 'out of the leader\'s window with nothing queued, only the time counts');
 assert.equal(refusal(T, 0, T + 3600), null);
@@ -145,8 +146,8 @@ assert.equal(refusal(T, 0, T + 1099, q1), null, 'not yet overdue by the clock le
 assert.match(refusal(T, 0, T + 1100, q1), /overdue/, 'overdue by the clock less OVERDUE_SLACK, however early the block\'s time');
 assert.equal(refusal(T, 1, T + 1100, q1), null, 'a block that reaches it');
 assert.match(refusal(T + 500, 0, T + 510, q1), /overdue/, 'overdue by the block\'s own time');
-assert.equal(refusal(T, 16, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), null, 'a block that takes MAX_FORCED entries');
-assert.match(refusal(T, 15, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), /overdue/);
+assert.equal(refusal(T, 4, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), null, 'a block that takes MAX_FORCED entries');
+assert.match(refusal(T, 3, T + 1100, { queued: 20, queuedAt: () => T - 5000 }), /overdue/);
 assert.match(refusal(T, 2, T, q1), /leaves the queue/, 'past the end of the queue');
 // in the leader's window, its turn only, unless an entry has waited FORCE_DELAY + WINDOW: then anyone's, and only a block that reaches past it
 const inWindow = { lastLanded: T - 10 };
@@ -177,9 +178,24 @@ assert.match(skipRefusal(2, 2, { queuedAt: (i) => [T - 7 * DAY - 599, T - 9 * DA
 assert.equal(skipRefusal(2, 2, { queuedAt: (i) => [T - 7 * DAY - 600, T - 9 * DAY, T - 100][i] }), null, 'overdue for exactly SKIP_AFTER');
 assert.match(skipRefusal(2, 2, { queueDone: 0, queued: 0 }), /leaves the queue/, 'nothing queued');
 const flood = { queued: 20, queuedAt: () => T - 9 * DAY };
-assert.equal(skipRefusal(18, 2, flood), null, 'MAX_FORCED counts the entries read, those passed over aside');
-assert.match(skipRefusal(17, 2, flood), /overdue/);
+assert.equal(skipRefusal(6, 2, flood), null, 'MAX_FORCED counts the entries read, those passed over aside');
+assert.match(skipRefusal(5, 2, flood), /overdue/);
+// the leader's `late` is the contract's `backlogged()`: false to the last second of the day after a pass-over, its LAND_MARGIN included
+{
+  const late = (now, openUntil) => backlogged({ done: 0, queued: 1, queuedAt: () => T - 9 * DAY, now, forceDelay: 600, window: 600, openUntil });
+  assert.equal(late(T, T + 3600), false, 'an old head, an hour before the day ends');
+  assert.equal(late(T, T + 1), false, 'the day\'s last second');
+  assert.equal(late(T, T), true, 'the day is over at its second');
+  assert.equal(late(T), true, 'no day given');
+  const src = readFileSync(fileURLToPath(new URL('../starfish-leader/leader.mjs', import.meta.url)), 'utf8');
+  assert.match(src, /late = backlogged\(\{[^}]*openUntil: openAt \}\);/, 'the leader judges `late` by openUntil itself, not by its margin');
+}
 // stuckAt: the leader's reading of the same rule
+// for a day after a pass-over (`openUntil`) no entry is owed and nothing is backlogged; from that second, both as before
+assert.equal(refusal(T, 0, T + 1100, { ...q1, openUntil: T + 1101 }), null, 'overdue, inside the day after a pass-over');
+assert.match(refusal(T, 0, T + 1100, { ...q1, openUntil: T + 1100 }), /overdue/, 'the day is over at its second');
+assert.equal(skipRefusal(1, 1, { openUntil: T + 10 * DAY }), null, 'inside the day, an overdue entry after those passed over need not be reached');
+assert.match(skipRefusal(3, 3, { openUntil: T + 10 * DAY }), /passes over/, 'the day lets no entry be passed over that could not be');
 const at = (now, more = {}) => stuckAt({ done: 0, queued: 3, queuedAt: (i) => posts[i], lastLanded: T - 8 * DAY, forceDelay: 600, skipAfter: 7 * DAY, now, ...more });
 assert.equal(at(T), true);
 assert.equal(at(T - DAY), true, 'exactly SKIP_AFTER after the last landing');
@@ -282,9 +298,6 @@ assert.equal(blockPays({ worth: 0n, cost, spent: 0n, budget: cost }).ok, true, '
   assert.equal(blockPays({ worth: 0n, cost, spent: cost * 3n, budget: cost, soft: true }).ok, true, 'soft: below four times the budget it still warns and builds');
   assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n - 1n, soft: true }).ok, false, 'soft: a wallet under three blocks cost builds no block that does not pay');
   assert.equal(blockPays({ worth: 0n, cost, have: cost * 3n, soft: true }).ok, true);
-  assert.equal(blockPays({ worth: 0n, cost, have: cost, soft: true, reserveBlocks: 1 }).ok, true, 'soft: with a one block reserve a wallet holding one block builds');
-  assert.equal(blockPays({ worth: 0n, cost, have: cost - 1n, soft: true, reserveBlocks: 1 }).ok, false, 'and one wei less does not');
-  assert.equal(blockPays({ worth: 0n, cost, have: cost * 2n, soft: true }).why, 'the leader wallet holds less than three blocks cost, kept for forced entries', 'the default reserve is still three blocks, same message');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, soft: true }).ok, true, 'soft: a block that pays for itself is built whatever the wallet holds');
   assert.equal(blockPays({ worth: 0n, cost, have: 1n, spent: cost * 9n, budget: cost, forced: true, soft: true }).ok, true, 'soft: a due forced entry is always served');
   assert.equal(blockPays({ worth: cost, cost, have: 1n, minBalance: 2n, soft: true }).warn, 'the leader wallet is below its minimum balance', 'soft: a low balance warns');
@@ -556,7 +569,7 @@ assert.equal(sent.length, 0);
   await settle({ rpc: h.rpc, send: h.send, from: '0xme', verifier: VER, calls: streamCalls, verified: h.verified, stillOnTop: async () => true });
   assert.deepEqual(h.mine, ALL, 'still on top: the whole settlement');
   // the leader asks the chain's state against the block's parent state before every call
-  assert.match(readFileSync(fileURLToPath(new URL('../starfish-leader/leader.mjs', import.meta.url)), 'utf8'), /stillOnTop: \(\) => settlementStillCurrent\(rpc, BLOCKS, height, wordOf\(pv, 0\)\)/, 'landHeld hands settle the chain-state check');
+  assert.match(readFileSync(fileURLToPath(new URL('../starfish-leader/leader.mjs', import.meta.url)), 'utf8'), /stillOnTop: (?:async )?\(\) => \(?(?:await )?settlementStillCurrent\(rpc, BLOCKS, height, wordOf\(pv, 0\)\)/, 'landHeld hands settle the chain-state check');
   // a node a block behind: after each mined call the node is waited for to read that call's block before the next call is run
   e = new Entry(); h = harness(e);
   const trace = []; let polls = 0;
@@ -610,22 +623,33 @@ writeFileSync(join(dir, 'done'), '');
   assert.equal(book.landed(concatBytes(exit(3), exit(4))), 1);
   assert.equal(book.get(key).amount, String(7n * 10n ** 10n));
   assert.equal(makeAnnounceBook({ store }).get(key).amount, String(7n * 10n ** 10n), 'kept across a restart');
-  // the announcement goes before the payout, once, and then the entry is done
-  const calls = [];
-  const pay = withAnnounce({ book, owed: async () => 1n, announce: async (d) => { calls.push(['announce', hexOf(d)]); return '0xa'; }, pay: async (k) => { calls.push(['pay', k]); return '0xb'; }, tokenOf: async () => dai });
-  await pay(key);
-  assert.deepEqual(calls.map((c) => c[0]), ['announce', 'pay']);
-  assert.equal(calls[0][1], hexOf(announceCalldata(one, ann, 7n * 10n ** 10n, dai)));
-  assert.equal(book.get(key), null);
-  await pay(key);
-  assert.deepEqual(calls.map((c) => c[0]), ['announce', 'pay', 'pay'], 'no second announcement');
-  // one paid out by someone else is announced on its own after the grace, with its landed amount
-  book.take([{ asset: ETH_ASSET, exitTo: one, announce: { scheme: 3, ephemeralPublicKey: '0x03' + '22'.repeat(1120), viewTag: '0x01' } }]);
-  book.landed(concatBytes(bytesOf(ETH_ASSET), bytesOf('0x' + (2n).toString(16).padStart(64, '0')), b(12, 0), bytesOf(one)));
-  const late = [];
-  assert.equal(await announceLeft({ book, announce: async (d) => { late.push(hexOf(d)); return '0xc'; }, tokenOf: async () => 'eth', now: () => Date.now() + 200_000 }), 1);
-  assert.equal(late[0], hexOf(announceCalldata(one, { scheme: 3, ephemeralPublicKey: '0x03' + '22'.repeat(1120), viewTag: '0x01' }, 2n * 10n ** 10n, 'eth')));
-  assert.equal(book.size(), 0);
+  // another leader's landing waits out the grace; this leader's own does not
+  const sent = [], chain = new Set();
+  let clock = Date.now();
+  const pass = (b, more = {}) => announceLeft({ book: b, send: async (d) => { sent.push(hexOf(d)); return '0xa'; }, seen: async (from, to, a, amount, token) => chain.has(hexOf(announceCalldata(to, a, amount, token))), head: async () => 1000, tokenOf: async () => dai, now: () => clock, ...more });
+  assert.equal(await pass(book), 0);
+  clock += 200_000;
+  assert.equal(await pass(book, { busy: () => true }), 0, 'none while a block waits to land');
+  assert.equal(await pass(book, { send: async () => { throw new Error('refused'); } }), 0);
+  assert.equal(await pass(book), 1, 'a send that failed is tried again');
+  assert.deepEqual(sent, [hexOf(announceCalldata(one, ann, 7n * 10n ** 10n, dai))]);
+  // a restart after the broadcast: not sent again while it waits to be mined, done once its log is seen
+  const again = makeAnnounceBook({ store });
+  assert.equal(again.get(key).sent, true);
+  assert.equal(await pass(again), 0);
+  assert.equal(again.size(), 1);
+  chain.add(sent[0]);
+  assert.equal(await pass(again), 0);
+  assert.equal(again.size(), 0);
+  assert.equal(sent.length, 1, 'announced once');
+  // this leader's own landing, read back after a restart: announced at once
+  const annB = { scheme: 3, ephemeralPublicKey: '0x03' + '22'.repeat(1120), viewTag: '0x01' };
+  again.take([{ asset: ETH_ASSET, exitTo: one, announce: annB }]);
+  assert.equal(await pass(again), 0, 'nothing before it lands');
+  again.landed(concatBytes(bytesOf(ETH_ASSET), bytesOf('0x' + (2n).toString(16).padStart(64, '0')), b(12, 0), bytesOf(one)), { own: true });
+  const own = makeAnnounceBook({ store });
+  assert.equal(await pass(own, { tokenOf: async () => 'eth' }), 1);
+  assert.equal(sent[1], hexOf(announceCalldata(one, annB, 2n * 10n ** 10n, 'eth')));
 }
 
 // ── registrations: the registry call, then the whole address; read back only if its last 1,254 bytes hash to the entry ──

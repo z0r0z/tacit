@@ -3,8 +3,9 @@
 //! Scanning (`Wallet::scan`) takes each landed block's published lists in order: it opens every memo, and where one opens, recomputes
 //! the leaf for each asset with the wallet's owner key, the memo's value and the rho its shared secret gives; a match at output i is
 //! a note of that asset at the tree's length before the block plus i. Each note's nullifier is `nullifier(nk, position)`; a note
-//! is spent when its nullifier is published. Everything scanning keeps follows from the seed and the published lists, so a wallet
-//! restored from the seed alone reaches the same state.
+//! is spent when its nullifier is published. The keys are the seed's for the wallet's deployment (`Keys::for_chain`), and everything
+//! scanning keeps follows from them and the published lists, so a wallet restored from the seed, the deployment's chain id and its
+//! landing contract reaches the same state.
 //!
 //! Building (`Wallet::send`, `Wallet::exit`, `Wallet::deposit`): every spend has two outputs, each with a memo sealed the same way
 //! (change and a zero-value note to oneself included), so no output says what it is. A spend's salt and memo randomness derive from
@@ -254,10 +255,10 @@ pub struct Wallet {
 }
 
 impl Wallet {
-    /// A wallet for the chain bound to `chain` that has scanned no block.
+    /// A wallet for the chain bound to `chain` that has scanned no block, with the seed's keys for that deployment (`Keys::for_chain`).
     pub fn new(seed: &[u8; 32], chain: [u8; 32]) -> Wallet {
         Wallet {
-            keys: Keys::from_seed(seed),
+            keys: Keys::for_chain(seed, &chain),
             chain,
             lander: None,
             tree: Tree::default(),
@@ -391,6 +392,9 @@ impl Wallet {
     /// of the wallet's notes in, the payment and the change out.
     pub fn send(&self, terms: &Terms, to: &Address, value: u64, fee: u64) -> Result<Draft, String> {
         let asset = terms.asset;
+        if to.deployment() != self.address().deployment() {
+            return Err("a payment to an address of another v2 deployment: ask the recipient for their address on this one".into());
+        }
         terms.tip(fee, true)?;
         let need = value.checked_add(fee).ok_or("the payment and its fee overflow")?;
         let (inputs, change) = self.select(asset, need)?;
@@ -602,7 +606,7 @@ impl Wallet {
     /// deposit back if no block takes it in, and may queue its spend (`force`). The box pays `tip` base units of the asset's token
     /// (1e-18 of a token) to `tip_to`, or to whoever sends the call when `tip_to` is zero, so it must hold `amount` × 1e10 + `tip`.
     #[allow(clippy::too_many_arguments)]
-    pub fn complete_box(&mut self, b: &BoxRef, terms: &Terms, shares: u64, amount: u64, fee: u64, refund: [u8; 20], tip: u128, tip_to: [u8; 20], valid_until: u64) -> Result<(Draft, BoxComplete), String> {
+    pub fn complete_box(&mut self, b: &BoxRef, terms: &Terms, shares: u64, amount: u64, fee: u64, refund: [u8; 20], tip: u128, tip_to: [u8; 20], valid_until: u64, epoch: u64) -> Result<(Draft, BoxComplete), String> {
         if terms.asset != b.asset {
             return Err("terms of another asset than the box's".into());
         }
@@ -613,16 +617,16 @@ impl Wallet {
         }
         let nonce = self.take_nonce(b.asset, shares, amount, fee)?;
         let d = self.deposit(terms, shares, amount, fee, nonce, refund)?;
-        let mut call = BoxComplete { asset: asset_word(b.asset), owner: b.owner, shares, amount, body: d.spend.body, refund, tip, tip_to, valid_until, signature: [0; 65] };
+        let mut call = BoxComplete { asset: asset_word(b.asset), owner: b.owner, shares, amount, body: d.spend.body, refund, tip, tip_to, valid_until, epoch, signature: [0; 65] };
         call.signature = sign(&self.keys.box_root.key(b.index), &contract.complete_digest(&call));
         Ok((d, call))
     }
 
     /// Reclaims box `b`'s whole balance of `token` (zero: ETH) to `to`, signed by the box's owner and good until `valid_until`.
-    pub fn reclaim_box(&self, b: &BoxRef, token: [u8; 20], to: [u8; 20], valid_until: u64) -> Result<BoxReclaim, String> {
+    pub fn reclaim_box(&self, b: &BoxRef, token: [u8; 20], to: [u8; 20], valid_until: u64, epoch: u64) -> Result<BoxReclaim, String> {
         let contract = self.boxes_contract()?;
         self.payable(&to).map_err(|e| format!("a reclaim to {e}"))?;
-        let mut call = BoxReclaim { asset: asset_word(b.asset), owner: b.owner, token, to, valid_until, signature: [0; 65] };
+        let mut call = BoxReclaim { asset: asset_word(b.asset), owner: b.owner, token, to, valid_until, epoch, signature: [0; 65] };
         call.signature = sign(&self.keys.box_root.key(b.index), &contract.reclaim_digest(&call));
         Ok(call)
     }
