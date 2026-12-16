@@ -6,6 +6,9 @@
 //
 // It is a `policy.screen` like `lineageScreen` (wire.js), so it plugs in where that one does and needs no change to quotes, ads or pages:
 //   screen(inputs, ctx) -> null to go on, or { why, retry } to refuse the lock.
+// A provider opts in through its settings (wire.js `openProvider`): `anyTac: false` with
+// `stuck: { haircutBps: { long, poolExit }, maxStuck }` swaps this screen in for `lineageScreen`, priced off the settings' `feeBps`.
+// Without `stuck` nothing changes: `anyTac` providers take everything and screening providers keep `lineageScreen`.
 // `ctx` is { value, amount } of the offer in base units (the TAC locked on Bitcoin and the TAC paid on Ethereum); a caller that passes no ctx
 // gets the plain lineage screen's answer for anything not clean (refuse), so the rule is never looser than the screen it replaces.
 //
@@ -59,10 +62,20 @@ export function requiredFee(rule, cls, value) {
 
 // The screen. `vet` is as for `lineageScreen`. `stuckHeld()` resolves to the stuck TAC the provider holds now (base units); with none given the cap
 // counts only what this screen has let through since it was made (kept in memory), which is the safe side after a restart only if the provider
-// passes its real holding, so a daemon should pass it.
+// passes its real holding, so a daemon should pass it. WARNING: the in-memory count resets when the screen is remade (a page reload or a daemon
+// restart), so a provider that already holds stuck TAC must pass `stuckHeld`, or lower `maxStuck` by what it holds, before restarting.
+//
+// The cap is reserved, not just checked: cap decisions run one at a time (a queue), each lock that passes adds its value to the reservation
+// synchronously inside that queue, and a failed holding read reserves nothing. Two locks screened at once therefore cannot both pass a cap
+// that only fits one. The reservation is the floor the reported holding is weighed against (`max(held, reserved)`), so a lock already counted
+// in `stuckHeld()` is not counted twice, and selling stuck TAC does not reopen cap room until the screen is remade: the safe side. The same
+// lock screened again (an offer retried) is recognised by its inputs and value and reserves nothing twice.
 export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
   const rule = ruleIn && Object.isFrozen(ruleIn) ? ruleIn : makeRule(ruleIn);
-  let letThrough = 0n;
+  let reserved = 0n;
+  const reservedLocks = new Set();
+  let queue = Promise.resolve();
+  const underCap = (fn) => { const run = queue.then(fn, fn); queue = run.then(() => {}, () => {}); return run; };
   return async (inputs, ctx = null) => {
     const verdicts = await vet(inputs);
     const cls = worstClass(inputs, verdicts);
@@ -74,11 +87,28 @@ export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
     if (need == null) return { why: `this provider does not take ${cls === 'long' ? 'TAC with a history over the bridge\'s bound' : 'TAC that left the shielded pool'}` };
     const fee = value - amount;
     if (fee < need) return { why: `TAC of this kind (${cls}) is taken at a fee of at least ${rule.baseFeeBps + rule.haircutBps[cls]} bps; this lock pays ${fee * BPS / (value || 1n)} bps` };
-    const held = stuckHeld ? BigInt(await stuckHeld()) : letThrough;
-    if (held + value > rule.maxStuck) return { why: 'this provider holds as much TAC that cannot go home as it takes for now', retry: true };
-    if (!stuckHeld) letThrough += value;
-    return null;
+    const lockKey = `${inputs.map((n) => `${n.txid}:${n.vout}`).sort().join(',')}|${value}`;
+    return underCap(async () => {
+      if (reservedLocks.has(lockKey)) return null;   // the same lock again: already counted against the cap
+      const held = stuckHeld ? BigInt(await stuckHeld()) : 0n;   // a throw here reserves nothing; the caller refuses with retry
+      const counted = held > reserved ? held : reserved;
+      if (counted + value > rule.maxStuck) return { why: 'this provider holds as much TAC that cannot go home as it takes for now', retry: true };
+      reserved = counted + value;   // synchronous, inside the queue: no second lock can slip between the check and the reservation
+      reservedLocks.add(lockKey);
+      return null;
+    });
   };
+}
+
+// The screen for a provider's settings (wire.js), or null when the provider has not opted in. Opting in is `anyTac: false` (screening) plus
+// `stuck: { haircutBps, maxStuck }`; the base fee is the settings' own `feeBps`, so the surcharge always sits on the quoted fee. An opted-in
+// `stuck` with no `haircutBps` or no `maxStuck` is a config error, said at once rather than silently refusing every stuck lock.
+export function stuckScreenForSettings(vet, settings = {}) {
+  if (!settings || settings.anyTac !== false || !settings.stuck) return null;
+  const s = settings.stuck;
+  if (typeof s !== 'object' || !s.haircutBps || typeof s.haircutBps !== 'object') throw new Error('stuck-price: settings.stuck.haircutBps { long, poolExit } is required to take stuck TAC');
+  if (s.maxStuck == null) throw new Error('stuck-price: settings.stuck.maxStuck (base units) is required to take stuck TAC');
+  return stuckPriceScreen(vet, { baseFeeBps: settings.feeBps ?? 0, haircutBps: s.haircutBps, maxStuck: s.maxStuck });
 }
 
 // What a provider holds after `n` bridges with and without the rule, for the write-up: a plain model, not a forecast.
@@ -96,4 +126,10 @@ export function model({ n, size, share, baseFeeBps, haircutBps, surchargeBps, ma
     else out.with.refused += size;
   }
   return out;
+}
+
+// The same model across haircuts, for the write-up's sensitivity table: what the rule earns or loses if stuck TAC in fact sells further
+// under par than the surcharge covers. Rows keep the model's shape, with the haircut they were run at.
+export function sensitivity(params, haircutsBps) {
+  return haircutsBps.map((haircutBps) => ({ haircutBps, ...model({ ...params, haircutBps }) }));
 }

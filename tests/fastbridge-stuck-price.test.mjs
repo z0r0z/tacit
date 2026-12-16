@@ -1,9 +1,11 @@
 // The stuck TAC pricing rule: clean notes go on as before, stuck ones only at a fee that covers their class's haircut and under the cap,
-// an unread history is refused with retry, and a screen called without the offer refuses anything not clean.
+// an unread history is refused with retry, and a screen called without the offer refuses anything not clean. The provider-settings wiring
+// (wire.js `openProvider`) is exercised through `stuckScreenForSettings`, the exact call wire.js makes, since wire.js itself only loads in
+// a page (absolute imports).
 //   node tests/fastbridge-stuck-price.test.mjs        (Node 22)
 
 import assert from 'node:assert/strict';
-import { classOf, worstClass, makeRule, requiredFee, stuckPriceScreen, model } from '../dapp/fast/stuck-price.js';
+import { classOf, worstClass, makeRule, requiredFee, stuckPriceScreen, stuckScreenForSettings, model, sensitivity } from '../dapp/fast/stuck-price.js';
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -67,14 +69,67 @@ test('without the offer anything not clean is refused (never looser than lineage
 });
 
 test('the cap counts what was let through, or the holding the provider reports', async () => {
-  const vet = vetOf({ [id(A)]: { state: 'unprovable' } });
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'unprovable' } });
   const s = stuckPriceScreen(vet, { ...rule, maxStuck: 150_000n });
   assert.equal(await s([A], { value: 100_000n, amount: 94_000n }), null);
-  const r = await s([A], { value: 100_000n, amount: 94_000n });
+  const r = await s([B], { value: 100_000n, amount: 94_000n });
   assert.ok(r && r.retry);
   const s2 = stuckPriceScreen(vet, { ...rule, maxStuck: 150_000n }, { stuckHeld: async () => 140_000n });
   assert.ok((await s2([A], { value: 20_000n, amount: 18_000n }))?.retry);
   assert.equal(await (stuckPriceScreen(vet, { ...rule, maxStuck: 150_000n }, { stuckHeld: async () => 0n }))([A], { value: 20_000n, amount: 18_000n }), null);
+});
+
+test('provider settings: stuck pricing is opt-in, priced off the settings feeBps (the wire.js call)', async () => {
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'traced' } });
+  const stuck = { haircutBps: { long: 200, poolExit: 500 }, maxStuck: 1_000_000n };
+  // off by default: no `stuck`, or `anyTac` not false, keeps the plain lineage screen (null here)
+  assert.equal(stuckScreenForSettings(vet, { feeBps: 30, anyTac: false }), null);
+  assert.equal(stuckScreenForSettings(vet, { feeBps: 30, stuck }), null);
+  assert.equal(stuckScreenForSettings(vet, {}), null);
+  // an opted-in but incomplete `stuck` is a config error, not a silent refusal of everything
+  assert.throws(() => stuckScreenForSettings(vet, { feeBps: 30, anyTac: false, stuck: { maxStuck: 1n } }), /haircutBps/);
+  assert.throws(() => stuckScreenForSettings(vet, { feeBps: 30, anyTac: false, stuck: { haircutBps: { long: 200 } } }), /maxStuck/);
+  const s = stuckScreenForSettings(vet, { feeBps: 30, anyTac: false, stuck });
+  assert.ok(s);
+  const low = await s([A], { value: 100_000n, amount: 98_000n });       // 200 bps < 30 + 500
+  assert.ok(low && !low.retry && /530 bps/.test(low.why));
+  assert.equal(await s([A], { value: 100_000n, amount: 94_700n }), null); // exactly 530 bps
+  assert.equal(await s([B], { value: 100_000n, amount: 99_700n }), null); // clean at the ordinary 30 bps fee, unchanged
+});
+
+test('concurrent locks cannot both pass a cap that fits one (reservation)', async () => {
+  const C = { txid: 'cc'.repeat(32), vout: 0 };
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'unprovable' }, [id(C)]: { state: 'unprovable' } });
+  const slowHeld = async () => { await new Promise((r) => setTimeout(r, 10)); return 0n; };   // the holding read lags the locks
+  const s = stuckPriceScreen(vet, { ...rule, maxStuck: 150_000n }, { stuckHeld: slowHeld });
+  const [r1, r2] = await Promise.all([s([A], { value: 100_000n, amount: 94_000n }), s([B], { value: 100_000n, amount: 94_000n })]);
+  assert.equal(r1, null);
+  assert.ok(r2 && r2.retry);   // one let through, the other refused: the cap was reserved, not just checked
+  const r3 = await s([C], { value: 100_000n, amount: 94_000n });
+  assert.ok(r3 && r3.retry);   // the reservation stands even though the holding still reads 0
+});
+
+test('a failed holding read reserves nothing, and the same lock retried reserves once', async () => {
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'unprovable' } });
+  let fail = true;
+  const s = stuckPriceScreen(vet, { ...rule, maxStuck: 150_000n }, { stuckHeld: async () => { if (fail) throw new Error('holding unread'); return 0n; } });
+  await assert.rejects(s([A], { value: 100_000n, amount: 94_000n }), /holding unread/);
+  fail = false;
+  assert.equal(await s([A], { value: 100_000n, amount: 94_000n }), null);   // the failed attempt left no reservation behind
+  assert.equal(await s([A], { value: 100_000n, amount: 94_000n }), null);   // same lock again: counted once, still under the cap
+  const r = await s([B], { value: 100_000n, amount: 94_000n });
+  assert.ok(r && r.retry);   // a different lock of the same size no longer fits
+});
+
+test('model sensitivity: the rule holds until the real haircut passes the surcharge by far', () => {
+  const rows = sensitivity({ n: 1000, size: 1000, share: 0.05, baseFeeBps: 30, surchargeBps: 500, maxStuck: 30_000 }, [200, 400, 800, 1500]);
+  assert.deepEqual(rows.map((r) => [r.haircutBps, r.without.pnl, r.with.pnl, r.with.stuck, r.with.refused]), [
+    [200, 2000, 3840, 30_000, 20_000],
+    [400, 1000, 3240, 30_000, 20_000],
+    [800, -1000, 2040, 30_000, 20_000],
+    [1500, -4500, -60, 30_000, 20_000],
+  ]);
+  console.log('  sensitivity haircut 200/400/800/1500bps:', JSON.stringify(rows.map((r) => [r.haircutBps, r.without.pnl, r.with.pnl])));
 });
 
 test('model: with the rule a provider no longer loses on stuck TAC', () => {

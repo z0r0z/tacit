@@ -17,7 +17,22 @@ already reads:
 | unread | none or `unread` | refused with `retry`, as today |
 
 A lock is priced by its worst input, on its whole value. A class with no haircut in the config is refused. A lock that would put the
-provider's stuck holding over `maxStuck` is refused with `retry`. Every limit sits in the provider's own config:
+provider's stuck holding over `maxStuck` is refused with `retry`. Every limit sits in the provider's own config.
+
+## Turning it on
+
+It is opt-in in the provider settings (`openProvider` in [`dapp/fast/wire.js`](../dapp/fast/wire.js)): a screening provider
+(`anyTac: false`) that adds `stuck` gets this screen in place of `lineageScreen`, priced off its own `feeBps`:
+
+```js
+start({ settings: { feeBps: 30, flatFee, minAmount, maxAmount, anyTac: false,
+  stuck: { haircutBps: { long: 200, poolExit: 500 }, maxStuck: 50_000n * 10n ** 8n } } });
+```
+
+Without `stuck` nothing changes: `anyTac` providers take everything and screening providers keep `lineageScreen`, quotes and ads
+included. With `stuck` set, no cheaper `lineageBps` quote is advertised for the screen to refuse. An incomplete `stuck` (no
+`haircutBps`, no `maxStuck`) is a config error at start, not a silent refusal of every stuck lock. A daemon wiring the screen itself
+can still do so directly, with its real holding:
 
 ```js
 import { stuckPriceScreen } from './fast/stuck-price.js';
@@ -25,10 +40,11 @@ policy.screen = stuckPriceScreen(vet, { baseFeeBps: 30, haircutBps: { long: 200,
   { stuckHeld: async () => myStuckBalance() });
 ```
 
-## The one change outside the new file
+## The changes outside the new file
 
-`dapp/fastbridge-el.js` now passes `{ value, amount }` of the offer as a second argument to `policy.screen`. `lineageScreen` takes one
-argument and ignores it. Nothing else moves: no quote, ad, request, reply, contract, key or proof changes. A page or provider that
+Two, both small. `dapp/fastbridge-el.js` passes `{ value, amount }` of the offer as a second argument to `policy.screen`;
+`lineageScreen` ignores it. `dapp/fast/wire.js` builds the screen from the provider settings above (kept across starts of the page,
+so a stop/start does not reset the cap). No quote, ad, request, reply, contract, key or proof changes, and a page or provider that
 knows nothing of this keeps working.
 
 ## What it assumes
@@ -37,8 +53,13 @@ knows nothing of this keeps working.
 - Today a quote is made before the notes are known, so a holder of stuck TAC gets a refusal that names the fee needed. They then ask
   for a quote at that fee. A later step, not in this entry, is an optional `stuck` field in the ad's terms (`{ long, poolExit }` in bps)
   so pages can quote it up front.
-- `stuckHeld()` should be the provider's real holding of stuck TAC. Without it the cap counts only what this screen let through since
-  start (in memory). That is the safe default only for a provider that restarts empty.
+- The cap is a reservation, not just a check: cap decisions run one at a time, a lock that passes reserves its value synchronously,
+  a failed holding read reserves nothing, and the same lock screened again reserves once. Two locks screened at once cannot both
+  pass a cap that fits one. The reservation is weighed as `max(reported holding, reserved)`, so a lock the holding already counts is
+  not counted twice, and selling stuck TAC does not reopen cap room until the screen is remade.
+- `stuckHeld()` should be the provider's real holding of stuck TAC. Without it (the page wiring above) the cap counts only what this
+  screen let through since it was made. **Restart warning:** that count resets on a page reload or daemon restart, so a provider that
+  already holds stuck TAC must pass `stuckHeld`, or lower `maxStuck` by what it holds, before restarting.
 
 ## Numbers
 
@@ -50,7 +71,18 @@ stuck TAC assumed to sell 400 bps under par, surcharge 500 bps, cap 30,000 TAC:
 | `anyTac`, today | 50,000 | 0 | 1,000 TAC |
 | with this rule | 30,000 (capped) | 20,000 | 3,240 TAC |
 
-The stuck holding stops at the cap, and what is taken pays for its own haircut. The haircut figure is an assumption, not measured.
+The stuck holding stops at the cap, and what is taken pays for its own haircut. The haircut figure is an assumption, not measured,
+so the same model across haircuts (`sensitivity()` in the same file, asserted in the test):
+
+| real haircut | `anyTac` net | with this rule net | stuck held / refused |
+|---|---|---|---|
+| 200 bps | 2,000 TAC | 3,840 TAC | 30,000 / 20,000 TAC |
+| 400 bps | 1,000 TAC | 3,240 TAC | 30,000 / 20,000 TAC |
+| 800 bps | −1,000 TAC | 2,040 TAC | 30,000 / 20,000 TAC |
+| 1,500 bps | −4,500 TAC | −60 TAC | 30,000 / 20,000 TAC |
+
+Even if stuck TAC in fact sells 800 bps under par — well past the 500 bps surcharge — the capped, surcharged holding still nets
+more than taking everything; it only turns negative near a 1,480 bps haircut, where the cap has bounded the loss to almost nothing.
 
 ## A finding
 
@@ -59,17 +91,20 @@ The stuck holding stops at the cap, and what is taken pays for its own haircut. 
 
 ## Tests
 
-`node tests/fastbridge-stuck-price.test.mjs`: 10 offline checks (classes, worst input, config checks, rounding up, fee floor,
-refused classes, no-ctx fallback, cap with and without a reported holding, model). `fastbridge-bl-guards` and
-`fastbridge-el-prepare` still pass.
+`node tests/fastbridge-stuck-price.test.mjs`: 14 offline checks (classes, worst input, config checks, rounding up, fee floor,
+refused classes, no-ctx fallback, cap with and without a reported holding, the provider-settings wiring through the exact call
+wire.js makes, concurrent cap reservation, rollback on a failed holding read, same-lock retry, model and its sensitivity table).
+`fastbridge-bl-guards` and `fastbridge-el-prepare` still pass.
 
 ## Not tested
 
-Not run against a live provider, signet or a fork. The ad-terms field above is not built. The haircut a real market gives stuck TAC is
-not measured.
+Not run against a live provider, signet or a fork; wire.js itself only loads in a page, so its one-line screen choice is covered
+through `stuckScreenForSettings`, not by importing wire.js in Node. The ad-terms field above is not built. The haircut a real
+market gives stuck TAC is not measured.
 
 ## Risks
 
-- A surcharge set too low leaves the provider holding stuck TAC at a loss. The cap bounds that loss.
+- A surcharge set too low leaves the provider holding stuck TAC at a loss. The cap bounds that loss (see the sensitivity table).
 - Pricing by worst input overcharges a lock that mixes one stuck note with many clean ones. That is safe, but less friendly.
-- An in-memory cap without `stuckHeld` resets on restart.
+- An in-memory cap without `stuckHeld` resets on restart (warning above); selling stuck TAC does not reopen cap room until the
+  screen is remade, which is the safe side but can leave a provider refusing locks it could take.
