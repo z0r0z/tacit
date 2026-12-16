@@ -189,5 +189,25 @@ await test('compatibility in the wiring: the locker passes its quote to the scre
   assert.match(wire, /evm\.available\(\)/, 'and its pool balance counts in the book');
 });
 
+await test('hardening: malformed inputs refuse or read as no price, never throw and never pass as clean', () => {
+  const long = [{ state: 'long' }];
+  // a holdings read that does not parse, or reads negative, refuses the stuck lock with a retry — it does not crash
+  // the screen, and it does not judge the share caps on numbers nobody can trust
+  for (const held of [{ total: 'x', byClass: {} }, { total: -1n, byClass: {} }, { total: 9000n * TAC, byClass: { 'long-stuck': -1n } }, { total: 100n * TAC, byClass: { 'long-stuck': 200n * TAC } }]) {
+    const d = decide({ verdicts: long, amount: A, lineageFee: 200n * TAC, policy: P, held });
+    assert.equal(d.ok, false); assert.equal(d.retry, true);
+  }
+  assert.equal(slopeBpsFor({ cls: 'long-stuck', policy: { classes: { 'long-stuck': { feeBps: 2000, haircutBps: 1500, maxShareBps: 0, utilizationSlopeBps: 200 } } }, held: { total: 0n, byClass: {} }, amount: 0n }), 0, 'no division by a zero cap or an empty book');
+  assert.equal(classifyVerdict({ state: 'tracked', hops: 300 }).cls, 'long-stuck', 'a tracked verdict carrying an over-limit hop count is priced by its hops');
+  assert.equal(classifyVerdict({ state: 'tracked', hops: 250 }).cls, 'long-warn');
+  assert.equal(worstClass([]), 'unknown', 'no notes is not a clean lock');
+  assert.equal(requiredFee(-1000n, 'long-stuck', P), null);
+  assert.equal(requiredFee(0n, 'long-stuck', P), null);
+  assert.equal(expectedHaircut('x', 'long-stuck', P), null);
+  const cleanFee = policyFrom({ classes: { clean: { feeBps: 500, haircutBps: 100, maxShareBps: 10000 } } });
+  assert.equal(cleanFee.classes.clean.feeBps, 0, 'clean is never priced by this rule: a named clean fee reads as the default, not half-applied');
+  assert.equal(decide({ verdicts: long, amount: A, lineageFee: 200n * TAC, policy: P, resaleBps: 20000 }).ok, false, 'a resale reading over face is not a reading');
+});
+
 console.log(`\n${passed}/${ran} lineage policy checks passed`);
 process.exit(process.exitCode || 0);

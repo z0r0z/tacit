@@ -70,7 +70,7 @@ export function classifyVerdict(v, policy = DEFAULT_LINEAGE_POLICY) {
     : hops >= warn ? { cls: 'long-warn', stuck: false, hops, reason: `${hops} transfers behind it, inside the warn band before the ${limit} the burn proof walks` }
     : { cls: 'clean', stuck: false, hops, reason: 'its history is followed to the etch' });
   switch (v.state) {
-    case 'tracked': return { cls: 'clean', stuck: false, hops, reason: 'tracked by the reflection' };
+    case 'tracked': return hops != null && hops >= warn ? byHops() : { cls: 'clean', stuck: false, hops, reason: 'tracked by the reflection' };
     case 'traced': return hops == null ? { cls: 'clean', stuck: false, hops, reason: 'traced to the etch' } : byHops();
     case 'long': return hops != null && hops < warn ? { cls: 'long-warn', stuck: false, hops, reason: 'a long history, under the warn band as read' } : { cls: 'long-stuck', stuck: true, hops, reason: 'its history is longer than the burn proof walks' };
     case 'unprovable': return { cls: 'unknown', stuck: true, hops, reason: `a history the bridge's proof does not follow${v.through ? ` (through ${v.through})` : ''}, and not a pool exit: no class here prices it` };
@@ -81,7 +81,7 @@ export function classifyVerdict(v, policy = DEFAULT_LINEAGE_POLICY) {
 export const classifyNote = classifyVerdict;
 
 // The worst class of a set of notes: a lock is priced and limited by the worst note it spends.
-export const worstClass = (list) => list.reduce((w, c) => (RANK[c.cls] > RANK[w] ? c.cls : w), 'clean');
+export const worstClass = (list) => (list.length ? list.reduce((w, c) => (RANK[c.cls] > RANK[w] ? c.cls : w), 'clean') : 'unknown');
 
 // A provider's own policy, read from its config (the page's settings or the daemon's config file) and checked. A class
 // the config does not name, or names with a fee under its haircut, is disabled: the provider does not take that kind at
@@ -96,7 +96,10 @@ export function policyFrom(raw) {
   for (const cls of LINEAGE_CLASSES) {
     if (cls === 'unknown') { classes[cls] = null; continue; }
     const e = raw.classes && raw.classes[cls];
-    if (e == null) { classes[cls] = cls === 'clean' ? { feeBps: 0, haircutBps: 0, maxShareBps: 10000, utilizationSlopeBps: 0 } : null; continue; }
+    // clean is never priced by this rule (`decide` takes it at the ordinary fee), so a config naming a clean fee is
+    // read as the default rather than silently half-applied
+    if (cls === 'clean') { classes[cls] = { feeBps: 0, haircutBps: 0, maxShareBps: 10000, utilizationSlopeBps: 0 }; continue; }
+    if (e == null) { classes[cls] = null; continue; }
     // a slope that does not read (not an integer, or outside 0..10000) disables the class, as any other bad field does:
     // a surcharge nobody can predict is not charged on a guess
     const slope = e && e.utilizationSlopeBps;
@@ -120,14 +123,17 @@ export function policyFrom(raw) {
 export function requiredFee(amount, cls, policy = DEFAULT_LINEAGE_POLICY) {
   const e = policy && policy.classes && policy.classes[cls];
   if (!e) return null;
-  const a = BigInt(amount);
+  let a; try { a = BigInt(amount); } catch { return null; }
+  if (a <= 0n) return null;
   return (a * BigInt(e.feeBps) + 9999n) / 10000n;
 }
 // What a class is expected to lose, on an amount: the haircut the fee must cover.
 export function expectedHaircut(amount, cls, policy = DEFAULT_LINEAGE_POLICY) {
   const e = policy && policy.classes && policy.classes[cls];
   if (!e) return null;
-  return (BigInt(amount) * BigInt(e.haircutBps)) / 10000n;
+  let a; try { a = BigInt(amount); } catch { return null; }
+  if (a <= 0n) return null;
+  return (a * BigInt(e.haircutBps)) / 10000n;
 }
 
 // The utilization surcharge a class charges on a lock, in bps over its fee: its `utilizationSlopeBps` scaled by how
@@ -140,7 +146,9 @@ export function slopeBpsFor({ cls, policy = DEFAULT_LINEAGE_POLICY, held = null,
   if (!e) return null;
   const slope = e.utilizationSlopeBps ?? 0;
   if (!slope || !held || held.total == null || !held.byClass) return 0;
-  const total = BigInt(held.total) + BigInt(amount), mine = BigInt(held.byClass[cls] ?? 0) + BigInt(amount);
+  let total, mine;
+  try { total = BigInt(held.total) + BigInt(amount); mine = BigInt(held.byClass[cls] ?? 0) + BigInt(amount); } catch { return 0; }
+  if (total <= 0n || mine < 0n || !(e.maxShareBps > 0)) return 0;
   const num = BigInt(slope) * mine * 10000n, den = BigInt(e.maxShareBps) * total;
   const applied = Number((num + den - 1n) / den);
   return applied > slope ? slope : applied;
@@ -172,7 +180,9 @@ export function decide({ verdicts, amount, lineageFee = null, policy = DEFAULT_L
   // the share cap first, judged with this lock counted in; the utilization slope is read off the same numbers
   let slopeBps = 0;
   if (held && held.total != null && held.byClass) {
-    const total = BigInt(held.total) + a, mine = BigInt(held.byClass[cls] ?? 0) + a;
+    let total, mine;
+    try { total = BigInt(held.total) + a; mine = BigInt(held.byClass[cls] ?? 0) + a; } catch { return { ok: false, cls, why: 'what this provider already holds could not be read just now, so its share caps cannot be checked', retry: true }; }
+    if (total < a || mine < a || mine > total) return { ok: false, cls, why: 'what this provider already holds could not be read just now, so its share caps cannot be checked', retry: true };
     if (mine * 10000n > BigInt(e.maxShareBps) * total) return { ok: false, cls, why: `this lock would put more of this provider's book in ${cls} TAC than its policy allows (${e.maxShareBps / 100}% at most)` };
     slopeBps = slopeBpsFor({ cls, policy, held, amount: a }) ?? 0;
   }
@@ -185,7 +195,7 @@ export function decide({ verdicts, amount, lineageFee = null, policy = DEFAULT_L
   if (fee < need) return { ok: false, cls, why: `this lock is priced under the ${cls} fee in this provider's policy (${feeBps} bps of the amount${slopeBps ? `, ${e.feeBps} and a utilization surcharge of ${slopeBps}` : ''} covers the expected ${e.haircutBps} bps haircut)` };
   if (resaleBps != null) {
     const floor = policy.resaleFloorBps && policy.resaleFloorBps[cls];
-    if (floor != null && (!Number.isInteger(resaleBps) || resaleBps < floor)) return { ok: false, cls, why: `stuck TAC of this kind would sell under the floor in this provider's policy (${floor / 100}% of face)` };
+    if (floor != null && (!Number.isInteger(resaleBps) || resaleBps < floor || resaleBps > 10000)) return { ok: false, cls, why: `stuck TAC of this kind would sell under the floor in this provider's policy (${floor / 100}% of face)` };
   }
   return { ok: true, cls, requiredFee: need, haircut: expectedHaircut(a, cls, policy), slopeBps };
 }
