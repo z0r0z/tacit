@@ -196,3 +196,53 @@
   .sft-arow { grid-template-columns: repeat(3, minmax(0, 1fr)); } .sft-aname { grid-column: 1 / -1; } .sft-apool { grid-column: 1 / -1; }
   .sft-contracts li { grid-template-columns: 1fr auto; row-gap: 2px; } .sft-contracts .dim { grid-column: 1 / -1; } .sft-addr { grid-column: 1; } .sft-links { grid-column: 2; }
 }
+
+/* ---- the page's look (2026-12): the tracker carries on the story's dark band ----
+   Film black from edge to edge, no frame; titles in the page's serif; hairlines in place of boxes; the
+   recent blocks drawn as the story draws blocks, square, one chained to the next. Only looks: every
+   rule above still holds, and nothing here changes what the tracker shows. */
+.sft { --line: rgba(238, 241, 237, .13); --line-2: rgba(238, 241, 237, .07);
+  margin: -44px calc(50% - 50vw) 0; padding: 72px max(24px, calc(50vw - 590px)) 150px; border: 0; border-radius: 0; box-shadow: none;
+  background: #0c0d0f; scroll-margin-top: 0; }
+.sft::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(to bottom, #0c0d0f, var(--paper, #131417)); pointer-events: none; }
+.sft h3, .sft-title { font: 400 clamp(24px, 2.3vw, 32px)/1.15 var(--serif, Georgia, serif); letter-spacing: -.005em; text-transform: lowercase; color: var(--fg); }
+.sft h3::first-letter, .sft-title::first-letter { text-transform: uppercase; }
+.sft h3 { margin: 0 0 20px; }
+.sft h3::before { display: none; }
+.sft-title { font-size: clamp(34px, 3.6vw, 50px); }
+.sft-head { gap: 12px 16px; }
+.sft-mark, .sft-loading-mark { align-self: center; }
+.sft-sec, .sft-cols { margin-top: 64px; }
+.sft-lede, .sft-note { border-left-color: var(--line); }
+
+/* the headline figures: large, on a hairline, no box */
+.sft-big { margin-top: 34px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+.sft-cell { padding: 22px 26px 4px; border-left-color: var(--line-2); }
+.sft-cell:first-child { padding-left: 0; }
+.sft-cell b { font-size: clamp(30px, 3.2vw, 46px); font-weight: 400; letter-spacing: -.02em; }
+
+/* the recent blocks: square blocks on a chain, as in the story */
+.sft-strip { gap: 22px; padding: 6px 2px 18px; }
+.sft-block { flex-basis: 168px; border-radius: 3px; border-color: rgba(238, 241, 237, .22); background: rgba(255, 255, 255, .015); }
+.sft-block::after { right: -23px; width: 22px; border-top: 2px dotted rgba(238, 241, 237, .28); }
+.sft-block.latest { border-color: var(--ac); background: rgba(155, 208, 176, .06); box-shadow: inset 0 0 0 3px #0c0d0f, inset 0 0 0 4px rgba(155, 208, 176, .35); }
+.sft-block b { font-weight: 400; font-size: 20px; }
+
+/* tables and lists: hairlines only */
+.sft-arow:not(.sft-ahead):hover, .sft-lrow:not(.sft-lhead):hover { background: rgba(255, 255, 255, .03); }
+.sft-apool .bar { height: 3px; }
+.sft-stats { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+.sft-stat { padding: 20px 24px 14px; border-left-color: var(--line-2); }
+.sft-stat:nth-child(3n + 1) { padding-left: 0; }
+.sft-stat b { font-weight: 400; font-size: clamp(24px, 2.4vw, 32px); }
+.sft-stats6 .sft-stat:nth-child(n + 4) { border-top-color: var(--line-2); }
+.sft-health { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+.sft-health > div { padding: 13px 0; }
+.sft-bounty { border-radius: 3px; }
+.sft-foot { border-top-color: var(--line); }
+@media (max-width: 899px) {
+  .sft { margin-top: -32px; padding: 52px 20px 130px; border-radius: 0; }
+  .sft-cell:nth-child(odd), .sft-stat:nth-child(odd) { padding-left: 0; }
+  .sft-stat:nth-child(3n + 1):not(:nth-child(odd)) { padding-left: 20px; }
+}
+@media (max-width: 520px) { .sft { padding: 44px 16px 120px; border-radius: 0; } }

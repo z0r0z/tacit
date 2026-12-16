@@ -36,6 +36,7 @@ export const PROVER_BOARD = Object.freeze({
   // Programs whose input is kept under its own key (pb:stdin:<id>) and read only for the claim that proves it, not on every read of the job.
   keptInput: Object.freeze(['btc-state']),
   keepMs: 60 * 60_000,                                 // a finished or cancelled job stays readable this long
+  doneMs: 60_000,                                      // PROVER_BOARD_DONE_MS: a finished job's record is kept in memory this long after it is read (0: every read goes to storage)
   maxPending: 64,                                      // jobs waiting or being proved, together: a post past this is refused (the relay then goes to the network, minutes slower)
   // The list also holds the jobs that finished in the last keepMs, and every call reads the whole list; so it has a ceiling of its own, well past what a busy hour adds to it.
   // (Counting those finished jobs toward maxPending turned a board with nothing waiting into a full one once an hour's proofs reached 64.)
@@ -160,6 +161,7 @@ export function proverBoardConfig(env = {}) {
     turnLate: n(env.PROVER_BOARD_TURN_LATE, PROVER_BOARD.turnLate) === 0 ? 0 : 1,
     turnHardCapMs: n(env.PROVER_BOARD_TURN_CAP_MS, PROVER_BOARD.turnHardCapMs, 60_000),
     communityViewMs: n(env.PROVER_BOARD_VIEW_MS, PROVER_BOARD.communityViewMs),
+    doneMs: n(env.PROVER_BOARD_DONE_MS, PROVER_BOARD.doneMs),
   });
 }
 const DAY_MS = 86_400_000;
@@ -256,18 +258,36 @@ const makeLock = makeBoardLock;
 // points; without the trouble record no place waits behind the others for a turn that went wrong).
 // What a board keeps in memory beside its storage: a count of changes to jobs, the last look at the open jobs, the community machines' sightings
 // not yet written, and the names of machines it has seen. buildProverBoard makes a board for every request, so this is kept per storage, as the lock is.
-export const newBoardMemory = () => ({ epoch: 0, view: null, presence: new Map(), known: new Set(), flushedAt: 0, pending: null,
+export const newBoardMemory = () => ({ epoch: 0, view: null, presence: new Map(), known: new Set(), flushedAt: 0, pending: null, done: new Map(), doneStats: { hits: 0, reads: 0 },
   asks: { fast: 0, rechecked: 0, first: 0, stale: 0, maybe: { open: 0, turn: 0, draw: 0 } } });
 
 // The storage with its writes to jobs and to the pending list counted in `mem.epoch`: a look at the open jobs is out of date once the count has moved.
 // The pending list written again as it was last written changes nothing, and is not counted.
-function counted(raw, mem) {
+// And with the records of finished jobs kept in memory for `doneMs` after they are read. A job that has proved, failed, expired or been cancelled is only read again until it
+// leaves the list an hour later, yet every pass over the list read every one of them (an hour of proofs is dozens of records, on every community ask that is not answered from
+// the last look). A write or a delete of a job forgets its record here, a read gives a copy (a pass changes the records it holds in place), and only a record that is over is kept:
+// a queued or claimed job is always read from storage. The store is written only by this board, and `doneMs` bounds how long a record that another process wrote could be missed.
+const DONE_MAX = 2000;
+function counted(raw, mem, doneMs = 0, clock = Date.now) {
   const s = { ...raw };
-  for (const name of ['putJob', 'deleteJob']) if (raw[name]) s[name] = (...args) => { mem.epoch++; return raw[name](...args); };
+  for (const name of ['putJob', 'deleteJob']) if (raw[name]) s[name] = (id, ...args) => { mem.epoch++; mem.done.delete(String(id)); return raw[name](id, ...args); };
   if (raw.putPending) s.putPending = (ids) => {
     const text = JSON.stringify(ids);
     if (text !== mem.pending) { mem.epoch++; mem.pending = text; }
     return raw.putPending(ids);
+  };
+  if (doneMs > 0 && raw.getJob) s.getJob = async (id) => {
+    const k = String(id), held = mem.done.get(k), t = clock();
+    if (held && t - held.at < doneMs) { mem.doneStats.hits++; return JSON.parse(held.text); }
+    mem.doneStats.reads++;
+    const e0 = mem.epoch;
+    const j = await raw.getJob(id);
+    // kept only when it is over, and only if no write to a job has come in while it was being read
+    if (j && !['queued', 'claimed'].includes(j.status) && mem.epoch === e0) {
+      mem.done.delete(k); mem.done.set(k, { text: JSON.stringify(j), at: t });
+      while (mem.done.size > DONE_MAX) mem.done.delete(mem.done.keys().next().value);
+    }
+    return j;
   };
   return s;
 }
@@ -275,8 +295,8 @@ function counted(raw, mem) {
 export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = PROVER_BOARD } = {}) {
   if (!raw) throw new Error('prover-board: storage is required');
   const mem = memory || newBoardMemory();
-  const storage = counted(raw, mem);
   const clock = now || (() => Date.now());
+  const storage = counted(raw, mem, cfg.doneMs ?? PROVER_BOARD.doneMs, clock);
   const pay = { pointsPerProof: cfg.pointsPerProof ?? PROVER_BOARD.pointsPerProof, proofsPerMinerDay: cfg.proofsPerMinerDay ?? PROVER_BOARD.proofsPerMinerDay,
     pointsByProgram: cfg.pointsByProgram ?? PROVER_BOARD.pointsByProgram };
   const pointsFor = (program) => pay.pointsByProgram[program] ?? pay.pointsPerProof;
@@ -1000,7 +1020,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     const pct = (xs, p) => (xs.length ? Math.round([...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]) : null);
     const recent = { n: waits.length, waitP50: pct(waits, 0.5), waitP90: pct(waits, 0.9), proveP50: pct(proves, 0.5), proveP90: pct(proves, 0.9) };
     return { ...counts, recent, workers: list, lease: PROVER_BOARD.leaseMs / 1000, pay: { pointsPerProof: pay.pointsPerProof, pointsByProgram: pay.pointsByProgram },
-      asks: { ...mem.asks, maybe: { ...mem.asks.maybe } } };
+      asks: { ...mem.asks, maybe: { ...mem.asks.maybe } }, done: { held: mem.done.size, ...mem.doneStats } };
   }
 
   // One machine's standing, for its owner: its records, whether it holds a ticket in the block draw now and, if not, the reason in words, and

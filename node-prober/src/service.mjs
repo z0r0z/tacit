@@ -45,26 +45,35 @@ export function makeService({ key, fetch, now = () => Math.floor(Date.now() / 10
   async function register(ad) {
     const t = now();
     checkAd(ad, t);
-    const prev = S.ads[ad.operator];
-    const mine = eps().filter((e) => e.operator === ad.operator && !e.baseline);
-    if (!prev && eps().filter((e) => !e.baseline).length + ad.endpoints.length > maxEndpoints) throw new NodesError(503, 'the board is full');
     const urls = ad.endpoints.map((e) => endpointUrl(e.url));
-    for (const other of eps()) if (other.operator !== ad.operator && urls.includes(other.url)) throw new NodesError(409, 'another operator already holds that endpoint');
+    function checkRoom() {
+      const all = eps(), others = all.filter((e) => e.operator !== ad.operator);
+      // A board restored above the cap must still permit renewals and reductions.
+      const current = all.filter((e) => !e.baseline).length;
+      const proposed = others.filter((e) => !e.baseline).length + urls.length;
+      if (proposed > maxEndpoints && proposed > current) throw new NodesError(503, 'the board is full');
+      if (others.some((e) => urls.includes(e.url))) throw new NodesError(409, 'another operator already holds that endpoint');
+    }
+    checkRoom();
     const added = [];
     for (const e of ad.endpoints) {
       const url = endpointUrl(e.url), id = idOf(url);
       if (!S.endpoints[id]) {
         const ok = await answers(url, e.kind);
         if (!ok.ok) throw new NodesError(400, `${url}: ${ok.why}`);
-        added.push({ url, kind: e.kind, id, ip: ok.ip });
+        added.push({ url, kind: e.kind, id, ip: ok.ip, asn: await asnOf(ok.ip) });
       }
     }
+    // Probes yield to other registrations. Check the replacement against the
+    // current board, then apply it without yielding again.
+    checkRoom();
+    const mine = eps().filter((e) => e.operator === ad.operator && !e.baseline);
     for (const e of mine) if (!urls.includes(e.url)) delete S.endpoints[e.id];       // endpoints left out of the new ad are dropped
     for (const e of ad.endpoints) {
       const url = endpointUrl(e.url), id = idOf(url), a = added.find((x) => x.id === id);
       const cur = S.endpoints[id] ||= { id, url, kind: e.kind, firstSeen: t, nextAt: t + 30, agg: {}, strikes: [], recent: [] };
       Object.assign(cur, { roles: e.roles, operator: ad.operator, payTo: ad.payTo || null, name: ad.name || null, until: ad.until });
-      if (a) { cur.ip = a.ip; cur.asn = await asnOf(a.ip); cur.fronted = fronted(a.ip); cur.net = slash24(a.ip); }
+      if (a) { cur.ip = a.ip; cur.asn = a.asn; cur.fronted = fronted(a.ip); cur.net = slash24(a.ip); }
     }
     S.ads[ad.operator] = { until: ad.until, at: ad.at };
     save();

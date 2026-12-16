@@ -4,7 +4,7 @@
 <!-- Made from /trade/index.html by `npm run build` (build/build.mjs): edit that file, not this one. -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-FL4dB9M4+5KDgUe5btjtfiM5nySXLlGqzsukzoFxvz4=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://api.tacit.finance wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://www.tacitscan.io https://ipfs.filebase.io https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-FL4dB9M4+5KDgUe5btjtfiM5nySXLlGqzsukzoFxvz4=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://www.tacitscan.io https://ipfs.filebase.io https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit trade · TAC</title>
 <meta name="description" content="Trade TAC for ETH or sats at the best price across the Precision pool, the Tacit pool, the Bitcoin order book and other pools. See TAC’s price history on Ethereum and Bitcoin.">
@@ -57,12 +57,12 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=6b2d25a6">
+<link rel="modulepreload" href="/trade/app.js?cb=27ec0d7c">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
-<link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
+<link rel="modulepreload" href="/evm-trade-venues.js?cb=e517972e">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/confidential-deployments.generated.js">
 <link rel="modulepreload" href="/btc-book.js">
@@ -89,7 +89,7 @@
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/farm.js?cb=a9799094">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/limit.js?cb=3d1e1063">
+<link rel="modulepreload" href="/trade/limit.js?cb=54dc6bb6">
 <link rel="modulepreload" href="/evm-limit-orders.js">
 <link rel="modulepreload" href="/points-note.js?cb=40738db7">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
@@ -889,7 +889,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=8bc01e7b" defer></script>
+<script src="/chrome.js?cb=6480c283" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -929,8 +929,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <p class="smg">Yours</p>
             <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
             <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
+            <a href="/starfish/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg>Starfish</a>
             <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
             <p class="smg">Make</p>
+            <a href="/trade/tac/orders/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c5.5 0 7.5 2.6 9.5 6.5s4 6.5 8.5 6.5"/><path d="M3 12h3M9 12h3M15 12h3"/></svg>TAC orders</a>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
@@ -951,7 +953,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
   <!-- chrome:sec:begin -->
-  <div class="sh" id="sec-head" data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price" aria-current="page">Price</a><a href="/#/tac/shield" data-v="shield">Shield</a><a href="/tac/?v=stake&amp;in=tac#private" data-v="stake">Stake</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/tac/?v=notes&amp;in=tac#bridge" data-v="notes">Manage</a><a href="/govern/?in=tac" data-v="vote">Vote</a></nav><p class="sh-n">TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book.</p></div>
+  <div class="sh" id="sec-head" data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price" aria-current="page">Price</a><a href="/trade/tac/orders/" data-v="orders">Orders</a><a href="/#/tac/shield" data-v="shield">Shield</a><a href="/tac/?v=stake&amp;in=tac#private" data-v="stake">Stake</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/tac/?v=notes&amp;in=tac#bridge" data-v="notes">Manage</a><a href="/govern/?in=tac" data-v="vote">Vote</a></nav><p class="sh-n">TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book.</p></div>
   <!-- chrome:sec:end -->
 
   <section class="hero" aria-labelledby="px-h">
@@ -1074,6 +1076,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=6b2d25a6"></script>
+<script type="module" src="/trade/app.js?cb=27ec0d7c"></script>
 </body>
 </html>

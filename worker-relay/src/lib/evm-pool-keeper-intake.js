@@ -732,7 +732,7 @@ export function createIntakeHandler({
       if (p === `${PREFIX}/rpc` && req.method === 'POST') {
         if (!chain.rpcRequest) return send(404, { error: 'no chain reads here' });
         if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
-        const out = await (rpcPass ||= makeRpcPassthrough({ request: chain.rpcRequest, chainId: chain.chainId })).handle(await readJson(req, RPC_BODY), clientKey(req));
+        const out = await (rpcPass ||= makeRpcPassthrough({ request: chain.rpcRequest, chainId: chain.chainId, poolV2: { pools: cfg.poolV2Pools || [], maxRange: cfg.poolV2LogRange } })).handle(await readJson(req, RPC_BODY), clientKey(req));
         return send(out.status, out.body);
       }
       if (p === `${PREFIX}/receive` && req.method === 'POST') {

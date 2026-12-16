@@ -1,7 +1,7 @@
 // /prove/: the network's blocks as they land, the proofs waiting and the provers making them, and this computer's own prover, started
 // and paused from here. The computer's tacit-prover (installed once with the line the page shows) answers on 127.0.0.1; the API's chain
 // (GET /prover/blocks) and proof pool, and the points service, say what the network did and what an address has made and been paid.
-import '/relay-route.js?cb=123a45ea';
+import '/relay-route.js?cb=bb09ac4f';
 import { cleanAddress, proveCommand, utcDay, mineLines, capOf, perPoint, paidAtProof } from '/community-prove.js?cb=df99edab';
 import { localState, jobView, headline, isPhone, isWindows, setupText, proverUpdate, updateText, checksumBad } from '/prove/view.js?cb=dbef5e15';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
@@ -9,6 +9,7 @@ import { invaderSvg, gpuSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { makeTabMiner, defaultThreads, maxThreads, GPU_LEVELS, dayShare, termsFrom } from '/prove/tabmine.js?cb=0a6eb274';
 import { HELPDESK, FETCH_CMD, cleanDesk, cleanStats, reviewView, pressTurnsOn } from '/prove/review.js?cb=23bfbd4a';
+import { PHASE1_API, PHASE1_KEY, cleanHead, ceremonyView, liveCeremonies, pickCeremony, cleanLocal, localView, platformGuess, platformHint, payView } from '/prove/phase1.js?cb=20e55627';
 import { short, cells, opsText, tac, rewardWei, payPoints, payRuleText, ago, took, fresh, blockAgo, kindOf, KINDS, kindText, median, proofSpan, dayWorkText, dayTotals, standing, streak, dayOf, nodesOnline, untilDayEnds, cleanBlock, cleanProof, cleanMiner } from '/prove/chain.js?cb=57b315d8';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
@@ -16,7 +17,8 @@ const API = 'https://api.tacit.finance', POINTS = 'https://tacit-points.onrender
 const SAVED_ADDR = 'tacit-prove-address';                          // shared with the keeper page's card
 const SHOW = 40, FEW = 5;                                          // blocks on the strip, and how many are read each time once it is drawn
 const $ = (s) => document.querySelector(s);
-const get = (url, ms = 6000) => (globalThis.__tacitRelayFetch || fetch)(url, { cache: 'no-store', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// 'no-cache', not 'no-store': a read is still checked with the API every time, but a summary that has not changed comes back as a 304 with no body (server/guard.mjs replayConditional), so a tab left open polls for headers.
+const get = (url, ms = 6000) => (globalThis.__tacitRelayFetch || fetch)(url, { cache: 'no-cache', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 let desk = null, deskStats = null, reviewDay = null, reviewBusy = false, reviewNote = '';   // the code-review card: the prover's help desk job, the help desk's stats, and today's review points
@@ -587,6 +589,7 @@ function addressChanged() {
   if (a) { try { localStorage.setItem(SAVED_ADDR, a); } catch {} if (!proverMining) tab.setMiner(a); }   // the tab's shares follow the address in the field (beside the prover, the prover's)
   misses = 0;
   paint();
+  if (phase1Read) paintPhase1();   // the ceremony's line carries the address as its --handle (once the head is read: before, the card stays out of sight)
   // The strip, the feed, the crowd and the GPU card mark this address: drawn again when it is another one, not on every keystroke; the
   // points service is asked once the typing pauses.
   if (markedFor !== me()) { markedFor = me(); if (blocks.length) paintChain(new Set()); paintFeed(); paintCrowd(); paintGpu(); }
@@ -685,6 +688,68 @@ async function readReview() {
 }
 $('#review-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(FETCH_CMD); $('#review-copy').textContent = 'Copied'; setTimeout(() => { $('#review-copy').textContent = 'Copy'; }, 1500); } catch {}
+});
+// The setup card (phase1.js): each ceremony set up so far (phase 1, then each phase 2), its head, and the line that contributes to the one
+// picked. Out of sight until PHASE1_API names a coordinator. The line is for the visitor's kind of computer (guessed from the browser,
+// refined where it tells the architecture), until the switch picks another.
+let phase1Cmd = '', phase1Local = null, phase1Busy = false, phase1Pay = null, phase1Copied = false, phase1Read = false;
+let cerHeads = {}, cerPicked = null, cerChosen = false;
+let phase1Plat = platformGuess(navigator.userAgent, navigator.platform), phase1Picked = false;
+navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((u) => { if (!phase1Picked) { phase1Plat = platformGuess(navigator.userAgent, navigator.platform, u.architecture); if (phase1Read) paintPhase1(); } }).catch(() => {});
+function paintPhase1() {
+  const live = liveCeremonies();
+  if (!cerChosen || !live.some((c) => c.id === cerPicked)) cerPicked = pickCeremony(live, cerHeads, phase1Local);
+  const cer = live.find((c) => c.id === cerPicked);
+  const v = cer && ceremonyView(cer, { head: cerHeads[cer.id], plat: phase1Plat, handle: addr() || '' });
+  $('#phase1').hidden = !v;
+  if (!v) return;
+  // the switch between ceremonies, once more than one is set up
+  const pick = $('#cer-pick');
+  pick.hidden = live.length < 2;
+  if (pick.childElementCount !== live.length) {
+    pick.replaceChildren(...live.map((c) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.cer = c.id; b.textContent = c.name; b.addEventListener('click', () => { cerPicked = c.id; cerChosen = true; paintPhase1(); }); return b; }));
+  }
+  for (const b of pick.querySelectorAll('[data-cer]')) b.setAttribute('aria-pressed', String(b.dataset.cer === cerPicked));
+  $('#phase1-kind').textContent = cer.kind; $('#h-phase1').textContent = cer.title; $('#phase1-what').textContent = cer.what;
+  $('#phase1-about').textContent = cer.about;
+  $('#phase1-how').href = `https://github.com/z0r0z/tacit/tree/main/${cer.src}`;
+  const l = localView({ proverUp: !!health?.ok, local: phase1Local, cer });
+  $('#phase1-me').textContent = l.state;
+  const go = $('#phase1-go'); go.hidden = !l.button; if (l.button) go.textContent = phase1Busy ? '…' : l.button; go.disabled = phase1Busy;
+  $('#phase1-state').textContent = v.state; $('#phase1-queue').textContent = v.queue;
+  phase1Cmd = v.cmd; $('#phase1-get').hidden = !v.cmd; $('#phase1-cmd').textContent = v.cmd;
+  $('#phase1').dataset.p1 = phase1Plat;
+  for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.setAttribute('aria-pressed', String(b.dataset.p1 === phase1Plat));
+  $('#phase1-hint').textContent = platformHint(phase1Plat, cer);
+  // with no address in the field, the button asks for it first (the ceremony's points go to the address after --handle), as the GPU card's does
+  $('#phase1-copy').textContent = phase1Copied ? 'Copied' : addr() || $('#desk').hidden ? 'Copy' : 'Add address';
+  const pay = phase1Pay && payView(phase1Pay, cer.api);
+  $('#phase1-pay-row').hidden = !pay;
+  if (pay) $('#phase1-pay').textContent = `Up to ${tac(pay.eachWei)} TAC, once per address`;
+}
+async function readPhase1() {
+  const live = liveCeremonies();
+  const [l, p, ...hs] = await Promise.all([health?.ok ? get(`${LOCAL}/ceremony`, 2500) : null, get(`${POINTS}/ceremony`, 8000), ...live.map((c) => get(`${c.api}/api/head`, 8000))]);
+  cerHeads = Object.fromEntries(live.map((c, i) => [c.id, cleanHead(hs[i])]));
+  phase1Local = cleanLocal(l); phase1Pay = p; phase1Read = true; paintPhase1();
+}
+for (const b of $('#phase1-os').querySelectorAll('[data-p1]')) b.addEventListener('click', () => { phase1Plat = b.dataset.p1; phase1Picked = true; paintPhase1(); });
+function phase1Say(t) { const el = $('#phase1-say'); el.textContent = t || ''; el.hidden = !t; }
+// The button switches this computer's turn on or off (tacit-prover's POST /ceremony); it takes its turn while mining.
+$('#phase1-go').addEventListener('click', async () => {
+  if (!phase1Local) return;
+  phase1Busy = true; paintPhase1();
+  try {
+    const r = await fetch(`${LOCAL}/ceremony`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: !phase1Local.on }) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(j?.error || `tacit-prover answered ${r.status}`);
+    phase1Local = cleanLocal(j); phase1Say('');
+  } catch (e) { phase1Say(e.message || 'tacit-prover did not answer.'); }
+  phase1Busy = false; paintPhase1();
+});
+$('#phase1-copy').addEventListener('click', async () => {
+  if (!addr() && !$('#desk').hidden) { askAddress(); return; }
+  try { await navigator.clipboard.writeText(phase1Cmd); phase1Copied = true; paintPhase1(); setTimeout(() => { phase1Copied = false; paintPhase1(); }, 1500); } catch {}
 });
 $('#review-go').addEventListener('click', toggleReview);
 // A copy button with no address to put in its line takes the reader to the field.
@@ -899,7 +964,7 @@ async function copy() {
 // connect again or a relay account (whose settles are sent or seen home from any tab) has it once the page has settled; a wallet connected
 // in another tab loads it here too.
 let opsLoad = null, opsReady = false;
-const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=1d6df487').then((m) => { opsReady = true; return m; }));
+const loadOps = () => (opsLoad ||= import('/prove/ops.js?cb=fb6c75a0').then((m) => { opsReady = true; return m; }));
 $('#wallet').title = 'Connect an Ethereum wallet to pay the network fee';
 $('#wallet').addEventListener('click', async (e) => {
   if (opsReady) return;                                            // loaded: ops.js has its own handler on the chip
@@ -923,7 +988,7 @@ let fwdLoaded = false;
 async function loadForwarders() {
   if (fwdLoaded) return;
   fwdLoaded = true;
-  const { ROUTE } = await import('/private-route.js?cb=dc6a7e51');
+  const { ROUTE } = await import('/private-route.js?cb=f47bc154');
   const box = $('#fwd-box');
   const cmd = $('#fwd-cmd');
   if (cmd) cmd.textContent = `FORWARD_URL=https://your.host node tools/community-runner.mjs forward\nnode tools/private-route-check.mjs --service ${ROUTE.keeper} --gateway ${ROUTE.gateway} --forwarder https://your.host`;
@@ -1053,6 +1118,7 @@ loop(readSalts, 30000, 120000, () => tab.state().on);              // a miner in
     io.observe($('#review'));
   } else start();
 }
+if (PHASE1_API && PHASE1_KEY) loop(readPhase1, 60000, 300000);   // the setup card's head: a minute, five when the page is in the background
 // The day's checkpoint (worker/src/pool-snapshot-job.js): the tacit block, Bitcoin's height as the pool sees it, and the manifest on IPFS
 // that holds them, named on Ethereum by snapshot.tacit.wei. Anyone can rebuild every part of it from Ethereum.
 const HEX32 = /^0x[0-9a-f]{64}$/i, CID = /^b[a-z2-7]{58}$/;

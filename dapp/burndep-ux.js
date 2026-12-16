@@ -63,6 +63,10 @@ function deserializeRecord(text) {
 export function makeBurnDepositUx(deps) {
   const {
     network = 'mainnet', hrp = 'bc', workerBase, fetchImpl, storage: storageIn = null,
+    // chainRead(path, init) -> Promise<Response> | null: a read of Bitcoin that names the key's own transaction or output (/tx/<txid>, /tx/<txid>/hex, /tx/<txid>/status, /tx/<txid>/outspend/<n>), made through the
+    // private route (dapp/esplora-route.js esploraRead), or null for a page the route does not reach (it then asks the service and the explorers as before). A route that fails throws: that is an
+    // error to ask again, never an answer that a transaction is absent.
+    chainRead = null,
     secp, sha256, keccak256, hmac, pool, bridgeMint, chainBindingHex, tacAssetId,
     chain, encodeCXferBppPayload, computeKernelMsg, deriveChangeBlinding, deriveAmountKeystreamSelf,
     encryptAmount, signSchnorr, modN,
@@ -1024,8 +1028,24 @@ export function makeBurnDepositUx(deps) {
     }
     return res.json();
   }
-  function fetchChainJson(path) { return callWorker('GET', `/chain${path}`); }
+  // (the reads below name the key's own transactions: through the private route they are read once, by the API, which asks the explorers and says 404 only when two agree)
+  const unreadable = (what) => Object.assign(new Error(`burndep-ux: could not read Bitcoin from this page just now (${String(what).slice(0, 80)}); it tries again on its own`), { status: 503 });
+  const routedRead = async (path) => {
+    if (!chainRead) return null;
+    try { return await chainRead(path, { signal: AbortSignal.timeout(30e3) }); } catch (e) { throw unreadable((e && e.message) || 'no answer'); }
+  };
+  async function fetchChainJson(path) {
+    const r = await routedRead(path);
+    if (!r) return callWorker('GET', `/chain${path}`);
+    if (!r.ok) throw Object.assign(new Error(`burndep-ux: ${r.status === 404 ? 'not found' : `the service answered ${r.status}`}`), { status: r.status });
+    return r.json();
+  }
   async function fetchChainText(path) {
+    const r = await routedRead(path);
+    if (r) {
+      if (!r.ok) throw Object.assign(new Error(`burndep-ux: chain read failed (${r.status})`), { status: r.status });
+      return (await r.text()).trim().replace(/^0x/, '');
+    }
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) throw new Error('burndep-ux: no fetch implementation');
     const res = await f(`${workerBase}/chain${path}${path.includes('?') ? '&' : '?'}network=${network}`, { signal: AbortSignal.timeout(30e3) });
@@ -1040,6 +1060,15 @@ export function makeBurnDepositUx(deps) {
   async function txMined(txid) {
     const id = stripHex(txid);
     const mined = (s) => (s.confirmed === true && Number.isInteger(Number(s.block_height)) ? { state: 'mined', height: Number(s.block_height) } : { state: 'notmined' });
+    // through the private route: one read (the API asks the explorers, and a 404 is two explorers' word); the explorers are not asked from here
+    const via = await routedRead(`/tx/${id}/status`);
+    if (via) {
+      if (via.status === 404) return { state: 'notmined' };
+      if (!via.ok) throw unreadable(`the service answered ${via.status}`);
+      const s = await via.json().catch(() => null);
+      if (s && typeof s.confirmed === 'boolean') return mined(s);
+      throw unreadable('the service gave no status');
+    }
     let answered = false, failure = null;
     try {
       const t = await fetchChainJson(`/tx/${id}`);
@@ -1065,6 +1094,15 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f || !txid) return 'unknown';
     try {
+      if (chainRead) {
+        const via = await chainRead(`/tx/${stripHex(txid)}`, { signal: AbortSignal.timeout(30e3) });
+        if (via) {
+          if (via.status === 404) return 'absent';
+          if (!via.ok) return 'unknown';
+          const j = await via.json().catch(() => null);
+          return j && j.status ? 'present' : 'unknown';
+        }
+      }
       const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
       if (res.status === 404) return 'absent';
       if (!res.ok) return 'unknown';
@@ -1079,6 +1117,13 @@ export function makeBurnDepositUx(deps) {
   const COIN_GONE = /missingorspent|missing-inputs|inputs-missing|bad-txns-inputs|already spent|txn-mempool-conflict/i;
   async function outspendOf(txid, vout) {
     const id = stripHex(txid), read = (j) => (j && typeof j.spent === 'boolean' ? { spent: j.spent, confirmed: !!(j.status && j.status.confirmed), by: j.txid || null } : null);
+    const via = await routedRead(`/tx/${id}/outspend/${vout}`);
+    if (via) {
+      if (!via.ok) throw unreadable(`the service answered ${via.status}`);
+      const got = read(await via.json().catch(() => null));
+      if (got) return got;
+      throw unreadable('the service gave no answer');
+    }
     let seen = null, failure = null;
     try { seen = read(await fetchChainJson(`/tx/${id}/outspend/${vout}`)); } catch (e) { failure = e; }
     if (seen && seen.spent && seen.confirmed) return seen;

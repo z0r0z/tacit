@@ -130,6 +130,41 @@ export async function checkLanding(landed, published, sha256hex) {
   return landed.height === published.height && '0x' + (await sha256hex(published.publicValues)) === landed.words;
 }
 
+// A log's own block time, when the node carries `blockTimestamp` on logs (our node does), so the block's header need not be asked for; null when absent.
+export const logTime = (log) => (log && log.blockTimestamp != null ? asNumber(BigInt(log.blockTimestamp)) : null);
+
+// A block read from its landing receipt. The chain emits Landed and Published in the landing transaction, so the one receipt carries the lists, the gas the
+// landing used and (on our node) the time; a Published log read and a block header read beside it would bring the same bytes again. → { published, gas, time }
+// for the block at `height` of `chain`, or null when the receipt holds no Published log of it (the caller reads the Published log then).
+export function fromReceipt(receipt, chain, height) {
+  if (!receipt || !Array.isArray(receipt.logs)) return null;
+  const at = String(chain).toLowerCase(), want = '0x' + word(height);
+  const log = receipt.logs.find((l) => String(l.address).toLowerCase() === at && String(l.topics?.[0]).toLowerCase() === TOPIC.Published && String(l.topics?.[1]).toLowerCase() === want);
+  if (!log) return null;
+  return { published: compact(decodePublished(log)), gas: receipt.gasUsed ? asNumber(BigInt(receipt.gasUsed)) : null, time: logTime(log) };
+}
+
+// Multicall3 (the same address on every chain): the chain's whole state at the pinned block is one eth_call, not one call per value.
+export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
+// aggregate3((address target, bool allowFailure, bytes callData)[]), every call allowed to fail, so the caller decides what a failed one means.
+export function encodeAggregate3(calls) {
+  const bodies = calls.map(({ to, data }) => { const d = strip(data); return strip(to).toLowerCase().padStart(64, '0') + word(1) + word(0x60) + word(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, '0'); });
+  let off = calls.length * 32;
+  const heads = bodies.map((b) => { const o = word(off); off += b.length / 2; return o; });
+  return '0x82ad56cb' + word(0x20) + word(calls.length) + heads.join('') + bodies.join('');
+}
+// (bool success, bytes returnData)[] → [{ ok, data: '0x…' }], one for each of the `n` calls asked
+export function decodeAggregate3(result, n) {
+  const s = strip(result), at = (i) => asNumber(num(wordAt(s, i)));
+  const arr = at(0) / 32;
+  if (at(arr) !== n) throw new Error('multicall: answer count');
+  return Array.from({ length: n }, (_, i) => {
+    const e = arr + 1 + at(arr + 1 + i) / 32, b = e + at(e + 1) / 32, len = at(b);
+    if (s.length < (b + 1) * 64 + len * 2) throw new Error('multicall: answer out of range');
+    return { ok: at(e) === 1, data: '0x' + s.slice((b + 1) * 64, (b + 1) * 64 + len * 2) };
+  });
+}
+
 export function poolsFromWords(w) {      // words 13 and 14: two assets a word, pool and shares u64 each, the first asset in the top half
   const out = [];
   for (let a = 0; a < 4; a++) {

@@ -391,7 +391,7 @@ $('community-connect').addEventListener('click', async () => {
   const b = $('community-connect');
   b.disabled = true; $('community-status').textContent = 'Opening your wallet…';
   try {
-    const community = await import('/praxis/community.js?cb=3f8a376a');
+    const community = await import('/praxis/community.js?cb=3eb97cc9');
     communityAddress = await community.connectCommunityWallet();
     b.textContent = `${communityAddress.slice(0, 6)}…${communityAddress.slice(-4)} ready`;
     $('community-status').textContent = 'Ready. When you join, your wallet will ask for one harmless signature bound to this queue place.';
@@ -428,7 +428,7 @@ async function startWeb() {
     const onJoined = communityAddress ? async (token) => {
       $('community-status').textContent = 'Sign the community proof in your wallet…';
       try {
-        const community = await import('/praxis/community.js?cb=3f8a376a');
+        const community = await import('/praxis/community.js?cb=3eb97cc9');
         const proof = await community.proveCommunity(token, communityAddress);
         document.querySelectorAll('#community [data-signal]').forEach((x) => x.classList.toggle('on', proof.signals.includes(x.dataset.signal)));
         $('community-status').textContent = `${proof.signals.map(community.signalLabel).join(' + ')} verified · community tier ${proof.level}. Your place is eligible for a reserved turn.`;

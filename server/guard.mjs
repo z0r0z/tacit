@@ -10,6 +10,7 @@
 //
 // API_GUARD=off turns both off; SHED_LAG_MS, SHED_MAX_POLLS and MICRO_MS tune them. No dependencies on the worker.
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { createHash } from 'node:crypto';
 
 // the public read-only summaries that are safe to share between askers
 export const MICRO = new Set(['/prover/board', '/prover/blocks', '/prover/salt', '/prover/pool']);
@@ -78,3 +79,16 @@ export async function snapshot(resp) {
   return { status: resp.status, headers: [...resp.headers.entries()], body: new Uint8Array(await resp.arrayBuffer()) };
 }
 export const replay = (s) => new Response(s.body, { status: s.status, headers: s.headers });
+
+// A kept summary for one asker, with a validator: a weak ETag of its bytes, made once per kept read. A browser that has the answer and asks again with If-None-Match is told 304 with no body
+// (the headers a cache needs, and the CORS ones, stay), so a page that polls the same summary every few seconds is sent the bytes only when they changed.
+const etagOf = (s) => s.etag || (s.etag = `W/"${createHash('sha1').update(s.body).digest('base64url').slice(0, 16)}"`);
+const BODY_HEADERS = /^(content-length|content-encoding|content-type|transfer-encoding|etag)$/i;
+export function replayConditional(s, ifNoneMatch) {
+  const tag = etagOf(s);
+  const asked = String(ifNoneMatch || '').split(',').map((x) => x.trim().replace(/^W\//, ''));
+  if (s.status === 200 && ifNoneMatch && (asked.includes('*') || asked.includes(tag.replace(/^W\//, '')))) {
+    return new Response(null, { status: 304, headers: [...s.headers.filter(([k]) => !BODY_HEADERS.test(k)), ['etag', tag]] });
+  }
+  return new Response(s.body, { status: s.status, headers: s.status === 200 ? [...s.headers.filter(([k]) => k.toLowerCase() !== 'etag'), ['etag', tag]] : s.headers });
+}

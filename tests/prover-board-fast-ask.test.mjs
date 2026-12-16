@@ -539,7 +539,7 @@ for (const seed of Array.from({ length: HISTORIES }, (_, i) => SEED_BASE + i + 1
       const sf = await fast.summary(), sr = await ref.summary();
       const byName = (s) => new Map(s.workers.map((x) => [x.name, x]));
       const diffs = [];
-      for (const k of Object.keys({ ...sf, ...sr })) if (k !== 'workers' && k !== 'asks' && JSON.stringify(sf[k]) !== JSON.stringify(sr[k])) diffs.push(`${k}: fast ${JSON.stringify(sf[k])} vs lock ${JSON.stringify(sr[k])}`);
+      for (const k of Object.keys({ ...sf, ...sr })) if (k !== 'workers' && k !== 'asks' && k !== 'done' && JSON.stringify(sf[k]) !== JSON.stringify(sr[k])) diffs.push(`${k}: fast ${JSON.stringify(sf[k])} vs lock ${JSON.stringify(sr[k])}`);
       const wf = byName(sf), wr = byName(sr);
       for (const name of new Set([...wf.keys(), ...wr.keys()])) {
         const a = wf.get(name), b = wr.get(name);
