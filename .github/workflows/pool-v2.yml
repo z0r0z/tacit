@@ -3,7 +3,7 @@
 name: pool-v2
 on:
   push:
-    branches: [pool-v2-gate]
+    branches: [pool-v2-gate, main]
     paths:
       - 'contracts/poolv2/**'
       - 'tests/pool-v2-*'
