@@ -121,6 +121,40 @@ test('a failed holding read reserves nothing, and the same lock retried reserves
   assert.ok(r && r.retry);   // a different lock of the same size no longer fits
 });
 
+test('a mistyped or impossible config is an error at start, not a silent refusal of everything', () => {
+  assert.throws(() => makeRule({ haircutBps: { pool_exit: 500 } }), /no class 'pool_exit'/);
+  assert.throws(() => makeRule({ haircutBps: 500 }), /haircutBps must be/);
+  assert.throws(() => makeRule({ baseFeeBps: 9_800, haircutBps: { long: 300 } }), /over the whole lock/);
+  assert.throws(() => makeRule({ maxStuck: 1.5 }), /whole base units/);
+  assert.throws(() => makeRule({ baseFeeBps: '30' }), /whole basis points/);
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' } });
+  assert.throws(() => stuckScreenForSettings(vet, { feeBps: 30, anyTac: false, stuck: { haircutBps: {}, maxStuck: 1n } }), /haircutBps/);
+});
+
+test('amounts that do not add up are refused, and a low fee names the payout that would pass', async () => {
+  const vet = vetOf({ [id(A)]: { state: 'long' } });
+  const free = stuckPriceScreen(vet, { baseFeeBps: 0, haircutBps: { long: 0 }, maxStuck: 1_000_000n });
+  assert.ok(await free([A], { value: 1000n, amount: 1001n }));   // a payout over the locked value never passes, even at a zero fee
+  assert.ok(await free([A], { value: 0n, amount: 0n }));
+  assert.ok(await free([A], { value: 1000n, amount: -1n }));
+  assert.ok(await free([A], { value: 1000.5, amount: 900n }));
+  const s = stuckPriceScreen(vet, rule);
+  const r = await s([A], { value: 100_000n, amount: 98_000n });
+  assert.ok(r && /at most 97700 of 100000/.test(r.why), r?.why);   // the holder can ask for a quote at exactly that payout
+});
+
+test('a lock that can never fit the cap is refused without retry; a negative holding read reserves nothing', async () => {
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'unprovable' } });
+  const s = stuckPriceScreen(vet, { ...rule, maxStuck: 50_000n });
+  const r = await s([A], { value: 100_000n, amount: 94_000n });
+  assert.ok(r && !r.retry && /in all/.test(r.why));
+  let neg = true;
+  const s2 = stuckPriceScreen(vet, { ...rule, maxStuck: 150_000n }, { stuckHeld: async () => (neg ? -1n : 0n) });
+  await assert.rejects(s2([B], { value: 100_000n, amount: 94_000n }), /negative holding/);
+  neg = false;
+  assert.equal(await s2([B], { value: 100_000n, amount: 94_000n }), null);   // nothing was reserved by the bad read
+});
+
 test('model sensitivity: the rule holds until the real haircut passes the surcharge by far', () => {
   const rows = sensitivity({ n: 1000, size: 1000, share: 0.05, baseFeeBps: 30, surchargeBps: 500, maxStuck: 30_000 }, [200, 400, 800, 1500]);
   assert.deepEqual(rows.map((r) => [r.haircutBps, r.without.pnl, r.with.pnl, r.with.stuck, r.with.refused]), [

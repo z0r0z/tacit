@@ -44,12 +44,21 @@ export function worstClass(inputs, verdicts) {
 //   haircutBps   { long, poolExit }: the surcharge in basis points for each class; omitted or null = refuse that class
 //   maxStuck     the most stuck TAC (base units) the provider will hold; a lock that would pass it is refused
 export function makeRule({ baseFeeBps = 0, haircutBps = {}, maxStuck = 0 } = {}) {
-  const int = (x, name) => { const n = Number(x); if (!Number.isInteger(n) || n < 0 || n > 10_000) throw new Error(`stuck-price: ${name} must be whole basis points 0..10000`); return n; };
+  const int = (x, name) => { if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x > 10_000) throw new Error(`stuck-price: ${name} must be whole basis points 0..10000`); return x; };
+  if (!haircutBps || typeof haircutBps !== 'object' || Array.isArray(haircutBps)) throw new Error('stuck-price: haircutBps must be { long, poolExit } in basis points');
+  // a mistyped class name must be a config error at start, not a class silently never taken
+  for (const k of Object.keys(haircutBps)) if (k !== 'long' && k !== 'poolExit') throw new Error(`stuck-price: haircutBps has no class '${k}' (long, poolExit)`);
+  const base = int(baseFeeBps, 'baseFeeBps');
   const hc = {};
-  for (const k of ['long', 'poolExit']) if (haircutBps[k] != null) hc[k] = int(haircutBps[k], `haircutBps.${k}`);
-  const cap = BigInt(maxStuck);
+  for (const k of ['long', 'poolExit']) if (haircutBps[k] != null) {
+    hc[k] = int(haircutBps[k], `haircutBps.${k}`);
+    if (base + hc[k] > 10_000) throw new Error(`stuck-price: baseFeeBps + haircutBps.${k} is over the whole lock (10000 bps)`);
+  }
+  let cap;
+  try { if (typeof maxStuck === 'boolean' || (typeof maxStuck === 'number' && !Number.isInteger(maxStuck))) throw new Error(); cap = BigInt(maxStuck); }
+  catch { throw new Error('stuck-price: maxStuck must be whole base units'); }
   if (cap < 0n) throw new Error('stuck-price: maxStuck must not be negative');
-  return Object.freeze({ baseFeeBps: int(baseFeeBps, 'baseFeeBps'), haircutBps: Object.freeze(hc), maxStuck: cap });
+  return Object.freeze({ baseFeeBps: base, haircutBps: Object.freeze(hc), maxStuck: cap });
 }
 
 // The fee a lock of `value` in `cls` must pay, in base units (rounded up, so a provider is never short by a unit), or null when the class is not taken.
@@ -82,15 +91,22 @@ export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
     if (cls === 'unread') return { why: 'the history of a note could not be read just now', retry: true };
     if (cls === 'clean') return null;
     if (!ctx || ctx.value == null || ctx.amount == null) return { why: 'a note this lock spends cannot go home over the regular bridge, and no price was given to weigh it against' };
-    const value = BigInt(ctx.value), amount = BigInt(ctx.amount);
+    let value, amount;
+    try { if (typeof ctx.value === 'boolean' || typeof ctx.amount === 'boolean') throw new Error(); value = BigInt(ctx.value); amount = BigInt(ctx.amount); }
+    catch { return { why: 'the amounts of this lock could not be read' }; }
+    // never priced on amounts that do not add up: at a zero fee a payout over the locked value would otherwise pass
+    if (value <= 0n || amount < 0n || amount > value) return { why: 'the amounts of this lock do not add up' };
     const need = requiredFee(rule, cls, value);
     if (need == null) return { why: `this provider does not take ${cls === 'long' ? 'TAC with a history over the bridge\'s bound' : 'TAC that left the shielded pool'}` };
     const fee = value - amount;
-    if (fee < need) return { why: `TAC of this kind (${cls}) is taken at a fee of at least ${rule.baseFeeBps + rule.haircutBps[cls]} bps; this lock pays ${fee * BPS / (value || 1n)} bps` };
+    // name the payout that would pass, so the holder can ask for a quote at that fee instead of guessing
+    if (fee < need) return { why: `TAC of this kind (${cls}) is taken at a fee of at least ${rule.baseFeeBps + rule.haircutBps[cls]} bps; this lock pays ${fee * BPS / value} bps, and a quote paying out at most ${value - need} of ${value} (base units) would meet it` };
+    if (value > rule.maxStuck) return { why: 'this lock alone is more TAC that cannot go home than this provider takes in all' };   // no retry: it can never fit the cap
     const lockKey = `${inputs.map((n) => `${n.txid}:${n.vout}`).sort().join(',')}|${value}`;
     return underCap(async () => {
       if (reservedLocks.has(lockKey)) return null;   // the same lock again: already counted against the cap
       const held = stuckHeld ? BigInt(await stuckHeld()) : 0n;   // a throw here reserves nothing; the caller refuses with retry
+      if (held < 0n) throw new Error('stuck-price: stuckHeld() reported a negative holding');
       const counted = held > reserved ? held : reserved;
       if (counted + value > rule.maxStuck) return { why: 'this provider holds as much TAC that cannot go home as it takes for now', retry: true };
       reserved = counted + value;   // synchronous, inside the queue: no second lock can slip between the check and the reservation
@@ -106,7 +122,7 @@ export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
 export function stuckScreenForSettings(vet, settings = {}) {
   if (!settings || settings.anyTac !== false || !settings.stuck) return null;
   const s = settings.stuck;
-  if (typeof s !== 'object' || !s.haircutBps || typeof s.haircutBps !== 'object') throw new Error('stuck-price: settings.stuck.haircutBps { long, poolExit } is required to take stuck TAC');
+  if (typeof s !== 'object' || !s.haircutBps || typeof s.haircutBps !== 'object' || (s.haircutBps.long == null && s.haircutBps.poolExit == null)) throw new Error('stuck-price: settings.stuck.haircutBps { long, poolExit } is required to take stuck TAC');
   if (s.maxStuck == null) throw new Error('stuck-price: settings.stuck.maxStuck (base units) is required to take stuck TAC');
   return stuckPriceScreen(vet, { baseFeeBps: settings.feeBps ?? 0, haircutBps: s.haircutBps, maxStuck: s.maxStuck });
 }
