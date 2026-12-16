@@ -50,6 +50,11 @@ import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
 import { blobLists, makeBlobReader, makeRetries, MAINNET_GENESIS } from './blobs.mjs';
 import { queueTake, backlogged } from './queue.mjs';
 import { makeSeedKeeper, sendTurnCall, readyTurnCall } from './seed.mjs';
+import { makeLandCheck } from './land-check.mjs';
+
+// the newest Ethereum block this leader has seen something of its own depend on (a receipt, the block it built at): a candidate proof is not refused on a node's word about an older state
+let seenBlock = 0;
+const sawBlock = (h) => { if (h) seenBlock = Math.max(seenBlock, num(h)); };
 
 // one transaction at a time from the leader's key, so the seed's, a sweep's, a landing's and the hops' never take the same nonce
 let txLock = Promise.resolve();
@@ -69,12 +74,13 @@ async function minedAll() {
         if (!r) await new Promise((ok) => setTimeout(ok, 1000));
       }
       // (one that reverted, or that was never mined, leaves its inbox to be swept again)
+      sawBlock(r?.blockNumber);
       if (!r || r.status !== '0x1') { log(r ? { sweepReverted: h } : { sweepNotMined: h }); swept.delete(box); }
     } catch (e) { log({ sweepUnread: h, error: String(e?.message || e).slice(0, 160) }); swept.delete(box); }      // (an inbox already swept holds nothing, so no sweep of it is sent again)
     unmined.delete(h);
   }
 }
-const send = (...a) => { const r = txLock.then(async () => { await minedAll(); return sendTx(...a); }); txLock = r.catch(() => {}); return r; };
+const send = (...a) => { const r = txLock.then(async () => { await minedAll(); const receipt = await sendTx(...a); sawBlock(receipt.blockNumber); return receipt; }); txLock = r.catch(() => {}); return r; };
 // runs fn when nothing else of the leader's is being sent, and sends nothing else until it returns (fn sends with sendTx itself)
 const withTxLock = (fn) => { const r = txLock.then(async () => { await minedAll(); return fn(); }); txLock = r.catch(() => {}); return r; };
 const sendNoWait = (rpcc, key, to, data, o, box) => {
@@ -400,11 +406,14 @@ async function proveOnBoard(built) {
     waitMs: BOARD_WAIT, log: (m) => log({ board: m }),
   });
   const lists = listsOf(built.lists);
-  // a proof is this block's only if the contract would land it now: the same public values, and a simulated land from this leader
+  // a proof is this block's only if the contract would land it now: the same public values, and a simulated land from this leader (land-check.mjs: a revert counts only at or after the parent's landing)
+  const landable = makeLandCheck({ rpc, floor: () => Math.max(syncedTo, seenBlock) });
   const check = async ({ publicValues, proof }) => {
     if (String(publicValues).toLowerCase() !== String(built.publicValues).toLowerCase()) return false;
     await minedAll();                                           // (a sweep still being mined is what the block's deposit waits for)
-    try { await rpc.call('eth_call', [{ from: me, to: BLOCKS, data: hexOf(landCalldata(bytesOf(publicValues), bytesOf(proof), lists)) }, 'latest']); return true; } catch (e) { return /NotYourTurn|BadTime|BadQueue|NotOnTop/i.test(String(e.message)) ? 'stale' : false; }
+    let data;
+    try { data = hexOf(landCalldata(bytesOf(publicValues), bytesOf(proof), lists)); } catch { return false; }
+    return landable({ from: me, to: BLOCKS, data });
   };
   const r = await board.prove({ stdin: sp1Stdin(built.stdin), cls: 'public', program: 'tacit-block', cycleLimit: 2_000_000_000, gasLimit: 1e12, label: 'tacit-block', check });
   return r.proof;
@@ -613,6 +622,7 @@ async function step() {
     if (Date.now() - lowGasAt > 60_000) { lowGasAt = Date.now(); log({ lowGas: me, have: String(short.have), need: String(short.need), waiting: 'the leader wallet cannot pay for a landing' }); }
     return;
   }
+  sawBlock(blk.number);
   const built = await node('POST', '/build', { time: now, queue: entries.map((e) => hexOf(e)), max: MAX_SPENDS, exclude, ...fees });
   log({ built: nodeHeight + 1, spends: built.includes.length, queueTaken: built.queueTaken, queueOffered: entries.length, queueDue: plan?.overdue ?? 0, queueLeft: queued - done - entries.length, ...(late ? { backlogged: true } : {}) });
   const proof = await prove(built);
