@@ -16,8 +16,19 @@
 //   STARFISH_MOVE_MAX_WEI_PER_TAC  most a TAC is ever valued at, in wei, whatever the price read says (optional)
 import { secp, keccak_256, hmac, sha256, concatBytes, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
 import { makeEvmTx } from '../dapp/evm-tx.js';
-import { readPrice, feeTerms } from '../tacit-leader/fees.mjs';
 import { clientIpFrom } from './harness.mjs';
+
+// TAC's price: the confidential pool's TAC/tETH pair, both reserves in units of 1e-8 (as tacit-leader/fees.mjs reads it). → [TAC units, wei] or null.
+const PRICE_POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC';
+const TAC_ETH_POOL_ID = '248497bf6f943cd2b39a04bf5841056c58dfd7ef196188cb4f0ac1fd11dc7c00';
+const ETH_ASSET_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
+async function readPrice(call) {
+  const h = String(await call(PRICE_POOL, '0xb5217bb4' + TAC_ETH_POOL_ID)).replace(/^0x/, '');
+  const w = (i) => BigInt('0x' + (h.slice(i * 64, i * 64 + 64) || '0'));
+  if (h.length < 64 * 7 || w(0) === 0n) return null;
+  const [eth, tac] = h.slice(64, 128) === ETH_ASSET_ID ? [w(3), w(4)] : [w(4), w(3)];
+  return eth > 0n && tac > 0n ? [tac, eth * 10n ** 10n] : null;
+}
 
 export const BOXES = '0x0000000000004a589ba6e2eda4b4f4909bba600c';
 export const SEL_COMPLETE = '6cb392d2';
@@ -106,7 +117,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
 
   // wei one whole TAC is taken to be worth: the median of the last reads of the pair, never above the configured ceiling
   async function weiPerTac() {
-    const p = price ? await price() : await readPrice((to, data) => call('eth_call', [{ to, data }, 'latest']), feeTerms({})).catch(() => null);
+    const p = price ? await price() : await readPrice((to, data) => call('eth_call', [{ to, data }, 'latest'])).catch(() => null);
     if (p) { prices.push({ at: now(), v: p[1] * 10n ** 8n / p[0] }); while (prices.length > 5) prices.shift(); }
     const recent = prices.filter((x) => now() - x.at < 30 * 60e3).map((x) => x.v).sort((a, b) => (a < b ? -1 : 1));
     if (!recent.length) throw new Refusal(503, 'the relay cannot price TAC just now');
