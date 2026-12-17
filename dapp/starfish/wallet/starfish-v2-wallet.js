@@ -926,8 +926,48 @@ async function deposit(wallet, asset, amount, options = {}) {
 }
 // the route and the node carry a path's `:` as it is (an encoded %3A is not a carried path)
 const pathPart = (x) => encodeURIComponent(x).replace(/%3A/gi, ':');
+// A .wei name is paid at the Starfish address its owner put on it (the name's `tacit2` text record), or else at the one the address the name
+// points to has registered. Both reads need two endpoints to give the same answer, and the whole address is checked against the short one.
+const WNS = '0x0000000000696760E15f265e828DB644A0c242EB';
+const WEI_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/;
+function weiNode(name) {
+  let node = new Uint8Array(32);
+  for (const label of name.split('.').reverse()) node = bytes(cfg.keccak(concat(node, bytes(cfg.keccak(new TextEncoder().encode(label))))));
+  return strip(hex(node));
+}
+async function agreed(to, data) {
+  const seen = (await cfg.readEach(to, data)).filter((x) => typeof x === 'string' && /^0x[0-9a-f]*$/i.test(x)).map((x) => x.toLowerCase());
+  const hit = seen.find((x) => seen.filter((y) => y === x).length >= 2);
+  if (!hit) throw new Error('The name could not be checked against two Ethereum nodes. Try again in a moment.');
+  return hit;
+}
+async function resolveWeiName(name) {
+  const node = weiNode(name);
+  const key = new TextEncoder().encode('tacit2');
+  const data = `0x${strip(hex(bytes(cfg.keccak(new TextEncoder().encode('text(uint256,string)'))))).slice(0, 8)}${node}${word(64)}${word(key.length)}${strip(hex(key)).padEnd(64, '0')}`;
+  const out = strip(await agreed(WNS, data));
+  let text = '';
+  if (out.length >= 128) {
+    const len = Number(BigInt(`0x${out.slice(64, 128)}`));
+    if (len > 0 && len <= 8192 && out.length >= 128 + len * 2) text = new TextDecoder().decode(bytes(`0x${out.slice(128, 128 + len * 2)}`)).trim();
+  }
+  let short = /^tacit2:[0-9a-f]{64}$/i.test(text) ? text.toLowerCase() : '';
+  if (!short) {
+    const owner = `0x${strip(await agreed(WNS, `0x4f896d4f${node}`)).slice(-40)}`;
+    const c = configuredContracts();
+    if (c.registry && !/^0x0{40}$/.test(owner)) {
+      const hash = (await readWordQuorum(c.registry, `${SEL.registryMeta}${addr(owner)}${word(V2_REGISTRY_SCHEME)}`).catch(() => '')).slice(-64);
+      if (hash && !/^0+$/.test(hash)) short = `tacit2:${hash}`;
+    }
+  }
+  if (!short) throw new Error(`${name} has not added a Starfish address yet.`);
+  const got = await v2Fetch(`/address/${pathPart(short)}`);
+  if (!got?.address || !shortAddressMatches(short, got.address)) throw new Error(`The Starfish address on ${name} could not be checked.`);
+  return got.address;
+}
 async function resolveRecipient(raw) {
   const s = String(raw || '').trim();
+  if (WEI_NAME.test(s.toLowerCase())) return resolveWeiName(s.toLowerCase());
   if (/^tacit2:/i.test(s) && s.length <= 72) {
     const got = await v2Fetch(`/address/${pathPart(s)}`);
     if (!got?.address || !shortAddressMatches(s, got.address)) throw new Error('That short Starfish address did not match the whole address returned by the node.');

@@ -144,6 +144,18 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-field input.amt { font: 400 40px/1.1 var(--serif); }
 .sfc-field input.txt { font-size: 16px; }
 .sfc-in b { font-weight: 400; font-size: 12px; color: var(--mute); }
+.sfc-pct { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0 0; font-size: 12px; color: var(--mute); }
+.sfc-pct[hidden] { display: none; }
+.sfc-pcts { display: flex; gap: 6px; margin-left: auto; }
+.sfc-pcts button { min-height: 28px; padding: 4px 10px; font: inherit; font-size: 11px; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 999px; cursor: pointer; transition: border-color .2s ease, color .2s ease; }
+.sfc-pcts button:hover, .sfc-pcts button:focus-visible { color: var(--ink); border-color: var(--kem); }
+.sfc-wei { margin: 16px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); }
+.sfc-wei[hidden] { display: none; }
+.sfc-wei h3 { margin: 0 0 8px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.sfc-wei div { display: flex; gap: 8px; }
+.sfc-wei input { flex: 1; min-width: 0; padding: 9px 12px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 12px; }
+.sfc-wei button { padding: 0 16px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--kem); border-radius: 12px; cursor: pointer; }
+.sfc-wei small { display: block; margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--mute); }
 .sfc-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0 0; }
 .sfc-how button { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 54px; justify-content: center; padding: 8px 10px; font: inherit; font-size: 12.5px; text-align: left; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 12px; cursor: pointer; transition: border-color .2s ease, color .2s ease, background .2s ease; }
 .sfc-how button small { font-size: 11px; line-height: 1.35; color: var(--mute); }
@@ -166,6 +178,9 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-go { display: block; width: 100%; min-height: 48px; margin: 16px 0 0; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; transition: opacity .2s ease, background .2s ease; }
 .sfc-go:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .sfc-go:disabled { opacity: .45; cursor: default; }
+.sfc-boost { display: none; margin: 10px 0 0; padding: 8px 12px; font-size: 12px; line-height: 1.5; text-align: center; text-wrap: balance; color: var(--mute); border: 1px solid color-mix(in srgb, var(--kem) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--kem) 7%, transparent); }
+.sfc-boost b { display: block; font: 500 11px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--kem); }
+.sfc:has(.sfc-tabs [data-tab="deposit"][aria-selected="true"]) .sfc-boost { display: block; }
 .sfc-line { margin: 12px 0 0; min-height: 20px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
 .sfc-say { display: flex; align-items: baseline; gap: 10px; margin: 12px 0 0; padding: 10px 12px; font-size: 12.5px; background: color-mix(in srgb, var(--ink) 4%, transparent); border-left: 2px solid var(--kem); overflow-wrap: anywhere; }
 .sfc-say:empty { display: none; }
@@ -261,6 +276,9 @@ footer a:hover { color: var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 </style>
+<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/starfish/tracker.css?cb=0a38f378">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
@@ -276,7 +294,7 @@ footer a:hover { color: var(--ink); }
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol><symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol><symbol id="tk-wsteth" viewBox="0 0 32 32"><g fill="none"><circle fill="#00A3FF" cx="16" cy="16" r="16"/><path d="M9.4 14.9l-.2.3c-2 3.1-1.6 7.3 1 9.8 1.6 1.5 3.6 2.4 5.7 2.4 0 0 0 0-6.5-12.5z" fill="#FFF"/><path opacity=".6" d="M16 18.6l-6.6-3.7c6.6 12.5 6.6 12.5 6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".6" d="M22.6 14.9l.2.3c2 3.1 1.6 7.3-1 9.8-1.6 1.5-3.6 2.4-5.7 2.4 0 0 0 0 6.5-12.5z" fill="#FFF"/><path opacity=".2" d="M16 18.6l6.6-3.7c-6.6 12.5-6.6 12.5-6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".2" d="M16 10.2v6.5l5.7-3.2-5.7-3.2z" fill="#FFF"/><path opacity=".6" d="M16 10.2l-5.7 3.2 5.7 3.2v-6.5z" fill="#FFF"/><path d="M16 4.8l-5.7 8.7 5.7-3.2V4.8z" fill="#FFF"/><path opacity=".6" d="M16 10.2l5.7 3.2-5.7-8.7v5.4z" fill="#FFF"/></g></symbol><symbol id="tk-dai" viewBox="0 0 32 32"><g fill="none" fill-rule="evenodd"><circle fill="#F4B731" fill-rule="nonzero" cx="16" cy="16" r="16"/><path d="M9.277 8h6.552c3.985 0 7.006 2.116 8.13 5.194H26v1.861h-1.611c.031.294.047.594.047.898v.046c0 .342-.02.68-.06 1.01H26v1.86h-2.08C22.767 21.905 19.77 24 15.83 24H9.277v-5.131H7v-1.86h2.277v-1.954H7v-1.86h2.277V8zm1.831 10.869v3.462h4.72c2.914 0 5.078-1.387 6.085-3.462H11.108zm11.366-1.86H11.108v-1.954h11.37c.041.307.063.622.063.944v.045c0 .329-.023.65-.067.964zM15.83 9.665c2.926 0 5.097 1.424 6.098 3.528h-10.82V9.666h4.72z" fill="#FFF"/></g></symbol></defs></svg>
 <header class="top">
   <a class="brand" href="/" aria-label="tacit"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>v2</i></a>
-  <nav class="nets"><span class="beta">Beta</span><a class="pill" href="/starfish/wallet/">Open wallet</a><a class="docs" href="/starfish/docs/">Docs</a></nav>
+  <nav class="nets"><span class="beta">Beta</span><a class="pill" href="/starfish/wallet/">Open wallet</a><a class="docs" href="/starfish/docs/how-it-works/">How it works</a><a class="docs" href="/starfish/docs/">Docs</a></nav>
 </header>
 <main class="page">
 <section class="hero">
@@ -289,7 +307,7 @@ footer a:hover { color: var(--ink); }
   </div>
   <div class="hero-art"><canvas id="sf-hero" class="gl" aria-hidden="true"></canvas></div>
 </section>
-<section class="sfc" id="sf-card" aria-labelledby="sfc-h" hidden>
+<section class="sfc" id="sf-card" aria-labelledby="sfc-h">
   <div class="sfc-head"><h2 id="sfc-h">Private money</h2><span class="beta">Beta</span><span class="sfc-who" id="sfc-who"></span></div>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
@@ -298,11 +316,14 @@ footer a:hover { color: var(--ink); }
     <div class="sfc-chips" role="group" aria-label="Asset"><button type="button" data-asset="eth" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-eth"/></svg>ETH</button><button type="button" data-asset="tac" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button><button type="button" data-asset="dai" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-dai"/></svg>DAI</button><button type="button" data-asset="wsteth" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg>wstETH</button></div>
     <div class="sfc-how" id="sfc-how" role="group" aria-label="How to hold it"><button type="button" data-how="eth" aria-pressed="true"><b>Keep as ETH</b><small>earns pool fees</small></button><button type="button" data-how="wsteth" aria-pressed="false"><b>Earn as wstETH</b><small id="sfc-rate">Lido staking + pool fees</small></button></div>
     <label class="sfc-field" id="sfc-amt-row"><span id="sfc-amt-label">Amount</span><span class="sfc-in"><input class="amt" id="sfc-amt" inputmode="decimal" autocomplete="off" placeholder="0"><b id="sfc-unit">ETH</b></span></label>
+    <div class="sfc-pct" id="sfc-pct" hidden><span id="sfc-avail"></span><span class="sfc-pcts"><button type="button" data-pct="25">25%</button><button type="button" data-pct="50">50%</button><button type="button" data-pct="75">75%</button><button type="button" data-pct="100">Max</button></span></div>
     <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><span class="sfc-in"><input class="txt" id="sfc-to" autocomplete="off" spellcheck="false" autocapitalize="off"></span></label>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
   <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
+  <div class="sfc-wei" id="sfc-wei" hidden><h3>Get paid at your .wei name</h3><div><input id="sfc-name" placeholder="you.wei" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Your .wei name"><button type="button" id="sfc-name-go">Add</button></div><small>One transaction. It publicly puts your tacit2 address on your name; payments to it stay private.</small></div>
+  <p class="sfc-boost"><b>Early depositor boost</b> up to 5× points. It steps down as Starfish fills.</p>
   <p class="sfc-say" id="sfc-say" role="status"></p>
   <a class="sfc-v1" id="sfc-v1" href="/starfish/wallet/" hidden>Coming from Tacit V1?</a>
   <div class="sfc-earn" id="sfc-earn" hidden><h3>Yield</h3><ul id="sfc-earn-rows"></ul></div>
@@ -411,12 +432,13 @@ footer a:hover { color: var(--ink); }
 </section>
 </main>
 <footer>
+  <a href="/starfish/docs/how-it-works/">How it works</a>
   <a href="/starfish/docs/">Docs</a>
   <a href="/starfish/?alpha#sf-tracker">Alpha stats</a>
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=b539c4ff"></script>
+<script type="module" src="/starfish/card.js?cb=170c4d9a"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>
