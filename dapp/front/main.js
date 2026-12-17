@@ -2209,7 +2209,7 @@ function pqNudge(privHex, pubHex) {
 const CHAIN_HOP_WAIT = 5 * 60e3;
 const chainHopsStuck = () => (chainOn() && S.key && CH.pub === S.key.pubHex ? CH.hops.filter((h) => Date.now() - h.at > CHAIN_HOP_WAIT) : []);
 function chainLaneOf(privHex) { try { return LANE && chainOn() ? LANE.chainLane(privHex) : undefined; } catch { return undefined; } }
-const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=6b08949a'), import('/btc-pool-client.js?cb=bc8472bf'), import('/tacit-chain-route.js?cb=518fd1f3')]));
+const chainMods = lazy(() => Promise.all([import('/tacit-chain-config.js?cb=74171404'), import('/tacit-chain-client.js?cb=2fffe548'), import('/btc-pool-client.js?cb=bc8472bf'), import('/tacit-chain-route.js?cb=518fd1f3')]));
 function chainClient() {
   if (!chainOn() || !S.key) return Promise.reject(Object.assign(new Error('Open your Tacit wallet first.'), { said: true }));
   if (CH.pub !== S.key.pubHex) chainReset(S.key.pubHex);
@@ -14395,7 +14395,7 @@ async function chainHanded(start, st, bar, label = null) {
     const got = new Promise((r) => { held = r; }), slow = chainSlow(st);
     const landing = start({
       onStatus: (x) => { if (x.status === 'queued') { CH.handed = (CH.handed || 0) + 1; bar(); held(); } slow(x); },
-      onCombine: (x) => { bar(); say(st, x.done ? 'Proving it on this device…' : `Combining your notes first, step ${x.step} of ${x.steps}. Each takes about a minute…`); },
+      onCombine: (x) => { bar(); say(st, x.done ? 'Proving it on this device…' : `Combining your notes first, ${x.step - 1} of ${x.steps} done. They go in batches, and this can take a while…`); },
     });
     try { await Promise.race([got, landing]); if (label) chainTrack(label, landing); chainMine(landing); return { landing }; }
     catch (e) {
