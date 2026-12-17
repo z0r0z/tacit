@@ -106,6 +106,7 @@ export async function v2Fetch(path, init = {}) {
 
 export const readV2Fee = () => v2Fetch('/fee');
 export const readV2State = () => v2Fetch('/state');
+export const readV2Blocks = (from) => v2Fetch(`/blocks?from=${from}&limit=100`);
 export const readV2PendingNotes = () => v2Fetch('/pending-notes');
 export const readV2Receipt = (id) => v2Fetch(`/receipt/${encodeURIComponent(id)}`);
 export const postV2Address = (address) => v2Fetch('/address', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
