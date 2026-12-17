@@ -1,0 +1,53 @@
+name: Starfish JS suites
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+    paths: &starfish
+      - 'tests/starfish-*.test.mjs'
+      - 'tests/lib/**'
+      - 'starfish-leader/**'
+      - 'tacit-leader/**'
+      - 'contracts/starfish/**'
+      # The old HOUSE() getter guard scans all of dapp, server and tools.
+      - 'dapp/**'
+      - 'server/**'
+      - 'tools/**'
+      - 'worker/src/**'
+      - 'worker-relay/src/lib/**'
+      - 'docs/V2*.md'
+      - 'docs/TACITBLOCKS-V2*.md'
+      - 'docs/TacitV2*.md'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/contracts-ci.yml'
+      - '.github/workflows/starfish-js.yml'
+  push:
+    branches: [main]
+    paths: *starfish
+  workflow_dispatch:
+
+concurrency:
+  group: starfish-js-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  starfish:
+    name: Starfish Node tests (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      # The Move relay imports @noble/hashes via worker/src/ip-bucket.js.
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      # Explicit filenames bypass the runner's default worker/relay selection.
+      # Browser and live fork scripts use separate names and stay manual.
+      - run: node tools/run-js-suites.mjs --offline --jobs 2 --retries 0 tests/starfish-*.test.mjs
