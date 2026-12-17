@@ -7,7 +7,7 @@ import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=595860e2';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=2b782a4d';
-import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
+import { moveOpen } from '/starfish/wallet/config.js?cb=837ccc48';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
