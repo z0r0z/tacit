@@ -124,6 +124,8 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-caps i { display: block; height: 4px; margin-top: 4px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .sfc-caps i::after { content: ''; display: block; height: 100%; width: var(--p); min-width: 3px; border-radius: inherit; background: var(--kem); transition: width .6s ease; }
 .sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
+.sfc-read { margin: 6px 0 0; font-size: 12px; color: var(--mute); text-align: center; }
+.sfc-read button { padding: 5px 8px; font: inherit; color: var(--ink); text-decoration: underline; background: none; border: none; cursor: pointer; }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
 .sfc-bal small { font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -395,6 +397,7 @@ footer a:hover { color: var(--ink); }
   <p class="sfc-depth" id="sfc-depth" hidden><i aria-hidden="true"></i>Anonymity set <b id="sfc-depth-n"></b> deposits</p>
   <ul class="sfc-caps" id="sfc-caps" aria-label="Deposits against each cap" hidden></ul>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
+  <p class="sfc-read" id="sfc-read" hidden><span role="status" id="sfc-read-state"></span> <span id="sfc-age"></span> <button type="button" id="sfc-retry" hidden>Retry</button></p>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
   <form id="sfc-form" novalidate>
@@ -534,7 +537,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=3a28bfb8"></script>
-<script type="module" src="/starfish/card.js?cb=8838699a"></script>
+<script type="module" src="/starfish/card.js?cb=984315d9"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>

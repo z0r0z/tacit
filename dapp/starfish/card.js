@@ -123,32 +123,52 @@ function cheer() {
 }
 let flow = 0;   // a press owns the status line until the next one
 
-let reading = false, again = false, readAt = 0;
-let readFails = 0;
-const READ_TROUBLE = 'Having trouble reading your balance right now. Your funds are safe, and this keeps retrying.';
+// A disconnected wallet's outstanding read must not block or update the next session.
+const newReads = () => ({ busy: false, again: false, started: 0, finished: 0, updated: 0, failed: false });
+let reads = newReads();
+function clearSession() {
+  S.address = null; S.provider = null; S.root = null;
+  S.balances = null; S.view = null; S.boxes = {};
+  reads = newReads();
+  paintRead();
+  say('');
+  paint();
+}
+function paintRead() {
+  const { busy, started, updated, failed } = reads;
+  const now = Date.now(), minutes = Math.floor((now - updated) / 60_000);
+  const age = !updated ? '' : minutes < 1 ? 'Updated less than a minute ago' : `Last updated ${minutes} min ago`;
+  const state = busy && (failed || now - started >= 2000) ? 'Updating balances…'
+    : failed ? (updated ? 'Couldn’t refresh balances.' : 'Couldn’t load balances.') : '';
+  $('sfc-read').toggleAttribute('hidden', !S.root || !(state || age));
+  if ($('sfc-read-state').textContent !== state) $('sfc-read-state').textContent = state;
+  if ($('sfc-age').textContent !== age) $('sfc-age').textContent = age;
+  $('sfc-retry').toggleAttribute('hidden', !failed || busy);
+}
 async function balances() {
-  const w = wallet();
+  const w = wallet(), r = reads;
   if (!w) return;
-  if (reading) { again = true; return; }   // something changed while a read was out: read once more after it
-  reading = true;
+  if (r.busy) { r.again = true; return; }
+  r.busy = true;
+  r.started = Date.now();
+  paintRead();
   try {
     const v = await w.view();
-    if (w === wallet()) { S.view = v; S.balances = v.balances; }
-    if (readFails >= 3 && $('sfc-card-note-read')) $('sfc-card-note-read').remove();
-    readFails = 0;
+    if (r !== reads || w !== wallet()) return;
+    S.view = v;
+    S.balances = v.balances;
+    r.updated = Date.now();
+    r.failed = false;
   } catch {
-    // the next tick reads again; after a few misses in a row the card says so
-    if (++readFails === 3 && !$('sfc-card-note-read')) {
-      const p = document.createElement('p');
-      p.id = 'sfc-card-note-read'; p.setAttribute('role', 'status');
-      p.style.cssText = 'margin:10px 0 0;font-size:12px;text-align:center;color:var(--mute)';
-      p.textContent = READ_TROUBLE;
-      $('sfc-bal').after(p);
+    r.failed = true;
+  } finally {
+    if (r === reads) {
+      r.busy = false;
+      r.finished = Date.now();
+      paintRead();
+      paint();
+      if (r.again) { r.again = false; balances(); }
     }
-  }
-  finally {
-    reading = false; readAt = Date.now(); paint();
-    if (again) { again = false; balances(); }
   }
 }
 const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state === 'waiting');
@@ -178,7 +198,7 @@ function tickBars() {
     el.querySelector('em').textContent = left;
   }
 }
-setInterval(() => { if (!document.hidden) tickBars(); }, 1000);
+setInterval(() => { if (!document.hidden) { tickBars(); if (S.root) paintRead(); } }, 1000);
 const ENDED = {
   refused: 'The node refused this. Nothing has left your balance.',
   reclaimable: 'The node refused this deposit. You can take it back in the wallet.',
@@ -736,11 +756,12 @@ async function go() {
 if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: no, ask: () => false });
   card.addEventListener('click', (e) => {
+    if (e.target.closest('#sfc-retry') && reads.failed && !reads.busy) balances();
     const tab = e.target.closest('[data-tab]'), chip = e.target.closest('[data-asset]');
     const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
     if (pay) { S.payEth = pay.dataset.pay === 'eth'; paint(); }
     const gone = e.target.closest('[data-dismiss]');
-    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint(); }
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); clearSession(); }
     const pct = e.target.closest('[data-pct]');
     if (pct) usePct(Number(pct.dataset.pct));
     if (e.target.closest('#sfc-name-go')) publishName();
@@ -764,10 +785,10 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
     if (S.address || e.detail?.accounts) forget();
-    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint();
+    clearSession();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - reads.finished < 15_000) return; fee(); balances(); });
   tokenMenu();
   // a link from the Tacit V1 balance opens the move, with its amount
   const asked = new URL(location.href).searchParams;
@@ -783,7 +804,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   fee();
   rate().then(paint, () => {});
   setInterval(() => { if (document.hidden) return; fee(); balances(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
-  setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);
+  setInterval(() => { if (!document.hidden && waiting() && Date.now() - reads.finished > 14_000) balances(); }, 15_000);
 } else {
   card.hidden = true;
 }
