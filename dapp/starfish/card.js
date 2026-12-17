@@ -1,6 +1,6 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=595860e2';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
@@ -13,7 +13,7 @@ const WSTETH_COST = '20a67ade';
 const WAIT = 'usually about 5 minutes';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
-const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false };
+const S = { move: false, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false };
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -27,7 +27,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=562ae667'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=e6892955'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -502,6 +502,31 @@ function feeStop() {
   return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
 }
 
+// TAC from Tacit V1: the token dropdown's last option, drawn by /starfish/wallet/move.js in place of the deposit form.
+let moveLoad = null;
+const moving = () => S.move && S.tab === 'deposit';
+function paintMoving() {
+  const on = moving(), panel = $('sfc-move');
+  panel.hidden = !on;
+  card.toggleAttribute('data-move', on);
+  if (!on) return;
+  $('sfc-unit').textContent = 'TAC (from v1)';
+  $('sfc-coin-use').setAttribute('href', '#tk-tac');
+  $('sfc-amt-label').textContent = 'You move';
+  $('sfc-who').textContent = S.address ? short(S.address) : '';
+  card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=d123e90d')).then((m) => {
+    if (!moving()) return;
+    m.mountMove(panel, {
+      wallet, address: () => S.address, amount: moveAmount,
+      connect: () => go(),
+      read: (to, data) => load().then((l) => l.read(to, data)),
+      rpc: (method, params) => load().then((l) => l.rpc(method, params)),
+      sendTx: ({ to, data }) => S.provider.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data }] }),
+    });
+  }, () => { moveLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
+}
+let moveAmount = '';
 function paint() {
   const t = S.tab;
   card.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
@@ -552,6 +577,7 @@ function paint() {
   $('sfc-line').textContent = line();
   paintCaps();
   paintPct();
+  paintMoving();
 }
 // How much each pool holds against its cap, from the same public state read as the yield rows.
 function paintCaps() {
@@ -565,8 +591,10 @@ function paintCaps() {
 
 // The token dropdown. Its options carry data-asset, so a choice goes through the card's click handler like any other.
 function tokenMenu() {
-  const btn = $('sfc-coin'), menu = $('sfc-menu'), opts = [...menu.querySelectorAll('[role="option"]')];
-  const at = () => Math.max(0, opts.findIndex((o) => o.dataset.asset === S.asset.key));
+  const btn = $('sfc-coin'), menu = $('sfc-menu');
+  menu.querySelector('[data-asset="tac-v1"]').hidden = !moveOpen();
+  const opts = [...menu.querySelectorAll('[role="option"]:not([hidden])')];
+  const at = () => Math.max(0, opts.findIndex((o) => o.dataset.asset === (S.move ? 'tac-v1' : S.asset.key)));
   const show = (on, i = at()) => {
     menu.hidden = !on;
     btn.setAttribute('aria-expanded', String(on));
@@ -709,7 +737,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
     if (tab) { S.tab = tab.dataset.tab; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
-    if (chip) { S.asset = assetOf(chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
+    if (chip) { S.move = chip.dataset.asset === 'tac-v1'; S.asset = assetOf(S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
+    if (e.target.closest('#sfc-v1')) { e.preventDefault(); if (S.lock) return; S.tab = 'deposit'; S.move = true; S.asset = assetOf('tac'); say(''); paint(); }
   });
   let t = null;
   $('sfc-amt').addEventListener('input', () => {
@@ -727,8 +756,15 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
   tokenMenu();
+  // a link from the Tacit V1 balance opens the move, with its amount
+  const asked = new URL(location.href).searchParams;
+  if (moveOpen() && asked.get('move') === 'tac') {
+    S.move = true; S.asset = assetOf('tac');
+    moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
+  }
   card.hidden = false;
   paint();
+  if (S.move) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));
   resume().catch(() => {});
   fee();
   rate().then(paint, () => {});

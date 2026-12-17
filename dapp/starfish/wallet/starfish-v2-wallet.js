@@ -1432,7 +1432,8 @@ function boxIndexOf(index) {
   return i;
 }
 /// Completes box `index` of `asset` into a deposit of `amount` (value units). The spend goes to the node first and the signed `complete` call to Ethereum after it, as `deposit` does.
-/// `options`: refund (default the connected account), tip (base units of the asset's token, default 0), tipTo (default whoever sends the call).
+/// `options`: refund (default the connected account), tip (base units of the asset's token, default 0), tipTo (default whoever sends the call), submit (sends the signed call in place
+/// of the connected wallet and answers its transaction hash; an error it marks `ambiguous` may still have been sent, so the spend's record is kept).
 async function completeBox(wallet, index, asset, amount, options = {}) {
   assertOpenForDeposits();
   const i = boxIndexOf(index), id = Number(asset), value = BigInt(amount);
@@ -1459,10 +1460,11 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const quiet = { ...options, onStage: (stage, info) => { if (stage !== 'accepted') options.onStage?.(stage, info); } };
   const posted = await announce(spent, { ...quiet, short, pending: { asset: id, amount: String(value), kind: 'deposit', reclaim: { asset: assetWord(id), shares: String(spent.depositShares()), amount: String(spent.depositAmount()), body: hex(spent.body()), refund: hex(refund) } } }, false);
   let txHash;
-  try { txHash = await sendTx({ to: configuredContracts().boxes, data, value: 0n, label: `Complete a Starfish ${tokenName(id)} deposit box` }); }
+  try { txHash = options.submit ? await options.submit(data) : await sendTx({ to: configuredContracts().boxes, data, value: 0n, label: `Complete a Starfish ${tokenName(id)} deposit box` }); }
   catch (e) {
+    if (options.submit && e?.ambiguous) throw e;
     pendingDrop(short, posted.pending.id);
-    throw said(sendFailureText(e, id), { dropped: true, droppedId: posted.pending.id, cause: e });
+    throw said(options.submit ? e.message : sendFailureText(e, id), { dropped: true, droppedId: posted.pending.id, cause: e });
   }
   addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: id, units: String(terms.paidOut(shares - fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(spent.payload()) });
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
@@ -1613,6 +1615,8 @@ function adapter(root) {
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
     exodusCoverage: () => exodusCoverage(),
+    // a box by its index alone, with nothing kept: the Tacit V1 move finds its boxes this way (move.js)
+    boxAt: async (index, asset) => hex((await use()).boxAt(boxIndexOf(index), Number(asset))),
     completeBox: async (index, asset, amount, options = {}) => completeBox(await use(), index, asset, amount, options),
     reclaimBox: async (index, asset, to, options = {}) => reclaimBox(await use(), index, asset, to, options),
     freeze: async (options = {}) => { await use(); return freezeChain(options); },
