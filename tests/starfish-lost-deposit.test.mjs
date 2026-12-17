@@ -128,3 +128,67 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   if (ends === 'after the hash') assert.match(m.html(), /Accepted, landing/);
   m.end();
 }
+
+// A refresh reads the rows when it begins and shows them when its slowest read is done. What the page learned in between is newer.
+{
+  const base = { kind: 'deposit', asset: 1, amount: '300000', acceptedAt: 1700000000000, reclaim: {}, payload: '0x01', status: 'queued' };
+  const first = { ...base, id: 'first', uncertain: false }, second = { ...base, id: 'second', uncertain: true };
+  let stored, gated, answers, proved, reply, deposits;
+  const binding = {
+    pending: () => { const rows = stored.map(r => ({ ...r })); return gated ? new Promise(r => answers.push(() => r(rows))) : rows; },
+    deposit: async (_, amount, options) => {
+      if (deposits++) return new Promise(() => {});
+      await new Promise(r => { proved = r; });
+      stored = [...stored, second];
+      options.onStage('wallet', second);
+      return new Promise((_, lost) => { reply = () => lost(Object.assign(new Error('Your deposit may have been sent.'), { said: true, uncertain: second })); });
+    },
+    freeze: async () => {}, // enables Deposit again when it ends
+    reviewDeposit: async id => { stored = stored.map(r => (r.id === id ? { ...r, reviewed: true } : r)); },
+  };
+  const open = async rows => {
+    stored = rows; gated = false; answers = []; deposits = 0;
+    const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+    await m.ui.refresh();
+    m.read = () => { m.ui.state.readAt = 0; return m.ui.refresh(); };
+    m.go = async () => { m.ui.state.amount = '0.003'; m.press('data-v2-go'); await tick(); };
+    return m;
+  };
+  const warned = /Deposit unconfirmed[\s\S]*data-v2-reclaim="second"/;
+
+  // The read began before the second deposit was saved, and ends after its reply is lost.
+  let m = await open([first]);
+  assert.match(m.html(), /Accepted, landing/);
+  gated = true;
+  let read = m.read();
+  await m.go(); proved(); await tick(); reply(); await tick();
+  assert.match(m.html(), warned);
+  answers[0](); await read; await tick();
+  assert.match(m.html(), warned, 'an older read does not replace the warning');
+  assert.equal(answers.length, 2, 'the rows are read again at once');
+  answers[1](); await tick();
+  assert.match(m.html(), warned);
+  assert.equal(answers.length, 2, 'and only once');
+  m.end();
+
+  // A read that began before a dismissal does not bring the warning back.
+  m = await open([second]);
+  assert.match(m.html(), warned);
+  gated = true; read = m.read(); await tick();
+  globalThis.confirm = () => true;
+  m.press('data-v2-review-deposit', { v2ReviewDeposit: 'second' }); await tick();
+  delete globalThis.confirm;
+  answers[0](); await read; await tick();
+  assert.doesNotMatch(m.html(), /Deposit unconfirmed|data-v2-review-deposit/);
+  m.end();
+
+  // A newer deposit owns the card. The older one is still known to be in its prompt, and its lost reply still counts.
+  m = await open([]);
+  await m.go(); m.press('data-v2-freeze'); await tick(); await m.go();
+  assert.equal(deposits, 2);
+  proved(); await tick(); await m.read();
+  assert.doesNotMatch(m.html(), /Deposit recovery|may have been sent/);
+  reply(); await tick(); await m.read();
+  assert.match(m.html(), /data-v2-reclaim="second"/);
+  m.end();
+}

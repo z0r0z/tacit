@@ -8,7 +8,7 @@
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { apiFetch, walletRpcFetch } from '/private-route.js?cb=4113b150';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=f5dab4cc';
+import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=2a0e755d';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
 
 export const MOVE_BASE = 0x4d560000;

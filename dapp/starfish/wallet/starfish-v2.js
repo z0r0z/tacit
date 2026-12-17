@@ -331,7 +331,7 @@ export function confirmV2Spend(i) {
 }
 
 export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
-  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set() };
+  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), rowsSeq: 0 };
   let readPromise = null;
   let progressTimer = null;
   let retryTimer = null, retries = 0;
@@ -371,8 +371,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
-    const card = ui.progress, wallet = binding();
-    let landed;
+    const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
+    let landed, stale = false;
     const onStage = (stage, { id, receipt, uncertain }) => {
       if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
       // An uncertain deposit may already have landed when a fresh page first reads it.
@@ -383,7 +383,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
-      if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
+      // The rows were read when this refresh began. If a deposit was saved or dismissed since, they are out of date: they are read again.
+      stale = seq !== ui.rowsSeq;
+      if (!stale && pending.status === 'fulfilled' && Array.isArray(pending.value)) {
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         // (a deposit is stored as uncertain before its wallet prompt: while this page is sending it, or once it has its hash, a read from that time is no warning)
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id))).map((x) => (x.uncertain && ui.own.has(String(x.id)) ? { ...x, uncertain: false } : x));
@@ -416,9 +418,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         ui.readAt = Date.now() - 10_000 + wait;   // (the 10 s gate in `refresh` then holds any other render back as long)
         retryTimer = setTimeout(() => { retryTimer = null; refresh(); }, wait + 50);
         retryTimer?.unref?.();
-      } else { retries = 0; ui.readAt = Date.now(); }
+      } else { retries = 0; ui.readAt = stale ? 0 : Date.now(); }
       render();
-    }).finally(() => { readPromise = null; });
+    }).finally(() => { readPromise = null; if (stale) refresh(); });
     return readPromise;
   };
   const setStatus = (text, bad = false) => { ui.status = `${bad ? 'error' : 'info'}:${text}`; render(); };
@@ -559,7 +561,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const flow = ++flowSeq, live = () => flow === flowSeq;
     ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     const onStage = (stage, info = {}) => {
-      if (stage === 'wallet' && info.id) ui.own.add(String(info.id));
+      if (stage === 'wallet' && info.id) { ui.own.add(String(info.id)); ui.rowsSeq++; }
       if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
       if (stage === 'warning') { notify?.(info.message); ui.status = `error:${info.message}`; render(); return; }
@@ -635,6 +637,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     ui.busy = true;
     try {
       await w.reviewDeposit(id);
+      ui.rowsSeq++;
       ui.pending = ui.pending.filter(x => x.id !== id);
       if (ui.progress?.id === id) ui.progress = null;
       ui.status = 'info:Warning dismissed. Recovery details saved.';
