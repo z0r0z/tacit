@@ -9,7 +9,7 @@ globalThis.__moveStubs = {
   apiFetch: () => () => Promise.reject(new Error('unused')),
   walletRpcFetch: (chainId, opts = {}) => { calls.sensitive = opts.sensitive; return 'held'; },
   jsonRpc: (urls, f) => async (method) => { calls.own.push([f, method]); return method === 'eth_getCode' ? '0x' : '0x' + '0'.repeat(64); },
-  V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => 0n, formatValue: String, parseUnits: BigInt, readV2Fee: async () => null,
+  V2_CONTRACTS: { chain: '0x' + '1a'.repeat(20), boxes: '0x' + '4a'.repeat(20) }, feeShown: () => globalThis.__moveFee ?? 0n, formatValue: String, parseUnits: BigInt, readV2Fee: async () => null,
   rememberBox: () => {},
   tacRoom: async () => ({ room: 10n ** 30n }),
 };
@@ -47,6 +47,17 @@ await check('a tip within what was agreed is signed without asking, one above it
   relay(3n * E18);
   await assert.rejects(M.completeMove(env, w, box, { maxTip: 2n * E18, confirm: () => false }), /stays in your box/);
   assert.equal(signed.length, 1);
+});
+await check('a fee past the usual share is signed for only once shown or agreed', async () => {
+  relay(E18); signed.length = 0;
+  globalThis.__moveFee = 5_000_000_000n;
+  await assert.rejects(M.completeMove(env, w, box, { maxTip: 2n * E18, confirm: () => false }), /stays in your box/);
+  assert.equal(signed.length, 0);
+  await M.completeMove(env, w, box, { maxTip: 2n * E18, maxFee: 6_000_000_000n, confirm: () => { throw new Error('asked'); } });
+  assert.equal(signed[0][3].maxTip, 6_000_000_000n);
+  globalThis.__moveFee = 0n; signed.length = 0;
+  await M.completeMove(env, w, box, { maxTip: 2n * E18 });
+  assert.equal(signed[0][3].maxTip, undefined);
 });
 await check('reads that name a box go only by a road with no direct fallback', async () => {
   globalThis.__tacitV2 = undefined;

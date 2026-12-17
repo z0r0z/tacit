@@ -140,8 +140,8 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
 }
 
 /// Completes box `b` into Starfish with everything it holds, less the relay's tip.
-export async function completeMove(env, w, b, { say = () => {}, maxTip = null, confirm = () => false, pollMs = 4000 } = {}) {
-  const [q, s, room] = await Promise.all([relayQuote(), boxState(env, b.address), tacRoom(env.read)]);
+export async function completeMove(env, w, b, { say = () => {}, maxTip = null, maxFee = null, confirm = () => false, pollMs = 4000 } = {}) {
+  const [q, s, room, quoted] = await Promise.all([relayQuote(), boxState(env, b.address), tacRoom(env.read), readV2Fee().catch(() => null)]);
   const units = (s.held - q.tip) / UNIT;
   if (s.held <= q.tip || units <= 0n) throw said(`The box holds ${show(s.held / UNIT)} TAC and the relay takes ${show(q.tip / UNIT)}. Send a little more TAC to it.`);
   if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Your TAC waits in your box until there is room.`);
@@ -149,6 +149,14 @@ export async function completeMove(env, w, b, { say = () => {}, maxTip = null, c
   if ((maxTip == null || q.tip > maxTip) && !confirm(maxTip == null
     ? `Move ${show(units)} TAC into Starfish\n\nThe relay takes ${show(q.tip / UNIT)} of the ${show(s.held / UNIT)} TAC in your box. Continue?`
     : `Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC. Continue?`)) throw said('Your TAC stays in your box. Press again whenever you like.');
+  // Starfish's fee is near flat, so on a small move it is past the wallet's share-of-amount limit: it is paid within what was shown, or asked about
+  const fee = tacFee(quoted);
+  let feeCap = null;
+  if (fee > 0n && fee * 20n > units) {
+    if ((maxFee == null || fee > maxFee) && !confirm(`Move ${show(units)} TAC into Starfish\n\nThe Starfish fee is about ${show(fee)} TAC of it. Continue?`)) throw said('Your TAC stays in your box. Press again whenever you like.');
+    feeCap = (maxFee != null && fee <= maxFee ? maxFee : fee * 5n / 4n);
+    if (feeCap >= units) throw said(`The Starfish fee is about ${show(fee)} TAC right now. Send a little more TAC to your box.`);
+  }
   say('Proving on this device…');
   await pause(30);
   const onStage = (stage, info = {}) => {
@@ -156,11 +164,12 @@ export async function completeMove(env, w, b, { say = () => {}, maxTip = null, c
     else if (stage === 'proof' && info.fits !== false) say('Proved. Handing it to the relay…');
   };
   return w.completeBox(MOVE_BASE + b.n, TAC, units, {
-    refund: b.address, tip: q.tip, tipTo: q.relay, onStage, timeoutMs: 1,
+    refund: b.address, tip: q.tip, tipTo: q.relay, onStage, timeoutMs: 1, ...(feeCap == null ? {} : { maxTip: feeCap }),
     submit: (data) => relaySubmit(data, { pollMs, onSent: () => say('Sent. Waiting for Ethereum to confirm…') }),
   });
 }
 
+const tacFee = (quote) => BigInt(feeShown(quote?.assets?.find((x) => Number(x.asset) === TAC), 'deposit') ?? 0);
 const CSS = `
 .sfm { display: grid; gap: 10px; margin: 10px 0 0; font-size: 12.5px; text-align: left; min-width: 0; }
 .sfm[hidden] { display: none; }
@@ -240,13 +249,15 @@ export function mountMove(root, env) {
       // the TAC of a confirmed move has arrived: it goes on without another press
       if (mine?.held > 0n && S.rec?.auto && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(mine); }
     } catch {
-      if (!S.msg) say('Having trouble reading your move right now. Your TAC is safe, and this keeps retrying.');
+      if (!S.msg) S.msg = 'Having trouble reading your move right now. Your TAC is safe, and this keeps retrying.';
+      paint();
     } finally { S.looking = false; }
   }
   function finish(b) {
     const run = () => act(async (w) => {
       const maxTip = S.rec?.n === b.n && S.rec.tip ? BigInt(S.rec.tip) * 3n / 2n : null;
-      await completeMove(m.env, w, b, { say, maxTip, confirm: (t) => globalThis.confirm(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
+      const maxFee = S.rec?.n === b.n && S.rec.fee ? BigInt(S.rec.fee) * 3n / 2n : null;
+      await completeMove(m.env, w, b, { say, maxTip, maxFee, confirm: (t) => globalThis.confirm(t), pollMs: Number(globalThis.__tacitV2?.movePollMs || 4000) });
       writeRec(S.short, null);
       Object.assign(S, { rec: null, done: true, scanned: false });
       say('');
@@ -266,9 +277,9 @@ export function mountMove(root, env) {
     if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Move that much or less.`);
     const lines = [`Move ${show(units)} TAC to Starfish`, '', `Relay: about ${show(tip)} TAC`, ...(fee ? [`Starfish fee: about ${show(fee)} TAC`] : []), `You get about ${show(units - tip - fee)} TAC, private.`, '', 'Next, send the TAC from your Tacit wallet. No ETH needed.'];
     if (!globalThis.confirm(lines.join('\n'))) throw said('');
-    writeRec(S.short, { n: r.next.n, units: String(units), tip: String(q.tip), auto: true, at: Date.now() });
+    writeRec(S.short, { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true, at: Date.now() });
     rememberQuiet(r.next.address);
-    Object.assign(S, { rec: { n: r.next.n, units: String(units), tip: String(q.tip), auto: true }, used: r.used, next: r.next, scanned: true, done: false });
+    Object.assign(S, { rec: { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true }, used: r.used, next: r.next, scanned: true, done: false });
   });
   function sendBack(d) {
     act(async () => {
