@@ -75,7 +75,7 @@ await check('a valid completion is simulated, sent once, and the same data again
 });
 await check('refused: another asset, another tip address, a signature about to expire or good for too long', async () => {
   const s = setup();
-  for (const o of [{ asset: 1 }, { asset: 3 }, { tipTo: '0x' + '44'.repeat(20) }, { tipTo: '0x' + '00'.repeat(20) }, { validUntil: SECS + 60 }, { validUntil: SECS + 7200 }]) assert.equal((await s.post(call(o))).status, 400, JSON.stringify(o));
+  for (const o of [{ asset: 4 }, { asset: 3 }, { tipTo: '0x' + '44'.repeat(20) }, { tipTo: '0x' + '00'.repeat(20) }, { validUntil: SECS + 60 }, { validUntil: SECS + 7200 }]) assert.equal((await s.post(call(o))).status, 400, JSON.stringify(o));
   assert.equal(s.sent.length, 0);
   assert.ok(!s.asked.includes('eth_estimateGas'));
 });
@@ -134,6 +134,14 @@ await check('a completion that stalls but still simulates is offered publicly af
   s.tick(200e3);
   await wait();
   assert.ok(s.open.length >= 1 && s.open.every((r) => r === s.sent[0]));
+});
+await check('an ETH box is quoted in wei and completed when its tip covers the gas', async () => {
+  const s = setup(), q = await s.ask('GET', '/starfish-move/quote-eth');
+  assert.equal(q.status, 200);
+  assert.ok(BigInt(q.body.tip) > 10n ** 14n && BigInt(q.body.tip) < 10n ** 15n, q.body.tip);
+  assert.equal((await s.post(call({ asset: 1, tip: 10n ** 12n }))).status, 402);
+  assert.equal((await s.post(call({ asset: 1, tip: BigInt(q.body.tip) }))).status, 200);
+  assert.equal(s.sent.length, 1);
 });
 await check('one open completion per box owner', async () => {
   const s = setup();
