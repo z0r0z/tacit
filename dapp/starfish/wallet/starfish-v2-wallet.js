@@ -264,6 +264,21 @@ function decodeSwapQuote(result) {
   const route = s.slice(at + 64, at + 64 + len * 2), max = readWord(s, 6);
   return len >= 68 && route.length === len * 2 && max > 0n ? { route, max } : null;
 }
+// What a route swaps through, without its price limit and deadline: selector, recipient, direction, venue words, tokens and amount.
+// By selector: the route's length in words, and how many of them lead up to and include the amount. null: not a route the zap takes.
+const SWAP_ROUTES = Object.freeze({
+  c391b381: [2, 2], // ethToExactWSTETH
+  '6e0a4f98': [7, 5], // swapV2
+  afeae12b: [8, 6], // swapV3
+  '21c0dad2': [9, 7], // swapV4
+  '9d5b5af8': [10, 8], // swapVZ
+});
+function swapVenue(route) {
+  const r = route.toLowerCase(), sel = r.slice(0, 8), shape = SWAP_ROUTES[sel];
+  if (!shape || r.length !== 8 + shape[0] * 64) return null;
+  // on V2 the deadline word also picks the pool: all ones is Sushi
+  return r.slice(0, 8 + shape[1] * 64) + (sel === '6e0a4f98' && /^f+$/.test(r.slice(-64)) ? ':sushi' : '');
+}
 async function swapQuote(info, asset, units, deadline) {
   const c = configuredContracts(), token = tokenFor(info, asset);
   if (!/^0x[0-9a-f]{40}$/i.test(String(c.swapZap || '')) || !token) throw said('Paying with ETH is not available. Nothing was sent.');
@@ -277,7 +292,14 @@ async function swapQuote(info, asset, units, deadline) {
   // the price is an endpoint's word, and it bounds what the swap may take: two endpoints must name about the same
   const all = (await cfg.readEach(c.quoter, data)).map(decodeSwapQuote).filter(Boolean).sort((x, y) => (x.max < y.max ? -1 : 1));
   if (!all.length) throw said(none);
-  for (let i = 0; i + 1 < all.length; i++) if ((all[i + 1].max - all[i].max) * 10_000n <= all[i].max * SWAP_AGREE_BPS) return all[i];
+  // the route too: it is taken only when two endpoints name the same venue for it, so one endpoint cannot pick the pool
+  for (let i = 0; i < all.length; i++) {
+    const venue = swapVenue(all[i].route);
+    if (!venue) continue;
+    for (let j = i + 1; j < all.length; j++) {
+      if ((all[j].max - all[i].max) * 10_000n <= all[i].max * SWAP_AGREE_BPS && swapVenue(all[j].route) === venue) return all[i];
+    }
+  }
   throw said('The price of this swap could not be checked against two Ethereum nodes. Nothing was sent. Try again in a moment.');
 }
 function ethText(wei) {

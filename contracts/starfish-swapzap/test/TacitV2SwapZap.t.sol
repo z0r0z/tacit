@@ -247,6 +247,12 @@ contract TacitV2SwapZapTest {
     function test_refusesZammIds() public {
         refuse(abi.encodeWithSignature("swapVZ(address,bool,uint256,address,address,uint256,uint256,uint256,uint256,uint256)", address(zap), true, 30, address(0), DAI, 0, 7, 1, 1, block.timestamp), TacitV2SwapZap.BadRoute.selector);
     }
+    function test_refusesZammHook() public {
+        uint256 hook = (1 << 255) | uint160(address(0xBADBAD));
+        refuse(vz(DAI, 500e18, hook, 1 ether), TacitV2SwapZap.BadRoute.selector);
+        refuse(vz(DAI, 500e18, uint160(address(0xBADBAD)), 1 ether), TacitV2SwapZap.BadRoute.selector);
+        refuse(vz(DAI, 500e18, 10_001, 1 ether), TacitV2SwapZap.BadRoute.selector);
+    }
     function test_refusesShortAndPadded() public {
         refuse(hex"deadbeef", TacitV2SwapZap.BadRoute.selector);
         refuse(bytes.concat(v3(DAI, 500e18, 500), bytes32(0)), TacitV2SwapZap.BadRoute.selector);

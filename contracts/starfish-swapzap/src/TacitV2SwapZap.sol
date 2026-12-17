@@ -30,7 +30,9 @@ interface IZRouterSweep {
 ///         `route` is zRouter calldata, as zQuoter's `buildBestSwap` returns it for an exact-output ETH to token swap with this
 ///         contract as recipient. Only one swap call is taken (V2/Sushi, V3, V4, zAMM, or zRouter's exact wstETH mint), and its
 ///         recipient, direction and tokens are checked, so a route cannot be a multicall, a sweep or a call to any other venue
-///         entry. `msg.value` is the most the swap can spend.
+///         entry, and a zAMM route cannot name a hook. `msg.value` is the most the swap can spend, and it is the only bound on
+///         price: the route is the caller's, so a route through a mispriced pool can spend up to all of `msg.value`. Callers
+///         set it to the most they accept to pay.
 ///
 ///         Everything is accounted by balance change over the call. This contract holds nothing between calls and leaves no
 ///         allowance; ETH or tokens sent to it outside a call are not paid to anyone. No owner and no admin function.
@@ -154,8 +156,8 @@ contract TacitV2SwapZap {
         else if (sel == SWAP_VZ && route.length == 4 + 10 * 32) k = 3;
         else revert BadRoute();
         if (_word(route, 1) != 1 || _word(route, k) != 0 || _word(route, k + 1) != uint160(token)) revert BadRoute();
-        // zAMM: plain token pairs only, no ERC-6909 ids
-        if (sel == SWAP_VZ && (_word(route, 5) != 0 || _word(route, 6) != 0)) revert BadRoute();
+        // zAMM: plain token pairs only, no ERC-6909 ids, and a plain fee (above 10000 the word is a hook that runs mid-swap)
+        if (sel == SWAP_VZ && (_word(route, 2) > 10_000 || _word(route, 5) != 0 || _word(route, 6) != 0)) revert BadRoute();
     }
 
     function _word(bytes calldata data, uint256 i) internal pure returns (uint256) {
