@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=466f8ea3';
+} from '/starfish/wallet/starfish-v2.js?cb=3867576b';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -795,6 +795,10 @@ function checkTypedAddress(raw) {
   if (body !== body.toLowerCase() && body !== body.toUpperCase() && checksumAddress(raw) !== `0x${body}`) throw new Error('That Ethereum address has a bad checksum: a character was mistyped. Nothing was sent.');
 }
 // What the user is shown before anything is proven or sent: the amount, the node's fee, and where it goes. `options.confirm` answers.
+function uncertainDeposit(wallet, asset) {
+  const row = pendingRead(wallet.shortAddress()).findLast(r => r.uncertain && r.asset === Number(asset));
+  return row && { amount: row.amount, acceptedAt: row.acceptedAt };
+}
 async function confirmSpend(options, info) {
   if (typeof options.confirm !== 'function') return;
   if (!(await options.confirm(info))) throw new Error('Cancelled. Nothing was sent.');
@@ -847,8 +851,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
-  const uncertain = pendingRead(wallet.shortAddress()).findLast(row => row.uncertain && row.asset === Number(asset));
-  await confirmSpend(options, { kind: 'deposit', uncertain: uncertain && { amount: uncertain.amount, acceptedAt: uncertain.acceptedAt }, asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the Starfish zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined });
+  await confirmSpend(options, { kind: 'deposit', uncertain: uncertainDeposit(wallet, asset), asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: Number(asset) === 3 && kind !== 'permit2' ? 'The DAI permit approves the Starfish zap contract to take any amount of your DAI, with no expiry on the allowance.' : undefined });
   const refund = refundAddress();
   // (each attempt takes its own deposit nonce from the wallet's counter, which is fine: nothing has gone to Ethereum, and the body the transaction names is the last proof's)
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
@@ -1284,7 +1287,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(id)} node fee.`);
   const feeUnits = checkFee(terms, id, fee, value, options);
-  await confirmSpend(options, { kind: 'complete-box', asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
+  await confirmSpend(options, { kind: 'complete-box', uncertain: uncertainDeposit(wallet, id), asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
   const epoch = await boxEpoch(wallet, i, id);
   const validUntil = BigInt(now() + 1800);
   let call = null;

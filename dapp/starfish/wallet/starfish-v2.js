@@ -300,9 +300,9 @@ function confirmForce(reason) {
   return globalThis.confirm?.(`Node response: “${reason}”\n\nThe wallet could not verify that the inputs were spent. Posting directly costs Ethereum gas even if the spend cannot land.\n\nSend anyway?`) === true;
 }
 
-function confirmV2Spend(i) {
-  if (typeof globalThis.confirm !== 'function') return true;
-  const action = i.kind === 'deposit' ? 'Shield' : 'Send privately';
+export function confirmV2Spend(i) {
+  if (typeof globalThis.confirm !== 'function') return !i.uncertain;
+  const action = i.kind === 'complete-box' ? 'Complete deposit box for' : i.kind === 'deposit' ? 'Shield' : 'Send privately';
   const value = units => `${formatValue(BigInt(units), i.exit ? 8 : 6)} ${i.asset}`;
   const lines = [i.exit ? `Withdraw ${value(i.amount)} to Ethereum` : `${action} ${value(i.amount)}`];
   if (i.exit && i.exitProceeds != null) {

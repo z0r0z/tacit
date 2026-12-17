@@ -187,6 +187,54 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   assert.deepEqual((await T.reconcilePending(wallet))[0], lost);
 }
 
+// Beta Move completes a TAC box through a different Ethereum contract.
+{
+  const boxWallet = {
+    ...wallet, boxOwner: () => new Uint8Array(20).fill(2),
+    completeBox: (index, terms, shares, amount) => ({
+      owner: () => boxWallet.boxOwner(), signature: () => new Uint8Array(65),
+      spent: () => spentFor(shares, amount),
+    }),
+  };
+  const complete = options => T.completeBox(boxWallet, 0, 2, 300_000n, options);
+  reset(); phase = 'submit'; sendError = new Error('offline');
+  const stages = [];
+  await assert.rejects(complete({ onStage: stage => stages.push(stage) }), /may have been sent/);
+  assert.ok(!stages.includes('accepted'));
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].data.startsWith('0x' + T.BOX_SEL.complete + word(2)));
+  const [row] = T.pendingRead(SHORT);
+  assert.equal(row.uncertain, true);
+  assert.equal(row.asset, 2);
+  assert.equal(row.reclaim.amount, '300000');
+  receipts = [{ status: 'landed', id: ID, matched: 'effects' }];
+  assert.deepEqual(await T.reconcilePending(boxWallet), [row]);
+  let review;
+  await assert.rejects(complete({ confirm: info => { review = info; return false; } }), /Cancelled/);
+  assert.equal(review.kind, 'complete-box');
+  assert.equal(review.uncertain.amount, row.amount);
+  const { confirmV2Spend } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  assert.equal(confirmV2Spend(review), false, 'without a prompt, do not repeat');
+  let prompt;
+  globalThis.confirm = text => { prompt = text; return false; };
+  try { assert.equal(confirmV2Spend(review), false); } finally { delete globalThis.confirm; }
+  assert.match(prompt, /Complete deposit box for .* TAC/);
+  assert.match(prompt, /may have been sent/);
+  assert.match(prompt, /separate deposit/);
+  assert.equal(sent.length, 1);
+  assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
+  receipts = [{ status: 'landed', id: ID, height: 9 }];
+  assert.deepEqual(await T.reconcilePending(boxWallet), []);
+  assert.deepEqual(T.pendingRead(SHORT), []);
+
+  reset(); sendError = { code: 4001 };
+  await assert.rejects(complete(), /You cancelled/);
+  assert.deepEqual(T.pendingRead(SHORT), []);
+  reset(); receipts = [{ status: 'landed', id: ID, height: 10 }];
+  assert.equal((await complete()).receipt.status, 'landed');
+  assert.deepEqual(T.pendingRead(SHORT), []);
+}
+
 // A wallet can broadcast and then lose its reply. A queued proof alone says nothing
 // about the transaction. Only the exact receipt may clear this row on refresh.
 for (const failure of [new TypeError('Failed to fetch'), new Error('Network request cancelled'), { code: 4900 }, { code: 4901 },
