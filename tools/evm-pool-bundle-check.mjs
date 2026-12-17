@@ -67,6 +67,10 @@ window.run = async () => {
   log.push('fresh got ' + BigInt(await rpc('eth_getBalance', [fresh, 'latest'])) + ', bob keeps ' + (await bob.sync()).balance + ', sent by ' + (await rpc('eth_getTransactionByHash', [h])).from);
   const viewer = await makeEvmPoolWallet({ chainId: ${CHAIN}, rpc: '${ANVIL}', identityKey: key(0x62), confirmations: 0 });
   log.push('view-only wallet (rpc, no provider): address ' + (viewer.address === bob.address) + ', balance ' + (await viewer.sync()).balance + '; prover loads ' + loads);
+  const quick = await makeEvmPoolWallet({ chainId: ${CHAIN}, rpc: '${ANVIL}', identityKey: key(0x62), confirmations: 0, partial: true });
+  t = performance.now();
+  const first = await quick.sync(), took = Math.round(performance.now() - t), whole = await quick.backfill();
+  log.push('partial: synced in ' + took + ' ms from leaf ' + first.behind?.size + ', backfilled in ' + Math.round(performance.now() - t - took) + ' ms; behind ' + whole.behind + ', same balance ' + (quick.balance() === viewer.balance()));
   if (${CHAIN} === 1) {
     const commit = '0x' + Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, '0')).join('');
     const h1 = await alice.toV1(10n ** 15n, commit, { via: 'self' });
