@@ -359,8 +359,13 @@ function line() {
 function paint() {
   const t = S.tab;
   card.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-  card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.asset === S.asset.key)));
+  card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === S.asset.key)));
   $('sfc-unit').textContent = S.asset.symbol;
+  $('sfc-coin-use').setAttribute('href', `#tk-${S.asset.key}`);
+  $('sfc-amt-label').textContent = { deposit: 'You deposit', send: 'You send', withdraw: 'You withdraw', receive: 'You receive' }[t];
+  $('sfc-recv').hidden = t !== 'receive';
+  const len = $('sfc-amt').value.length;
+  $('sfc-amt').dataset.len = len > 11 ? 'longer' : len > 6 ? 'long' : '';
   $('sfc-to-row').hidden = t === 'deposit' || t === 'receive';
   $('sfc-amt-row').hidden = t === 'receive';
   const b = box();
@@ -387,6 +392,37 @@ function paint() {
   paintActs();
   $('sfc-line').textContent = line();
   paintPct();
+}
+
+// The token dropdown. Its options carry data-asset, so a choice goes through the card's click handler like any other.
+function tokenMenu() {
+  const btn = $('sfc-coin'), menu = $('sfc-menu'), opts = [...menu.querySelectorAll('[role="option"]')];
+  const at = () => Math.max(0, opts.findIndex((o) => o.dataset.asset === S.asset.key));
+  const show = (on, i = at()) => {
+    menu.hidden = !on;
+    btn.setAttribute('aria-expanded', String(on));
+    if (on) opts[i].focus({ preventScroll: true });
+  };
+  btn.addEventListener('click', () => show(menu.hidden));
+  btn.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault(); show(true);
+  });
+  menu.addEventListener('click', (e) => {
+    if (!e.target.closest('[role="option"]')) return;
+    show(false); btn.focus({ preventScroll: true });
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Tab') { show(false); return; }
+    if (e.key === 'Escape') { e.preventDefault(); show(false); btn.focus(); return; }
+    const i = opts.indexOf(document.activeElement), n = opts.length;
+    let to = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to == null && e.key.length === 1 && e.key !== ' ') to = opts.findIndex((o) => o.dataset.asset.startsWith(e.key.toLowerCase()));
+    if (to == null || to < 0) return;
+    e.preventDefault(); opts[to].focus();
+  });
+  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !$('sfc-pick').contains(e.target)) show(false); });
 }
 
 // What the wallet asks before it proves anything. A deposit at the fee the line showed needs no second question; DAI's permit, a send and a withdrawal do.
@@ -490,6 +526,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (S.address || e.detail?.accounts) forget();
     S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint();
   });
+  tokenMenu();
   card.hidden = false;
   paint();
   resume().catch(() => {});
