@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "current_tacit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "plonky3_commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+  "postcard_version": "1.2.0",
+  "postcard_source_commit": "f02e1047fb7fcab023000aa63ffca06fea44836e",
+  "postcard_crate_url": "https://static.crates.io/crates/postcard/postcard-1.2.0.crate",
+  "postcard_crate_sha256": "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca",
+  "sources": [
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/src/lib.rs",
+      "sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/src/shape.rs",
+      "sha256": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/Cargo.lock",
+      "sha256": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/vendor/p3-uni-stark/src/proof.rs",
+      "sha256": "73aa8cd250bdd7ebc8045bbdbcea883d79a391dd44a22be46a733765e3932aec",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "monty-31/src/monty_31.rs",
+      "sha256": "9dc94f4efc95bae46ffd9d0faaeb13ccd2302295a785bb2a747d44dd49e94f4b",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "fri/src/proof.rs",
+      "sha256": "9c6efe2f05ec8f89f43ea1f2e706bf0fd826d9191d20d12b24ea2da10ad494a6",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "symmetric/src/hash.rs",
+      "sha256": "ec1a96e8d32d8a5ff9ee2b0a308eed4c38e6f7a57d17d1b1081e741ebe29fb77",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "merkle-tree/src/pruning.rs",
+      "sha256": "36e29db0c96cc0b8bb0b63ee73ce8087e3057e8fc76fc242aa72326a7aed475a",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "merkle-tree/src/hiding_mmcs.rs",
+      "sha256": "eabea5b76c22d873ac9ce6ed2e268981cbc9d050674e8206ea0080fb536dcafa",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "jamesmunns/postcard",
+      "commit": "f02e1047fb7fcab023000aa63ffca06fea44836e",
+      "path": "source/postcard/src/de/deserializer.rs",
+      "sha256": "2abb1ad40696e520fa76e97fd94578142db9a3104512ba42df467fb2a5ad948e",
+      "role": "round-four postcard 1.2.0 source"
+    },
+    {
+      "repository": "jamesmunns/postcard",
+      "commit": "f02e1047fb7fcab023000aa63ffca06fea44836e",
+      "path": "source/postcard/src/ser/serializer.rs",
+      "sha256": "e8ac1136c617d622e8897a0469295605239d1000f772cafa0d64f18e1a52e5bc",
+      "role": "round-four postcard 1.2.0 source"
+    },
+    {
+      "repository": "jamesmunns/postcard",
+      "commit": "f02e1047fb7fcab023000aa63ffca06fea44836e",
+      "path": "source/postcard/src/varint.rs",
+      "sha256": "ad118283a0e28ab667244652e935e086360e6175e3a910f26cf54045dc72cd9e",
+      "role": "round-four postcard 1.2.0 source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "field/src/extension/mod.rs",
+      "sha256": "1e42f4af982a758f9027898e1c17553384ed0a1cd0894b0f704e9ee2eb3ca9c9",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "field/src/extension/quintic_extension.rs",
+      "sha256": "2c861109598a9077138f34e1cf6b47ef89795017eefc0968e40f986e7503fe74",
+      "role": "round-four spend byte-codec source"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "util/src/array_serialization.rs",
+      "sha256": "7c56da348cc20f744927d8c4a8c21e7261cfe98835ecfb4417c46c37e8447b69",
+      "role": "round-four spend byte-codec source"
+    }
+  ],
+  "scope": "Exact bytes used by the actual Cargo runtime harness; source-directed Lean model with remaining Rust/Serde correspondence obligations in ROUND4_CODEC.md."
+}

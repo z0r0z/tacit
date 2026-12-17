@@ -1,0 +1,36 @@
+{
+  "repository": "z0r0z/Ziren",
+  "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "accounting_introduced": "16fd2fe734f8d172569ebe6baaa8df52258b671a",
+  "status": "user-confirmed current accounting source; deployment/release key identity pending",
+  "sources": [
+    {
+      "path": "crates/pcs/src/whir/config.rs",
+      "sha256": "b3c206cdac1d3cd969769498b1f5aa944ccaf46e6c3ee5b61d2efa04d1bb15b7"
+    },
+    {
+      "path": "crates/pcs/src/whir/jagged.rs",
+      "sha256": "1b2bb1da77ab832f0f692b2029ea9e6e58806fd78669b7596b5bd1184046bc05"
+    },
+    {
+      "path": "crates/pcs/src/whir/compact_params.rs",
+      "sha256": "c7ff4d0b12f739db02633c5efb4387f4f0fa0cb2b0a1e56abf378d70f3708c79"
+    },
+    {
+      "path": "crates/pcs/src/whir/zk.rs",
+      "sha256": "759cb61f4b61fc840fbdb82ffe87e9fb7ab32c7a137f54cd2db071e6dd8b776f"
+    },
+    {
+      "path": "crates/pcs/src/zk_budget.rs",
+      "sha256": "3627a18dbbf4c579e0c4ce5e8aea8c4c275fe497cae47167e5c68903360ac292"
+    },
+    {
+      "path": "crates/pcs/src/zk_mask.rs",
+      "sha256": "eec3fb8b98796928a427adcaa296fa53400e44dc4aee8221e8e04f3b0c4d5023"
+    },
+    {
+      "path": "crates/pcs/src/params.rs",
+      "sha256": "9aa24898f65453275384dabc78e99ce462b4cefd8456b9d8350c1818c775f004"
+    }
+  ]
+}

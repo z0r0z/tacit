@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tacit round-four supplied stripe-shape enumeration",
+  "description": "Arithmetic input only. Completeness, runtime area authentication, and native cap enforcement need separate evidence.",
+  "type": "object",
+  "required": ["schema_version", "tacit_commit", "ziren_commit", "enumeration", "shapes"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "tacit_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "ziren_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "enumeration": {
+      "type": "object",
+      "required": ["revision", "source_path", "command", "stdout_sha256", "coverage_statement"],
+      "properties": {
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "source_path": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1},
+        "stdout_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "coverage_statement": {"type": "string", "minLength": 1}
+      }
+    },
+    "shapes": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "profile", "log_stacking_height", "rounds"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Za-z0-9_:/.-]+$"},
+          "profile": {"enum": ["core", "compress", "wrap", "compact", "zk"]},
+          "log_stacking_height": {"const": 21},
+          "rounds": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["role", "packed_cells_before_stripe_padding", "committed_area", "verifier_area"],
+              "properties": {
+                "role": {"type": "string", "minLength": 1},
+                "packed_cells_before_stripe_padding": {"type": "integer", "minimum": 1},
+                "committed_area": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+                "verifier_area": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

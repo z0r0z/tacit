@@ -1,0 +1,29 @@
+{
+  "status": "compiled",
+  "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Linux.g++",
+  "source_commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "solady_tag": "v0.1.26",
+  "solady_commit": "acd959aa4bd04720d640bf4e6a5c71037510cc4b",
+  "solady_used_source_sha256": {
+    "tokens/ERC20.sol": "0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d",
+    "utils/SafeTransferLib.sol": "9d3f890f184b26b67f56097085e8a3286089a1c77e390f1a5bd4498cbeb0956e"
+  },
+  "harness_sha256": "cb9f6cd6d62903edd253ebe4d69c0aaa9a8ab8136b3d04a8fd60e5848f9f34a6",
+  "source_sha256": "15151e854738028320b93335ab79f5556bb4098172626ca17ebb6491675bd3d4",
+  "contracts": {
+    "contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:TacitRound3Solvency": {
+      "creation_bytes": 43839,
+      "runtime_bytes": 43813,
+      "creation_sha256": "cf882261d425f4521a450f1590421d00c2c242859c75208578d0e7300b15b149",
+      "runtime_template_sha256": "4c329e05c27e9c825b2401cc6e94bd60d896939a6b1ec57d2e8950d3cb1ad0bf"
+    },
+    "contracts/starfish/src/TacitBlocksV2.sol:TacitBlocksV2": {
+      "creation_bytes": 28045,
+      "runtime_bytes": 23451,
+      "creation_sha256": "337c5ca39ec2377ee508927230c09e696c8b91415d1c97ed2c6ebbc959d6e828",
+      "runtime_template_sha256": "c65307b06af52f8a58c2ca0a1bf7daf1761bb5c6afef314d2dddb9f1a5bd7341"
+    }
+  },
+  "symbolic_execution": "NOT RUN",
+  "scope": "Compiled actual production contract and direct-call harness; exact-transfer token and accepted-proof stubs; no deployed runtime or formal EVM verification claim."
+}
