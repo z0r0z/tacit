@@ -301,7 +301,7 @@ function paintEarn() {
   $('sfc-earn').hidden = !S.pools;
   if (!S.pools) return;
   $('sfc-earn-rows').innerHTML = V2_ASSETS.map((a) => {
-    const p = S.pools.find((x) => Number(x.asset) === a.id), staked = a.id === 4 ? ' + Lido staking' : '';
+    const p = S.pools.find((x) => Number(x.asset) === a.id), staked = a.id === 4 ? ' + Lido' : '';
     let worth = a.id === 4 ? 'Lido staking + fees' : 'no deposits yet', gain = '';
     if (p && BigInt(p.shares || 0) > 0n) {
       const price = sharePrice(p.pool, p.shares, a.id - 1), g = (price - 1) * 100;
@@ -464,7 +464,8 @@ function tokenMenu() {
   });
   menu.addEventListener('click', (e) => {
     if (!e.target.closest('[role="option"]')) return;
-    show(false); btn.focus({ preventScroll: true });
+    show(false);
+    if (e.detail) document.activeElement?.blur(); else btn.focus({ preventScroll: true });
   });
   menu.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;

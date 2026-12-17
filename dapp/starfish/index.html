@@ -336,6 +336,15 @@ footer a:hover { color: var(--ink); }
   .page:has(> .sfc:not([hidden])) .hero-art canvas { max-width: 290px; }
   .page:has(> .sfc:not([hidden])) .down { display: none; }
 }
+/* Card finish */
+.sfc .sfc-go:not(:disabled) { color: #0f1512; background: #9bd0b0; border-color: #9bd0b0; }
+.sfc .sfc-go:not(:disabled):hover { background: #addcbf; border-color: #addcbf; }
+@media (prefers-color-scheme: light) { .sfc .sfc-go:not(:disabled) { color: #fff; background: var(--kem); border-color: var(--kem); } .sfc .sfc-go:not(:disabled):hover { background: color-mix(in srgb, var(--kem) 88%, #000); } }
+.sfc [data-tab][aria-selected="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, var(--card)); }
+@media (prefers-color-scheme: light) { .sfc [data-tab][aria-selected="true"] { background: var(--card); } }
+.sfc .sfc-caps { margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.sfc .sfc-caps + .sfc-bal { margin-top: 8px; }
+@media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) > .hero { padding-top: 10px; } }
 </style>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -512,7 +521,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=17ae0ddb"></script>
+<script type="module" src="/starfish/card.js?cb=783359d1"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>
