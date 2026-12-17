@@ -10,7 +10,9 @@ import { keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
 import { bytesOf, hexOf } from '../starfish-leader/abi.mjs';
 import { refillPass, DAI, WSTETH, ZQUOTER, ZROUTER } from '../starfish-leader/refill.mjs';
 import { transactionStore } from '../starfish-leader/transaction-store.mjs';
-import { recoverTransaction } from '../starfish-leader/durable-send.mjs';
+import { addressOf, send } from '../tacit-leader/rpc.mjs';
+import { landCover } from '../starfish-leader/fees.mjs';
+import { sendDurable, recoverTransaction } from '../starfish-leader/durable-send.mjs';
 
 // Exercise the actual wiring without starting the long-running leader or opening a socket.
 const src = readFileSync(new URL('../starfish-leader/leader.mjs', import.meta.url), 'utf8');
@@ -22,7 +24,8 @@ function section(start, end) {
 const wiring = section('let txLock =', 'const sendJournaled =') +
   section('const REFILL_BELOW =', '// when each waiting entry') + '\n({ refreshFee, withTxLock })';
 
-const me = '0x' + 'ab'.repeat(20), E = 10n ** 18n;
+const testKey = '01'.repeat(32); // Synthetic signer, only used with in-memory RPC.
+const me = addressOf(testKey).toLowerCase(), E = 10n ** 18n;
 const word = x => BigInt(x).toString(16).padStart(64, '0');
 const attempts = ['0x0201', '0x0202'].map(raw => ({ raw, hash: hexOf(keccak_256(bytesOf(raw))) }));
 const journal = { v: 1, chainId: '1', nonce: '7', from: me, to: '0x' + '11'.repeat(20),
@@ -74,7 +77,7 @@ function setup(t, { dai = false, afterApproval } = {}) {
       },
     });
   }
-  return { restart, state, sends, logs, broadcasts, checks, store, file };
+  return { restart, state, sends, logs, broadcasts, checks, store, file, rpc };
 }
 
 test('restart rebroadcasts only the latest saved attempt and recognises an older receipt', async t => {
@@ -163,3 +166,104 @@ test('a refill queued behind settlement checks the journal after acquiring the l
   assert.match(f.logs[0].error, /nonce consumed/);
   assert.deepEqual(f.store.load(), journal);
 });
+
+// The settlement uses the real sender and durable checkpoint. Model one pending
+// approval and one settlement. Only the simulated RPC can "mine" either one.
+function stalledLeader(t) {
+  const f = setup(t);
+  const options = { chainId: 1, gas: 100000, baseFee: 1n, tip: 1n };
+  const cost = 300000n; // gas limit * (2 * base fee + tip)
+  const chain = { next: 7, pendingApproval: false, balance: E / 2n, mined: null };
+  const rawSends = [], outcomes = [];
+  let approvalRaw;
+  const original = f.rpc.call;
+  f.rpc.call = async (method, args) => {
+    if (method === 'eth_getBalance') return '0x' + chain.balance.toString(16);
+    if (method === 'eth_getTransactionCount') {
+      const pending = args[1] === 'pending' && chain.pendingApproval;
+      return '0x' + (chain.next + Number(pending)).toString(16);
+    }
+    if (method === 'eth_getTransactionReceipt') return args[0] === chain.mined?.transactionHash ? chain.mined : null;
+    if (method !== 'eth_sendRawTransaction') return original(method, args);
+    const raw = args[0], hash = hexOf(keccak_256(bytesOf(raw)));
+    const saved = f.store.load();
+    if (raw === approvalRaw) {
+      chain.pendingApproval = true;
+      return hash;
+    }
+    rawSends.push(raw);
+    if (raw !== saved.attempts[0].raw) throw Error('unexpected replacement');
+    if (chain.balance < cost) {
+      outcomes.push('underfunded');
+      throw Error('insufficient funds');
+    }
+    if (Number(saved.nonce) > chain.next) {
+      outcomes.push('gap');
+      // Lose the first broadcast reply so sendDurable immediately enters recovery.
+      if (rawSends.length === 1) throw Error('lost reply');
+      return hash;
+    }
+    if (Number(saved.nonce) < chain.next) throw Error('nonce too low');
+    outcomes.push('mined');
+    chain.mined = { status: '0x1', transactionHash: hash };
+    chain.next++;
+    return hash;
+  };
+  const settle = () => sendDurable(f.rpc, testKey, journal.to, bytesOf(journal.data),
+    { ...options, store: f.store, intent: journal.intent });
+  const approveAndStop = () => send(f.rpc, testKey, WSTETH, bytesOf(approve(WSTETH)[1]),
+    { ...options, wait: false, beforeBroadcast(tx) {
+      assert.equal(tx.nonce, '7');
+      approvalRaw = tx.raw;
+    } });
+  return { ...f, chain, rawSends, outcomes, settle, approveAndStop, cost };
+}
+
+for (const gap of [true, false]) {
+  test(gap ? 'dropped approval below settlement nonce stalls recovery until the predecessor lands'
+    : 'insufficient ETH blocks both settlement and self-refill until outside funding arrives', async t => {
+    const f = stalledLeader(t);
+    if (gap) {
+      // Model stopping immediately after approval broadcast, before its receipt.
+      await f.approveAndStop();
+      assert.equal(f.chain.pendingApproval, true);
+      assert.equal(f.store.load(), null);
+    } else {
+      // An earlier cover check passed. Inject a shortfall before broadcast.
+      assert.equal(landCover({ have: f.chain.balance, base: 1n, tip: 1n, gas: 100000 }), null);
+      f.chain.balance = f.cost - 1n;
+    }
+    await assert.rejects(f.settle(), e => e.transactionPending === true);
+    const saved = f.store.load();
+    assert.equal(saved.nonce, gap ? '8' : '7');
+    assert.equal(saved.attempts.length, 1);
+    assert.equal(saved.receipt, undefined);
+    f.chain.pendingApproval = false; // the simulated pool has dropped the approval
+    const leader = f.restart();
+    for (let pass = 0; pass < 3; pass++) {
+      await leader.refreshFee(true);
+      f.state.now += 300000;
+    }
+    assert.equal(f.state.fees, 3);
+    assert.deepEqual(f.logs.map(l => l.refillFailed), Array(3).fill(WSTETH));
+    assert.deepEqual(f.sends, []);
+    assert.equal(f.chain.next, 7);
+    assert.deepEqual(f.store.load(), saved);
+    // Initial broadcast, immediate recovery, then three eligible passes.
+    assert.deepEqual(f.rawSends, Array(5).fill(saved.attempts[0].raw));
+    assert.deepEqual(f.outcomes, Array(5).fill(gap ? 'gap' : 'underfunded'));
+
+    if (gap) f.chain.next++; // earlier transaction now confirmed outside this leader
+    else f.chain.balance = E / 2n; // external funding, still below the refill trigger
+    await leader.refreshFee(true);
+    assert.deepEqual(f.sends, []); // rebroadcast alone does not unlock the sender
+    assert.equal(f.chain.next, gap ? 9 : 8);
+    assert.equal(f.chain.mined.transactionHash, saved.attempts[0].hash);
+    f.state.now += 300000;
+    await leader.refreshFee(true);
+    assert.deepEqual(f.sends, [approve(WSTETH), [ZROUTER, route]]);
+    assert.deepEqual(f.store.load(), { ...saved, receipt: f.chain.mined });
+    assert.deepEqual(await f.settle(), f.chain.mined);
+    assert.deepEqual(f.rawSends, Array(6).fill(saved.attempts[0].raw));
+  });
+}
