@@ -110,7 +110,7 @@ export function paddedGas(est, pad = 1.25) {
 /// `beforeBroadcast({ raw, txHash, nonce, from, to, data, chainId })`: awaited before each broadcast, including replacements.
 /// A persistence error must prevent broadcast; a background tending failure stops that tending task.
 /// `onStall({ nonce, hashes, secs, readError })`: called each `stallEvery` seconds of waiting, so a call that is not mined is not silent.
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90, tend = false, pollMs = 5000, beforeBroadcast = null, _retries = 0 } = {}) {
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90, tend = false, pollMs = 5000, beforeBroadcast = null } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     atNonce ?? rpc.call('eth_getTransactionCount', [from, 'pending']),
@@ -126,18 +126,7 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   const { raw, txHash: signed } = sign(tip, maxFee);
   const checkpoint = async (tx) => { if (beforeBroadcast) await beforeBroadcast({ ...tx, nonce: String(BigInt(nonce)), from, to, data: hexOf(data), chainId: String(BigInt(chainId)) }); };
   await checkpoint({ raw, txHash: signed });
-  let txHash;
-  try {
-    txHash = everywhere && rpc.ask && rpc.urls.length > 1 ? await sendEverywhere(rpc, raw, signed) : await rpc.call('eth_sendRawTransaction', [raw]);
-  } catch (e) {
-    // with `giveUpWhenNonceTaken`: the node holds another call at this nonce already, with a higher fee, put there by the other process that sends from this key (the V1
-    // leader): this call goes at the next nonce, now (the count it reads includes that call), and not as a failure. A call given its nonce is not signed again.
-    // (`beforeBroadcast` goes with it, so the call at the next nonce is checkpointed before it is sent as well)
-    if (giveUpWhenNonceTaken && /replacement transaction underpriced/i.test(String(e?.message || e)) && atNonce == null && _retries < 3) {
-      return send(rpc, priv, to, data, { chainId, gasPad, tip, wait, gas, everywhere, baseFee, bumpEvery, maxBumps, giveUpWhenNonceTaken, keepPolling, feeCapMultiple, onStall, stallEvery, tend, pollMs, beforeBroadcast, _retries: _retries + 1 });
-    }
-    throw e;
-  }
+  const txHash = everywhere && rpc.ask && rpc.urls.length > 1 ? await sendEverywhere(rpc, raw, signed) : await rpc.call('eth_sendRawTransaction', [raw]);
   // `tend`: a call sent without waiting is still looked after, in the background. While the chain's count for the key has not passed its nonce it is sent
   // again at the SAME nonce with a fee 12.5% higher each `bumpEvery` seconds (at most `maxBumps` times), so a call that a rise of the base fee strands is
   // replaced instead of holding up every call sent from the same key after it. It stops when the nonce is used (mined, or taken by another transaction),
@@ -167,7 +156,7 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   // again at the SAME nonce with a fee 12.5% higher (the least a node takes as a replacement is 10%), at most `maxBumps` times: only one of them
   // can be mined, so a slow call is never paid twice, and its price follows the market instead of staying where it was set
   const hashes = [txHash];
-  let tipNow = tip, maxNow = maxFee, bumps = 0, readError = null, lastHash = txHash, lastRaw = raw, unknownFor = 0;
+  let tipNow = tip, maxNow = maxFee, bumps = 0, readError = null;
   const receiptOf = keepPolling ? async (h) => { try { return await rpc.call('eth_getTransactionReceipt', [h]); } catch (e) { readError = e; return null; } } : (h) => rpc.call('eth_getTransactionReceipt', [h]);
   for (let i = 0; i < 360; i++) {
     for (const h of hashes) {
@@ -176,24 +165,6 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
     }
     await new Promise((r2) => setTimeout(r2, 1000));
     if (onStall && i > 0 && i % stallEvery === 0) { try { onStall({ nonce, hashes: [...hashes], secs: i, readError: readError ? String(readError.message || readError).slice(0, 120) : null }); } catch { /* a log must not end the wait */ } }
-    // `giveUpWhenNonceTaken`: another process that sends from this key (the V1 leader) may have put a call of its own at this nonce into the pool with a higher fee,
-    // which drops this one from it. Waiting for that call to be mined (a block, and the check below) is the slow way to learn it: when the node has not known the
-    // call for 3 looks in a row it is sent again as it was, and a node that answers "replacement transaction underpriced" holds another call at the nonce.
-    if (giveUpWhenNonceTaken && i >= 2) {
-      let known = true;
-      try { known = (await rpc.call('eth_getTransactionByHash', [lastHash])) != null; } catch { known = true; }
-      unknownFor = known ? 0 : unknownFor + 1;
-      if (unknownFor >= 3) {
-        unknownFor = 0;
-        try { await rpc.call('eth_sendRawTransaction', [lastRaw]); } catch (e) {
-          if (/replacement transaction underpriced/i.test(String(e?.message || e))) {
-            // (a receipt may have come meanwhile)
-            for (const h of hashes) { let r = null; try { r = await rpc.call('eth_getTransactionReceipt', [h]); } catch { /* looked at again */ } if (r) { if (r.status !== '0x1') throw new Error(`tx ${h} reverted`); return r; } }
-            throw Object.assign(new Error(`nonce ${nonce} of ${from} was taken by another transaction (the pool holds another call at it)`), { nonceTaken: true, hashes });
-          }
-        }
-      }
-    }
     if (giveUpWhenNonceTaken && i > 0 && i % 5 === 0) {
       const used = await rpc.call('eth_getTransactionCount', [from, 'latest']).then((x) => BigInt(x), () => null);
       if (used != null && used > BigInt(nonce)) {
@@ -213,7 +184,7 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
       const again = sign(tipNow, maxNow);
       await checkpoint(again);
       // (a refusal as already known, or a nonce too low, means an earlier one was mined: the receipt shows it next)
-      try { await rpc.call('eth_sendRawTransaction', [again.raw]); hashes.push(again.txHash); lastHash = again.txHash; lastRaw = again.raw; unknownFor = 0; } catch { /* looked for above */ }
+      try { await rpc.call('eth_sendRawTransaction', [again.raw]); hashes.push(again.txHash); } catch { /* looked for above */ }
     }
   }
   throw Object.assign(new Error(`tx ${txHash} not mined in time`), { timedOut: true, hashes });

@@ -1,29 +1,29 @@
 // The pin routes: the daily per-client cap holds under parallel requests, a body over a route's ceiling is refused before it is read,
 // and a drop-snapshot attempt counts whether or not it turns out to be a snapshot. The upstream pin service is a stub.
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 const { createMemDriver } = await import(`${ROOT}/server/driver-mem.mjs`);
 const { createCacheStorage } = await import(`${ROOT}/server/cache-mem.mjs`);
 const { buildEnv, createCtxFactory, createTacitServer } = await import(`${ROOT}/server/harness.mjs`);
 globalThis.caches = createCacheStorage({ maxBytes: 16 * 1024 * 1024 });
-const b32 = (u8) => { const A = 'abcdefghijklmnopqrstuvwxyz234567'; let bits = 0, v = 0, o = ''; for (const b of u8) { v = (v << 8) | b; bits += 8; while (bits >= 5) { o += A[(v >>> (bits - 5)) & 31]; bits -= 5; } } if (bits) o += A[(v << (5 - bits)) & 31]; return o; };
 let upstreamPins = 0;
+const FB = { FILEBASE_KEY: 'k'.repeat(20), FILEBASE_SECRET: 's'.repeat(40), FILEBASE_BUCKET: 'bucket' };
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
-  if (String(url).startsWith('https://api.pinata.cloud/')) {
-    const file = init.body.get('file');
-    const bytes = new Uint8Array(await file.arrayBuffer());
+  const u = String(url?.url || url);
+  if (u.startsWith('https://s3.filebase.com/')) {
+    // A CAR import is keyed by the raw CIDv1 of the file, which Filebase echoes back.
     await new Promise((r) => setTimeout(r, 120));
     upstreamPins++;
-    const cid = Buffer.concat([Buffer.from([1, 0x55, 0x12, 0x20]), crypto.createHash('sha256').update(bytes).digest()]);
-    return new Response(JSON.stringify({ IpfsHash: 'b' + b32(cid) }), { status: 200 });
+    const key = new URL(u).pathname.split('/').pop();
+    const cid = init.headers?.['x-amz-meta-import'] === 'car' ? key : 'Qm' + 'x'.repeat(44);
+    return new Response(null, { status: 200, headers: { 'x-amz-meta-cid': cid } });
   }
   return realFetch(url, init);
 };
 const workerModule = (await import(`${ROOT}/worker/src/index.js`)).default;
 const driver = createMemDriver();
-const env = buildEnv(driver, { extra: { PINATA_JWT: 'dummy', FILEBASE_KEY: '', DAILY_LIMIT: '20' } });
+const env = buildEnv(driver, { extra: { ...FB, DAILY_LIMIT: '20' } });
 const server = createTacitServer({ workerModule, env, driver, ctxFactory: createCtxFactory() });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -50,7 +50,7 @@ const day = new Date().toISOString().slice(0, 10);
 const before = await env.UPLOAD_KV.get(`pin:${day}:127.0.0.1`);
 await driver.reset?.();
 const driver2 = createMemDriver();
-const env2 = buildEnv(driver2, { extra: { PINATA_JWT: 'dummy', FILEBASE_KEY: '', DAILY_LIMIT: '3' } });
+const env2 = buildEnv(driver2, { extra: { ...FB, DAILY_LIMIT: '3' } });
 const server2 = createTacitServer({ workerModule, env: env2, driver: driver2, ctxFactory: createCtxFactory() });
 await new Promise((r) => server2.listen(0, '127.0.0.1', r));
 const base2 = `http://127.0.0.1:${server2.address().port}`;

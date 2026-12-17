@@ -61,6 +61,10 @@ contract V2Handler is Test {
     uint256 public queueDone;
     bytes32 public queueHash;
     mapping(uint256 => uint256) public queuedAt;
+    /// What each queue entry escrowed (value units) and who posted it, and what the entries no block has taken hold in all.
+    mapping(uint256 => uint256) public feeAt;
+    mapping(uint256 => address) public postedBy;
+    uint256 public escrowUnits;
     uint256 public lastLanded;
     /// The time the last block named.
     uint256 public lastTime;
@@ -338,8 +342,15 @@ contract V2Handler is Test {
             bytes32 asset = flags != 0 || i % 3 == 0 ? bytes32(1 + i % 4) : keccak256(abi.encode(i));
             p = abi.encodePacked(anchor, asset, flags, new bytes(len % 300));
         }
+        // the escrow: the least the chain asks, now and then more (whole value units)
+        uint256 fee = chain.FORCE_FEE() + (len % 3) * UNIT;
+        vm.deal(sender, sender.balance + fee);
         vm.prank(sender);
-        chain.force(p);
+        chain.force{value: fee}(p);
+        came[address(0)] += fee;
+        escrowUnits += fee / UNIT;
+        feeAt[queued] = fee / UNIT;
+        postedBy[queued] = sender;
         queueHash = sha256(abi.encodePacked("tacit-v2-queue", queueHash, sha256(p)));
         queuedAt[queued] = time;
         queued += 1;
@@ -444,13 +455,20 @@ contract V2Handler is Test {
             Dep storage d = deps[taken[k]];
             d.live = false;
             pendingIn[uint256(d.asset) - 1] -= d.amount;
-            // what was paid above the shares' cost (at the counts before the block) is credited to the refund address
+            // what was paid above the shares' cost (at the counts before the block) is sent to the refund address
             uint256 ai = uint256(d.asset) - 1;
             uint256 back = d.amount - costBefore[k];
-            owed[ai][d.refund] += back * UNIT;
-            owedSum[ai] += back * UNIT;
+            left[token(ai)] += back * UNIT; // sent to the refund address as the block lands
         }
         _credit(b.exits);
+        // the escrow of the entries the block read (not those it passed over, which stays counted in the chain) is paid to its tips'
+        // address, an account that takes ETH
+        uint256 escrow;
+        for (uint256 k = queueDone + b.skip; k < b.done; ++k) {
+            escrow += feeAt[k];
+        }
+        escrowUnits -= escrow;
+        left[address(0)] += escrow * UNIT;
         inChain = b.pool;
         if (b.skip != 0) {
             uint256 run = runNow() + 1;
@@ -466,13 +484,18 @@ contract V2Handler is Test {
         assertEq(chain.lastTime(), b.t);
     }
 
-    /// Every exit in `exits` credits its address.
+    /// Every exit in `exits` is paid to its address as the block lands, or credited to a dead end for good.
     function _credit(bytes memory exits) internal {
         for (uint256 k; k < exits.length / 96; ++k) {
             (bytes32 asset, uint256 out, uint256 to) = abi.decode(_slice(exits, 96 * k, 96), (bytes32, uint256, uint256));
             uint256 a = uint256(asset) - 1;
-            owed[a][address(uint160(to))] += out * UNIT;
-            owedSum[a] += out * UNIT;
+            if (_deadEnd(address(uint160(to)))) {
+                owed[a][address(uint160(to))] += out * UNIT;
+                owedSum[a] += out * UNIT;
+            } else {
+                // paid as the block lands: the receivers are accounts that take it, so nothing is credited
+                left[token(a)] += out * UNIT;
+            }
         }
     }
 
@@ -519,7 +542,7 @@ contract V2Handler is Test {
             r[c.refunds.length] = d.refund;
             c.refunds = r;
             why = abi.encodeWithSelector(TacitBlocksV2.OverCap.selector);
-        } else if (s == 6 && queueDone < queued && judged >= queuedAt[queueDone] + FORCE_DELAY) {
+        } else if (s == 6 && time >= lastSkipped + 1 days && queueDone < queued && judged >= queuedAt[queueDone] + FORCE_DELAY) {
             (c.done, c.skip) = (queueDone, 0);
             why = abi.encodeWithSelector(TacitBlocksV2.QueueOverdue.selector);
         } else if (s == 7 && c.done > queueDone) {
@@ -736,7 +759,7 @@ contract V2Handler is Test {
         address tipTo = tk == 12 ? (tipN % 2 == 0 ? address(boxes) : deadEnds()[(tipN / 13) % 6]) : tk < 6 ? address(0) : actors[tk % actors.length];
         uint64 until = uint64(untilN % 9 == 8 ? time - 1 : time + bound(untilN, 0, 30 days));
         bytes32 body = keccak256(abi.encode("box", counter++)) & ~BODY_TOP_BITS;
-        bytes memory sig = _signed(b.key, boxes.completeDigest(b.asset, shares, amount, body, refund, tip, tipTo, until));
+        bytes memory sig = _signed(b.key, boxes.completeDigest(vm.addr(b.key), b.asset, shares, amount, body, refund, tip, tipTo, until));
         if (_deadEnd(refund) || tipTo == address(boxes) || _deadEnd(tipTo)) {
             vm.prank(caller);
             vm.expectRevert(TacitV2Boxes.DeadEnd.selector);
@@ -769,7 +792,7 @@ contract V2Handler is Test {
         deps.push(d);
         pendingIn[a] += amount;
         vm.prank(caller);
-        vm.expectRevert(TacitV2Boxes.Used.selector);
+        vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
         boxes.complete(b.asset, owner, shares, amount, body, refund, tip, tipTo, until, sig);
     }
 
@@ -785,7 +808,7 @@ contract V2Handler is Test {
         // 0 and 3: good; 1: past its time; 2: another key
         uint256 k = how % 4;
         uint64 until = uint64(k == 1 ? time - 1 : time + (how / 4) % 3 * 1 days);
-        bytes32 digest = boxes.reclaimDigest(b.asset, t, to, until);
+        bytes32 digest = boxes.reclaimDigest(vm.addr(b.key), b.asset, t, to, until);
         bytes memory sig = _signed(k == 2 ? uint256(0xBAD5) : b.key, digest);
         bytes4 refused = to == address(boxes) || _deadEnd(to)
             ? TacitV2Boxes.DeadEnd.selector
@@ -799,6 +822,12 @@ contract V2Handler is Test {
         }
         uint256 held = balanceOf(t, box);
         uint256 before = balanceOf(t, to);
+        if (held == 0) {
+            vm.prank(caller);
+            vm.expectRevert(TacitV2Boxes.Empty.selector);
+            boxes.reclaim(b.asset, owner, t, to, until, sig);
+            return;
+        }
         vm.prank(caller);
         boxes.reclaim(b.asset, owner, t, to, until, sig);
         taken[owner][digest] = true;
@@ -838,7 +867,7 @@ contract TacitBlocksV2InvariantTest is Test {
         uint256 none = type(uint256).max;
         // ETH and DAI capped (ETH low, so the cap is met), TAC and wstETH not
         uint256[4] memory caps = [uint256(50 ether), none, 1e30, none];
-        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0);
+        chain = new TacitBlocksV2(set, address(0x60F), bytes32(uint256(0x5bd)), new TurnsStub(), 600, 10 minutes, address(tac), address(dai), address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 100 * 1e10);
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(0)));
         handler = new V2Handler(chain, boxes, tac, dai, wst, address(0x60F), caps, 1_800_000_000);
         targetContract(address(handler));
@@ -860,7 +889,8 @@ contract TacitBlocksV2InvariantTest is Test {
             // nothing leaves except by withdraw and reclaim, and nothing comes in unseen
             assertEq(bal, handler.came(t) - handler.left(t), "the balance is what came in less what left");
             // the balance is exactly what the chain answers for, plus what was sent outside a deposit
-            uint256 owes = (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + handler.owedSum(a);
+            // (the ETH the queue's entries escrowed is the chain's to pay out, as the books count it)
+            uint256 owes = (chain.inChain(asset) + chain.pendingIn(asset)) * UNIT + handler.owedSum(a) + (a == 0 ? handler.escrowUnits() * UNIT : 0);
             assertEq(bal, owes + handler.extra(a), "the balance is the books");
             assertGe(bal, owes, "the balance covers what the chain answers for");
             assertEq(chain.inChain(asset), handler.inChain(a), "inChain");
@@ -888,9 +918,14 @@ contract TacitBlocksV2InvariantTest is Test {
         assertEq(chain.lastTime(), handler.lastTime(), "the last block's time");
         assertEq(chain.stuck(), handler.stuckNow(), "stuck");
         assertEq(chain.skipWait(), handler.skipWaitNow(), "the skip wait");
-        assertEq(chain.skipRun(), handler.skipRun(), "the skip run");
-        assertEq(chain.lastSkipped(), handler.lastSkipped(), "the last skip");
-        // the queue
+        assertEq(uint8(uint256(vm.load(address(chain), bytes32(uint256(3)))) >> 168), handler.skipRun(), "the skip run");
+        assertEq(uint64(uint256(vm.load(address(chain), bytes32(uint256(3)))) >> 104), handler.lastSkipped(), "the last skip");
+        // the queue, and the escrow each entry no block has taken holds
+        assertEq(chain.forcedEscrow(), handler.escrowUnits(), "the escrow");
+        for (uint256 i = chain.queueDone(); i < chain.queued(); ++i) {
+            assertEq(chain.forcedFee(i), handler.feeAt(i), "an entry's escrow");
+            assertEq(chain.forcedBy(i), handler.postedBy(i), "who posted it");
+        }
         assertEq(chain.queued(), handler.queued(), "queued");
         assertEq(chain.queueDone(), handler.queueDone(), "queue done");
         assertEq(chain.queueHash(chain.queued()), handler.queueHash(), "the queue's hash");

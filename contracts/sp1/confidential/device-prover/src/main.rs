@@ -5,7 +5,7 @@
 //   tacit-prover [serve]          GET /health, POST /prove {stdin}, GET /job?id= (its stage and an ETA while it proves),
 //                                 GET /mine, POST /mine {miner?, on} (tacit.finance/prove/ starts and pauses mining)
 //                                 GET /helpdesk, POST /helpdesk {on, api?} (lend idle time to the community help desk, helpdesk.rs)
-//                                 GET /ceremony, POST /ceremony {on} (while mining, one contribution to the Tacit Praxis ceremony, ceremony.rs)
+//                                 GET /ceremony, POST /ceremony {on} (while mining, one contribution to the Praxis phase-1 ceremony, ceremony.rs)
 //   tacit-prover prove <stdin>    one proof to <stdin>.proof.json
 //   tacit-prover check            every faster path against the code it replaces, then exit
 //   tacit-prover install          start at login and stay ready (launchd on macOS, a systemd user unit on Linux)

@@ -1,5 +1,6 @@
-import { HISTORICAL_MESSAGES, inspectStorage, decryptPrivkey, signatureResult, addressActivity } from '/recover/core.js?cb=53009598';
-import { createRecoveryUI } from '/recover/ui.js?cb=0018dc94';
+import { esploraRead } from '/esplora-route.js';
+import { HISTORICAL_MESSAGES, inspectStorage, decryptPrivkey, signatureResult, addressActivity } from '/recover/core.js?cb=82a3a417';
+import { createRecoveryUI } from '/recover/ui.js?cb=6ca48901';
 
 const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 async function signAttempt({ provider, message, protocol }) {
@@ -19,7 +20,9 @@ async function signAttempt({ provider, message, protocol }) {
   }
   const result = signatureResult(sig, 'mainnet'); sig.fill(0);
   // Keep the derived key when the explorer is down; the page offers a retry and still lets the key be revealed.
-  try { result.activity = await addressActivity(result.address); } catch (x) { result.activity = null; result.activityError = x.message; }
+  try { result.activity = await activity(result.address, 'mainnet'); } catch (x) { result.activity = null; result.activityError = x.message; }
   return result;
 }
-createRecoveryUI({ root: document.querySelector('#recover'), storage: localStorage, inspect: inspectStorage, decrypt: decryptPrivkey, activity: addressActivity, signAttempt });
+// the address is looked up through the private route, and not in the open when the road fails
+const activity = (address, network) => addressActivity(address, network, fetch, esploraRead);
+createRecoveryUI({ root: document.querySelector('#recover'), storage: localStorage, inspect: inspectStorage, decrypt: decryptPrivkey, activity, signAttempt });

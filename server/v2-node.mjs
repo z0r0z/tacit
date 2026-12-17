@@ -11,9 +11,12 @@ import { clientIpFrom } from './harness.mjs';
 
 export const V2_CARRIED = [
   ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/],
-  ['GET', /^\/v2\/(receipt|address|register)\/[\w:.-]{1,160}$/],
+  // an id starts with a letter or a digit: `.` and `..` are dot segments, which the forwarded address would resolve away (`/receipt/..` is the node's `/`)
+  ['GET', /^\/v2\/(receipt|address|register)\/\w[\w:.-]{0,159}$/],
   ['POST', /^\/v2\/(spend|forced|address|register)$/],
 ];
+// the same calls for the node of the Starfish beta, served under /v2-beta/ (V2_BETA_NODE_URL names it); /v2/ stays the alpha's
+export const V2_BETA_CARRIED = V2_CARRIED.map(([m, re]) => [m, new RegExp(re.source.replace('v2', 'v2-beta'))]);
 export const V2_CLIENT_HEADER = 'x-tacit-v2-client';
 const BODY_MAX = 1 << 20;   // the node's own limit on a body
 const json = (res, code, body) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
@@ -31,13 +34,14 @@ export function peerBases(list) {
   return out;
 }
 
-export function makeV2NodeProxy({ url, env = {}, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
+export function makeV2NodeProxy({ url, env = {}, prefix = '/v2', carried = prefix === '/v2-beta' ? V2_BETA_CARRIED : V2_CARRIED, fetchImpl = (u, i) => fetch(u, i), timeoutMs = 60_000, peers = peerBases(env.V2_PEER_NODES), peerTimeoutMs = 15_000 }) {
   const base = String(url || '').trim().replace(/\/+$/, '');
   if (!base) return null;
   return async (nodeReq, nodeRes) => {
     const method = String(nodeReq.method || 'GET').toUpperCase();
     const [path, query = ''] = String(nodeReq.url).split(/\?(.*)/s);
-    if (!V2_CARRIED.some(([m, re]) => m === method && re.test(path))) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a v2 node call' }); }
+    // what is forwarded is what was allowed: no dot segment (the address would resolve it away) and no fragment, whatever the list says
+    if (!carried.some(([m, re]) => m === method && re.test(path)) || path.split('/').some((x) => x === '.' || x === '..') || query.includes('#')) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a v2 node call' }); }
     let body;
     if (method === 'POST') {
       const chunks = []; let n = 0;
@@ -45,7 +49,7 @@ export function makeV2NodeProxy({ url, env = {}, fetchImpl = (u, i) => fetch(u, 
       body = Buffer.concat(chunks);
     }
     try {
-      const r = await fetchImpl(`${base}${path.slice(3)}${query ? `?${query}` : ''}`, {
+      const r = await fetchImpl(`${base}${path.slice(prefix.length)}${query ? `?${query}` : ''}`, {
         method, body, signal: AbortSignal.timeout(timeoutMs),
         headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}), [V2_CLIENT_HEADER]: clientIpFrom(nodeReq, env).replace(/\/64$/, ''), ...(env.TACIT_NODE_PROXY_SECRET ? { 'x-tacit-proxy': env.TACIT_NODE_PROXY_SECRET } : {}) },
       });
@@ -53,7 +57,7 @@ export function makeV2NodeProxy({ url, env = {}, fetchImpl = (u, i) => fetch(u, 
       nodeRes.writeHead(r.status, { 'Access-Control-Allow-Origin': '*', 'Content-Type': r.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store' });
       nodeRes.end(answer);
       // a spend the node took is handed on to the peers, after the caller has its answer; what a peer says changes nothing, and the proxy's secret is never sent to one
-      if (method === 'POST' && path === '/v2/spend' && r.status >= 200 && r.status < 300) {
+      if (method === 'POST' && path === `${prefix}/spend` && r.status >= 200 && r.status < 300) {
         const client = clientIpFrom(nodeReq, env).replace(/\/64$/, '');
         for (const peer of peers) fetchImpl(`${peer}/spend`, { method: 'POST', body, signal: AbortSignal.timeout(peerTimeoutMs), headers: { accept: 'application/json', 'content-type': 'application/json', [V2_CLIENT_HEADER]: client } }).then((x) => x.arrayBuffer(), () => {}).catch(() => {});
       }

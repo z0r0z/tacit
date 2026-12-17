@@ -6,9 +6,9 @@
 // address from `n` and checks `ns` against that pool address, so a record that was swapped, copied from another name or
 // made up names no address and pays no one. Nothing here sends anything.
 
-import { poolKeysOf } from '/tacit-address.js?cb=00000000';
-import { receiveBoxAddress, RECEIVE_FEE_BPS, EVM_POOL_ROUTER } from '/evm-pool-gateway.js?cb=00000000';
-import { hex64, boxDigest, signBox, boxSigOk } from '/box-record.js?cb=00000000';
+import { poolKeysOf } from '/tacit-address.js?cb=786af95b';
+import { receiveBoxAddress, RECEIVE_FEE_BPS, EVM_POOL_ROUTER } from '/evm-pool-gateway.js?cb=460629cc';
+import { hex64, boxDigest, signBox, boxSigOk } from '/box-record.js?cb=c66c8473';
 
 // The signature itself (what is signed, how it is made and checked) lives in box-record.js, which the Pay page's payment links share.
 export { boxDigest, signBox, boxSigOk };

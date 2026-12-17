@@ -74,7 +74,9 @@ await test('through the real server: at soft a growth write is a 503 with Retry-
   globalThis.caches = createCacheStorage({ maxBytes: 4 * 1024 * 1024 });
   const { buildEnv, createCtxFactory, createTacitServer } = await import('../server/harness.mjs');
   const driver = createMemDriver(); let size = 1 * GB; driver.databaseSize = async () => size;
-  const env = { ...buildEnv(driver), DISK_SOFT_BYTES: String(20 * GB), DISK_HARD_BYTES: String(23.5 * GB), DISK_CHECK_MS: '0' };
+  const BOX = 'box-token-0123456789abcdef', PROVER = 'prover-token-0123456789abcdef', GOV = 'gov-exec-token-0123456789';
+  const env = { ...buildEnv(driver), DISK_SOFT_BYTES: String(20 * GB), DISK_HARD_BYTES: String(23.5 * GB), DISK_CHECK_MS: '0',
+    CONFIDENTIAL_BOX_TOKEN: BOX, GOV_EXEC_TOKEN: GOV, PROVER_WORKER_TOKENS: `house:${PROVER}:public`, NUDGER_SECRET: 'short' };
   const seen = [];
   const worker = { fetch: async (req) => { seen.push(`${req.method} ${new URL(req.url).pathname}`); return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } }); } };
   const server = createTacitServer({ workerModule: worker, env, driver, ctxFactory: createCtxFactory() });
@@ -86,13 +88,24 @@ await test('through the real server: at soft a growth write is a 503 with Retry-
   const refused = await post('/zombi/support');
   assert.equal(refused.status, 503); assert.equal(refused.headers.get('retry-after'), '300'); assert.match((await refused.json()).error, /not taking new writes/);
   assert.equal((await post('/bridge/recover')).status, 200, 'a recovery still goes through');
-  assert.equal((await post('/zombi/support', { authorization: 'Bearer box' })).status, 200, 'an authorised write goes through');
+  // a header is not a credential: anything that is not one of our secrets is anonymous, whatever it says
+  for (const junk of ['Bearer box', 'x', 'Basic YTpi', 'Bearer ', 'Bearer ' + 'a'.repeat(BOX.length), 'Bearer ' + BOX.slice(0, -1) + 'X', 'Bearer ' + BOX + 'x', BOX, 'bearer ' + BOX, 'Bearer short']) {
+    assert.equal((await post('/zombi/support', { authorization: junk })).status, 503, `'${junk.slice(0, 30)}' is not a credential`);
+  }
+  // a secret shorter than the worker accepts (16) never counts, even when the caller shows it exactly
+  assert.equal((await post('/zombi/support', { authorization: 'Bearer short' })).status, 503);
+  // ours: the box token, a prover worker's token, the proposal executor's
+  for (const [who, tok] of [['the box', BOX], ['a prover worker', PROVER], ['the proposal executor', GOV]]) {
+    assert.equal((await post('/zombi/support', { authorization: 'Bearer ' + tok })).status, 200, `${who} goes through`);
+  }
   assert.equal((await fetch(base + '/zombi/supporters')).status, 200, 'a read goes through');
-  assert.equal(seen.filter((s) => s === 'POST /zombi/support').length, 2, 'the refused one never reached the worker (one before, one authorised)');
+  assert.equal(seen.filter((s) => s === 'POST /zombi/support').length, 4, 'the refused ones never reached the worker (one before, three with a credential)');
   const hz = await (await fetch(base + '/healthz')).json();
   assert.equal(hz.disk.state, 'soft'); assert.equal(hz.disk.gb, 21); assert.equal(hz.disk.softGb, 20);
   size = 24 * GB; await server.diskGuard.look();
   assert.equal((await post('/something/new')).status, 503, 'at hard any other write is refused'); assert.equal((await post('/confidential/cancel')).status, 200);
+  assert.equal((await post('/something/new', { authorization: 'Bearer junk' })).status, 503, 'and a header that is not a credential does not lift it');
+  assert.equal((await post('/something/new', { authorization: 'Bearer ' + BOX })).status, 200, 'a credential does');
   size = 2 * GB; await server.diskGuard.look();
   assert.equal((await post('/zombi/support')).status, 200, 'and it recovers when the size goes down');
   server.diskGuard.stop();

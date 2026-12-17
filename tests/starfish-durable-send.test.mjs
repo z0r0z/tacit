@@ -177,6 +177,46 @@ if (process.argv[2] === 'worker') {
     assert.equal(sends, 0);
   });
 
+  test('beta announcements wait for recovery and still respect a held block', async () => {
+    const source = readFileSync(new URL('../starfish-leader/leader.mjs', import.meta.url), 'utf8');
+    const lock = source.slice(source.indexOf('let txLock ='), source.indexOf('// (a call not mined is no longer silent'));
+    const announce = source.slice(source.indexOf('const announceOut ='), source.indexOf('let announcing ='));
+    const sends = [];
+    let pending = true;
+    const context = {
+      recoverTransaction: async () => { if (pending) throw new Error('journal unresolved'); },
+      rpc: {}, transactions: {}, chainId: 1, me: from, held: null, env: {}, ANNOUNCER: to, KEY: key,
+      sendTx: async (...args) => { sends.push(args); return { hash: 'accepted' }; },
+    };
+    const submit = runInNewContext(lock + announce + '; announceOut', context);
+    await assert.rejects(submit(data), /journal unresolved/);
+    pending = false;
+    context.held = {};
+    await assert.rejects(submit(data), /waiting to land/);
+    assert.equal(sends.length, 0);
+    context.held = null;
+    assert.equal(await submit(data), 'accepted');
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0][4].wait, false);
+    assert.equal(sends[0][4].tend, true);
+  });
+
+  test('unresolved journals preserve held retries while ordinary beta failures count', () => {
+    const source = readFileSync(new URL('../starfish-leader/leader.mjs', import.meta.url), 'utf8');
+    const start = source.indexOf('function heldFailed(');
+    const body = source.slice(start, source.indexOf('\n}', start) + 2);
+    const fail = runInNewContext(body + '; heldFailed', { log() {}, said: String, HELD_TRIES: 3 });
+    const h = { failed: 0, progress: { pending: {} } };
+    fail(h, 'settlement', new Error('waiting'));
+    fail(h, 'landing', { transactionPending: true });
+    fail(h, 'landing', { transactionJournal: true });
+    assert.equal(h.failed, 0);
+    delete h.progress.pending;
+    fail(h, 'settlement', new Error('reverted'));
+    fail(h, 'landing', { nonceTaken: true });
+    assert.equal(h.failed, 2);
+  });
+
   for (const rejectReplacement of [false, true]) test(`background tending checkpoints replacements: reject=${rejectReplacement}`, { timeout: 3000 }, async () => {
     const saved = [], broadcast = [];
     let finish;
@@ -209,32 +249,48 @@ if (process.argv[2] === 'worker') {
     assert.ok(broadcast.every(raw => nonceOf(raw) === 0));
   });
 
-  // The V1 leader shares this key: a node holding its call at our nonce answers "replacement transaction underpriced" and rpc.send moves to the next nonce.
-  const takenFirst = (saved) => {
-    let pending = 0, rejected = false; const broadcast = [];
-    const rpc = { call: async (m, p) => {
-      if (m === 'eth_getTransactionCount') return '0x' + pending.toString(16);
-      if (m === 'eth_sendRawTransaction') {
-        assert.ok(saved.includes(p[0]), 'broadcast before checkpoint');
-        if (!rejected) { rejected = true; pending = 1; throw new Error('replacement transaction underpriced'); }
-        broadcast.push(p[0]); return hashOf(p[0]);
+  // Beta returns an initial underpriced error to the caller. An RPC refusal
+  // cannot establish whether another endpoint already accepted these bytes.
+  test('beta sender propagates underpriced without selecting a new nonce', async () => {
+    const saved = [], broadcasts = [];
+    let counts = 0;
+    const rpc = { call: async (method, params) => {
+      if (method === 'eth_getTransactionCount') return counts++ ? '0x1' : '0x0';
+      if (method === 'eth_sendRawTransaction') {
+        broadcasts.push(params[0]);
+        throw new Error('replacement transaction underpriced');
       }
-      if (m === 'eth_getTransactionReceipt') return receipt(p[0]);
-      throw new Error('unexpected ' + m);
+      throw new Error('unexpected ' + method);
     } };
-    return { rpc, broadcast };
-  };
-  test('a call moved to the next nonce after underpriced is checkpointed before it is sent', async () => {
-    const saved = [], nonces = [], { rpc, broadcast } = takenFirst(saved);
-    const r = await send(rpc, key, to, data, { ...options, giveUpWhenNonceTaken: true, beforeBroadcast: tx => { saved.push(tx.raw); nonces.push(tx.nonce); } });
-    assert.deepEqual(nonces, ['0', '1']);
-    assert.equal(broadcast.length, 1); assert.equal(nonceOf(broadcast[0]), 1); assert.equal(r.transactionHash, hashOf(broadcast[0]));
+    await assert.rejects(send(rpc, key, to, data, { ...options, giveUpWhenNonceTaken: true,
+      beforeBroadcast: tx => saved.push(tx.raw) }), /underpriced/);
+    assert.equal(counts, 1);
+    assert.equal(saved.length, 1);
+    assert.deepEqual(broadcasts, saved);
   });
-  test('journaled send never broadcasts at a new nonce after underpriced', async () => fixture(async f => {
-    const saved = [], { rpc, broadcast } = takenFirst(saved), store = { load: () => f.store.load(), save: j => { f.store.save(j); saved.push(...j.attempts.map(a => a.raw)); } };
-    await assert.rejects(sendDurable(rpc, key, to, data, { ...options, store, intent: 'land:1', giveUpWhenNonceTaken: true }), e => e.transactionJournal && /replacement changed nonce/.test(e.message));
-    assert.equal(broadcast.length, 0);
-    const j = f.store.load(); assert.equal(j.nonce, '0'); assert.equal(j.attempts.length, 1);
+  for (const consumed of [false, true]) test('underpriced keeps the original journal, consumed=' + consumed, async () => fixture(async f => {
+    const attempts = [], snapshots = [];
+    let mined = false;
+    const rpc = { call: async (method, params) => {
+      if (method === 'eth_getTransactionCount') return params[1] === 'latest' && !consumed ? '0x0' : attempts.length ? '0x1' : '0x0';
+      if (method === 'eth_getTransactionReceipt') return mined ? receipt(params[0]) : null;
+      if (method === 'eth_sendRawTransaction') {
+        attempts.push(params[0]);
+        snapshots.push(f.store.load()?.attempts.at(-1)?.raw);
+        throw new Error('replacement transaction underpriced');
+      }
+      throw new Error('unexpected ' + method);
+    } };
+    const go = () => sendDurable(rpc, key, to, data, { ...options, store: f.store, intent: 'land:1', giveUpWhenNonceTaken: true });
+    await assert.rejects(go(), e => e.transactionPending === true);
+    const journal = f.store.load();
+    assert.equal(journal.nonce, '0');
+    assert.equal(journal.attempts.length, 1);
+    assert.equal(nonceOf(attempts[0]), 0);
+    mined = true;
+    assert.equal((await go()).transactionHash, hashOf(attempts[0]));
+    assert.deepEqual(attempts, Array(consumed ? 1 : 2).fill(journal.attempts[0].raw));
+    assert.deepEqual(snapshots, attempts);
   }));
   test('a revert found only during recovery is a revert, not a taken nonce', async () => fixture(async f => {
     // The sender sees the count pass our nonce with no receipt and gives up as nonceTaken; recovery then reads our own reverted receipt.

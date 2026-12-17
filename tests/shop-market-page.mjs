@@ -50,17 +50,22 @@ try {
   page.on('pageerror', (e) => errs.push(e.message)); if (process.env.DEBUG) page.on('console', (m) => console.log('console:', m.text().slice(0, 200)));
   await page.goto(`${BASE}/shop/#cards`, { waitUntil: 'commit' });
   await page.waitForSelector('#cards li.card[data-id]', { timeout: 60000 });
-  await page.waitForSelector('#cards .mk-tab', { timeout: 20000 });
+  await page.waitForSelector('#cards .mk-line', { timeout: 20000 });
   const text = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
   const shot = async (name) => { if (SHOTS) await page.locator(name === 'card' ? '.cm' : '#cards .mk-host').first().screenshot({ path: `${SHOTS}/${name}-${TAG}.png`, animations: 'disabled' }).catch(() => {}); };
 
-  // ---- all collections: a row each, dashes for the empty ones ----
+  // ---- all collections: one quiet line of what sold, the breakdown shut, and a row only for a collection that sold ----
+  const line = await text('#cards .mk-line');
+  ok(/46 sold in the last 24 h/.test(line) && /1,?0?\d*\.?\d* TAC/.test(line) && /traded/.test(line), `the headline leads with what sold: ${line}`);
+  ok(!/No sales yet/.test(await text('#cards .mk-host')), 'no sentence about what has not sold');
+  ok(await page.locator('#cards .mk-fold').evaluate((d) => !d.open), 'the breakdown starts shut');
+  await page.click('#cards .mk-fold > summary');
+  await page.waitForSelector('#cards .mk-tab', { state: 'visible', timeout: 5000 });
   const rows = await page.locator('#cards .mk-tab tbody tr').allInnerTexts();
-  ok(rows.length === 6, `one row for each of the six collections (${rows.length})`);
-  const z = rows.find((r) => /Project Zombi/.test(r)).replace(/\s+/g, ' '), m = rows.find((r) => /Milady/.test(r)).replace(/\s+/g, ' ');
+  ok(rows.length === 2, `a row for each collection that sold, and none for the four that did not (${rows.length})`);
+  const z = rows.find((r) => /Project Zombi/.test(r)).replace(/\s+/g, ' ');
   ok(/12\.97 TAC/.test(z) && /0\.004 ETH/.test(z) && /\b49\b/.test(z) && /42/.test(z) && /890\.96 TAC/.test(z), `Zombi row: floor, ETH floor, listed, 24 h sales and volume (${z})`);
-  ok(/–/.test(m) && /No sales yet/.test(m) && !/\b0 TAC|\b0\b.*TAC/.test(m), `Milady row: a dash for the floor, "No sales yet", no invented zero (${m})`);
-  ok(/49 \+ 17|66 listed|listed/.test(await text('#cards .mk-h')) && /46 sales in 24 h/.test(await text('#cards .mk-h')), `the header adds counts across collections: ${await text('#cards .mk-h')}`);
+  ok(!rows.some((r) => /Milady|AEON|FACE|Vanity/.test(r)), 'Milady, AEON, FACE and Vanity have no row');
   ok(await page.locator('#cards .mk-plot').count() === 0, 'no chart for all collections together');
   await shot('all');
 
@@ -125,7 +130,7 @@ try {
   await page.click('#cards [data-kind="milady"]');
   await page.waitForFunction(() => /builds up/.test(document.querySelector('#cards .mk-chart')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
   const e = await text('#cards .mk');
-  ok(/Floor\s+– TAC\s+– ETH/.test(e) && /Last sale No sales yet/.test(e) && /24 h No sales yet/.test(e) && /7 d No sales yet/.test(e), `Milady: dashes and "No sales yet" (${e.slice(0, 160)})`);
+  ok(/Floor\s+– TAC\s+– ETH/.test(e) && !/\bsales?\b/i.test(e) && !/\b24 h\b/.test(e), `Milady: dashes for the floor, nothing about sales that did not happen (${e.slice(0, 160)})`);
   ok(/builds up hour by hour/.test(await text('#cards .mk-chart')), 'a history that is not there yet says it builds up hour by hour (503)');
   ok(await page.locator('#cards .mk-plot').count() === 0, 'and draws no chart');
   await shot('milady');

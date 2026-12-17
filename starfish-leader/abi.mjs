@@ -120,6 +120,14 @@ export function eventArgs(contract, name, log) {
   return out;
 }
 
+/// A contract's constructor as `cast abi-encode` takes it, from the ABI file: 'constructor(address[],address,...)'. The deploy tools and the anvil test build their constructor
+/// arguments by hand, and take the types from here so a new constructor argument is found by a failing length check, not by a deploy that reverts.
+export function constructorSignature(contract = 'TacitBlocksV2') {
+  const c = ABI[contract]?.find((x) => x.type === 'constructor');
+  if (!c) throw new Error(`abi: ${contract} has no constructor`);
+  return `constructor(${c.inputs.map(canonical).join(',')})`;
+}
+
 /// The name of the custom error a revert's data carries, from any of the contracts' ABIs (null when it is none of theirs).
 export function errorName(data) {
   const sel = String(data || '').toLowerCase().slice(0, 10);
@@ -178,14 +186,16 @@ export function landCalldata(publicValues, proofs, l) {
 /// Why `land` would refuse a block mined at `at` (seconds) and sent by `from`, for whose turn it is, its time (word 12) or the queue it reaches
 /// (word 10), and the entries it passes over unread (word 12's first four bytes), as the contract judges them; null when none of these would. `c`
 /// is what the contract holds and reads then: { lastLanded, lastTime, queueDone, queued, queuedAt(i), lead (TURNS.turn()), window, forceDelay,
-/// maxForced, overdueSlack, timeWindow, skipAfter }, times in seconds.
+/// maxForced, overdueSlack, timeWindow, skipAfter, openUntil }, times in seconds. No entry is owed before `openUntil` (a day after the last pass-over;
+/// absent or 0, every one is).
 export function landRefusal(publicValues, c, at, from) {
   // a frozen chain (its exodus, `freeze`) lands nothing ever again
   if (c.frozen) return 'the chain is frozen for its exodus';
   const w12 = BigInt(wordOf(publicValues, 12)), t = Number(w12 & 0xffffffffffffffffn), done = Number(BigInt(wordOf(publicValues, 10)));
   // in the leader's window, anyone may land while the oldest queued entry has waited FORCE_DELAY + WINDOW, and only a block that reaches past it
   const inWindow = at < c.lastLanded + c.window;
-  const backlog = inWindow && c.queueDone < c.queued && at >= c.queuedAt(c.queueDone) + c.forceDelay + c.window;
+  const owed = at >= (c.openUntil || 0);
+  const backlog = inWindow && owed && c.queueDone < c.queued && at >= c.queuedAt(c.queueDone) + c.forceDelay + c.window;
   if (inWindow && !backlog && BigInt(c.lead) !== 0n && String(c.lead).toLowerCase() !== String(from).toLowerCase()) return 'another leader\'s turn';
   if (at < t || at > t + c.timeWindow || t < c.lastTime) return 'its time, which must lie within TIME_WINDOW before the landing and not before the last block\'s';
   if (done < c.queueDone || done > c.queued) return 'where it leaves the queue';
@@ -198,7 +208,7 @@ export function landRefusal(publicValues, c, at, from) {
   if (wordOf(publicValues, 17) !== String(c.caps).toLowerCase()) return 'the caps it names, which must be those in force at its time';
   // an entry is overdue once it has waited FORCE_DELAY by the block's time or by the clock less OVERDUE_SLACK
   const judged = at > t + c.overdueSlack ? at - c.overdueSlack : t;
-  const overdue = done < c.queued && judged >= c.queuedAt(done) + c.forceDelay && done - c.queueDone - skip < c.maxForced;
+  const overdue = owed && done < c.queued && judged >= c.queuedAt(done) + c.forceDelay && done - c.queueDone - skip < c.maxForced;
   if (overdue || (backlog && done === c.queueDone)) return 'a queue entry overdue by then that it does not reach';
   return null;
 }

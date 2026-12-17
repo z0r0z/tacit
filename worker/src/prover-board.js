@@ -36,6 +36,7 @@ export const PROVER_BOARD = Object.freeze({
   // Programs whose input is kept under its own key (pb:stdin:<id>) and read only for the claim that proves it, not on every read of the job.
   keptInput: Object.freeze(['btc-state']),
   keepMs: 60 * 60_000,                                 // a finished or cancelled job stays readable this long
+  doneMs: 60_000,                                      // PROVER_BOARD_DONE_MS: a finished job's record is kept in memory this long after it is read (0: every read goes to storage)
   maxPending: 64,                                      // jobs waiting or being proved, together: a post past this is refused (the relay then goes to the network, minutes slower)
   // The list also holds the jobs that finished in the last keepMs, and every call reads the whole list; so it has a ceiling of its own, well past what a busy hour adds to it.
   // (Counting those finished jobs toward maxPending turned a board with nothing waiting into a full one once an hour's proofs reached 64.)
@@ -116,6 +117,12 @@ export const PROVER_BOARD = Object.freeze({
   // A batch's first machine, once its turn has run out and the batch has gone on to the next, may still answer: its proof is taken while the batch is open, as any sound proof is
   // (0: refused, as before). PROVER_BOARD_TURN_LATE
   turnLate: 1,
+  // A machine whose claim was answered but never heard the answer (a gateway error on the way back) is offered the same job again when it asks again: only a
+  // Bitcoin turn it has not checked in on or a block drawn for it, only under its address from the place that claimed it, no sooner than rehandGapMs after it
+  // was last handed over, within rehandWindowMs of the claim and rehandMax times at most. Nothing about the claim changes: the same start, the same lease, the same lapse if it goes unanswered.
+  rehandMax: 5,
+  rehandGapMs: 8_000,
+  rehandWindowMs: 5 * 60_000,
   // Community machines get first pick of public work: while one that proves a job's program is ready (asked lately, racing nothing else) or
   // is already racing the job, Tacit's own workers leave the job for this long after it was posted, then take it as before (a press keeps a
   // bound on its wait: Tacit's GPU still proves it if no community proof has come by then). Private work is never held.
@@ -160,6 +167,7 @@ export function proverBoardConfig(env = {}) {
     turnLate: n(env.PROVER_BOARD_TURN_LATE, PROVER_BOARD.turnLate) === 0 ? 0 : 1,
     turnHardCapMs: n(env.PROVER_BOARD_TURN_CAP_MS, PROVER_BOARD.turnHardCapMs, 60_000),
     communityViewMs: n(env.PROVER_BOARD_VIEW_MS, PROVER_BOARD.communityViewMs),
+    doneMs: n(env.PROVER_BOARD_DONE_MS, PROVER_BOARD.doneMs),
   });
 }
 const DAY_MS = 86_400_000;
@@ -256,18 +264,36 @@ const makeLock = makeBoardLock;
 // points; without the trouble record no place waits behind the others for a turn that went wrong).
 // What a board keeps in memory beside its storage: a count of changes to jobs, the last look at the open jobs, the community machines' sightings
 // not yet written, and the names of machines it has seen. buildProverBoard makes a board for every request, so this is kept per storage, as the lock is.
-export const newBoardMemory = () => ({ epoch: 0, view: null, presence: new Map(), known: new Set(), flushedAt: 0, pending: null,
+export const newBoardMemory = () => ({ epoch: 0, view: null, presence: new Map(), known: new Set(), flushedAt: 0, pending: null, done: new Map(), doneStats: { hits: 0, reads: 0 },
   asks: { fast: 0, rechecked: 0, first: 0, stale: 0, maybe: { open: 0, turn: 0, draw: 0 } } });
 
 // The storage with its writes to jobs and to the pending list counted in `mem.epoch`: a look at the open jobs is out of date once the count has moved.
 // The pending list written again as it was last written changes nothing, and is not counted.
-function counted(raw, mem) {
+// And with the records of finished jobs kept in memory for `doneMs` after they are read. A job that has proved, failed, expired or been cancelled is only read again until it
+// leaves the list an hour later, yet every pass over the list read every one of them (an hour of proofs is dozens of records, on every community ask that is not answered from
+// the last look). A write or a delete of a job forgets its record here, a read gives a copy (a pass changes the records it holds in place), and only a record that is over is kept:
+// a queued or claimed job is always read from storage. The store is written only by this board, and `doneMs` bounds how long a record that another process wrote could be missed.
+const DONE_MAX = 2000;
+function counted(raw, mem, doneMs = 0, clock = Date.now) {
   const s = { ...raw };
-  for (const name of ['putJob', 'deleteJob']) if (raw[name]) s[name] = (...args) => { mem.epoch++; return raw[name](...args); };
+  for (const name of ['putJob', 'deleteJob']) if (raw[name]) s[name] = (id, ...args) => { mem.epoch++; mem.done.delete(String(id)); return raw[name](id, ...args); };
   if (raw.putPending) s.putPending = (ids) => {
     const text = JSON.stringify(ids);
     if (text !== mem.pending) { mem.epoch++; mem.pending = text; }
     return raw.putPending(ids);
+  };
+  if (doneMs > 0 && raw.getJob) s.getJob = async (id) => {
+    const k = String(id), held = mem.done.get(k), t = clock();
+    if (held && t - held.at < doneMs) { mem.doneStats.hits++; return JSON.parse(held.text); }
+    mem.doneStats.reads++;
+    const e0 = mem.epoch;
+    const j = await raw.getJob(id);
+    // kept only when it is over, and only if no write to a job has come in while it was being read
+    if (j && !['queued', 'claimed'].includes(j.status) && mem.epoch === e0) {
+      mem.done.delete(k); mem.done.set(k, { text: JSON.stringify(j), at: t });
+      while (mem.done.size > DONE_MAX) mem.done.delete(mem.done.keys().next().value);
+    }
+    return j;
   };
   return s;
 }
@@ -275,8 +301,8 @@ function counted(raw, mem) {
 export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = PROVER_BOARD } = {}) {
   if (!raw) throw new Error('prover-board: storage is required');
   const mem = memory || newBoardMemory();
-  const storage = counted(raw, mem);
   const clock = now || (() => Date.now());
+  const storage = counted(raw, mem, cfg.doneMs ?? PROVER_BOARD.doneMs, clock);
   const pay = { pointsPerProof: cfg.pointsPerProof ?? PROVER_BOARD.pointsPerProof, proofsPerMinerDay: cfg.proofsPerMinerDay ?? PROVER_BOARD.proofsPerMinerDay,
     pointsByProgram: cfg.pointsByProgram ?? PROVER_BOARD.pointsByProgram };
   const pointsFor = (program) => pay.pointsByProgram[program] ?? pay.pointsPerProof;
@@ -446,7 +472,10 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
       const c = (j.race || []).find((x) => x.worker === worker);
       if (!c) return { ok: false, error: 'no such candidate' };
       j.race = j.race.filter((x) => x !== c);
+      // the drawn machine's answer, kept by its public values when it was neither taken nor refused (the check could not say): see noteMissed below
+      if (ok !== true && ok !== false && c.worker === j.drawPick) j.drawPickAnswer = { publicValues: c.publicValues, at: c.at };
       if (ok === true && ['queued', 'claimed'].includes(j.status)) {
+        const drawnSaid = j.race.find((x) => x.worker === j.drawPick) || j.drawPickAnswer;
         j.status = 'proved'; j.worker = c.worker; j.publicValues = c.publicValues; j.proof = c.proof; j.race = []; j.racers = []; await end(j);
         if (!j.claimedAt) j.claimedAt = c.at;
         await storage.putJob(j.id, j);
@@ -456,7 +485,9 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
           // the whole wait: from the posting for the machine drawn (or when nothing was drawn), from the opening to the race for any other
           const start = j.drawPick === c.worker || !j.drawOpenAt ? j.postedAt : j.drawOpenAt;
           await noteBlock(c.worker, c.secs, start && c.at > start ? (c.at - start) / 1000 : null);
-          if (j.drawPick && j.drawPick !== c.worker && j.postedAt && c.at > j.postedAt) await noteMissed(j.drawPick, (c.at - j.postedAt) / 1000);
+          // not counted against a drawn machine that had already answered with the public values that landed, and was not refused
+          const hadIt = drawnSaid && drawnSaid.publicValues === c.publicValues && drawnSaid.at <= c.at;
+          if (j.drawPick && j.drawPick !== c.worker && !hadIt && j.postedAt && c.at > j.postedAt) await noteMissed(j.drawPick, (c.at - j.postedAt) / 1000);
         }
         await credit(c.worker, j.program || 'confidential');
         return { ok: true, status: 'proved' };
@@ -651,13 +682,25 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
   // The part of an open job the first checks of a community ask read, kept by a look at the open jobs.
   const lookAt = (j) => ({ class: j.class, program: j.program, sealed: !!j.sealed, input: !!(j.stdin || j.stdinKept), raced: (j.raced || []).slice(),
     racers: (j.racers || []).slice(), racedAt: { ...(j.racedAt || {}) }, racerLease: { ...(j.racerLease || {}) }, racedBy: { ...(j.racedBy || {}) },
+    beatN: { ...(j.beatN || {}) }, rehand: { ...(j.rehand || {}) },
     held: drawHeld(j), postedAt: j.postedAt || 0, drawPick: j.drawPick || null, drawn: j.drawn || null, candidates: (j.race || []).map((c) => c.worker) });
+  // Whether this open job is one the machine already holds and may be handed again, its first answer perhaps lost (see rehandMax). Read from a job or a look at one.
+  function owedTo(j, worker, races) {
+    const name = worker.name, place = (j.racedBy || {})[name];
+    if (j.class !== 'public' || j.sealed || !races.includes(j.program || 'confidential') || !(j.input || j.stdin || j.stdinKept)) return false;
+    if (place == null || place !== worker.client || !liveRacers(j).includes(name) || (j.racerLease || {})[name] == null) return false;
+    if (PROVER_BOARD.turnPrograms.includes(j.program) ? (j.beatN || {})[name] !== undefined : j.drawn !== name) return false;
+    if (clock() - ((j.racedAt || {})[name] || 0) > PROVER_BOARD.rehandWindowMs) return false;
+    const had = (j.rehand || {})[name];
+    return (had ? had.n : 0) < PROVER_BOARD.rehandMax && clock() - (had ? had.at : (j.racedAt || {})[name] || 0) >= PROVER_BOARD.rehandGapMs;
+  }
   // A look is good while no job has changed since it was made, it is at most viewMs old (jobs written by another process are read within that), and no open
   // job has reached its deadline or the end of its claim, and no finished job is due to leave the list (the sweep an ask makes first would end, open or drop it).
   const lookIsFresh = (v) => !!v && v.epoch === mem.epoch && clock() >= v.at && clock() - v.at < viewMs && clock() <= v.until;
   // Whether the look shows no job this machine could race: the conditions an ask tries first, read from the look. Any job it cannot rule out goes to the full ask.
   function nothingToRace(v, worker, races) {
     const here = (j) => liveRacers(j).includes(worker.name) && placeOf(j, worker.name, worker.client) === worker.client;
+    if (v.open.some((j) => owedTo(j, worker, races))) return false;
     if (v.open.filter(here).length >= PROVER_BOARD.communityOpen) return true;
     const t = clock();
     for (const j of v.open) {
@@ -728,6 +771,15 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
         mem.view = { epoch, at: clock(), until: Math.min(until, retainAt), open: looks };
       }
       const here = (j) => liveRacers(j).includes(worker.name) && placeOf(j, worker.name, worker.client) === worker.client;
+      const owed = open.find((j) => owedTo(j, worker, races));
+      if (owed) {
+        const n = ((owed.rehand || {})[worker.name]?.n || 0) + 1;
+        owed.rehand = { ...(owed.rehand || {}), [worker.name]: { n, at: clock() } };
+        await storage.putJob(owed.id, owed);
+        const lease = owed.racerLease[worker.name];
+        return { jobId: owed.id, class: owed.class, program: owed.program, mode: 'groth16', stdin: await inputOf(owed), sealed: null, cycleLimit: owed.cycleLimit, gasLimit: owed.gasLimit,
+          deadline: owed.deadline, leaseUntil: Math.min(owed.deadline * 1000, owed.racedAt[worker.name] + lease), label: owed.label, race: true, beatMs: Math.max(1000, Math.floor(lease / 3)) };
+      }
       if (open.filter(here).length >= PROVER_BOARD.communityOpen) return null;
       let ws = null, trouble = null;
       for (const j of open) {
@@ -1000,7 +1052,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     const pct = (xs, p) => (xs.length ? Math.round([...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]) : null);
     const recent = { n: waits.length, waitP50: pct(waits, 0.5), waitP90: pct(waits, 0.9), proveP50: pct(proves, 0.5), proveP90: pct(proves, 0.9) };
     return { ...counts, recent, workers: list, lease: PROVER_BOARD.leaseMs / 1000, pay: { pointsPerProof: pay.pointsPerProof, pointsByProgram: pay.pointsByProgram },
-      asks: { ...mem.asks, maybe: { ...mem.asks.maybe } } };
+      asks: { ...mem.asks, maybe: { ...mem.asks.maybe } }, done: { held: mem.done.size, ...mem.doneStats } };
   }
 
   // One machine's standing, for its owner: its records, whether it holds a ticket in the block draw now and, if not, the reason in words, and

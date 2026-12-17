@@ -161,7 +161,7 @@ contract TacitBlocksV2ReplayTest is Test {
         uint256[4] memory base = _base();
         deployCodeTo(
             "TacitBlocksV2.sol:TacitBlocksV2",
-            abi.encode(verifiers, gov, relation, address(turns), uint256(600), uint256(10 minutes), address(tac), address(dai), address(wst), emptyRoot, base, bytes32(0), address(new TacitV2Hasher())),
+            abi.encode(verifiers, gov, relation, address(turns), uint256(600), uint256(10 minutes), address(tac), address(dai), address(wst), emptyRoot, base, bytes32(0), address(new TacitV2Hasher()), uint256(0), uint256(0)),
             lander
         );
         chain = TacitBlocksV2(lander);
@@ -365,8 +365,20 @@ contract TacitBlocksV2ReplayTest is Test {
         uint64[4] memory poolBefore;
         uint64[4] memory sharesBefore;
         for (uint256 a; a < 4; ++a) (poolBefore[a], sharesBefore[a]) = chain.pools(bytes32(a + 1));
+        // this replay keeps the books of credits, so every person refuses payment as the block lands (the pushed path is tested apart)
+        for (uint256 w; w < people.length; ++w) {
+            if (people[w].code.length == 0) vm.etch(people[w], hex"fe");
+            tac.setRefuses(people[w], true);
+            dai.setRefuses(people[w], true);
+            wst.setRefuses(people[w], true);
+        }
         vm.prank(anyone);
         chain.land(words, new bytes[](2), l);
+        for (uint256 w; w < people.length; ++w) {
+            tac.setRefuses(people[w], false);
+            dai.setRefuses(people[w], false);
+            wst.setRefuses(people[w], false);
+        }
         landed += 1;
         // a deposit paid at least its shares' cost at the rate before the block: the pool took that, and the rest is credited back to
         // the refund address the landing named for it
