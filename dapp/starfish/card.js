@@ -421,11 +421,11 @@ function line() {
     return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private\nf` : 'F'}ee ${feeText(v)} ${S.asset.symbol} · ${WAIT}`;
   }
   const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id), v = feeShown(f, S.tab === 'deposit' ? 'deposit' : 'send');
-  if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1);
+  if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1) + (swapping() ? `\n${swapLine()}` : '');
   let n = typed();
   if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
-  if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}`;
+  if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}`;
   if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}` : `Deposit more than the ${feeText(v)} ${a.symbol} fee`;
   if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol} · ${feePart} · ${WAIT}`;
   return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum · ${feePart} + 0.1% · ${WAIT}`;
