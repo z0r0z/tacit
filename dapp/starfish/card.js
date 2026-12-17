@@ -170,10 +170,10 @@ function paintEarn() {
   if (!S.pools) return;
   $('sfc-earn-rows').innerHTML = V2_ASSETS.map((a) => {
     const p = S.pools.find((x) => Number(x.asset) === a.id), staked = a.id === 4 ? ' + Lido staking' : '';
-    let worth = `no deposits yet${staked}`, gain = '';
+    let worth = a.id === 4 ? 'Lido staking + fees' : 'no deposits yet', gain = '';
     if (p && BigInt(p.shares || 0) > 0n) {
       const price = sharePrice(p.pool, p.shares, a.id - 1), g = (price - 1) * 100;
-      worth = `1 share = ${price.toFixed(6)}${staked}`;
+      worth = `${price.toFixed(4)} per share${staked}`;
       gain = g > 0 ? `+${g < 0.01 ? g.toPrecision(2) : g.toFixed(2)}% from fees` : '';
     }
     return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg>${a.symbol}<span>${worth}</span><b${gain ? ' data-up' : ''}>${gain}</b></li>`;
@@ -190,7 +190,7 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 function line() {
   if (S.tab === 'receive') {
     const f = S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), v = feeShown(f, 'deposit');
-    return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private · f` : 'F'}ee ${feeText(v)} ${S.asset.symbol} · ${WAIT}`;
+    return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private\nf` : 'F'}ee ${feeText(v)} ${S.asset.symbol} · ${WAIT}`;
   }
   const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id), v = feeShown(f, S.tab === 'deposit' ? 'deposit' : 'send');
   if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1);
@@ -198,7 +198,7 @@ function line() {
   if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
   if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}`;
-  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private · ${feePart} · ${WAIT}` : `Deposit more than the ${feeText(v)} ${a.symbol} fee`;
+  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}` : `Deposit more than the ${feeText(v)} ${a.symbol} fee`;
   if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol} · ${feePart} · ${WAIT}`;
   return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum · ${feePart} + 0.1% · ${WAIT}`;
 }
@@ -222,7 +222,7 @@ function paint() {
   $('sfc-to').placeholder = t === 'withdraw' ? (S.address || '0x…') : 'tacit2:…';
   $('sfc-how').hidden = !(t === 'deposit' && S.asset.id === 1);
   card.querySelectorAll('[data-how]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.how === 'wsteth') === S.yield)));
-  $('sfc-rate').textContent = S.rate ? `1 wstETH = ${formatValue(S.rate / 10n ** 10n, 4)} ETH · Lido staking + pool fees` : 'Lido staking + pool fees';
+  $('sfc-rate').textContent = S.rate ? `1 wstETH = ${formatValue(S.rate / 10n ** 10n, 4)} ETH · Lido + pool fees` : 'Lido staking + pool fees';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   const go = $('sfc-go');
   go.disabled = S.busy;
