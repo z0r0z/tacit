@@ -104,6 +104,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keccak_256, sha256, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
+import { refillPass } from './refill.mjs';
 import { makeRpc, send as sendTx, addressOf, num, suggestedTip } from '../tacit-leader/rpc.mjs';
 import { makeSeedKeeper, sendTurnCall, readyTurnCall } from '../tacit-leader/seed.mjs';
 import { makeExitLedger, payExits as payExitsPass } from '../tacit-leader/exits.mjs';
@@ -604,9 +605,19 @@ function exitsFromArchive(upTo) {
 
 // ──────────────────── building, proving and landing ────────────────────
 
+// its gas, bought with its fees while its ETH is low (refill.mjs), looked at every five minutes
+const REFILL_BELOW = BigInt(env.REFILL_BELOW_WEI || 0), REFILL_TO = BigInt(env.REFILL_TO_WEI || 2n * REFILL_BELOW);
+let refillAt = 0;
+async function maybeRefill() {
+  if (!REFILL_BELOW || Date.now() - refillAt < 300e3) return;
+  refillAt = Date.now();
+  try { await refillPass({ rpc, me: me.toLowerCase(), send, log, below: REFILL_BELOW, to: REFILL_TO }); } catch (e) { log({ refillFailed: 'pass', error: said(e) }); }
+}
+
 let feeAt = 0;
 const FEE_WINDOW = Math.min(1024, Math.max(0, Math.floor(Number(env.FEE_GAS_WINDOW_BLOCKS || 0))));
 async function refreshFee(force = false) {
+  await maybeRefill();
   if (!force && Date.now() - feeAt < FEE_REFRESH) return;
   feeAt = Date.now();
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
