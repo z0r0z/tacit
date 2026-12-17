@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
 const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
 const WSTETH_COST = '20a67ade';
-const WAIT = 'usually about 10 minutes';
+const WAIT = 'usually about 5 minutes';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
 const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {} };
@@ -132,7 +132,7 @@ const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state =
 // What is on its way, and what became of it. A row is solid ("Landed") only once the wallet has scanned and verified its block.
 const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal' };
 // A spend on its way shows as one bar. It follows the usual time of a block and never claims to be done before the wallet has seen it land.
-const USUAL = 10 * 60e3;
+const USUAL = 5.5 * 60e3;
 const seenAt = new Map();
 function since(r) {
   const id = String(r.id);
