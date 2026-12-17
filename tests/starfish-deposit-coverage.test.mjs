@@ -33,11 +33,11 @@ function mount(options = {}, { nodeUp = true } = {}) {
   const refresh = async () => { m.ui.state.readAt = 0; await m.ui.refresh(); };
   try {
     await m.ui.refresh();
-    assert.match(m.html(), /data-coverage>No pending deposits are saved in this browser/);
+    assert.match(m.html(), /data-coverage>No pending deposits were saved in this browser/);
     indexOk = false;
     await refresh();
     assert.match(m.html(), /data-coverage>Could not check all pending deposits/);
-    assert.doesNotMatch(m.html(), /No pending deposits are saved/);
+    assert.doesNotMatch(m.html(), /No pending deposits were saved/);
     rows = [{ id: 'saved', kind: 'deposit', status: 'refused' }];
     await refresh();
     assert.match(m.html(), /data-coverage>Could not check all pending deposits/);
@@ -50,7 +50,7 @@ function mount(options = {}, { nodeUp = true } = {}) {
 // The notice is judged when the card is drawn: what this page has sent since the last read counts.
 {
   const row = { id: 'own', kind: 'deposit', asset: 1, amount: '300000', acceptedAt: 1700000000000, uncertain: true, reclaim: {}, payload: '0x01', status: 'queued' };
-  const none = /No pending deposits are saved/;
+  const none = /No pending deposits were saved/;
   let stored, next, reply, gate;
   const binding = {
     pending: async () => { const rows = stored.map(r => ({ ...r })); if (gate) await gate; return rows; },
@@ -133,6 +133,39 @@ function mount(options = {}, { nodeUp = true } = {}) {
   m.ui.state.mode = 'send'; m.ui.render();
   assert.doesNotMatch(m.html(), /data-coverage/);
   m.ui.state.mode = 'deposit'; wallet = null; m.ui.render();
+  assert.doesNotMatch(m.html(), /data-coverage/);
+  m.end();
+}
+
+// Each way the check can end.
+{
+  const list = async () => [], none = /No pending deposits were saved in this browser at the last check/, failed = /Could not check all pending deposits/;
+  const index = (ok, after = list) => async ({ onDepositIndex }) => { onDepositIndex(ok); return after(); };
+  const down = async () => { throw new Error('down'); };
+  for (const [name, pending, pendingIncoming, want] of [
+    ['a saved private send is not a deposit', async () => [{ id: 's', kind: 'send', asset: 1, status: 'queued', acceptedAt: 1 }], index(true), none],
+    ['the rates fail after the check', list, index(true, down), none],
+    ['the scan fails before the check', list, down, failed],
+    ['the saved rows fail', down, index(true), failed],
+    ['no result', list, list, null],
+  ]) {
+    const binding = { pending, pendingIncoming };
+    const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+    await m.ui.refresh();
+    if (want) assert.match(m.html(), want, name); else assert.doesNotMatch(m.html(), /data-coverage/, name);
+    m.end();
+  }
+}
+
+// A read for one account says nothing about the next.
+{
+  let current, answer;
+  const first = { pending: async () => [], pendingIncoming: ({ onDepositIndex }) => new Promise(r => { answer = () => { onDepositIndex(true); r([]); }; }) };
+  current = first;
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => current });
+  const read = m.ui.refresh(); await tick();
+  current = { pending: async () => [], pendingIncoming: async () => [] };
+  answer(); await read;
   assert.doesNotMatch(m.html(), /data-coverage/);
   m.end();
 }

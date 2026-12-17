@@ -369,12 +369,13 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
   };
   // A deposit is stored as uncertain before its wallet prompt. While this page is sending it, or once it has its hash, that is no warning.
   const unsure = (x) => !!x?.uncertain && !ui.own.has(String(x.id));
-  // Judged when drawn: a deposit made since the last read is known to this page before it is in the rows.
+  // Judged when drawn: a deposit this card made since the last read is known before it is in the rows.
+  // One made by a Move or in another tab is not, so the notice says when it was true.
   const coverage = () => {
     if (ui.depositIndex === 'failed') return 'Could not check all pending deposits. Check your Ethereum wallet activity before depositing again.';
     const made = [...ui.own].some((id) => !ui.dropped.has(id) && !ui.landed.has(id));
     if (ui.depositIndex !== 'ok' || made || ui.pending.some((row) => row.kind === 'deposit')) return '';
-    return 'No pending deposits are saved in this browser. Deposits from another device or before a reset may still be pending. Check your Ethereum wallet activity.';
+    return 'No pending deposits were saved in this browser at the last check. Newer deposits, or ones from another device or before a reset, may still be pending. Check your Ethereum wallet activity.';
   };
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
@@ -425,7 +426,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
           }
         } else if (landedCard && !next) showLanded();
       }
-      if (!stale && wallet === binding()) ui.depositIndex = indexOk === false || pending.status === 'rejected' || incoming.status === 'rejected' ? 'failed' : indexOk ? 'ok' : '';
+      if (!stale && wallet === binding()) ui.depositIndex = indexOk === false || pending.status === 'rejected' || (incoming.status === 'rejected' && !indexOk) ? 'failed' : indexOk ? 'ok' : '';
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
       // the node's fee and state are what the tile shows first: when either read failed, the next try is soon (3 s, then slower while it keeps failing)
       ui.readFailed = fee.status !== 'fulfilled' || state.status !== 'fulfilled';
