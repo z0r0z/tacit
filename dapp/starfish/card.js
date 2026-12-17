@@ -3,7 +3,7 @@
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=ac4ca8fa';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=2219c676';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -26,7 +26,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=58433829'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=bd57adec'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -43,7 +43,14 @@ function load() {
       readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
       readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
-      getLogs: (filter) => rpc('eth_getLogs', [filter]),
+      getLogs: async (filter) => {
+        // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
+        const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
+        const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
+        const node = jr.jsonRpc(['https://rpc.mevblocker.io']), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+        for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+        return (await Promise.all(asks)).flat();
+      },
       txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
       sendTx: async ({ to, data, value = 0n }) => {
         const p = provider();
