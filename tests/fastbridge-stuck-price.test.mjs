@@ -156,6 +156,57 @@ test('a lock that can never fit the cap is refused without retry; a negative hol
   assert.equal(await s2([B], { value: 100_000n, amount: 94_000n }), null);   // nothing was reserved by the bad read
 });
 
+test('a per-class cap binds inside the total cap, and the other class still passes', async () => {
+  const C = { txid: 'cc'.repeat(32), vout: 0 }, D = { txid: 'dd'.repeat(32), vout: 0 };
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'unprovable' }, [id(C)]: { state: 'long' }, [id(D)]: { state: 'long' } });
+  const s = stuckPriceScreen(vet, { ...rule, maxStuck: 300_000n, maxStuckByClass: { long: 250_000n, poolExit: 150_000n } });
+  assert.equal(await s([A], { value: 100_000n, amount: 94_700n }), null);          // poolExit 100k of its 150k class cap
+  const r = await s([B], { value: 100_000n, amount: 94_700n });                    // total would fit (200k of 300k), the class cap does not
+  assert.ok(r && r.retry && /poolExit TAC/.test(r.why), r?.why);
+  assert.equal(await s([C], { value: 100_000n, amount: 97_700n }), null);          // long has its own room
+  assert.equal(await s([D], { value: 100_000n, amount: 97_700n }), null);          // total now exactly at its 300k cap
+  assert.deepEqual(makeRule(rule).maxStuckByClass, {});                            // no per-class cap set: only the total, as before
+});
+
+test('concurrent locks cannot both pass a per-class cap that fits one; a lock over its class cap never fits', async () => {
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'unprovable' } });
+  const slowHeld = async () => { await new Promise((r) => setTimeout(r, 10)); return 0n; };
+  const s = stuckPriceScreen(vet, { ...rule, maxStuckByClass: { poolExit: 150_000n } }, { stuckHeld: slowHeld });
+  const [r1, r2] = await Promise.all([s([A], { value: 100_000n, amount: 94_700n }), s([B], { value: 100_000n, amount: 94_700n })]);
+  assert.equal(r1, null);
+  assert.ok(r2 && r2.retry && /poolExit/.test(r2.why));   // the class cap was reserved, not just checked
+  const never = await s([B], { value: 200_000n, amount: 189_400n });   // over the class cap alone, under the total
+  assert.ok(never && !never.retry && /of that kind in all/.test(never.why), never?.why);
+});
+
+test('per-class config is checked, settings carry it, and a holding breakdown avoids false refusals', async () => {
+  assert.throws(() => makeRule({ ...rule, maxStuckByClass: { pool_exit: 1n } }), /no class 'pool_exit'/);
+  assert.throws(() => makeRule({ ...rule, maxStuckByClass: { long: 1.5 } }), /whole base units/);
+  assert.throws(() => makeRule({ ...rule, maxStuckByClass: { long: -1n } }), /must not be negative/);
+  assert.throws(() => makeRule({ ...rule, maxStuck: 100n, maxStuckByClass: { long: 101n } }), /could never bind/);
+  assert.throws(() => makeRule({ baseFeeBps: 30, haircutBps: { long: 200 }, maxStuck: 1000n, maxStuckByClass: { poolExit: 10n } }), /never taken/);
+  assert.throws(() => makeRule({ ...rule, maxStuckByClass: 150_000n }), /maxStuckByClass must be/);
+  const vet = vetOf({ [id(A)]: { state: 'unprovable' }, [id(B)]: { state: 'long' } });
+  const settings = { feeBps: 30, anyTac: false, stuck: { haircutBps: { long: 200, poolExit: 500 }, maxStuck: 300_000n, maxStuckByClass: { poolExit: 50_000n } } };
+  const s = stuckScreenForSettings(vet, settings);   // the wire.js call, per-class cap included
+  assert.ok((await s([A], { value: 100_000n, amount: 94_700n }))?.why.includes('of that kind in all'));
+  assert.equal(await s([B], { value: 100_000n, amount: 97_700n }), null);   // long is bounded only by the total
+  assert.throws(() => stuckScreenForSettings(vet, { ...settings, stuck: { ...settings.stuck, maxStuckByClass: { pool_exit: 1n } } }), /no class/);
+  const capped = { ...rule, maxStuck: 300_000n, maxStuckByClass: { long: 250_000n, poolExit: 150_000n } };
+  // a breakdown: 200k held is all long, so a 100k poolExit lock still fits its class cap and the total exactly
+  const s2 = stuckPriceScreen(vet, capped, { stuckHeld: async () => ({ long: 200_000n, poolExit: 0n }) });
+  assert.equal(await s2([A], { value: 100_000n, amount: 94_700n }), null);
+  // a bare total might all be poolExit, so the same lock is refused on the safe side
+  const s3 = stuckPriceScreen(vet, capped, { stuckHeld: async () => 200_000n });
+  assert.ok((await s3([A], { value: 100_000n, amount: 94_700n }))?.retry);
+  // a breakdown that does not add up reserves nothing
+  let bad = true;
+  const s4 = stuckPriceScreen(vet, capped, { stuckHeld: async () => (bad ? { long: 10n, poolExit: 10n, total: 5n } : 0n) });
+  await assert.rejects(s4([A], { value: 100_000n, amount: 94_700n }), /total under/);
+  bad = false;
+  assert.equal(await s4([A], { value: 100_000n, amount: 94_700n }), null);
+});
+
 test('model sensitivity: the rule holds until the real haircut passes the surcharge by far', () => {
   const rows = sensitivity({ n: 1000, size: 1000, share: 0.05, baseFeeBps: 30, surchargeBps: 500, maxStuck: 30_000 }, [200, 400, 800, 1500]);
   assert.deepEqual(rows.map((r) => [r.haircutBps, r.without.pnl, r.with.pnl, r.with.stuck, r.with.refused]), [

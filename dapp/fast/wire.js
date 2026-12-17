@@ -608,15 +608,17 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
   const screen = lineageScreen(vet);
-  // Opt-in stuck-TAC pricing (docs/STUCK-TAC-PRICE.md): with `anyTac: false` and `stuck: { haircutBps: { long, poolExit }, maxStuck }` in the
-  // settings, the pricing screen takes `lineageScreen`'s place, its base fee the settings' `feeBps`. Off unless `stuck` is set: a screening
-  // provider without it keeps `lineageScreen`, and `anyTac` is untouched. The screen is kept across starts of this page (remade only when the
-  // stuck settings change) so its cap reservation is not reset by a stop/start; a page reload does reset it, so `maxStuck` should leave room
-  // for the stuck TAC already held (see stuck-price.js).
+  // Opt-in stuck-TAC pricing (docs/STUCK-TAC-PRICE.md): with `anyTac: false` and `stuck: { haircutBps: { long, poolExit }, maxStuck,
+  // maxStuckByClass? }` in the settings, the pricing screen takes `lineageScreen`'s place, its base fee the settings' `feeBps`. Off unless
+  // `stuck` is set: a screening provider without it keeps `lineageScreen`, and `anyTac` is untouched. The screen is kept across starts of
+  // this page (remade only when the stuck settings change) so its cap reservations are not reset by a stop/start; a page reload does reset
+  // them, so the caps should leave room for the stuck TAC already held (see stuck-price.js).
   let stuckScreen = null, stuckKey = null;
   const screenOf = (s) => {
     if (s.anyTac !== false || !s.stuck) return screen;
-    const key = JSON.stringify([s.feeBps ?? null, s.stuck.haircutBps ?? null, String(s.stuck.maxStuck ?? '')]);
+    const byClass = s.stuck.maxStuckByClass;
+    const key = JSON.stringify([s.feeBps ?? null, s.stuck.haircutBps ?? null, String(s.stuck.maxStuck ?? ''),
+      byClass && typeof byClass === 'object' ? [String(byClass.long ?? ''), String(byClass.poolExit ?? '')] : null]);
     if (!stuckScreen || key !== stuckKey) { stuckScreen = stuckScreenForSettings(vet, s); stuckKey = key; }
     return stuckScreen;
   };
@@ -632,7 +634,7 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   });
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
   // requests and posts the ad on every board. Settings: { feeBps, flatFee, minAmount, maxAmount } in base units, `anyTac` (taken unless false:
-  // see `screen`), and optionally `stuck: { haircutBps: { long, poolExit }, maxStuck }` to price stuck TAC instead of refusing it (above).
+  // see `screen`), and optionally `stuck: { haircutBps: { long, poolExit }, maxStuck, maxStuckByClass? }` to price stuck TAC instead of refusing it (above).
   async function start({ settings = {}, accept = true } = {}) {
     // a start is not running until it has read the holds it keeps and the Bitcoin lock of each; a second start in that time would step the
     // same swaps twice, so there is one at a time

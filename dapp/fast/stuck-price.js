@@ -7,7 +7,9 @@
 // It is a `policy.screen` like `lineageScreen` (wire.js), so it plugs in where that one does and needs no change to quotes, ads or pages:
 //   screen(inputs, ctx) -> null to go on, or { why, retry } to refuse the lock.
 // A provider opts in through its settings (wire.js `openProvider`): `anyTac: false` with
-// `stuck: { haircutBps: { long, poolExit }, maxStuck }` swaps this screen in for `lineageScreen`, priced off the settings' `feeBps`.
+// `stuck: { haircutBps: { long, poolExit }, maxStuck, maxStuckByClass? }` swaps this screen in for `lineageScreen`, priced off the
+// settings' `feeBps`. `maxStuckByClass: { long, poolExit }` optionally caps each class inside the total `maxStuck` cap (a provider may
+// take plenty of `long` but little `poolExit`); without it only the total cap applies, as before.
 // Without `stuck` nothing changes: `anyTac` providers take everything and screening providers keep `lineageScreen`.
 // With `stuck`, the provider also advertises the dearest class's haircut as its `lineageBps` (stuckLineageBps), so a holder is quoted
 // up front at a price that passes this screen: the quote is sealed (version 02, fastbridge-provider.js), its fee is the base fee plus
@@ -44,11 +46,19 @@ export function worstClass(inputs, verdicts) {
 }
 
 // Checks and normalizes the rule's config. Every limit is the provider's own and readable in its config; a class with no haircut set is not taken.
-//   baseFeeBps   the provider's ordinary fee (its quote's feeBps); the class surcharge is on top of it
-//   haircutBps   { long, poolExit }: the surcharge in basis points for each class; omitted or null = refuse that class
-//   maxStuck     the most stuck TAC (base units) the provider will hold; a lock that would pass it is refused
-export function makeRule({ baseFeeBps = 0, haircutBps = {}, maxStuck = 0 } = {}) {
+//   baseFeeBps      the provider's ordinary fee (its quote's feeBps); the class surcharge is on top of it
+//   haircutBps      { long, poolExit }: the surcharge in basis points for each class; omitted or null = refuse that class
+//   maxStuck        the most stuck TAC (base units) the provider will hold in all; a lock that would pass it is refused
+//   maxStuckByClass { long, poolExit }: optional per-class caps inside `maxStuck`; a class left out is bounded only by the total
+export function makeRule({ baseFeeBps = 0, haircutBps = {}, maxStuck = 0, maxStuckByClass = null } = {}) {
   const int = (x, name) => { if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x > 10_000) throw new Error(`stuck-price: ${name} must be whole basis points 0..10000`); return x; };
+  const units = (x, name) => {
+    let v;
+    try { if (typeof x === 'boolean' || (typeof x === 'number' && !Number.isInteger(x))) throw new Error(); v = BigInt(x); }
+    catch { throw new Error(`stuck-price: ${name} must be whole base units`); }
+    if (v < 0n) throw new Error(`stuck-price: ${name} must not be negative`);
+    return v;
+  };
   if (!haircutBps || typeof haircutBps !== 'object' || Array.isArray(haircutBps)) throw new Error('stuck-price: haircutBps must be { long, poolExit } in basis points');
   // a mistyped class name must be a config error at start, not a class silently never taken
   for (const k of Object.keys(haircutBps)) if (k !== 'long' && k !== 'poolExit') throw new Error(`stuck-price: haircutBps has no class '${k}' (long, poolExit)`);
@@ -58,11 +68,19 @@ export function makeRule({ baseFeeBps = 0, haircutBps = {}, maxStuck = 0 } = {})
     hc[k] = int(haircutBps[k], `haircutBps.${k}`);
     if (base + hc[k] > 10_000) throw new Error(`stuck-price: baseFeeBps + haircutBps.${k} is over the whole lock (10000 bps)`);
   }
-  let cap;
-  try { if (typeof maxStuck === 'boolean' || (typeof maxStuck === 'number' && !Number.isInteger(maxStuck))) throw new Error(); cap = BigInt(maxStuck); }
-  catch { throw new Error('stuck-price: maxStuck must be whole base units'); }
-  if (cap < 0n) throw new Error('stuck-price: maxStuck must not be negative');
-  return Object.freeze({ baseFeeBps: base, haircutBps: Object.freeze(hc), maxStuck: cap });
+  const cap = units(maxStuck, 'maxStuck');
+  const byClass = {};
+  if (maxStuckByClass != null) {
+    if (typeof maxStuckByClass !== 'object' || Array.isArray(maxStuckByClass)) throw new Error('stuck-price: maxStuckByClass must be { long, poolExit } in base units');
+    for (const k of Object.keys(maxStuckByClass)) if (k !== 'long' && k !== 'poolExit') throw new Error(`stuck-price: maxStuckByClass has no class '${k}' (long, poolExit)`);
+    for (const k of ['long', 'poolExit']) if (maxStuckByClass[k] != null) {
+      byClass[k] = units(maxStuckByClass[k], `maxStuckByClass.${k}`);
+      // a class cap over the total can never bind: a mistyped limit, said at start rather than silently doing nothing
+      if (byClass[k] > cap) throw new Error(`stuck-price: maxStuckByClass.${k} is over maxStuck, so it could never bind`);
+      if (hc[k] == null) throw new Error(`stuck-price: maxStuckByClass.${k} caps a class with no haircutBps.${k}, which is never taken`);
+    }
+  }
+  return Object.freeze({ baseFeeBps: base, haircutBps: Object.freeze(hc), maxStuck: cap, maxStuckByClass: Object.freeze(byClass) });
 }
 
 // The fee a lock of `value` in `cls` must pay, in base units (rounded up, so a provider is never short by a unit), or null when the class is not taken.
@@ -73,19 +91,40 @@ export function requiredFee(rule, cls, value) {
   return (BigInt(value) * BigInt(rule.baseFeeBps + h) + BPS - 1n) / BPS;
 }
 
-// The screen. `vet` is as for `lineageScreen`. `stuckHeld()` resolves to the stuck TAC the provider holds now (base units); with none given the cap
-// counts only what this screen has let through since it was made (kept in memory), which is the safe side after a restart only if the provider
-// passes its real holding, so a daemon should pass it. WARNING: the in-memory count resets when the screen is remade (a page reload or a daemon
-// restart), so a provider that already holds stuck TAC must pass `stuckHeld`, or lower `maxStuck` by what it holds, before restarting.
+// The screen. `vet` is as for `lineageScreen`. `stuckHeld()` resolves to the stuck TAC the provider holds now (base units), either as one
+// total or as a breakdown `{ long, poolExit, total? }` (total defaults to the sum); with none given the caps count only what this screen has
+// let through since it was made (kept in memory), which is the safe side after a restart only if the provider passes its real holding, so a
+// daemon should pass it. WARNING: the in-memory count resets when the screen is remade (a page reload or a daemon restart), so a provider
+// that already holds stuck TAC must pass `stuckHeld`, or lower the caps by what it holds, before restarting. A total with no breakdown is
+// weighed against each class cap whole (the holding might all be that class): the safe side, and a breakdown avoids the false refusals.
 //
-// The cap is reserved, not just checked: cap decisions run one at a time (a queue), each lock that passes adds its value to the reservation
-// synchronously inside that queue, and a failed holding read reserves nothing. Two locks screened at once therefore cannot both pass a cap
-// that only fits one. The reservation is the floor the reported holding is weighed against (`max(held, reserved)`), so a lock already counted
-// in `stuckHeld()` is not counted twice, and selling stuck TAC does not reopen cap room until the screen is remade: the safe side. The same
-// lock screened again (an offer retried) is recognised by its inputs and value and reserves nothing twice.
+// The caps are reserved, not just checked: cap decisions run one at a time (a queue), each lock that passes adds its value to the total and
+// its class's reservation synchronously inside that queue, and a failed holding read reserves nothing. Two locks screened at once therefore
+// cannot both pass a cap that only fits one, total or per-class. Each reservation is the floor the reported holding is weighed against
+// (`max(held, reserved)`), so a lock already counted in `stuckHeld()` is not counted twice, and selling stuck TAC does not reopen cap room
+// until the screen is remade: the safe side. The same lock screened again (an offer retried) is recognised by its inputs and value and
+// reserves nothing twice.
+
+// A holding read, checked: `{ total, byClass }`, byClass null when only a total was reported. A bad read throws and reserves nothing.
+function parseHeld(raw) {
+  const units = (x, name) => {
+    let v;
+    try { if (typeof x === 'boolean' || (typeof x === 'number' && !Number.isInteger(x))) throw new Error(); v = BigInt(x); }
+    catch { throw new Error(`stuck-price: stuckHeld() reported a ${name} holding that is not whole base units`); }
+    if (v < 0n) throw new Error(`stuck-price: stuckHeld() reported a negative holding (${name})`);
+    return v;
+  };
+  if (!raw || typeof raw !== 'object') return { total: units(raw, 'total'), byClass: null };
+  const byClass = { long: units(raw.long ?? 0, 'long'), poolExit: units(raw.poolExit ?? 0, 'poolExit') };
+  const total = raw.total == null ? byClass.long + byClass.poolExit : units(raw.total, 'total');
+  if (total < byClass.long + byClass.poolExit) throw new Error('stuck-price: stuckHeld() reported a total under its long + poolExit breakdown');
+  return { total, byClass };
+}
+
 export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
   const rule = ruleIn && Object.isFrozen(ruleIn) ? ruleIn : makeRule(ruleIn);
   let reserved = 0n;
+  const reservedByClass = { long: 0n, poolExit: 0n };
   const reservedLocks = new Set();
   let queue = Promise.resolve();
   const underCap = (fn) => { const run = queue.then(fn, fn); queue = run.then(() => {}, () => {}); return run; };
@@ -109,14 +148,23 @@ export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
     // name the payout that would pass, so the holder can ask for a quote at that fee instead of guessing
     if (fee + slack < need) return { why: `TAC of this kind (${cls}) is taken at a fee of at least ${rule.baseFeeBps + rule.haircutBps[cls]} bps; this lock pays ${fee * BPS / value} bps, and a quote paying out at most ${value - need} of ${value} (base units) would meet it` };
     if (value > rule.maxStuck) return { why: 'this lock alone is more TAC that cannot go home than this provider takes in all' };   // no retry: it can never fit the cap
+    const classCap = rule.maxStuckByClass?.[cls];
+    if (classCap != null && value > classCap) return { why: `this lock alone is more ${cls} TAC than this provider takes of that kind in all` };   // no retry, as above
     const lockKey = `${inputs.map((n) => `${n.txid}:${n.vout}`).sort().join(',')}|${value}`;
     return underCap(async () => {
-      if (reservedLocks.has(lockKey)) return null;   // the same lock again: already counted against the cap
-      const held = stuckHeld ? BigInt(await stuckHeld()) : 0n;   // a throw here reserves nothing; the caller refuses with retry
-      if (held < 0n) throw new Error('stuck-price: stuckHeld() reported a negative holding');
-      const counted = held > reserved ? held : reserved;
+      if (reservedLocks.has(lockKey)) return null;   // the same lock again: already counted against the caps
+      const held = stuckHeld ? parseHeld(await stuckHeld()) : { total: 0n, byClass: null };   // a throw here reserves nothing; the caller refuses with retry
+      const counted = held.total > reserved ? held.total : reserved;
       if (counted + value > rule.maxStuck) return { why: 'this provider holds as much TAC that cannot go home as it takes for now', retry: true };
+      let countedClass = reservedByClass[cls];
+      if (classCap != null) {
+        // with a breakdown the class's own holding counts; with a bare total the whole holding might be this class, so it counts whole
+        const heldClass = held.byClass ? held.byClass[cls] : held.total;
+        if (heldClass > countedClass) countedClass = heldClass;
+        if (countedClass + value > classCap) return { why: `this provider holds as much ${cls} TAC as it takes of that kind for now`, retry: true };
+      }
       reserved = counted + value;   // synchronous, inside the queue: no second lock can slip between the check and the reservation
+      reservedByClass[cls] = countedClass + value;
       reservedLocks.add(lockKey);
       return null;
     });
@@ -124,14 +172,15 @@ export function stuckPriceScreen(vet, ruleIn, { stuckHeld = null } = {}) {
 }
 
 // The screen for a provider's settings (wire.js), or null when the provider has not opted in. Opting in is `anyTac: false` (screening) plus
-// `stuck: { haircutBps, maxStuck }`; the base fee is the settings' own `feeBps`, so the surcharge always sits on the quoted fee. An opted-in
-// `stuck` with no `haircutBps` or no `maxStuck` is a config error, said at once rather than silently refusing every stuck lock.
+// `stuck: { haircutBps, maxStuck, maxStuckByClass? }`; the base fee is the settings' own `feeBps`, so the surcharge always sits on the
+// quoted fee. An opted-in `stuck` with no `haircutBps` or no `maxStuck` is a config error, said at once rather than silently refusing
+// every stuck lock.
 function ruleForSettings(settings) {
   if (!settings || settings.anyTac !== false || !settings.stuck) return null;
   const s = settings.stuck;
   if (typeof s !== 'object' || !s.haircutBps || typeof s.haircutBps !== 'object' || (s.haircutBps.long == null && s.haircutBps.poolExit == null)) throw new Error('stuck-price: settings.stuck.haircutBps { long, poolExit } is required to take stuck TAC');
   if (s.maxStuck == null) throw new Error('stuck-price: settings.stuck.maxStuck (base units) is required to take stuck TAC');
-  return makeRule({ baseFeeBps: settings.feeBps ?? 0, haircutBps: s.haircutBps, maxStuck: s.maxStuck });
+  return makeRule({ baseFeeBps: settings.feeBps ?? 0, haircutBps: s.haircutBps, maxStuck: s.maxStuck, maxStuckByClass: s.maxStuckByClass ?? null });
 }
 
 export function stuckScreenForSettings(vet, settings = {}) {

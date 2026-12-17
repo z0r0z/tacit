@@ -17,7 +17,9 @@ already reads:
 | unread | none or `unread` | refused with `retry`, as today |
 
 A lock is priced by its worst input, on its whole value. A class with no haircut in the config is refused. A lock that would put the
-provider's stuck holding over `maxStuck` is refused with `retry`. Every limit sits in the provider's own config.
+provider's stuck holding over `maxStuck` is refused with `retry`, and an optional `maxStuckByClass: { long, poolExit }` caps each class
+inside that total (plenty of `long`, little `poolExit`, say); a class left out is bounded only by the total. Every limit sits in the
+provider's own config.
 
 ## Turning it on
 
@@ -26,7 +28,8 @@ It is opt-in in the provider settings (`openProvider` in [`dapp/fast/wire.js`](.
 
 ```js
 start({ settings: { feeBps: 30, flatFee, minAmount, maxAmount, anyTac: false,
-  stuck: { haircutBps: { long: 200, poolExit: 500 }, maxStuck: 50_000n * 10n ** 8n } } });
+  stuck: { haircutBps: { long: 200, poolExit: 500 }, maxStuck: 50_000n * 10n ** 8n,
+           maxStuckByClass: { poolExit: 10_000n * 10n ** 8n } } } });
 ```
 
 Without `stuck` nothing changes: `anyTac` providers take everything and screening providers keep `lineageScreen`, quotes and ads
@@ -35,7 +38,8 @@ quoted up front: the page already asks providers that name a price for a lineage
 fee plus that rate, and a lock at that price passes the screen for every class taken (the screen allows the quoter's two floorings,
 up to 2 base units, on a sealed quote). The ad carries one rate, so a cheaper class overpays by the difference, and a class with no
 haircut set is refused even on a sealed quote. An incomplete or mistyped `stuck`
-(no `haircutBps`, an empty one, a class name that does not exist, no `maxStuck`, a fee over the whole lock) is a config error at
+(no `haircutBps`, an empty one, a class name that does not exist, no `maxStuck`, a per-class cap over the total or on a class never
+taken, a fee over the whole lock) is a config error at
 start, not a silent refusal of every stuck lock. A daemon wiring the screen itself can still do so directly, with its real holding:
 
 ```js
@@ -61,13 +65,16 @@ knows nothing of this keeps working.
   rate overpays by the difference. A per-class ad field (`{ long, poolExit }` in bps) would price each class exactly; it needs a new
   ad member and the rollout that goes with it, so this entry reuses the one `lineageBps` rate that already ships. A holder who locks
   against a plain quote still gets a refusal naming the fee needed and the largest payout that would pass.
-- The cap is a reservation, not just a check: cap decisions run one at a time, a lock that passes reserves its value synchronously,
-  a failed holding read reserves nothing, and the same lock screened again reserves once. Two locks screened at once cannot both
-  pass a cap that fits one. The reservation is weighed as `max(reported holding, reserved)`, so a lock the holding already counts is
-  not counted twice, and selling stuck TAC does not reopen cap room until the screen is remade.
-- `stuckHeld()` should be the provider's real holding of stuck TAC. Without it (the page wiring above) the cap counts only what this
-  screen let through since it was made. **Restart warning:** that count resets on a page reload or daemon restart, so a provider that
-  already holds stuck TAC must pass `stuckHeld`, or lower `maxStuck` by what it holds, before restarting.
+- The caps are reservations, not just checks: cap decisions run one at a time, a lock that passes reserves its value against the total
+  and its class synchronously, a failed holding read reserves nothing, and the same lock screened again reserves once. Two locks
+  screened at once cannot both pass a cap that fits one, total or per-class. Each reservation is weighed as
+  `max(reported holding, reserved)`, so a lock the holding already counts is not counted twice, and selling stuck TAC does not reopen
+  cap room until the screen is remade.
+- `stuckHeld()` should be the provider's real holding of stuck TAC, as one total or a `{ long, poolExit, total? }` breakdown. A bare
+  total is weighed whole against each class cap (it might all be that class), so a breakdown avoids false refusals there. Without it
+  (the page wiring above) the caps count only what this screen let through since it was made. **Restart warning:** that count resets
+  on a page reload or daemon restart, so a provider that already holds stuck TAC must pass `stuckHeld`, or lower the caps by what it
+  holds, before restarting.
 
 ## Numbers
 
@@ -100,12 +107,13 @@ more than taking everything; it only turns negative near a 1,480 bps haircut, wh
 
 ## Tests
 
-`node tests/fastbridge-stuck-price.test.mjs`: 18 offline checks (classes, worst input, config checks including mistyped and
+`node tests/fastbridge-stuck-price.test.mjs`: 21 offline checks (classes, worst input, config checks including mistyped and
 impossible configs, rounding up, fee floor naming the payout that would pass, refused classes, no-ctx fallback, amounts that do not
-add up, cap with and without a reported holding, a lock that can never fit the cap refused without retry, the provider-settings
-wiring through the exact call wire.js makes, concurrent cap reservation, rollback on a failed or negative holding read, same-lock
-retry, the advertised `lineageBps` and a sealed lineage quote from the real quoter passing the screen at awkward sizes, model and
-its sensitivity table). `fastbridge-bl-guards` and `fastbridge-el-prepare` still pass.
+add up, cap with and without a reported holding, per-class caps binding inside the total with the other class still passing,
+concurrent per-class reservation, a lock that can never fit a cap refused without retry, the provider-settings wiring through the
+exact call wire.js makes, concurrent cap reservation, rollback on a failed, negative or inconsistent holding read, same-lock retry,
+the advertised `lineageBps` and a sealed lineage quote from the real quoter passing the screen at awkward sizes, model and its
+sensitivity table). `fastbridge-bl-guards` and `fastbridge-el-prepare` still pass.
 
 ## Not tested
 
