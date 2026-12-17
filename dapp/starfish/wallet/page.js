@@ -1,5 +1,6 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
+import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
@@ -66,6 +67,7 @@ async function open({ signal, onStep } = {}) {
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
   S.key = { mode: 'eth', v2Root: root };
+  keep(S.address, root);
 }
 async function connect() {
   say('');
@@ -104,5 +106,22 @@ if (V2_ALPHA) {
   $('netname').textContent = 'alpha';
   $('other').textContent = 'Starfish beta'; $('other').href = '/starfish/wallet/';
 }
-$('connect').addEventListener('click', connect);
+$('connect').addEventListener('click', () => {
+  if (!S.key?.v2Root) return connect();
+  if (!confirm('Disconnect this wallet from Starfish on this device?')) return;
+  forget();
+  location.reload();
+});
+window.addEventListener('tacit:evm-accounts', (e) => {
+  const a = e.detail?.accounts?.[0];
+  if (a && String(a).toLowerCase() === S.address) return;
+  if (S.key) { forget(); location.reload(); }
+});
 paint();
+recall(async () => evm).then((got) => {
+  if (!got || S.key) return;
+  S.address = got.address;
+  S.provider = evm.provider();
+  S.key = { mode: 'eth', v2Root: got.root };
+  paint();
+}, () => {});

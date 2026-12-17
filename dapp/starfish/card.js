@@ -3,6 +3,7 @@
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
+import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=2219c676';
 
 const $ = (id) => document.getElementById(id);
@@ -12,7 +13,7 @@ const WSTETH_COST = '20a67ade';
 const WAIT = 'usually about 15 minutes';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
-const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null };
+const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {} };
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -79,7 +80,20 @@ async function connect() {
   const root = await evm.deriveV2Root({ pick, expect: S.address });
   S.provider = evm.provider();
   S.root = root;
+  keep(S.address, root);
   say('');
+  paint();
+  balances();
+}
+
+// A wallet opened here before comes back open, with nothing asked.
+async function resume() {
+  const got = await recall(async () => (await load()).evm);
+  if (!got || S.root || S.busy) return;
+  const { evm } = await load();
+  S.address = got.address;
+  S.provider = evm.provider();
+  S.root = got.root;
   paint();
   balances();
 }
@@ -227,6 +241,47 @@ function paintEarn() {
   }).join('');
 }
 
+// What the amount can be taken from: the connected wallet's own balance when depositing, the private balance when sending or withdrawing.
+const GAS_ROOM = 50_000n;   // 0.0005 ETH left for gas by the percent buttons
+let pubKey = '', pubAt = 0;
+async function readPub() {
+  const who = S.address, a = S.asset, key = `${who}:${a.id}`;
+  if (!who || (key === pubKey && Date.now() - pubAt < 20_000)) return;
+  pubKey = key; pubAt = Date.now();
+  try {
+    const { rpc, read } = await load();
+    let wei;
+    if (a.id === 1) wei = BigInt(await rpc('eth_getBalance', [who, 'latest']));
+    else {
+      const token = `0x${(await read(V2_CONTRACTS.chain, `0x${TOKEN_OF}${word(a.id)}`)).slice(-40)}`;
+      wei = BigInt(await read(token, `0x${BALANCE_OF}${word(who)}`));
+    }
+    S.pub[key] = wei / 10n ** 10n;
+    paint();
+  } catch { pubAt = Date.now() - 15_000; }
+}
+function available() {
+  if (!S.root || S.tab === 'receive') return null;
+  if (S.tab === 'deposit') return S.pub[`${S.address}:${S.asset.id}`] ?? null;
+  const b = S.balances?.[S.asset.id];
+  return b == null ? null : BigInt(b);
+}
+function usePct(pct) {
+  let max = available();
+  if (max == null) return;
+  if (S.tab === 'deposit') { if (S.asset.id === 1) max -= GAS_ROOM; }
+  else max -= feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'send') ?? 0n;
+  if (max < 0n) max = 0n;
+  const u = max * BigInt(pct) / 100n, frac = String(u % 100_000_000n).padStart(8, '0').replace(/0+$/, '');
+  $('sfc-amt').value = `${u / 100_000_000n}${frac ? `.${frac}` : ''}`;
+  $('sfc-amt').dispatchEvent(new Event('input'));
+}
+function paintPct() {
+  const have = available();
+  $('sfc-pct').hidden = have == null;
+  if (have != null) $('sfc-avail').textContent = `${S.tab === 'deposit' ? 'Wallet' : 'Private'} balance ${fmt(have)} ${S.asset.symbol}`;
+  if (S.root && S.tab === 'deposit') readPub();
+}
 const zapping = () => S.tab === 'deposit' && S.asset.id === 1 && S.yield;
 const landing = () => (zapping() ? assetOf('wsteth') : S.asset);
 const typed = () => { try { return parseUnits($('sfc-amt').value, VALUE_DECIMALS); } catch { return null; } };
@@ -279,6 +334,7 @@ function paint() {
   if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
   paintActs();
   $('sfc-line').textContent = line();
+  paintPct();
 }
 
 // What the wallet asks before it proves anything. A deposit at the fee the line showed needs no second question; DAI's permit, a send and a withdrawal do.
@@ -358,6 +414,9 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const tab = e.target.closest('[data-tab]'), chip = e.target.closest('[data-asset]');
     const how = e.target.closest('[data-how]');
     const gone = e.target.closest('[data-dismiss]');
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint(); }
+    const pct = e.target.closest('[data-pct]');
+    if (pct) usePct(Number(pct.dataset.pct));
     if (gone) wallet()?.dismiss(gone.dataset.dismiss).then(balances, () => {});
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
@@ -374,12 +433,16 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   window.addEventListener('tacit:evm-accounts', (e) => {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
+    if (S.address || e.detail?.accounts) forget();
     S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint();
   });
   card.hidden = false;
   paint();
+  resume().catch(() => {});
   fee();
   rate().then(paint, () => {});
   setInterval(() => { if (document.hidden) return; fee(); balances(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
   setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);
+} else {
+  card.hidden = true;
 }
