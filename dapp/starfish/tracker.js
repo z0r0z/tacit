@@ -10,7 +10,7 @@ import {
 } from '/starfish/tracker-core.js?cb=7dcaedcd';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
-for (const u of ["/private-route.js?cb=e6d77774","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=e6d77774","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const root = document.getElementById('sf-tracker');
