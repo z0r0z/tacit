@@ -192,6 +192,10 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-field input { display: block; width: 100%; min-width: 0; padding: 8px 0 2px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-radius: 0; outline: none; text-overflow: ellipsis; }
 .sfc .sfc-field input:focus-visible { outline: none; }
 .sfc-field input::placeholder { color: var(--mute); opacity: .8; }
+.sfc-self { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 11.5px; color: var(--mute); }
+.sfc-self button { min-height: 28px; margin-left: auto; padding: 4px 10px; font: inherit; font-size: 11px; color: var(--ink); background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .2s ease; }
+.sfc-self button:hover, .sfc-self button:focus-visible { border-color: var(--kem); }
+@media (pointer: coarse) { .sfc-self button { min-height: 36px; } }
 .sfc-pct { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 12px; color: var(--mute); }
 .sfc-pct[hidden] { display: none; }
 .sfc-pct > span:first-child { font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
@@ -403,6 +407,7 @@ footer a:hover { color: var(--ink); }
     </div>
     <div class="sfc-how" id="sfc-how" role="group" aria-label="How to hold it"><button type="button" data-how="eth" aria-pressed="true"><b>Keep as ETH</b><small>earns pool fees</small></button><button type="button" data-how="wsteth" aria-pressed="false"><b>Earn as wstETH</b><small id="sfc-rate">Lido staking + pool fees</small></button></div>
     <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+    <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
@@ -523,7 +528,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=3679d17d"></script>
+<script type="module" src="/starfish/card.js?cb=9212d84e"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>
