@@ -25,16 +25,21 @@
 html, body { margin: 0; background: var(--paper); color: var(--ink); }
 body { font: 14px/1.6 var(--mono); letter-spacing: -.01em; background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px; padding: 20px 16px 48px; }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 460px; margin: 0 auto 24px; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 480px; margin: 0 auto 24px; }
 .brand { display: inline-flex; align-items: baseline; gap: 11px; text-decoration: none; }
 .brand b { font: italic 400 32px/1 var(--serif); }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
-.pill, button.pill { text-decoration: none; padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border: 0; border-radius: 999px; cursor: pointer; }
-.pane { max-width: 460px; margin: 0 auto 16px; background: var(--card); border: 1px solid var(--hair-2); border-radius: 18px; }
+.pill, button.pill { text-decoration: none; min-height: 34px; padding: 6px 14px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 0; box-shadow: inset 0 0 0 1px var(--hair-2); border-radius: 999px; cursor: pointer; }
+.pane { max-width: 480px; margin: 0 auto 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; box-shadow: 0 18px 48px -28px rgba(23, 24, 27, .35); }
+.pane.bare { box-shadow: none; }
 .pane[hidden], #acct:empty, .pane:has(> #acct:empty), .pane:has(> #acct > #v2-account[hidden]) { display: none; }
-.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; max-width: 460px; margin: 0 auto 14px; font-size: 12px; color: var(--mute); }
-#acct, #move { padding: 16px; }
-#note { max-width: 460px; margin: 0 auto 16px; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; max-width: 480px; margin: 0 auto 14px; font-size: 12px; color: var(--mute); }
+#move { padding: 16px; }
+.pane.bare { background: none; border: 0; }
+.row nav { display: flex; gap: 16px; margin-left: auto; }
+.row nav a { padding: 6px 0; }
+#note { max-width: 480px; margin: 0 auto 16px; padding: 10px 12px; font-size: 12.5px; background: var(--card); border-left: 2px solid var(--kem); overflow-wrap: anywhere; }
+#note:empty { display: none; }
 #move { display: grid; gap: 10px; font-size: 12px; }
 #move[hidden] { display: none; }
 #move h2 { margin: 0; font: 400 26px/1.05 var(--serif); }
@@ -50,11 +55,11 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
   <a class="brand" href="/starfish/"><b>starfish</b><i id="netname">beta</i></a>
   <button class="pill" id="connect" type="button">Connect</button>
 </header>
-<div class="row"><span id="who"></span><a id="other" href="?net=alpha">Alpha exits</a></div>
+<div class="row"><span id="who"></span><nav><a href="/starfish/docs/">Docs</a><a id="other" href="?net=alpha">Withdraw from alpha</a></nav></div>
 <main class="pane"><div id="card"></div></main>
-<div class="pane"><div id="acct"></div></div>
-<section class="pane" id="move" hidden></section>
 <p id="note" role="status"></p>
-<script type="module" src="/starfish/wallet/page.js?cb=da4f5da7"></script>
+<div class="pane bare"><div id="acct"></div></div>
+<section class="pane" id="move" hidden></section>
+<script type="module" src="/starfish/wallet/page.js?cb=fd2a69ff"></script>
 </body>
 </html>
