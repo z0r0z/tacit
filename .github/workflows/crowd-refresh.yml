@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   refresh:
+    # a fork runs a copy of this schedule too, and fails at the last step (a fork may not let Actions open a pull request) after pushing a branch to itself every day
+    if: github.repository == 'z0r0z/tacit'
     name: Refresh the crowd snapshot
     runs-on: ubuntu-latest
     timeout-minutes: 25
