@@ -57,6 +57,9 @@ window.run = async () => {
   t = performance.now();
   await receipt(await alice.send(bob.address, 6n * 10n ** 15n));
   log.push('send ' + Math.round(performance.now() - t) + ' ms; bob ' + (await until(async () => { const s = await bob.sync(); return s.balance > 0n && s; })).balance);
+  const had = [(await alice.sync()).balance, (await bob.sync()).balance];
+  await receipt(await alice.depositTo(bob.address, 3n * 10n ** 15n));
+  log.push('depositTo: bob gained ' + ((await until(async () => { const s = await bob.sync(); return s.balance > had[1] && s; })).balance - had[1]) + ', alice ' + ((await alice.sync()).balance - had[0]));
   await bob.setArtifacts(artifacts);
   const fresh = '0x' + Array.from(crypto.getRandomValues(new Uint8Array(20)), (x) => x.toString(16).padStart(2, '0')).join('');
   const h = await bob.withdraw(fresh, 4n * 10n ** 15n);

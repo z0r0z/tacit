@@ -51,4 +51,14 @@ await check('without maxFee the same spends are not refused for their fee', asyn
   await assert.rejects(() => w.send(w.address, 10n ** 12n, { via: 'relay' }), (e) => e.feeMoved === undefined && /not enough in the pool/.test(e.message));
 });
 
+await check('depositTo() takes the payee and the amount, and goes on to prove the deposit', async () => {
+  const payee = (await makeEvmPoolWallet({ chainId: 1, identityKey: '06'.repeat(32), rpc: 'https://rpc.test', confirmations: 0 })).address;
+  const steps = [];
+  await assert.rejects(() => w.depositTo('bp1nope', 10n ** 12n), /malformed address/);
+  await assert.rejects(() => w.depositTo(payee, 0n), /enter an amount/);
+  // No proving files here, so a good call stops at the prover.
+  await assert.rejects(() => w.depositTo(payee, 10n ** 12n, { onStep: (m) => steps.push(m) }), /proving files are not set/);
+  assert.deepEqual(steps, ['proving on this device']);
+});
+
 console.log(`\n${n} checks passed`);
