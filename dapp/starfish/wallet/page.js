@@ -1,0 +1,99 @@
+// /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
+// Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
+import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
+import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
+import { jsonRpc } from '/json-rpc.js?cb=03f17406';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=e6d77774';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=ac4ca8fa';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=aa1d2892';
+import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
+
+const $ = (id) => document.getElementById(id);
+const say = (t) => { $('note').textContent = t || ''; };
+const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
+const routed = walletRpcFetch(1);
+const rpc = jsonRpc(URLS, routed);
+const each = URLS.map((u) => jsonRpc([u], routed));
+const callData = (to, data) => [{ to, data }, 'latest'];
+const read = (to, data) => rpc('eth_call', callData(to, data));
+const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
+(globalThis.__tacitV2 ||= {}).routeFetch = apiFetch({ fetchImpl: no, ask: () => false });
+
+const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
+const S = { key: null, address: null, provider: null };
+const provider = () => S.provider || evm.provider();
+
+async function sendTx({ to, data, value = 0n }) {
+  const p = provider();
+  if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
+  if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+}
+async function waitTx(hash) {
+  for (let i = 0; i < 150; i++) {
+    const r = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (r) { if (r.status !== '0x1') throw new Error('Ethereum refused the transaction.'); return r; }
+    await new Promise((ok) => setTimeout(ok, 4000));
+  }
+  throw new Error('The transaction was not seen in a block yet.');
+}
+configureV2Wallet({
+  chainId: 1,
+  owner: () => S.address,
+  keccak: keccak_256,
+  read,
+  readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+  readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
+  getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
+  getLogs: (filter) => rpc('eth_getLogs', [filter]),
+  sendTx,
+  waitTx,
+  signErc2612: (p) => evm.signErc2612({ ...p, provider: provider() }),
+  signTypedData: (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
+});
+
+async function open({ signal, onStep } = {}) {
+  const root = await evm.deriveV2Root({ expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
+  S.provider = evm.provider();
+  if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
+  S.key = { mode: 'eth', v2Root: root };
+}
+async function connect() {
+  say('');
+  try {
+    S.address = String(await evm.connect().then((x) => x?.address || x)).toLowerCase();
+    if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
+    S.provider = evm.provider();
+    S.key = { mode: 'eth' };
+    paint();
+    await open();
+  } catch (e) { say(e?.code === 4001 ? 'Cancelled. Nothing was changed.' : e?.message || String(e)); }
+  paint();
+}
+const ui = createV2Ui({
+  getWallet: () => S.key,
+  getAddress: () => S.address,
+  connect,
+  notify: say,
+  resign: async (o) => { await open(o); paint(); },
+  canResign: () => !!S.address,
+});
+let moveMod = null;
+function paint() {
+  $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
+  $('connect').textContent = S.address ? 'Connected' : 'Connect';
+  ui.render({ root: $('card'), accountRoot: $('acct') });
+  if (!V2_ALPHA && moveOpen()) {
+    $('move').hidden = false;
+    (moveMod ||= import('/starfish/wallet/move.js?cb=dbbe0587')).then((m) => m.paintMove($('move'), {
+      wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
+      address: () => S.address, read, sendTx, waitTx, say,
+    }));
+  }
+}
+if (V2_ALPHA) {
+  $('netname').textContent = 'alpha';
+  $('other').textContent = 'Starfish beta'; $('other').href = '/starfish/wallet/';
+}
+$('connect').addEventListener('click', connect);
+paint();

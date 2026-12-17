@@ -215,7 +215,8 @@ const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|arme
   // name what the person does, so when the road fails they are asked about like a write ('named'); a submission (the proven spend) is a write
   ['GET', /^\/pool-v2\/relay\/(info|status)$/, 'named'], ['POST', /^\/pool-v2\/relay\/quote$/, 'named'], ['POST', /^\/pool-v2\/relay\/submit$/],
   // the v2 node (server/v2-node.mjs): what a wallet reads of it (fee, state, blocks, deposits, a spend's receipt, the address book) and the posting of a spend, a forced spend, an address or a registration
-  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/]];
+  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/],
+  ['GET', /^\/v2-beta\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2-beta\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2-beta\/(spend|forced|address|register)$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API

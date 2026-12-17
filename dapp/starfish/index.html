@@ -50,6 +50,12 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .brand b { font: italic 400 32px/1 var(--serif); }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 .pill:hover { opacity: .85; }
+.nets { display: flex; align-items: center; gap: 12px; }
+.nets .beta { font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--kem); border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; }
+.nets .docs { font-size: 12px; color: var(--mute); text-decoration: none; }
+.sf-which { display: flex; align-items: baseline; gap: 16px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.sf-which a { color: var(--mute); text-decoration: none; padding-bottom: 4px; border-bottom: 1px solid transparent; }
+.sf-which a[aria-current] { color: var(--ink); border-bottom-color: currentColor; }
 .pill { text-decoration: none; padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border-radius: 999px; }
 .page { flex: 1 0 auto; display: flex; flex-direction: column; gap: 44px; padding-top: 40px; }
 .hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(250px, .72fr); align-items: center; gap: 36px 88px; padding: 0; }
@@ -177,8 +183,8 @@ footer a:hover { color: var(--ink); }
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=3157235d">
-<link rel="modulepreload" href="/starfish/tracker-config.js?cb=b5fb8233">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=5ed0fc4d">
+<link rel="modulepreload" href="/starfish/tracker-config.js?cb=6e1f25e9">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=7dcaedcd">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
 <!-- preload:end -->
@@ -187,7 +193,7 @@ footer a:hover { color: var(--ink); }
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol></defs></svg>
 <header class="top">
   <a class="brand" href="/" aria-label="tacit"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>starfish</i></a>
-  <a class="pill" href="/starfish/docs/">V2 docs</a>
+  <nav class="nets"><span class="beta">Beta</span><a class="pill" href="/starfish/wallet/">Open wallet</a><a class="docs" href="/starfish/docs/">Docs</a></nav>
 </header>
 <main class="page">
 <section class="hero">
@@ -221,8 +227,8 @@ footer a:hover { color: var(--ink); }
       <dl><div><dt>Exit fee</dt><dd>10 bps, kept by the pool</dd></div><div><dt>Base spend fee</dt><dd>0.01 TAC, 0.02 DAI, 0.00001 ETH or wstETH</dd></div><div><dt>Above the base</dt><dd>a tip for the leader</dd></div></dl></div></article>
     <article class="part" data-chapter="3"><div class="part-in"><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops, anyone can open the exodus and each note withdraws on its own.</p>
       <dl><div><dt>Exit</dt><dd>in any block, less 10 bps</dd></div><div><dt>Forced spend</dt><dd>due 1 hour after posting</dd></div><div><dt>Deposit reclaim</dt><dd>after 7 days</dd></div><div><dt>Exodus</dt><dd>after 30 days overdue</dd></div></dl></div></article>
-    <article class="part" data-chapter="4"><div class="part-in"><h2>Who lands a block</h2><p>Leaders take seats by staking TAC, and seats take turns. The leader in turn has the first say after every landing, never the only one: once its window passes, anyone may land the next block. Every landing needs both proofs.</p>
-      <dl><div><dt>Seat stake</dt><dd>1,000 TAC</dd></div><div><dt>Leader window</dt><dd>10 minutes after each landing</dd></div><div><dt>Gas per block</dt><dd>20.5M to 20.7M, paid by the leader</dd></div></dl></div></article>
+    <article class="part" data-chapter="4"><div class="part-in"><h2>Who lands a block</h2><p>The beta has one leader in turn. It has the first say after every landing, never the only one: once its window passes, anyone may land the next block. Every landing needs both proofs.</p>
+      <dl><div><dt>Open to anyone</dt><dd>after the window, or for an overdue spend</dd></div><div><dt>Leader window</dt><dd>20 minutes after each landing</dd></div><div><dt>Gas per block</dt><dd>20.5M to 20.7M, paid by the leader</dd></div></dl></div></article>
     <article class="part" data-chapter="5"><div class="part-in"><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one private spend, exits stay open, and history stays on Ethereum.</p>
       <dl><div><dt>Retirement</dt><dd>once, to a successor</dd></div><div><dt>Dropping a proof</dt><dd>7 days' notice; one always stays</dd></div><div><dt>Upgrade path</dt><dd>none, and no owner</dd></div></dl></div></article>
     <article class="part" data-chapter="6"><div class="part-in"><h2>Every spend pays the pool</h2><p>Each spend leaves its base fee in the pool, and each exit leaves 10 bps. The pool grows while the number of shares stays the same, so every share is worth more after every block. Nothing is lent out: the yield comes only from people using the chain.</p>
@@ -239,11 +245,12 @@ footer a:hover { color: var(--ink); }
   <article><h2>What Ethereum sees</h2><p>Privacy comes from what the note commitments and proofs do not reveal. Ethereum still sees the state transition, the pool accounting, and anything that must touch the public chain.</p>
     <dl><div><dt>Private</dt><dd>Note values, owners, and the link between a spend's inputs and outputs.</dd></div><div><dt>Public</dt><dd>Commitments, nullifiers, deposits, exits and pool totals.</dd></div><div><dt>Forced entries</dt><dd>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#privacy">What is visible</a></p></article>
-  <article><h2>Live now, more on the way</h2><p>Blocks have landed on Ethereum since 10 December 2026, each accepted by both the Ziren and SP1 legs.</p>
-    <dl><div><dt>Deposit caps, launch values</dt><dd>10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH. Caps bound deposits only, never exits.</dd></div><div><dt>Next up</dt><dd>The browser wallet across every flow, and bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Continued, in the open in PR #267.</dd></div></dl>
+  <article><h2>Live now, more on the way</h2><p>Starfish beta is deployed on Ethereum, and every block it lands is accepted by both the Ziren and SP1 legs. The alpha has been landing blocks since 10 December 2026.</p>
+    <dl><div><dt>Deposit caps, launch values</dt><dd>10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH. Caps bound deposits only, never exits.</dd></div><div><dt>Next up</dt><dd>Bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Continued, in the open in PR #267.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#status">What is live</a></p></article>
 </div>
 </section>
+<nav class="sf-which" aria-label="Starfish deployment"><a id="sf-beta" href="/starfish/#sf-tracker" aria-current="page">Beta</a><a id="sf-alpha" href="/starfish/?alpha#sf-tracker">Alpha</a><a href="/starfish/wallet/?net=alpha" id="sf-alpha-exit" hidden>Exit from alpha</a></nav>
 <section id="sf-tracker" class="sft sft-loading" aria-live="polite" aria-busy="true" aria-label="Loading Starfish tracker">
   <div class="sft-head">
     <span class="sft-loading-mark" aria-hidden="true"></span><span class="sft-title">TRACKER</span><span class="sft-badge">LOADING</span>
@@ -302,9 +309,11 @@ footer a:hover { color: var(--ink); }
 </section>
 </main>
 <footer>
-  <a href="/starfish/docs/">V2 docs</a>
+  <a href="/starfish/docs/">Docs</a>
+  <a href="/starfish/?alpha#sf-tracker">Alpha stats</a>
+  <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=3157235d"></script>
+<script type="module" src="/starfish/tracker.js?cb=5ed0fc4d"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>

@@ -1,0 +1,126 @@
+{
+  "Tacit.BuilderCache.read_outside": {
+    "statement": "Reading beyond a sparse cached level returns its level-specific empty hash.",
+    "source": "[nf_tree.rs:23\u201325](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L23-L25)"
+  },
+  "Tacit.BuilderCache.putLevel_length": {
+    "statement": "A cached-level write grows its length exactly to the larger of its old length and the written index plus one.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.read_putLevel": {
+    "statement": "After resize-and-write, precisely the written index changes; other observable reads, including empty padding, are preserved.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.putLevel_refines_update": {
+    "statement": "The observable sparse-level write implements a full-tree leaf update under the level representation relation.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.leaves_build": {
+    "statement": "Constructing consistent ancestor levels preserves the supplied leaf array.",
+    "source": "[nf_tree.rs:23\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L23-L57)"
+  },
+  "Tacit.BuilderCache.leaves_put": {
+    "statement": "The recursive ancestor-update loop changes precisely the requested leaf in the cache leaf array.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.build_consistent": {
+    "statement": "Building ancestor levels establishes the cache consistency invariant.",
+    "source": "[nf_tree.rs:23\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L23-L57)"
+  },
+  "Tacit.BuilderCache.top_build": {
+    "statement": "The top cached value of constructed levels equals the recursively defined Merkle root.",
+    "source": "[nf_tree.rs:27\u201329](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L27-L29)"
+  },
+  "Tacit.BuilderCache.cachedPath_build": {
+    "statement": "Reading siblings from constructed levels yields the genuine Merkle path at the same index.",
+    "source": "[nf_tree.rs:31\u201334](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L31-L34)"
+  },
+  "Tacit.BuilderCache.put_build": {
+    "statement": "The incremental ancestor-write loop produces every level of the full tree updated at that leaf.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.put_preserves_consistency": {
+    "statement": "A single leaf write preserves consistency of all cached ancestor levels.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.cachedPath_genuine": {
+    "statement": "Cache consistency implies that a path read from cached siblings is the genuine path of its leaf array.",
+    "source": "[nf_tree.rs:31\u201334](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L31-L34)"
+  },
+  "Tacit.BuilderCache.put_root": {
+    "statement": "The top cached value after a write equals the Merkle root of the updated leaf array.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.put_root_matches_witness": {
+    "statement": "The updated cached root equals the root reconstructed from the new leaf and the old cached witness.",
+    "source": "[nf_tree.rs:36\u201357](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L36-L57)"
+  },
+  "Tacit.BuilderCache.putIndex_same": {
+    "statement": "Writing a value-to-index entry makes lookup of that value return the written index.",
+    "source": "[nf_tree.rs:43\u201343](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L43-L43)"
+  },
+  "Tacit.BuilderCache.putIndex_other": {
+    "statement": "Writing a value-to-index entry preserves lookup for every different value.",
+    "source": "[nf_tree.rs:43\u201343](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L43-L43)"
+  },
+  "Tacit.BuilderCache.predecessor_index_unchanged": {
+    "statement": "Rewriting the predecessor record without changing its value leaves its already-correct value-to-index map unchanged.",
+    "source": "[nf_tree.rs:43\u201367](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L43-L67)"
+  },
+  "Tacit.BuilderCache.index_some_iff_present": {
+    "statement": "Under exact map binding, a successful value lookup is equivalent to presence in the occupied indexed records.",
+    "source": "[nf_tree.rs:61\u201385](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L85)"
+  },
+  "Tacit.BuilderCache.index_none_iff_absent": {
+    "statement": "Under exact map binding, an absent lookup is equivalent to absence from the occupied indexed records.",
+    "source": "[nf_tree.rs:61\u201385](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L85)"
+  },
+  "Tacit.BuilderCache.insert_preserves_index": {
+    "statement": "Appending a fresh value preserves the complete bidirectional correspondence between value lookups and occupied record indices.",
+    "source": "[nf_tree.rs:61\u201369](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.BuilderCache.greatestBelow_between": {
+    "statement": "For ordered records and a fresh key, the greatest existing strict predecessor derives the verifier strict-between guard.",
+    "source": "[nf_tree.rs:61\u201385](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L85)"
+  },
+  "Tacit.BuilderCache.two_map_writes": {
+    "statement": "The source predecessor map write followed by the new-key write equals exactly the fresh-key map extension.",
+    "source": "[nf_tree.rs:61\u201369](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.BuilderCache.top_consistent": {
+    "statement": "For a consistent cache, its current top value equals the logical Merkle root of its leaves.",
+    "source": "[nf_tree.rs:27\u201329](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L27-L29)"
+  },
+  "Tacit.BuilderCache.builderInsert_consistent": {
+    "statement": "Both incremental writes of indexed insertion preserve the full ancestor-cache invariant.",
+    "source": "[nf_tree.rs:61\u201369](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L69)"
+  },
+  "Tacit.BuilderCache.builder_witness_verifies": {
+    "statement": "The cached predecessor path and intermediate free-slot path are accepted by the nfInsert model and derive exactly the builder updated root, given the explicit record and strict-between guards.",
+    "source": "[nf_tree.rs:61\u201369](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L69); [nf_insert](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.BuilderCache.fresh_builder_witness_verifies": {
+    "statement": "Freshness, ordered records and the greatest strict predecessor supply the guard needed for the cached two-write witness to verify.",
+    "source": "[nf_tree.rs:61\u201385](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L85); [nf_insert](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.BuilderCache.builderInsert_record_binding": {
+    "statement": "The two cache writes preserve complete occupied-and-empty leaf binding to the updated indexed records.",
+    "source": "[nf_tree.rs:61\u201369](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L69); [nf_insert](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/lib.rs#L325-L347)"
+  },
+  "Tacit.BuilderCache.insert_preserves_wellFormed": {
+    "statement": "A fresh insertion with room for its next slot preserves cached levels, all record leaves, exact map lookup, ordering and unique values.",
+    "source": "[nf_tree.rs:61\u201385](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L85)"
+  },
+  "Tacit.BuilderCache.initial_wellFormed": {
+    "statement": "The sentinel initialization, including its actual first leaf write and index entry, establishes all builder invariants.",
+    "source": "[nf_tree.rs:17\u201321](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L17-L21)"
+  },
+  "Tacit.BuilderCache.run_preserves_wellFormed": {
+    "statement": "Every arbitrary finite sequence of guarded fresh builder insertions preserves all builder invariants without a fixed execution-length bound.",
+    "source": "[nf_tree.rs:61\u201385](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L61-L85)"
+  },
+  "Tacit.BuilderCache.reachable_wellFormed": {
+    "statement": "Every guarded fresh insertion history from sentinel genesis has consistent caches, exact map lookup, ordered successors and unique occupied values.",
+    "source": "[nf_tree.rs:17\u201385](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/block/src/nf_tree.rs#L17-L85)"
+  }
+}

@@ -76,7 +76,10 @@ if (sealed) console.log('[tacit-api] the private route for the relay API is on a
 // V2_PEER_NODES (optional, comma apart): other seat holders' nodes, each handed every spend the node accepts.
 const v2 = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_NODE_URL, env });
 if (v2) console.log('[tacit-api] the v2 node is served under /v2/');
-const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2 });
+// The Starfish beta's node, under /v2-beta/, off until V2_BETA_NODE_URL names it. It takes the same proxy secret and client header; peers are named by V2_BETA_PEER_NODES.
+const v2Beta = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_BETA_NODE_URL, prefix: '/v2-beta', env: { ...env, V2_PEER_NODES: process.env.V2_BETA_PEER_NODES || '' } });
+if (v2Beta) console.log('[tacit-api] the Starfish beta node is served under /v2-beta/');
+const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta });
 // The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
 if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
   const relays = process.env.RELAY_API_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));

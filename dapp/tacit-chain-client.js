@@ -576,6 +576,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     const st = o.stealth ? await stealthExitFor(o.stealth) : null;
     if (st) to = st.to;
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('an Ethereum address');
+    // a withdrawal to a Starfish beta deposit box this browser drew must fit under the beta's TAC cap (starfish/wallet/move-guard.js)
+    if (storage?.getItem?.('tacit-starfish-boxes')) await (await import('./starfish/wallet/move-guard.js')).assertFitsBox(to, amount, (t, data) => rpcCall('eth_call', [{ to: t, data }, 'latest']), storage);
     await ready();
     const pqSt = !!st && (st.announce.scheme ?? 1) === 3;
     const [r, f] = await Promise.all([rate(), st ? feeNowStealth(pqSt) : feeNow()]);   // a stealth exit goes only to a leader that announces it
