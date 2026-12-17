@@ -135,6 +135,36 @@ await check('a send whose answer is lost stays a sent job', async () => {
   assert.equal(r.body.state, 'sent');
   assert.match(r.body.txHash, /^0x[0-9a-f]{64}$/);
 });
+await check('a send whose nonce another transaction took ends as dropped, and frees its box', async () => {
+  let latest = 0;
+  const rpc = async (method, params) => {
+    if (method === 'eth_estimateGas') return '0x61a80';
+    if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x1dcd6500' };
+    if (method === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (method === 'eth_getTransactionCount') return '0x' + (params[1] === 'latest' ? latest : 0).toString(16);
+    if (method === 'eth_getBalance') return '0xde0b6b3a7640000';
+    if (method === 'eth_sendRawTransaction') throw new Error('timeout');
+    if (method === 'eth_getTransactionReceipt') return null;
+    throw new Error(method);
+  };
+  const h = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY }, rpc, now: () => NOW, pollMs: 5, log: () => {}, price: async () => [10n ** 8n, 10n ** 13n] });
+  const ask = async (method, url, body) => {
+    const req = Readable.from(body == null ? [] : [Buffer.from(JSON.stringify(body))]);
+    Object.assign(req, { method, url, headers: {}, socket: { remoteAddress: '10.0.0.1' } });
+    let status = 0, text = '';
+    await h(req, { writeHead: (x) => { status = x; }, end: (x) => { text = x || ''; } });
+    return { status, body: JSON.parse(text) };
+  };
+  const r = await ask('POST', '/starfish-move/complete', { data: call({ body: 1 }) });
+  assert.equal(r.body.state, 'sent');
+  await new Promise((ok) => setTimeout(ok, 120));
+  assert.equal((await ask('GET', `/starfish-move/status/${r.body.id}`)).body.state, 'sent', 'an unused nonce keeps it open');
+  latest = 1;
+  let s;
+  for (let i = 0; i < 100; i++) { s = (await ask('GET', `/starfish-move/status/${r.body.id}`)).body.state; if (s !== 'sent') break; await new Promise((ok) => setTimeout(ok, 20)); }
+  assert.equal(s, 'dropped');
+  assert.equal((await ask('POST', '/starfish-move/complete', { data: call({ body: 2 }) })).status, 200);
+});
 await check('nothing else is served', async () => {
   const s = setup();
   for (const [m, u] of [['GET', '/starfish-move/'], ['GET', '/starfish-move/complete'], ['POST', '/starfish-move/quote'], ['GET', '/starfish-move/status/..'], ['DELETE', '/starfish-move/complete']]) assert.equal((await s.ask(m, u)).status, 404, `${m} ${u}`);

@@ -163,6 +163,10 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
           else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); reverts++; }
           return;
         }
+        // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
+        const used = BigInt(await call('eth_getTransactionCount', [relay, 'latest']));
+        job.gone = used > job.nonce ? (job.gone || 0) + 1 : 0;
+        if (job.gone >= 3) { job.state = 'dropped'; job.error = 'the completion was not mined'; return; }
         // past the signature's time the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
         if (now() / 1000 > Number(job.validUntil) + 30 && job.hashes.length < 6 && now() - job.sentAt > 60e3) {
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
