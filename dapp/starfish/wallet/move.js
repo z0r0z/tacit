@@ -6,7 +6,7 @@
 // again. A box is its own deposit's refund address: a deposit no block takes in comes back to it. Nothing here uses the Tacit chain's migrate
 // operation or a move between Starfish deployments.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { apiFetch } from '/private-route.js?cb=595860e2';
+import { apiFetch, walletRpcFetch } from '/private-route.js?cb=595860e2';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
@@ -36,12 +36,24 @@ function writeRec(short, rec, storage = globalThis.localStorage) {
   try { if (rec) storage.setItem(recKey(short), JSON.stringify(rec)); else storage.removeItem(recKey(short)); } catch { /* the keys still find the box */ }
 }
 
+// Reads that name a box, and the log reads made for them, go through the private route or not at all: a node asked in the open would learn which boxes are this person's.
+let held = null;
+function own(env) {
+  if (globalThis.__tacitV2?.moveFetch) return env;
+  if (!held) {
+    const rpc = jsonRpc(['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'], walletRpcFetch(1, { sensitive: () => true }));
+    held = { rpc, read: (to, data) => rpc('eth_call', [{ to, data }, 'latest']) };
+  }
+  return held;
+}
+
 /// What box `address` holds of TAC in base units, with what the Tacit chain owes it (a completion collects that first), and whether it was ever used.
 export async function boxState(env, address) {
+  const node = own(env);
   const [code, bal, owed] = await Promise.all([
-    env.rpc('eth_getCode', [address, 'latest']),
-    env.read(TAC_TOKEN, `0x${SEL.balanceOf}${word(address)}`),
-    env.read(LIVE, `0x${SEL.owed}${word(address)}`),
+    node.rpc('eth_getCode', [address, 'latest']),
+    node.read(TAC_TOKEN, `0x${SEL.balanceOf}${word(address)}`),
+    node.read(LIVE, `0x${SEL.owed}${word(address)}`),
   ]);
   if (typeof code !== 'string' || !/^0x[0-9a-f]{64}$/i.test(String(bal)) || !/^0x[0-9a-f]{64}$/i.test(String(owed))) throw said('Ethereum could not be read just now. Try again in a moment.');
   const held = BigInt(bal) + BigInt(owed);
@@ -75,10 +87,10 @@ export async function pendingDeposits(env, boxes) {
     const refund = '0x' + at(3).slice(24);
     if (!mine.has(lc(refund))) continue;
     const key = bytesToHex(keccak_256(hexToBytes(word(TAC) + at(0) + at(2) + at(1) + at(3))));
-    const p = String(await env.read(V2_CONTRACTS.chain, `0x${SEL.pending}${key}`)).replace(/^0x/, '');
+    const p = String(await own(env).read(V2_CONTRACTS.chain, `0x${SEL.pending}${key}`)).replace(/^0x/, '');
     if (p.length < 64 || BigInt('0x' + p.slice(0, 64)) === 0n) continue;
     const data = `0x${SEL.reclaim}${word(TAC)}${at(0)}${at(1)}${at(2)}${at(3)}`;
-    const ready = await env.read(V2_CONTRACTS.chain, data).then(() => true, () => false);
+    const ready = await own(env).read(V2_CONTRACTS.chain, data).then(() => true, () => false);
     out.push({ n: mine.get(lc(refund)), units: BigInt('0x' + at(1)), data, ready });
   }
   return out;
@@ -128,12 +140,15 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
 }
 
 /// Completes box `b` into Starfish with everything it holds, less the relay's tip.
-export async function completeMove(env, w, b, { say = () => {}, maxTip = null, confirm = () => true, pollMs = 4000 } = {}) {
+export async function completeMove(env, w, b, { say = () => {}, maxTip = null, confirm = () => false, pollMs = 4000 } = {}) {
   const [q, s, room] = await Promise.all([relayQuote(), boxState(env, b.address), tacRoom(env.read)]);
   const units = (s.held - q.tip) / UNIT;
   if (s.held <= q.tip || units <= 0n) throw said(`The box holds ${show(s.held / UNIT)} TAC and the relay takes ${show(q.tip / UNIT)}. Send a little more TAC to it.`);
   if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Your TAC waits in your box until there is room.`);
-  if (maxTip != null && q.tip > maxTip && !confirm(`Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC. Continue?`)) throw said('Your TAC stays in your box. Press again whenever you like.');
+  // the tip is the relay's word: it is signed for only within what was agreed when the move began, or once it has been shown here
+  if ((maxTip == null || q.tip > maxTip) && !confirm(maxTip == null
+    ? `Move ${show(units)} TAC into Starfish\n\nThe relay takes ${show(q.tip / UNIT)} of the ${show(s.held / UNIT)} TAC in your box. Continue?`
+    : `Gas has risen: the relay now takes ${show(q.tip / UNIT)} TAC. Continue?`)) throw said('Your TAC stays in your box. Press again whenever you like.');
   say('Proving on this device…');
   await pause(30);
   const onStage = (stage, info = {}) => {
@@ -258,6 +273,7 @@ export function mountMove(root, env) {
   function sendBack(d) {
     act(async () => {
       if (!m.env.address() || !m.env.sendTx) throw said('Connect an Ethereum wallet to send this.');
+      if (!globalThis.confirm(`Your connected wallet sends this and pays the gas.\n\nThat is public: it shows ${m.env.address()} with this Starfish deposit and its box. Continue?`)) throw said('');
       await m.env.sendTx({ to: V2_CONTRACTS.chain, data: d.data });
       say('Sent. The TAC comes back to your box once Ethereum confirms it.');
       S.scanned = false;
@@ -339,7 +355,7 @@ export function mountMove(root, env) {
 }
 
 async function defaultLogs(filter) {
-  const node = jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], undefined, { timeoutMs: 8_000 });
+  const node = globalThis.__tacitV2?.moveFetch ? jsonRpc(['https://ethereum-rpc.publicnode.com']) : own(null).rpc;
   const head = BigInt(await node('eth_blockNumber', [])), asks = [];
   for (let a = BORN; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
   return (await Promise.all(asks)).flat();
