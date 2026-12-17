@@ -2,7 +2,7 @@
 // the cap on polls in flight, the short shared cache with one read in flight, and the whole of it through the real server.
 //   node tests/server-guard.test.mjs        (Node 22)
 import assert from 'node:assert/strict';
-import { makeGuard, isShed, isMicro, snapshot, replay } from '../server/guard.mjs';
+import { makeGuard, isShed, isMicro, snapshot, replay, replayConditional } from '../server/guard.mjs';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
 
@@ -119,6 +119,46 @@ await test('an answer the harness writes itself (shed 503, 413, 500) carries COR
   assert.equal(shed.headers.get('access-control-allow-origin'), '*'); assert.match(shed.headers.get('access-control-expose-headers'), /Retry-After/i);
   const boom = await fetch(`${base}/boom`, { headers: h }); assert.equal(boom.status, 500); assert.equal(boom.headers.get('access-control-allow-origin'), '*');
   release(); await held;
+  await new Promise((r) => server.close(r));
+});
+
+
+await test('a kept summary carries a validator: the same bytes the same tag, If-None-Match answers 304 with no body and the headers a cache needs, another tag or none gets the whole answer', async () => {
+  const snap = await snapshot(new Response('{"blocks":[1,2,3]}', { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=5', 'access-control-allow-origin': 'https://tacit.finance', vary: 'Origin' } }));
+  const a = replayConditional(snap, null), tag = a.headers.get('etag');
+  assert.match(tag, /^W\/"[A-Za-z0-9_-]{16}"$/); assert.equal(await a.text(), '{"blocks":[1,2,3]}');
+  assert.equal(replayConditional(snap, null).headers.get('etag'), tag, 'one tag for one read');
+  const other = await snapshot(new Response('{"blocks":[1,2,4]}', { status: 200 }));
+  assert.notEqual(replayConditional(other, null).headers.get('etag'), tag, 'other bytes, other tag');
+  for (const inm of [tag, tag.replace(/^W\//, ''), `"zzz", ${tag}`, '*']) {
+    const r = replayConditional(snap, inm);
+    assert.equal(r.status, 304, inm); assert.equal(await r.text(), '');
+    assert.equal(r.headers.get('etag'), tag); assert.equal(r.headers.get('cache-control'), 'public, max-age=5'); assert.equal(r.headers.get('access-control-allow-origin'), 'https://tacit.finance'); assert.equal(r.headers.get('vary'), 'Origin');
+    assert.equal(r.headers.get('content-type'), null, 'no body headers on a 304');
+  }
+  assert.equal(replayConditional(snap, 'W/"nope"').status, 200);
+  const err = await snapshot(new Response('{"error":1}', { status: 500 }));
+  assert.equal(replayConditional(err, '*').status, 500, 'an error is never answered 304'); assert.equal(replayConditional(err, null).headers.get('etag'), null);
+});
+
+await test('through the real server: a poller that sends back the tag it was given is told 304 until the answer changes', async () => {
+  globalThis.caches = createCacheStorage({ maxBytes: 4 * 1024 * 1024 });
+  const { buildEnv, createCtxFactory, createTacitServer } = await import('../server/harness.mjs');
+  const driver = createMemDriver(), env = buildEnv(driver);
+  let reads = 0, version = 1;
+  const worker = { fetch: async () => { reads++; return new Response(JSON.stringify({ v: version }), { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=5', 'access-control-allow-origin': '*' } }); } };
+  const server = createTacitServer({ workerModule: worker, env: { ...env, MICRO_MS: '0' }, driver, ctxFactory: createCtxFactory() });
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const first = await fetch(`${base}/prover/blocks?limit=5`), tag = first.headers.get('etag');
+  assert.equal(first.status, 200); assert.ok(tag); assert.deepEqual(await first.json(), { v: 1 });
+  const again = await fetch(`${base}/prover/blocks?limit=5`, { headers: { 'if-none-match': tag } });
+  assert.equal(again.status, 304); assert.equal(await again.text(), ''); assert.equal(again.headers.get('etag'), tag);
+  version = 2;
+  const changed = await fetch(`${base}/prover/blocks?limit=5`, { headers: { 'if-none-match': tag } });
+  assert.equal(changed.status, 200); assert.deepEqual(await changed.json(), { v: 2 }); assert.notEqual(changed.headers.get('etag'), tag);
+  const notPoll = await fetch(`${base}/assets/x`, { headers: { 'if-none-match': tag } });
+  assert.equal(notPoll.status, 200); assert.equal(notPoll.headers.get('etag'), null, 'only the shared summaries carry a tag');
   await new Promise((r) => server.close(r));
 });
 

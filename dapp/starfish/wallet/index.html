@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Tacit Starfish wallet</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
+:root {
+  --paper: #E6E6E4; --card: #F1F1EF; --ink: #17181B; --mute: #5C5D62;
+  --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --kem: #3F6B5A;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', Georgia, serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #131417; --card: #1A1B1F; --ink: #E4E4E1; --mute: #9A9BA1; --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --kem: #8FC2AC; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); }
+body { font: 14px/1.6 var(--mono); letter-spacing: -.01em; background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px; padding: 20px 16px 48px; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 460px; margin: 0 auto 24px; }
+.brand { display: inline-flex; align-items: baseline; gap: 11px; text-decoration: none; }
+.brand b { font: italic 400 32px/1 var(--serif); }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+.pill, button.pill { text-decoration: none; padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border: 0; border-radius: 999px; cursor: pointer; }
+.pane { max-width: 460px; margin: 0 auto 16px; background: var(--card); border: 1px solid var(--hair-2); border-radius: 18px; }
+.pane[hidden], #acct:empty { display: none; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; max-width: 460px; margin: 0 auto 14px; font-size: 12px; color: var(--mute); }
+#acct, #move { padding: 16px; }
+#note { max-width: 460px; margin: 0 auto 16px; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
+#move { display: grid; gap: 10px; font-size: 12px; }
+#move[hidden] { display: none; }
+#move h2 { margin: 0; font: 400 26px/1.05 var(--serif); }
+#move p { margin: 0; color: var(--mute); }
+#move code { overflow-wrap: anywhere; color: var(--ink); }
+#move button { min-height: 42px; border: 1px solid var(--hair-2); border-radius: 10px; background: transparent; color: var(--ink); font: 12px var(--mono); cursor: pointer; }
+#move button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/starfish/"><b>starfish</b><i id="netname">beta</i></a>
+  <button class="pill" id="connect" type="button">Connect</button>
+</header>
+<div class="row"><span id="who"></span><a id="other" href="?net=alpha">Alpha exits</a></div>
+<main class="pane"><div id="card"></div></main>
+<div class="pane"><div id="acct"></div></div>
+<section class="pane" id="move" hidden></section>
+<p id="note" role="status"></p>
+<script type="module" src="/starfish/wallet/page.js?cb=d5e2b31d"></script>
+</body>
+</html>

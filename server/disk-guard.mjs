@@ -7,7 +7,7 @@
 //   hard   (DISK_HARD_BYTES, default 23.5 GB, 94%)                 every other anonymous write is refused too, except the routes in KEEP (the ones that move or save
 //                                                                  someone's funds, and the operator's own).
 //
-// A request with an Authorization header (the relays, the prover boxes, the operator) is never refused here: it is not anonymous, and it is what makes room. Reads are never
+// A request that carries one of our secrets (the relays, the prover boxes, the operator: see carriesCredential in harness.mjs) is never refused here: it is not anonymous, and it is what makes room. Reads are never
 // refused. Render grows the disk by itself at about 90%, so hard sits just past that; if the disk is grown, set DISK_SOFT_BYTES and DISK_HARD_BYTES to match (the numbers are
 // bytes of the database as Postgres counts it, `pg_database_size`, not of the disk). DISK_GUARD=off turns it off. The state is in /healthz (`disk`) so a monitor can watch it.
 // A size that cannot be read leaves the state as it was (a database that is down is a bigger problem than this one's).

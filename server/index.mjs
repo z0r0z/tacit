@@ -42,9 +42,13 @@ const CACHE_SHARE = 0.125;
 const CACHE_FLOOR_MB = 16;
 const CACHE_CEIL_MB = 256;
 
-const driver = process.env.DATABASE_URL
-  ? await (await import('./driver-pg.mjs')).createPgDriver(process.env.DATABASE_URL)
+const rawDriver = process.env.DATABASE_URL
+  ? await (await import('./driver-pg.mjs')).createPgDriver(process.env.DATABASE_URL, { maintain: true })
   : createMemDriver();
+// KV_STATS=1: a temporary meter of reads and writes by what asked and the key's shape, logged each minute (server/kv-stats.mjs). Off by default: the driver is then the driver.
+const kvStats = (await import('./kv-stats.mjs')).kvStatsFromEnv();
+const driver = kvStats ? kvStats.wrap(rawDriver) : rawDriver;
+kvStats?.start();
 if (!process.env.DATABASE_URL && process.env.RENDER) {
   console.warn('[tacit-api] DATABASE_URL is unset on a Render instance — running on IN-MEMORY storage; all data is lost on restart');
 }
@@ -72,7 +76,10 @@ if (sealed) console.log('[tacit-api] the private route for the relay API is on a
 // V2_PEER_NODES (optional, comma apart): other seat holders' nodes, each handed every spend the node accepts.
 const v2 = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_NODE_URL, env });
 if (v2) console.log('[tacit-api] the v2 node is served under /v2/');
-const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, v2 });
+// The Starfish beta's node, under /v2-beta/, off until V2_BETA_NODE_URL names it. It takes the same proxy secret and client header; peers are named by V2_BETA_PEER_NODES.
+const v2Beta = (await import('./v2-node.mjs')).makeV2NodeProxy({ url: process.env.V2_BETA_NODE_URL, prefix: '/v2-beta', env: { ...env, V2_PEER_NODES: process.env.V2_BETA_PEER_NODES || '' } });
+if (v2Beta) console.log('[tacit-api] the Starfish beta node is served under /v2-beta/');
+const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed, kvStats, v2, v2Beta });
 // The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
 if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
   const relays = process.env.RELAY_API_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));
@@ -87,7 +94,7 @@ if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
 }
 const cron = process.env.CRON_DISABLED === '1'
   ? null
-  : startCron({ workerModule, env, driver, ctxFactory });
+  : startCron({ workerModule, env, driver, ctxFactory, kvStats });
 
 // Reclaim the cache under pressure and recycle cleanly before the container
 // limit is hit — the platform's alternative is SIGKILL mid-request.

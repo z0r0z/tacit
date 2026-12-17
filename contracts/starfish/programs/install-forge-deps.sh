@@ -3,7 +3,7 @@
 # commits `toolchain.json` names, and checks the forge version: the code hashes in `pins.json` come from solc 0.8.39 over exactly these sources.
 #   contracts/starfish/programs/install-forge-deps.sh [LIB_DIR]      (default contracts/lib)
 # A library already there is kept only if its HEAD is the pinned commit. A different forge version is refused unless ALLOW_FORGE_VERSION=1
-# (v1.5.1 is the suite's; the fuzz results of `docs/V2-AUDIT-GUIDE.md` section 5 move with the forge version).
+# (v1.5.1 is the suite's; fuzz results move with the forge version).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); lib=${1:-$here/../../lib}; mkdir -p "$lib"
 want=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["forge"])' "$here/toolchain.json")

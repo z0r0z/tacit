@@ -159,7 +159,8 @@ const note = { index: 3, value: '1000', s: '11'.repeat(32), leaf: '5', nullifier
       const from = Math.min(Number(new URL(url).searchParams.get('from')), served);
       return ok200({ from, next: served, total: served, leaves: notes.slice(from, served).map((n) => w32(n.leaf)), memos: notes.slice(from, served).map((n) => hx(n.memo)) });
     }
-    if (url.includes('/spent/')) return ok200({ spent: false });
+    if (url.includes('/nullifiers?')) return ok200({ total: 0, nullifiers: [] });
+    if (url.includes('/spent/')) throw new Error('a note asked about on its own');
     return res(404, {});
   };
   const rpc2 = async (m, [{ data }]) => (data.startsWith('0x' + sel('CHAIN()')) ? w32(7) : data.startsWith('0x' + sel('TAC_ASSET()')) ? w32(9) : w32(0));

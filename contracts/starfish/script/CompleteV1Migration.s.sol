@@ -61,7 +61,7 @@ contract CompleteV1Migration is Script {
         console2.log("holds", token == address(0) ? box.balance : IBalanceOf(token).balanceOf(box));
         ILiveTacitChain live = boxes.LIVE();
         if (token != address(0) && token == boxes.LIVE_TAC()) console2.log("live chain owes it", live.owed(box));
-        bytes32 digest = boxes.completeDigest(c.asset, c.shares, c.amount, c.body, c.refund, c.tip, c.tipTo, c.validUntil);
+        bytes32 digest = boxes.completeDigest(c.owner, c.asset, c.shares, c.amount, c.body, c.refund, c.tip, c.tipTo, c.validUntil);
         console2.log("signed by", _signer(digest, c.signature));
         console2.log("taken before", boxes.used(c.owner, digest));
     }

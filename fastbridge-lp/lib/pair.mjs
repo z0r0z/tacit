@@ -26,7 +26,7 @@ const uint = (name, v, { min = 0n, max = null } = {}) => {
   if (max != null && b > max) throw new Error(`${name} must be at most ${max} (got ${v})`);
   return b;
 };
-const SATS_CONFS = [['0', 1], ['1000000', 2], ['10000000', 3], ['100000000', 6]];
+const SATS_CONFS = [['0', 1], ['250000', 2], ['10000000', 3], ['100000000', 6]];   // (dapp/fastbridge-pair.js confsForSats: the same schedule)
 
 // The config of a pair provider, checked and filled in: throws a plain sentence for a value that is not valid (the process does not start on a guess).
 export function pairConfig(C) {
@@ -77,7 +77,7 @@ export function pairReverseOptions(C, feed, flatNow = null) {
   if (!r || r.enabled !== true) return null;
   return {
     quote: { btcAsset: SATS_ASSET, evmAsset: ETH_ASSET, minAmount: String(r.minAmount), maxAmount: String(r.maxAmount), feeBps: r.feeBps, flatFee: flatNow || String(r.flatFee), validSecs: r.validSecs ?? 300, rate: () => feed.rate() },
-    csvBlocks: r.csvBlocks ?? 96, evmWindowSecs: C.policy.evmWindowSecs ?? 4 * 3600, maxOpen: r.maxOpen, maxOpenPerKey: r.maxOpenPerKey ?? 1, maxOpenPerClient: r.maxOpenPerClient ?? 1, maxOpenPerBoard: r.maxOpenPerBoard ?? 2, maxLocked: BigInt(r.maxSats), minConfsFor: (v) => confsForSats(v), lockFeeReserve: String(r.lockFeeReserve),
+    csvBlocks: r.csvBlocks ?? 96, evmWindowSecs: r.evmWindowSecs ?? C.policy.evmWindowSecs ?? 4 * 3600, maxOpen: r.maxOpen, maxOpenPerKey: r.maxOpenPerKey ?? 1, maxOpenPerClient: r.maxOpenPerClient ?? 1, maxOpenPerBoard: r.maxOpenPerBoard ?? 2, maxLocked: BigInt(r.maxSats), minConfsFor: (v) => confsForSats(v), lockFeeReserve: String(r.lockFeeReserve),
     alertSecs: C.alertSecs ?? 3600, refreshSecs: r.refreshSecs ?? 60, policy: { minClaimSecs: C.policy.minClaimSecs ?? 3600, offerWaitSecs: 2 * 3600, maxEvmWindowSecs: 6 * 3600 },
   };
 }

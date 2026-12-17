@@ -14,8 +14,9 @@ const unhex = (h) => { const s = String(h).replace(/^0x/, ''); const out = new U
 const word = (v) => BigInt(v).toString(16).padStart(64, '0');
 const addrWord = (a) => String(a).replace(/^0x/, '').toLowerCase().padStart(64, '0');
 
-export function makeSelfProver({ priv, address, secp, keccak256, fetchImpl, transport, proxyBase = 'https://api.tacit.finance', rpc, gasLimit = GAS_LIMIT, input = 'auto', whitelist } = {}) {
+export function makeSelfProver({ priv, address, secp, keccak256, fetchImpl, transport, proxyBase = 'https://api.tacit.finance', rpc, gasLimit = GAS_LIMIT, input = 'private', whitelist } = {}) {
   if (typeof priv !== 'function') throw new Error('self-prover: priv must be a function returning the account key');
+  if (input !== 'private' && input !== 'auto' && input !== 'public') throw new Error("self-prover: input must be 'private', 'auto' or 'public'");
   const net = makeSuccinctNetwork({ fetchImpl, transport, proxyBase, secp, keccak256, ...(rpc ? { rpc } : {}) });
   const supports = (type) => SELF_PROVE_TYPES.includes(type);
   const limits = (type) => {
@@ -68,7 +69,9 @@ export function makeSelfProver({ priv, address, secp, keccak256, fetchImpl, tran
     }
   }
 
-  return { address, supports, needWei, balance: () => net.balance(address), prove, proveStdin, resume, privateOff: () => net.privateOff() };
+  // privateOff: the network refused a private input lately. goesPublic: this prover's next request would send a public input.
+  return { address, supports, needWei, balance: () => net.balance(address), prove, proveStdin, resume, input, privateOff: () => net.privateOff(),
+    goesPublic: () => input === 'public' || (input === 'auto' && net.privateOff()) };
 }
 
 const fmt = (wei) => (Number(wei) / 1e18).toFixed(2);

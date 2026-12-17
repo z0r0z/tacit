@@ -127,6 +127,14 @@ console.log('\n— a person who declines is not asked again');
   ok('the wallet was asked for the deposit once', p.seen.filter((x) => x.method === 'eth_sendTransaction').length === 1);
 }
 
+{
+  const cancel = Object.assign(rejected(), { cancelled: true });
+  let requests = 0;
+  const p = guardProvider({ async request() { requests++; throw cancel; } });
+  const err = await p.request({ method: 'eth_requestAccounts' }).catch(e => e);
+  ok('closing the pairing dialog does not start a second request', err === cancel && requests === 1);
+}
+
 console.log('\n— a wallet that refuses at once, twice');
 {
   const clock = makeClock(), p = guardProvider(rainbowLike(clock, { think: 50, closeAfter: 10, decide: () => 'no' }), { now: clock.now, sleep: clock.sleep });

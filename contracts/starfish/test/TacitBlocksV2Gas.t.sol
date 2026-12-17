@@ -32,6 +32,10 @@ contract TacitBlocksV2GasTest is TacitBlocksV2Base {
     function test_aLandingOfSixteenHeavyForcedEntriesFitsOneTransaction() public {
         uint256 n = chain.MAX_FORCED();
         _seed();
+        // every entry escrows the least `force` asks at a 1 gwei base fee, so the landing also pays them out (the payee is paid once, at
+        // the cost the measure shows)
+        vm.fee(1 gwei);
+        vm.deal(alice, 100 ether);
         // older roots for the spends' anchors
         bytes32[] memory anchors = new bytes32[](n);
         for (uint256 i; i < n; ++i) {
@@ -50,8 +54,9 @@ contract TacitBlocksV2GasTest is TacitBlocksV2Base {
             bytes32 asset = bytes32(a + 1);
             bytes32 body = bytes32(uint256(keccak256(abi.encode("heavy", i))) & BODY_MASK);
             _deposit(asset, 1e6, 1e6, body);
+            uint256 least = chain.forceFeeNow();
             vm.prank(alice);
-            chain.force(abi.encodePacked(anchors[i], asset, uint8(3), uint64(1e6), uint64(1e6), body, new bytes(64)));
+            chain.force{value: least}(abi.encodePacked(anchors[i], asset, uint8(3), uint64(1e6), uint64(1e6), body, new bytes(64)));
             b.deposits = bytes.concat(b.deposits, _dep(asset, 1e6, 1e6, body));
             b.refunds[i] = alice;
             b.exits = bytes.concat(b.exits, _exit(asset, 3e6, address(uint160(0xe000 + i))));
@@ -94,6 +99,7 @@ contract TacitBlocksV2GasTest is TacitBlocksV2Base {
         vm.cool(address(turns));
         uint256 exec = meter.measure(address(chain), data);
         assertEq(chain.queueDone(), n, "the block took every forced entry");
+        assertEq(chain.forcedEscrow(), 0, "and paid every escrow");
 
         // SP1's Groth16 check under the Praxis key, on the ceremony's sample proof; the two-step Ziren entry's `verify` is one read
         uint256 groth16 = _groth16(meter);

@@ -1,208 +1,205 @@
 {
   "createx": "0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed",
   "deployer": "0x68575B073DE49a94e3E3ACf6F3A0d6E3b66267C7",
+  "ZirenKernelCount": 36,
   "TacitBlocksV2": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005125b112eb0adb5f86da4a",
-    "address": "0x0000000000000c9e1d42cbd694a1dd3715e22d83"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512046da8509f12a9da542",
+    "address": "0x000000000000001a8f86d612db457d7c0252a282"
   },
   "TacitV2Zap": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512db039afefcef3012569",
-    "address": "0x0000000000002b78a4b9cdfc4578cd47576b6d16"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512f3071ae31608fbfbeac",
+    "address": "0x0000000000005d6d505cda49ff6c6b2fa23c3632"
   },
   "TacitV2Boxes": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512218e9af4e23bdfa6ad9",
-    "address": "0x000000000000405778dce503380cfc52cd3b4116"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051284a00007433d4a60b27",
+    "address": "0x0000000000004a589ba6e2eda4b4f4909bba600c"
   },
   "ZirenBlockVerifier": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700511f73114e7dc51fe9a4e9",
-    "address": "0x000000000001a487b4bf52ac31f5f678f6375644"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700513947000078f68b019d6e",
+    "address": "0x0000000000005e0ddc8e5d477bcda62e21b5f1fc"
   },
   "SP1BlockVerifier": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512052dd30dd1200743b77",
-    "address": "0x0000000000014948b52365a4bf3456aa6cd4a5a1"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051310b0b129c48630c5ab7",
+    "address": "0x000000000000d3a9d3c6ca12d444d32e4e42681b"
   },
   "SP1VerifierPraxis": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005121907b3164ebd5001ca3",
-    "address": "0x0000000000018f42cc24fb231a34e79ab7a88ff4"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700513b01000082acba6b3617",
+    "address": "0x000000000000fa120efbce808fb2e21a1fba21f6"
   },
   "FixedTurns": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051223b00000f8662fad057",
-    "address": "0x000000000001d9435df37952cec1fa0745303698"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051248f0000b7592d2f1f7b",
+    "address": "0x000000000001c30175a9c8d3f72cd1b756fcd312"
   },
   "TacitV2Hasher": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005124c40000b73a17d8baaa",
-    "address": "0x000000000001ff6d6228b14c7120565e801fbc0e"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005134990000a227b7f7ea1d",
+    "address": "0x000000000000d60948f04bae9eef705346924947"
+  },
+  "TacitV2Calls": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512a8e0000884403c6d0e7",
+    "address": "0x000000000001d6c63b3b5a3013ab50215c407afb"
+  },
+  "TacitV2Lens": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051342ff326b92bf37fcb0a",
+    "address": "0x0000000000013d13b17f26ed92c1a145c047ef05"
+  },
+  "ZirenStreamGate": {
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005135d7000017989daece53",
+    "address": "0x0000000000015049bb296f7709d3994b1ec5cd17"
   },
   "ZirenShrinkVerifier": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700512498a3deed8567137fd2",
-    "address": "0x00000000000142412d89f92d9bb215f96cf8741d"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70051288d00007435d2779476",
+    "address": "0x000000000001a133bb85ca514d60ef5a62acbeea"
   },
   "ZirenWhirTail": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700b0c2b1c79da7da8572c5ac",
-    "address": "0x2f6f53860a59631d7059f60838f9fe2532757cdc"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700a4a170a09fdd644e0de324",
+    "address": "0x957bd8bba24a7deaccdfeed898a5eef299e909e4"
   },
   "ZirenClosing": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70069e419b39f8ba88584b6d5",
-    "address": "0x8ec349074911487f9e205027431db6e724d26911"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700093da69f22734aa0de448f",
+    "address": "0xb94e9fa560a219b0d607c5dcd8eb6927c879fc99"
   },
   "ZirenKernel00": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7008358ef98940bcc00bcfcf6",
-    "address": "0x7232d321776960c17b845e047be1c494f325751f"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7004a5a078c47e4332cc7d791",
+    "address": "0xf4f38ff3caf37f0314cf41f575439f8d91e21799"
   },
   "ZirenKernel01": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700cf1b5c2ae8f9c21fc35767",
-    "address": "0xe92ce5724c15f5257bb658d7b5867bad8e67b6ef"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700dbca41d150bd2158daee26",
+    "address": "0xd41a1f36b84aab779d39c3f2e3d1236f74e39e8f"
   },
   "ZirenKernel02": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700274e8c84438e1b0bf08376",
-    "address": "0x7fc7527c622b43354640044c11a184c2469b02ff"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7007a4a1398387f5b654359ca",
+    "address": "0x1596f0e31a0bdfa3409de75bd28d55237d181cf0"
   },
   "ZirenKernel03": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700bad3d50c3915a23ca142aa",
-    "address": "0x40401328a48c465155745f268abc758adf1d126b"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700de37881cc2ce2c0b44cc79",
+    "address": "0xfe056da44c6c2257276aeb4c7cf330b372b20900"
   },
   "ZirenKernel04": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70014ba8e7ff0e150769f7254",
-    "address": "0xb586643c6edc59f65f8b177e06c5ca942c01d258"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700759d468480da8e4833f757",
+    "address": "0x2a1eb3502420f100335df5807d68915293957455"
   },
   "ZirenKernel05": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700812ebe2759ad0472bf549b",
-    "address": "0x3462b8361844cc3e9a7ec38a0b77b31e39e0ba63"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7007139e576ebe6c42be75c82",
+    "address": "0xb747993f1af39e2c45dd042a6732edf97ba57796"
   },
   "ZirenKernel06": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700cb3b5323f03bdbd6f55f84",
-    "address": "0x43f3cac09f6514b46aebddbd5c578fb8af935c8f"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70011511aaa34c12ee8d14c51",
+    "address": "0x4724b6bc5d6394f27c0dfb44cabbfd2afab5fd85"
   },
   "ZirenKernel07": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700eadf5f3110a0c3107864de",
-    "address": "0xf415d09abb094f31812e2e33f8c91bf2cae2a036"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70027c6266e08406de2b86d24",
+    "address": "0xb49934f431e983f79dab3c13ddeaf5c124e2ba64"
   },
   "ZirenKernel08": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700b98e7f9893fc5b8dcb6829",
-    "address": "0x761de6aedccc8d2845919feffecb5bef1e15fb41"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700f3220742f3937fc5c57f8a",
+    "address": "0x01734d19d28dd1892abdbf35c2b44eff6415c183"
   },
   "ZirenKernel09": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70019fc1a1ace6bbecd562d21",
-    "address": "0x069ef27e102d9fd3e8c7c36f54c525d4ba5d5f54"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700fd296fea87fb4a9325b87e",
+    "address": "0x18ec9ff7c862d202af4e80ffb9c2370e7b2c5c09"
   },
   "ZirenKernel10": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700c7a2e29426038dbd5c44e9",
-    "address": "0x4a166284ad6cec3034316f10ac242823507c5b29"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7007d263faeb602d81eb037d2",
+    "address": "0xdfe8154b0f07bbee805f6f13f744cbd26230edd7"
   },
   "ZirenKernel11": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005c90634932c21e78191d41",
-    "address": "0x732ca82612817df5c0f9dc0ff58f50d1d8473f59"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700ab11e4822464fc7590c7fd",
+    "address": "0x08bc0477e8d5380af25ac7b2b7185d44bc7aa230"
   },
   "ZirenKernel12": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700ed675634a81661e261f9a9",
-    "address": "0x693a552b84b4414dd75028cacc7e76c9053d704d"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700773b7ac4fa8a679235802e",
+    "address": "0x1d4e35743e6d72a6b2b435e669049d4513cd9660"
   },
   "ZirenKernel13": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700fdc7de4f999b6f702b6bbe",
-    "address": "0x9c55b9197a1a49f55ab9d3426c27013ed4e56423"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70054e850320a769ba66b0866",
+    "address": "0xedc3f17917de4bd4acea1ccad3c06c2da2912e02"
   },
   "ZirenKernel14": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7008986bc5418989245b43b0c",
-    "address": "0x4e7928092c74cb55d4d42e1bf9e4549aa78b6122"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700f385050516d91478ee1b70",
+    "address": "0x65fad47886ccc2bebd8eef3f004d105ebb1a7657"
   },
   "ZirenKernel15": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70094582fde3e02841895c77c",
-    "address": "0x4d3b1b1e66b60fe03f5e1a03147d89f6dbaba952"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7000ac84c1b766ab0d49b8f1e",
+    "address": "0x0bf6dca6908a631410461563a45dd457bd9816d1"
   },
   "ZirenKernel16": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7004cdf6eac79dd300d751c8a",
-    "address": "0xef39b80586d194025425eacfb9a7f1364b1f2704"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700de8fdcdb2b8da23e034e34",
+    "address": "0x09c8a58c1b63b6aaf0eeb45e306ae8e83a1654d5"
   },
   "ZirenKernel17": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7007127d28ec7676d1c04db42",
-    "address": "0x3d7d09aa121f7c110dde1e69a87b7dacc298a135"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700282e7e43f2f3de8b24d131",
+    "address": "0xf9caed26606859f36c10eeb9dab1040f5d3ca7b9"
   },
   "ZirenKernel18": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7002021f13ffe1fe344a1db94",
-    "address": "0xda9c58a78fee0b61114d6eaac8c17cbf02c6b6f4"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700066e581ecfc640a4f3f65f",
+    "address": "0x3deedd682701a46c589cd6e0089136cc81842a9f"
   },
   "ZirenKernel19": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7007053b361a4a49c051cdc47",
-    "address": "0x4fcb9286fa8757bed985fa98c75e8e697e1a3004"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700f6a1c1a2568c378a548552",
+    "address": "0x28e97ec34a10ebd0fe64d841e2365355339c9a53"
   },
   "ZirenKernel20": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7002241ff207fe7ccff143c23",
-    "address": "0x0cc0d5fa6aad2f0527b577941fc7c43c8235f93e"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700c95606d34d19ac73f8e7cc",
+    "address": "0x77fd95a950e93bfa5a5ce64b092833838f1c633c"
   },
   "ZirenKernel21": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70047f6ba361468380157fca8",
-    "address": "0xfae71a5a0674ebc398d8567f75a65c2c96fdd2e7"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700a122e74bd128ade043abdc",
+    "address": "0xb45e43653995f71335c5570c40823eb3f8ed611c"
   },
   "ZirenKernel22": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700cfa2a99b8de367ae0e8bd3",
-    "address": "0x92b4704af989930a27ed8c3abb10781587239cd2"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7006bfb7a9417a6b689412433",
+    "address": "0x919a8aa5d62272dd4eba4965707246aafb30340f"
   },
   "ZirenKernel23": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700ca4ad5e847483ebf4653ec",
-    "address": "0x9ec443872f37c8bd60e306aff2fdbd6f1ecb51d5"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7009a2e97f4107804a7e97468",
+    "address": "0x560ae204a2d9eed12376ea23a65054fb7576d2ca"
   },
   "ZirenKernel24": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70035a322565a7baf33143a3f",
-    "address": "0x383c3805df0ec697b326be2dcc780e18ec87beaf"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700121f699bbe6fe0d1996803",
+    "address": "0xf851d25b28b231deed28c65cc8814b0783a326f6"
   },
   "ZirenKernel25": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7004cd34e2d1448c0c4e06d7c",
-    "address": "0x9504ffccbef2b9735f39cb14bbf2bbd92267aa72"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70000750dc029fbd32a982b4c",
+    "address": "0xed0ca83fc73aa2fe76c4be8f823ce405b3a4bf42"
   },
   "ZirenKernel26": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70063a62437bdf7f0cf10d2aa",
-    "address": "0x84eaf148183e4bb8cee955b52a42febfce111f8d"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700c45f5124b8ee6997fae16c",
+    "address": "0xe674e3b507b7cf84ad1d092b8551977a1f9efa94"
   },
   "ZirenKernel27": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7004d2162eac46be59bcaa3de",
-    "address": "0x66924f48602cea68c374d7838442129bcccb8e59"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700a88c86658c838cf024812a",
+    "address": "0x6bed46b683eaaa5db2f2fa4a7813b0eda2e1df43"
   },
   "ZirenKernel28": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700c1d99536f9cee5ea555ffc",
-    "address": "0xd6bd414574b2d532c997950833f7dad2434b869f"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70011556905395077e2eaec47",
+    "address": "0xa724aedd58856bb29ebb8749eeabbde342fe0d8a"
   },
   "ZirenKernel29": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7007b5dd5b217e0251b318748",
-    "address": "0xbcc6396ca4462807a1703f153aad9b08fabf8209"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700948c31b57d0652a75c5363",
+    "address": "0xdff14c32c748cbec1d1d41dee7e9d429ba829eb0"
   },
   "ZirenKernel30": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70011e80dc6f8b60ad62f2212",
-    "address": "0xdec203d762597d0aa73bd3ed477d9f9b435bfbc2"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70095bd4ae3408dcf2df1a66d",
+    "address": "0xd67a7c593765d3d13259ccdf87c0db1fbc1400ea"
   },
   "ZirenKernel31": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700220e0bbc4dfa4d4203de7a",
-    "address": "0xa05aea806dd1506184648872e2ed9621dbe8fb4d"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700e91cb32ee92a36bf57c1ec",
+    "address": "0x7eb749017c193897f399693d434c3fbe16aeeb2e"
   },
   "ZirenKernel32": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7004ae78705c5bc3b8bf7c984",
-    "address": "0x71f895616f2f0e7e65c5b1ade4ea14b38cac821c"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7004d31fefb7400e8069dae36",
+    "address": "0x3f7d4eeb6d5f6ae0787fb73ef37156e231ad5d45"
   },
   "ZirenKernel33": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700f2ffe538d3c07d3d7f4106",
-    "address": "0xba93603e71c97f905f96bdba7f7b9266837e1990"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70042c5280b57142ffece2a82",
+    "address": "0xd171d4e039d348d625c14d32c91dd99388f52cd6"
   },
   "ZirenKernel34": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7008d9b576e606b036feed66f",
-    "address": "0xd6cd022884676e760dc7923c557868813ac20315"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005ca3a40ac2e022cd59a3c1",
+    "address": "0x10436707e1abc290000aa300441124c52ea18de6"
   },
   "ZirenKernel35": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70043390c23c8dd3566bbef45",
-    "address": "0x303902f32e2c55f7370f3ec099c1290f153b93e3"
-  },
-  "ZirenKernel36": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7009344820c24ff89a36aa1f3",
-    "address": "0xa4cf9e4d690b9963f438f6b94eed4aa3fba2dcd5"
-  },
-  "ZirenKernel37": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c700d87df5b27e1aa4213870ec",
-    "address": "0x034a4bb779a9b7446412f618e2446805e11a218a"
-  },
-  "ZirenKernel38": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005f17d0ece8d4d4c5947a29",
-    "address": "0x8da09bda3538a11a8747b8e88ec948de1e5ba709"
-  },
-  "ZirenKernel39": {
-    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c70070828aafb0982baab8b90e",
-    "address": "0x44eb939f61387668afcb0e481ecc23971ae9d56d"
+    "salt": "0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7005655e7c6e3480d5af243ba",
+    "address": "0x5d95f9d1e38fcf67f53b8fe7bce921fe002e0a35"
   }
 }

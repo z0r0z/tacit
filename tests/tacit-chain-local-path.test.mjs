@@ -32,6 +32,7 @@ function leaderOf(leaves, over = {}) {
     notes: async (from, limit) => { calls.notes.push(from); const to = Math.min(from + limit, l.leaves.length); return { from, next: to, total: l.leaves.length, leaves: l.leaves.slice(from, to).map(w32), memos: l.leaves.slice(from, to).map((_, i) => (from + i === 6 ? hx(mine.memo) : '0x' + '00'.repeat(1152))) }; },
     path: async () => { calls.path++; throw new Error('the leader was asked for a path'); },
     spent: async () => false,
+    nullifiers: async (from) => ({ from, next: from, total: 0, nullifiers: [] }),
   };
   return l;
 }
@@ -121,7 +122,7 @@ const spendWith = async (w, leader) => { seen.prover = null; await w.spend(me, {
   const leaves = make(12), L = leaderOf(leaves), hits = [];
   const f = async (url) => {
     hits.push(new URL(url).pathname);
-    const u = new URL(url), body = u.pathname === '/state' ? await L.state() : u.pathname === '/notes' ? await L.notes(Number(u.searchParams.get('from')), Number(u.searchParams.get('limit'))) : u.pathname.startsWith('/spent/') ? { spent: false } : {};
+    const u = new URL(url), body = u.pathname === '/state' ? await L.state() : u.pathname === '/notes' ? await L.notes(Number(u.searchParams.get('from')), Number(u.searchParams.get('limit'))) : u.pathname === '/nullifiers' ? await L.nullifiers(Number(u.searchParams.get('from'))) : u.pathname.startsWith('/spent/') ? { spent: false } : {};
     return { ok: true, status: 200, json: async () => body };
   };
   const st = store();

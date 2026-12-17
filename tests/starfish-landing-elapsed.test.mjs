@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { createV2Ui } from '../dapp/starfish/wallet/starfish-v2.js';
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const feeBody = { assets: [{ asset: 1, least: '1000', tip: '17168', fee: '18000', depositFee: '17200', pool: '250000000', shares: '250000000', cap: '1000000000' }] };
+const stateBody = { height: 3, pools: [{ asset: 1, pool: '250000000', cap: '1000000000' }] };
+function mount(options = {}, { nodeUp = true } = {}) {
+  globalThis.__tacitV2 = { enabled: true, routeFetch: (url, opts) => globalThis.fetch(url.replace('https://api.tacit.finance/v2-beta', 'http://127.0.0.1:1'), opts) };
+  const net = { up: nodeUp, reads: 0 };
+  globalThis.fetch = async (url) => {
+    net.reads++;
+    if (!net.up) return { ok: false, status: 503 };
+    const path = new URL(url).pathname;
+    return { ok: true, json: async () => (path === '/fee' ? feeBody : path === '/state' ? stateBody : {}) };
+  };
+  let handler = null;
+  const root = { innerHTML: '', querySelector: () => null, addEventListener: (t, f) => { if (t === 'click') handler = f; } };
+  const ui = createV2Ui(options);
+  ui.render({ root });
+  const press = (attr) => handler({ target: { closest: (sel) => (sel === `[${attr}]` ? {} : null) } });
+  const goDisabled = () => /data-v2-go\s+disabled/.test(root.innerHTML);
+  return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
+}
+
+
+const start = Date.now(), clock = Date.now;
+const row = { id: 'a', kind: 'deposit', status: 'queued', acceptedAt: start, estimateSeconds: 300 };
+const wallet = { v2Root: new Uint8Array(32).fill(1) };
+const binding = { pending: async () => [row] };
+const m = mount({ getWallet: () => wallet, getBinding: () => binding });
+try {
+  await m.ui.refresh();
+  const card = m.ui.state.progress;
+  for (const seconds of [299, 300, 630, 2700]) {
+    Date.now = () => start + seconds * 1000;
+    m.ui.render();
+    assert.equal(m.html().includes('Taking longer than estimated'), seconds >= 300);
+    assert.ok(m.html().includes(`${Math.floor(seconds / 60)} min so far`));
+    assert.doesNotMatch(m.html(), /landing in ~|aria-valuenow="94"/);
+  }
+  delete card.acceptedAt;
+  m.ui.render();
+  assert.match(m.html(), /Accepted, waiting to land/);
+} finally { Date.now = clock; m.ui.state.progress = null; m.ui.render(); m.end(); }

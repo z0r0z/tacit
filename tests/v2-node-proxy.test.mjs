@@ -60,4 +60,47 @@ for (const [method, url] of [['GET', '/v2/fee'], ['POST', '/v2/forced'], ['POST'
   const { calls } = await run({ method: 'POST', url: '/v2/spend', body: '{}', peers: undefined, env: { V2_PEER_NODES: 'https://envpeer.example.com' } });
   assert.deepStrictEqual(calls.map((c) => c.u), ['https://node.example.com/spend', 'https://envpeer.example.com/spend'], 'V2_PEER_NODES names them');
 }
+// the path is what is forwarded: a dot segment as an id would be resolved away by the address the node is asked at (`/receipt/..` is the node's `/`), so none is carried; no
+// encoded or odd form of one gets through either, and a query cannot turn into a path or a fragment
+for (const [method, url] of [
+  ['GET', '/v2/receipt/..'], ['GET', '/v2/receipt/.'], ['GET', '/v2/address/..'], ['GET', '/v2/register/..'], ['GET', '/v2/receipt/%2e%2e'], ['GET', '/v2/receipt/%2E%2E'], ['GET', '/v2/receipt/..%2fbuild'],
+  ['GET', '/v2/receipt/../build'], ['GET', '/v2/receipt/..\\build'], ['GET', '/v2//state'], ['GET', '//v2/state'], ['GET', '/v2/state/'], ['GET', '/v2/receipt/'], ['GET', '/v2/receipt//x'],
+  ['GET', '/v2/receipt/.hidden'], ['GET', '/v2/receipt/a/..'], ['GET', '/v2/state/..'], ['GET', '/v2/state;x'], ['GET', '/v2/fee#/../build'], ['GET', '/v2/state?x=1#/../build'],
+  ['POST', '/v2/spend/..'], ['POST', '/v2/spend/../build'], ['POST', '/v2/%2e%2e/build'], ['GET', '/v2/receipt/' + 'a'.repeat(161)], ['GET', '/v2/RECEIPT/x'], ['PUT', '/v2/spend'],
+]) {
+  const { out, calls } = await run({ method, url, body: method === 'GET' ? undefined : '{}' });
+  assert.strictEqual(out.code, 404, `${method} ${url}`);
+  assert.strictEqual(calls.length, 0, `${method} ${url} reaches no node`);
+}
+// and what is carried keeps its path and its query exactly, and every address the node is asked at resolves to the path matched
+for (const [method, url, want] of [
+  ['GET', '/v2/receipt/' + 'ab'.repeat(32), '/receipt/' + 'ab'.repeat(32)], ['GET', '/v2/address/tacit2:' + 'cd'.repeat(32), '/address/tacit2:' + 'cd'.repeat(32)],
+  ['GET', '/v2/receipt/a.b-c_d:e', '/receipt/a.b-c_d:e'], ['GET', '/v2/receipt/a..b', '/receipt/a..b'], ['GET', '/v2/register/0', '/register/0'], ['GET', '/v2/blocks?from=3&limit=100', '/blocks?from=3&limit=100'],
+  ['GET', '/v2/exodus?position=5&nullifier=0x' + 'ab'.repeat(32), '/exodus?position=5&nullifier=0x' + 'ab'.repeat(32)], ['POST', '/v2/register', '/register'],
+]) {
+  const { out, calls } = await run({ method, url, body: method === 'POST' ? '{}' : undefined });
+  assert.strictEqual(out.code, 200, `${method} ${url}`);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].u, `https://node.example.com${want}`, `${method} ${url} is forwarded as it came`);
+  assert.strictEqual(new URL(calls[0].u).pathname + new URL(calls[0].u).search, want, 'the address resolves to the path that was allowed');
+}
+// every route the sealed gateway carries for the node is held to the same list (it imports V2_CARRIED)
+{
+  const { V2_CARRIED } = await import('../server/v2-node.mjs');
+  for (const url of ['/v2/receipt/..', '/v2/address/.', '/v2/register/..']) assert.ok(!V2_CARRIED.some(([m, re]) => m === 'GET' && re.test(url)), `${url} is not carried`);
+  for (const url of ['/v2/receipt/ab', '/v2/address/tacit2:ab']) assert.ok(V2_CARRIED.some(([m, re]) => m === 'GET' && re.test(url)), `${url} is carried`);
+}
+// the beta's node has a path of its own: /v2-beta/ reaches it, /v2/ does not, and only the same calls are carried
+{
+  const { makeV2NodeProxy: make, V2_BETA_CARRIED } = await import('../server/v2-node.mjs');
+  const asked = [];
+  const proxy = make({ url: 'https://beta.example.com', prefix: '/v2-beta', env: {}, peers: [], fetchImpl: async (u) => { asked.push(u); return new Response('{}', { status: 200 }); } });
+  const ask = async (url) => { let code; await proxy({ method: 'GET', url, headers: {}, socket: { remoteAddress: '203.0.113.9' }, resume() {} }, { writeHead(c) { code = c; }, end() {} }); return code; };
+  assert.strictEqual(await ask('/v2-beta/state'), 200);
+  assert.strictEqual(await ask('/v2-beta/blocks?from=0'), 200);
+  assert.deepStrictEqual(asked, ['https://beta.example.com/state', 'https://beta.example.com/blocks?from=0']);
+  for (const u of ['/v2/state', '/v2-beta/build', '/v2-beta/receipt/..']) assert.strictEqual(await ask(u), 404, u);
+  assert.strictEqual(asked.length, 2);
+  assert.ok(V2_BETA_CARRIED.every(([, re]) => re.source.includes('v2-beta')));
+}
 console.log('v2 node proxy: all passed');

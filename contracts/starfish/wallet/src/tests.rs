@@ -310,6 +310,181 @@ fn an_address_reads_back_and_is_checked() {
     assert!(Address::new(&word_of(&a.owner()), a.scan_key(), &kem).is_err(), "a coefficient past ML-KEM's modulus");
 }
 
+// ──────────────────── keys per deployment ────────────────────
+
+/// Seed 07…07 on three deployments, none the alpha: a chain id and landing contract, then the spend secret, bind key, nullifier key,
+/// owner key, scan key, SHA-256 of the encapsulation key, of the whole address, and the short address. `vectors.mjs` works out the
+/// secret, bind key, scan key and encapsulation key with noble. The second differs from the first in its landing contract alone, the
+/// third in its chain id alone.
+#[allow(clippy::type_complexity)]
+const DEPLOYMENTS: [(u64, [u8; 20], [&str; 8]); 3] = [
+    (1, [0x11; 20], [
+        "1989694435 1786792471 1045598228 1800408637 1163189330 1234932889 546000802 1710231562",
+        "0935ec6347ce0cc33d5dcf7b64e67f9a60f5291b789caeac6e1921a02a97d5df",
+        "77e7afa84bef99e52e610a193c54d8b52c62e85c69d09d557cc890c9784bdf8c",
+        "58ff9c271164f78d37b456671f5cc95719132a3149d5b8032c45a03310efa2b4",
+        "026434b6b2e951507d6536728787d3997fc8347067d2f7c76803accec6563aefb9",
+        "0bde4894c07b88ffc5d059e2e2cb5732049b7b04ed89efe29b7e9b0ae1145f2d",
+        "22d45028871347e5b89f845e23b9a191c486d5258a0109295d7345464caac5cf",
+        "8e11a7484137c4a75e9ed2789be33c3bc5ee367e8ae4a8eac2ae2e68dff1907a",
+    ]),
+    (1, [0x22; 20], [
+        "1732457905 652873301 271852093 697735628 2084246728 1208459589 847331993 1967996559",
+        "1044ce731bfd4b28503543f470341e2d3dc190535c49ed5252ebc55b56909945",
+        "4eff3b741ea0c30d4c03ede21e39b3ca2c58b91e46818d8f340f874c0c99f8fb",
+        "378708d6527f0667017479086c8c860d02ac67f93c655c442e9bef952f05dbe0",
+        "033c12cc855245641c7aa52e059855664e1ba98152ba88a7ec9ddec08a065b40e2",
+        "24fbb32767c390ea4b3d67627e5012e1aceaf5b6304c37725696d21914e49518",
+        "f8f0364414e61b63e7814ca9f7983ad4e9a60e4b01ad8b397039d53d1902adcf",
+        "be8120ffd8fcc6cb111ee5f259c334d94d5143c31ceac756c079683313dee65e",
+    ]),
+    (11_155_111, [0x11; 20], [
+        "1391036880 1949842979 1298251285 204571591 594361783 1070423901 974498357 767345904",
+        "0e015c682e6b6588478c9f1a0ec2562221570ba81dabd23725ac133d27c2cdf7",
+        "56a8a42175b6473a706d9f085116c2146d04e99a403ae792484510be4dface96",
+        "0bab565c6e37b7f3608ecf624c4cd0c6030188834262c6241ea04cae5db26a34",
+        "030c6913274c774862f987b3a9f7678f87dcf880c3b1ef80f0ee735e2c838e8082",
+        "3738f79c6cd5fbf3148d6a774ba9d51d26345305a1dc0254535b403caee278d2",
+        "6589d95e731a1b49bc2c02fdb995c93592e4c78b547332d1c69b242aaeab6b58",
+        "97887831f8bae43caa1c82a67df7404c5c986173c7e8ee032e4952bf93bbad04",
+    ]),
+];
+
+fn described(k: &Keys) -> [String; 8] {
+    let a = k.address();
+    [
+        k.secret.map(|x| x.to_string()).join(" "),
+        hex(&word_of(&k.bind)),
+        hex(&word_of(&k.nk)),
+        hex(&word_of(&k.owner)),
+        hex(a.scan_key()),
+        hex(&sha256(&[a.kem_key()])),
+        hex(&sha256(&[&a.to_bytes()])),
+        hex(&a.fingerprint()),
+    ]
+}
+
+fn lander_at(chain_id: u64, at: [u8; 20]) -> Lander {
+    Lander { chain_id, lander: at, ..lander() }
+}
+
+/// The alpha's keys are what its users' notes name: the seed's own, to the byte, however they are asked for.
+#[test]
+fn the_alphas_keys_are_unchanged() {
+    let alpha = [
+        "114972297 679666205 2062615749 445999138 541355406 880564598 908948928 1737438543",
+        "6772145f0467204a7dc72ca23789ca0121ba67e9421240434bd48cf16c393f18",
+        "704642a36fa4a91177d94f7a094807c90fe56c10608d9ffe4d05d96e6c4b3146",
+        "194867931f917c48650abf5d163aa3a32bbf25c35d4e416d34f114d35c1202aa",
+        "0349aeef329bbc7c14fdc0196e7bd03e5cc7091ad57e667b7e551a41e033e0f7e0",
+        "c8d24b2ecc93fd0d604580a1dd786ab3f2b2a2189ec587c6ab65ec93b11bf4be",
+        "e0d67be54e2d5b565f5565463cd6f4538da6cb6f0fe62aaa2e2ddcca606bcdb6",
+        "603e6363623c602a9e82c9890ce4b162799a873fab2269c97caae4195971ad31",
+    ]
+    .map(String::from);
+    let lander = unhex("0000000000000c9e1d42cbd694a1dd3715e22d83").unwrap();
+    assert_eq!(keys::ALPHA_LANDER.to_vec(), lander);
+    let chain = chain_binding(1, &keys::ALPHA_LANDER);
+    assert_eq!(hex(&chain), "48ed5d4cbb517c1f13bfcc1f6a38e2e41e8ee36947e0b96e21cb946261a43633");
+    assert!(keys::is_alpha(&chain));
+    assert_eq!(described(&Keys::from_seed(&[7; 32])), alpha);
+    assert_eq!(described(&Keys::at(&[7; 32], 1, &keys::ALPHA_LANDER)), alpha);
+    assert_eq!(described(&Wallet::new(&[7; 32], chain).keys), alpha);
+    assert_eq!(described(&Wallet::at(&[7; 32], &lander_at(1, keys::ALPHA_LANDER)).keys), alpha);
+    // the alpha's address on another chain is another deployment
+    assert!(!keys::is_alpha(&chain_binding(11_155_111, &keys::ALPHA_LANDER)));
+    assert_ne!(described(&Keys::at(&[7; 32], 11_155_111, &keys::ALPHA_LANDER)), alpha);
+}
+
+#[test]
+fn each_deployments_keys_are_the_fixed_vectors() {
+    for (chain_id, at, want) in DEPLOYMENTS {
+        let want = want.map(String::from);
+        assert_eq!(described(&Keys::at(&[7; 32], chain_id, &at)), want);
+        // restored from the seed and the deployment, through either constructor
+        assert_eq!(described(&Wallet::at(&[7; 32], &lander_at(chain_id, at)).keys), want);
+        assert_eq!(described(&Wallet::new(&[7; 32], chain_binding(chain_id, &at)).keys), want);
+    }
+}
+
+#[test]
+fn one_seed_shares_no_key_between_two_deployments() {
+    let mut all = vec![Keys::from_seed(&[7; 32])];
+    all.extend(DEPLOYMENTS.iter().map(|(id, at, _)| Keys::at(&[7; 32], *id, at)));
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            for (x, y) in described(a).iter().zip(described(b).iter()) {
+                assert_ne!(x, y);
+            }
+            assert_ne!(a.spend_key, b.spend_key);
+        }
+    }
+    // the boxes' owner keys alone stay the seed's
+    let owner = |k: &Keys| boxes::eth_address(k.box_root.key(0).verifying_key());
+    assert!(all.iter().all(|k| owner(k) == owner(&all[0])));
+}
+
+/// What a `bind` on one deployment reveals gives no owner key of the same seed on another.
+#[test]
+fn keys_revealed_on_one_deployment_bind_nothing_on_another() {
+    let [a, b, c] = DEPLOYMENTS.map(|(id, at, _)| Wallet::at(&[7; 32], &lander_at(id, at)));
+    let (bind, nk) = a.exodus_keys();
+    let (bind, nk_digest) = (digest_of(&bind).unwrap(), digest_of(&nk).unwrap());
+    let owner_from = |bind: &Digest, secret: &Digest| word_of(&tacit_spend_v2::owner_of(bind, secret));
+    assert_eq!(owner_from(&bind, &a.keys.secret), a.exodus_owner());
+    for other in [&b, &c] {
+        assert_ne!(other.exodus_owner(), a.exodus_owner());
+        assert_ne!(other.exodus_keys().0, word_of(&bind));
+        assert_ne!(other.exodus_keys().1, nk);
+        assert_ne!(word_of(&other.keys.nk), word_of(&nk_digest));
+        assert_ne!(owner_from(&bind, &other.keys.secret), other.exodus_owner());
+    }
+}
+
+#[test]
+fn an_address_is_read_only_on_its_deployment() {
+    let alpha_chain = chain_binding(1, &keys::ALPHA_LANDER);
+    let alpha = Keys::from_seed(&[7; 32]).address().clone();
+    let [a, b, c] = DEPLOYMENTS.map(|(id, at, _)| (chain_binding(id, &at), Keys::at(&[7; 32], id, &at).address().clone()));
+    let text = a.1.encode();
+    assert!(text.starts_with("tacit2:02") && text.len() == 7 + 2 * keys::ADDRESS_LEN);
+    assert_eq!(Address::decode_for(&text, &a.0).unwrap(), a.1);
+    assert_eq!(Address::decode_for(&text.to_uppercase(), &a.0).unwrap(), a.1);
+    assert_eq!(Address::decode_for(&alpha.encode(), &alpha_chain).unwrap(), alpha);
+    assert!(Address::decode_for(&text, &b.0).is_err(), "another landing contract");
+    assert!(Address::decode_for(&text, &c.0).is_err(), "another chain");
+    assert!(Address::decode_for(&text, &alpha_chain).is_err(), "the alpha");
+    assert!(Address::decode_for(&alpha.encode(), &a.0).is_err(), "an alpha address elsewhere");
+    assert!(Address::decode(&text).is_err(), "not as an alpha address");
+    assert_eq!(Address::fingerprint_of_text(&text).unwrap(), a.1.fingerprint());
+    assert_eq!(Address::fingerprint_of_text(&alpha.encode()).unwrap(), alpha.fingerprint());
+    let mut typo = alpha.to_bytes();
+    typo[40] ^= 1;
+    assert!(Address::fingerprint_of_text(&format!("tacit2:{}", hex(&typo))).is_err());
+    let mut unknown = a.1.to_bytes();
+    unknown[0] = 3;
+    assert!(Address::fingerprint_of_text(&format!("tacit2:{}", hex(&unknown))).is_err());
+}
+
+/// A wallet finds its notes from the seed and the right deployment, and none from the same seed and another; and it builds no
+/// payment to an alpha address or to an address of another deployment.
+#[test]
+fn recovery_needs_the_seed_and_the_deployment() {
+    let w = world();
+    let elsewhere = chain_binding(31337, &[0x22; 20]);
+    let (mut here, mut there) = (Wallet::new(&[1; 32], chain()), Wallet::new(&[1; 32], elsewhere));
+    for b in &w.leader.blocks {
+        here.scan(b).unwrap();
+        there.scan(b).unwrap();
+    }
+    assert_eq!(here.notes(), w.alice.notes());
+    assert!(!here.notes().is_empty() && there.notes().is_empty());
+    let tac = terms(&w.leader.state, TAC);
+    for to in [Keys::from_seed(&[2; 32]).address().clone(), Keys::for_chain(&[2; 32], &elsewhere).address().clone()] {
+        assert!(here.send(&tac, &to, 1_000, tac.least_fee()).err().unwrap().contains("another v2 deployment"));
+    }
+}
+
 // ──────────────────── terms ────────────────────
 
 /// The terms price with the block program's own arithmetic: in every asset, at an uneven rate with its VIRTUAL, what `bought`,
@@ -501,13 +676,13 @@ fn a_wallet_never_pays_its_landing_contract_a_token_or_the_boxes_contract() {
     for (to, what) in [(l.lander, "the landing contract"), (l.tac, "TAC"), (l.switched_tac, "the switched TAC"), (l.dai, "DAI"), (l.wsteth, "wstETH"), (l.boxes, "the boxes contract"), ([0; 20], "the zero address")] {
         assert!(alice.exit(&eth, to, 1_000_000, eth.least_fee()).is_err(), "an exit to {what}");
         assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, to).is_err(), "a refund to {what}");
-        assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, to, 0, [0; 20], 1).is_err(), "a box's refund to {what}");
-        assert!(alice.reclaim_box(&b, l.tac, to, 1).is_err(), "a box reclaimed to {what}");
+        assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, to, 0, [0; 20], 1, 0).is_err(), "a box's refund to {what}");
+        assert!(alice.reclaim_box(&b, l.tac, to, 1, 0).is_err(), "a box reclaimed to {what}");
         if to != [0; 20] {
-            assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, REFUND, 1, to, 1).is_err(), "a box's tip to {what}");
+            assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, REFUND, 1, to, 1, 0).is_err(), "a box's tip to {what}");
         }
     }
-    assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, REFUND, 1, [0; 20], 1).is_ok(), "a tip to whoever sends the call");
+    assert!(alice.complete_box(&b, &tac, shares, 50_000_000, 0, REFUND, 1, [0; 20], 1, 0).is_ok(), "a tip to whoever sends the call");
     let out = alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap();
     assert_eq!(out.spend, w.alice.exit(&eth, OUT_TO, 1_000_000, eth.least_fee()).unwrap().spend);
     assert!(alice.deposit(&tac, shares, 50_000_000, 0, 0, REFUND).is_ok());
@@ -776,7 +951,7 @@ fn a_funded_box_is_found_from_the_seed_alone_and_completes() {
     let tip = 100_000_000_000_000u128; // 0.0001 ETH, in wei
     let amount = ((paid[&made[2].address] - tip) / 10_000_000_000) as u64;
     let shares = t.bought(amount, 10);
-    let (d, call) = restored.complete_box(&found[0], &t, shares, amount, 0, REFUND, tip, [0; 20], 1_900_000_000).unwrap();
+    let (d, call) = restored.complete_box(&found[0], &t, shares, amount, 0, REFUND, tip, [0; 20], 1_900_000_000, 0).unwrap();
     assert_eq!((call.owner, call.shares, call.amount, call.body, call.refund), (made[2].owner, shares, amount, d.spend.body, REFUND));
     assert_eq!((call.tip, call.tip_to), (tip, [0; 20]));
     assert_eq!(signer(&contract.complete_digest(&call), &call.signature), Some(made[2].owner));
@@ -797,7 +972,7 @@ fn a_funded_box_is_found_from_the_seed_alone_and_completes() {
     restored.scan(w.leader.blocks.last().unwrap()).unwrap();
     assert_eq!(restored.unspent(ETH).map(|n| n.value).max(), Some(shares));
     // or the owner takes it back, to an address it names, at any time
-    let r = restored.reclaim_box(&found[0], [0; 20], OUT_TO, 1_900_000_000).unwrap();
+    let r = restored.reclaim_box(&found[0], [0; 20], OUT_TO, 1_900_000_000, 1).unwrap();
     assert_eq!((r.owner, r.token, r.to), (made[2].owner, [0; 20], OUT_TO));
     assert_eq!(signer(&contract.reclaim_digest(&r), &r.signature), Some(made[2].owner));
     // a signature with high s, or another v, names no one
@@ -817,8 +992,8 @@ fn box_vectors() {
     let c = l.boxes_contract();
     let w = Wallet::at(&[7; 32], &l);
     let b = w.box_at(0, ETH).unwrap();
-    let complete = BoxComplete { asset: asset_word(ETH), owner: b.owner, shares: 1_000, amount: 1_000, body: [0x2a; 32], refund: REFUND, tip: 100_000_000_000_000, tip_to: [0x71; 20], valid_until: 1_900_000_000, signature: [0; 65] };
-    let reclaim = BoxReclaim { asset: asset_word(ETH), owner: b.owner, token: [0; 20], to: OUT_TO, valid_until: 1_900_000_000, signature: [0; 65] };
+    let complete = BoxComplete { asset: asset_word(ETH), owner: b.owner, shares: 1_000, amount: 1_000, body: [0x2a; 32], refund: REFUND, tip: 100_000_000_000_000, tip_to: [0x71; 20], valid_until: 1_900_000_000, epoch: 0, signature: [0; 65] };
+    let reclaim = BoxReclaim { asset: asset_word(ETH), owner: b.owner, token: [0; 20], to: OUT_TO, valid_until: 1_900_000_000, epoch: 1, signature: [0; 65] };
     let sig = |d: &[u8; 32]| crate::boxes::sign(&w.keys.box_root.key(0), d);
     let lines = [
         format!("owner {}", hex(&b.owner)),
@@ -831,11 +1006,26 @@ fn box_vectors() {
         "owner e4a337b2e6ee0cab4f5fe42381ada5780e12b2b0",
         "box f4012912c8248d80022d4674fa8fd2f85171cd46",
         "domain 6b6494d1d6f75e84efb22c2ba4c454b09222b65cca856626f7eb0fcd25fa02ec",
-        "complete d112618492fc4b12409cdffa5e2405f30de2d25634339a33c51064d899aea9b1 bf7a540d7c885d592ff107124cbe430b308708a0a382c5e8aaf89feef9f4460051a986e46ef941fcf2033d666e396abaf7b62f4ed08eeaa4bfa44d3a6cc70d4c1c",
-        "reclaim f60c129019b5dba85d93affa6bc1386fa1765f227ab52c608c3e8be4f6e6accf 9cbefc0f2d9a779fb4cd35c6d1f1f834534b5b879248ddc700f4374e2f9f97122a477d3e2e1ed7fdf1986c9c009cc5b428e50b2241bde92211389f5b8988465d1b",
+        "complete 91cbe9c827480ec45c0a53b5f38dfc4050282e077d4fad761915eb3d813fd8cb c5158b284873a5813ff5456d553f9db49502c7416b5e2cbada42c6466f46e53129bbdf486d74774ffbbee6fad8b6f09e13244f4d6d633df10a6b3e080ee759df1c",
+        "reclaim 6af98d8699cd2b86ccd0b0d6c685c1b302d3abdbdb90f08b88dd9dea1a64bd6a 2fbca84ff5730b14cf2098d08b9c43c5b0a2c2e21761073679445f172aae5f726a6779e22ec5ee7e1660cc6bbeddbfef0890a1661d51badb697288221bef0e1c1c",
     ];
     assert_eq!(lines.to_vec(), want.map(String::from).to_vec());
     assert_eq!(crate::boxes::signer(&c.complete_digest(&complete), &sig(&c.complete_digest(&complete))), Some(b.owner));
+}
+
+/// The alpha's boxes contract takes its messages without an epoch, whatever epoch a call is built with; any other contract signs it.
+#[test]
+fn the_alphas_box_messages_name_no_epoch() {
+    let alpha = BoxesContract { chain_id: 1, address: crate::boxes::ALPHA_BOXES, code_hash: [0xc0; 32] };
+    assert!(alpha.is_alpha());
+    assert!(!BoxesContract { chain_id: 11_155_111, ..alpha }.is_alpha());
+    assert!(!lander().boxes_contract().is_alpha());
+    for epoch in [0, 7] {
+        let complete = BoxComplete { asset: asset_word(ETH), owner: [1; 20], shares: 1_000, amount: 1_000, body: [0x2a; 32], refund: REFUND, tip: 100_000_000_000_000, tip_to: [0x71; 20], valid_until: 1_900_000_000, epoch, signature: [0; 65] };
+        let reclaim = BoxReclaim { asset: asset_word(ETH), owner: [1; 20], token: [0; 20], to: OUT_TO, valid_until: 1_900_000_000, epoch, signature: [0; 65] };
+        assert_eq!(hex(&alpha.complete_digest(&complete)), "3e3b04c35d589360b75ef410230654ef894dc9dca2a4f3aaa6a5ec47bd970c79");
+        assert_eq!(hex(&alpha.reclaim_digest(&reclaim)), "ca114415e3f02159232f29b0e97e755caf4b2093962db670a08e132746a890ed");
+    }
 }
 
 // ──────────────────── exodus ────────────────────

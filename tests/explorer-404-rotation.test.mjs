@@ -6,6 +6,7 @@
 // Mocked explorers; no network.
 //
 // Run (Node 22): node --no-experimental-global-navigator tests/explorer-404-rotation.test.mjs
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import assert from 'node:assert/strict';
 import { JSDOM } from './_jsdom.mjs';
 

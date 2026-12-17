@@ -142,12 +142,17 @@ assert.equal(T.wallet.priv, mainPriv, 'the wallet’s key is back'); assert.equa
 assert.ok(l.privRef.every((x) => x === 0), 'the sale key’s bytes are wiped');
 assert.ok(invalidated >= 2, 'holdings caches dropped on the way in and out');
 
-// The payout hint flags an address with history.
+// The payout is checked for its form only: no explorer read of it is made.
 const pay = host.querySelector('#sats-payout');
+const fetchBefore = globalThis.fetch; const asked = [];
+globalThis.fetch = async (url, o) => { asked.push(String(url)); return fetchBefore(url, o); };
 pay.value = own; pay.dispatchEvent(new dom.window.Event('change')); await settle();
-assert.match(host.querySelector('#sats-payout-hint').textContent, /used before/);
 pay.value = fresh; pay.dispatchEvent(new dom.window.Event('change')); await settle();
 assert.equal(host.querySelector('#sats-payout-hint').textContent, '');
+assert.ok(!asked.some((u) => u.includes('/address/')), 'the payout address is never looked up');
+pay.value = wsh; pay.dispatchEvent(new dom.window.Event('change')); await settle();
+assert.notEqual(host.querySelector('#sats-payout-hint').textContent, '', 'a payout of the wrong kind is named');
+globalThis.fetch = fetchBefore;
 
 // Take out: above the balance with the fee is refused; otherwise the next free sale key, through exitToSaleKey.
 host.querySelector('#sats-amt').value = '80';
