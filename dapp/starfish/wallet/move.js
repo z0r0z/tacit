@@ -24,6 +24,8 @@ const show = (units) => formatValue(BigInt(units), 4);
 const said = (message, extra = {}) => Object.assign(new Error(message), extra);
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const MISSES = 3, MAX_BOXES = 512;
+// a completion leaves its rounding in the box: less than this is not a move waiting to be made
+export const DUST = 5n * 10n ** 16n;
 
 const recKey = (short) => `tacit-starfish-move-v1:${short}`;
 export function readRec(short, storage = globalThis.localStorage) {
@@ -243,11 +245,11 @@ export function mountMove(root, env) {
       const [fee, room] = await Promise.all([readV2Fee().catch(() => null), tacRoom(m.env.read).catch(() => null)]);
       S.fee = fee; S.room = room?.room ?? S.room;
       const mine = S.rec && S.used.find((b) => b.n === S.rec.n);
-      if (mine && !(mine.held > 0n) && mine.created) { writeRec(short, null); S.rec = null; S.done = true; }
+      if (mine && !(mine.held >= DUST) && mine.created) { writeRec(short, null); S.rec = null; S.done = true; }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
       paint();
       // the TAC of a confirmed move has arrived: it goes on without another press
-      if (mine?.held > 0n && S.rec?.auto && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(mine); }
+      if (mine?.held >= DUST && S.rec?.auto && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(mine); }
     } catch {
       if (!S.msg) S.msg = 'Having trouble reading your move right now. Your TAC is safe, and this keeps retrying.';
       paint();
@@ -318,7 +320,7 @@ export function mountMove(root, env) {
     } else if (!S.scanned && !S.used.length && !S.rec) {
       out.push(el('p', {}, 'Opening…'));
     } else {
-      const holding = S.used.filter((b) => b.held > 0n);
+      const holding = S.used.filter((b) => b.held >= DUST);
       const waiting = S.rec && !holding.some((b) => b.n === S.rec.n) ? S.rec : null;
       for (const b of holding) {
         out.push(el('div', { class: 'sfm-tile' },
