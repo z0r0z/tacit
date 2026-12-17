@@ -9,8 +9,8 @@ import { walletRpcFetch, bundlerFetch, poolHistory } from '/private-route.js';
 import { jsonRpc } from '/json-rpc.js';
 import { V2_CONTRACTS, feeShown, formatValue, readV2Fee } from '/starfish/wallet/starfish-v2.js';
 import { relayQuote, relaySubmit, injectCss } from '/starfish/wallet/move.js';
-import { parseNoteString, FIXED_POOLS } from '/fixed-pool-notes.js';
-import { makeFlow } from '/fixed-pool-flow.js';
+import { parseNoteString, FIXED_POOLS, commitmentBytes32 } from '/fixed-pool-notes.js';
+import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';
 import { MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js';
 
@@ -90,6 +90,29 @@ export function noteWei(text) {
   return pool.denomination;
 }
 
+/// The notes written anywhere in `text` (a backup file, a message), each once.
+export const notesIn = (text) => [...new Set(String(text || '').match(/tornado-eth-[0-9.]+-1-0x[0-9a-fA-F]{124}(?![0-9a-fA-F])/g) || [])];
+const sessions = new Map();
+/// The unspent notes the connected wallet made with the Tornado Cash keychain's derivation: it signs each note number, and the chain says which exist.
+export async function findNotes(provider, account, say) {
+  if (!provider || !account) throw said('Connect the wallet you deposited to Tornado with.');
+  if (!sessions.has(account)) sessions.set(account, newSession());
+  const mixed = { request: (a) => (a.method === 'eth_signTypedData_v4' ? provider.request(a) : node()(a.method, a.params || [])) };
+  const flow = makeFlow({ provider: mixed, account, chainId: 1, session: sessions.get(account) });
+  const { found } = await flow.scan({ onProbe: (n, signs) => say(signs ? 'Sign in your wallet to look for your notes. Nothing is sent…' : 'Looking for your notes…') });
+  return found.filter((f) => !f.spent).map((f) => describeNote(f, 1).text);
+}
+export async function unspentOf(texts) {
+  const flow = makeFlow({ provider: { request: (a) => node()(a.method, a.params || []) }, account: null, chainId: 1 });
+  const out = [];
+  for (const t of texts) {
+    let note; try { noteWei(t); note = parseNoteString(t); } catch { continue; }
+    const pool = FIXED_POOLS[1].find((p) => p.denomination === noteWei(t));
+    if (!(await flow.spent(pool, note.nullifierHash))) out.push(t);
+  }
+  return out;
+}
+
 /// Withdraws the note into `box`, gas paid from the note. Resolves once the withdrawal is sent.
 export async function withdrawToBox(noteText, box, say) {
   const provider = { request: ({ method, params = [] }) => node()(method, params) };
@@ -137,7 +160,7 @@ export function mountTornado(root, env) {
   let m = mounted.get(root);
   if (m) { m.env = env; if (!root.hidden && !m.state.busy) m.look(); return m; }
   injectCss();
-  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, quote: null, note: '', busy: false, looking: false, msg: '', scanned: false, autoAt: 0, done: false, painted: null };
+  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, quote: null, note: '', busy: false, looking: false, msg: '', scanned: false, autoAt: 0, done: false, painted: null, found: [], inbox: null };
   root.classList.add('sfm');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
   const act = async (f) => {
@@ -204,15 +227,38 @@ export function mountTornado(root, env) {
     if (den > room) throw said(`Starfish has room for ${show(room)} ETH right now, and this note is ${show(den)}. Your note is untouched.`);
     const box = r.next.address, rec = { n: r.next.n, at: Date.now() };
     writeRec(S.short, rec);
-    Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false });
+    Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: null });
     try { await withdrawToBox(text, box, say); } catch (e) {
       // a send whose answer was lost may still land: the record goes only if the box is known to be empty
       if ((await boxState(box).catch(() => null))?.used === false) { writeRec(S.short, null); S.rec = null; }
       throw e;
     }
+    S.found = S.found.filter((t) => t !== text);
     S.note = '';
     S.autoAt = 0;
     say('Withdrawn to your box.');
+  });
+  const find = () => act(async () => {
+    const list = await findNotes(m.env.provider?.(), m.env.address(), say);
+    S.found = [...new Set([...S.found, ...list])];
+    say(list.length ? '' : 'No unspent notes made with this wallet. You can paste a note, upload your backup, or withdraw to your box below.');
+  });
+  const upload = (file) => act(async () => {
+    if (!file) return;
+    if (file.size > 5e6) throw said('That file is too large to be a note backup.');
+    const texts = notesIn(await file.text());
+    if (!texts.length) throw said('No Tornado Cash ETH notes were found in that file.');
+    say('Checking which are unspent…');
+    const list = await unspentOf(texts);
+    S.found = [...new Set([...S.found, ...list])];
+    say(list.length ? '' : 'The notes in that file are already spent.');
+  });
+  // an address to withdraw to from Tornado's own page: the box is watched like any other and completed when the ETH lands
+  const inbox = () => act(async (w) => {
+    const r = await scanBoxes(w);
+    const rec = { n: r.next.n, at: Date.now() };
+    writeRec(S.short, rec);
+    Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: r.next.address });
   });
   function takeOut(b, to) {
     act(async (w) => {
@@ -230,7 +276,7 @@ export function mountTornado(root, env) {
   }
   function paint() {
     const w = m.env.wallet();
-    const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.scanned, S.busy, S.done, String(S.quote?.tip), S.used.map((b) => [b.n, String(b.held)]), S.deposits.length]);
+    const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.scanned, S.busy, S.done, String(S.quote?.tip), S.used.map((b) => [b.n, String(b.held)]), S.deposits.length, S.found.length, S.inbox, !!S.note && S.found.includes(S.note)]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
     const kept = {}; for (const i of root.querySelectorAll('input[name]')) kept[i.name] = i.value;
@@ -257,11 +303,21 @@ export function mountTornado(root, env) {
       }
       if (S.done && !S.deposits.length && !holding.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
       if (!holding.length) {
+        if (S.found.length) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Your unspent notes'),
+          ...S.found.map((t) => el('button', { type: 'button', disabled: S.busy, onclick: () => { S.note = t; S.painted = null; paint(); } }, `${show(noteWei(t))} ETH note · …${t.slice(-6)}${t === S.note ? ' ✓' : ''}`))));
         out.push(el('div', { class: 'sfm-tile' },
           el('label', {}, 'Your Tornado Cash note', el('input', { name: 'note', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'tornado-eth-…', disabled: S.busy, value: S.note, 'data-lpignore': 'true', 'data-1p-ignore': true, oninput: (e) => { S.note = e.target.value.trim(); root.querySelector('.sfm-costs').textContent = costs(); } })),
           el('p', { class: 'sfm-costs' }, costs()),
           el('p', {}, 'Your note stays on this device. Keep this page open until it says withdrawn.')),
         el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: start }, S.busy ? 'Working…' : 'Move to Starfish'));
+        const file = el('input', { type: 'file', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
+        out.push(el('button', { type: 'button', disabled: S.busy, onclick: find }, 'Find my notes with my wallet'),
+          el('button', { type: 'button', disabled: S.busy, onclick: () => file.click() }, 'Upload a note backup'), file,
+          S.inbox
+            ? el('div', { class: 'sfm-tile' }, el('b', {}, 'Withdraw to this address on Tornado Cash'), el('code', {}, S.inbox),
+              el('button', { type: 'button', onclick: (e) => { const b = e.currentTarget; navigator.clipboard?.writeText(S.inbox).then(() => { b.textContent = 'Copied'; }); } }, 'Copy address'),
+              el('p', {}, 'Ethereum only, ETH only. Only your Starfish keys control it. We watch for it and move it in by itself; you can close this page and come back.'))
+            : el('button', { type: 'button', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s site instead'));
       }
     }
     out.push(el('p', { class: 'sfm-say', role: 'status' }, S.msg));
