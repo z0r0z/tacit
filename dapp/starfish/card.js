@@ -457,11 +457,22 @@ function line() {
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
   if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}`;
   if (S.tab === 'deposit' && !swapping() && available() != null && typed() > available()) return `That is more than the ${fmt(available())} ${S.asset.symbol} in your wallet`;
-  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}` : `Deposit more than the ${feeText(v)} ${a.symbol} fee`;
+  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}` : `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
   const have = available();
   if (have != null && n + v > have) return `That is more than your private balance\n${fmt(have)} ${a.symbol}, and the fee is ${feeText(v)}`;
   if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol}\n${feePart} · ${WAIT}`;
   return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum\n${feePart} + 0.1% · ${WAIT}`;
+}
+
+// A deposit no larger than its fee lands nothing: the button says the minimum instead of taking the click.
+function feeStop() {
+  if (S.tab !== 'deposit') return null;
+  const a = landing(), v = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === a.id), 'deposit');
+  let n = typed();
+  if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
+  if (v == null || !n || n > v) return null;
+  const min = zapping() ? v * S.rate / 10n ** 18n : v, step = 10n ** BigInt(Math.max(0, String(min).length - 2));
+  return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
 }
 
 function paint() {
@@ -497,12 +508,15 @@ function paint() {
     $('sfc-pay-token').textContent = `Pay with ${S.asset.symbol}`;
     card.querySelectorAll('[data-pay]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.pay === 'eth') === S.payEth)));
     priceSwap();
+    const max = S.payEth && typed() && S.swap?.key === swapKey() ? S.swap.max : null, up = max ? (max + 99_999_999_999_999n) / 100_000_000_000_000n : null;
+    $('sfc-pay-eth').textContent = up ? `you pay up to ${up / 10_000n}.${String(up % 10_000n).padStart(4, '0')} ETH` : `enter ${S.asset.symbol}, we work out the ETH`;
   }
+  if (t === 'deposit' && swapping()) $('sfc-amt-label').textContent = `You deposit (in ${S.asset.symbol})`;
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   const go = $('sfc-go');
   go.disabled = S.busy || (S.opening && !S.root);
   go.textContent = !S.root ? (S.opening || S.busy ? 'Opening…' : S.address ? 'Sign to open' : 'Connect wallet') : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
-  const stop = S.root && !S.busy ? capStop() : null;
+  const stop = S.root && !S.busy ? capStop() || feeStop() : null;
   if (stop) { go.disabled = true; go.textContent = stop; }
   const bal = $('sfc-bal');
   bal.hidden = !S.root;
