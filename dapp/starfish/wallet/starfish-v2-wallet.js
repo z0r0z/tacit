@@ -359,8 +359,8 @@ function ethText(wei) {
   const up = (BigInt(wei) + 999_999_999_999n) / 1_000_000_000_000n, frac = String(up % 1_000_000n).padStart(6, '0').replace(/0+$/, '');
   return `${up / 1_000_000n}${frac ? `.${frac}` : ''}`;
 }
-function swapNote(asset, max) {
-  return `You pay at most ${ethText(max)} ETH, plus the network fee. The swap to ${tokenName(asset)} and the deposit are one transaction, and ETH it does not need comes back in it.\nIf this deposit is never picked up, it is returned to you in ${tokenName(asset)}, not ETH, after 7 days.`;
+function swapNote(asset, max, gets) {
+  return `${formatValue(gets)} ${tokenName(asset)} lands private: the fee is bought on top of it.\nYou pay at most ${ethText(max)} ETH, plus the network fee. The swap to ${tokenName(asset)} and the deposit are one transaction, and ETH it does not need comes back in it.\nIf this deposit is never picked up, it is returned to you in ${tokenName(asset)}, not ETH, after 7 days.`;
 }
 function ethSwapData(asset, spent, refund, deadline, route) {
   return `0x${SWAP_SEL.deposit}${depositTuple(asset, spent, refund)}${word(deadline)}${word(224)}${dynamicBytes(route)}`;
@@ -929,12 +929,22 @@ async function assertPayable(to) {
 async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const [feeQuote, state, chain] = await Promise.all([readV2Fee(), readV2State(), chainPool(asset, 'deposit')]);
   const room = roomFor(feeQuote, state, asset, chain);
-  const value = BigInt(amount);
+  let value = BigInt(amount);
   if (value <= 0n) throw new Error('Enter a positive amount.');
   if (value >= 1n << 64n) throw new Error('That amount is too large.');
-  if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
+  // paying with ETH, the amount asked for is what lands private: the fee is bought on top of it
+  if (isSwapKind(asset, kind)) {
+    const want = value;
+    value += terms.paidOut(fee);
+    for (let k = 0; k < 8; k++) {
+      const s = terms.bought(value, depositRoomBps()), got = s > fee ? terms.paidOut(s - fee) : 0n;
+      if (got >= want) break;
+      value += want - got + 1n;
+    }
+  }
+  if (room && value > room.room) throw new Error(`That deposit is over the live ${tokenName(asset)} cap.`);
   // a deposit must buy more than its fee (the wallet refuses one that does not): said before anything is asked of the user
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
@@ -943,7 +953,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   let swapMax = null;
   if (isSwapKind(asset, kind)) swapMax = (await swapQuote(await initWallet(), Number(asset), value, BigInt(now() + 1800))).max;
   if (swapMax != null) swapMax = swapCeiling(swapMax);
-  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: swapMax != null ? swapNote(asset, swapMax) : undefined });
+  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: swapMax != null ? swapNote(asset, swapMax, BigInt(amount)) : undefined });
   const refund = refundAddress();
   // (each attempt takes its own deposit nonce from the wallet's counter, which is fine: nothing has gone to Ethereum, and the body the transaction names is the last proof's)
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
