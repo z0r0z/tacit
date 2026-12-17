@@ -1,8 +1,8 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=595860e2';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4113b150';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
-import { moveOpen } from '/starfish/wallet/config.js?cb=837ccc48';
+import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=f83b3c21';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
 
@@ -503,19 +503,31 @@ function feeStop() {
 }
 
 // TAC from Tacit V1: the token dropdown's last option, drawn by /starfish/wallet/move.js in place of the deposit form.
-let moveLoad = null;
+let moveLoad = null, tornadoLoad = null;
 const moving = () => S.move && S.tab === 'deposit';
 function paintMoving() {
-  const on = moving(), panel = $('sfc-move');
-  panel.hidden = !on;
+  const on = moving(), tornado = on && S.move === 'tornado', panel = $('sfc-move');
+  panel.hidden = !on || tornado;
+  $('sfc-tornado').hidden = !tornado;
   card.toggleAttribute('data-move', on);
   if (!on) return;
+  if (tornado) {
+    $('sfc-unit').textContent = 'ETH (from Tornado)';
+    $('sfc-coin-use').setAttribute('href', '#tk-eth');
+    $('sfc-amt-label').textContent = 'You move';
+    $('sfc-who').textContent = S.address ? short(S.address) : '';
+    card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js')).then((m) => {
+      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, connect: () => go() });
+    }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
+    return;
+  }
   $('sfc-unit').textContent = 'TAC (from v1)';
   $('sfc-coin-use').setAttribute('href', '#tk-tac');
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=915217d1')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=e1c583f9')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, amount: moveAmount,
@@ -593,8 +605,9 @@ function paintCaps() {
 function tokenMenu() {
   const btn = $('sfc-coin'), menu = $('sfc-menu');
   menu.querySelector('[data-asset="tac-v1"]').hidden = !moveOpen();
+  menu.querySelector('[data-asset="eth-tornado"]').hidden = !tornadoOpen();
   const opts = [...menu.querySelectorAll('[role="option"]:not([hidden])')];
-  const at = () => Math.max(0, opts.findIndex((o) => o.dataset.asset === (S.move ? 'tac-v1' : S.asset.key)));
+  const at = () => Math.max(0, opts.findIndex((o) => o.dataset.asset === (S.move === 'tornado' ? 'eth-tornado' : S.move ? 'tac-v1' : S.asset.key)));
   const show = (on, i = at()) => {
     menu.hidden = !on;
     btn.setAttribute('aria-expanded', String(on));
@@ -737,7 +750,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
     if (tab) { S.tab = tab.dataset.tab; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
-    if (chip) { S.move = chip.dataset.asset === 'tac-v1'; S.asset = assetOf(S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
+    if (chip) { S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
     if (e.target.closest('#sfc-v1')) { e.preventDefault(); if (S.lock) return; S.tab = 'deposit'; S.move = true; S.asset = assetOf('tac'); say(''); paint(); }
   });
   let t = null;
@@ -762,6 +775,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     S.move = true; S.asset = assetOf('tac');
     moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
   }
+  if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); }
   card.hidden = false;
   paint();
   if (S.move) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));

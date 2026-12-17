@@ -6,7 +6,7 @@
 // again. A box is its own deposit's refund address: a deposit no block takes in comes back to it. Nothing here uses the Tacit chain's migrate
 // operation or a move between Starfish deployments.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { apiFetch, walletRpcFetch } from '/private-route.js?cb=595860e2';
+import { apiFetch, walletRpcFetch } from '/private-route.js?cb=4113b150';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
@@ -106,9 +106,9 @@ const relayFetch = (path, init) => {
   routed ||= apiFetch({ fetchImpl: () => Promise.reject(Object.assign(new Error('The private route is not answering. Try again in a minute.'), { routeDown: true })), ask: () => false });
   return routed(url, init);
 };
-export async function relayQuote() {
+export async function relayQuote(path = '/starfish-move/quote') {
   let r, j;
-  try { r = await relayFetch('/starfish-move/quote'); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
+  try { r = await relayFetch(path); j = await r.json(); } catch { throw said('The relay is not answering right now. Try again in a minute.'); }
   if (!r.ok || !j?.ready || !/^0x[0-9a-f]{40}$/i.test(String(j.relay)) || !/^\d+$/.test(String(j.tip))) throw said('The relay is not taking moves right now. Try again in a little while.');
   return { relay: lc(j.relay), tip: BigInt(j.tip) };
 }
@@ -207,6 +207,7 @@ const el = (tag, props = {}, ...kids) => {
 const amountText = (units) => { const f = String(units % 100_000_000n).padStart(8, '0').replace(/0+$/, ''); return `${units / 100_000_000n}${f ? `.${f}` : ''}`; };
 const rememberQuiet = (a) => { try { rememberBox(a); } catch { /* the room check before the V1 withdrawal is a courtesy */ } };
 const mounted = new WeakMap();
+export function injectCss() { if (!document.getElementById('sfm-css')) document.head.append(el('style', { id: 'sfm-css' }, CSS)); }
 
 /// Draws the move into `root`. env: { wallet(): the Starfish wallet or null, connect(), read(to, data), rpc(method, params), address(), sendTx(tx), amount? }.
 /// Called again it repaints; while `root.hidden` it reads nothing.
