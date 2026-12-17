@@ -12,7 +12,7 @@ const WSTETH_COST = '20a67ade';
 const WAIT = 'usually about 15 minutes';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
-const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {} };
+const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null };
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -26,7 +26,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=aa1d2892'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=58433829'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -44,6 +44,7 @@ function load() {
       readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
       getLogs: (filter) => rpc('eth_getLogs', [filter]),
+      txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
       sendTx: async ({ to, data, value = 0n }) => {
         const p = provider();
         if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
@@ -85,16 +86,53 @@ function cheer() {
 }
 let flow = 0;   // a press owns the status line until the next one
 
-let reading = false;
+let reading = false, again = false, readAt = 0;
 async function balances() {
   const w = wallet();
-  if (!w || reading) return;
+  if (!w) return;
+  if (reading) { again = true; return; }   // something changed while a read was out: read once more after it
   reading = true;
   try {
-    const b = await w.balances();
-    if (w === wallet()) S.balances = b;
+    const v = await w.view();
+    if (w === wallet()) { S.view = v; S.balances = v.balances; }
   } catch { /* the next tick reads again; a dash stays until then */ }
-  finally { reading = false; paint(); }
+  finally {
+    reading = false; readAt = Date.now(); paint();
+    if (again) { again = false; balances(); }
+  }
+}
+const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state === 'waiting');
+
+// What is on its way, and what became of it. A row is solid ("Landed") only once the wallet has scanned and verified its block.
+const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal' };
+const STEPS = [['sent', 'Sent'], ['waiting', 'Waiting for block'], ['landed', 'Landed']];
+const ENDED = {
+  refused: 'The node refused this. Nothing has left your balance.',
+  reclaimable: 'The node refused this deposit. You can take it back in the wallet.',
+  failed: 'Ethereum refused the transaction. Nothing was deposited.',
+  superseded: 'This did not go through: its funds moved in another spend.',
+};
+function paintActs() {
+  const ul = $('sfc-acts'), rows = (S.root && S.view?.rows) || [];
+  ul.hidden = !rows.length;
+  ul.innerHTML = rows.map((r) => {
+    const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
+    if (!a) return '';
+    const amount = `${r.kind === 'deposit' ? '+' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
+    const at = STEPS.findIndex(([k]) => k === r.state);
+    const body = ENDED[r.state]
+      ? `<p data-bad>${ENDED[r.state]}${r.state === 'reclaimable' ? ' <a href="/starfish/wallet/">Open wallet</a>' : ''}</p>`
+      : `<ol>${STEPS.map(([, label], i) => `<li${i < at || r.state === 'landed' ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${label}</li>`).join('')}</ol>`;
+    const x = r.state === 'sent' || r.state === 'waiting' || r.state === 'open' ? '' : `<button type="button" data-dismiss="${String(r.id).replace(/[^\w-]/g, '')}" aria-label="Dismiss">\u00d7</button>`;
+    return `<li data-state="${r.state}"><div><span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}</div>${body}</li>`;
+  }).join('');
+}
+function balanceRow(a) {
+  const t = S.view?.totals?.[a.id], e = S.view?.earned?.[a.id], small = [];
+  if (t?.arriving > 0n) small.push(`<small>+${fmt(t.arriving)} arriving</small>`);
+  if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
+  if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
+  return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span><b>${S.balances?.[a.id] != null ? fmt(S.balances[a.id]) : '—'}</b> <i>${a.symbol}</i></span>${small.join('')}</span></li>`;
 }
 async function fee() {
   if (Date.now() - S.feeAt < 30_000) return;
@@ -155,12 +193,12 @@ async function goReceive() {
     if (mine !== flow) return;
     if (stage === 'warning') say(info.message, { bad: true });
     else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Confirm in your wallet.');
-    else if (stage === 'accepted') { say('Sent. It lands in about 15 minutes.'); cheer(); S.busy = false; paint(); }
+    else if (stage === 'accepted') { say('Sent. It lands in about 15 minutes.'); cheer(); S.busy = false; paint(); balances(); }
   };
   const r = await wallet().completeBox(b.index, id, b.units, { onStage, confirm: confirmSpend });
   if (mine !== flow) return;
-  if (r?.receipt?.status === 'landed') say('Landed.');
-  else if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
+  if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
+  else if (r?.receipt?.status === 'landed') say('');
   readBox().catch(() => {});
   balances();
 }
@@ -229,7 +267,8 @@ function paint() {
   go.textContent = !S.root ? (S.address ? 'Sign to open' : 'Connect wallet') : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
   const bal = $('sfc-bal');
   bal.hidden = !S.root;
-  if (S.root) bal.innerHTML = V2_ASSETS.map((a) => `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><b>${S.balances?.[a.id] != null ? fmt(S.balances[a.id]) : '—'}</b><i>${a.symbol}</i></li>`).join('');
+  if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
+  paintActs();
   $('sfc-line').textContent = line();
 }
 
@@ -287,15 +326,16 @@ async function go() {
         $('sfc-amt').value = '';
         if (t === 'deposit') cheer();
         free();
-      } else if (stage === 'landed') { say('Landed.'); balances(); }
+        balances();
+      } else if (stage === 'landed') balances();   // the row turns solid when this read has scanned and verified the block
     };
     say('Proving on this device…');
     await new Promise((ok) => setTimeout(ok, 30));
     const options = { kind, onStage, confirm: confirmSpend };
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : await w.send(id, amount, to, options);
     if (mine !== flow) return;
-    if (r?.receipt?.status === 'landed') say('Landed.');
-    else if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
+    if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
+    else if (r?.receipt?.status === 'landed') say('');
     balances();
   } catch (e) {
     if (mine !== flow) return;
@@ -308,6 +348,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   card.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-tab]'), chip = e.target.closest('[data-asset]');
     const how = e.target.closest('[data-how]');
+    const gone = e.target.closest('[data-dismiss]');
+    if (gone) wallet()?.dismiss(gone.dataset.dismiss).then(balances, () => {});
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
     if (tab) { S.tab = tab.dataset.tab; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
@@ -323,11 +365,12 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   window.addEventListener('tacit:evm-accounts', (e) => {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
-    S.address = null; S.provider = null; S.root = null; S.balances = null; S.boxes = {}; say(''); paint();
+    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint();
   });
   card.hidden = false;
   paint();
   fee();
   rate().then(paint, () => {});
   setInterval(() => { if (document.hidden) return; fee(); balances(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
+  setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);
 }

@@ -11,6 +11,8 @@ import {
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
 } from '/starfish/wallet/starfish-v2.js?cb=ac4ca8fa';
+import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
+import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
 const UNIT = 10n ** 10n;
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
@@ -150,6 +152,7 @@ async function initWallet() {
 }
 function storageGet(k) { try { return globalThis.localStorage?.getItem(k) || null; } catch { return null; } }
 let storageFailed = false;
+const activityStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 function storageSet(k, v) { try { globalThis.localStorage?.setItem(k, v); return true; } catch { storageFailed = true; return false; } }
 function countersKey(short) { return `tacit-v2-counters:${short}`; }
 function restoreCounters(wallet, short) {
@@ -465,7 +468,7 @@ async function waitReceipt(recordOrId, options = {}) {
           return reposted;
         }
         const nextId = statusId(reposted?.id) || id;
-        if (short && nextId !== id) pendingDrop(short, id);
+        if (short && nextId !== id) { pendingDrop(short, id); renameRow(activityStore(), short, id, nextId); }
         record.id = id = nextId;
         pendingPut(short, pendingInfo(record, reposted));
         tell('accepted', { ...record, receipt: reposted, acceptedAt: record.acceptedAt });
@@ -509,7 +512,7 @@ async function reconcilePending(wallet, options = {}) {
           continue;
         }
         const nextId = statusId(reposted?.id) || record.id;
-        if (nextId !== record.id) pendingDrop(short, record.id);
+        if (nextId !== record.id) { pendingDrop(short, record.id); renameRow(activityStore(), short, record.id, nextId); }
         pendingPut(short, pendingInfo({ ...record, id: nextId }, reposted));
         options.onStage?.('accepted', { ...record, receipt: reposted });
       } catch { /* keep the bytes: a later visit gets another chance */ }
@@ -579,6 +582,8 @@ async function announce(spent, options = {}, wait = true) {
     // the browser's storage is full or blocked: the spend's bytes (the only copy for a forced send) are NOT saved
     if (!pendingRead(short).some((x) => String(x.id) === String(record.id))) options.onStage?.('warning', { message: 'This browser could not save the spend for later: if the node drops it, "Send it yourself" will not be available after you leave this page. Keep this tab open until it lands.' });
   }
+  // what the card shows until the block is scanned; a deposit's row is made only once its Ethereum transaction is out
+  if (short && options.activity) addRow(activityStore(), short, { ...options.activity, id: record.id, at: record.acceptedAt, marks: marksOf(bytes(payload)) });
   options.onStage?.('accepted', { ...record, receipt: posted });
   const receipt = wait ? await waitReceipt(record, options) : null;
   return { ...posted, receipt, payload, pending: record };
@@ -600,7 +605,8 @@ function publishedValues(log) {
 // Holds node-served blocks to the chain's own record of each height: the note root, and the outputs, nullifiers and deposits it published.
 // A node that marks a note spent, hides one or invents one cannot make its lists hash to what the contract recorded.
 async function verifyBlocks(blocks) {
-  if (!blocks.length) return;
+  const pools = new Map();
+  if (!blocks.length) return pools;
   if (typeof cfg.getLogs !== 'function') throw new Error('This page cannot read the landing contract\'s block records, so it cannot check the node\'s blocks.');
   const c = configuredContracts(), heights = blocks.map((b) => Number(b.height));
   const logs = await cfg.getLogs({ address: c.chain, topics: [PUBLISHED_TOPIC, heights.map((h) => `0x${word(h)}`)], fromBlock: cfg.v2FromBlock ?? globalThis.__tacitV2?.fromBlock ?? '0x0', toBlock: 'latest' });
@@ -619,7 +625,9 @@ async function verifyBlocks(blocks) {
     if (await listHash(2, nfs.length, concat(new Uint8Array(0), ...nfs)) !== pvWord(pv, 5)) fail('nullifiers');
     const deps = (b.deposits || []).map((x) => bytes(x));
     if (deps.some((x) => x.length !== 128) || await listHash(4, deps.length, concat(new Uint8Array(0), ...deps)) !== pvWord(pv, 7)) fail('deposits');
+    pools.set(h, poolsOf(pv));
   }
+  return pools;
 }
 // Positive evidence only. Remember inputs from blocks checked against Published
 // logs, scoped to this wallet instance. An incomplete scan cannot rule out a spend.
@@ -638,12 +646,56 @@ function scannedSpend(wallet, p) {
   });
 }
 
+// Per wallet instance: what its verified blocks held (output leaves, and each height's pool counts), the blocks themselves for the cache,
+// and the one scan that may run at a time.
+const scans = new WeakMap();
+function scanOf(wallet) {
+  if (!scans.has(wallet)) scans.set(wallet, { leaves: new Set(), pools: new Map(), blocks: [], cache: null, resumed: false, turn: Promise.resolve() });
+  return scans.get(wallet);
+}
+function takeBlocks(wallet, fetched, pools) {
+  const mine = scanOf(wallet);
+  if (!scannedInputs.has(wallet)) scannedInputs.set(wallet, new Set());
+  const seen = scannedInputs.get(wallet);
+  for (const b of fetched) {
+    const leaves = concat(...(b.leaves || []).map((x) => bytes(x)));
+    const memos = concat(...(b.memos || []).map((x) => bytes(x)));
+    const nullifiers = concat(...(b.nullifiers || []).map((x) => bytes(x)));
+    const deposits = concat(...(b.deposits || []).map((x) => bytes(x)));
+    wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
+    for (let i = 0; i < nullifiers.length; i += 32) seen.add(hex(nullifiers.subarray(i, i + 32)));
+    // A published deposit record is asset, shares, body, amount (four words).
+    for (let i = 0; i < deposits.length; i += 128) seen.add('deposit:' + hex(deposits.subarray(i + 64, i + 96)));
+    for (let i = 0; i < leaves.length; i += 32) mine.leaves.add(strip(leaves.subarray(i, i + 32)));
+    mine.pools.set(Number(b.height), pools.get(Number(b.height)));
+    mine.blocks.push(b);
+  }
+}
+// A return visit: the kept blocks are held to the chain's records like the node's, all of them before the wallet takes any. Blocks the chain
+// contradicts are thrown away; a read that fails leaves them for another visit, and this scan goes to the node.
+async function resumeWallet(wallet, mine, to) {
+  mine.resumed = true;
+  if (!mine.cache || Number(wallet.height()) !== 0) return;
+  const kept = await mine.cache.load();
+  if (!kept.length) return;
+  if (kept.length > to) { mine.resumed = false; return; }   // the node names a lower height than was verified here: not this scan's to judge
+  const pools = new Map();
+  try {
+    for (let i = 0; i < kept.length; i += 100) for (const [h, p] of await verifyBlocks(kept.slice(i, i + 100))) pools.set(h, p);
+  } catch (e) {
+    if (/does not match the landing contract|malformed|hexadecimal|bytes/.test(String(e?.message))) await mine.cache.clear();
+    return;
+  }
+  takeBlocks(wallet, kept, pools);
+}
 // Every block is fetched and checked against the chain BEFORE the wallet takes any of them: a failed check leaves the wallet as it was
-// (counters are the only thing the page saves, and nothing is saved after a failed scan).
-async function scanWallet(wallet) {
+// (nothing is saved after a failed scan).
+async function scanOnce(wallet) {
+  const mine = scanOf(wallet);
   const state = await readV2State();
+  if (!mine.resumed) await resumeWallet(wallet, mine, Number(state?.height || 0));
   const from = Number(wallet.height()) + 1, to = Number(state?.height || 0);
-  const fetched = [];
+  const fetched = [], pools = new Map();
   let at = from;
   while (at <= to) {
     const page = await v2Fetch(`/blocks?from=${at}&limit=100`);
@@ -654,28 +706,25 @@ async function scanWallet(wallet) {
       fetched.push(b);
       at++;
     }
-    await verifyBlocks(blocks);
+    for (const [h, p] of await verifyBlocks(blocks)) pools.set(h, p);
   }
-  for (const b of fetched) {
-    const leaves = concat(...(b.leaves || []).map((x) => bytes(x)));
-    const memos = concat(...(b.memos || []).map((x) => bytes(x)));
-    const nullifiers = concat(...(b.nullifiers || []).map((x) => bytes(x)));
-    const deposits = concat(...(b.deposits || []).map((x) => bytes(x)));
-    wallet.scan(leaves, memos, nullifiers, deposits, bytes(b.noteRoot, 32));
-    if (!scannedInputs.has(wallet)) scannedInputs.set(wallet, new Set());
-    const seen = scannedInputs.get(wallet);
-    for (let i = 0; i < nullifiers.length; i += 32) seen.add(hex(nullifiers.subarray(i, i + 32)));
-    // A published deposit record is asset, shares, body, amount (four words).
-    for (let i = 0; i < deposits.length; i += 128) seen.add('deposit:' + hex(deposits.subarray(i + 64, i + 96)));
-  }
+  takeBlocks(wallet, fetched, pools);
+  if (fetched.length) await mine.cache?.save(mine.blocks);
   const pending = await v2Fetch('/deposits').catch(() => null);
   for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
   const notes = await readV2PendingNotes().catch(() => null);
   let incoming = [];
-  if (notes?.leaves?.length && notes?.memos?.length && typeof wallet.pendingNotes === 'function') {
-    try { incoming = json(wallet.pendingNotes(concat(...notes.leaves.map((x) => bytes(x))), concat(...notes.memos.map((x) => bytes(x))))); } catch {}
+  if (notes?.leaves?.length && notes?.memos?.length === notes.leaves.length && typeof wallet.pendingNotes === 'function') {
+    const short = typeof wallet.shortAddress === 'function' ? wallet.shortAddress() : null;
+    const fresh = newLeaves(notes.leaves, mine.leaves, short ? readRows(activityStore(), short) : []);
+    try { if (fresh.length) incoming = json(wallet.pendingNotes(concat(...fresh.map((i) => bytes(notes.leaves[i]))), concat(...fresh.map((i) => bytes(notes.memos[i]))))); } catch {}
   }
   return { state, incoming };
+}
+function scanWallet(wallet) {
+  const mine = scanOf(wallet), run = mine.turn.then(() => scanOnce(wallet));
+  mine.turn = run.then(() => {}, () => {});
+  return run;
 }
 async function pendingIncoming(wallet) {
   const { incoming } = await scanWallet(wallet);
@@ -837,6 +886,7 @@ async function deposit(wallet, asset, amount, options = {}) {
     pendingDrop(short, posted.pending.id);
     throw said(sendFailureText(e, built.asset), { dropped: true, droppedId: posted.pending.id, cause: e });
   }
+  addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: built.asset, units: String(built.terms.paidOut(built.shares - built.fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(built.spent.payload()) });
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
@@ -891,7 +941,7 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const build = typed ? () => wallet.exit(terms, bytes(raw, 20), shares, fee) : () => wallet.send(terms, resolved || raw, shares, fee);
   const { spent, posted, attempts } = await proveFitting(build, options, async (made) => {
     saveCounters(wallet, wallet.shortAddress());
-    return announce(made, { ...options, short: wallet.shortAddress(), pending });
+    return announce(made, { ...options, short: wallet.shortAddress(), pending, activity: { kind: typed ? 'withdraw' : 'send', asset: Number(asset), units: String(value + feeUnits) } });
   });
   saveCounters(wallet, wallet.shortAddress());
   return { ...posted, body: hex(spent.body()), proof: spent, proofAttempts: attempts };
@@ -969,6 +1019,34 @@ async function balances(wallet) {
   await scanWallet(wallet);
   const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend'))), out = {};
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
+  return out;
+}
+// What the card draws: the balances, what is on its way in or out, and what the holdings have earned, all from one scan. Everything that reads
+// the wallet's notes and the rows' standing is taken in one synchronous step after the last read, so an amount is never both in a balance and arriving.
+async function view(wallet) {
+  const { incoming } = await scanWallet(wallet);
+  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend')));
+  const short = wallet.shortAddress(), store = activityStore(), mine = scanOf(wallet);
+  const before = store ? readRows(store, short) : [];
+  const height = Number(wallet.height()), notes = json(wallet.notes());
+  const balance = Object.fromEntries(V2_ASSETS.map((a) => [a.id, BigInt(wallet.balance(a.id))]));
+  const seen = { leaves: new Set(mine.leaves), nullifiers: new Set(), deposits: new Set() };
+  for (const x of scannedInputs.get(wallet) || []) { if (x.startsWith('deposit:')) seen.deposits.add(strip(x.slice(8))); else seen.nullifiers.add(strip(x)); }
+  const settled = await settleRows(before, seen, {
+    txStatus: cfg.txStatus,
+    receipt: async (id) => { const r = await readReceipt(statusId(id)); return !r ? null : r.status === 'refused' && !needsRepost(r) ? 'refused' : 'other'; },
+  });
+  const rows = store ? commitRows(store, short, before, settled) : [];
+  const worth = (id) => (pool, shares, held) => { const t = termsFor(id, pool, shares); try { return BigInt(t.paidOut(BigInt(held))); } finally { t.free?.(); } };
+  const out = { height, balances: {}, earned: {}, rows, totals: {} };
+  for (const p of pools) {
+    out.balances[p.asset] = String(worth(p.asset)(p.pool, p.shares, balance[p.asset]));
+    let earned = null;
+    try { earned = earnedFor(notes.filter((n) => n.made <= height).map((n) => (n.spent != null && n.spent > height ? { ...n, spent: null } : n)), p.asset, (h) => mine.pools.get(h)?.[p.asset - 1], p, worth(p.asset)); } catch {}
+    if (earned != null && earned > 0n) out.earned[p.asset] = String(earned);
+  }
+  const units = incoming.map((x) => ({ asset: Number(x.asset), units: worth(Number(x.asset))(pools.find((p) => p.asset === Number(x.asset)).pool, pools.find((p) => p.asset === Number(x.asset)).shares, x.value) }));
+  out.totals = totalsOf(rows, units);
   return out;
 }
 async function register(wallet) {
@@ -1195,6 +1273,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
     pendingDrop(short, posted.pending.id);
     throw said(sendFailureText(e, id), { dropped: true, droppedId: posted.pending.id, cause: e });
   }
+  addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: id, units: String(terms.paidOut(shares - fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(spent.payload()) });
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash };
@@ -1265,6 +1344,7 @@ function adapter(root) {
     wallet = new Wallet(seedFromRoot(rootBytes(root)), BigInt(cfg.chainId || globalThis.__tacitV2?.chainId || 1), bytes(info.chain, 20), bytes(info.tac || ZERO20, 20), bytes(info.switchedTac || ZERO20, 20), bytes(info.dai || ZERO20, 20), bytes(info.wsteth || ZERO20, 20), bytes(info.boxes, 20), info.boxHash);
     const short = wallet.shortAddress();
     restoreCounters(wallet, short);
+    scanOf(wallet).cache = await makeScanCache({ root: rootBytes(root), chainId: Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1), core: info.chain, short }).catch(() => null);
     // Opening the tile does not hand the node the whole address: it learns it only when the page asks for it (adapter.register), so a spend cannot be tied to an address by what the page sent at start.
     if (cfg.registerAtStart === true) await register(wallet).catch((e) => { if (cfg.requireRegistration) throw e; });
     await reconcilePending(wallet).catch(() => {});
@@ -1323,6 +1403,8 @@ function adapter(root) {
     },
     balances: async () => balances(await use()),
     notes: async () => json((await use()).notes()),
+    view: async () => view(await use()),
+    dismiss: async (id) => dropRow(activityStore(), (await use()).shortAddress(), id),
     deposit: async (asset, amount, chainOrOptions) => { const w = await use(); const o = typeof chainOrOptions === 'object' ? chainOrOptions : {}; const r = await deposit(w, Number(asset), BigInt(amount), o); saveCounters(w, w.shortAddress()); return r; },
     pending: async ({ onStage } = {}) => { const w = await use(); return reconcilePending(w, { onStage }).catch(() => pendingRead(w.shortAddress())); },
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
@@ -1354,7 +1436,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another
