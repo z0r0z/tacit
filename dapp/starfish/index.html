@@ -327,6 +327,15 @@ footer a:hover { color: var(--ink); }
   footer { justify-content: flex-start; gap: 8px 20px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+@media (min-width: 1100px) {
+  .page:has(> .sfc:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 460px); column-gap: clamp(48px, 6vw, 88px); align-items: start; align-content: start; }
+  .page:has(> .sfc:not([hidden])) > * { grid-column: 1 / -1; }
+  .page:has(> .sfc:not([hidden])) > .hero { grid-column: 1; grid-row: 1; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .page:has(> .sfc:not([hidden])) > .sfc { grid-column: 2; grid-row: 1; margin: 0; }
+  .page:has(> .sfc:not([hidden])) .hero-art { justify-self: start; width: 100%; max-width: 500px; }
+  .page:has(> .sfc:not([hidden])) .hero-art canvas { max-width: 290px; }
+  .page:has(> .sfc:not([hidden])) .down { display: none; }
+}
 </style>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
