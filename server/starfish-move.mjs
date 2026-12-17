@@ -12,6 +12,8 @@
 //
 //   STARFISH_MOVE_RELAY_KEY        32-byte hex key of a dedicated account holding a little ETH (nothing else may send from it)
 //   STARFISH_MOVE_RPC_URLS         comma-separated Ethereum mainnet endpoints
+//   STARFISH_MOVE_SEND_URLS        comma-separated endpoints a completion is sent through, ones that keep it out of the public mempool and leave out a
+//                                  transaction that would revert (default Flashbots Protect and MEV Blocker's noreverts)
 //   STARFISH_MOVE_DAILY_WEI        most gas (wei) reserved in a UTC day, default 0.02 ETH
 //   STARFISH_MOVE_MAX_WEI_PER_TAC  most a TAC is ever valued at, in wei, whatever the price read says (optional)
 import { secp, keccak_256, hmac, sha256, concatBytes, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
@@ -47,6 +49,9 @@ const ALL_CHECKS = { max: 240, ms: 10 * 60e3 };
 const BODY_MAX = 4096;
 const KEEP_MS = 24 * 3600e3;
 const OPEN = new Set(['queued', 'sent']);
+const STALL_MS = 75e3;               // a sent completion not mined by now is simulated again
+const PUBLIC_MS = 180e3;             // and one that still simulates is offered to the public mempool as well
+const SEND_URLS = 'https://rpc.flashbots.net,https://rpc.mevblocker.io/noreverts';
 const ZERO = '0x' + '00'.repeat(20);
 
 class Refusal extends Error {
@@ -83,7 +88,7 @@ function bucket({ max, ms }, now) {
   };
 }
 
-export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null } = {}) {
+export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null } = {}) {
   const key = String(env.STARFISH_MOVE_RELAY_KEY || '').trim().replace(/^0x/, '');
   if (!key) return null;
   if (!/^[0-9a-fA-F]{64}$/.test(key)) { log('STARFISH_MOVE_RELAY_KEY is not a 32-byte hex key: the relay stays off'); return null; }
@@ -102,6 +107,15 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
       } catch (e) { if (e.revert || /already known|nonce too low/i.test(e.message || '')) throw e; last = e; }
     }
     throw last;
+  });
+  const sendUrls = String(env.STARFISH_MOVE_SEND_URLS || SEND_URLS).split(',').map((u) => u.trim()).filter(Boolean);
+  const sendQuietly = send || (rpc ? (raw) => call('eth_sendRawTransaction', [raw]) : async (raw) => {
+    const asks = sendUrls.map(async (u) => {
+      const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(12_000) });
+      const j = await r.json();
+      if (j.error && !/already known/i.test(j.error.message || '')) throw new Error(j.error.message || 'rpc error');
+    });
+    await Promise.any(asks).catch((e) => { throw e.errors?.[0] || e; });
   });
   const dailyWei = BigInt(env.STARFISH_MOVE_DAILY_WEI || 20_000_000_000_000_000n);
   const maxWeiPerTac = env.STARFISH_MOVE_MAX_WEI_PER_TAC ? BigInt(env.STARFISH_MOVE_MAX_WEI_PER_TAC) : null;
@@ -167,8 +181,16 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
         const used = BigInt(await call('eth_getTransactionCount', [relay, 'latest']));
         job.gone = used > job.nonce ? (job.gone || 0) + 1 : 0;
         if (job.gone >= 3) { job.state = 'dropped'; job.error = 'the completion was not mined'; return; }
-        // past the signature's time the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
-        if (now() / 1000 > Number(job.validUntil) + 30 && job.hashes.length < 6 && now() - job.sentAt > 60e3) {
+        if (!job.dead && !job.gone && job.hashes.length === 1 && now() - job.sentAt > STALL_MS) {
+          try {
+            await call('eth_estimateGas', [{ from: relay, to: BOXES, data: job.data }]);
+            if (now() - job.sentAt > PUBLIC_MS) await broadcast(job.raw);
+          } catch (e) { if (e.revert) job.dead = true; else throw e; }
+        }
+        // past the signature's time, or once its box was taken from under it, the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
+        const spent = job.dead || now() / 1000 > Number(job.validUntil) + 30;
+        if (spent && job.hashes.length < 6 && now() - (job.cancelAt ?? (job.dead ? 0 : job.sentAt)) > 60e3) {
+          job.cancelAt = now();
           job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
           const cancel = signed({ nonce: job.nonce, maxPriorityFeePerGas: job.prio, maxFeePerGas: job.maxFee, gasLimit: 21_000n, to: relay, data: '0x' });
           job.hashes.push(cancel.txHash);
@@ -219,17 +241,21 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
         const prio = g.prio < maxFee ? g.prio : maxFee;
         const cost = gasLimit * maxFee;
         if (reserved + cost > dailyWei) throw new Refusal(503, 'the relay is not sending just now');
-        const [nonce, bal] = await Promise.all([call('eth_getTransactionCount', [relay, 'pending']), call('eth_getBalance', [relay, 'latest'])]);
+        let [nonce, bal] = await Promise.all([call('eth_getTransactionCount', [relay, 'pending']), call('eth_getBalance', [relay, 'latest'])]);
+        // a completion sent privately is not in any node's pending count
+        nonce = BigInt(nonce);
+        for (const j of jobs.values()) if (j.state === 'sent' && j.nonce >= nonce) nonce = j.nonce + 1n;
         if (BigInt(bal) < cost) { log(`the relay ${relay} is out of ETH`); throw new Refusal(503, 'the relay is not sending just now'); }
         clients.add(client);
         reserved += cost;
-        Object.assign(job, { nonce: BigInt(nonce), maxFee, prio, sentAt: now() });
+        Object.assign(job, { nonce, maxFee, prio, sentAt: now(), data: data.toLowerCase() });
         const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: BOXES, data: data.toLowerCase() });
         job.txHash = tx.txHash;
+        job.raw = tx.raw;
         job.hashes.push(tx.txHash);
         job.state = 'sent';
         // a send whose answer is lost may still be mined: the job stays sent and watched, and its nonce is taken back once the signature has expired
-        await broadcast(tx.raw).catch((e) => log(`send ${id.slice(0, 12)}: ${String(e?.message || e).slice(0, 200)}`));
+        await sendQuietly(tx.raw).catch((e) => log(`send ${id.slice(0, 12)}: ${String(e?.message || e).slice(0, 200)}`));
       });
     } catch (e) {
       job.state = 'refused';
