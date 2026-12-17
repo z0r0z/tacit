@@ -147,8 +147,8 @@ async function chainInfo() {
 }
 async function initWallet() {
   if (!wasmReady) wasmReady = initWasm().then((x) => { wasmOutput = x; return x; });
-  await wasmReady;
-  return chainInfo();
+  const [, info] = await Promise.all([wasmReady, chainInfo()]);
+  return info;
 }
 function storageGet(k) { try { return globalThis.localStorage?.getItem(k) || null; } catch { return null; } }
 let storageFailed = false;
@@ -205,8 +205,10 @@ function termsFor(asset, pool, shares) { return new AssetTerms(Number(asset), Bi
 const POOL_QUORUM = 2;
 const POOL_AGREE_BPS = 50n;
 const poolWorth = (asset, r) => { const t = new AssetTerms(Number(asset), readWord(r), readWord(r, 1)); try { return BigInt(t.paidOut(1_000_000_000n)); } finally { t.free?.(); } };
-async function chainPool(asset, direction = 'deposit') {
+async function chainPool(asset, direction = 'deposit', withCap = true) {
   const c = configuredContracts(), key = assetWord(asset), data = `0x${SEL.pools}${key}`;
+  const capAsk = withCap ? read(c.chain, `0x${SEL.capOf}${key}`) : null;
+  capAsk?.catch(() => {});   // awaited below; a pool read that fails first is the error that shows
   let poolResult;
   if (typeof cfg.readEach === 'function') {
     const answers = (await cfg.readEach(c.chain, data)).filter((x) => x != null && strip(x).length >= 128);
@@ -219,8 +221,7 @@ async function chainPool(asset, direction = 'deposit') {
       poolResult = answers[hi];
     } else poolResult = answers[at((a, b) => a < b)];
   } else poolResult = await read(c.chain, data);
-  const capResult = await read(c.chain, `0x${SEL.capOf}${key}`);
-  return { asset: Number(asset), pool: readWord(poolResult), shares: readWord(poolResult, 1), cap: readWord(capResult) };
+  return { asset: Number(asset), pool: readWord(poolResult), shares: readWord(poolResult, 1), cap: withCap ? readWord(await capAsk) : null };
 }
 function amountBase(amount) { return BigInt(amount) * UNIT; }
 function depositTuple(asset, spent, refund) {
@@ -710,9 +711,8 @@ async function scanOnce(wallet) {
   }
   takeBlocks(wallet, fetched, pools);
   if (fetched.length) await mine.cache?.save(mine.blocks);
-  const pending = await v2Fetch('/deposits').catch(() => null);
+  const [pending, notes] = await Promise.all([v2Fetch('/deposits').catch(() => null), readV2PendingNotes().catch(() => null)]);
   for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
-  const notes = await readV2PendingNotes().catch(() => null);
   let incoming = [];
   if (notes?.leaves?.length && notes?.memos?.length === notes.leaves.length && typeof wallet.pendingNotes === 'function') {
     const short = typeof wallet.shortAddress === 'function' ? wallet.shortAddress() : null;
@@ -1064,8 +1064,8 @@ async function balances(wallet) {
 // What the card draws: the balances, what is on its way in or out, and what the holdings have earned, all from one scan. Everything that reads
 // the wallet's notes and the rows' standing is taken in one synchronous step after the last read, so an amount is never both in a balance and arriving.
 async function view(wallet) {
-  const { incoming } = await scanWallet(wallet);
-  const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend')));
+  // the pool rates do not depend on the scan, so both are read at once; a balance shows no cap, so none is read
+  const [{ incoming }, pools] = await Promise.all([scanWallet(wallet), Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend', false)))]);
   const short = wallet.shortAddress(), store = activityStore(), mine = scanOf(wallet);
   const before = store ? readRows(store, short) : [];
   const height = Number(wallet.height()), notes = json(wallet.notes());
