@@ -256,7 +256,7 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   promo.className = 'ts-starfish';
   promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span>';
   sidebar.append(promo);
-  return { sidebar, toggle, nav, links, panel, promo };
+  return { sidebar, toggle, nav, links, promo };
 }
 
 // The sections' heads. A page that is a view of a section (the front page's card held to one thing, a part of TAC's page, the farm, the fast bridge,
@@ -441,29 +441,43 @@ export function Sidebar({ brand, source, sections, hrefs }) {
   // the front page and TAC's page change the address without leaving the document
   for (const k of ['pushState', 'replaceState']) { const was = history[k]; history[k] = function (...args) { const r = was.apply(this, args); queueMicrotask(sync); return r; }; }
 
-  // Keep the original header if the sidebar stylesheet failed to load.
+  // The stylesheet's media query is the single breakpoint for desktop navigation.
   const header = document.querySelector('header.top');
   const source = header?.querySelector('.sn');
   const brand = header?.querySelector('.brand');
   const styles = document.querySelector('link[href^="/sidebar.css?"]');
   if (!source || !brand || !styles) return;
-  const mount = () => mountSidebar({ main, header, brand, source, sections: SEC, hrefs: HREF, reduceMotion });
-  styles.media = 'all';
-  if (styles.sheet) mount();
-  else styles.addEventListener('load', mount, { once: true });
+  const desktop = matchMedia(styles.media);
+  let unmount;
+  function syncLayout() {
+    if (!desktop.matches) {
+      unmount?.();
+      unmount = null;
+      return;
+    }
+    if (styles.rel === 'preload') styles.rel = 'stylesheet';
+    if (!unmount && styles.sheet) unmount = mountSidebar({ main, brand, source, sections: SEC, hrefs: HREF, reduceMotion });
+  }
+  styles.addEventListener('load', syncLayout);
+  desktop.addEventListener('change', syncLayout);
+  syncLayout();
 })();
 
-function mountSidebar({ main, header, brand, source, sections, hrefs, reduceMotion }) {
+function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   const root = document.documentElement;
-  // Failed requests can still produce a sheet. Check that the sidebar rules actually applied.
+  // A failed request can still produce an empty sheet. Keep the original header in that case.
   if (!getComputedStyle(root).getPropertyValue('--ts-expanded')) return;
-  const mobile = matchMedia('(max-width: 959px)');
-  const { sidebar, toggle, nav, links, panel, promo } = Sidebar({ brand, source, sections, hrefs });
+  const { sidebar, toggle, nav, links, promo } = Sidebar({ brand, source, sections, hrefs });
+  const controller = new AbortController();
+  const { signal } = controller;
+  const skip = document.querySelector('a[href="#main"]');
+  if (skip) skip.after(sidebar); else document.body.prepend(sidebar);
 
   // Render only the two wave fronts from the Starfish curve scene.
   let drawArt, timer, visible, loading;
   async function createArt() {
     const { createStage } = await import('/starfish/glyph/engine.js?cb=88650780');
+    if (signal.aborted) return;
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
     promo.prepend(canvas);
@@ -482,7 +496,7 @@ function mountSidebar({ main, header, brand, source, sections, hrefs, reduceMoti
   }
   function paint() {
     clearTimeout(timer);
-    if (!visible || document.hidden || root.dataset.sidebar === 'icon') return;
+    if (signal.aborted || !visible || document.hidden || root.dataset.sidebar === 'icon') return;
     if (!drawArt) {
       loading ??= createArt().catch(() => {}); // The card still links without canvas.
       return;
@@ -490,20 +504,14 @@ function mountSidebar({ main, header, brand, source, sections, hrefs, reduceMoti
     drawArt();
     if (!reduceMotion.matches) timer = setTimeout(paint, 66);
   }
-  new IntersectionObserver(([entry]) => {
+  const visibility = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     paint();
-  }).observe(promo);
-  document.addEventListener('visibilitychange', paint);
-  reduceMotion.addEventListener('change', paint);
+  });
+  visibility.observe(promo);
+  document.addEventListener('visibilitychange', paint, { signal });
+  reduceMotion.addEventListener('change', paint, { signal });
 
-  header.insertAdjacentHTML('afterbegin', `<button class="ts-trigger" type="button" aria-label="Open navigation" aria-controls="ts-drawer">${panel}</button>`);
-  const trigger = header.querySelector('.ts-trigger');
-  const drawer = document.createElement('dialog');
-  drawer.id = 'ts-drawer';
-  drawer.setAttribute('aria-label', 'Navigation');
-  const skip = document.querySelector('a[href="#main"]');
-  if (skip) skip.after(drawer); else document.body.prepend(drawer);
   let collapsed = false;
   try { collapsed = localStorage.getItem(sidebar.id) === 'icon'; } catch {}
 
@@ -556,28 +564,18 @@ function mountSidebar({ main, header, brand, source, sections, hrefs, reduceMoti
   sidebar.addEventListener('focusout', resetTip);
   sidebar.addEventListener('pointerdown', resetTip);
   nav.addEventListener('scroll', hideTip);
-  addEventListener('resize', resetTip);
-  addEventListener('blur', resetTip);
+  addEventListener('resize', resetTip, { signal });
+  addEventListener('blur', resetTip, { signal });
   function render() {
     resetTip();
-    const small = mobile.matches;
-    root.dataset.sidebar = small ? 'mobile' : collapsed ? 'icon' : 'expanded';
+    root.dataset.sidebar = collapsed ? 'icon' : 'expanded';
+    toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    toggle.setAttribute('aria-expanded', String(!collapsed));
     paint();
-    if (drawer.open) drawer.close();
-    if (small) drawer.append(sidebar);
-    else if (sidebar.previousElementSibling !== drawer) drawer.after(sidebar);
-    toggle.setAttribute('aria-label', small ? 'Close navigation' : collapsed ? 'Expand sidebar' : 'Collapse sidebar');
-    toggle.setAttribute('aria-expanded', String(small || !collapsed));
   }
   let contentSlide;
   function change(event) {
     const animate = event.detail > 0 && !reduceMotion.matches;
-    if (mobile.matches) {
-      drawer.toggleAttribute('data-motion', animate);
-      if (drawer.open) drawer.close();
-      else drawer.showModal();
-      return;
-    }
     // Lay out once at the new width. Retarget from the visible position on reversal.
     const center = () => {
       const box = main.getBoundingClientRect();
@@ -597,28 +595,15 @@ function mountSidebar({ main, header, brand, source, sections, hrefs, reduceMoti
     }
     try { localStorage.setItem(sidebar.id, root.dataset.sidebar); } catch {}
   }
-  trigger.onclick = toggle.onclick = change;
-  drawer.addEventListener('click', e => {
-    if (e.target === drawer || e.target.closest('a')) {
-      drawer.toggleAttribute('data-motion', e.detail > 0);
-      drawer.close();
-    }
-  });
-  drawer.addEventListener('cancel', () => drawer.removeAttribute('data-motion'));
+  toggle.onclick = change;
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') resetTip();
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b' && !e.repeat &&
-        !e.target.closest('input,textarea,[contenteditable]') && !document.querySelector('dialog:modal:not(#ts-drawer)')) {
+        !e.target.closest('input,textarea,[contenteditable]') && !document.querySelector('dialog:modal')) {
       e.preventDefault();
       change(e);
     }
-  });
-  mobile.addEventListener('change', () => {
-    contentSlide?.cancel();
-    drawer.removeAttribute('data-motion');
-    root.removeAttribute('data-sidebar-motion');
-    render();
-  });
+  }, { signal });
   render();
   function syncSidebar() {
     const section = root.dataset.sec;
@@ -633,10 +618,24 @@ function mountSidebar({ main, header, brand, source, sections, hrefs, reduceMoti
       link.classList.toggle('ts-dot', !!original?.querySelector('.bd:not([hidden])'));
     }
   }
-  new MutationObserver(syncSidebar).observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
-  addEventListener('hashchange', syncSidebar);
-  document.addEventListener('tacit:sec', syncSidebar);
+  const badges = new MutationObserver(syncSidebar);
+  badges.observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
+  addEventListener('hashchange', syncSidebar, { signal });
+  document.addEventListener('tacit:sec', syncSidebar, { signal });
   syncSidebar();
+
+  return () => {
+    controller.abort();
+    badges.disconnect();
+    visibility.disconnect();
+    contentSlide?.cancel();
+    clearTimeout(timer);
+    hideTip();
+    tip.remove();
+    sidebar.remove();
+    root.removeAttribute('data-sidebar');
+    root.removeAttribute('data-sidebar-motion');
+  };
 }
 
 // The glyph layer (glyphs.js), drawn once the page is idle. A page works the same without it, and a failure to load it is ignored.
