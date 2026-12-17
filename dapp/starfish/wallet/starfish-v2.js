@@ -150,13 +150,13 @@ export function isWholeV2Address(value) {
 
 export function classifyRecipient(value) {
   const s = String(value || '').trim();
-  if (!s) return { kind: 'empty', label: 'A Starfish address, tacit1 address, name, Ethereum address or stealth address.' };
-  if (shortV2Address(s)) return { kind: 'v2-short', label: 'Fetch and check the whole Starfish address, then send privately.' };
-  if (isWholeV2Address(s)) return { kind: 'v2-whole', label: 'Check this whole Starfish address, then send privately.' };
-  if (/^tacit1[:_]/i.test(s) || /^tacit1[0-9a-z]/i.test(s)) return { kind: 'tacit1', label: 'Look up their Starfish address; if none is registered, send through the previous pool.' };
-  if (/^st:eth:/i.test(s)) return { kind: 'stealth', label: 'Use their stealth meta-address for a one-time private exit.' };
-  if (/^0x[0-9a-f]{40}$/i.test(s)) return { kind: 'ethereum', label: 'Exit to this Ethereum address. The amount and time are public.' };
-  if (/^[^\s.]+\.(?:wei|eth|xyz|com|org)$/i.test(s)) return { kind: 'name', label: 'Look up this name, then send privately when it resolves to Starfish.' };
+  if (!s) return { kind: 'empty', label: 'A .wei name or tacit2: address to pay privately, or an 0x address to withdraw.' };
+  if (shortV2Address(s)) return { kind: 'v2-short', label: 'Sends privately, after checking the whole address against this short one.' };
+  if (isWholeV2Address(s)) return { kind: 'v2-whole', label: 'Sends privately to this Starfish address.' };
+  if (/^tacit1[:_]/i.test(s) || /^tacit1[0-9a-z]/i.test(s)) return { kind: 'tacit1', label: 'A tacit1 address can’t be paid from here. Ask for their tacit2: address or .wei name.' };
+  if (/^st:eth:/i.test(s)) return { kind: 'stealth', label: 'A stealth address can’t be paid from here. Use a tacit2: address or a .wei name.' };
+  if (/^0x[0-9a-f]{40}$/i.test(s)) return { kind: 'ethereum', label: 'Withdraws to this Ethereum address. The amount and time are public.' };
+  if (/^[^\s.]+\.(?:wei|eth|xyz|com|org)$/i.test(s)) return { kind: 'name', label: /\.wei$/i.test(s) ? 'Sends privately, if this name has a Starfish address.' : 'Only .wei names can be paid from here.' };
   return { kind: 'unknown', label: 'That recipient format is not recognised.' };
 }
 
@@ -243,7 +243,7 @@ function forceButtons(progress) {
   if (!progress?.payload) return '';
   const reclaim = progress.kind === 'deposit' && progress.reclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Reclaim my deposit</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
-  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">Posting it yourself costs Ethereum gas.</small>`;
+  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas, and the spend is then public and linked to your address.</small>`;
 }
 
 const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
@@ -265,15 +265,16 @@ function progressPanel(label, progress) {
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {
     title = 'Submission refused';
-    detail = [progress.receipt?.error || progress.error, REFUSAL].filter(Boolean).join(' ');
-    if (progress.kind === 'deposit' && progress.reclaim) detail += ' If you still have an unclaimed deposit, you can reclaim it once the waiting period ends.';
+    const why = String(progress.receipt?.error || progress.error || '').trim();
+    detail = [why && !/[.!?]$/.test(why) ? `${why}.` : why, REFUSAL].filter(Boolean).join(' ');
+    if (progress.kind === 'deposit' && progress.reclaim) detail += ' A deposit no block has taken can be reclaimed ' + (V2_ALPHA ? 'once the waiting period ends.' : '7 days after you made it.');
     force = forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
     detail = 'Your wallet is checking the same signed spend again.';
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
-    detail = 'Submitted to the forced queue. Inclusion is not yet confirmed.';
+    detail = 'Posted to Ethereum. It is waiting for a block to take it.';
   } else if (progress.stage === 'landed') {
     if (progress.receipt?.matched === 'effects') {
       title = 'Matching activity found';
@@ -294,7 +295,7 @@ function confirmForce(reason) {
 
 function confirmV2Spend(i) {
   if (typeof globalThis.confirm !== 'function') return true;
-  const action = i.kind === 'deposit' ? 'Shield' : 'Send privately';
+  const action = i.kind === 'deposit' ? 'Deposit' : 'Send privately';
   const value = units => `${formatValue(BigInt(units), i.exit ? 8 : 6)} ${i.asset}`;
   const lines = [i.exit ? `Withdraw ${value(i.amount)} to Ethereum` : `${action} ${value(i.amount)}`];
   if (i.exit && i.exitProceeds != null) {
@@ -407,7 +408,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!ui.exodusAsk) return `${n}<button type="button" class="v2-link" data-v2-exodus>Start recovery</button>`;
     return `${n}<div class="v2-exodus-consent" role="alertdialog"><p><b>Before you start, know what this does.</b></p><ul><li>Recovery publishes your bind key and your nullifier key on chain, permanently. This cannot be undone.</li><li>It links your Ethereum payout address to your tacit2 address.</li><li>${esc(exodusReveals(covered))}</li><li>The commit transactions are sent from your connected Ethereum address, on every configured chain.</li></ul><p>Use a fresh payout address that you have not used before.</p><button type="button" class="v2-link" data-v2-exodus-confirm>I understand, start recovery</button> <button type="button" class="v2-link" data-v2-exodus-cancel>Cancel</button></div>`;
   };
-  const freezePanel = () => (binding()?.freeze ? `<details class="v2-freeze"><summary>The chain stopped serving its queue</summary><p>Once a queued spend has waited past its deadline, anyone can freeze the chain so recovery can run. A freeze is permanent. Leave the number empty to try the oldest entry and the ones your connected address posted.</p><label>Your queued entry number (optional) <input id="v2-freeze-entry" inputmode="numeric" value="${esc(ui.freezeEntry || '')}"></label> <button type="button" class="v2-link" data-v2-freeze>Freeze the chain</button></details>` : '');
+  const freezePanel = () => (binding()?.freeze ? `<details class="v2-freeze"><summary>Freeze a stopped chain</summary><p>Once a queued spend has waited ${V2_ALPHA ? 'long enough' : '30 days'} past its deadline, anyone can freeze the chain so recovery can run. A freeze is permanent. Leave the number empty to try the oldest entry and the ones your connected address posted.</p><label>Your queued entry number (optional) <input id="v2-freeze-entry" inputmode="numeric" value="${esc(ui.freezeEntry || '')}"></label> <button type="button" class="v2-link" data-v2-freeze>Freeze the chain</button></details>` : '');
   const renderAccount = () => {
     const host = accountHost();
     if (!host) return;
@@ -416,10 +417,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       const old = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
       const bal = readNum(ui.balances?.[a.id]);
       const incoming = ui.incoming.filter((x) => Number(x.asset) === a.id), incomingLine = incoming.length ? `<small class="v2-incoming">Incoming, landing in ~${minutesFor(landingEstimateSeconds(ui.fee, ui.state, incoming[0]))} min · ${esc(formatValue(incoming.reduce((n, x) => n + (readNum(x.value) || 0n), 0n), 6))} ${esc(a.symbol)}</small>` : '';
-      return `<li><span class="v2-token"><b>${esc(a.symbol)}</b><small>${V2_ALPHA ? 'alpha' : 'beta'} balance</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
+      return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span class="v2-token"><b>${esc(a.symbol)}</b><small>${esc(a.name === a.symbol ? (a.key === 'tac' ? 'Tacit' : 'Lido staked ETH') : a.name)}</small>${incomingLine}</span><span class="v2-account-value">${esc(bal == null ? '—' : formatValue(bal, 6))}</span><span class="v2-account-actions"></span></li>`;
     }).join('');
     const recover = hasRoot() && binding()?.exodus;
-    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>One balance per asset</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If the Starfish chain stops, recovery commits each deployment, waits for a settled hour-old commitment, then binds your notes to your Ethereum address.</p>${recover ? `${exodusPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Starfish account and prepare recovery.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Sign in with a Starfish key to prepare recovery.</small>'}</details>`;
+    host.innerHTML = `<div class="v2-account-head"><div><span class="v2-kicker">Account</span><h2>Private balances</h2></div><button type="button" class="v2-link" data-v2-refresh>Refresh</button></div><ul class="v2-account-list">${rows}</ul><details class="v2-recover"><summary>Recover my funds</summary><p>If Starfish ever stops landing blocks, you can withdraw straight from Ethereum. Once a queued spend is ${V2_ALPHA ? 'long' : '30 days'} overdue, anyone can freeze the chain. Recovery then takes two steps: commit to the address that gets paid, wait an hour, and bind your notes to it. You don’t need any of this while blocks are landing.</p>${recover ? `${exodusPanel()}${freezePanel()}` : resignable() ? '<small>Sign once to open your Starfish account and prepare recovery.</small> <button type="button" class="v2-link" data-v2-resign>Sign to open</button>' : '<small>Sign in with a Starfish key to prepare recovery.</small>'}</details>`;
     host.hidden = !enabled() || !signedIn();
   };
   const renderMain = () => {
@@ -427,23 +428,26 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
     const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = classifyRecipient(ui.recipient);
-    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : 'Reading this asset’s live cap…') : room.room == null ? 'No cap' : `${formatValue(room.room, 6)} ${a.symbol} room left`;
+    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room for ${formatValue(room.room, 6)} ${a.symbol} right now` : `${a.symbol} is full right now`;
     const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${formatValue(fv)} ${a.symbol}`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
     const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
-    const wstEthChoice = ui.mode === 'deposit' && a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Stake ETH and deposit the resulting wstETH</label>` : '';
-    const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to v2</button></div>` : '';
+    const wstEthChoice = ui.mode === 'deposit' && a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Pay with ETH, staked into this much wstETH</label>` : '';
+    const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to Starfish</button></div>` : '';
     const bindLine = !signed ? '<p class="v2-note">Connect an Ethereum wallet to open your Starfish account.</p>'
       : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
-      : !hasRoot() ? (resignable() ? '<p class="v2-note">Your Starfish account opens with one signature of its own message in your wallet. This page does not keep the Starfish key between visits. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
-      : binding() ? '' : '<p class="v2-note">Your Starfish wallet will build and prove this on your device once it is loaded.</p>';
+      : !hasRoot() ? (resignable() ? '<p class="v2-note">Your Starfish account opens with one signature in your wallet. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
+      : binding() ? '' : '<p class="v2-note">Loading your Starfish wallet…</p>';
+    const goLabel = !signed ? 'Connect wallet' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
+    // the progress card says these itself
+    const echoed = ui.progress && /^info:Accepted, landing in|^error:The node refused this submission/.test(ui.status);
     const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '';
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or exit</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(action)}</button>${ui.status ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div><div class="v2-btc-note"><b>Bitcoin is coming to Starfish.</b><span>Silent payments stay here for now; the TAC bridges and small ETH↔BTC swap remain available.</span></div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
@@ -514,7 +518,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!w) return setStatus('The Starfish wallet is not loaded yet. Nothing was sent.', true);
     const kind = ui.mode, action = kind === 'deposit' ? 'Deposit' : kind === 'send' ? 'Send privately' : 'Move to Starfish';
     const flow = ++flowSeq, live = () => flow === flowSeq;
-    ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Sending — proving the spend on this device…'; render();
+    ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     const onStage = (stage, info = {}) => {
       if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
@@ -540,7 +544,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         ui.status = ui.progress.receipt.matched === 'effects' ? 'info:' + EFFECTS : 'info:Landed on Ethereum.';
       } else if (stage === 'forced') {
         ui.progress = { ...base, stage, txHash: txHashOf(info.result || info) };
-        ui.status = 'info:Submitted to the forced queue. Inclusion is not yet confirmed.';
+        ui.status = 'info:Posted to Ethereum. It is waiting for a block to take it.';
       }
       render();
     };
@@ -573,12 +577,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const p = ui.progress, w = binding();
     if (!p?.payload || !w?.force) return setStatus('The accepted spend is still being prepared on this device.', true);
     if (spentRefusal(p) !== review) return setStatus(REFUSAL, true);
-    if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('The node still has time to land this spend. Your notes remain locked safely.', false);
-    ui.busy = true; ui.status = 'info:Posting the forced spend on Ethereum…'; render();
+    if (p.stage !== 'refused' && Date.now() < Number(p.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000) return setStatus('This spend is still on its way. You can post it yourself an hour after it was sent.', false);
+    ui.busy = true; ui.status = 'info:Posting the spend to Ethereum…'; render();
     try {
       const refusal = p.stage === 'refused' ? p.receipt?.error || p.error || REFUSAL : undefined;
       const result = await w.force(p.payload, { confirmAnyway, refusal });
-      ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Submitted to the forced queue. Inclusion is not yet confirmed.'; render(); }
+      ui.progress = { ...p, stage: 'forced', txHash: txHashOf(result), forceReady: true }; ui.status = 'info:Posted to Ethereum. It is waiting for a block to take it.'; render(); }
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
     finally { ui.busy = false; render(); }
   };
@@ -612,14 +616,14 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (e.target.closest?.('[data-v2-fee]')) {
       const a = ui.asset, f = feeAsset(ui.fee, a), v = feeShown(f, ui.mode);
       if (v == null) { notify?.('The node has not quoted its fee yet. It is read again in a moment.'); return; }
-      if (ui.mode === 'deposit' && readNum(f?.tip) != null) notify?.(`Fee: ${formatValue(v)} ${a.symbol}. It is the leader's tip, quoted live by the node, and comes out of the deposit once a block takes it in.`);
-      else notify?.(`Fee: ${formatValue(v)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays with holders, the rest is the leader's tip, quoted live by the node.`);
+      if (ui.mode === 'deposit' && readNum(f?.tip) != null) notify?.(`Fee: ${formatValue(v)} ${a.symbol}, taken from the deposit when it lands. It pays whoever lands the block and moves with gas.`);
+      else notify?.(`Fee: ${formatValue(v)} ${a.symbol}: ${readNum(f?.least) == null ? a.least : formatValue(readNum(f.least))} ${a.symbol} stays in the pool for holders. The rest pays whoever lands the block and moves with gas.`);
     }
   };
   const onInput = (e) => {
     if (e.target.id === 'v2-amount') ui.amount = e.target.value;
     if (e.target.id === 'v2-freeze-entry') ui.freezeEntry = e.target.value;
-    if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } }
+    if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } const b = !V2_ALPHA && ui.mode === 'send' && signedIn() && ui.root?.querySelector('[data-v2-go]'); if (b) b.textContent = r.kind === 'ethereum' ? 'Withdraw' : 'Send privately'; }
     if (e.target.id === 'v2-eth-wsteth') ui.wstEthFromEth = e.target.checked;
   };
   const render = ({ root = ui.root, accountRoot = ui.accountRoot } = {}) => {
