@@ -2,7 +2,7 @@
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=595860e2';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
-import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
+import { moveOpen } from '/starfish/wallet/config.js?cb=837ccc48';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
 
