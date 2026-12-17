@@ -58,16 +58,18 @@ function load() {
     return { evm, read, rpc, factory: wm.default };
   }).catch((e) => { lib = null; throw e; }));
 }
+// With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
+const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
 const wallet = () => (S.root ? globalThis.__tacitV2Wallet.forRoot(S.root) : null);
 
 async function connect() {
   const { evm } = await load();
   if (!S.address) {
-    const c = await evm.connect();
+    const c = await evm.connect({ pick });
     S.address = '0x' + String(c.address).replace(/^0x/, '').toLowerCase();
   }
   say('Sign the Starfish wallet message in your wallet.');
-  const root = await evm.deriveV2Root({ expect: S.address });
+  const root = await evm.deriveV2Root({ pick, expect: S.address });
   S.provider = evm.provider();
   S.root = root;
   say('');
