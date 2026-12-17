@@ -1,0 +1,5 @@
+# lib is a local symlink to contracts/lib (forge-std, solady), which is itself not tracked
+lib
+out/
+cache/
+broadcast/

@@ -62,7 +62,9 @@ contract TacitBlocksV2FixtureTest is Test {
                 vm.parseJsonBytes32(json, ".emptyRoot"),
                 [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT],
                 bytes32(0),
-                address(new TacitV2Hasher())
+                address(new TacitV2Hasher()),
+                uint256(0),
+                uint256(0)
             ),
             lander
         );
@@ -112,6 +114,8 @@ contract TacitBlocksV2FixtureTest is Test {
                 vm.prank(anyone);
                 chain.land(early, new bytes[](2), l);
             }
+            // this test checks the books of credits, so the block's payees refuse payment as it lands (the pushed path is tested apart)
+            _refusePayees(l, true);
             // the landing names the digest of the words it landed, so its calldata can be checked from logs alone
             vm.expectEmit(address(chain));
             emit TacitBlocksV2.Landed(
@@ -123,6 +127,7 @@ contract TacitBlocksV2FixtureTest is Test {
             );
             vm.prank(anyone);
             chain.land(words, new bytes[](2), l);
+            _refusePayees(l, false);
 
             assertEq(chain.height(), i + 1);
             assertEq(chain.state(), vm.parseJsonBytes32(json, string.concat(k, ".state")), "state");
@@ -249,32 +254,42 @@ contract TacitBlocksV2FixtureTest is Test {
         assertEq(chain.height(), 1);
     }
 
-    /// An entry overdue by the clock is reached, whatever time the block names: one posted 9m50s before the first block's time, which
+    /// An entry overdue by the clock is reached, whatever time the block names: one posted 9m50s before the second block's time, which
     /// that block does not reach, keeps it from landing 50 minutes after its time (FORCE_DELAY + OVERDUE_SLACK have passed), though it
-    /// was not overdue by the block's own time.
+    /// was not overdue by the block's own time. The second block is the one used: it reads two entries, fewer than MAX_FORCED, so
+    /// nothing excuses its stopping short (the first reads four, which is MAX_FORCED).
     function test_anEntryOverdueByTheClockIsReached() public {
-        string memory k = ".blocks[0]";
-        _make(vm.parseJsonBytes(json, string.concat(k, ".make")));
-        bytes[] memory forced = vm.parseJsonBytesArray(json, string.concat(k, ".forced"));
-        for (uint256 j; j < forced.length; ++j) {
-            vm.prank(uint8(forced[j][64]) & 1 != 0 ? alice : anyone);
-            chain.force(forced[j]);
+        for (uint256 i; i < 2; ++i) {
+            string memory k = string.concat(".blocks[", vm.toString(i), "]");
+            _make(vm.parseJsonBytes(json, string.concat(k, ".make")));
+            bytes[] memory forced = vm.parseJsonBytesArray(json, string.concat(k, ".forced"));
+            for (uint256 j; j < forced.length; ++j) {
+                vm.prank(uint8(forced[j][64]) & 1 != 0 ? alice : anyone);
+                chain.force(forced[j]);
+            }
+            uint256 t = vm.parseJsonUint(json, string.concat(k, ".time"));
+            bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
+            TacitBlocksV2.Lists memory l = _lists(k);
+            if (i == 0) {
+                vm.warp(t);
+                vm.prank(anyone);
+                chain.land(words, new bytes[](2), l);
+                continue;
+            }
+            assertLt(forced.length, chain.MAX_FORCED(), "the block reads fewer entries than MAX_FORCED");
+            vm.warp(t - 590);
+            vm.prank(address(0xC0FFEE));
+            chain.force(new bytes(65));
+            vm.warp(t + 3000);
+            vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
+            vm.prank(anyone);
+            chain.land(words, new bytes[](2), l);
+            // landed within FORCE_DELAY + OVERDUE_SLACK of the entry, the block does not have to reach it
+            vm.warp(t + 9);
+            vm.prank(anyone);
+            chain.land(words, new bytes[](2), l);
+            assertEq(chain.queued() - chain.queueDone(), 1, "still waiting, as it may");
         }
-        uint256 t = vm.parseJsonUint(json, string.concat(k, ".time"));
-        vm.warp(t - 590);
-        vm.prank(address(0xC0FFEE));
-        chain.force(new bytes(65));
-        TacitBlocksV2.Lists memory l = _lists(k);
-        bytes memory words = vm.parseJsonBytes(json, string.concat(k, ".publicValues"));
-        vm.warp(t + 3000);
-        vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
-        vm.prank(anyone);
-        chain.land(words, new bytes[](2), l);
-        // landed within FORCE_DELAY + OVERDUE_SLACK of the entry, the block does not have to reach it
-        vm.warp(t + 9);
-        vm.prank(anyone);
-        chain.land(words, new bytes[](2), l);
-        assertEq(chain.queued() - chain.queueDone(), 1, "still waiting, as it may");
     }
 
     /// Block `k`'s lists as the fixture holds them, every deposit alice's.
@@ -317,6 +332,23 @@ contract TacitBlocksV2FixtureTest is Test {
     }
 
     uint256 moved;
+
+    /// Makes every address the block pays refuse payment (ETH: code that reverts; tokens: blacklisted), or lets the tokens through again.
+    function _refusePayees(TacitBlocksV2.Lists memory l, bool refuse) internal {
+        for (uint256 at; at < l.migrationTotals.length; at += 96) {
+            _blacklist(abi.decode(_slice(l.migrationTotals, at, 32), (address)), refuse);
+        }
+        for (uint256 at; at < l.exits.length; at += 96) {
+            _blacklist(abi.decode(_slice(l.exits, at + 64, 32), (address)), refuse);
+        }
+    }
+
+    function _blacklist(address to, bool refuse) internal {
+        if (refuse && to.code.length == 0) vm.etch(to, hex"fe");
+        tac.setRefuses(to, refuse);
+        dai.setRefuses(to, refuse);
+        wst.setRefuses(to, refuse);
+    }
 
     /// Every exit, tips among them, is owed to its address and withdrawn; every successor's total is too, kept for the block beside
     /// the hash of its moves.

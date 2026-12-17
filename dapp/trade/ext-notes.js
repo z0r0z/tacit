@@ -42,7 +42,10 @@ async function read(path, { fetchImpl, bases }) {
   throw Object.assign(new Error('the coins of your Bitcoin wallet could not be read just now'), { cause: last, scanFailed: true });
 }
 
-export async function notesAt(address, { fetchImpl = (...a) => fetch(...a), bases = BASES } = {}) {
+export async function notesAt(address, opts = {}) {
+  // the address's coins and their transactions are read through the private route (dapp/esplora-route.js) and, when the road fails, not read: the check fails and nothing is sent. A caller that names its fetch (a test) reads with that.
+  const route = opts.fetchImpl ? null : await import('/esplora-route.js').then((m) => m.esploraRoute('bc'), (e) => { throw Object.assign(new Error('the coins of your Bitcoin wallet could not be read just now'), { cause: e, scanFailed: true }); });
+  const { fetchImpl = route ? route.fetchImpl : (...a) => fetch(...a), bases = route ? route.bases : BASES } = opts;
   if (!/^(bc1|[13])[0-9a-zA-Z]{20,90}$/.test(String(address || ''))) throw Object.assign(new Error('your Bitcoin wallet gave no mainnet address'), { scanFailed: true });
   const coins = await read(`/address/${address}/utxo`, { fetchImpl, bases });
   if (!Array.isArray(coins)) throw Object.assign(new Error('the coins of your Bitcoin wallet could not be read just now'), { scanFailed: true });

@@ -197,7 +197,7 @@ contract TacitBlocksV2ExodusInvariant is ExodusWorld {
         chain.bind(secretOf(0), nkFor(secretOf(0)), aliceOut);
         chain.bind(secretOf(1), nkFor(secretOf(1)), bobOut);
         chain.bind(secretOf(2), nkFor(secretOf(2)), carolOut);
-        vm.warp(now_() + chain.BIND_SETTLE());
+        vm.warp(now_() + uint256(1 days));
 
         handler = new ExodusHandler(
             chain, [TokenV2(address(0)), tac, dai, wst], [address(aliceOut), address(bobOut), address(carolOut), carol]

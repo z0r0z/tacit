@@ -17,7 +17,7 @@ if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256
 
 let modP = null;
 export function loadSelfProver() {
-  return (modP ||= import('/self-prover.js?cb=b615e1f8').catch((e) => {
+  return (modP ||= import('/self-prover.js?cb=106b66a1').catch((e) => {
     modP = null;
     throw Object.assign(new Error('Could not load the prover. Try again in a moment.'), { code: 'unavailable', cause: e });
   }));
@@ -58,9 +58,15 @@ const chainNow = () => rpc('eth_getBlockByNumber', ['latest', false]).then((b) =
 export async function proverFor({ ux, keyPriv }) {
   const sp = await loadSelfProver();
   const address = ux.account(keyPriv()).address;
-  const p = sp.makeSelfProver({ priv: () => ux.account(keyPriv()).priv, address, secp, keccak256: keccak_256 });
-  return { ...p, address, sp, accountPriv: () => ux.account(keyPriv()).priv };
+  const p = sp.makeSelfProver({ priv: () => ux.account(keyPriv()).priv, address, secp, keccak256: keccak_256, input: 'private' });
+  // A network that refuses private inputs: nothing is sent to it, and the page says so in its own words.
+  const said = (fn) => (...args) => fn(...args).catch((e) => {
+    if (e && typeof e === 'object' && e.code === 'private_off') e.message = PRIVATE_OFF;
+    throw e;
+  });
+  return { ...p, prove: said(p.prove), proveStdin: said(p.proveStdin), address, sp, accountPriv: () => ux.account(keyPriv()).priv };
 }
+export const PRIVATE_OFF = 'Succinct’s network isn’t taking private inputs right now, so nothing was sent to it. Let the relay prove this one, or try again later.';
 
 // The PROVE the Tacit account holds as a token (not yet credit): what a deposit can move into credit without the wallet sending more.
 export const tokenBalance = (sp, who) => ethCall(sp.PROVE_TOKEN, sp.BALANCE_OF_SELECTOR + addr(who)).then((x) => BigInt(x && x !== '0x' ? x : 0));

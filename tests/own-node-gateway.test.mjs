@@ -222,6 +222,35 @@ test('the budget limits one client, not another; an internal key lifts it', asyn
   } finally { stop(); }
 });
 
+test('a method name every object inherits (toString, constructor, __proto__) is refused as an unknown method, and cannot make a batch free of the budget', async () => {
+  const { base, stop } = await start({ budgetPerMin: 30, trustProxy: true });
+  try {
+    const as = (payload, ip = '203.0.113.50') => rpc(base, payload, { 'x-forwarded-for': ip });
+    for (const m of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__', 'isPrototypeOf']) {
+      eth.calls.length = 0;
+      const j = await (await as(one(m))).json();
+      assert.equal(j.error?.code, -32601, m + ' is not a read method');
+      assert.deepEqual(eth.calls, [], m + ' never reaches the node');
+    }
+    // 7 calls of 5 units is over the 30 a minute: with an inherited name added it must still be refused, as without it
+    const heavy = (extra) => [...Array.from({ length: 7 }, (_, i) => one('eth_call', [], i + 1)), ...extra];
+    for (const m of ['toString', 'constructor', '__proto__']) {
+      eth.calls.length = 0;
+      const r = await as(heavy([one(m, [], 99)]), '203.0.113.' + (60 + m.length));
+      assert.equal(r.status, 429, 'a batch with ' + m + ' in it is charged like any other');
+      assert.deepEqual(eth.calls, [], 'and none of it was forwarded');
+    }
+    // the bucket was charged for what was allowed: a plain batch of 6 passes once, then the 7th unit of work is limited
+    const ok = await as([...Array.from({ length: 5 }, (_, i) => one('eth_call', [], i + 1)), one('toString', [], 9)], '203.0.113.99');
+    assert.equal(ok.status, 200);
+    const j = await ok.json();
+    assert.equal(j.find((x) => x.id === 9).error.code, -32601, 'the inherited name is answered with the unknown-method error');
+    // that batch spent 25 of the 30 (the inherited name cost nothing, and was not free either: it was refused): one more call fits, the next does not
+    assert.equal((await as(one('eth_call'), '203.0.113.99')).status, 200);
+    assert.equal((await as(one('eth_call'), '203.0.113.99')).status, 429);
+  } finally { stop(); }
+});
+
 test('CLIENT_IP_HEADER: the budget key is that header alone (a proxy that varies X-Forwarded-For cannot split a client\'s budget, nor a client write itself a new one)', async () => {
   const { base, stop } = await start({ budgetPerMin: 30, trustProxy: true, clientIpHeader: 'CF-Connecting-IP' });
   try {

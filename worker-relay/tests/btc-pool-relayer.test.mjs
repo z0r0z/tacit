@@ -313,15 +313,17 @@ test('duplicate nullifier across payloads, sequential and concurrent', async () 
   assert.match(res.find((r) => r.status === 'rejected').reason.message, /held by another/);
 });
 
-test('nullifier already spent in the replayed set, or in the mempool, is rejected', async () => {
+test('nullifier already spent in the replayed set is rejected; one only named in the mempool is not', async () => {
   const s = await setup();
   const outs = [{ address: relayerWallet.addressString, value: 10n }, { address: bob.addressString, value: 90n }];
   const a = payloadFor({ notes: [ownedNote(100n)], outputs: outs });
   s.spent.add(a.nullifiers[0]);
   await rejects(s.relayer.submit({ payload: a.hex }), /already spent/);
+  // A mempool envelope naming the nullifier is unverified: the replay decides.
   const b = payloadFor({ notes: [ownedNote(100n)], outputs: outs });
   s.mempoolNfs.set('12'.repeat(32), new Set([b.nullifiers[0]]));
-  await rejects(s.relayer.submit({ payload: b.hex }), /mempool/);
+  const rb = await s.relayer.submit({ payload: b.hex });
+  assert.equal(s.relayer.status(rb.id).state, 'held');
 });
 
 test('stale or unknown anchor is rejected', async () => {
@@ -596,21 +598,24 @@ test('slot squatting: quotes bind no slot and reserve one coin per batch, are ca
 });
 
 // ── chain view ──
-test('blind spot: nullifier spent in a block past the replayed tip is rejected at submit and before carrying', async () => {
+test('blind spot: a spend in a block past the replayed tip waits for the replay; a replayed spend drops the payload before carrying', async () => {
   const s = await setup();
-  const a = payloadFor({ notes: [ownedNote(100n)], outputs: payOuts() });
-  s.pending.set(a.nullifiers[0], { txid: '55'.repeat(32), body: null });
-  await rejects(s.relayer.submit({ payload: a.hex }), /recent block/);
   s.pool.complete = false;
   const b = payloadFor({ notes: [ownedNote(100n)], outputs: payOuts() });
   await assert.rejects(s.relayer.submit({ payload: b.hex }), (e) => e.status === 503);
   s.pool.complete = true;
+  // Named in a block the replay has not reached: unverified, so not a conflict.
+  const a = payloadFor({ notes: [ownedNote(100n)], outputs: payOuts() });
+  s.pending.set(a.nullifiers[0], { txid: '55'.repeat(32), body: null });
+  const ra = await s.relayer.submit({ payload: a.hex });
   const rb = await s.relayer.submit({ payload: b.hex });
-  s.pending.set(b.nullifiers[0], { txid: '56'.repeat(32), body: null });
+  // The replay records b's nullifier as spent before the carrier is built.
+  s.spent.add(b.nullifiers[0]);
   const c = await s.relayer.flush();
-  assert.equal(c.state, 'empty');
+  assert.equal(c.state, 'broadcast');
+  assert.equal(s.relayer.status(ra.id).state, 'broadcast');
   assert.equal(s.relayer.status(rb.id).state, 'dropped');
-  assert.equal(s.broadcasts.length, 0);
+  assert.deepEqual([...spendNullifiersOfTx(txOf(c.revealHex))], a.nullifiers);
 });
 
 const sha256d = (b) => sha256(sha256(b));
@@ -777,22 +782,31 @@ test('foreign spend of a carried nullifier: payload leaves the carrier, commit r
   const rb = await s.relayer.submit({ payload: b.hex });
   const c = await s.relayer.flush();
   const firstCommit = c.commitHex, firstReveal = c.revealTxid;
+  const spentBy = new Map();
+  s.pool.spentBy = (nf) => spentBy.get(strip(nf)) ?? null;
+  // Unverified spends (mempool, block past the replayed tip) leave the carrier alone.
   s.pending.set(a.nullifiers[0], { txid: '77'.repeat(32), body: bytesToHex(keccak_256(a.body)) });
+  s.mempoolNfs.set('76'.repeat(32), new Set([...a.nullifiers, ...b.nullifiers]));
+  const n0 = s.broadcasts.length;
+  await s.relayer.tick();
+  assert.equal(s.relayer.status(ra.id).state, 'broadcast');
+  assert.equal(s.relayer.status(rb.id).state, 'broadcast');
+  assert.equal(c.revealTxid, firstReveal);
+  assert.deepEqual(s.broadcasts.slice(n0), [c.commitHex, c.revealHex], 'only the stored bytes are rebroadcast');
+  assert.equal(c.commitHex, firstCommit);
+  // Once the replay records it, the payload leaves the carrier.
+  spentBy.set(a.nullifiers[0], '77'.repeat(32));
   await s.relayer.tick();
   const sa = s.relayer.status(ra.id);
   assert.equal(sa.state, 'replayed-elsewhere');
   assert.equal(sa.foreignTxid, '77'.repeat(32));
-  assert.equal(sa.feeViaForeign, true);
+  assert.equal(sa.feeViaForeign, null);
   assert.ok(!s.relayer._state.holds.has(a.nullifiers[0]));
   assert.deepEqual(inputsOf(c.commitHex), inputsOf(firstCommit));
   assert.equal(txOf(c.revealHex).vin.length, 2);
   assert.deepEqual([...spendNullifiersOfTx(txOf(c.revealHex))], b.nullifiers);
   assert.equal(s.relayer.status(rb.id).carrier, c.revealTxid);
-  // The replaced reveal is still recognized as the relayer's own.
-  s.mempoolNfs.set(firstReveal, new Set(b.nullifiers));
-  await s.relayer.tick();
-  assert.equal(s.relayer.status(rb.id).state, 'broadcast');
-  s.mempoolNfs.set('88'.repeat(32), new Set(b.nullifiers));
+  spentBy.set(b.nullifiers[0], '88'.repeat(32));
   await s.relayer.tick();
   assert.equal(s.relayer.status(rb.id).state, 'replayed-elsewhere');
   assert.equal(s.relayer.status(rb.id).feeViaForeign, null);
@@ -805,11 +819,39 @@ test('foreign spend of a carried nullifier: payload leaves the carrier, commit r
   const rd = await t.relayer.submit({ payload: d.hex });
   const cd = await t.relayer.flush();
   t.statuses.set(cd.commitTxid, { confirmed: true, block_height: 1001 });
-  t.pending.set(d.nullifiers[0], { txid: '99'.repeat(32), body: null });
+  t.pool.spentBy = (nf) => (strip(nf) === d.nullifiers[0] ? '99'.repeat(32) : null);
   const n = t.broadcasts.length;
   await t.relayer.tick();
   assert.equal(t.relayer.status(rd.id).state, 'replayed-elsewhere');
   assert.equal(t.broadcasts.length, n);
+});
+
+test('replacements per carrier are capped: past the cap a replayed payload rides along, an expiring carrier is cancelled', async () => {
+  const s = await setup({ maxReplacements: 1 });
+  const ps = [0, 1, 2].map(() => payloadFor({ notes: [ownedNote(100n)], outputs: payOuts() }));
+  const rs = [];
+  for (const p of ps) rs.push(await s.relayer.submit({ payload: p.hex }));
+  const c = await s.relayer.flush();
+  const spentBy = new Map();
+  s.pool.spentBy = (nf) => spentBy.get(strip(nf)) ?? null;
+  spentBy.set(ps[0].nullifiers[0], 'a1'.repeat(32));
+  await s.relayer.tick();
+  assert.equal(c.replaced.length, 1);
+  assert.equal(c.bumps, 1);
+  const reveal = c.revealTxid, n = s.broadcasts.length;
+  spentBy.set(ps[1].nullifiers[0], 'a2'.repeat(32));
+  await s.relayer.tick();
+  assert.equal(s.relayer.status(rs[1].id).state, 'replayed-elsewhere');
+  assert.equal(c.revealTxid, reveal, 'no second replacement');
+  assert.equal(c.needsReplace, false);
+  assert.equal(c.state, 'broadcast');
+  assert.ok(s.broadcasts.length - n <= 2, 'at most the stored commit and reveal are rebroadcast');
+  assert.equal(s.relayer.status(rs[2].id).state, 'broadcast');
+  // Near anchor expiry with no replacement left: returned to the relayer instead of bumped.
+  s.pool.ct = ANCHOR + 144 - 2;
+  await s.relayer.tick();
+  assert.equal(c.state, 'cancelled');
+  assert.equal(s.relayer.status(rs[2].id).state, 'dropped');
 });
 
 // ── broadcast ──
@@ -854,6 +896,7 @@ test('ambiguous broadcast: identical bytes are rebroadcast; a landed commit is n
   await u.relayer.tick();
   assert.equal(f.state, 'broadcast');
   assert.deepEqual(inputsOf(f.commitHex), inputsOf(firstCommit));
+  assert.equal(f.bumps || 0, 0, 'a rebuild after failed broadcasts does not use the replacement budget');
 });
 
 test('dust: 546-sat coins fund a carrier', async () => {

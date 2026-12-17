@@ -290,6 +290,7 @@ test('opening: an input opens only as the program checks it; one that does not i
   await h.store.put(`pp:job:${badId}`, JSON.stringify({ id: badId, type: 'wrap', stdin: hx(bad), expect: badE, status: 'open', postedAt: h.t }));
   await h.store.put(`pp:job:${old.id}`, JSON.stringify({ id: old.id, type: 'wrap', stdin: old.stdin, expect: old.expect, status: 'open', postedAt: h.t }));
   await h.store.put('pp:queue', JSON.stringify([{ id: badId, at: h.t, tries: 0, skip: [] }, { id: old.id, at: h.t + 1, tries: 0, skip: [] }]));
+  h.t += 1001;   // written straight into the store, as another process would: the empty-pool snapshot of the ask above has run out by the time it is read
   const l = await h.pool.lease({ miner: MINER, client: 'm1' });
   assert.deepEqual([l.status, l.body.id], [200, old.id], 'the old job that opens is leased');
   assert.equal(await h.store.get(`pp:job:${badId}`), null, 'the one that does not is dropped');
@@ -512,6 +513,15 @@ test('submit: a verifier that cannot be asked leaves the lease held for another 
   assert.deepEqual((await h.pool.results([a.id, 'f'.repeat(32), 'nonsense'])).body.results, { [a.id]: { status: 'gone' }, ['f'.repeat(32)]: { status: 'gone' }, nonsense: { status: 'gone' } });
 });
 
+test('points: disabled pool rewards are explicit even before the miner has earned any credit', async () => {
+  const h = harness({ cfg: { pointsPerProof: 0 } });
+  const j = wrapJob();
+  await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+  const { status, body } = await h.pool.lease({ miner: MINER, client: 'm1' });
+  assert.equal(status, 200);
+  assert.deepEqual([body.id, body.points, body.rewardsDisabled, body.dailyCapReached], [j.id, 0, true, undefined]);
+});
+
 test('points: each passing proof earns its address the day\'s points up to the cap, after which proofs are still kept for nothing; stats and the day\'s tally', async () => {
   const h = harness({ cfg: { proofsPerMinerDay: 2, pointsPerProof: 20 } });
   const jobs = [0, 1, 2, 3].map((i) => wrapJob(i));
@@ -524,6 +534,7 @@ test('points: each passing proof earns its address the day\'s points up to the c
   assert.equal((await prove(MINER, 'm1')).r.body.points, 20);
   assert.equal((await prove(MINER, 'm1')).r.body.points, 20);
   const third = await prove(MINER, 'm1');
+  assert.equal(third.lease.dailyCapReached, true);
   assert.equal(third.lease.points, 0, 'the lease says it would earn nothing');
   assert.deepEqual(third.r.body, { ok: true, points: 0 }, 'past the cap: kept, not credited');
   assert.equal((await prove(MINER2, 'm2')).r.body.points, 20);
@@ -1482,6 +1493,8 @@ test('minimum: the lease says a wrap below the floor would earn nothing, and the
   const kept = JSON.parse(h.store.m.get(`pp:job:${small.id}`));
   assert.deepEqual([kept.asset, kept.value], [TEST_ASSET, '1500']);
   let l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
+  assert.equal(l.dailyCapReached, undefined);
+  assert.equal(l.rewardsDisabled, undefined);
   assert.deepEqual([l.id, l.points], [small.id, 0], 'the oldest job is the small one: it would earn nothing');
   await h.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(small.expect), proof: PROOF });
   l = (await h.pool.lease({ miner: MINER, client: 'm1' })).body;
@@ -1534,6 +1547,30 @@ test('asset guard: a wrap of an asset with no floor that the pool does not know 
   assert.deepEqual((await proveFor(f, mk(500, other))).body, { ok: true, points: 20 }, 'floored, above: paid though in no list');
   // with the guard off, or nothing known to hold it to, an asset with no floor is paid as before
   for (const c of [{ ...cfg, assetGuard: false }, { ...cfg, known: new Set() }, { ...cfg, known: undefined }]) assert.deepEqual((await proveFor(harness({ cfg: c }), mk(1, other))).body, { ok: true, points: 20 });
+});
+
+for (const withFloors of [false, true]) test(`asset guard: an unlisted zero-point lease leaves paid work available that day (floors: ${withFloors})`, async () => {
+  const other = '0x' + 'ee'.repeat(32);
+  const h = harness({ cfg: { assetGuard: true, known: new Set([TEST_ASSET]), proofsPerMinerDay: 1,
+    minLand: withFloors ? { [TEST_ASSET]: 1000n } : {} } });
+  const jobs = [wrapJob(0, null, 0x77n, other), wrapJob(1), wrapJob(2, null, 0x79n, other)];
+  for (const j of jobs) {
+    const r = await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+    assert.equal(r.status, 200);
+  }
+  for (const [i, points] of [0, 20].entries()) {
+    const { status, body: l } = await h.pool.lease({ miner: MINER, client: 'm1' });
+    assert.equal(status, 200);
+    assert.deepEqual([l.id, l.points, l.dailyCapReached, l.rewardsDisabled], [jobs[i].id, points, undefined, undefined]);
+    const r = await h.pool.submit({ id: l.id, lease: l.lease, publicValues: pvFor(jobs[i].expect), proof: PROOF });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.points, points);
+  }
+  assert.equal(h.t, T0, 'both proofs finish on the same UTC day');
+  assert.equal((await h.pool.results([jobs[0].id])).body.results[jobs[0].id].status, 'done', 'the unlisted proof is still kept');
+  const { body: capped } = await h.pool.lease({ miner: MINER, client: 'm1' });
+  assert.deepEqual([capped.id, capped.points, capped.dailyCapReached, capped.rewardsDisabled], [jobs[2].id, 0, true, undefined],
+    'after the paid proof, the real daily cap is explicit even on another unlisted job');
 });
 
 test('asset guard: every wrap the front page keeps ready (cETH and TAC, and the shares of each farm and standalone pool), built by the app\'s own module, is an asset the pool knows', () => {
@@ -1856,4 +1893,164 @@ test('back pay: it is not part of the day\'s work budget, so it neither is scale
   await proveFor(next, wrapJob(2), MINER3, 'm3');
   c = await credited(next);
   assert.deepEqual([c.workScale, c.miners.map((m) => m.points)], [undefined, [5, 5, 5]], 'the day\'s own proof is within its budget of six whatever was paid back');
+});
+
+// ---- the empty-pool snapshot: a miner's ask while the pool was just seen empty is answered without reading it again (proof-pool.js idleAnswer)
+const countingKv = () => {
+  const k = kv(), c = { get: 0, put: 0, del: 0, putKeys: [] };
+  return { m: k.m, c, reset() { c.get = c.put = c.del = 0; c.putKeys = []; },
+    async get(x) { c.get++; return k.get(x); }, async put(x, v, o) { c.put++; c.putKeys.push(x); return k.put(x, v, o); }, async delete(x) { c.del++; return k.delete(x); } };
+};
+const reads = (s) => s.c.get + s.c.put + s.c.del;
+
+test('idle pool: an ask within a second of one that saw nothing waiting is answered without reading the pool, and the asker is still counted', async () => {
+  const store = countingKv();
+  const h = harness({ store, cfg: { turnMs: 30_000 } });
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 204);        // the full ask
+  assert.ok(reads(store) > 0);
+  store.reset();
+  h.t += 400;
+  assert.equal((await h.pool.lease({ miner: MINER2, client: 'c2' })).status, 204);
+  assert.equal(reads(store), 0, 'no read and no write');
+  assert.equal((await h.pool.stats()).body.askers.places, 2, 'both places are asking, as they would be after a full ask');
+});
+
+test('idle pool: a job posted since is offered at the very next ask, not after the snapshot ends', async () => {
+  const store = countingKv();
+  const h = harness({ store });
+  await h.pool.lease({ miner: MINER, client: 'c1' });
+  h.t += 100;
+  const j = wrapJob(41);
+  assert.equal((await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' })).status, 200);
+  const r = await h.pool.lease({ miner: MINER2, client: 'c2' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.id, j.id);
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 204, 'the job is leased: the next ask finds nothing waiting');
+});
+
+test('idle pool: a lease taken is seen at once: the same place asking again is told it has one open, not answered as idle', async () => {
+  const h = harness({ cfg: { turnMs: 0 } });
+  const j = wrapJob(42);
+  await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 200);
+  h.t += 50;
+  const again = await h.pool.lease({ miner: MINER, client: 'c1' });
+  assert.equal(again.status, 429); assert.equal(again.body.code, 'lease_open');
+  assert.equal((await h.pool.lease({ miner: MINER2, client: 'c2' })).status, 204);       // nothing else waits; the second ask is the one that sees it
+});
+
+test('idle pool: the snapshot ends after idleMs, and idleMs 0 reads the pool at every ask', async () => {
+  const a = countingKv(), h = harness({ store: a });
+  await h.pool.lease({ miner: MINER, client: 'c1' });
+  h.t += 999; a.reset(); await h.pool.lease({ miner: MINER, client: 'c1' });
+  assert.equal(reads(a), 0, 'inside the second');
+  h.t += 2; a.reset(); await h.pool.lease({ miner: MINER, client: 'c1' });
+  assert.ok(reads(a) > 0, 'a second on: the full ask');
+  const b = countingKv(), g = harness({ store: b, cfg: { idleMs: 0 } });
+  await g.pool.lease({ miner: MINER, client: 'c1' });
+  g.t += 10; b.reset(); await g.pool.lease({ miner: MINER, client: 'c1' });
+  assert.ok(reads(b) > 0);
+});
+
+test('idle pool: a place turned away today is still turned away (a strike, a lapse), and the next day is read afresh', async () => {
+  const store = countingKv();
+  await store.put(`pp:day:${DAY0}`, JSON.stringify({ clients: { struck: 3 }, lapses: { lapsed: 4, fine: 1 } }));
+  const h = harness({ store });
+  await h.pool.lease({ miner: MINER, client: 'c1' });                                  // sees the pool empty
+  h.t += 100;
+  const s = await h.pool.lease({ miner: MINER2, client: 'struck' });
+  assert.equal(s.status, 403); assert.equal(s.body.code, 'struck_out');
+  const l = await h.pool.lease({ miner: MINER2, client: 'lapsed' });
+  assert.equal(l.status, 403); assert.equal(l.body.code, 'lapsed_out');
+  store.reset();
+  assert.equal((await h.pool.lease({ miner: MINER2, client: 'fine' })).status, 204);
+  assert.equal(reads(store), 0, 'a place with a lapse or two is not turned away, and is answered from the snapshot');
+  h.t = (DAY0 + 1) * 86_400_000 + 1; await h.pool.lease({ miner: MINER, client: 'c1' });   // the next day, long after the snapshot
+  h.t -= 600; store.reset();                                                            // (the clock back inside the new snapshot's day)
+  h.t = (DAY0 + 2) * 86_400_000 - 500; await h.pool.lease({ miner: MINER, client: 'c1' }); h.t += 600; store.reset();
+  await h.pool.lease({ miner: MINER, client: 'c1' });
+  assert.ok(reads(store) > 0, 'across midnight inside a second the full ask runs');
+});
+
+test('idle pool: the miner\'s time is still written once a minute, and Tacit\'s own provers are not answered from the snapshot', async () => {
+  const store = countingKv(), h = harness({ store, cfg: { idleMs: 1000 } });
+  const writes = () => store.c.putKeys.filter((k) => k === 'pp:miner-seen').length;
+  for (let i = 0; i < 6; i++) { await h.pool.lease({ miner: MINER, client: 'c1' }); h.t += 9_000; }       // 54 s of asks every 9 s
+  assert.equal(writes(), 1, 'written at the first ask, not again inside the minute');
+  h.t += 10_000;
+  await h.pool.lease({ miner: MINER, client: 'c1' });
+  assert.equal(writes(), 2, 'written again after the minute');
+  store.reset();
+  await h.pool.lease({ miner: MINER2, client: 'c2' });
+  assert.equal(reads(store), 0, 'a miner inside the second: from the snapshot');
+  await h.pool.lease({ house: 'h1', client: 'house:h1', minAgeMs: 0 });
+  assert.ok(reads(store) > 0, 'a house prover reads the pool, as it also takes over stale leases');
+});
+
+// ---- the empty-queue snapshot while a job is out on a lease (a proof being made: minutes in which every poll used to read the pool)
+test('leased pool: with a job out and nothing waiting, other places\' asks are answered without reading the pool', async () => {
+  const store = countingKv(), h = harness({ store, cfg: { turnMs: 30_000 } });
+  const j = wrapJob(51);
+  await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 200);
+  h.t += 50;
+  assert.equal((await h.pool.lease({ miner: MINER2, client: 'c2' })).status, 204);       // the full ask: sees a lease out and nothing waiting
+  assert.ok(reads(store) > 0);
+  store.reset(); h.t += 400;
+  assert.equal((await h.pool.lease({ miner: MINER3, client: 'c3' })).status, 204);
+  assert.equal(reads(store), 0, 'no read and no write while the job is being proved');
+  assert.equal((await h.pool.stats()).body.askers.places, 2, 'the asker is still counted for its turn (c1 took the lease, so it is not asking)');
+});
+
+test('leased pool: the place holding the lease is never answered from the snapshot: it is told its lease is open', async () => {
+  const store = countingKv(), h = harness({ store, cfg: { turnMs: 0 } });
+  const j = wrapJob(52);
+  await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 200);
+  h.t += 20; assert.equal((await h.pool.lease({ miner: MINER2, client: 'c2' })).status, 204);   // snapshot taken, c1 holding
+  h.t += 20;
+  const again = await h.pool.lease({ miner: MINER, client: 'c1' });
+  assert.equal(again.status, 429); assert.equal(again.body.code, 'lease_open');
+  store.reset();
+  await h.pool.lease({ miner: MINER3, client: 'c1' });                                      // another address behind the same place: the full ask, as ever
+  assert.ok(reads(store) > 0, 'a place with a lease out is not answered from the snapshot');
+});
+
+test('leased pool: the snapshot ends when the first lease runs out, and the job goes back to the next asker at once', async () => {
+  const store = countingKv(), h = harness({ store, cfg: { leaseMs: 800 } });
+  const j = wrapJob(53);
+  await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 200);          // lease runs to T+800
+  h.t += 100; assert.equal((await h.pool.lease({ miner: MINER2, client: 'c2' })).status, 204);   // snapshot, good for idleMs 1000 but only until T+800
+  h.t += 600; store.reset();
+  assert.equal((await h.pool.lease({ miner: MINER3, client: 'c3' })).status, 204);
+  assert.equal(reads(store), 0, 'still inside the lease: from the snapshot');
+  h.t += 120;                                                                               // T+820: the lease is over, the snapshot is not 1000 ms old
+  const r = await h.pool.lease({ miner: MINER3, client: 'c3' });
+  assert.equal(r.status, 200, 'the lapsed job is offered, not hidden by the snapshot');
+  assert.equal(r.body.id, j.id);
+});
+
+test('leased pool: a proof handed in ends the lease and the snapshot; a job posted behind the lease is offered at once', async () => {
+  const h = harness({ cfg: { turnMs: 0 } });
+  const a = wrapJob(54), b = wrapJob(55);
+  await h.pool.request({ type: 'wrap', stdin: a.stdin, expect: a.expect, client: 'page' });
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 200);
+  h.t += 20; assert.equal((await h.pool.lease({ miner: MINER2, client: 'c2' })).status, 204);   // snapshot with a lease out
+  h.t += 20;
+  assert.equal((await h.pool.request({ type: 'wrap', stdin: b.stdin, expect: b.expect, client: 'page' })).status, 200);
+  const r = await h.pool.lease({ miner: MINER2, client: 'c2' });
+  assert.equal(r.status, 200); assert.equal(r.body.id, b.id);
+});
+
+test('leased pool: a place turned away today is still turned away, and the day changing reads afresh, with a lease out', async () => {
+  const store = countingKv();
+  await store.put(`pp:day:${DAY0}`, JSON.stringify({ clients: { struck: 3 }, lapses: {} }));
+  const h = harness({ store });
+  const j = wrapJob(56);
+  await h.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: 'page' });
+  assert.equal((await h.pool.lease({ miner: MINER, client: 'c1' })).status, 200);
+  h.t += 20; assert.equal((await h.pool.lease({ miner: MINER2, client: 'c2' })).status, 204);
+  h.t += 20; const s = await h.pool.lease({ miner: MINER3, client: 'struck' });
+  assert.equal(s.status, 403); assert.equal(s.body.code, 'struck_out');
 });
