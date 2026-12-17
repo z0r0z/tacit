@@ -1,0 +1,11 @@
+'Tacit.AuthenticatedOpening.inputPair_injective' depends on axioms: [propext, Quot.sound]
+'Tacit.AuthenticatedOpening.rootOf_cons_input' depends on axioms: [propext]
+'Tacit.AuthenticatedOpening.calls_length' depends on axioms: [propext]
+'Tacit.AuthenticatedOpening.equal_root_openings_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AuthenticatedOpening.accepted_opening_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AuthenticatedOpening.false_opening_exposes_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AuthenticatedOpening.indexed_record_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.AuthenticatedOpening.nfInsert_predecessor_or_collision' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Tacit.AuthenticatedOpening.nfInsert_fresh_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]

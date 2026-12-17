@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {V2DepositRouter, ITacitBlocksV2} from "../src/V2DepositRouter.sol";
 import {ShieldBoxes} from "../src/ShieldBox.sol";
 import {FlagVerifier} from "./PoolV2Mocks.sol";
@@ -20,13 +21,13 @@ interface ITacitBlocksV2Live {
 
 /// V2DepositRouter into the DEPLOYED Starfish V2 (mainnet 0x0000000000000C9e1D42cBD694a1DD3715e22D83) on a mainnet fork at
 /// the latest block: pool v2 (stub verifier: proofs are ShieldedPoolV2.t.sol's job) spends a note into V2.deposit with
-/// the refund named as a ShieldBoxes box; after RECLAIM_AFTER, V2.reclaim pays the box and the box shields it back into
-/// pool v2. Skipped without MAINNET_RPC_URL:
+/// the refund named as a ShieldBoxes box; after RECLAIM_AFTER, V2.reclaim pays the box (the deposit was only pending in V2),
+/// and a second call, ShieldBoxes.complete, shields it back into pool v2. Skipped without MAINNET_RPC_URL:
 ///   MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com forge test --match-contract V2DepositRouterFork -vv
 contract V2DepositRouterForkTest is Test {
     address constant V2 = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;
     bytes32 constant V2_ETH = bytes32(uint256(1));
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant UNIT = 1e10;
     uint256 constant VIRTUAL_ETH = 1e5; // TacitBlocksV2._virtual(ETH)
     uint64 constant AMOUNT = 1e6; // 0.01 ETH
@@ -47,9 +48,9 @@ contract V2DepositRouterForkTest is Test {
         assertEq(live.successor(), address(0));
 
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](1);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
         pool = new ShieldedPoolV2(
-            IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), cfg
+            IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(HasherStack.make())), cfg
         );
         router = new V2DepositRouter(pool, ITacitBlocksV2(V2));
         boxes = new ShieldBoxes(pool);

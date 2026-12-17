@@ -1,0 +1,266 @@
+// The Starfish card's pending rows, its earned figure and the scan cache: the pure parts, and then the wallet module itself over stubbed chain and
+// node reads (the pinned wasm for the pool arithmetic, a stand-in for the wallet's notes).
+//   node tests/starfish-activity.test.mjs
+import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import * as A from '../dapp/starfish/wallet/activity.js';
+import { makeScanCache } from '../dapp/starfish/wallet/scan-cache.js';
+
+const tests = [], test = (name, f) => tests.push([name, f]);
+const memStorage = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k), _m: m }; };
+const h32 = (n) => n.toString(16).padStart(2, '0').repeat(32);
+const seen = (o = {}) => ({ leaves: new Set(o.leaves), nullifiers: new Set(o.nullifiers), deposits: new Set(o.deposits) });
+const dep = { id: 'd1', kind: 'deposit', asset: 1, units: '5000', txHash: '0xaa', marks: { body: h32(1), out: [h32(2), h32(3)], nf: [] }, state: 'open' };
+const snd = { id: 's1', kind: 'send', asset: 3, units: '900', marks: { body: null, out: [h32(4), h32(5)], nf: [h32(6)] }, state: 'open' };
+const settle = (rows, s, o = {}) => A.settleRows(rows, s, { txStatus: () => null, receipt: () => 'other', now: 1000, ...o });
+
+test('marks read from posted bytes, with and without a deposit', () => {
+  for (const deposit of [0, 1]) {
+    const at = 65 + deposit * 48, p = new Uint8Array(at + 320 + 40);
+    p[64] = deposit;
+    if (deposit) p.fill(9, 81, 113);
+    p.fill(3, at + 96, at + 128); p.fill(5, at + 160, at + 192); p.fill(6, at + 192, at + 224);
+    assert.deepEqual(A.marksOf(p), { body: deposit ? h32(9) : null, out: [h32(5), h32(6)], nf: [h32(3)] });
+  }
+  assert.equal(A.marksOf(new Uint8Array(100)), null);
+});
+test('a deposit goes sent -> waiting for block -> landed', async () => {
+  assert.equal((await settle([dep], seen()))[0].state, 'sent');
+  assert.equal((await settle([dep], seen(), { txStatus: () => 'mined' }))[0].state, 'waiting');
+  assert.equal((await settle([dep], seen({ deposits: [h32(1)] })))[0].state, 'landed');
+});
+test('the node cannot make a row landed; only a verified block can', async () => {
+  assert.equal((await settle([snd], seen(), { receipt: () => 'landed' }))[0].state, 'waiting');
+});
+test('a send is landed by its own output, superseded by another spend of its notes', async () => {
+  assert.equal((await settle([snd], seen({ leaves: [h32(4)], nullifiers: [h32(6)] })))[0].state, 'landed');
+  assert.equal((await settle([snd], seen({ nullifiers: [h32(6)] })))[0].state, 'superseded');
+});
+test('refused send, reclaimable deposit, reverted transaction', async () => {
+  assert.equal((await settle([snd], seen(), { receipt: () => 'refused' }))[0].state, 'refused');
+  assert.equal((await settle([dep], seen(), { txStatus: () => 'mined', receipt: () => 'refused' }))[0].state, 'reclaimable');
+  assert.equal((await settle([dep], seen(), { txStatus: () => 'reverted' }))[0].state, 'failed');
+  assert.equal((await settle([{ ...dep, state: 'failed' }], seen(), { txStatus: () => null }))[0].state, 'failed');
+});
+test('a node that does not answer does not undo a refusal, and a block overrides one', async () => {
+  const none = { receipt: () => Promise.reject(new Error('down')) };
+  assert.equal((await settle([{ ...snd, state: 'refused' }], seen(), none))[0].state, 'refused');
+  assert.equal((await settle([{ ...dep, mined: true, state: 'reclaimable' }], seen(), none))[0].state, 'reclaimable');
+  assert.equal((await settle([{ ...snd, state: 'refused' }], seen({ leaves: [h32(5)] }), none))[0].state, 'landed');
+});
+test('never double counted: only open, sent and waiting rows add to arriving or leaving', () => {
+  const t = (state) => A.totalsOf([{ ...dep, state }, { ...snd, state }]);
+  for (const s of ['open', 'sent', 'waiting']) assert.deepEqual(t(s), { 1: { arriving: 5000n, leaving: 0n }, 3: { arriving: 0n, leaving: 900n } });
+  for (const s of ['landed', 'refused', 'reclaimable', 'failed', 'superseded']) assert.deepEqual(t(s), {});
+  assert.deepEqual(A.totalsOf([], [{ asset: 2, units: 7n }, { asset: 2, units: 0n }]), { 2: { arriving: 7n, leaving: 0n } });
+});
+test('incoming leaves leave out landed notes and the change of this wallet\'s own sends', () => {
+  assert.deepEqual(A.newLeaves([h32(4), h32(7), '0x' + h32(8), h32(5)], new Set([h32(8)]), [snd]), [1]);
+});
+test('a landed row is shown for a while and then goes', async () => {
+  const s = seen({ deposits: [h32(1)] });
+  assert.equal((await settle([{ ...dep, landedAt: 1000 }], s, { now: 1000 + A.LANDED_SHOWN_MS - 1 })).length, 1);
+  assert.equal((await settle([{ ...dep, landedAt: 1000 }], s, { now: 1000 + A.LANDED_SHOWN_MS })).length, 0);
+});
+test('rows survive a reload; one added or dismissed during a read is respected', async () => {
+  const st = memStorage();
+  A.addRow(st, 'w', dep); A.addRow(st, 'w', dep);
+  assert.equal(A.readRows(st, 'w').length, 1);
+  assert.equal(A.readRows(st, 'other').length, 0);
+  const before = A.readRows(st, 'w'), settled = await settle(before, seen());
+  A.addRow(st, 'w', snd);
+  assert.deepEqual(A.commitRows(st, 'w', before, settled).map((r) => [r.id, r.state]), [['d1', 'sent'], ['s1', 'open']]);
+  const again = A.readRows(st, 'w');
+  A.dropRow(st, 'w', 'd1');
+  assert.deepEqual(A.commitRows(st, 'w', again, await settle(again, seen())).map((r) => r.id), ['s1']);
+  A.renameRow(st, 'w', 's1', 's2');
+  assert.equal(A.readRows(st, 'w')[0].id, 's2');
+});
+
+// earned: worth = held * pool / shares, rounded down
+const worth = (p, s, x) => BigInt(x) * BigInt(p) / BigInt(s);
+const at = (m) => (h) => (m[h] ? { pool: m[h][0], shares: m[h][1] } : null);
+const note = (value, made, spent = null, asset = 1) => ({ asset, value: String(value), made, spent });
+const earned = (notes, pools, now) => A.earnedFor(notes, 1, at(pools), { pool: now[0], shares: now[1] }, worth);
+test('earned: a deposit held while the rate rises', () => {
+  assert.equal(earned([note(1000, 2)], { 2: [100, 100] }, [110, 100]), 100n);
+  assert.equal(earned([note(1000, 2)], { 2: [100, 100] }, [100, 100]), 0n);
+});
+test('earned: a second deposit costs the rate of its own block', () => {
+  assert.equal(earned([note(1000, 2), note(1000, 5)], { 2: [100, 100], 5: [120, 100] }, [130, 100]), 2600n - 2200n);
+});
+test('earned: a received note starts from the rate it arrived at', () => {
+  assert.equal(earned([note(500, 9)], { 9: [200, 100] }, [210, 100]), 50n);
+});
+test('earned: a send with change keeps the average cost of what stays', () => {
+  assert.equal(earned([note(1000, 2, 7), note(400, 7)], { 2: [100, 100], 7: [150, 100] }, [150, 100]), 600n - 400n);
+});
+test('earned: after everything left, a new deposit starts from nothing', () => {
+  assert.equal(earned([note(1000, 2, 7), note(300, 9)], { 2: [100, 100], 9: [180, 100] }, [180, 100]), 0n);
+  assert.equal(earned([note(1000, 2, 7)], { 2: [100, 100] }, [180, 100]), null);
+});
+test('earned: two notes merged in one spend, and other assets ignored', () => {
+  assert.equal(earned([note(600, 2, 8), note(400, 3, 8), note(1000, 8), note(9999, 4, null, 2)], { 2: [100, 100], 3: [100, 100], 8: [120, 100] }, [120, 100]), 200n);
+});
+test('earned: nothing is told when a height has no verified rate or the history is impossible', () => {
+  assert.equal(earned([note(1000, 2)], {}, [110, 100]), null);
+  assert.equal(earned([note(1000, 2), { asset: 1, value: '5' }], { 2: [100, 100] }, [110, 100]), null);
+  assert.equal(earned([note(100, 5, 2)], { 5: [100, 100] }, [110, 100]), null);
+});
+
+const memStore = () => { const m = new Map(); return { m, get: async (k) => m.get(k), put: async (k, v) => void m.set(k, v), del: async (k) => void m.delete(k) }; };
+const root = new Uint8Array(32).fill(7);
+const blk = (height) => ({ height, noteRoot: h32(height), leaves: [], memos: [], nullifiers: [], deposits: [] });
+const cacheOf = (store, o = {}) => makeScanCache({ root, chainId: 1, core: '0xabc', short: 'tacit2:aa', store, ...o });
+test('scan cache: sealed, and opened again by the same wallet', async () => {
+  const store = memStore();
+  await (await cacheOf(store)).save([blk(1), blk(2)]);
+  const rec = [...store.m.values()][0];
+  assert.ok(!Buffer.from(rec.data).toString('latin1').includes('noteRoot'));
+  assert.deepEqual(await (await cacheOf(store)).load(), [blk(1), blk(2)]);
+});
+test('scan cache: scoped by root, chain, landing contract and wallet', async () => {
+  const store = memStore(), mine = await cacheOf(store);
+  await mine.save([blk(1)]);
+  for (const o of [{ root: new Uint8Array(32).fill(8) }, { chainId: 2 }, { core: '0xdef' }, { short: 'tacit2:bb' }]) {
+    const other = await cacheOf(store, o);
+    assert.notEqual(other.id, mine.id);
+    assert.deepEqual(await other.load(), []);
+  }
+  assert.equal(store.m.size, 1);
+});
+test('scan cache: a record that was altered is dropped', async () => {
+  const store = memStore(), c = await cacheOf(store);
+  await c.save([blk(1)]);
+  new Uint8Array(store.m.get(c.id).data)[3] ^= 1;
+  assert.deepEqual(await c.load(), []);
+  assert.equal(store.m.size, 0);
+});
+
+// ── the wallet module, over stubs
+const DAPP = new URL('../dapp/', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  const r = await next(s, c);
+  return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
+}`));
+const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+const { __test: W } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+
+const sha = (...xs) => createHash('sha256').update(Buffer.concat(xs.map((x) => Buffer.from(x)))).digest();
+const u64 = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(n)); return b; };
+const list = (tag, n, items) => sha('tacit-v2-list', [tag], u64(n), items);
+const w32 = (n) => BigInt(n).toString(16).padStart(64, '0');
+function chainOf(blocks, pools) {
+  const logs = blocks.map((b, i) => {
+    const pv = Buffer.alloc(18 * 32);
+    Buffer.from(b.noteRoot, 'hex').copy(pv, 96);
+    const leaves = b.leaves.map((l, j) => Buffer.concat([Buffer.from(l, 'hex'), sha('tacit-v2-memo', Buffer.from(b.memos[j], 'hex'))]));
+    list(1, b.leaves.length, Buffer.concat(leaves)).copy(pv, 4 * 32);
+    list(2, b.nullifiers.length, Buffer.concat(b.nullifiers.map((x) => Buffer.from(x, 'hex')))).copy(pv, 5 * 32);
+    list(4, b.deposits.length, Buffer.concat(b.deposits.map((x) => Buffer.from(x, 'hex')))).copy(pv, 7 * 32);
+    u64(pools[i][0]).copy(pv, 13 * 32); u64(pools[i][1]).copy(pv, 13 * 32 + 8);
+    return { topics: ['', '0x' + w32(b.height)], data: '0x' + w32(32) + w32(pv.length) + pv.toString('hex') };
+  });
+  return async (f) => logs.filter((l) => f.topics[1].includes(l.topics[1]));
+}
+const body = h32(1);
+const blocks = [
+  { height: 1, noteRoot: h32(11), leaves: [h32(2)], memos: ['00'.repeat(1152)], nullifiers: [], deposits: ['00'.repeat(64) + body + '00'.repeat(32)] },
+  { height: 2, noteRoot: h32(12), leaves: [h32(4)], memos: ['00'.repeat(1152)], nullifiers: [h32(6)], deposits: [] },
+];
+const poolAt = [[10n ** 9n, 10n ** 9n], [12n * 10n ** 8n, 10n ** 9n]];
+let height = 0, served = [], receipts = {};
+globalThis.__tacitV2 = { routeFetch: async (url) => {
+  const p = url.replace(/^.*\/v2-beta/, ''), ok = (v) => ({ ok: true, json: async () => v });
+  if (p === '/state') return ok({ height });
+  if (p.startsWith('/blocks')) { const from = Number(/from=(\d+)/.exec(p)[1]); served.push(from); return ok({ blocks: blocks.slice(from - 1, height) }); }
+  if (p === '/deposits') return ok({ deposits: [] });
+  if (p === '/pending-notes') return ok({ leaves: [], memos: [] });
+  if (p.startsWith('/receipt/')) return ok({ status: receipts[p.slice(9)] || 'queued' });
+  return { ok: false, status: 404 };
+} };
+let now = poolAt[1];
+W.configure({
+  getLogs: chainOf(blocks, poolAt), txStatus: async () => 'mined',
+  read: async (to, data) => (data.startsWith('0xb5217bb4') ? '0x' + w32(now[0]) + w32(now[1]) : '0x' + w32((1n << 64n) - 1n)),
+});
+function stubWallet() {
+  const notes = []; let h = 0;
+  return {
+    taken: [],
+    height: () => BigInt(h), shortAddress: () => 'tacit2:test',
+    scan(leaves, memos, nfs, deposits, r) { h++; this.taken.push(h); if (h === 1) notes.push({ asset: 1, value: '100000000', made: 1, spent: null }); },
+    notes: () => JSON.stringify(notes),
+    balance: (a) => String(a === 1 ? notes.reduce((n, x) => n + BigInt(x.value), 0n) : 0n),
+  };
+}
+test('wallet: a pending deposit is arriving until its block is scanned, then in the balance and no longer arriving', async () => {
+  globalThis.localStorage = memStorage();
+  A.addRow(localStorage, 'tacit2:test', dep);
+  const w = stubWallet();
+  height = 0;
+  let v = await W.view(w);
+  assert.equal(v.rows[0].state, 'waiting');
+  assert.equal(v.totals[1].arriving, 5000n);
+  assert.equal(v.balances[1], '0');
+  height = 2;
+  v = await W.view(w);
+  assert.equal(v.rows[0].state, 'landed');
+  assert.equal(v.totals[1], undefined);
+  assert.ok(BigInt(v.balances[1]) > 0n);
+  assert.ok(BigInt(v.earned[1]) > 0n, 'the rate rose after the note was made');
+  assert.equal(v.earned[2], undefined);
+});
+test('wallet: concurrent reads scan each block once', async () => {
+  const w = stubWallet();
+  height = 2;
+  await Promise.all([W.view(w), W.view(w), W.scanWallet(w)]);
+  assert.deepEqual(w.taken, [1, 2]);
+});
+test('wallet: a return visit resumes from the kept blocks', async () => {
+  const store = memStore(), first = stubWallet();
+  W.scanOf(first).cache = await cacheOf(store);
+  height = 2; served = [];
+  await W.scanWallet(first);
+  assert.deepEqual(served, [1]);
+  const second = stubWallet();
+  W.scanOf(second).cache = await cacheOf(store);
+  served = [];
+  await W.scanWallet(second);
+  assert.deepEqual(served, []);
+  assert.deepEqual(second.taken, [1, 2]);
+});
+test('wallet: kept blocks whose note root the chain does not record are thrown away', async () => {
+  const store = memStore();
+  await (await cacheOf(store)).save([{ ...blocks[0], noteRoot: h32(99) }]);
+  const w = stubWallet();
+  W.scanOf(w).cache = await cacheOf(store);
+  height = 2; served = [];
+  await W.scanWallet(w);
+  assert.deepEqual(served, [1]);
+  assert.deepEqual(w.taken, [1, 2]);
+  assert.deepEqual(await (await cacheOf(store)).load(), blocks);
+});
+test('wallet: kept blocks are not taken, and not thrown away, when the chain cannot be read', async () => {
+  const store = memStore();
+  await (await cacheOf(store)).save(blocks);
+  const w = stubWallet();
+  W.scanOf(w).cache = await cacheOf(store);
+  W.configure({ getLogs: async () => { throw new Error('fetch failed'); } });
+  height = 2;
+  await assert.rejects(W.scanWallet(w));
+  assert.deepEqual(w.taken, []);
+  assert.equal(store.m.size, 1);
+  W.configure({ getLogs: chainOf(blocks, poolAt) });
+});
+
+let failed = 0;
+for (const [name, f] of tests) {
+  try { await f(); console.log('  ok  ' + name); } catch (e) { failed++; console.log('FAIL  ' + name + '\n', e); }
+}
+console.log(`\n${tests.length - failed}/${tests.length} passed`);
+process.exit(failed ? 1 : 0);

@@ -19,13 +19,20 @@ if (vk.protocol !== 'groth16' || vk.curve !== 'bls12381') throw new Error(`not a
 const n = vk.nPublic;
 if (vk.IC.length !== n + 1) throw new Error('IC length');
 
-// EIP-2537 prices. A failed precompile call burns all the gas it was given, so each call gets exactly its price:
-// a bad proof then costs the caller that much, not 63/64 of the transaction.
+// Gas for the precompile calls. Each call is given gas(), everything left (the EVM passes at most 63/64 of it). The pool is immutable, and a
+// call given less than its price fails and reads as "proof invalid": any fixed allowance, however generous, would freeze every exit for
+// ever the day a fork reprices a precompile past it (an allowance that was 2x the price at 0xb, 0xc and 0xf was exactly that bet). What it
+// costs is paid only by whoever sends a proof that makes a precompile fail (a point off the curve or outside its subgroup): that call burns
+// what it was given, so a garbage proof costs its sender up to 63/64 of the gas limit it chose. An honest proof is unaffected: a call that
+// succeeds uses its price, not what it was given, and the rest comes back. Nothing here catches a failed proof and carries on (the pool
+// reverts InvalidProof), so no other party's gas is spent.
 const G1MSM_DISCOUNT = [1000, 949, 848, 797, 764, 750, 738, 728, 719, 712, 705, 698, 692, 687, 682, 677]; // k = 1..16
 if (n < 1 || n > G1MSM_DISCOUNT.length) throw new Error(`${n} public inputs: discount table covers 1..16`);
-const MSM_GAS = Math.floor((n * 12000 * G1MSM_DISCOUNT[n - 1]) / 1000);
-const ADD_GAS = 375;
-const PAIRING_GAS = 32600 * 4 + 37700;
+// EIP-2537 prices as of Prague, for the NatSpec only: msm(k) = k * 12000 * discount(k) / 1000, G1ADD 375, pairing 32600 * 4 + 37700.
+const msmPrice = (k) => Math.floor((k * 12000 * G1MSM_DISCOUNT[k - 1]) / 1000);
+const MSM_PRICE = msmPrice(n);
+const ADD_PRICE = 375;
+const PAIRING_PRICE = 32600 * 4 + 37700;
 
 const vkHex = encodeVk(vk).slice(2);
 const vkHash = '0x' + Buffer.from(keccak_256(Buffer.from(vkHex, 'hex'))).toString('hex');
@@ -44,8 +51,8 @@ lines.push(`calldatacopy(${P}, proof.offset, 64)`);
 lines.push(`{`);
 lines.push(`    let yHi := calldataload(add(proof.offset, 64))`);
 lines.push(`    let yLo := calldataload(add(proof.offset, 96))`);
-lines.push(`    // y' = Q - y over the two words; y = 0 or y >= Q gives a value that is not a canonical Fp encoding, which the`);
-lines.push(`    // pairing precompile refuses`);
+lines.push(`    // y' = Q - y over the two words (y < Q is checked above); y = 0 gives Q, which is not a canonical Fp encoding, and the`);
+lines.push(`    // pairing precompile refuses it`);
 lines.push(`    mstore(add(${P}, 96), sub(Q_LO, yLo))`);
 lines.push(`    mstore(add(${P}, 64), sub(sub(Q_HI, yHi), lt(Q_LO, yLo)))`);
 lines.push(`}`);
@@ -58,16 +65,41 @@ lines.push(...store(g2(vk.vk_gamma_2), P, 896));
 lines.push(`// slot 3: C, delta`);
 lines.push(`calldatacopy(add(${P}, 1152), add(proof.offset, 384), 128)`);
 lines.push(...store(g2(vk.vk_delta_2), P, 1280));
-lines.push(`// vk_x = IC[0] + sum pub[i] IC[i + 1]: one G1MSM over ${n} points, then G1ADD`);
+lines.push(`// vk_x = IC[0] + sum pub[i] IC[i + 1]: one G1MSM over the points whose input is not 0 (0 IC[i + 1] adds nothing, and the`);
+lines.push(`// precompile is priced by its number of pairs), then G1ADD. With every input 0 the sum is the point at infinity (all zero bytes).`);
 lines.push(`let s := ${S}`);
+lines.push(`let q := s`);
 for (let i = 0; i < n; i++) {
-  lines.push(...store(g1(vk.IC[i + 1]), 's', 160 * i));
-  lines.push(`mstore(add(s, ${160 * i + 128}), calldataload(add(pub, ${32 * i})))`);
+  lines.push(`{`);
+  lines.push(`    let x := calldataload(add(pub, ${32 * i}))`);
+  lines.push(`    if x {`);
+  lines.push(...store(g1(vk.IC[i + 1]), 'q', 0).map((l) => `        ${l}`));
+  lines.push(`        mstore(add(q, 128), x)`);
+  lines.push(`        q := add(q, 160)`);
+  lines.push(`    }`);
+  lines.push(`}`);
 }
-lines.push(`let ok := staticcall(${MSM_GAS}, 0x0c, s, ${160 * n}, s, 128)`);
+lines.push(`let ok := 1`);
+lines.push(`switch div(sub(q, s), 160)`);
+lines.push(`case 0 {`);
+lines.push(`    mstore(s, 0)`);
+lines.push(`    mstore(add(s, 32), 0)`);
+lines.push(`    mstore(add(s, 64), 0)`);
+lines.push(`    mstore(add(s, 96), 0)`);
+lines.push(`}`);
+// A precompile that is missing returns success and nothing, so each output is also checked for its size. The call is its own statement:
+// Yul evaluates the arguments of and() right to left, so returndatasize() inside the same expression would be read before the call.
+for (let k = 1; k <= n; k++) {
+  lines.push(`case ${k} {`);
+  lines.push(`    ok := staticcall(gas(), 0x0c, s, ${160 * k}, s, 128)`);
+  lines.push(`    ok := and(ok, eq(returndatasize(), 128))`);
+  lines.push(`}`);
+}
 lines.push(...store(g1(vk.IC[0]), 's', 128));
-lines.push(`ok := and(ok, staticcall(${ADD_GAS}, 0x0b, s, 256, add(${P}, 768), 128))`);
-lines.push(`ok := and(ok, staticcall(${PAIRING_GAS}, 0x0f, ${P}, 1536, s, 32))`);
+lines.push(`ok := and(ok, staticcall(gas(), 0x0b, s, 256, add(${P}, 768), 128))`);
+lines.push(`ok := and(ok, eq(returndatasize(), 128))`);
+lines.push(`ok := and(ok, staticcall(gas(), 0x0f, ${P}, 1536, s, 32))`);
+lines.push(`ok := and(ok, eq(returndatasize(), 32))`);
 lines.push(`r := and(ok, eq(mload(s), 1))`);
 
 const sol = `// SPDX-License-Identifier: MIT
@@ -83,8 +115,11 @@ pragma solidity 0.8.39;
 ///         - a public input >= R (the G1MSM precompile takes any 32-byte scalar, so x and x + R would both verify);
 ///         - a point off the curve, outside its prime-order subgroup or not canonically encoded (the MSM and pairing
 ///           precompiles check every point; a failed precompile call is a false result).
-///         Each precompile call is given exactly its EIP-2537 price (MSM ${MSM_GAS}, G1ADD ${ADD_GAS}, pairing ${PAIRING_GAS}),
-///         because a failed call burns all the gas it was given.
+///         Each precompile call is given all the gas left (at most 63/64 of it), not a fixed allowance: a call given less than its
+///         price fails, which reads as an invalid proof, so a fixed allowance would freeze every exit for ever once a fork repriced a
+///         precompile past it, and this contract cannot be changed. (Prices today: MSM by its number of pairs, the inputs that are not 0,
+///         at most ${MSM_PRICE}; G1ADD ${ADD_PRICE}; pairing ${PAIRING_PRICE}.) A call that succeeds uses its price and the rest comes
+///         back; one that fails burns what it was given, which only the sender of such a proof pays. Each output's size is checked too.
 contract ${name} {
     /// The BLS12-381 scalar field.
     uint256 internal constant R = ${h(R)};
@@ -100,7 +135,16 @@ contract ${name} {
         for (uint256 i; i < ${n}; ++i) {
             if (pub[i] >= R) return false;
         }
-        assembly ("memory-safe") {
+        {
+            // A's y coordinate must be a canonical field element (below Q): the negation below is Q - y, and y = Q would read as
+            // 0, which turns the point (0, Q) into the encoding of infinity (0, 0).
+            uint256 yHi = uint256(bytes32(proof[64:96]));
+            uint256 yLo = uint256(bytes32(proof[96:128]));
+            if (yHi > Q_HI || (yHi == Q_HI && yLo >= Q_LO)) return false;
+        }
+        // Not marked memory-safe: the pairing input is built past the free memory pointer without moving it (scratch that is dead
+        // once the block returns), which is outside what the annotation promises.
+        assembly {
             let p := mload(0x40)
 ${lines.map((l) => '            ' + l).join('\n')}
         }

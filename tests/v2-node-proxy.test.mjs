@@ -90,4 +90,17 @@ for (const [method, url, want] of [
   for (const url of ['/v2/receipt/..', '/v2/address/.', '/v2/register/..']) assert.ok(!V2_CARRIED.some(([m, re]) => m === 'GET' && re.test(url)), `${url} is not carried`);
   for (const url of ['/v2/receipt/ab', '/v2/address/tacit2:ab']) assert.ok(V2_CARRIED.some(([m, re]) => m === 'GET' && re.test(url)), `${url} is carried`);
 }
+// the beta's node has a path of its own: /v2-beta/ reaches it, /v2/ does not, and only the same calls are carried
+{
+  const { makeV2NodeProxy: make, V2_BETA_CARRIED } = await import('../server/v2-node.mjs');
+  const asked = [];
+  const proxy = make({ url: 'https://beta.example.com', prefix: '/v2-beta', env: {}, peers: [], fetchImpl: async (u) => { asked.push(u); return new Response('{}', { status: 200 }); } });
+  const ask = async (url) => { let code; await proxy({ method: 'GET', url, headers: {}, socket: { remoteAddress: '203.0.113.9' }, resume() {} }, { writeHead(c) { code = c; }, end() {} }); return code; };
+  assert.strictEqual(await ask('/v2-beta/state'), 200);
+  assert.strictEqual(await ask('/v2-beta/blocks?from=0'), 200);
+  assert.deepStrictEqual(asked, ['https://beta.example.com/state', 'https://beta.example.com/blocks?from=0']);
+  for (const u of ['/v2/state', '/v2-beta/build', '/v2-beta/receipt/..']) assert.strictEqual(await ask(u), 404, u);
+  assert.strictEqual(asked.length, 2);
+  assert.ok(V2_BETA_CARRIED.every(([, re]) => re.source.includes('v2-beta')));
+}
 console.log('v2 node proxy: all passed');

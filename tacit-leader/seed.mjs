@@ -77,7 +77,10 @@ export function makeSeedKeeper({ blockNumber, terms, hasSeats, seedOf, withLock,
         done = e;
         const kept = BigInt(await seedOf(e)) !== 0n;
         // (`sent`: the latest block when it went out; `block`: where it was mined)
-        log({ [kept ? 'seedKept' : 'seedMissed']: e, tx: receipt.transactionHash, sent: now, block: Number(receipt.blockNumber) });
+        const mined = Number(receipt.blockNumber);
+        log({ [kept ? 'seedKept' : 'seedMissed']: e, tx: receipt.transactionHash, sent: now, block: mined });
+        // a seed is meant to be kept in the epoch's block 1: any later, whoever called first had a choice of blocks
+        if (kept && mined % len !== 1) log({ seedLate: e, block: mined, at: mined % len });
       });
     } finally {
       busy = false;

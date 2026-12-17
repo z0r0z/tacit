@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "review_date": "2026-12-10",
+  "previous_lock_sha256": "c2ebf79d00517b1c766010e0963563a565604c5573b59974d0663aa47321a556",
+  "previous_reviewed_tacit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+  "previous_proof_delivery": "4d812ae553970b280fa16ea548ec973d99a28e9b",
+  "reviewed_tacit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "local_count": 35,
+  "changed_count": 10,
+  "unchanged_count": 25,
+  "changed": [
+    {
+      "path": "contracts/starfish/block/src/lib.rs",
+      "previous_sha256": "174bf3066352aa8715a94134bfd969fc05be35a05f256c5c830405b99078ab55",
+      "reviewed_sha256": "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388",
+      "classification": "model_update",
+      "review": "Pool::cost and deposit effects use rounded-up share cost; funded deposit record is preserved. Review inherited proofs and add record/cost/refund/cap alignment. The proof-size comment changes only documentation.",
+      "reports": [
+        "ROUND5_BLOCK.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/spend/src/lib.rs",
+      "previous_sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+      "reviewed_sha256": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649",
+      "classification": "model_update",
+      "review": "Queries increase from 30 to 32; shared Lean query constant, numeric certificates and codec limits must follow actual source.",
+      "reports": [
+        "ROUND5_SPEND_SECURITY.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/spend/src/relation.rs",
+      "previous_sha256": "98b3162989480d84bf01e19478c4889f6a2b9ffc016c468c44c8c80f5456c136",
+      "reviewed_sha256": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94",
+      "classification": "model_update",
+      "review": "Description and relation ID bind queries32. Check SHA-256 of actual description against literal and pins.",
+      "reports": [
+        "ROUND5_SPEND_SECURITY.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/src/TacitBlocksV2.sol",
+      "previous_sha256": "15151e854738028320b93335ab79f5556bb4098172626ca17ebb6491675bd3d4",
+      "reviewed_sha256": "fb326480d98043b026255263aa53671309987476fdb99e26d3e94d98c9ad31b3",
+      "classification": "model_update",
+      "review": "Early reclaim tests cost, land deletes funded pending and splits cost/refund, freeze uses queued-head age independently of lastLanded, and bind commits chain ID.",
+      "reports": [
+        "ROUND5_CONTRACT.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/wallet/src/keys.rs",
+      "previous_sha256": "8281442345df1413564e54f69bd9d27bdc3fff6821ddcd49b6fc8713c78ef040",
+      "reviewed_sha256": "b8dd5dc94f01652c476857b64848972eec5492dea5533ca1ab438febe9dfd740",
+      "classification": "documentation_only",
+      "review": "Only signature_root documentation changes: signature must come from v2IdentityMessage. All non-doc-comment lines are byte-identical; seed/PRF code and model unchanged. Caller message choice and signature secrecy remain external.",
+      "reports": [
+        "ROUND5_SOURCE_STATUS.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/programs/pins.json",
+      "previous_sha256": "c602109e4d0464bd2f9f648c6c21ceb952447816b412569f491c603b8c535368",
+      "reviewed_sha256": "7dda810c73aaaaa89903d020faa4a300514ad781aec50f7702fe948cd9ca0d4d",
+      "classification": "observed_artifact_pin",
+      "review": "Record current keys, runtime and kernel pins without asserting independent regeneration, final release or deployment.",
+      "reports": [
+        "ROUND5_SOURCE_STATUS.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/ziren-block/host/Cargo.toml",
+      "previous_sha256": "e939e12994ddcdd76228dfe8f721c8bb950905d4efc9b13beb7b9c936a192e37",
+      "reviewed_sha256": "8f92167a4c6af5aa4acd0a4b205c0ab0da9627b991e9e5bf42918b65b62f78e5",
+      "classification": "observed_artifact_pin",
+      "review": "Host SDK/build revisions now df22272. This hash repin does not port the reviewed mathematical Ziren6a9 certificates to that revision.",
+      "reports": [
+        "ROUND5_SOURCE_STATUS.md"
+      ]
+    },
+    {
+      "path": "docs/QUANTUM-STATUS.md",
+      "previous_sha256": "ff5dcb7e2b4547e59fa463ac009be9b120b4297588a581199809808842c8160b",
+      "reviewed_sha256": "4f43d3ae2293064ea3b4a6a827d87fa87795687f5357fd72086f48885fc87587",
+      "classification": "documentation_only",
+      "review": "Spend paragraph now queries32, credited113 and approximately93 at fixed credited-optimum m. Source measured sizes and grinding-only112 are documentation claims, not newly certified whole-protocol guarantees.",
+      "reports": [
+        "ROUND5_SPEND_SECURITY.md",
+        "ROUND5_SOURCE_STATUS.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/test/fixtures/ziren-streaming-entry.hex",
+      "previous_sha256": "31bd6027505d0cc13a94a98881152e00111e6d9f3e3281051d7bab348b3e9d15",
+      "reviewed_sha256": "f11d4ba3d76d3d5bb5d943e079077f180e34cbf2000c3bfbb08eceee89c56b52",
+      "classification": "observed_artifact_pin",
+      "review": "Check exact supplied runtime bytes against current Ethereum Keccak pin; file equality alone is not deployment/application identity.",
+      "reports": [
+        "ROUND5_SOURCE_STATUS.md"
+      ]
+    },
+    {
+      "path": "contracts/starfish/programs/ziren-entry.sh",
+      "previous_sha256": "9d05e2e5a7fa104da42a6184275758293232627f28adf35bd2d2ecaf284042b8",
+      "reviewed_sha256": "aa32e916e1c1d3a00f6bfee0acbe7bd014fd950b099f6fdb3133ada8bf677e48",
+      "classification": "artifact_workflow",
+      "review": "Reviewed provenance, first-root input, mandatory reproducibility comparisons, pin validation and guarded writes. Hash pin only: build/deploy/--write flow was not executed.",
+      "reports": [
+        "ROUND5_SOURCE_STATUS.md"
+      ]
+    }
+  ],
+  "unchanged": [
+    "contracts/starfish/block/src/nf_tree.rs",
+    "contracts/starfish/spend/src/shape.rs",
+    "contracts/starfish/wallet/src/memo.rs",
+    "contracts/starfish/wallet/src/lib.rs",
+    "contracts/starfish/fv/ziren/params.py",
+    "contracts/starfish/fv/s1/balance.rs",
+    "contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol",
+    "contracts/starfish/fv/RESULTS.md",
+    "contracts/starfish/src/TacitV2Hasher.sol",
+    "contracts/starfish/block/src/relation.rs",
+    "contracts/starfish/spend/Cargo.toml",
+    "contracts/starfish/spend/src/tests.rs",
+    "contracts/starfish/spend/Cargo.lock",
+    "contracts/starfish/block/Cargo.toml",
+    "contracts/starfish/block/Cargo.lock",
+    "contracts/starfish/src/zk/ZkStreamBase.sol",
+    "contracts/starfish/src/zk/ZkShrinkStream.sol",
+    "contracts/starfish/src/zk/IZkStage.sol",
+    "contracts/starfish/src/zk/ZkStubStage.sol",
+    "contracts/starfish/src/ZirenBlockVerifier.sol",
+    "contracts/starfish/test/ZkShrinkStream.t.sol",
+    "contracts/starfish/vendor/p3-uni-stark/src/security.rs",
+    "contracts/starfish/programs/check-binding.py",
+    "contracts/starfish/fv/ziren/frontrun.py",
+    "contracts/starfish/vendor/p3-uni-stark/src/proof.rs"
+  ],
+  "wallet_non_doc_lines_equal": true,
+  "wallet_non_doc_sha256": "591cdd3f9e00f53f7d074c093e5923617a4e422c1fffaf86ec92ae701eb67dac",
+  "observed_artifact_ziren": "df22272f0501ff5e83c33a3bcafbd308f2cea8c8",
+  "mathematical_accounting_ziren": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "observed_pin_consistency": {
+    "entry_application_equals_program_vkey": true,
+    "entry_recursion_root_equals_vk_root": true,
+    "both_host_revisions_equal_pins_ziren_zk_commit": true
+  },
+  "scope": "Manual source-to-model review record plus exact-byte/hash comparison. Model proofs and executable evidence are separately recorded by the validator; no extraction, final-release or deployment claim."
+}
