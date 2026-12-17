@@ -100,7 +100,7 @@ for (const [asset, symbol] of [[2, 'TAC'], [3, 'DAI'], [4, 'wstETH']]) {
     const { amount, shares, paid, net, refund } = f.proof;
     assert.equal('0x' + Buffer.from(refund).toString('hex'), owner);
     assert.equal(paid, fee);
-    assert.ok(amount > want && net >= want);
+    assert.ok(amount > want && net >= want && net - want <= 1n);
     assert.deepEqual(f.quotes, [amount * unit, amount * unit]);
     assert.equal(result.receipt.status, 'landed');
     const [tx] = f.sent;
