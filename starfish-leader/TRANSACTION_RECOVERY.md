@@ -12,6 +12,16 @@ Journal corruption, wrong chain/sender, save failure, unreadable receipts, or a 
 
 The journal assumes one Starfish leader process owns the archive. It is not a cross-process nonce allocator. The optional `beforeBroadcast` hook in the shared RPC sender does not change callers that do not supply it. Existing transactions broadcast before this feature was installed cannot be retroactively recovered from an absent journal.
 
+## Reconciling a blocked key
+
+Payouts blocked by the journal stay queued and become eligible again after 30 seconds without consuming a payout retry. Even completed receipts are rechecked for reorgs. A temporary RPC outage can therefore pause the key. Restore RPC access and allow the next lock attempt to recheck before intervening.
+
+1. For a persistent mismatch, pause all processes using the sender. Preserve private copies of the journal, held state and logs. Never publish signed bytes.
+2. Verify chain ID, sender, nonce and every saved hash against independent synchronized nodes. Check the canonical transaction at that sender and nonce, its receipt, and the settlement or landing state for the recorded height and call.
+3. If a saved hash mined, restore access to an endpoint serving its receipt and let recovery process it. If the nonce remains free, leave the journal intact. Recovery retries identical bytes only. Wait for fees to fall if necessary.
+4. If a different transaction is finalized at that nonce, verify its effects and reconcile held progress with canonical contract state before retiring the stale journal under operator supervision. Keep the archived copy. If the evidence is incomplete or storage is damaged, keep the sender paused and seek operator review.
+5. Resume one leader, check the next lock result, and verify queued payouts against the contract's outstanding balances.
+
 ## Validation
 
 Run from the repository root:

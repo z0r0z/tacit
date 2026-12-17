@@ -60,4 +60,21 @@ assert.ok(laterRanAt < 20_000, `released within seconds (${laterRanAt} ms), not 
   await payExits({ ledger, owed: async () => 5n, pay: async () => '0xtx', now: () => 1_000_000, log: () => {} });
   assert.equal(ledger.has('0xa'), false);
 }
+// Unlike a taken nonce, a blocked lock must never use the failure budget.
+for (const flag of ['transactionPending', 'transactionJournal']) {
+  const ledger = makeExitLedger();
+  ledger.owe(['0xc'], { now: 0 });
+  let t = 0, deferred = 0, paid = 0;
+  const opts = { ledger, owed: async () => 5n, now: () => t, log: e => { if (e.payOutDeferred) deferred++; } };
+  for (let i = 0; i < 300; i++) {
+    await payExits({ ...opts, pay: async () => { throw Object.assign(new Error('blocked'), { [flag]: true }); } });
+    assert.deepEqual(ledger.due(t + 29_999), []);
+    t += 30_000;
+    assert.deepEqual(ledger.due(t), ['0xc']);
+  }
+  assert.equal(deferred, 300);
+  await payExits({ ...opts, pay: async () => { paid++; return '0xtx'; } });
+  assert.equal(paid, 1);
+  assert.equal(ledger.size(), 0);
+}
 console.log('starfish leader nonce taken: ok');
