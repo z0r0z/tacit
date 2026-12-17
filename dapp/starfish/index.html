@@ -149,6 +149,13 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-pcts { display: flex; gap: 6px; margin-left: auto; }
 .sfc-pcts button { min-height: 28px; padding: 4px 10px; font: inherit; font-size: 11px; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 999px; cursor: pointer; transition: border-color .2s ease, color .2s ease; }
 .sfc-pcts button:hover, .sfc-pcts button:focus-visible { color: var(--ink); border-color: var(--kem); }
+.sfc-wei { margin: 16px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); }
+.sfc-wei[hidden] { display: none; }
+.sfc-wei h3 { margin: 0 0 8px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.sfc-wei div { display: flex; gap: 8px; }
+.sfc-wei input { flex: 1; min-width: 0; padding: 9px 12px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 12px; }
+.sfc-wei button { padding: 0 16px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--kem); border-radius: 12px; cursor: pointer; }
+.sfc-wei small { display: block; margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--mute); }
 .sfc-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0 0; }
 .sfc-how button { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 54px; justify-content: center; padding: 8px 10px; font: inherit; font-size: 12.5px; text-align: left; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 12px; cursor: pointer; transition: border-color .2s ease, color .2s ease, background .2s ease; }
 .sfc-how button small { font-size: 11px; line-height: 1.35; color: var(--mute); }
@@ -315,6 +322,7 @@ footer a:hover { color: var(--ink); }
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
   <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
+  <div class="sfc-wei" id="sfc-wei" hidden><h3>Get paid at your .wei name</h3><div><input id="sfc-name" placeholder="you.wei" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Your .wei name"><button type="button" id="sfc-name-go">Add</button></div><small>One transaction. It publicly puts your tacit2 address on your name; payments to it stay private.</small></div>
   <p class="sfc-boost"><b>Early depositor boost</b> up to 5× points. It steps down as Starfish fills.</p>
   <p class="sfc-say" id="sfc-say" role="status"></p>
   <a class="sfc-v1" id="sfc-v1" href="/starfish/wallet/" hidden>Coming from Tacit V1?</a>
@@ -430,7 +438,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=71eaac08"></script>
+<script type="module" src="/starfish/card.js?cb=f3a78904"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>
