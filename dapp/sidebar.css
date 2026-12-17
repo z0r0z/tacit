@@ -6,16 +6,15 @@
   --row-selected-border: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
-/* Persistent navigation. The mobile sheet uses the same groups and links. */
+/* Desktop navigation. The link in the shared head sets the minimum width. */
 :root { --ts-expanded:220px; --ts-width:var(--ts-expanded); --ts-ease:cubic-bezier(.23,1,.32,1); }
 :root[data-sidebar=icon] { --ts-width:64px }
-:root[data-sidebar] header.top .sn > :not(.sa),
-:root[data-sidebar] .bn { display:none!important }
+:root[data-sidebar] header.top .sn > :not(.sa) { display:none!important }
 :root[data-sidebar] header.top .sn { flex:none; min-width:0; width:auto; margin-left:auto }
 :root[data-sidebar] header.top .top-r { flex:1; min-width:0 }
 :root[data-sidebar] header.top { width:100%; margin-inline:auto }
-:root[data-sidebar] header.top .brand, :root[data-sidebar] .ts-trigger { display:none }
-:root[data-sidebar]:not([data-sidebar=mobile]) { padding-left:var(--ts-width) }
+:root[data-sidebar] header.top .brand { display:none }
+:root[data-sidebar] { padding-left:var(--ts-width) }
 #tacit-sidebar {
   position:fixed; inset:0 auto 0 0; width:var(--ts-width); box-sizing:border-box;
   display:flex; flex-direction:column; z-index:40; border-right:1px solid var(--hair);
@@ -29,20 +28,20 @@
 #tacit-sidebar nav { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--hair) transparent }
 #tacit-sidebar .ts-group { display:grid; gap:2px; margin:0 12px 12px }
 #tacit-sidebar .ts-label { color:var(--mute); font:500 11px/26px NavSans,sans-serif; letter-spacing:.07em; text-transform:uppercase; padding-left:12px }
-#tacit-sidebar .ts-group a, #tacit-sidebar button, header.top .ts-trigger {
+#tacit-sidebar .ts-group a, #tacit-sidebar button {
   display:flex; align-items:center; gap:12px; height:clamp(32px,calc((100dvh - 356px) / 14),39px); padding:0 12px;
   color:var(--mute); border:0; background:none;
   font:inherit; text-decoration:none; border-radius:9px; cursor:pointer; box-sizing:border-box;
 }
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
-  #tacit-sidebar .ts-group a.ts-enter:hover, #tacit-sidebar button, header.top .ts-trigger {
+  #tacit-sidebar .ts-group a.ts-enter:hover, #tacit-sidebar button {
     transition:background-color 120ms var(--ts-ease), color 120ms var(--ts-ease);
   }
 }
-#tacit-sidebar button, header.top .ts-trigger { width:36px; height:36px; padding:0; justify-content:center }
-#tacit-sidebar :is(.ts-group,button) svg, header.top .ts-trigger svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
+#tacit-sidebar button { width:36px; height:36px; padding:0; justify-content:center }
+#tacit-sidebar :is(.ts-group,button) svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
 @media (hover:hover) and (pointer:fine) {
-  #tacit-sidebar .ts-group a:hover, #tacit-sidebar button:hover, header.top .ts-trigger:hover { color:var(--ink); background:var(--row-fill) }
+  #tacit-sidebar .ts-group a:hover, #tacit-sidebar button:hover { color:var(--ink); background:var(--row-fill) }
 }
 #tacit-sidebar .ts-group a[aria-current] { background:var(--row-fill); color:var(--ink); box-shadow:inset 0 0 0 1px var(--row-selected-border) }
 #tacit-sidebar .ts-dot:after { content:""; width:6px; height:6px; border-radius:50%; background:var(--orange); margin-left:auto }
@@ -62,33 +61,9 @@
     & > svg { transition:none }
   }
 }
-#ts-drawer { margin:0; padding:0; border:0; width:min(280px,85vw); max-width:none; height:100dvh; max-height:none; background:transparent }
-#ts-drawer::backdrop { background:#0008 }
-#ts-drawer #tacit-sidebar { position:relative; width:100%; height:100%; padding-top:env(safe-area-inset-top) }
-#ts-drawer #tacit-sidebar .ts-group a { height:42px }
-html:has(#ts-drawer[open]) { overflow:hidden }
-:root[data-sidebar=mobile] header.top .ts-trigger { display:flex; margin-right:8px }
-:root[data-sidebar=mobile] header.top .brand { display:flex; flex-basis:auto }
-:root[data-sidebar=mobile] header.top .brand i { display:none }
 @media (prefers-reduced-motion:no-preference) {
   @keyframes ts-tip-in { from { opacity:0; transform:translate(-4px,-50%) } }
   #ts-tip[data-enter] { animation:ts-tip-in 120ms var(--ts-ease) }
-  #ts-drawer[data-motion] {
-    --duration:200ms;
-    transform:translateX(-100%);
-    transition:transform var(--duration) cubic-bezier(.32,.72,0,1),
-      display var(--duration) allow-discrete, overlay var(--duration) allow-discrete;
-  }
-  #ts-drawer[data-motion][open] { --duration:250ms; transform:translateX(0) }
-  #ts-drawer[data-motion]::backdrop {
-    opacity:0;
-    transition:opacity 200ms var(--ts-ease), display 200ms allow-discrete, overlay 200ms allow-discrete;
-  }
-  #ts-drawer[data-motion][open]::backdrop { opacity:1 }
-  @starting-style {
-    #ts-drawer[data-motion][open] { transform:translateX(-100%) }
-    #ts-drawer[data-motion][open]::backdrop { opacity:0 }
-  }
 }
 
 #tacit-sidebar .ts-starfish {
@@ -120,31 +95,29 @@ html:has(#ts-drawer[open]) { overflow:hidden }
 }
 
 /* Slide the shell and counter-slide the contents to keep the icons anchored. */
-@media (min-width:960px) {
-  #tacit-sidebar {
-    --offset:0px;
-    --slide:220ms cubic-bezier(.22,.8,.24,1);
-    --reveal:150ms var(--ts-ease) 50ms;
-    width:var(--ts-expanded); overflow:clip;
-    transform:translateX(var(--offset));
-    & nav, & .brand, & .ts-starfish { transform:translateX(calc(-1 * var(--offset))) }
-    & nav { overflow-x:hidden }
-    & .ts-head button { margin-left:auto }
-    & .ts-group a { padding-inline:11px; position:relative }
-    & .ts-group svg { flex:none }
-    & .ts-group span { white-space:nowrap }
-  }
-  :root[data-sidebar=icon] #tacit-sidebar {
-    --offset:calc(var(--ts-width) - var(--ts-expanded));
-    --slide:180ms cubic-bezier(.22,.8,.24,1);
-    --reveal:90ms var(--ts-ease);
-    & :is(.brand,.ts-label,.ts-group span,.ts-starfish) { opacity:0; visibility:hidden }
-    & .ts-starfish { position:absolute; bottom:0; width:calc(100% - 24px) }
-    & .ts-group a { width:40px }
-    & .ts-dot:after { position:absolute; right:4px; top:4px }
-  }
+#tacit-sidebar {
+  --offset:0px;
+  --slide:220ms cubic-bezier(.22,.8,.24,1);
+  --reveal:150ms var(--ts-ease) 50ms;
+  width:var(--ts-expanded); overflow:clip;
+  transform:translateX(var(--offset));
+  & nav, & .brand, & .ts-starfish { transform:translateX(calc(-1 * var(--offset))) }
+  & nav { overflow-x:hidden }
+  & .ts-head button { margin-left:auto }
+  & .ts-group a { padding-inline:11px; position:relative }
+  & .ts-group svg { flex:none }
+  & .ts-group span { white-space:nowrap }
 }
-@media (min-width:960px) and (prefers-reduced-motion:no-preference) {
+:root[data-sidebar=icon] #tacit-sidebar {
+  --offset:calc(var(--ts-width) - var(--ts-expanded));
+  --slide:180ms cubic-bezier(.22,.8,.24,1);
+  --reveal:90ms var(--ts-ease);
+  & :is(.brand,.ts-label,.ts-group span,.ts-starfish) { opacity:0; visibility:hidden }
+  & .ts-starfish { position:absolute; bottom:0; width:calc(100% - 24px) }
+  & .ts-group a { width:40px }
+  & .ts-dot:after { position:absolute; right:4px; top:4px }
+}
+@media (prefers-reduced-motion:no-preference) {
   :root[data-sidebar-motion] #tacit-sidebar {
     &, & nav { transition:transform var(--slide) }
     & :is(.brand,.ts-label,.ts-group span,.ts-starfish) {
