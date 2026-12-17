@@ -270,9 +270,9 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   globalThis.fetch = async (url, init) => new URL(url).pathname === '/fee'
     ? { ok: true, status: 200, json: async () => ({ assets: [{ asset: 3, depositFee: String(DEPOSIT_FEE) }] }) } : state(url, init);
   try {
-    for (const [at, words] of [['prepare', /could not prepare/], ['submit', /approval may have been sent, but nothing was deposited/]]) {
+    for (const [at, words, code] of [['prepare', /could not prepare/], ['submit', /approval may have been sent, but nothing was deposited/], ['submit', /cancelled the DAI approval/, 4001]]) {
       reset();
-      T.configure({ read, sendTx: async tx => { sent.push(tx); tx.onWalletPhase(at); throw new Error('offline'); } });
+      T.configure({ read, sendTx: async tx => { sent.push(tx); tx.onWalletPhase(at); throw Object.assign(new Error('offline'), { code }); } });
       await assert.rejects(T.deposit(wallet, 3, 300_000n, {}), e => words.test(e.message));
       assert.equal(sent.length, 1);
       assert.ok(sent[0].data.startsWith('0x095ea7b3'));
@@ -328,7 +328,20 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
 }
 
 
-// Exercise the main card's real host functions with a fake injected provider.
+// Once the hash is back the row is certain, so a refresh may post a lost proof again.
+{
+  reset(); receipts = [{ status: 'queued' }];
+  T.configure({ sendTx: async tx => { tx.onWalletPhase('submit'); return '0x' + 'ee'.repeat(32); } });
+  await run(300_000n, { timeoutMs: 1 });
+  const [row] = T.pendingRead(SHORT);
+  assert.equal(row.uncertain, false);
+  assert.equal(row.reclaim.amount, '300000');
+  receipts = [{ status: 'missing' }];
+  await T.reconcilePending(wallet);
+  assert.equal(calls.filter(c => c === 'POST /spend').length, 2);
+}
+
+// Exercise both pages' real host functions with a fake injected provider.
 {
   const { runInNewContext } = await import('node:vm');
   const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
@@ -349,9 +362,12 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   }
   assert.equal(prompts.length, 2);
   const host = runInNewContext('({' + slice('sendTx: async (', '// the wallet takes') + '})', ctx);
-  T.configure({ sendTx: host.sendTx });
-  for (const failAt of ['disconnected', 'wallet_switchEthereumChain', 'eth_sendTransaction']) {
+  const page = readFileSync(new URL('../dapp/starfish/wallet/page.js', import.meta.url), 'utf8');
+  const at = page.indexOf('async function sendTx(');
+  const pageSend = runInNewContext(page.slice(at, page.indexOf('async function waitTx(', at)) + '; sendTx', ctx);
+  for (const sendTx of [host.sendTx, pageSend]) for (const failAt of ['disconnected', 'wallet_switchEthereumChain', 'eth_sendTransaction']) {
     reset();
+    T.configure({ sendTx });
     const methods = [];
     injected = failAt === 'disconnected' ? null : { request: async ({ method }) => {
       methods.push(method);

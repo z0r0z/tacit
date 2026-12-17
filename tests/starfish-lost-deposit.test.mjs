@@ -87,3 +87,44 @@ function mount(options = {}, { nodeUp = true } = {}) {
   assert.match(m.html(), /data-v2-review-deposit="second"/);
   m.end();
 }
+
+// The row is stored as uncertain before the wallet prompt opens. A refresh that reads it then must not
+// warn about a deposit this page is still sending, or has sent. Only a lost reply brings the warning.
+for (const ends of ['during the prompt', 'after the hash', 'after the next deposit starts', 'after a lost reply']) {
+  const row = { id: 'own', kind: 'deposit', asset: 1, amount: '300000', acceptedAt: 1700000000000, uncertain: true, reclaim: {}, payload: '0x01', status: 'queued' };
+  let stored = [], answer, reply, reads = 0, deposits = 0;
+  const binding = {
+    pending: () => { const rows = stored.map(r => ({ ...r })); return reads++ ? new Promise(r => { answer = () => r(rows); }) : rows; },
+    deposit: async (_, amount, options) => {
+      if (deposits++) return new Promise(() => {}); // the next one is still proving
+      stored = [row];
+      options.onStage('wallet', row);
+      await new Promise((ok, lost) => { reply = { ok, lost }; });
+      stored = [{ ...row, uncertain: false }];
+      options.onStage('accepted', { ...stored[0] });
+      return new Promise(() => {}); // still waiting for a block
+    },
+  };
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  await m.ui.refresh();
+  m.ui.state.amount = '0.003';
+  m.press('data-v2-go'); await tick();
+  assert.match(m.html(), /Nothing moves until you do/);
+  m.ui.state.readAt = 0;
+  const read = m.ui.refresh(); await tick();
+  const lost = ends === 'after a lost reply';
+  if (ends === 'during the prompt') { answer(); await read; }
+  else {
+    if (lost) reply.lost(Object.assign(new Error('Your deposit may have been sent.'), { said: true, uncertain: row }));
+    else reply.ok();
+    await tick();
+    if (ends === 'after the next deposit starts') { m.ui.state.amount = '0.003'; m.press('data-v2-go'); await tick(); assert.equal(deposits, 2); }
+    answer(); await read;
+  }
+  if (lost) {
+    assert.match(m.html(), /Deposit unconfirmed/, ends);
+    assert.match(m.html(), /data-v2-reclaim="own"/, ends);
+  } else assert.doesNotMatch(m.html(), /Deposit recovery|Deposit unconfirmed|may have been sent/, ends);
+  if (ends === 'after the hash') assert.match(m.html(), /Accepted, landing/);
+  m.end();
+}
