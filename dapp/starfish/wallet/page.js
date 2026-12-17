@@ -4,9 +4,9 @@ import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=595860e2';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=562ae667';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=e6892955';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
 
 const $ = (id) => document.getElementById(id);
@@ -96,9 +96,9 @@ function paint() {
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=dbbe0587')).then((m) => m.paintMove($('move'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=90c44c48')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
-      address: () => S.address, read, sendTx, waitTx, say,
+      address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
   }
 }

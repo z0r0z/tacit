@@ -43,10 +43,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 #move { display: grid; gap: 10px; font-size: 12px; }
 #move[hidden] { display: none; }
 #move h2 { margin: 0; font: 400 26px/1.05 var(--serif); }
-#move p { margin: 0; color: var(--mute); }
-#move code { overflow-wrap: anywhere; color: var(--ink); }
-#move button { min-height: 42px; border: 1px solid var(--hair-2); border-radius: 10px; background: transparent; color: var(--ink); font: 12px var(--mono); cursor: pointer; }
-#move button:disabled { opacity: .5; cursor: default; }
+#move .sfm { margin: 0; }
 </style>
 </head>
 <body>
@@ -59,7 +56,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <main class="pane"><div id="card"></div></main>
 <p id="note" role="status"></p>
 <div class="pane bare"><div id="acct"></div></div>
-<section class="pane" id="move" hidden></section>
-<script type="module" src="/starfish/wallet/page.js?cb=d6767d37"></script>
+<section class="pane" id="move" hidden><h2>TAC (from v1)</h2><div id="move-flow"></div></section>
+<script type="module" src="/starfish/wallet/page.js?cb=b2acf436"></script>
 </body>
 </html>

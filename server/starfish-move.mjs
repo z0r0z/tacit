@@ -1,0 +1,268 @@
+// The relay for completing a Starfish beta TAC deposit box (dapp/starfish/wallet/move.js). A box's owner signs `TacitV2Boxes.complete` naming
+// this relay as `tipTo`; the relay simulates the call, sends it, pays the gas, and is paid the signed tip in TAC by the same call. Served by
+// tacit-api under /starfish-move/, so a page reaches it through the private route (server/sealed-api.mjs). Off until STARFISH_MOVE_RELAY_KEY is set.
+//
+//   GET  /starfish-move/quote        -> { relay, tip, ready }   tip: the least TAC (base units) a completion should name now, with room
+//   POST /starfish-move/complete     { data } -> { id, state }  data: the whole `complete` calldata; id: keccak256(data)
+//   GET  /starfish-move/status/<id>  -> { id, state, txHash?, error? }   state: queued, sent, mined, reverted, refused, dropped
+//
+// What the key can do here: call `complete` on the one boxes contract, for TAC, with no value, only when the call simulates now and its tip is
+// worth at least what the gas can cost. The gas price it signs with is at most the tip's worth over the gas limit, the day's spend is capped, and
+// sending stops for the day after MAX_REVERTS completions that were mined and reverted.
+//
+//   STARFISH_MOVE_RELAY_KEY        32-byte hex key of a dedicated account holding a little ETH (nothing else may send from it)
+//   STARFISH_MOVE_RPC_URLS         comma-separated Ethereum mainnet endpoints
+//   STARFISH_MOVE_DAILY_WEI        most gas (wei) reserved in a UTC day, default 0.02 ETH
+//   STARFISH_MOVE_MAX_WEI_PER_TAC  most a TAC is ever valued at, in wei, whatever the price read says (optional)
+import { secp, keccak_256, hmac, sha256, concatBytes, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
+import { makeEvmTx } from '../dapp/evm-tx.js';
+import { clientIpFrom } from './harness.mjs';
+
+// TAC's price: the confidential pool's TAC/tETH pair, both reserves in units of 1e-8 (as tacit-leader/fees.mjs reads it). → [TAC units, wei] or null.
+const PRICE_POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC';
+const TAC_ETH_POOL_ID = '248497bf6f943cd2b39a04bf5841056c58dfd7ef196188cb4f0ac1fd11dc7c00';
+const ETH_ASSET_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
+async function readPrice(call) {
+  const h = String(await call(PRICE_POOL, '0xb5217bb4' + TAC_ETH_POOL_ID)).replace(/^0x/, '');
+  const w = (i) => BigInt('0x' + (h.slice(i * 64, i * 64 + 64) || '0'));
+  if (h.length < 64 * 7 || w(0) === 0n) return null;
+  const [eth, tac] = h.slice(64, 128) === ETH_ASSET_ID ? [w(3), w(4)] : [w(4), w(3)];
+  return eth > 0n && tac > 0n ? [tac, eth * 10n ** 10n] : null;
+}
+
+export const BOXES = '0x0000000000004a589ba6e2eda4b4f4909bba600c';
+export const SEL_COMPLETE = '6cb392d2';
+export const MOVE_CARRIED = [
+  ['GET', /^\/starfish-move\/(quote|status\/[0-9a-f]{64})$/],
+  ['POST', /^\/starfish-move\/complete$/],
+];
+const UNIT = 10n ** 10n;
+const QUOTE_GAS = 650_000n;          // a first completion (the box is created in it) with its padding
+const MAX_GAS = 1_200_000n;
+const MAX_OPEN = 12;
+const MAX_REVERTS = 6;
+const PER_CLIENT = { max: 12, ms: 10 * 60e3 };
+const FAILS_PER_CLIENT = { max: 8, ms: 10 * 60e3 };
+const ALL_CHECKS = { max: 240, ms: 10 * 60e3 };
+const BODY_MAX = 4096;
+const KEEP_MS = 24 * 3600e3;
+const OPEN = new Set(['queued', 'sent']);
+const ZERO = '0x' + '00'.repeat(20);
+
+class Refusal extends Error {
+  constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
+}
+const bytesOf = (h) => Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
+export const idOf = (data) => bytesToHex(keccak_256(bytesOf(data)));
+const addressOf = (keyHex) => '0x' + bytesToHex(keccak_256(secp.getPublicKey(bytesOf(keyHex), false).slice(1)).slice(12));
+const ceilDiv = (a, b) => (a + b - 1n) / b;
+
+/// The fields of a `complete` call, only in its one canonical encoding.
+export function decodeComplete(data) {
+  const s = String(data || '').toLowerCase();
+  if (!new RegExp(`^0x${SEL_COMPLETE}[0-9a-f]{${14 * 64}}$`).test(s)) throw new Refusal(400, 'not a box completion');
+  const w = (i) => s.slice(10 + i * 64, 10 + (i + 1) * 64);
+  const n = (i) => BigInt('0x' + w(i));
+  const addr = (i) => { if (n(i) >> 160n) throw new Refusal(400, 'not a box completion'); return '0x' + w(i).slice(24); };
+  if (n(9) !== 320n || n(10) !== 65n) throw new Refusal(400, 'not a box completion');
+  const sig = s.slice(10 + 11 * 64);
+  if (!/^0*$/.test(sig.slice(130))) throw new Refusal(400, 'not a box completion');
+  return { asset: n(0), owner: addr(1), shares: n(2), amount: n(3), body: '0x' + w(4), refund: addr(5), tip: n(6), tipTo: addr(7), validUntil: n(8) };
+}
+
+function bucket({ max, ms }, now) {
+  const seen = new Map();
+  const live = (k, t) => (seen.get(k) || []).filter((x) => t - x < ms);
+  return {
+    full: (k) => live(k, now()).length >= max,
+    add: (k) => {
+      const t = now();
+      if (seen.size > 20_000) for (const key of [...seen.keys()]) if (!live(key, t).length) seen.delete(key);
+      seen.set(k, [...live(k, t), t]);
+    },
+  };
+}
+
+export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null } = {}) {
+  const key = String(env.STARFISH_MOVE_RELAY_KEY || '').trim().replace(/^0x/, '');
+  if (!key) return null;
+  if (!/^[0-9a-fA-F]{64}$/.test(key)) { log('STARFISH_MOVE_RELAY_KEY is not a 32-byte hex key: the relay stays off'); return null; }
+  secp.etc.hmacSha256Sync ||= (k, ...m) => hmac(sha256, k, concatBytes(...m));
+  const relay = addressOf(key);
+  const urls = String(env.STARFISH_MOVE_RPC_URLS || 'https://ethereum-rpc.publicnode.com,https://eth.drpc.org').split(',').map((u) => u.trim()).filter(Boolean);
+  const call = rpc || (async (method, params) => {
+    let last;
+    for (const u of urls) {
+      try {
+        const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(12_000) });
+        const j = await r.json();
+        if (!j.error) return j.result;
+        last = Object.assign(new Error(j.error.message || 'rpc error'), { revert: j.error.code === 3 || /revert/i.test(j.error.message || '') });
+        if (last.revert || /already known|nonce too low/i.test(last.message)) throw last;
+      } catch (e) { if (e.revert || /already known|nonce too low/i.test(e.message || '')) throw e; last = e; }
+    }
+    throw last;
+  });
+  const dailyWei = BigInt(env.STARFISH_MOVE_DAILY_WEI || 20_000_000_000_000_000n);
+  const maxWeiPerTac = env.STARFISH_MOVE_MAX_WEI_PER_TAC ? BigInt(env.STARFISH_MOVE_MAX_WEI_PER_TAC) : null;
+  const evmTx = makeEvmTx({ secp, keccak256: keccak_256 });
+  const jobs = new Map();
+  const prices = [];
+  const clients = bucket(PER_CLIENT, now), fails = bucket(FAILS_PER_CLIENT, now), checks = bucket(ALL_CHECKS, now);
+  let day = '', reserved = 0n, reverts = 0;
+  const today = () => {
+    const d = new Date(now()).toISOString().slice(0, 10);
+    if (d !== day) { day = d; reserved = 0n; reverts = 0; }
+  };
+
+  // wei one whole TAC is taken to be worth: the median of the last reads of the pair, never above the configured ceiling
+  async function weiPerTac() {
+    const p = price ? await price() : await readPrice((to, data) => call('eth_call', [{ to, data }, 'latest'])).catch(() => null);
+    if (p) { prices.push({ at: now(), v: p[1] * 10n ** 8n / p[0] }); while (prices.length > 5) prices.shift(); }
+    const recent = prices.filter((x) => now() - x.at < 30 * 60e3).map((x) => x.v).sort((a, b) => (a < b ? -1 : 1));
+    if (!recent.length) throw new Refusal(503, 'the relay cannot price TAC just now');
+    let v = recent[(recent.length - 1) >> 1];
+    if (maxWeiPerTac != null && v > maxWeiPerTac) v = maxWeiPerTac;
+    if (v <= 0n) throw new Refusal(503, 'the relay cannot price TAC just now');
+    return v;
+  }
+  async function gasTerms() {
+    const [block, tip] = await Promise.all([call('eth_getBlockByNumber', ['latest', false]), call('eth_maxPriorityFeePerGas', []).then(BigInt, () => 100_000_000n)]);
+    const base = BigInt(block.baseFeePerGas || 0);
+    const prio = tip < 10_000_000n ? 10_000_000n : tip > 2_000_000_000n ? 2_000_000_000n : tip;
+    return { base, prio, least: base * 9n / 8n + prio, most: 2n * base + prio };
+  }
+  let quoted = null;
+  async function quote() {
+    today();
+    if (!quoted || now() - quoted.at > 12_000) {
+      const [g, v] = await Promise.all([gasTerms(), weiPerTac()]);
+      // room for the base fee to rise for a few blocks between the quote and the send
+      const wei = QUOTE_GAS * (g.base * 3n / 2n + g.prio);
+      const tip = ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT;
+      quoted = { at: now(), tip };
+    }
+    return { relay, tip: String(quoted.tip), ready: reverts < MAX_REVERTS && reserved < dailyWei };
+  }
+
+  let turn = Promise.resolve();
+  const inTurn = (f) => { const run = turn.then(f); turn = run.then(() => {}, () => {}); return run; };
+  const signed = (tx) => evmTx.signEip1559({ chainId: 1n, value: 0n, ...tx }, key);
+  async function broadcast(raw) {
+    try { await call('eth_sendRawTransaction', [raw]); } catch (e) { if (!/already known/i.test(e.message || '')) throw e; }
+  }
+  async function watch(job) {
+    for (;;) {
+      await new Promise((ok) => { const t = setTimeout(ok, pollMs); t.unref?.(); });
+      try {
+        for (const h of job.hashes) {
+          const r = await call('eth_getTransactionReceipt', [h]);
+          if (!r) continue;
+          if (h !== job.txHash) { job.state = 'dropped'; job.error = 'the completion was not mined in time'; }
+          else if (r.status === '0x1') job.state = 'mined';
+          else { job.state = 'reverted'; job.error = 'Ethereum refused the completion'; today(); reverts++; }
+          return;
+        }
+        // a nonce used by none of this job's transactions (its send was lost and a later job took it) will never bring a receipt
+        const used = BigInt(await call('eth_getTransactionCount', [relay, 'latest']));
+        job.gone = used > job.nonce ? (job.gone || 0) + 1 : 0;
+        if (job.gone >= 3) { job.state = 'dropped'; job.error = 'the completion was not mined'; return; }
+        // past the signature's time the call can only revert: its nonce is taken back with a transfer of nothing to the relay itself
+        if (now() / 1000 > Number(job.validUntil) + 30 && job.hashes.length < 6 && now() - job.sentAt > 60e3) {
+          job.maxFee = job.maxFee * 5n / 4n + 1n; job.prio = job.prio * 5n / 4n + 1n; job.sentAt = now();
+          const cancel = signed({ nonce: job.nonce, maxPriorityFeePerGas: job.prio, maxFeePerGas: job.maxFee, gasLimit: 21_000n, to: relay, data: '0x' });
+          job.hashes.push(cancel.txHash);
+          await broadcast(cancel.raw);
+        }
+      } catch (e) { log(`watch ${job.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+  }
+
+  async function complete(data, client) {
+    const c = decodeComplete(data);
+    const id = idOf(data);
+    const had = jobs.get(id);
+    if (had && had.state !== 'refused') return had;
+    if (c.asset !== 2n) throw new Refusal(400, 'this relay completes TAC boxes only');
+    if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
+    if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
+    const secs = BigInt(Math.floor(now() / 1000));
+    if (c.validUntil < secs + 180n || c.validUntil > secs + 3600n) throw new Refusal(400, 'the signature must be good for between 3 minutes and an hour');
+    today();
+    if (reverts >= MAX_REVERTS || reserved >= dailyWei) throw new Refusal(503, 'the relay is not sending just now');
+    if (clients.full(client) || fails.full(client) || checks.full('all')) throw new Refusal(429, 'too many requests: try again in a few minutes');
+    const open = [...jobs.values()].filter((j) => OPEN.has(j.state));
+    if (open.length >= MAX_OPEN) throw new Refusal(429, 'the relay is busy: try again in a few minutes');
+    if (open.some((j) => j.owner === c.owner)) throw new Refusal(409, 'a completion of this box is already being sent');
+    checks.add('all');
+    const job = { id, state: 'queued', owner: c.owner, validUntil: c.validUntil, at: now(), hashes: [] };
+    jobs.set(id, job);
+    for (const [k, j] of jobs) if (!OPEN.has(j.state) && now() - j.at > KEEP_MS) jobs.delete(k);
+    try {
+      await inTurn(async () => {
+        let est;
+        try { est = BigInt(await call('eth_estimateGas', [{ from: relay, to: BOXES, data }])); }
+        catch (e) {
+          if (e.revert) { fails.add(client); throw new Refusal(400, 'the completion would not go through now'); }
+          throw new Refusal(503, 'Ethereum cannot be read just now');
+        }
+        const gasLimit = est * 5n / 4n;
+        if (gasLimit > MAX_GAS) { fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
+        const [g, v] = await Promise.all([gasTerms(), weiPerTac()]);
+        const worth = c.tip * v / 10n ** 18n;
+        const afford = worth / gasLimit;
+        if (afford < g.least) {
+          fails.add(client);
+          throw new Refusal(402, 'the tip no longer covers the gas', { needTip: String(ceilDiv(ceilDiv(gasLimit * (g.base * 3n / 2n + g.prio) * 10n ** 18n, v), UNIT) * UNIT) });
+        }
+        const maxFee = afford < g.most ? afford : g.most;
+        const prio = g.prio < maxFee ? g.prio : maxFee;
+        const cost = gasLimit * maxFee;
+        if (reserved + cost > dailyWei) throw new Refusal(503, 'the relay is not sending just now');
+        const [nonce, bal] = await Promise.all([call('eth_getTransactionCount', [relay, 'pending']), call('eth_getBalance', [relay, 'latest'])]);
+        if (BigInt(bal) < cost) { log(`the relay ${relay} is out of ETH`); throw new Refusal(503, 'the relay is not sending just now'); }
+        clients.add(client);
+        reserved += cost;
+        Object.assign(job, { nonce: BigInt(nonce), maxFee, prio, sentAt: now() });
+        const tx = signed({ nonce: job.nonce, maxPriorityFeePerGas: prio, maxFeePerGas: maxFee, gasLimit, to: BOXES, data: data.toLowerCase() });
+        job.txHash = tx.txHash;
+        job.hashes.push(tx.txHash);
+        job.state = 'sent';
+        // a send whose answer is lost may still be mined: the job stays sent and watched, and its nonce is taken back once the signature has expired
+        await broadcast(tx.raw).catch((e) => log(`send ${id.slice(0, 12)}: ${String(e?.message || e).slice(0, 200)}`));
+      });
+    } catch (e) {
+      job.state = 'refused';
+      job.error = e instanceof Refusal ? e.message : 'the completion could not be sent';
+      if (!(e instanceof Refusal)) log(`send ${id.slice(0, 12)}: ${String(e?.message || e).slice(0, 200)}`);
+      throw e;
+    }
+    watch(job);
+    return job;
+  }
+
+  const shown = (j) => ({ id: j.id, state: j.state, ...(j.txHash ? { txHash: j.txHash } : {}), ...(j.error ? { error: j.error } : {}) });
+  const json = (res, code, body) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+  const handler = async (nodeReq, nodeRes) => {
+    const method = String(nodeReq.method || 'GET').toUpperCase();
+    const path = String(nodeReq.url).split('?')[0];
+    if (method === 'OPTIONS') { nodeReq.resume(); nodeRes.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }); return nodeRes.end(); }
+    if (!MOVE_CARRIED.some(([m, re]) => m === method && re.test(path))) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a relay call' }); }
+    try {
+      if (path === '/starfish-move/quote') return json(nodeRes, 200, await quote());
+      if (method === 'GET') {
+        const j = jobs.get(path.slice('/starfish-move/status/'.length));
+        return j ? json(nodeRes, 200, shown(j)) : json(nodeRes, 404, { error: 'no such completion' });
+      }
+      const chunks = []; let n = 0;
+      for await (const ch of nodeReq) { n += ch.length; if (n > BODY_MAX) return json(nodeRes, 413, { error: 'too large' }); chunks.push(ch); }
+      let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return json(nodeRes, 400, { error: 'the body is not JSON' }); }
+      return json(nodeRes, 200, shown(await complete(String(body?.data || ''), clientIpFrom(nodeReq, env))));
+    } catch (e) {
+      if (e instanceof Refusal) return json(nodeRes, e.status, { error: e.message, ...e.extra });
+      return json(nodeRes, 502, { error: 'the relay could not finish this request' });
+    }
+  };
+  handler.relay = relay;
+  return handler;
+}
