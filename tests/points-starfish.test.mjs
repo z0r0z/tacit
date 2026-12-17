@@ -174,8 +174,8 @@ const SZ = '0x' + '5a'.repeat(20), OTHER = '0x' + 'cc'.repeat(20);
 const ps = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 0, minEth: 0.01, swapZaps: [SZ] }));
 const viaSwap = (asset, { from = SZ, signer = A, to = SZ, refund = A, params = ps } = {}) =>
   P.attribute({ from, asset, amount: '500', logIndex: 9, refund }, { from: signer, to }, [], params);
-await test('attribution: a swap zap deposit of DAI or wstETH is the signer who called it', () => {
-  for (const asset of [3, 4]) assert.deepEqual(viaSwap(asset), { payer: A, why: 'swap-zap' });
+await test('attribution: a swap zap deposit of DAI, TAC or wstETH is the signer who called it', () => {
+  for (const asset of [2, 3, 4]) assert.deepEqual(viaSwap(asset), { payer: A, why: 'swap-zap' });
   assert.deepEqual(viaSwap(3, { to: A }), { payer: A, why: 'swap-zap' });
   assert.deepEqual(viaSwap(3, { from: '0x' + '5A'.repeat(20), to: '0x' + '5A'.repeat(20) }), { payer: A, why: 'swap-zap' });
 });
@@ -185,7 +185,7 @@ await test('attribution: swap zap spoofs earn nobody anything', () => {
   assert.deepEqual(viaSwap(3, { refund: OTHER, to: OTHER }), no);          // a contract called the zap and is its own refund
   assert.deepEqual(viaSwap(3, { to: OTHER }), no);                         // reached through another contract, naming the signer
   assert.deepEqual(viaSwap(3, { refund: null }), no);
-  for (const asset of [1, 2]) assert.deepEqual(viaSwap(asset), no);        // assets the zap does not take
+  for (const asset of [1, 5]) assert.deepEqual(viaSwap(asset), no);        // assets the zap does not take
   assert.deepEqual(viaSwap(3, { from: OTHER, to: OTHER }), { payer: null, why: 'contract' }); // a look-alike that is not listed
   assert.deepEqual(viaSwap(3, { from: ps.boxes }), { payer: null, why: 'box' });
 });
