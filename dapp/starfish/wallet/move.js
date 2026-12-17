@@ -214,7 +214,7 @@ export function mountMove(root, env) {
   let m = mounted.get(root);
   if (m) { m.env = env; if (!root.hidden && !m.state.busy) m.look(); return m; }
   if (!document.getElementById('sfm-css')) document.head.append(el('style', { id: 'sfm-css' }, CSS));
-  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, busy: false, looking: false, msg: '', amount: env.amount || '', scanned: false, autoAt: 0, room: null, done: false, painted: null };
+  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, busy: false, looking: false, msg: '', amount: env.amount || '', scanned: false, autoAt: 0, room: null, done: false, painted: null, quote: null };
   root.classList.add('sfm');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
   const act = async (f) => {
@@ -242,8 +242,8 @@ export function mountMove(root, env) {
         S.used = known.map((b) => fresh.find((x) => x.n === b.n) || b).filter((b) => b.used);
       }
       S.deposits = await pendingDeposits(m.env, S.used);
-      const [fee, room] = await Promise.all([readV2Fee().catch(() => null), tacRoom(m.env.read).catch(() => null)]);
-      S.fee = fee; S.room = room?.room ?? S.room;
+      const [fee, room, quote] = await Promise.all([readV2Fee().catch(() => null), tacRoom(m.env.read).catch(() => null), relayQuote().catch(() => null)]);
+      S.fee = fee; S.room = room?.room ?? S.room; S.quote = quote;
       const mine = S.rec && S.used.find((b) => b.n === S.rec.n);
       if (mine && !(mine.held >= DUST) && mine.created) { writeRec(short, null); S.rec = null; S.done = true; }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
@@ -269,6 +269,17 @@ export function mountMove(root, env) {
     else run();
   }
   const feeUnits = () => feeShown(S.fee?.assets?.find((x) => Number(x.asset) === TAC), 'deposit') ?? 0n;
+  // what a move of the typed amount comes to, shown under the field as it is typed
+  const costs = () => {
+    let units = null;
+    try { units = parseUnits(S.amount, 8); } catch { /* nothing to show yet */ }
+    const fee = feeUnits();
+    if (!S.quote || !fee) return 'No ETH needed.';
+    const tip = S.quote.tip / UNIT, take = tip + fee;
+    if (!units) return `No ETH needed. Fees are about ${show(take)} TAC, whatever the amount.`;
+    if (units <= take) return `Move more than ${show(take)} TAC: that is about what the fees come to.`;
+    return `You get about ${show(units - take)} TAC, private. Relay ${show(tip)}, Starfish ${show(fee)}. No ETH needed.`;
+  };
   const start = () => act(async (w) => {
     let units = null;
     try { units = parseUnits(S.amount, 8); } catch { /* said below */ }
@@ -278,7 +289,8 @@ export function mountMove(root, env) {
     if (units <= tip + fee) throw said(`Move more than ${show(tip + fee)} TAC: that is what the relay and Starfish take.`);
     if (units > room.room) throw said(`Starfish has room for ${show(room.room)} TAC right now. Move that much or less.`);
     const lines = [`Move ${show(units)} TAC to Starfish`, '', `Relay: about ${show(tip)} TAC`, ...(fee ? [`Starfish fee: about ${show(fee)} TAC`] : []), `You get about ${show(units - tip - fee)} TAC, private.`, '', 'Next, send the TAC from your Tacit wallet. No ETH needed.'];
-    if (!globalThis.confirm(lines.join('\n'))) throw said('');
+    // the figures were under the field already unless they could not be read then, or have risen by a fifth since
+    if ((!S.quote || q.tip > S.quote.tip * 6n / 5n) && !globalThis.confirm(lines.join('\n'))) throw said('');
     writeRec(S.short, { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true, at: Date.now() });
     rememberQuiet(r.next.address);
     Object.assign(S, { rec: { n: r.next.n, units: String(units), tip: String(q.tip), fee: String(fee), auto: true }, used: r.used, next: r.next, scanned: true, done: false });
@@ -308,7 +320,7 @@ export function mountMove(root, env) {
   function paint() {
     const w = m.env.wallet();
     // nothing is redrawn under the reader's hands unless what it says has changed
-    const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.scanned, S.busy, S.done, String(S.room), S.used.map((b) => [b.n, String(b.held)]), S.deposits.map((d) => [d.data, d.ready])]);
+    const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.scanned, S.busy, S.done, String(S.room), String(S.quote?.tip), String(feeUnits()), S.used.map((b) => [b.n, String(b.held)]), S.deposits.map((d) => [d.data, d.ready])]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
     const kept = {}; for (const i of root.querySelectorAll('input[name]')) kept[i.name] = i.value;
@@ -340,7 +352,7 @@ export function mountMove(root, env) {
         const units = BigInt(waiting.units);
         const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, 'Send from my Tacit wallet'), code = el('code', {}, '…');
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0), link, code,
-          el('p', {}, 'Watching for your TAC. You can close this page and come back.'),
+          el('p', {}, 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually in 5 to 20 minutes.'),
           el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: () => { writeRec(S.short, null); S.rec = null; paint(); } }, 'Change the amount')));
         w.boxAt(MOVE_BASE + waiting.n, TAC).then((a) => {
           rememberQuiet(a);
@@ -351,8 +363,9 @@ export function mountMove(root, env) {
       if (S.done && !S.deposits.length && !holding.length && !waiting) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
       if (!waiting && !holding.length) {
         out.push(el('div', { class: 'sfm-tile' },
-          el('label', {}, 'TAC to move from V1', el('input', { class: 'sfm-amt', name: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: S.amount, oninput: (e) => { S.amount = e.target.value.trim(); } })),
-          S.room != null ? el('p', {}, `Room for ${show(S.room)} TAC right now. No ETH needed.`) : null),
+          el('label', {}, 'TAC to move from V1', el('input', { class: 'sfm-amt', name: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: S.amount, oninput: (e) => { S.amount = e.target.value.trim(); root.querySelector('.sfm-costs').textContent = costs(); } })),
+          el('p', { class: 'sfm-costs' }, costs()),
+          S.room != null ? el('p', {}, `Room for ${show(S.room)} TAC right now.`) : null),
         el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: start }, S.busy ? 'One moment…' : 'Move to Starfish'));
       }
     }
