@@ -1412,10 +1412,17 @@ const refundIntent = (intent, token = '0x' + '00'.repeat(20)) => sendIntent('ref
 const ALPHA = Object.freeze({ chainId: 1, chain: '0x0000000000000c9e1d42cbd694a1dd3715e22d83', boxes: '0x000000000000405778dce503380cfc52cd3b4116' });
 const BOX_SEL = Object.freeze({ epoch: '4397f764', complete: '6cb392d2', reclaim: '4c66168c' });
 const onAlpha = (what) => Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1) === ALPHA.chainId && String(configuredContracts()[what] || '').toLowerCase() === ALPHA[what];
-async function boxEpoch(wallet, index, asset) {
+async function boxEpoch(wallet, index, asset, road = null) {
   if (onAlpha('boxes')) return 0n;
   if (typeof wallet.boxOwner !== 'function') throw new Error('This build of the Starfish wallet cannot sign for a deposit box on this deployment. Nothing was signed.');
-  const e = BigInt(`0x${await readWordQuorum(configuredContracts().boxes, `${BOX_SEL.epoch}${addr(hex(wallet.boxOwner(index, asset)))}${assetWord(asset)}`)}`);
+  const at = `${BOX_SEL.epoch}${addr(hex(wallet.boxOwner(index, asset)))}${assetWord(asset)}`;
+  let e;
+  if (road) {
+    // `road(to, data)` reads in place of the page's own nodes: the read names a box, and a caller may have to keep it on one route
+    const w = String(await road(configuredContracts().boxes, `0x${strip(at)}`));
+    if (!/^0x[0-9a-f]{64}$/i.test(w)) throw new Error('Ethereum could not be read just now. Nothing was signed.');
+    e = BigInt(w);
+  } else e = BigInt(`0x${await readWordQuorum(configuredContracts().boxes, at)}`);
   if (e >= 1n << 64n) throw new Error('The boxes contract named an epoch this page does not expect. Nothing was signed.');
   return e;
 }
@@ -1447,7 +1454,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(id)} node fee.`);
   const feeUnits = checkFee(terms, id, fee, value, options);
   await confirmSpend(options, { kind: 'complete-box', asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
-  const epoch = await boxEpoch(wallet, i, id);
+  const epoch = await boxEpoch(wallet, i, id, options.read);
   const validUntil = BigInt(now() + 1800);
   let call = null;
   const { spent } = await proveFitting(() => {
@@ -1476,7 +1483,7 @@ async function reclaimBox(wallet, index, asset, to, options = {}) {
   const i = boxIndexOf(index), id = Number(asset);
   const dest = bytes(to, 20), token = options.token ? bytes(options.token, 20) : ZERO20;
   await confirmSpend(options, { kind: 'reclaim-box', asset: tokenName(id), to: hex(dest), token: hex(token) });
-  const epoch = await boxEpoch(wallet, i, id);
+  const epoch = await boxEpoch(wallet, i, id, options.read);
   const validUntil = BigInt(now() + 1800);
   const call = wallet.reclaimBox(i, id, token, dest, validUntil, epoch);
   return { txHash: await sendTx({ to: configuredContracts().boxes, data: reclaimBoxCall(id, call, token, dest, validUntil), value: 0n, label: 'Reclaim a Starfish deposit box' }) };

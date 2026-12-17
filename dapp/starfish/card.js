@@ -27,7 +27,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=e6892955'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2b782a4d'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -515,7 +515,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=b6b63889')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=515c6397')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, amount: moveAmount,

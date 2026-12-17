@@ -15,22 +15,23 @@ let relay;
 const call = ({ asset = 2, owner = '0x' + '22'.repeat(20), tip = 100n * TAC, tipTo = relay, validUntil = SECS + 1800, body = 7 } = {}) =>
   `0x${SEL_COMPLETE}${w(asset)}${w(owner)}${w(5)}${w(5)}${w(body)}${w('0x' + '33'.repeat(20))}${w(tip)}${w(tipTo)}${w(validUntil)}${w(320)}${w(65)}${'ab'.repeat(65)}${'00'.repeat(31)}`;
 
-function setup({ env = {}, estimate = 400_000n, revert = false, base = GWEI / 2n, sendFails = false, balance = 10n ** 18n } = {}) {
-  const sent = [], asked = [];
+function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false, base = GWEI / 2n, sendFails = false, balance = 10n ** 18n } = {}) {
+  const sent = [], asked = [], open = [];
   let t = NOW;
+  const s = { revert: false };
   const rpc = async (method, params) => {
     asked.push(method);
-    if (method === 'eth_estimateGas') { if (revert) throw Object.assign(new Error('execution reverted'), { revert: true }); assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
+    if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
     if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + base.toString(16) };
     if (method === 'eth_maxPriorityFeePerGas') return '0x' + (GWEI / 10n).toString(16);
-    if (method === 'eth_getTransactionCount') return '0x' + sent.length.toString(16);
+    if (method === 'eth_getTransactionCount') return '0x0';
     if (method === 'eth_getBalance') return '0x' + balance.toString(16);
-    if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); sent.push(params[0]); return '0x'; }
+    if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); return '0x'; }
     if (method === 'eth_getTransactionReceipt') return null;
     throw new Error(method);
   };
   // 1 TAC = 0.00001 ETH
-  const h = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY, ...env }, rpc, now: () => t, pollMs: 3600e3, log: () => {}, price: async () => [10n ** 8n, 10n ** 13n] });
+  const h = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY, ...env }, rpc, now: () => t, pollMs, log: () => {}, send: async (raw) => { if (sendFails) throw new Error('timeout'); sent.push(raw); }, price: async () => [10n ** 8n, 10n ** 13n] });
   relay = h.relay;
   const ask = async (method, url, body, ip = '10.0.0.1') => {
     const req = Readable.from(body == null ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]);
@@ -39,7 +40,7 @@ function setup({ env = {}, estimate = 400_000n, revert = false, base = GWEI / 2n
     await h(req, { writeHead: (s) => { status = s; }, end: (x) => { text = x || ''; } });
     return { status, body: text ? JSON.parse(text) : null };
   };
-  return { ask, sent, asked, post: (data, ip) => ask('POST', '/starfish-move/complete', { data }, ip), tick: (ms) => { t += ms; } };
+  return Object.assign(s, { ask, sent, open, asked, post: (data, ip) => ask('POST', '/starfish-move/complete', { data }, ip), tick: (ms) => { t += ms; } });
 }
 
 await check('off without a key', () => {
@@ -103,6 +104,36 @@ await check('what it signs can cost no more than the tip is worth', async () => 
   const [chainId, , , maxFee, gas] = [next(), next(), next(), next(), next()];
   assert.equal(chainId, 1n);
   assert.ok(maxFee * gas <= tip * 10n ** 13n / TAC, `${maxFee} x ${gas}`);
+});
+await check('a completion goes out privately, and the next one takes the next nonce though no node has seen the first', async () => {
+  const s = setup();
+  assert.equal((await s.post(call({ owner: '0x' + '51'.repeat(20) }))).status, 200);
+  assert.equal((await s.post(call({ owner: '0x' + '52'.repeat(20) }))).status, 200);
+  assert.equal(s.open.length, 0);
+  assert.equal(s.sent.length, 2);
+});
+await check('a completion whose box was taken from under it never reaches the public mempool: only its nonce is taken back', async () => {
+  const s = setup({ pollMs: 5 }), wait = () => new Promise((ok) => setTimeout(ok, 120));
+  assert.equal((await s.post(call())).status, 200);
+  s.revert = true;
+  await wait();
+  assert.equal(s.open.length, 0);
+  s.tick(80e3);
+  await wait();
+  assert.equal(s.open.length, 1);
+  assert.notEqual(s.open[0], s.sent[0]);
+  assert.ok(s.open[0].length < 300);
+  s.revert = false;
+  s.tick(200e3);
+  await wait();
+  assert.ok(!s.open.includes(s.sent[0]));
+});
+await check('a completion that stalls but still simulates is offered publicly after a while', async () => {
+  const s = setup({ pollMs: 5 }), wait = () => new Promise((ok) => setTimeout(ok, 120));
+  assert.equal((await s.post(call())).status, 200);
+  s.tick(200e3);
+  await wait();
+  assert.ok(s.open.length >= 1 && s.open.every((r) => r === s.sent[0]));
 });
 await check('one open completion per box owner', async () => {
   const s = setup();

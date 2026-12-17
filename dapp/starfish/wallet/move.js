@@ -164,7 +164,7 @@ export async function completeMove(env, w, b, { say = () => {}, maxTip = null, m
     else if (stage === 'proof' && info.fits !== false) say('Proved. Handing it to the relay…');
   };
   return w.completeBox(MOVE_BASE + b.n, TAC, units, {
-    refund: b.address, tip: q.tip, tipTo: q.relay, onStage, timeoutMs: 1, ...(feeCap == null ? {} : { maxTip: feeCap }),
+    refund: b.address, tip: q.tip, tipTo: q.relay, onStage, timeoutMs: 1, read: own(env).read, ...(feeCap == null ? {} : { maxTip: feeCap }),
     submit: (data) => relaySubmit(data, { pollMs, onSent: () => say('Sent. Waiting for Ethereum to confirm…') }),
   });
 }
@@ -294,7 +294,7 @@ export function mountMove(root, env) {
     act(async (w) => {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw said('Enter the Ethereum address to send it to.');
       if (!globalThis.confirm(`Send ${show(b.held / UNIT)} TAC from your box to\n${to}\n\nThis is a public transfer, and your connected wallet pays the gas.`)) throw said('');
-      await w.reclaimBox(MOVE_BASE + b.n, TAC, to, { token: TAC_TOKEN });
+      await w.reclaimBox(MOVE_BASE + b.n, TAC, to, { token: TAC_TOKEN, read: own(m.env).read });
       say('Sent.');
       S.scanned = false;
     });
@@ -332,7 +332,7 @@ export function mountMove(root, env) {
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `${show(d.units)} TAC`), steps(2),
           d.ready
             ? el('button', { type: 'button', disabled: S.busy, onclick: () => sendBack(d) }, 'Bring it back to my box')
-            : el('p', {}, 'A Starfish block takes it in, usually within minutes. If none does in 7 days, it comes back to your box.')));
+            : el('p', {}, 'A Starfish block takes it in, usually in 5 to 20 minutes. If none does in 7 days, it comes back to your box.')));
       }
       if (waiting) {
         const units = BigInt(waiting.units);
