@@ -372,9 +372,9 @@ test('the docs page names the deployed chain and keeps to what the contracts do'
 test('the hero copy is short and says only what the contracts do', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   const h1 = html.match(/<h1[^>]*aria-label="([^"]*)"/)[1], root = html.match(/<p class="root">(.*?)<\/p>/)[1];
-  assert.equal(h1, 'Tacit Starfish');
+  assert.equal(h1, 'Tacit v2, Starfish');
   assert.equal(html.match(/<p class="tag">(.*?)<\/p>/)[1].replace(/<[^>]+>/g, ''), 'Your money, private. And never idle.');
-  assert.equal(root, 'Deposit ETH, TAC, DAI or wstETH. Every spend on the chain pays the pool, and every block is proved on Ethereum with hash-based STARKs.');
+  assert.equal(root, 'Deposit ETH, TAC, DAI or wstETH. Send privately, withdraw to any address, and earn from every spend on the chain.');
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
   assert.equal(desc, og);
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));

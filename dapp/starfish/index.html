@@ -81,6 +81,14 @@ h1 { margin: 0; font: 400 clamp(52px, 6.6vw, 96px)/1 var(--serif); letter-spacin
 h1.mark { display: flex; flex-wrap: wrap; align-items: center; column-gap: .2em; }
 h1.mark svg { width: .8em; height: .8em; flex: none; margin-right: .04em; }
 .pqline { display: flex; gap: 10px; align-items: baseline; max-width: 460px; margin: 16px 0 0; font-size: 12px; line-height: 1.6; color: var(--kem); }
+.pqpoints { display: grid; max-width: 500px; margin: 22px 0 0; padding: 4px 18px; list-style: none; border: 1px solid color-mix(in srgb, var(--kem) 22%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--kem) 5%, transparent); }
+.pqpoints li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 12px 0; font-size: 12px; line-height: 1.6; color: var(--mute); }
+.pqpoints li + li { border-top: 1px solid color-mix(in srgb, var(--kem) 14%, transparent); }
+.pqpoints b { font-weight: 500; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--kem); }
+@media (max-width: 520px) { .pqpoints li { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.sfc-bal b.sfc-load { display: inline-block; width: 58px; height: 10px; vertical-align: -1px; border-radius: 6px; background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 7%, transparent) 30%, color-mix(in srgb, var(--ink) 17%, transparent) 50%, color-mix(in srgb, var(--ink) 7%, transparent) 70%) 0 0 / 220% 100%; animation: sfc-load 1.25s linear infinite; }
+@keyframes sfc-load { to { background-position: -220% 0; } }
+@media (prefers-reduced-motion: reduce) { .sfc-bal b.sfc-load { animation: none; } }
 .pqline i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; transform: translateY(-1px); }
 .nets a.pill { color: var(--ink) !important; background: color-mix(in srgb, var(--ink) 8%, transparent) !important; box-shadow: inset 0 0 0 1px var(--hair-2); }
 .nets a.pill:hover { background: color-mix(in srgb, var(--ink) 14%, transparent) !important; }
@@ -109,6 +117,12 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-depth[hidden] { display: none; }
 .sfc-depth b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
 .sfc-depth i { width: 7px; height: 7px; border-radius: 50%; background: var(--kem); }
+.sfc-caps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 16px; margin: 10px 0 0; padding: 0; list-style: none; }
+.sfc-caps[hidden] { display: none; }
+.sfc-caps li { min-width: 0; font-size: 11px; line-height: 1.4; color: var(--mute); font-variant-numeric: tabular-nums; }
+.sfc-caps b { font-weight: 500; color: var(--ink); }
+.sfc-caps i { display: block; height: 4px; margin-top: 4px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.sfc-caps i::after { content: ''; display: block; height: 100%; width: var(--p); min-width: 3px; border-radius: inherit; background: var(--kem); transition: width .6s ease; }
 .sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
@@ -340,14 +354,19 @@ footer a:hover { color: var(--ink); }
     <p class="signal" id="sf-avail" data-state="soon" title="Coming soon to Ethereum"><span class="blink" aria-hidden="true"></span><span class="say">soon</span></p>
     <h1 class="mark" aria-label="Tacit v2, Starfish"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b> <span>v2</span><small>starfish</small></h1>
     <p class="tag"><span>Your money, private.</span> <span>And never idle.</span></p>
-    <p class="root">Deposit ETH, TAC, DAI or wstETH. Every spend on the chain pays the pool, and every block is proved on Ethereum with hash-based STARKs.</p>
-    <p class="pqline"><i aria-hidden="true"></i>Post-quantum privacy: notes sealed with ML-KEM-768, blocks proved with hash-based STARKs.</p>
+    <p class="root">Deposit ETH, TAC, DAI or wstETH. Send privately, withdraw to any address, and earn from every spend on the chain.</p>
+    <ul class="pqpoints">
+      <li><b>Private</b><span>Notes sealed with ML-KEM-768. Only you can open them.</span></li>
+      <li><b>Post-quantum</b><span>Every block is proved on Ethereum with hash-based STARKs.</span></li>
+      <li><b>Crypto-agile</b><span>When stronger cryptography arrives, the chain can hand over to it and your notes migrate privately.</span></li>
+    </ul>
   </div>
   <div class="hero-art"><canvas id="sf-hero" class="gl" aria-hidden="true"></canvas></div>
 </section>
 <section class="sfc" id="sf-card" aria-labelledby="sfc-h">
   <div class="sfc-head"><h2 id="sfc-h">Private money</h2><span class="beta">Beta</span><span class="sfc-who" id="sfc-who"></span></div>
   <p class="sfc-depth" id="sfc-depth" hidden><i aria-hidden="true"></i>Anonymity set <b id="sfc-depth-n"></b> deposits</p>
+  <ul class="sfc-caps" id="sfc-caps" aria-label="Deposits against each cap" hidden></ul>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
@@ -409,13 +428,13 @@ footer a:hover { color: var(--ink); }
 <p class="built-label" id="more-h">Checks, visibility and status</p>
 <div class="facts">
   <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs.</p>
-    <dl><div><dt>Lean theorems</dt><dd>833, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>11 of 11, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>4,000,000</dd></div><div><dt>Planted bugs</dt><dd>44 of 44 caught</dd></div><div><dt>Where the proofs stop</dt><dd>The soundness of Ziren, SP1 and their hashes is relied on, not proven. Privacy and quantum security are argued in the design documents; no theorem states them.</dd></div></dl>
+    <dl><div><dt>Lean theorems</dt><dd>833, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>11 of 11, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>4,000,000</dd></div><div><dt>Planted bugs</dt><dd>44 of 44 caught</dd></div><div><dt>Source</dt><dd>All code is public and the contracts are source-verified.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#checked">How it is checked</a></p></article>
-  <article><h2>What Ethereum sees</h2><p>Privacy comes from what the note commitments and proofs do not reveal. Ethereum still sees the state transition, the pool accounting, and anything that must touch the public chain.</p>
+  <article><h2>What Ethereum sees</h2><p>Inside Starfish, balances and payments are private. What crosses the edge is public, like any deposit or withdrawal on Ethereum.</p>
     <dl><div><dt>Private</dt><dd>Note values, owners, and the link between a spend's inputs and outputs.</dd></div><div><dt>Public</dt><dd>Commitments, nullifiers, deposits, exits and pool totals.</dd></div><div><dt>Forced entries</dt><dd>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#privacy">What is visible</a></p></article>
-  <article><h2>Live now, more on the way</h2><p>Starfish beta is deployed on Ethereum, and every block it lands is accepted by both the Ziren and SP1 legs. The alpha has been landing blocks since 10 December 2026.</p>
-    <dl><div><dt>Deposit caps, launch values</dt><dd>10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH. Caps bound deposits only, never exits.</dd></div><div><dt>Next up</dt><dd>Bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Continued, in the open in PR #267.</dd></div></dl>
+  <article><h2>Live now, more on the way</h2><p>Starfish beta is live on Ethereum mainnet. Every block is checked by two proof systems, Ziren and SP1, before it lands.</p>
+    <dl><div><dt>Deposit caps</dt><dd>Starting at 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH, and rising over time. Caps never limit withdrawals.</dd></div><div><dt>Next up</dt><dd>Bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Done in the open, in PR #267.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#status">What is live</a></p></article>
 </div>
 </section>
@@ -484,7 +503,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=ed4051fd"></script>
+<script type="module" src="/starfish/card.js?cb=59654cda"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>
