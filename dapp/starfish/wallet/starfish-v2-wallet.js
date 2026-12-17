@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=4fbb0f63';
+} from '/starfish/wallet/starfish-v2.js?cb=59b46571';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -882,7 +882,11 @@ function scanWallet(wallet, onDepositIndex) {
   return run;
 }
 async function pendingIncoming(wallet, onDepositIndex) {
-  const { incoming } = await scanWallet(wallet, onDepositIndex);
+  const { incoming } = await scanWallet(wallet, (ok) => {
+    // rows that cannot be read are not "none"
+    try { pendingRows(wallet.shortAddress()); } catch { ok = false; }
+    onDepositIndex?.(ok);
+  });
   const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend')));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));

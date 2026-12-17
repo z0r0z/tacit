@@ -275,6 +275,20 @@ test('wallet: the deposit index counts as checked only when every record is read
   assert.deepEqual(await check({}), [false]);
   assert.deepEqual(await check(null), [false]);
 });
+test('wallet: the page is told through the adapter, and unreadable saved rows are not "none"', async () => {
+  const { v2WalletFactory } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+  const store = globalThis.localStorage = memStorage();
+  height = 0;
+  const a = v2WalletFactory().forRoot(new Uint8Array(32).fill(5)), key = 'tacit-v2-pending:' + await a.shortAddress();
+  const check = async () => { const said = []; await a.pendingIncoming({ onDepositIndex: (ok) => said.push(ok) }); return said; };
+  assert.deepEqual(await check(), [true]);
+  store.setItem(key, '{oops');
+  assert.deepEqual(await check(), [false], 'damaged');
+  store.setItem(key, '[]');
+  assert.deepEqual(await check(), [true]);
+  globalThis.localStorage = { ...store, getItem: () => { throw new Error('blocked'); } };
+  try { assert.deepEqual(await check(), [false], 'blocked'); } finally { globalThis.localStorage = store; }
+});
 
 let failed = 0;
 for (const [name, f] of tests) {
