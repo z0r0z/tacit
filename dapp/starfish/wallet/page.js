@@ -48,7 +48,7 @@ configureV2Wallet({
   getLogs: (filter) => rpc('eth_getLogs', [filter]),
   sendTx,
   waitTx,
-  signErc2612: (p) => evm.signErc2612({ ...p, provider: provider() }),
+  signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
   signTypedData: (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
 });
 
