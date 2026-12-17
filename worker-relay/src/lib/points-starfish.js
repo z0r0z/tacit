@@ -117,7 +117,7 @@ export function attribute({ from, asset, amount, logIndex, refund }, tx, logs, p
   if (p.swapZaps?.includes(caller)) {
     // The swap zap buys the token with its caller's ETH and takes a deposit only with that caller as the refund address, so a refund
     // address that is the signer says the signer called it and paid. `to` is the zap, or the signer's own account (EIP-7702).
-    const ok = (asset === 3 || asset === 4) && lc(refund) === signer && (lc(tx.to) === caller || lc(tx.to) === signer);
+    const ok = (asset === 2 || asset === 3 || asset === 4) && lc(refund) === signer && (lc(tx.to) === caller || lc(tx.to) === signer);
     return ok ? { payer: signer, why: 'swap-zap' } : { payer: null, why: 'swap-zap-contract' };
   }
   if (caller !== lc(p.zap)) return { payer: null, why: 'contract' };

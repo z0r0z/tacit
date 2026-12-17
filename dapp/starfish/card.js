@@ -409,7 +409,7 @@ function paintPct() {
 const zapping = () => S.tab === 'deposit' && S.asset.id === 1 && S.yield;
 const landing = () => (zapping() ? assetOf('wsteth') : S.asset);
 // DAI or wstETH paid for in ETH, offered only once the swap zap's address is configured.
-const canSwap = () => !!V2_CONTRACTS.swapZap && S.tab === 'deposit' && (S.asset.id === 3 || S.asset.id === 4);
+const canSwap = () => S.tab === 'deposit' && (S.asset.id === 2 ? !!V2_CONTRACTS.swapZapTac : !!V2_CONTRACTS.swapZap && (S.asset.id === 3 || S.asset.id === 4));
 const swapping = () => canSwap() && S.payEth;
 const swapKey = () => `${S.asset.id}:${typed()}:${withFee(typed() ?? 0n)}`;
 // Paying with ETH, the typed amount is what lands private, so the fee is bought on top of it.
@@ -426,6 +426,16 @@ function priceSwap() {
     try {
       const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
       const call = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
+      if (S.asset.id === 2) {
+        // TAC is priced by its zap, for each share of the swap that may go to the Tacit AMM
+        const costs = (await Promise.allSettled([0, 5000, 7500].map((bps) => call(V2_CONTRACTS.swapZapTac, `0x9b5be290${word(withFee(typed()) * 10n ** 10n)}${word(bps)}`))))
+          .filter((r) => r.status === 'fulfilled' && /^0x[0-9a-f]{64}$/i.test(r.value)).map((r) => BigInt(r.value)).sort((x, y) => (x < y ? -1 : 1));
+        if (costs[0]) max = costs[0] * 10_100n / 10_000n * 10_100n / 10_000n;
+        if (key !== swapKey()) return;
+        S.swap = { key, max, at: Date.now() };
+        paint();
+        return;
+      }
       const token = (await call(V2_CONTRACTS.chain, `0x${TOKEN_OF}${word(S.asset.id)}`)).slice(-40);
       const out = await call(V2_CONTRACTS.quoter, `0xe7798987${V2_CONTRACTS.swapZap.slice(2).toLowerCase().padStart(64, '0')}${word(1)}${word(0)}${token.padStart(64, '0')}${word(withFee(typed()) * 10n ** 10n)}${word(100)}${word(Math.floor(Date.now() / 1000) + 1800)}`);
       max = BigInt(`0x${out.slice(2 + 6 * 64, 2 + 7 * 64)}`) * 10_100n / 10_000n;

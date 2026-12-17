@@ -309,7 +309,27 @@ function ethWstethData(asset, spent, refund) { return staticCall(SEL.ethWst, [as
 const SWAP_SEL = Object.freeze({ quote: 'e7798987', deposit: 'e6d51f19' }), SWAP_SLIPPAGE_BPS = 100n, SWAP_AGREE_BPS = 200n;
 // What is confirmed leaves the price this much room to rise while the proof is made.
 const swapCeiling = (max) => max * 10_100n / 10_000n;
-const isSwapKind = (asset, kind) => kind === 'eth-swap' && (Number(asset) === 3 || Number(asset) === 4);
+const isSwapKind = (asset, kind) => kind === 'eth-swap' && (Number(asset) === 3 || Number(asset) === 4 || (Number(asset) === 2 && !!configuredContracts().swapZapTac));
+const swapZapFor = (c, asset) => (Number(asset) === 2 ? c.swapZapTac : c.swapZap);
+// TAC has no quoter: the zap prices it itself, for each share of the ETH sent to the Tacit AMM beside the Precision pool.
+const TAC_COST_SEL = '9b5be290', TAC_SPLITS = Object.freeze([0n, 5_000n, 7_500n]);
+async function tacQuote(zap, units) {
+  const best = await Promise.all(TAC_SPLITS.map(async (bps) => {
+    const data = `0x${TAC_COST_SEL}${word(amountBase(units))}${word(bps)}`;
+    const ok = (x) => typeof x === 'string' && /^0x[0-9a-f]{64}$/i.test(x) && BigInt(x) > 0n;
+    let cost = null;
+    if (typeof cfg.readEach !== 'function') {
+      const x = await read(zap, data).catch(() => null);
+      if (ok(x)) cost = BigInt(x);
+    } else {
+      // as for a route: two endpoints must name about the same price
+      const all = (await cfg.readEach(zap, data)).filter(ok).map((x) => BigInt(x)).sort((x, y) => (x < y ? -1 : 1));
+      for (let i = 0; i + 1 < all.length && cost == null; i++) if ((all[i + 1] - all[i]) * 10_000n <= all[i] * SWAP_AGREE_BPS) cost = all[i];
+    }
+    return cost == null ? null : { route: bps ? word(bps) : '', max: cost * (10_000n + SWAP_SLIPPAGE_BPS) / 10_000n };
+  }));
+  return best.filter(Boolean).sort((x, y) => (x.max < y.max ? -1 : 1))[0] || null;
+}
 function decodeSwapQuote(result) {
   const s = strip(result || '');
   if (s.length < 9 * 64) return null;
@@ -334,7 +354,12 @@ function swapVenue(route) {
 }
 async function swapQuote(info, asset, units, deadline) {
   const c = configuredContracts(), token = tokenFor(info, asset);
-  if (!/^0x[0-9a-f]{40}$/i.test(String(c.swapZap || '')) || !token) throw said('Paying with ETH is not available. Nothing was sent.');
+  if (!/^0x[0-9a-f]{40}$/i.test(String(swapZapFor(c, asset) || '')) || !token) throw said('Paying with ETH is not available. Nothing was sent.');
+  if (Number(asset) === 2) {
+    const q = await tacQuote(c.swapZapTac, units);
+    if (!q) throw said('There is no ETH price for this much TAC that two Ethereum nodes agree on right now. Nothing was sent. Try again, try another amount, or pay with TAC.');
+    return q;
+  }
   const data = `0x${SWAP_SEL.quote}${addr(c.swapZap)}${word(1)}${word(0)}${addr(token)}${word(amountBase(units))}${word(SWAP_SLIPPAGE_BPS)}${word(deadline)}`;
   const none = `There is no ETH price for this much ${tokenName(asset)} right now. Nothing was sent. Try another amount, or pay with ${tokenName(asset)}.`;
   if (typeof cfg.readEach !== 'function') {
@@ -977,7 +1002,7 @@ async function deposit(wallet, asset, amount, options = {}) {
     // the route is asked for again after the proof, and is not sent if it could cost more than what was confirmed
     const deadline = BigInt(now() + 1800), q = await swapQuote(info, built.asset, built.value, deadline);
     if (q.max > built.swapMax) throw said(`The ETH price moved while this was proving: it could now cost ${ethText(q.max)} ETH. Nothing was sent. Press again for a fresh quote.`);
-    to = c.swapZap; data = ethSwapData(built.asset, built.spent, built.refund, deadline, q.route); value = q.max;
+    to = swapZapFor(c, built.asset); data = ethSwapData(built.asset, built.spent, built.refund, deadline, q.route); value = q.max;
   } else if (built.asset === 4 && built.kind === 'eth-wsteth') {
     const cost = readWord(await read(c.zap, `0x${SEL.wstethCost}${word(built.value)}`));
     data = ethWstethData(built.asset, built.spent, built.refund); value = cost;

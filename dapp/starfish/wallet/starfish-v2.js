@@ -18,6 +18,8 @@ export const V2_DEPLOYMENTS = Object.freeze({
     zap: '0x0000000000005d6d505cda49ff6c6b2fa23c3632',
     // TacitV2SwapZap (contracts/starfish-swapzap): empty until it is deployed, and while it is empty nothing offers paying with ETH
     swapZap: '0x000000A04402Bf4D29ba783Fd385DFA1c7cFD836',
+    // TacitV2SwapZap2, which buys TAC too: empty until it is deployed, and while it is empty TAC is not offered for ETH (DAI and wstETH stay on swapZap)
+    swapZapTac: '',
     quoter: '0x000000bd2DB80567c23E353ca95a251c573cBf9B',
     boxes: '0x0000000000004a589ba6e2eda4b4f4909bba600c',
     calls: '0x000000000001d6c63b3b5a3013ab50215c407afb',
