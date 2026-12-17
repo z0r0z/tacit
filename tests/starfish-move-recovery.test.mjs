@@ -74,9 +74,11 @@ test('reload during the relay POST retains the deposit until the node reports it
   assert.equal(rows.length, 1);
   assert.equal(rows[0].id, 'abcd');
   assert.equal(rows[0].payload, '0x0102');
-  assert.equal(rows[0].reclaim.refund, refund);
-  assert.equal(rows[0].reclaim.body, '0x' + '04'.repeat(32));
-  assert.equal(rows[0].reclaim.amount, '1000000');
+  // The empty pool starts at par. The default 25 bps margin leaves 997500 shares.
+  assert.deepEqual(rows[0].reclaim, {
+    asset: '2'.padStart(64, '0'), shares: '997500', amount: '1000000',
+    body: '0x' + '04'.repeat(32), refund,
+  });
   status = 'landed';
   assert.deepEqual(await fresh.reconcilePending(wallet), []);
   assert.deepEqual(fresh.pendingRead(short), []);
