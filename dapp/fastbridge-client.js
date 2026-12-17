@@ -2,7 +2,7 @@
 import { makeBitcoinLocker } from './fastbridge-bl.js';
 import { makeHttpCounter } from './fastbridge-http.js';
 import * as X from './adaptor-xswap.js';
-import { feeOf, noWorse, offersLineage } from './fastbridge-price.js';
+import { feeOf, noWorse, offersLineage, offersLong, offersPool } from './fastbridge-price.js';
 
 export { noWorse };
 import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
@@ -55,6 +55,9 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
     const t = {
       claimPub: strip(i.claimPub), btcAsset: strip(i.btcAsset), evmAsset: strip(i.evmAsset), minAmount: big(i.minAmount, 'minimum'), maxAmount: big(i.maxAmount, 'maximum'),
       feeBps: Number(i.feeBps) || 0, flatFee: big(i.flatFee ?? 0, 'flat fee'), csvBlocks: Number(i.csvBlocks), evmWindowSecs: Number(i.evmWindowSecs),
+      lineageBps: Number.isInteger(i.lineageBps) ? i.lineageBps : null,
+      longBps: Number.isInteger(i.longBps) ? i.longBps : null,
+      poolBps: Number.isInteger(i.poolBps) ? i.poolBps : null,
       available: i.available == null ? null : big(i.available, 'capacity'),
     };
     for (const k of ['claimPub', 'btcAsset', 'evmAsset']) if (pinned(k) && pinned(k) !== t[k]) throw new Error(`the provider's ${k === 'claimPub' ? 'key' : 'asset'} is not the one this page expects`);
@@ -87,7 +90,7 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
       if (rate == null) takeUnjudged = true;
       else { const fair = fairTakeAt(rate); highTake = takeSats > TAKE_FLAG * fair; takeAbove = takeSats > TAKE_FAIR * fair; }
     }
-    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}) };
+    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}), ...(opts.long === true && q.long === true ? { long: true } : {}), ...(opts.pool === true && q.pool === true ? { pool: true } : {}) };
   }
 
   const outpointsOf = (ns) => new Set(ns.map((n) => `${n.txid}:${n.vout}`));
@@ -236,14 +239,18 @@ export function makeFastBridgeMarket({ btc, evm, store, seed, pins = {}, policy,
   // it will pay (`maxFeeBps`, a kept want's price: `aboveWant`). Quotes are ranked by what they cost the holder: one with a take above fair or a fee
   // above its word comes after every one without, then the most paid out first.
   // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow (its `lineageBps`): only such providers are asked
-  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false } = {}) {
+  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false, long = false, pool = false } = {}) {
+    if ([lineage, long, pool].filter(Boolean).length > 1) throw new Error('only one TAC history class can be quoted at a time');
     if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
+    if (long) providers = providers.filter((p) => offersLong(p.terms));
+    if (pool) providers = providers.filter((p) => offersPool(p.terms));
+    const opts = { ...(lineage ? { lineage: true } : {}), ...(long ? { long: true } : {}), ...(pool ? { pool: true } : {}) };
     const got = await Promise.all(providers.map(async (provider) => {
       try {
-        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true } : {}), timeoutMs);
+        const q = await withTimeout(clientFor(provider.ref).quote(amount, opts), timeoutMs);
         let aboveTerms = false;
         // (for one asset on both sides the fee is what is not paid out; a provider that lists no terms is judged as before)
-        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
+        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true, long: q.long === true, pool: q.pool === true }); } catch { }
         const aboveWant = Number.isInteger(maxFeeBps) && maxFeeBps >= 0 && q.fee * 10000n > q.btcValue * BigInt(maxFeeBps);
         return { provider, quote: { ...q, aboveTerms, aboveWant } };
       } catch (error) { return { provider, error }; }
@@ -418,6 +425,8 @@ export const termsOf = (i) => ({
   available: i.available == null ? null : BigInt(i.available),
   anyTac: i.anyTac === true,
   lineageBps: i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 && i.lineageBps <= 10000 ? i.lineageBps : null,
+  longBps: i.anyTac !== true && Number.isInteger(i.longBps) && i.longBps > 0 && i.longBps <= 10000 ? i.longBps : null,
+  poolBps: i.anyTac !== true && Number.isInteger(i.poolBps) && i.poolBps > 0 && i.poolBps <= 10000 ? i.poolBps : null,
 });
 
 export function makeLocalStore(prefix, storage = globalThis.localStorage) {

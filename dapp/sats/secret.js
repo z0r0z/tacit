@@ -18,6 +18,8 @@ const MAINNET_POOL_RELAY = globalThis.__TACIT_BTC_POOL_RELAY_MAINNET__ || 'https
 // sees a forwarder and not the person's address with the exit script and the spend. The route loads when first asked for; where it is not named, or cannot load, the call is a plain fetch.
 let btcPoolRoute = null;
 const relayRouted = async (url, init) => {
+  const testFetch = globalThis.__TACIT_BTC_POOL_RELAY_FETCH__;
+  if (typeof testFetch === 'function') return testFetch(url, init);
   let f = null;
   try { f = await (btcPoolRoute ||= import('/private-route.js?cb=f402d43a').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
   if (!f && String(init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('the private route did not load, so nothing was sent: try again');

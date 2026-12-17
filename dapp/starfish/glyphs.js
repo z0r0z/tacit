@@ -238,4 +238,3 @@ function tick() {
 }
 if (tracker) { tracker.addEventListener('sf-view', sync); sync(); }
 if (strip) setInterval(tick, 1000);
-

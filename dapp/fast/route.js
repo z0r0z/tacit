@@ -20,7 +20,7 @@
 //   fr.run(onChange)        -> stop(): the steps taken while the page is open
 
 import { fmtTac, highFee, highTake, lineageText, timelockText } from './fmt.js';
-import { noWorse, offersLineage } from '../fastbridge-price.js';
+import { noWorse, offersLineage, offersLong, offersPool } from '../fastbridge-price.js';
 import { sweepRoom } from './sweep.js';
 
 // What a provider takes now: its most, or less when it says so.
@@ -77,24 +77,48 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
     const s = await open();
     if (typeof s.cost !== 'function') return o;
     const only = [{ txid: note.txid, vout: note.vout }];
+    const refusedClasses = new Set();
+
     for (let i = 0; i < o.quotes.length; i++) {
-      const x = o.quotes[i], led = { ...o, quotes: o.quotes.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
-      try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
-      catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
-    }
-    // every provider asked turned the history away: those that name a price for it (`lineageBps`) are asked for that, and the note goes to one of them
-    const u = BigInt(o.quote.btcValue), priced = others(await providers()).filter((p) => offersLineage(p.terms) && takes(p.terms, u));
-    if (priced.length) {
-      let r = null;
-      try { r = await s.quoteAll(priced, u, { lineage: true }); } catch { /* the refusal stands */ }
-      const fair = r ? r.quotes.filter((x) => !highFee(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
-      for (let i = 0; i < fair.length; i++) {
-        const x = fair[i], led = { ...o, lineage: true, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
-        try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
-        catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
+      const x = o.quotes[i];
+      const led = { ...o, quotes: o.quotes.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
+      try {
+        return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) };
+      } catch (e) {
+        if (e && ['lineage', 'long', 'pool'].includes(e.code)) {
+          refusedClasses.add(e.code);
+          continue;
+        }
+        return { ...led, cost: null };
       }
     }
-    return { ok: false, why: 'lineage', min: o.min, max: o.max };
+
+    if (refusedClasses.size === 1) {
+      const historyClass = [...refusedClasses][0];
+      const offers = historyClass === 'long' ? offersLong : historyClass === 'pool' ? offersPool : offersLineage;
+      const option = historyClass === 'long' ? { long: true } : historyClass === 'pool' ? { pool: true } : { lineage: true };
+      const u = BigInt(o.quote.btcValue);
+      const priced = others(await providers()).filter((p) => offers(p.terms) && takes(p.terms, u));
+
+      if (priced.length) {
+        let r = null;
+        try { r = await s.quoteAll(priced, u, option); } catch { /* the refusal stands */ }
+        const fair = r ? r.quotes.filter((x) => !highFee(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
+
+        for (let i = 0; i < fair.length; i++) {
+          const x = fair[i];
+          const led = { ...o, [historyClass]: true, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
+          try {
+            return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) };
+          } catch (e) {
+            if (!e || !['lineage', 'long', 'pool'].includes(e.code)) return { ...led, cost: null };
+          }
+        }
+      }
+    }
+
+    const why = refusedClasses.size > 1 ? 'mixed' : [...refusedClasses][0] || 'lineage';
+    return { ok: false, why, min: o.min, max: o.max };
   }
   // Only quotes no worse than the one the holder confirmed are started: a re-quote or another provider that asks more needs another press.
   async function start(o, note, confirmed = o) {
@@ -131,7 +155,9 @@ export function shown(o) {
     out: fmtTac(q.evmAmount), go: 'Bridge fast', fast: true, warn: !!(c && c.short), line: c && c.short ? shortText(c) : '',
     rc: [['Arrives', `${fmtTac(q.evmAmount)} private TAC on Ethereum`], ['Provider fee', `${fmtTac(q.fee)} TAC (${pct(q.fee, q.btcValue)})`, '', (o.provider && o.provider.name) || ''],
       ['Bitcoin fee', c && c.total ? `≈ ${sats(c.total)}` : 'in sats', '', c && c.take ? `${sats(c.take)} of it is the provider’s take${c.takeInLock ? ', and it comes back to you if the bridge does not go through' : ', and the provider keeps it if the bridge does not go through'}` : ''],
-      ...(q.lineage ? [['Why more', 'this TAC came out of the shielded pool: the provider takes it for a higher fee', 'warn']] : []),
+      ...(q.lineage ? [['Why more', 'this TAC has history the provider takes for a higher fee', 'warn']] : []),
+      ...(q.long ? [['Why more', 'this TAC has a long transfer history: the provider takes it for a higher fee', 'warn']] : []),
+      ...(q.pool ? [['Why more', 'this TAC came out of the shielded pool: the provider takes it for a higher fee', 'warn']] : []),
       ['Time', `about ${o.minutes} minutes`], ['If it stalls', `the lock returns to your address after ${timelockText(q.csvBlocks)}`]],
   };
 }
@@ -141,7 +167,10 @@ export function whyRow(o) {
   if (!o || o.ok || o.why === 'none' || o.why === 'error') return null;
   const size = o.min != null && o.max != null && BigInt(o.max) >= BigInt(o.min) ? `providers take ${fmtTac(o.min)} to ${fmtTac(o.max)} TAC now` : 'the providers have no room right now';
   return ['Fast bridge', o.why === 'size' ? (o.split ? 'no one provider takes this much at once; the fast page can try splitting it across several' : size) : o.why === 'dear' ? 'the providers’ fee is over 5% at this size; the fast page can still bridge it'
-    : o.why === 'lineage' ? 'the providers online do not take this note’s history' : 'the providers did not answer'];
+    : o.why === 'lineage' ? 'the providers online do not take this note’s history'
+    : o.why === 'long' ? 'the providers online do not take TAC with this long transfer history'
+    : o.why === 'pool' ? 'the providers online do not take TAC from the shielded pool'
+    : o.why === 'mixed' ? 'the providers online do not take these history types' : 'the providers did not answer'];
 }
 
 // the first press of the bridge: what it does, what it costs and what happens if the provider stops
@@ -156,6 +185,9 @@ export function failMessage(e) {
   return x ? shortText({ need: Number(x[1]), have: Number(x[2]) })
     : e && e.code === 'lineage' ? lineageText(e)
     : e && e.code === 'lineage_unread' ? 'Could not read this TAC’s history just now, so nothing was locked. Try again.'
+    : e && e.code === 'long' ? 'This TAC has a long transfer history that this provider does not take at its regular fee. Nothing was locked.'
+    : e && e.code === 'pool' ? 'This TAC came out of the shielded pool, which this provider does not take at its regular fee. Nothing was locked.'
+    : e && e.code === 'mixed' ? 'This TAC has multiple history types that the provider does not take. Nothing was locked; try a different amount or provider.'
     : /already part of a swap/.test(m) ? 'This note is already in a bridge.'
     : /cannot hold that amount|cannot take/.test(m) ? 'The provider cannot take that amount right now. Use the regular bridge, or try again.'
     : m.slice(0, 200) || 'Something went wrong. Try again.';

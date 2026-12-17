@@ -130,7 +130,7 @@ await check('a transaction too large for the road skips it and asks with that sa
   assert.equal(await yes(big), null);
   assert.deepEqual(opened, []);
   // one that fits is tried on the road (here it is down, so it is the ordinary question about the API)
-  const fits = []; 
+  const fits = [];
   const small = esploraBroadcaster({ ask: (t) => { fits.push(t); return false; }, fetchImpl: async () => new Response('x') });
   await assert.rejects(small(edge), (e) => e.message === API_DIRECT_NO);
   assert.match(fits[0], /not answering/);

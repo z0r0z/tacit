@@ -28,7 +28,7 @@ import { recordExpiration } from '../fulfiller/watchtower-core.mjs';
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 globalThis.window = dom.window; globalThis.document = dom.window.document;
 globalThis.localStorage = dom.window.localStorage; globalThis.location = dom.window.location;
-globalThis.navigator = dom.window.navigator; globalThis.__TACIT_NO_INIT__ = true;
+Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true, writable: true }); globalThis.__TACIT_NO_INIT__ = true;
 globalThis.prompt = () => null; globalThis.alert = () => {}; globalThis.confirm = () => true;
 globalThis.localStorage.setItem('tacit-network-v1', 'signet');
 

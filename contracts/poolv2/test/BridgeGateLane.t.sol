@@ -28,7 +28,7 @@ contract BridgeGateLaneTest is BridgeGateTest {
         vm.roll(block.number + gate.MAX_LANE_STALE() + 1);
         ShieldedPoolV2.Transaction memory t = _tx(ETH, 11, 1e8, DEST);
         vm.prank(alice);
-        vm.expectRevert(BridgeGate.LaneStale.selector); 
+        vm.expectRevert(BridgeGate.LaneStale.selector);
         gate.crossOut(t);
     }
 }
