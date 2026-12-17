@@ -123,6 +123,14 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-acts ol li[data-done] { color: var(--mute); }
 .sfc-acts ol li[aria-current] { color: var(--ink); }
 .sfc-acts > li[data-state="landed"] ol li:last-child { color: var(--kem); }
+.sfc-acts div.sfc-prog { display: block; margin: 8px 0 0; }
+.sfc-prog b { display: block; height: 4px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--kem) 14%, transparent); }
+.sfc-prog i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, color-mix(in srgb, var(--kem) 55%, transparent), var(--kem)); transform-origin: left; transform: scaleX(.04); transition: transform 1s linear; }
+.sfc-prog[data-done] i { transform: none; }
+.sfc-acts .sfc-prog p { display: flex; justify-content: space-between; gap: 8px; margin: 6px 0 0; font-size: 11px; }
+.sfc-prog em { font-style: normal; font-variant-numeric: tabular-nums; }
+.sfc-prog[data-done] span { color: var(--kem); }
+@media (prefers-reduced-motion: reduce) { .sfc-prog i { transition: none; } }
 .sfc-acts p { margin: 5px 0 0; font-size: 11.5px; color: var(--mute); }
 .sfc-acts p a { color: var(--ink); text-underline-offset: 3px; }
 .sfc-bal svg { width: 18px; height: 18px; flex: none; }
@@ -438,7 +446,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=f3a78904"></script>
+<script type="module" src="/starfish/card.js?cb=6054eedf"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>
