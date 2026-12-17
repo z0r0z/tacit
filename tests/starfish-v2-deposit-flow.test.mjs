@@ -280,4 +280,64 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
 }
 
+
+// Exercise the main card's real host functions with a fake injected provider.
+{
+  const { runInNewContext } = await import('node:vm');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const slice = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
+  const prompts = [];
+  let injected;
+  const ctx = {
+    S: { address: OWNER, fee: { assets: [{ asset: 1 }] } }, provider: () => injected,
+    formatValue: String, feeShown: () => 100n, landing: () => ({ id: 1 }),
+    confirm: text => { prompts.push(text); return false; },
+  };
+  const confirm = runInNewContext(slice('function confirmSpend(', 'async function ethToWsteth') + '; confirmSpend', ctx);
+  for (const kind of ['deposit', 'complete-box']) {
+    const info = { kind, amount: '1000', fee: '100', asset: 'ETH' };
+    assert.equal(confirm(info), true);
+    assert.equal(confirm({ ...info, uncertain: { amount: '500' } }), false);
+    assert.match(prompts.at(-1), /500 ETH deposit may have been sent/);
+  }
+  assert.equal(prompts.length, 2);
+  const host = runInNewContext('({' + slice('sendTx: async (', '// the wallet takes') + '})', ctx);
+  T.configure({ sendTx: host.sendTx });
+  for (const failAt of ['disconnected', 'wallet_switchEthereumChain', 'eth_sendTransaction']) {
+    reset();
+    const methods = [];
+    injected = failAt === 'disconnected' ? null : { request: async ({ method }) => {
+      methods.push(method);
+      if (method === failAt) throw new Error('offline');
+      if (method === 'eth_chainId') return '0x2';
+    } };
+    if (failAt !== 'eth_sendTransaction') {
+      await assert.rejects(run(300_000n), e => e.dropped && /Nothing was sent/.test(e.message));
+      assert.ok(!methods.includes('eth_sendTransaction'));
+      assert.deepEqual(T.pendingRead(SHORT), []);
+      continue;
+    }
+    await assert.rejects(run(300_000n), /may have been sent/);
+    assert.equal(methods.at(-1), 'eth_sendTransaction');
+    const [lost] = T.pendingRead(SHORT);
+    assert.equal(lost.uncertain, true);
+    receipts = [{ status: 'refused', error: 'expired' }];
+    assert.deepEqual(await T.reconcilePending(wallet), [lost]);
+    T.reviewDeposit(wallet, ID);
+    const [reviewed] = await T.reconcilePending(wallet);
+    assert.equal(reviewed.reviewed, true);
+    assert.equal(reviewed.uncertain, true);
+    assert.deepEqual(reviewed.reclaim, lost.reclaim);
+    let repeat;
+    await assert.rejects(run(300_000n, { confirm: info => { repeat = info; return false; } }), /Cancelled/);
+    assert.equal(repeat.uncertain, undefined);
+    assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
+    T.configure({ sendTx: async tx => { sent.push(tx); return '0x' + 'ef'.repeat(32); } });
+    await T.reclaim(wallet, ID);
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].data.startsWith('0x1daa57fb' + word(1)));
+    assert.ok(sent[0].data.endsWith(OWNER.slice(2)));
+    assert.deepEqual(T.pendingRead(SHORT), [reviewed], 'submission alone does not prove a refund');
+  }
+}
 console.log('starfish v2 deposit flow: ok');

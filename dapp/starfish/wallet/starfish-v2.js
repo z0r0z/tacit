@@ -254,6 +254,14 @@ function depositWarning(row, symbol) {
 const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
 const EFFECTS = 'The node found matching activity on Ethereum. It could not confirm the exact submission.';
 
+function depositRecovery(row) {
+  const id = esc(row.id), asset = V2_ASSETS.find(a => a.id === row.asset)?.symbol || '';
+  const label = esc(`${formatValue(row.amount)} ${asset} · ${new Date(row.acceptedAt).toLocaleString()}`);
+  const review = row.reviewed ? '' : `<button type="button" class="v2-link" data-v2-review-deposit="${id}">Dismiss warning after checking wallet</button>`;
+  const reclaim = row.reclaim ? `<p>Check Ethereum first. If the deposit is still pending on chain, you can usually reclaim it after seven days from the Ethereum deposit. The contract checks eligibility. A transaction costs gas.</p><button type="button" class="v2-link v2-reclaim" data-v2-reclaim="${id}">Reclaim my deposit</button>` : '';
+  return `<details${row.reviewed ? '' : ' open'}><summary>Deposit recovery · ${label}</summary>${reclaim}${review}</details>`;
+}
+
 function progressPanel(label, progress) {
   if (!progress) return '';
   if (progress.stage === 'uncertain') {
@@ -372,7 +380,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
-        const next = current || (!ui.busy && ui.pending[0]);
+        const active = x => x && !(x.uncertain && x.reviewed);
+        const next = active(current) ? current : !ui.busy && ui.pending.find(active);
+        if (current?.reviewed && current.uncertain && !ui.busy && ui.progress.stage === 'uncertain') {
+          ui.progress = null;
+          ui.status = '';
+        }
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
           if (next.uncertain) {
             ui.progress = { ...next, stage: 'uncertain' };
@@ -455,7 +468,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
       : !hasRoot() ? (resignable() ? '<p class="v2-note">Your Starfish account opens with one signature of its own message in your wallet. This page does not keep the Starfish key between visits. <button type="button" class="v2-link" data-v2-resign>Sign to open</button></p>' : `<p class="v2-note">${esc(NO_ROOT)}</p>`)
       : binding() ? '' : '<p class="v2-note">Your Starfish wallet will build and prove this on your device once it is loaded.</p>';
-    const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '';
+    const recoveries = ui.pending.filter(row => row.uncertain);
+    if (ui.progress?.stage === 'uncertain' && !recoveries.some(row => row.id === ui.progress.id)) recoveries.push(ui.progress);
+    const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '')
+      + recoveries.map(depositRecovery).join('');
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
@@ -600,8 +616,22 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
     finally { ui.busy = false; render(); }
   };
-  const reclaimPending = async () => {
-    const p = ui.progress, w = binding();
+  const reviewDeposit = async id => {
+    const w = binding();
+    if (ui.busy || !w?.reviewDeposit || !globalThis.confirm?.('Have you verified in your Ethereum wallet that this deposit was never sent, failed, or was refunded? This stops repeat warnings for this deposit. Recovery details stay saved.')) return;
+    ui.busy = true;
+    try {
+      await w.reviewDeposit(id);
+      ui.pending = ui.pending.filter(x => x.id !== id);
+      if (ui.progress?.id === id) ui.progress = null;
+      ui.status = 'info:Warning dismissed. Recovery details saved.';
+      ui.readAt = 0;
+    } catch (e) { ui.status = 'error:' + e.message; }
+    finally { ui.busy = false; render(); }
+  };
+  const reclaimPending = async id => {
+    if (ui.busy) return;
+    const p = id ? { id } : ui.progress, w = binding();
     if (!p?.id || !w?.reclaim) return setStatus('No deposit record to reclaim.', true);
     ui.busy = true; ui.status = 'info:Reclaiming the deposit on Ethereum…'; render();
     try { const r = await w.reclaim(p.id); ui.status = `info:Reclaim sent${r?.txHash ? ` (${String(r.txHash).slice(0, 12)}…)` : ''}. It goes back to your refund address once the contract allows it.`; }
@@ -609,7 +639,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     finally { ui.busy = false; render(); }
   };
   const onClick = (e) => {
-    if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
+    const review = e.target.closest?.('[data-v2-review-deposit]');
+    if (review) { reviewDeposit(review.dataset.v2ReviewDeposit); return; }
+    const reclaim = e.target.closest?.('[data-v2-reclaim]');
+    if (reclaim) { reclaimPending(reclaim.dataset?.v2Reclaim); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }

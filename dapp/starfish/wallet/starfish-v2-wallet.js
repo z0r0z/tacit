@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=3867576b';
+} from '/starfish/wallet/starfish-v2.js?cb=7a07e240';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -796,7 +796,7 @@ function checkTypedAddress(raw) {
 }
 // What the user is shown before anything is proven or sent: the amount, the node's fee, and where it goes. `options.confirm` answers.
 function uncertainDeposit(wallet, asset) {
-  const row = pendingRead(wallet.shortAddress()).findLast(r => r.uncertain && r.asset === Number(asset));
+  const row = pendingRead(wallet.shortAddress()).findLast(r => r.uncertain && !r.reviewed && r.asset === Number(asset));
   return row && { amount: row.amount, acceptedAt: row.acceptedAt };
 }
 async function confirmSpend(options, info) {
@@ -981,6 +981,16 @@ async function send(wallet, asset, amount, recipient, options = {}) {
 }
 const spent_shares = (spent) => spent.depositShares();
 // A deposit no block took in goes back to its refund address (the contract's `reclaim`, anyone may call it once it is allowed).
+// Acknowledging an outcome quiets the warning only. Keep the exact-match
+// requirement, no-repost rule and reclaim bytes even after manual review.
+function reviewDeposit(wallet, id) {
+  const short = wallet.shortAddress();
+  const rows = pendingRows(short);
+  const row = rows.find(x => x.id === id && x.uncertain);
+  if (!row) throw new Error('Refresh to check this deposit again.');
+  row.reviewed = true;
+  if (!pendingWrite(short, rows)) throw new Error('Could not save this review. Check browser storage.');
+}
 async function reclaim(wallet, id) {
   const row = pendingRead(wallet.shortAddress()).find((x) => String(x.id) === String(id));
   if (!row?.reclaim) throw new Error('No deposit record to reclaim.');
@@ -1446,6 +1456,7 @@ function adapter(root) {
     executeIntent: async (intent) => executeIntent(intent),
     refundIntent: async (intent, token) => refundIntent(intent, token),
     intents: async () => intentsRead((await use()).shortAddress()),
+    reviewDeposit: async (id) => reviewDeposit(await use(), id),
     reclaim: async (id) => reclaim(await use(), id),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
@@ -1464,7 +1475,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { reviewDeposit, reclaim, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

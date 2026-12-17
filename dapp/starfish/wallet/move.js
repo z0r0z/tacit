@@ -1,6 +1,6 @@
 // "Move to Starfish beta": TAC leaves the Tacit chain by an ordinary withdrawal to this wallet's own beta deposit box, and the box is completed
 // into a Starfish note with one confirmation. Nothing here uses the Tacit chain's migrate operation or a move between Starfish deployments.
-import { confirmV2Spend } from '/starfish/wallet/starfish-v2.js?cb=3867576b';
+import { confirmV2Spend } from '/starfish/wallet/starfish-v2.js?cb=7a07e240';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
 const TAC = 2, UNIT = 10n ** 10n;
 const M = { box: null, index: null, held: 0n, room: null, busy: false, at: null };

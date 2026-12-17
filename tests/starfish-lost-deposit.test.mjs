@@ -16,7 +16,7 @@ function mount(options = {}, { nodeUp = true } = {}) {
   const root = { innerHTML: '', querySelector: () => null, addEventListener: (t, f) => { if (t === 'click') handler = f; } };
   const ui = createV2Ui(options);
   ui.render({ root });
-  const press = (attr) => handler({ target: { closest: (sel) => (sel === `[${attr}]` ? {} : null) } });
+  const press = (attr, dataset = {}) => handler({ target: { closest: (sel) => (sel === `[${attr}]` ? { dataset } : null) } });
   const goDisabled = () => /data-v2-go\s+disabled/.test(root.innerHTML);
   return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
 }
@@ -57,4 +57,33 @@ function mount(options = {}, { nodeUp = true } = {}) {
   await cold.ui.refresh();
   assert.match(cold.html(), /Final on Ethereum in block 7/, 'already landed when the tab reopens');
   cold.end();
+}
+
+// Recovery remains reachable for a second deposit even when another card is active.
+{
+  const rows = ['first', 'second'].map(id => ({ id, asset: 1, kind: 'deposit', amount: '300000', acceptedAt: 1, uncertain: true, reclaim: {}, status: 'refused' }));
+  const reclaimed = [];
+  const binding = {
+    pending: async () => rows.map(r => ({ ...r })),
+    reclaim: async id => { reclaimed.push(id); return {}; },
+    reviewDeposit: async id => { rows.find(r => r.id === id).reviewed = true; },
+  };
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  await m.ui.refresh();
+  assert.match(m.html(), /seven days/);
+  assert.match(m.html(), /data-v2-reclaim="second"/);
+  assert.doesNotMatch(m.html(), /Send it yourself/);
+  m.press('data-v2-reclaim', { v2Reclaim: 'second' }); await tick();
+  assert.deepEqual(reclaimed, ['second']);
+  globalThis.confirm = () => false;
+  m.press('data-v2-review-deposit', { v2ReviewDeposit: 'first' }); await tick();
+  assert.ok(!rows[0].reviewed);
+  globalThis.confirm = () => true;
+  m.press('data-v2-review-deposit', { v2ReviewDeposit: 'first' }); await tick();
+  delete globalThis.confirm;
+  assert.equal(rows[0].reviewed, true);
+  assert.match(m.html(), /data-v2-reclaim="first"/);
+  assert.doesNotMatch(m.html(), /data-v2-review-deposit="first"/);
+  assert.match(m.html(), /data-v2-review-deposit="second"/);
+  m.end();
 }

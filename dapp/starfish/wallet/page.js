@@ -3,9 +3,9 @@
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=e6d77774';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=3867576b';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=07e58279';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=7a07e240';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=6f2883e1';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +21,8 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 
 const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
 const S = { key: null, address: null, provider: null };
+// With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
+const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 async function sendTx({ to, data, value = 0n, onWalletPhase }) {
@@ -55,7 +57,7 @@ configureV2Wallet({
 });
 
 async function open({ signal, onStep } = {}) {
-  const root = await evm.deriveV2Root({ expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
+  const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
   S.key = { mode: 'eth', v2Root: root };
@@ -63,7 +65,7 @@ async function open({ signal, onStep } = {}) {
 async function connect() {
   say('');
   try {
-    S.address = String(await evm.connect().then((x) => x?.address || x)).toLowerCase();
+    S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
     S.key = { mode: 'eth' };
@@ -87,7 +89,7 @@ function paint() {
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=821638af')).then((m) => m.paintMove($('move'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=ed9b8593')).then((m) => m.paintMove($('move'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, sendTx, waitTx, say,
     }));

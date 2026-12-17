@@ -1,9 +1,9 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=e6d77774';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=3867576b';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=7a07e240';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -26,7 +26,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=07e58279'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=6f2883e1'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -45,11 +45,14 @@ function load() {
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
       getLogs: (filter) => rpc('eth_getLogs', [filter]),
       txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
-      sendTx: async ({ to, data, value = 0n }) => {
+      sendTx: async ({ to, data, value = 0n, onWalletPhase }) => {
+        onWalletPhase?.('prepare');
         const p = provider();
         if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
         if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-        return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+        const tx = { from: S.address, to, data, value: '0x' + BigInt(value).toString(16) };
+        onWalletPhase?.('submit');
+        return p.request({ method: 'eth_sendTransaction', params: [tx] });
       },
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
       signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
@@ -58,16 +61,18 @@ function load() {
     return { evm, read, rpc, factory: wm.default };
   }).catch((e) => { lib = null; throw e; }));
 }
+// With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
+const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
 const wallet = () => (S.root ? globalThis.__tacitV2Wallet.forRoot(S.root) : null);
 
 async function connect() {
   const { evm } = await load();
   if (!S.address) {
-    const c = await evm.connect();
+    const c = await evm.connect({ pick });
     S.address = '0x' + String(c.address).replace(/^0x/, '').toLowerCase();
   }
   say('Sign the Starfish wallet message in your wallet.');
-  const root = await evm.deriveV2Root({ expect: S.address });
+  const root = await evm.deriveV2Root({ pick, expect: S.address });
   S.provider = evm.provider();
   S.root = root;
   say('');
@@ -275,14 +280,18 @@ function paint() {
 // What the wallet asks before it proves anything. A deposit at the fee the line showed needs no second question; DAI's permit, a send and a withdrawal do.
 function confirmSpend(info) {
   const v = (units) => `${formatValue(BigInt(units))} ${info.asset}`;
-  if ((info.kind === 'deposit' || info.kind === 'complete-box') && !info.note) {
+  if ((info.kind === 'deposit' || info.kind === 'complete-box') && !info.note && !info.uncertain) {
     const shown = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === landing().id), 'deposit');
     if (shown != null && BigInt(info.fee) <= shown + shown / 10n + 1n) return true;
   }
-  const lines = [info.kind === 'deposit' ? `Deposit ${v(info.amount)}` : info.exit ? `Withdraw ${v(info.amount)} to Ethereum` : `Send ${v(info.amount)} privately`];
+  const lines = [info.kind === 'complete-box' ? `Complete deposit box for ${v(info.amount)}` : info.kind === 'deposit' ? `Deposit ${v(info.amount)}` : info.exit ? `Withdraw ${v(info.amount)} to Ethereum` : `Send ${v(info.amount)} privately`];
   if (info.exit && info.exitProceeds != null) lines.push(`They receive ${v(info.exitProceeds)}, less the 0.1% exit fee and rounding.`);
   lines.push(`Fee: ${v(info.fee)}`);
   if (info.recipient) lines.push(`To: ${info.recipient}`);
+  if (info.uncertain) {
+    if (typeof globalThis.confirm !== 'function') return false;
+    lines.push('', `Your earlier ${v(info.uncertain.amount)} deposit may have been sent. Check your wallet activity before continuing. This creates a separate deposit.`);
+  }
   if (info.note) lines.push('', info.note);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
@@ -339,7 +348,7 @@ async function go() {
     balances();
   } catch (e) {
     if (mine !== flow) return;
-    say(e?.code === 4001 || e?.code === 'ACTION_REJECTED' ? 'Cancelled. Nothing was sent.' : e?.message || String(e), { bad: true });
+    say(e?.code === 4001 || e?.code === 'ACTION_REJECTED' ? 'Cancelled. Nothing was sent.' : e?.message || String(e), { bad: true, wallet: Boolean(e?.uncertain) });
   } finally { free(); }
 }
 
