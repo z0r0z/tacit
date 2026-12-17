@@ -52,7 +52,7 @@ configureV2Wallet({
     // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
     const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
     const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-    const node = jsonRpc(['https://rpc.mevblocker.io']), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+    const node = jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], undefined, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
     for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
     return (await Promise.all(asks)).flat();
   },

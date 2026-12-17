@@ -48,7 +48,7 @@ function load() {
         // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
         const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
         const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-        const node = jr.jsonRpc(['https://rpc.mevblocker.io']), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+        const node = jr.jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], undefined, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
         for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
         return (await Promise.all(asks)).flat();
       },
@@ -124,6 +124,8 @@ function cheer() {
 let flow = 0;   // a press owns the status line until the next one
 
 let reading = false, again = false, readAt = 0;
+let readFails = 0;
+const READ_TROUBLE = 'Having trouble reading your balance right now. Your funds are safe, and this keeps retrying.';
 async function balances() {
   const w = wallet();
   if (!w) return;
@@ -132,7 +134,18 @@ async function balances() {
   try {
     const v = await w.view();
     if (w === wallet()) { S.view = v; S.balances = v.balances; }
-  } catch { /* the next tick reads again; a dash stays until then */ }
+    if (readFails >= 3 && $('sfc-card-note-read')) $('sfc-card-note-read').remove();
+    readFails = 0;
+  } catch {
+    // the next tick reads again; after a few misses in a row the card says so
+    if (++readFails === 3 && !$('sfc-card-note-read')) {
+      const p = document.createElement('p');
+      p.id = 'sfc-card-note-read'; p.setAttribute('role', 'status');
+      p.style.cssText = 'margin:10px 0 0;font-size:12px;text-align:center;color:var(--mute)';
+      p.textContent = READ_TROUBLE;
+      $('sfc-bal').after(p);
+    }
+  }
   finally {
     reading = false; readAt = Date.now(); paint();
     if (again) { again = false; balances(); }
