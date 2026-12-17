@@ -209,6 +209,7 @@
   const SEC = {
     "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.", [
       ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
+      ["orders", "Orders", "/trade/tac/orders/", "Fixed prices, falling prices and private offers for TAC, drawn against the pool price. Take the best price across them."],
       ["shield", "Shield", "/#/tac/shield", "Make your TAC private, or take it back out. ↕ flips to unshield."],
       ["stake", "Stake", "/tac/?v=stake&in=tac#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."],
       ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
@@ -237,7 +238,7 @@
   };
   // the More page's line for each page of the menu
   const ABOUT = { '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
-    '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
+    '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/starfish/': 'Tacit V2: private DeFi on Ethereum that earns, and its live tracker', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
     '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin', '/govern/': 'TAC holders signal on proposals, voting from Bitcoin or Ethereum', '/crowd/': 'everyone building and backing Tacit' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',

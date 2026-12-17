@@ -23,9 +23,9 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /govern/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/govern/app.js?cb=f2225aea">
-<link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
-<link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
+<link rel="modulepreload" href="/govern/app.js?cb=e2529710">
+<link rel="modulepreload" href="/trade/connect.js?cb=c15e8f94">
+<link rel="modulepreload" href="/walletconnect.js?cb=ee561a77">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/deposit-pause.js">
@@ -40,17 +40,17 @@
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/key.js?cb=362e21c4">
+<link rel="modulepreload" href="/trade/key.js?cb=62b8c1b9">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/tacit-chain-root.js">
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
-<link rel="modulepreload" href="/evm-wallet.js?cb=997f4b15">
+<link rel="modulepreload" href="/evm-wallet.js?cb=cd64dca0">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/trade/sign-in.js?cb=36c51eb5">
 <link rel="modulepreload" href="/sign-wait.js?cb=ab42ced1">
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
-<link rel="modulepreload" href="/trade/btc-session.js?cb=cfb6f4bb">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=6dcd18e0">
 <link rel="modulepreload" href="/evm-account.js">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/govern/message.js?cb=a81f3d7c">
@@ -58,6 +58,9 @@
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/gov-open.js?cb=d0a8b85f">
 <link rel="modulepreload" href="/wei-names.js?cb=5c01b5fc">
+<link rel="modulepreload" href="/relay-route.js?cb=e3d34f54">
+<link rel="modulepreload" href="/private-route.js?cb=4113b150">
+<link rel="modulepreload" href="/evm-pool-relays.js">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -649,11 +652,10 @@ canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%
 :where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
 
 /* the footer: where it is said to be, then the places outside the app. In a wide footer the protocol's own (paper, build, security, source, contract, stats) are words and the
-   places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
-   phone before they would run off the page) */
+   places that have a mark of their own are that mark. On a phone the label sits above a centered row of social links. */
 footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
 footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
-footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
+footer.sf nav { display: flex; align-items: center; max-width: 100%; margin-inline-start: auto; }
 footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
 footer.sf nav a:active { transform: scale(.92); }
 footer.sf svg { width: 18px; height: 18px; }
@@ -667,10 +669,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 }
 @media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
 @media (max-width: 539px) {
+  footer.sf { flex-direction: column; row-gap: 4px; text-align: center; }
+  footer.sf nav { width: 100%; justify-content: center; margin-inline-start: 0; }
   footer.sf nav a:not([data-foot-mobile]) { display: none; }
   footer.sf nav a { flex: 0 0 44px; min-height: 44px; }
 }
-@media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
 
 /* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */
 .sf-x { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-top: 48px; color: var(--mute); font: 400 12px/1.4 var(--mono); }
@@ -714,7 +717,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=8bc01e7b" defer></script>
+<script src="/chrome.js?cb=6480c283" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -748,8 +751,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <p class="smg">Yours</p>
             <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
             <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
+            <a href="/starfish/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg>Starfish</a>
             <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
             <p class="smg">Make</p>
+            <a href="/trade/tac/orders/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c5.5 0 7.5 2.6 9.5 6.5s4 6.5 8.5 6.5"/><path d="M3 12h3M9 12h3M15 12h3"/></svg>TAC orders</a>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
@@ -759,6 +764,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
             <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
+            <a href="/pq/#qday"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path fill-rule="evenodd" d="M6 3h2v2H6zM16 3h2v2h-2zM8 5h2v2H8zM14 5h2v2h-2zM6 7h12v2H6zM4 9h16v6H4zM8 11v2h2v-2zM14 11v2h2v-2zM2 11h2v6H2zM20 11h2v6h-2zM6 15h2v4H6zM16 15h2v4h-2zM8 19h3v2H8zM13 19h3v2h-3z"/></svg>Q-Day</a>
             </div>
           </details>
         </nav>
@@ -769,7 +775,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-also data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price">Price</a><a href="/#/tac/shield" data-v="shield">Shield</a><a href="/tac/?v=stake&amp;in=tac#private" data-v="stake">Stake</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/tac/?v=notes&amp;in=tac#bridge" data-v="notes">Manage</a><a href="/govern/?in=tac" data-v="vote" aria-current="page">Vote</a></nav><p class="sh-n">Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing.</p></div>
+    <div class="sh" id="sec-head" data-also data-of="tac"><h1 tabindex="-1">$TAC</h1><p>Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.</p><nav class="sh-t" aria-label="$TAC"><i class="sh-i" aria-hidden="true"></i><a href="/trade/tac/" data-v="price">Price</a><a href="/trade/tac/orders/" data-v="orders">Orders</a><a href="/#/tac/shield" data-v="shield">Shield</a><a href="/tac/?v=stake&amp;in=tac#private" data-v="stake">Stake</a><a href="/#/tac/bridge" data-v="bridge">Bridge</a><a href="/fast/?in=tac" data-v="fast">Fast bridge</a><a href="/tac/?v=notes&amp;in=tac#bridge" data-v="notes">Manage</a><a href="/govern/?in=tac" data-v="vote" aria-current="page">Vote</a></nav><p class="sh-n">Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing.</p></div>
     <!-- chrome:sec:end -->
     <section class="hero" aria-labelledby="h">
       <h1 id="h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span>tacit <em>gov</em></span></h1>
@@ -806,6 +812,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/govern/app.js?cb=f2225aea"></script>
+<script type="module" src="/govern/app.js?cb=e2529710"></script>
 </body>
 </html>

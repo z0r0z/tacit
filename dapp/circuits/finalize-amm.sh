@@ -388,36 +388,21 @@ finalize_one_circuit() {
     echo "==> [6/7] POSTing to /finalize"
     local HTTP_CODE
     # Large zkeys (swap_batch ~91 MB) exceed Cloudflare Workers' resource
-    # limits when piped through the worker to Pinata (CF error 1102). For
-    # files > 50 MB, pre-pin to Pinata directly via the upload-token
-    # presigned URL, then send zkey_cid to /finalize instead of the file.
+    # limits when piped through the worker to IPFS (CF error 1102). For
+    # files > 50 MB, pin the final zkey to IPFS yourself (Filebase bucket
+    # upload or `ipfs add`) and pass its CID in FINAL_ZKEY_CID_<circuit>
+    # (e.g. FINAL_ZKEY_CID_swap_batch); /finalize then gets zkey_cid
+    # instead of the file.
     local ZKEY_CID_ARG=""
     if (( FINAL_BYTES > 50 * 1024 * 1024 )); then
-      echo "    zkey is ${FINAL_BYTES} bytes — pre-pinning to Pinata directly"
-      local TOK_RESP UPLOAD_URL PIN_RESP PRE_PIN_CID
-      TOK_RESP=$(curl -sf --max-time 30 -X POST \
-        -H "Content-Type: application/json" -d '{}' \
-        "$WORKER/ceremony/$CIRCUIT_HASH/upload-token" || echo "")
-      if [ -z "$TOK_RESP" ]; then
-        echo "    ERROR: upload-token request failed"; exit 1
-      fi
-      UPLOAD_URL=$(echo "$TOK_RESP" | jq -r '.upload_url // empty')
-      if [ -z "$UPLOAD_URL" ]; then
-        echo "    ERROR: upload-token returned no upload_url"
-        echo "    Response: $TOK_RESP"; exit 1
-      fi
-      PIN_RESP=$(curl -sf --max-time 600 -X POST \
-        "$UPLOAD_URL" \
-        -F "file=@build-amm/${c}_final.zkey" || echo "")
-      if [ -z "$PIN_RESP" ]; then
-        echo "    ERROR: direct Pinata upload failed"; exit 1
-      fi
-      PRE_PIN_CID=$(echo "$PIN_RESP" | jq -r '.data.cid // .cid // .IpfsHash // empty')
+      local CID_VAR="FINAL_ZKEY_CID_${c#amm_}"
+      local PRE_PIN_CID="${!CID_VAR:-}"
       if [ -z "$PRE_PIN_CID" ]; then
-        echo "    ERROR: Pinata returned no CID"
-        echo "    Response: $PIN_RESP"; exit 1
+        echo "    ERROR: zkey is ${FINAL_BYTES} bytes, too large to send through the worker."
+        echo "    Pin build-amm/${c}_final.zkey to IPFS, then re-run with ${CID_VAR}=<cid>."
+        exit 1
       fi
-      echo "    pre-pinned: $PRE_PIN_CID"
+      echo "    zkey is ${FINAL_BYTES} bytes — using pre-pinned CID $PRE_PIN_CID"
       ZKEY_CID_ARG="-F zkey_cid=$PRE_PIN_CID"
     fi
 
@@ -799,7 +784,7 @@ echo "  Canonical vk_cid:  $VK_CID"
 echo
 echo "  Next steps:"
 echo "    1. Pin the bundle to IPFS:"
-echo "         ./pin-bundle.sh ceremony-bundle-amm"
+echo "         ipfs add -r --cid-version=1 ceremony-bundle-amm   # then pin the CID on Filebase"
 echo "       Record the directory CID as AMM_CEREMONY_CID."
 echo
 echo "    2. Pin vk.json separately as a raw blob to derive AMM_VK_CID:"

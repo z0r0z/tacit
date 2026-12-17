@@ -332,6 +332,7 @@ export const CFG = {
   shopAddr: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR', '')) ? opt('SHOP_ADDR', '') : null,
   shopPollSecs: num('SHOP_POLL_SECS', 15),
   shopMaxGasWei: BigInt(opt('SHOP_MAX_GAS_WEI', '3000000000000000')),
+  shopDailyWei: BigInt(opt('SHOP_DAILY_WEI', '50000000000000000')), // 0.05 ETH of gas a UTC day for fills and refunds
   openBoard: opt('OPEN_BOARD', '1') === '1',
   openBoardPollSecs: num('OPEN_BOARD_POLL_SECS', 5),
   // A loop that only sends proofs from the open board and never proves, so a posted proof does not wait behind the proving loops (OPEN_SENDER_LOOP=0 turns it off).

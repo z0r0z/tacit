@@ -608,6 +608,9 @@ services:
         sync: false
       - key: BTC_POOL_RELAYER_POOL_SEED    # 32-byte hex pool wallet seed — generate offline, set in the Render dashboard
         sync: false
+      # The private route for the relayer (src/lib/btc-pool-relay-sealed.js), set in the Render dashboard when it is switched on: BTC_POOL_RELAY_GATEWAY_KEY (the secret
+      # of `node src/sealed-keygen.js`; its public key goes in dapp/private-route.js ROUTE.btcPool.gateway) and BTC_POOL_RELAY_FORWARDERS (comma separated: the
+      # addresses of the forwarders whose caller tokens it believes). Optional: BTC_POOL_RELAY_NOSTR_RELAYS (wss://…,wss://…).
       - key: PORT
         value: "10000"
 

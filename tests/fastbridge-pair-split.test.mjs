@@ -145,6 +145,10 @@ test('a page closed after the send: the legs are found again from the key, each 
   assert.equal(cards[0].batch.n, 3);
   w.btc.mine(150);
   for (let i = 0; i < 12; i++) { await fresh.pump(); w.clock.advance(60); }
+  // the refunds are out but no block holds them yet: the BTC is not back until one does
+  assert.notEqual((await fresh.records())[0].state, 'returned', 'a refund in the mempool is not yet returned BTC');
+  w.btc.mine(1);
+  for (let i = 0; i < 6; i++) { await fresh.pump(); w.clock.advance(60); }
   const end = (await fresh.records())[0];
   assert.equal(end.state, 'returned', `every part returned: ${end.title}`);
   const lockTxid = [...w.btc.txs.keys()][0];

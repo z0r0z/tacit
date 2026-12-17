@@ -1,0 +1,21 @@
+# Isolated test-only project for the round-three handoff specifications.
+# This file does not alter the production Foundry profile.
+[profile.default]
+src = "."
+test = "."
+out = "out"
+cache_path = "cache"
+libs = ["../../../../lib"]
+remappings = ["solady/=../../../../lib/solady/src/"]
+allow_paths = ["../../..", "../../../../lib"]
+solc_version = "0.8.39"
+evm_version = "prague"
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+cbor_metadata = false
+extra_output = ["storageLayout"]
+# The test harness embeds production creation bytecode. This limit applies to
+# the test wrapper, not to a proposal to deploy an oversize production contract.
+code_size_limit = 100000

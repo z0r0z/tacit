@@ -3,7 +3,8 @@
 //
 // Run: `node worker-rollup-page.test.mjs`
 
-import { rollupPage, handleRollup } from '../worker/src/index.js';
+import { readFileSync } from 'node:fs';
+import { rollupPage, handleRollup, chainYieldOf } from '../worker/src/index.js';
 
 let pass = 0, fail = 0;
 const t = (label, ok) => { console.log(`  ${ok === true ? 'PASS' : 'FAIL'}  ${label}`); ok === true ? pass++ : fail++; };
@@ -42,7 +43,33 @@ try {
   // (rollupList reads the KV inside a try: a KV that fails reads as an empty list, so `first` is null: the page takes that as "not known", never as "nothing older")
   const bad = await (await handleRollup(null, { REGISTRY_KV: { get: async () => { throw new Error('kv down'); }, put: async () => { throw new Error('kv down'); } } }, new URL('https://api.tacit.finance/prover/rollup'), {})).json();
   t('handler: a KV that fails: empty with first null (unknown)', bad.rollup.length === 0 && bad.first === null);
+  t('handler: an older page carries no yield (only the newest does)', !('yield' in j));
 } finally { globalThis.fetch = realFetch; }
+
+// the week's yield: the figure the front page computes from the same blocks (dapp/front/main.js chainYieldOf), worked out by the API and sent with the newest page
+{
+  const mk = (blocks, fee = 1_000_000n, S = 1_000_000_000_000n) => { const out = []; let pool = (S * 101n) / 100n; for (let h = 1; h <= blocks; h++) { pool += fee; out.push({ height: h, ethBlock: 20_000_000 + h * 50, tx: '0x' + h.toString(16).padStart(64, '0'), by: '0x' + '1'.repeat(40), pool: String(pool), shares: String(S) }); } return out; };
+  const want = (chain, headEth) => { const from = headEth - 7 * 7200; let sum = 0n, before = null; for (let i = chain.length - 1; i >= 0; i--) { if (chain[i].ethBlock < from) { before = chain[i]; break; } sum += 1_000_000n; } const per = Number(sum) / Number(chain[chain.length - 1].pool), secs = (headEth - before.ethBlock) * 12; return Math.pow(1 + per * 86400 / secs, 365) - 1; };
+  const chain = mk(1100), to = chain[chain.length - 1].ethBlock + 18;
+  const y = chainYieldOf([...chain].reverse(), to + 2);
+  t('chainYieldOf: the front page\'s figure for a full week', y && Math.abs(y.apy - want(chain, to + 2)) < 1e-12);
+  t('chainYieldOf: a chain younger than a week, a gap, no head: null', chainYieldOf([...mk(300)].reverse(), 20_000_000 + 300 * 50) === null && chainYieldOf([...chain.filter((b) => b.height !== 600)].reverse(), to) === null && chainYieldOf([...chain].reverse(), 0) === null);
+  const front = readFileSync(new URL('../dapp/front/main.js', import.meta.url), 'utf8');
+  const a = front.indexOf('function chainYieldOf('), z = front.indexOf('\nasync function chainYieldLoad', a);
+  const clientOf = new Function('CHY', `${front.slice(a, z)}; return chainYieldOf;`)({ day: 7200, unit: 100000000n });
+  const c = clientOf([...chain].reverse(), to + 2);
+  t('chainYieldOf: the API and the front page give the same number from the same blocks', c && y && c.apy === y.apy && c.per === y.per);
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  try {
+    const kv2 = { get: async (k) => (k === 'tc:recent' ? JSON.stringify({ to, list: chain }) : null), put: async () => {} };
+    const top = await (await handleRollup(null, { REGISTRY_KV: kv2 }, new URL('https://api.tacit.finance/prover/rollup?limit=100'), {})).json();
+    t('handler: the newest page carries the yield, the head it was taken at, and the blocks as before', top.yield && Math.abs(top.yield.apy - want(chain, to + 2)) < 1e-12 && top.yield.head === to + 2 && top.rollup.length === 100 && top.rollup[0].height === 1100);
+    const young = mk(300), kv3 = { get: async (k) => (k === 'tc:recent' ? JSON.stringify({ to: 20_000_000 + 300 * 50, list: young }) : null), put: async () => {} };
+    await new Promise((r) => setTimeout(r, 0));
+    const yj = await (await handleRollup(null, { REGISTRY_KV: kv3 }, new URL('https://api.tacit.finance/prover/rollup'), {})).json();
+    t('handler: a chain younger than a week: yield null (the page shows no figure, as before)', 'yield' in yj && yj.yield === null);
+  } finally { globalThis.fetch = realFetch; }
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

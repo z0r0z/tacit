@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="How Tacit Starfish works, in five minutes: private, post-quantum notes on Ethereum that earn yield.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="tacit">
+<meta property="og:title" content="How Tacit Starfish works">
+<meta property="og:description" content="How Tacit Starfish works, in five minutes: private, post-quantum notes on Ethereum that earn yield.">
+<meta property="og:url" content="https://tacit.finance/starfish/docs/how-it-works/">
+<meta property="og:image" content="https://tacit.finance/tacit-card.png">
+<meta name="theme-color" content="#E6E6E4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
+<title>How Tacit Starfish works</title>
+<link rel="canonical" href="https://tacit.finance/starfish/docs/how-it-works/">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 600; font-display: swap; src: url('/fonts/ibm-plex-mono-600-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
+:root {
+  --paper: #E6E6E4; --card: #F1F1EF; --ink: #17181B; --mute: #55565B;
+  --hair: rgba(23,24,27,.11); --hair-2: rgba(23,24,27,.24); --kem: #3F6B5A; --orange: #f7931a; --clay: #9a5a2a;
+  --tint-1: #eee9df; --tint-2: #e5ebe5; --tint-3: #e8e7ee; --tint-4: #e4eaee; --tint-5: #eee6e6;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', Georgia, serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #131417; --card: #1A1B1F; --ink: #E4E4E1; --mute: #A3A4AA; --hair: rgba(228,228,225,.10); --hair-2: rgba(228,228,225,.24); --kem: #8FC2AC; --clay: #e5a072;
+    --tint-1: #24221e; --tint-2: #1c2723; --tint-3: #21222a; --tint-4: #1b2328; --tint-5: #261f1f; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .star *, .star { animation: none !important; } }
+body { margin: 0; min-width: 320px; background: var(--paper); color: var(--ink); font: 15px/1.65 var(--mono); letter-spacing: -.01em;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 32px 32px; }
+a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+code { font: inherit; font-size: .94em; padding: 1px 5px; border-radius: 4px; background: var(--hair); overflow-wrap: anywhere; }
+.skip { position: absolute; left: 12px; top: -48px; padding: 8px 14px; background: var(--ink); color: var(--paper); border-radius: 999px; font-size: 12px; z-index: 2; }
+.skip:focus { top: 12px; }
+.shell { width: min(1180px, calc(100% - 48px)); margin: 0 auto; }
+
+/* header: the same mark and pill as the Starfish page */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0 0; }
+.brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+.brand svg { width: 30px; height: 30px; flex: none; }
+.brand b { font: italic 400 32px/1 var(--serif); }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+.pill { padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border-radius: 999px; text-decoration: none; white-space: nowrap; }
+.pill:hover { opacity: .85; }
+
+/* hero */
+.hero { padding: 64px 0 48px; }
+.hero-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px 64px; }
+.hero-art { position: relative; display: grid; place-items: center; }
+.hero-art::before { content: ''; position: absolute; inset: -12% -6%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--kem) 14%, transparent), transparent); pointer-events: none; }
+.star { position: relative; width: clamp(200px, 20vw, 270px); height: auto; overflow: visible; }
+.star .sf-edge { fill: var(--card); stroke: var(--hair-2); stroke-width: 2.6; stroke-linejoin: round; }
+.star .sf-arm { fill: var(--card); stroke: none; }
+.star .sf-skin { fill: url(#sf-dots); stroke: none; }
+.star .sf-pd { fill: var(--hair-2); }
+.star .sf-feet circle { fill: var(--hair-2); }
+.star .sf-disc { fill: var(--card); }
+.star .sf-core { fill: none; stroke: var(--hair-2); stroke-width: 1; stroke-dasharray: 2 4; }
+.star .sf-tip { fill: var(--kem); animation: sf-tip 3.2s ease-in-out infinite; }
+.star .sf-new { fill: var(--orange); opacity: 0; animation: sf-new 9s ease-in-out infinite; }
+.star .sf-ghost { fill: none; stroke: var(--mute); stroke-width: 1.1; stroke-dasharray: 3 4; opacity: .5; }
+.star .sf-sway { transform-box: view-box; transform-origin: 160px 160px; animation: sf-sway 7s ease-in-out infinite; }
+.star .sf-grow { transform-box: view-box; transform-origin: 160px 160px; animation: sf-grow 9s cubic-bezier(.45,0,.2,1) infinite; }
+.star .sf-body { transform-box: view-box; transform-origin: 160px 160px; animation: sf-breathe 11s ease-in-out infinite; }
+.star .sf-ripple { fill: none; stroke: var(--kem); stroke-width: 1; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; opacity: 0; animation: sf-ripple 6s ease-out infinite; }
+.star .num { font: italic 400 22px var(--serif); fill: var(--mute); }
+@keyframes sf-tip { 50% { opacity: .35; } }
+@keyframes sf-sway { 0%, 100% { transform: rotate(-2.4deg); } 50% { transform: rotate(2.4deg); } }
+@keyframes sf-grow { 0% { transform: scale(.48); opacity: 1; } 48% { transform: scale(1); } 84% { transform: scale(1); opacity: 1; } 92% { transform: scale(1.02); opacity: 0; } 93% { transform: scale(.48); opacity: 0; } 100% { transform: scale(.48); opacity: 1; } }
+@keyframes sf-new { 0%, 44% { opacity: 0; } 54%, 84% { opacity: 1; } 92%, 100% { opacity: 0; } }
+@keyframes sf-breathe { 0%, 100% { transform: rotate(0) scale(1); } 50% { transform: rotate(3deg) scale(1.015); } }
+@keyframes sf-ripple { 0% { opacity: .45; transform: scale(1); } 100% { opacity: 0; transform: scale(4.4); } }
+.eyebrow, .label { margin: 0 0 14px; color: var(--kem); font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+h1, h2, h3 { margin: 0; font-weight: 400; }
+h1 { max-width: 16ch; font: 400 clamp(40px, 6.2vw, 80px)/1.02 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+h1 em { font-style: italic; }
+.lede { max-width: 58ch; margin: 22px 0 0; color: var(--mute); font-size: 15px; line-height: 1.7; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 36px 0 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.facts div { padding: 16px 20px 0 0; min-width: 0; }
+.facts div + div { padding-left: 20px; border-left: 1px solid var(--hair); }
+.facts dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.facts dd { margin: 4px 0 0; font: 400 clamp(19px, 1.8vw, 24px)/1.2 var(--serif); overflow-wrap: anywhere; }
+.facts dd small { display: block; margin-top: 4px; font: 12px/1.5 var(--mono); color: var(--mute); }
+
+/* layout: a sticky contents list beside the sections */
+.layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 64px; align-items: start; padding: 28px 0 80px; border-top: 1px solid var(--hair); }
+.toc { position: sticky; top: 24px; padding-top: 6px; }
+.toc p { margin: 0 0 10px; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: t; }
+.toc li { counter-increment: t; margin: 0; font-size: inherit; }
+.toc a { display: flex; gap: 10px; padding: 5px 0; color: var(--mute); font-size: 12.5px; text-decoration: none; }
+.toc a::before { content: counter(t, decimal-leading-zero); color: var(--kem); font-size: 11px; padding-top: 1px; }
+.toc a:hover { color: var(--ink); }
+.content { min-width: 0; }
+section { scroll-margin-top: 20px; padding: 40px 0 52px; }
+section + section { border-top: 1px solid var(--hair); }
+h2 { margin-bottom: 14px; font: 400 clamp(32px, 4vw, 50px)/1.05 var(--serif); letter-spacing: -.015em; text-wrap: balance; }
+h3 { margin-bottom: 8px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+p { margin: 0 0 16px; }
+.intro { max-width: 70ch; color: var(--mute); }
+
+/* cards */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+.card { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.card:nth-child(6n + 2) { background: var(--tint-1); } .card:nth-child(6n + 3) { background: var(--tint-2); } .card:nth-child(6n + 4) { background: var(--tint-3); }
+.card:nth-child(6n + 5) { background: var(--tint-4); } .card:nth-child(6n) { background: var(--tint-5); }
+.card p { margin: 0; color: var(--mute); font-size: 13px; }
+
+/* the payment path */
+.flow { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 26px 0 0; padding: 0; counter-reset: s; border-top: 1px solid var(--hair-2); }
+.flow li { counter-increment: s; margin: 0; padding: 16px 18px 4px 0; min-width: 0; color: var(--ink); font-size: inherit; }
+.flow li + li { padding-left: 18px; border-left: 1px solid var(--hair); }
+.flow li::before { content: counter(s, decimal-leading-zero); display: block; margin-bottom: 12px; color: var(--clay); font-size: 12px; }
+.flow p { margin: 0; color: var(--mute); font-size: 12.5px; line-height: 1.6; }
+
+/* tables: visibility, exits, parameters, contracts */
+.tablewrap { margin-top: 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); overflow: hidden; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+caption { text-align: left; padding: 14px 20px 0; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+th, td { padding: 12px 20px; text-align: left; vertical-align: top; border-top: 1px solid var(--hair); }
+thead th { border-top: 0; padding-top: 14px; color: var(--mute); font-size: 11px; font-weight: 400; letter-spacing: .12em; text-transform: uppercase; }
+tbody th { font-weight: 600; white-space: nowrap; }
+td { color: var(--mute); }
+td.v { color: var(--ink); font-variant-numeric: tabular-nums; }
+.addr { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; word-break: break-all; }
+.aside { color: var(--mute); }
+.xl { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; }
+.xl a { color: var(--kem); }
+
+/* two panels side by side */
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+.panel { padding: 22px 24px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
+.panel.live { box-shadow: inset 0 3px 0 var(--kem); }
+.panel.next { box-shadow: inset 0 3px 0 var(--orange); }
+ul { margin: 10px 0 0; padding-left: 18px; }
+li { margin: 7px 0; color: var(--mute); font-size: 13px; }
+.panel li::marker { color: var(--kem); }
+
+.shelf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 28px; margin-top: 26px; }
+.shelfgroup h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 500; }
+.links { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.links a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hair); font-size: 13px; text-decoration: none; }
+.tally { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 26px 0 6px; padding: 0; border-top: 1px solid var(--hair-2); }
+.tally div { padding: 14px 16px 0 0; min-width: 0; }
+.tally div + div { padding-left: 16px; border-left: 1px solid var(--hair); }
+.tally dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.tally dd { margin: 4px 0 0; font: 400 clamp(22px, 2.2vw, 30px)/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.tally dd small { display: block; margin-top: 6px; font: 11px/1.45 var(--mono); color: var(--mute); }
+td.n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.more { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 20px 0 0; font-size: 13px; }
+.more a { text-decoration: none; color: var(--kem); }
+.more a::after { content: ' \2197'; }
+.more a:hover { text-decoration: underline; }
+.links a::after { content: '\2197'; color: var(--kem); }
+.links a:hover { color: var(--kem); }
+.fine { margin-top: 20px; color: var(--mute); font-size: 12px; }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding: 24px 0 40px; border-top: 1px solid var(--hair); color: var(--mute); font-size: 12px; }
+footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
+
+@media (max-width: 1000px) {
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts div:nth-child(3) { padding-left: 0; border-left: 0; }
+  .facts div:nth-child(n + 3) { margin-top: 16px; border-top: 1px solid var(--hair); }
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally div, .tally div + div { padding: 12px 12px 10px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
+  .flow li, .flow li + li { padding: 14px 18px 12px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
+  .flow li:nth-child(even) { padding-left: 18px; border-left: 1px solid var(--hair); }
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .toc { position: static; padding: 4px 0 8px; }
+  .toc ol { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .toc a { white-space: nowrap; padding: 5px 12px; border: 1px solid var(--hair-2); border-radius: 999px; }
+}
+@media (max-width: 640px) {
+  .shell { width: calc(100% - 32px); }
+  .top { padding-top: 16px; }
+  .brand b { font-size: 28px; }
+  .hero { padding: 40px 0 32px; }
+  .hero-row { grid-template-columns: minmax(0, 1fr); }
+  .hero-art { display: none; }
+  .grid, .split, .shelf { grid-template-columns: minmax(0, 1fr); }
+  .stack td.n { text-align: left; }
+  .flow { grid-template-columns: minmax(0, 1fr); }
+  .flow li, .flow li + li, .flow li:nth-child(even) { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 8px; padding: 14px 0; border-left: 0; }
+  .flow li::before { grid-row: 1 / 3; margin: 1px 0 0; }
+  section { padding: 32px 0 40px; }
+  .card, .panel { padding: 18px; }
+  th, td { padding: 11px 14px; }
+  tbody th { white-space: normal; }
+  caption { padding: 12px 14px 0; }
+  /* stacked rows: each row of a wide table becomes a small block, its header cell on top */
+  .stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stack tr { display: block; padding: 10px 14px; border-top: 1px solid var(--hair); }
+  .stack tbody tr:first-child { border-top: 0; }
+  .stack th, .stack td { display: block; padding: 2px 0; border: 0; }
+  .stack td[data-k]::before { content: attr(data-k) ': '; color: var(--mute); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the guide</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol></defs></svg>
+<div class="shell">
+  <header class="top">
+    <a class="brand" href="/starfish/" aria-label="tacit starfish, back to the tracker"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>starfish</i></a>
+    <a class="pill" href="/starfish/">Live tracker</a>
+  </header>
+
+  <main id="main">
+    <div class="hero">
+      <div class="hero-row"><div class="hero-copy">
+      <p class="eyebrow">How it works / beta</p>
+      <h1>Private, post-quantum money that <em>earns</em>.</h1>
+      <p class="lede">Deposit ETH, TAC, DAI or wstETH and it turns into a private balance on Ethereum. You can send it, earn on it, and withdraw it whenever you like.</p>
+      </div><div class="hero-art" aria-hidden="true"><svg class="star" viewBox="0 0 320 320" focusable="false">
+    <defs><pattern id="sf-dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle class="sf-pd" cx="3" cy="3" r=".75"/></pattern></defs><g class="sf-ripples"><circle class="sf-ripple" cx="160" cy="160" r="34"/><circle class="sf-ripple" style="animation-delay:3s" cx="160" cy="160" r="34"/></g><g class="sf-body"><g class="sf-sway" style="animation-delay:-5.6s"><path class="sf-ghost" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/></g><g class="sf-sway" style="animation-delay:0.0s"><path class="sf-edge" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/></g><g class="sf-sway" style="animation-delay:-1.4s"><path class="sf-edge" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/></g><g class="sf-sway" style="animation-delay:-2.8s"><path class="sf-edge" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/></g><g class="sf-sway" style="animation-delay:-4.2s"><path class="sf-edge" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/></g><g class="sf-sway" style="animation-delay:-5.6s"><g class="sf-grow"><path class="sf-edge" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/></g></g><g class="sf-sway" style="animation-delay:0.0s"><path class="sf-arm" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/><path class="sf-skin" d="M188.8 164.8 L188.8 161.1 L188.9 157.5 L188.9 153.7 L188.9 150 L188.9 146.2 L188.9 142.5 L188.8 138.6 L188.7 134.8 L188.6 131 L188.5 127.1 L188.3 123.3 L188 119.4 L187.7 115.6 L187.4 111.7 L187 107.9 L186.5 104.1 L186 100.2 L185.5 96.4 L184.8 92.6 L184.2 88.9 L183.4 85.1 L182.6 81.4 L181.8 77.7 L180.9 74 L179.9 70.3 L178.9 66.7 L177.8 63.1 L176.7 59.5 L175.6 56 L174.4 52.4 L173.2 48.9 L171.9 45.4 L170.6 42 L169.2 38.5 L167.8 35.1 L166.3 31.7 A5.6 5.6 0 0 0 155.2 33.5 L155.2 33.5 L154.9 37.2 L154.6 40.9 L154.4 44.5 L154.2 48.1 L153.9 51.7 L153.7 55.3 L153.4 58.8 L153.1 62.3 L152.8 65.8 L152.5 69.3 L152.1 72.8 L151.7 76.2 L151.3 79.6 L150.8 82.9 L150.3 86.3 L149.7 89.6 L149.1 92.9 L148.5 96.2 L147.8 99.5 L147.1 102.7 L146.3 106 L145.5 109.2 L144.7 112.4 L143.8 115.6 L142.9 118.9 L142 122.1 L141 125.3 L140 128.6 L139 131.8 L137.9 135.1 L136.8 138.4 L135.7 141.7 L134.6 145 L133.5 148.4 L132.3 151.8 L131.2 155.2Z"/><g class="sf-feet"><circle cx="165.7" cy="120.4" r="2.6"/><circle cx="166.9" cy="101.9" r="2.3"/><circle cx="166.8" cy="84.8" r="2.0"/><circle cx="165.8" cy="68.9" r="1.7"/><circle cx="164.1" cy="54.4" r="1.4"/></g><circle class="sf-tip" style="animation-delay:0.0s" cx="161.5" cy="37.2" r="3.6"/></g><g class="sf-sway" style="animation-delay:-1.4s"><path class="sf-arm" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/><path class="sf-skin" d="M172.9 186.2 L175.8 184.1 L178.7 182.1 L181.6 180 L184.5 178 L187.3 176 L190.2 174 L193 172 L195.9 170.1 L198.7 168.2 L201.5 166.3 L204.4 164.4 L207.2 162.6 L210 160.8 L212.9 159 L215.8 157.2 L218.7 155.5 L221.6 153.8 L224.5 152.2 L227.5 150.5 L230.5 148.9 L233.5 147.4 L236.5 145.8 L239.6 144.3 L242.7 142.8 L245.8 141.3 L249 139.8 L252.2 138.4 L255.4 137 L258.7 135.6 L261.9 134.2 L265.2 132.8 L268.5 131.4 L271.9 129.9 L275.2 128.5 L278.6 127.1 L281.9 125.6 A5.6 5.6 0 0 0 280 114.4 L280 114.4 L276.3 114.2 L272.6 114 L268.9 113.8 L265.2 113.7 L261.5 113.7 L257.8 113.7 L254.1 113.7 L250.4 113.7 L246.7 113.9 L243 114 L239.2 114.2 L235.5 114.5 L231.7 114.8 L228 115.1 L224.2 115.5 L220.4 116 L216.7 116.5 L212.9 117.1 L209.1 117.7 L205.4 118.4 L201.6 119.1 L197.9 119.9 L194.1 120.7 L190.4 121.5 L186.7 122.4 L183 123.3 L179.3 124.3 L175.7 125.3 L172 126.3 L168.4 127.4 L164.8 128.4 L161.2 129.5 L157.7 130.6 L154.1 131.6 L150.6 132.7 L147.1 133.8Z"/><g class="sf-feet"><circle cx="196.2" cy="143.1" r="2.6"/><circle cx="213.4" cy="136.4" r="2.3"/><circle cx="229.7" cy="131.2" r="2.0"/><circle cx="245.1" cy="127.1" r="1.7"/><circle cx="259.3" cy="124" r="1.4"/></g><circle class="sf-tip" style="animation-delay:0.7s" cx="276.3" cy="120.8" r="3.6"/></g><g class="sf-sway" style="animation-delay:-2.8s"><path class="sf-arm" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/><path class="sf-skin" d="M134.2 173.7 L136.4 176.6 L138.6 179.5 L140.8 182.4 L143 185.4 L145.3 188.4 L147.6 191.3 L149.9 194.3 L152.3 197.3 L154.7 200.2 L157.1 203.2 L159.5 206.1 L162 209 L164.5 211.9 L167.1 214.8 L169.6 217.6 L172.2 220.4 L174.9 223.1 L177.6 225.8 L180.3 228.5 L183 231.1 L185.8 233.7 L188.6 236.3 L191.4 238.8 L194.3 241.2 L197.2 243.6 L200.1 246 L203 248.3 L206 250.6 L208.9 252.8 L211.9 255 L214.9 257.2 L217.9 259.3 L221 261.4 L224.1 263.4 L227.1 265.4 L230.3 267.4 A5.6 5.6 0 0 0 238.4 259.5 L238.4 259.5 L236.6 256.3 L234.7 253.2 L232.8 250.1 L231 247 L229.1 243.9 L227.3 240.8 L225.5 237.8 L223.7 234.7 L221.9 231.7 L220.2 228.6 L218.5 225.6 L216.8 222.6 L215.2 219.5 L213.6 216.5 L212 213.4 L210.5 210.4 L209 207.3 L207.6 204.3 L206.2 201.2 L204.8 198.1 L203.5 195 L202.2 191.9 L200.9 188.8 L199.7 185.7 L198.5 182.5 L197.3 179.3 L196.1 176.1 L194.9 172.9 L193.8 169.7 L192.7 166.4 L191.5 163.1 L190.4 159.8 L189.3 156.5 L188.1 153.1 L187 149.8 L185.8 146.3Z"/><g class="sf-feet"><circle cx="179.3" cy="194.9" r="2.6"/><circle cx="189.4" cy="210.5" r="2.3"/><circle cx="199.5" cy="224.3" r="2.0"/><circle cx="209.5" cy="236.6" r="1.7"/><circle cx="219.2" cy="247.5" r="1.4"/></g><circle class="sf-tip" style="animation-delay:1.4s" cx="231.1" cy="260.1" r="3.6"/></g><g class="sf-sway" style="animation-delay:-4.2s"><path class="sf-arm" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/><path class="sf-skin" d="M133.9 147 L132.8 150.4 L131.7 153.8 L130.7 157.2 L129.6 160.5 L128.6 163.9 L127.5 167.2 L126.4 170.4 L125.3 173.7 L124.3 176.9 L123.1 180.1 L122 183.3 L120.8 186.4 L119.7 189.5 L118.4 192.6 L117.2 195.7 L115.9 198.8 L114.6 201.8 L113.2 204.9 L111.8 207.9 L110.3 210.9 L108.8 213.9 L107.3 217 L105.7 220 L104 223 L102.4 226 L100.6 229 L98.9 232 L97.1 235 L95.2 238 L93.3 241 L91.4 244 L89.5 247.1 L87.6 250.1 L85.6 253.2 L83.7 256.3 L81.8 259.5 A5.6 5.6 0 0 0 89.7 267.5 L89.7 267.5 L92.9 265.6 L96.1 263.7 L99.2 261.7 L102.3 259.7 L105.4 257.6 L108.4 255.5 L111.5 253.3 L114.5 251.1 L117.5 248.9 L120.5 246.6 L123.4 244.2 L126.3 241.9 L129.2 239.4 L132.1 236.9 L134.9 234.4 L137.7 231.8 L140.5 229.1 L143.2 226.4 L145.9 223.7 L148.6 220.9 L151.2 218 L153.8 215.1 L156.3 212.2 L158.8 209.3 L161.3 206.3 L163.7 203.3 L166.1 200.3 L168.4 197.3 L170.8 194.2 L173 191.2 L175.3 188.1 L177.5 185.1 L179.7 182 L181.9 179 L184 176 L186.1 173Z"/><g class="sf-feet"><circle cx="141.3" cy="195.4" r="2.6"/><circle cx="131.4" cy="211" r="2.3"/><circle cx="121.3" cy="224.9" r="2.0"/><circle cx="111.1" cy="237.1" r="1.7"/><circle cx="101.3" cy="247.9" r="1.4"/></g><circle class="sf-tip" style="animation-delay:2.1s" cx="89.1" cy="260.2" r="3.6"/></g><g class="sf-sway" style="animation-delay:-5.6s"><g class="sf-grow"><path class="sf-arm" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/><path class="sf-skin" d="M172.9 133.8 L169.4 132.7 L165.9 131.6 L162.3 130.6 L158.8 129.5 L155.2 128.4 L151.6 127.4 L148 126.3 L144.3 125.3 L140.7 124.3 L137 123.3 L133.3 122.4 L129.6 121.5 L125.9 120.7 L122.1 119.9 L118.4 119.1 L114.6 118.4 L110.9 117.7 L107.1 117.1 L103.3 116.5 L99.6 116 L95.8 115.5 L92 115.1 L88.3 114.8 L84.5 114.5 L80.8 114.2 L77 114 L73.3 113.9 L69.6 113.7 L65.9 113.7 L62.2 113.7 L58.5 113.7 L54.8 113.7 L51.1 113.8 L47.4 114 L43.7 114.2 L40 114.4 A5.6 5.6 0 0 0 38.1 125.6 L38.1 125.6 L41.4 127.1 L44.8 128.5 L48.1 129.9 L51.5 131.4 L54.8 132.8 L58.1 134.2 L61.3 135.6 L64.6 137 L67.8 138.4 L71 139.8 L74.2 141.3 L77.3 142.8 L80.4 144.3 L83.5 145.8 L86.5 147.4 L89.5 148.9 L92.5 150.5 L95.5 152.2 L98.4 153.8 L101.3 155.5 L104.2 157.2 L107.1 159 L110 160.8 L112.8 162.6 L115.6 164.4 L118.5 166.3 L121.3 168.2 L124.1 170.1 L127 172 L129.8 174 L132.7 176 L135.5 178 L138.4 180 L141.3 182.1 L144.2 184.1 L147.1 186.2Z"/><g class="sf-feet"><circle cx="123.8" cy="143.1" r="2.6"/><circle cx="106.6" cy="136.4" r="2.3"/><circle cx="90.3" cy="131.2" r="2.0"/><circle cx="74.9" cy="127.1" r="1.7"/><circle cx="60.7" cy="124" r="1.4"/></g><circle class="sf-new" cx="43.7" cy="120.8" r="4"/></g></g><circle class="sf-disc" cx="160" cy="160" r="31"/><circle class="sf-disc sf-skin" cx="160" cy="160" r="31"/><circle class="sf-core" cx="160" cy="160" r="24"/><use href="#tk-tac" x="144" y="144" width="32" height="32"/></g>
+  </svg></div></div>
+      <dl class="facts">
+        <div><dt>Runs on</dt><dd>Ethereum mainnet<small>live in beta</small></dd></div>
+        <div><dt>Assets</dt><dd>ETH, TAC, DAI, wstETH<small>one pool each</small></dd></div>
+        <div><dt>Proofs per block</dt><dd>Two, both required<small>one of them hash-based</small></dd></div>
+        <div><dt>Admin keys over funds</dt><dd>None<small>no owner, no upgrade path</small></dd></div>
+      </dl>
+    </div>
+
+    <div class="layout">
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#idea">What it is</a></li>
+          <li><a href="#flow">How to use it</a></li>
+          <li><a href="#yield">Yield</a></li>
+          <li><a href="#private">What's private</a></li>
+          <li><a href="#out">Your way out</a></li>
+          <li><a href="#quantum">Under the hood</a></li>
+          <li><a href="#checked">Read the code</a></li>
+        </ol>
+      </nav>
+
+      <div class="content">
+        <section id="idea" aria-labelledby="h-idea">
+          <p class="label">01 / What it is</p>
+          <h2 id="h-idea">A private balance on Ethereum.</h2>
+          <p class="intro">Normally anyone can look up what you hold and who you've paid. In Starfish your balance is held in encrypted notes that only your wallet can open. When you pay someone inside Starfish, the amount, the sender and the recipient stay private.</p>
+        </section>
+
+        <section id="flow" aria-labelledby="h-flow">
+          <p class="label">02 / How to use it</p>
+          <h2 id="h-flow">Deposit, send, withdraw, receive.</h2>
+          <p class="intro">It all happens on the <a href="/starfish/">Starfish page</a>, with the Ethereum wallet you already use. Your device makes the proof, and each step usually takes about 5 minutes to land. The fee is shown before you confirm.</p>
+          <div class="grid">
+            <article class="card"><h3>Connect</h3><p>Press <b>Connect wallet</b> and sign the Starfish message. That opens your private wallet.</p></article>
+            <article class="card"><h3>Deposit</h3><p>On <b>Deposit</b>, pick an asset, type an amount and confirm in your wallet. It shows up in your private balance once the block lands.</p></article>
+            <article class="card"><h3>Send</h3><p>On <b>Send</b>, type an amount and the recipient's <code>.wei</code> name or <code>tacit2:</code> address. Press <b>Send privately</b>.</p></article>
+            <article class="card"><h3>Withdraw</h3><p>On <b>Withdraw</b>, type an amount and an Ethereum address. Leave the address empty to use your connected wallet. A fresh address gives you the most privacy.</p></article>
+            <article class="card"><h3>Receive</h3><p>On <b>Receive</b>, press <b>Show my address</b> and send the asset there from any wallet or exchange. When it arrives, press <b>Complete</b> to move it into your private balance.</p></article>
+            <article class="card"><h3>Get paid at your .wei name</h3><p>Own a name like <code>alice.wei</code>? Enter it on <b>Receive</b> and press <b>Add</b>. It's one transaction, which puts your tacit2 address on the name publicly. After that people can pay the name, and the payments stay private.</p></article>
+          </div>
+        </section>
+
+        <section id="yield" aria-labelledby="h-yield">
+          <p class="label">03 / Yield</p>
+          <h2 id="h-yield">Your balance earns while it sits.</h2>
+          <p class="intro">Each asset has its own pool, and you own a share of it. Payments and withdrawals leave a fee in the pool, so your share is worth more as people use Starfish. There's nothing to claim.</p>
+          <p class="intro">Depositing ETH? Pick <b>Earn as wstETH</b> and you get Lido staking on top of the pool fees.</p>
+        </section>
+
+        <section id="private" aria-labelledby="h-private">
+          <p class="label">04 / What's private</p>
+          <h2 id="h-private">What other people can see.</h2>
+          <div class="split">
+            <div class="panel"><h3>Hidden</h3><ul><li>Who owns a note</li><li>How much is in it</li><li>Who paid whom inside Starfish</li><li>Which deposit a withdrawal came from, on the chain</li></ul></div>
+            <div class="panel"><h3>Visible</h3><ul><li>Deposits: your address, the asset and the amount</li><li>Withdrawals: the receiving address, the asset and the amount</li><li>Each pool's totals</li><li>To whoever proves a block: which parts of it belong to the same payment</li></ul></div>
+          </div>
+        </section>
+
+        <section id="out" aria-labelledby="h-out">
+          <p class="label">05 / Your way out</p>
+          <h2 id="h-out">You can always get your money out.</h2>
+          <ol class="flow">
+            <li><h3>Usually</h3><p>Press Withdraw. It goes out in an upcoming block.</p></li>
+            <li><h3>If you're being ignored</h3><p>After an hour the wallet lets you send the withdrawal to the contract yourself. You pay the gas and it's public. After a waiting period, blocks have to include it, and anyone can build one.</p></li>
+            <li><h3>If a deposit is stuck</h3><p>If no block picks it up, reclaim it from the contract after 7 days.</p></li>
+            <li><h3>If the chain stops</h3><p>Once a request posted to the contract is 30 days overdue, anyone can freeze the chain. Every note can then be withdrawn on its own, with no proofs needed.</p></li>
+          </ol>
+        </section>
+
+        <section id="quantum" aria-labelledby="h-quantum">
+          <p class="label">06 / Under the hood</p>
+          <h2 id="h-quantum">How it works, and why it's post-quantum.</h2>
+          <p class="intro">When you spend, your wallet makes a zero-knowledge proof that the money is yours, hasn't been spent and adds up. A leader batches spends into a block. Two proof systems, Ziren and SP1, each prove the whole block, and Ethereum checks both before it accepts it.</p>
+          <p class="intro">Most private payment systems depend on elliptic curves, which a big enough quantum computer would break, and anything on a blockchain can be saved now and attacked later. Ziren's proof is a STARK, built from hash functions, with no known efficient quantum attack. Payment details are encrypted with ML-KEM-768, the NIST post-quantum standard, combined with secp256k1, so reading them means breaking both.</p>
+          <p class="intro">When better cryptography comes along, the chain can hand over to a new one and notes can move across privately. That's where the starfish comes from: it can regrow.</p>
+        </section>
+
+        <section id="checked" aria-labelledby="h-checked">
+          <p class="label">07 / Read the code</p>
+          <h2 id="h-checked">It's all public.</h2>
+          <p class="intro">Starfish is live on Ethereum mainnet. The code is open, the contracts are source-verified, and the chain contract has no owner and no upgrade path. We've written 833 machine-checked Lean theorems about models of the block program and the contract, and run symbolic checks and millions of fuzzed calls against the compiled contract.</p>
+          <p class="intro"><a href="/starfish/">Open Starfish</a> &nbsp;/&nbsp; <a href="/starfish/docs/">Full technical docs</a> &nbsp;/&nbsp; <a href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282" rel="noopener" target="_blank">Contract on Etherscan</a></p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer><a href="/starfish/">Back to Starfish</a><span>tacit V2 / how it works</span></footer>
+</div>
+</body>
+</html>

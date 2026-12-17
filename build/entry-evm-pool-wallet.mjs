@@ -10,6 +10,7 @@
 //   await w.receive.waiting()       → wei at the private ETH address, not yet swept
 //   await w.receive.sweep()         → sweeps it from the user's wallet, no fee   → tx hash
 //   await w.deposit(wei)            → deposits from the user's wallet            → tx hash
+//   await w.depositTo(bp1, wei)     → deposits to someone else's bp1… address    → tx hash
 //   await w.send(bp1, wei)          → private payment                            → tx hash
 //   await w.withdraw(0x…, wei)      → out of the pool to any address             → tx hash
 //   await w.withdrawStealth({ to, amount, pq? }) → stealth exit from an ETH pool (scheme 1, or ERC-8441 scheme 3
@@ -26,6 +27,8 @@
 //   await w.held()                  → escrows and wrap boxes a bridgeOut or toV1 paid that were not run: [{ box, kind, amount, late, … }]
 //   await w.finishHeld(box)         → finishes one from the user's wallet (or, past its deadline, returns it) → { hash, refunded }
 //                                     Pass a `store` that lasts: what opens a box is kept there.
+//   await w.backfill()              → with `partial`: reads the history before the catch-up point and returns what sync() does;
+//                                     `behind` is null once the balance is whole, still set if that history could not be read
 //   await w.rescan()                → rebuilds the synced state from chain logs alone (no keeper feed)
 //   await w.setArtifacts({ wasm, zkey, vk }) → the proving files, if not given at open
 //   w.terminate()                   → stops the prove worker
@@ -48,6 +51,9 @@
 // chainId:     1, 8453, 4663 or 4326 (MegaETH: the core pool only, no move to or from it with bridgeOut); another chain
 //              with the suite takes deployBlock (and logChunk, the block range of one log read, 5000 by default).
 // store:       { get(k), set(k, v) } to keep the synced (view-level) state across loads.
+// partial:     true starts a wallet with nothing read at the pool's newest catch-up point (docs/EVM-POOL.md), so the first
+//              sync() is quick. Until backfill() has read the history before it, sync() returns `behind` ({ size, block },
+//              the point), and the balance and spends leave out the notes from before it: show such a balance as unfinished.
 
 import { poseidon2 } from 'poseidon-lite/poseidon2';
 import { poseidon3 } from 'poseidon-lite/poseidon3';
@@ -101,7 +107,7 @@ function startProver(art) {
   };
 }
 
-export async function makeEvmPoolWallet({ provider = null, chainId, identityKey, artifacts = null, relay = null, rpc = null, store = null, confirmations = 3, deployBlock = null, logChunk = null }) {
+export async function makeEvmPoolWallet({ provider = null, chainId, identityKey, artifacts = null, relay = null, rpc = null, store = null, confirmations = 3, deployBlock = null, logChunk = null, partial = false }) {
   if (provider && !provider.request) throw new Error('provider must be an EIP-1193 provider');
   if (!provider && !rpc) throw new Error('give a provider, or rpc for a view-only wallet');
   const id = Number(chainId);
@@ -139,7 +145,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
 
   const keys = evmPoolKeys(zk, key);
   const w = makeCore({
-    zk, keys, keeper: relay, store, signer, prove: async (input) => (await getProver()).prove(input),
+    zk, keys, keeper: relay, store, signer, partial, prove: async (input) => (await getProver()).prove(input),
     chain: { chainId: id, pool: POOL, router: ROUTER, rpc: read, deployBlock: deployBlock ?? CHAINS[id]?.deployBlock ?? 0, logChunk: logChunk ?? CHAINS[id]?.logChunk, confirmations },
   });
   let last = null;
@@ -155,6 +161,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
       sweep: (o) => w.sweep(opts(o)),
     },
     deposit: (wei, o) => w.deposit({ amount: wei, ...opts(o) }),
+    depositTo: (to, wei, o) => w.depositTo({ to, amount: wei, ...opts(o) }),
     send: (to, wei, o) => w.send({ to, amount: wei, ...opts(o) }),
     withdraw: (to, wei, o) => w.withdraw({ to, amount: wei, ...opts(o) }),
     withdrawStealth: (a) => w.withdrawStealth(a),
@@ -163,6 +170,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     toV1: (wei, commit, o = {}) => w.toV1({ amount: wei, commit, ...opts(o) }),
     held: () => w.held(),
     finishHeld: (box, o) => w.finishHeld(box, opts(o)),
+    backfill: async () => { await w.backfill(); return (last = await w.sync()); },
     rescan: async () => (last = await w.rescan()),
     setArtifacts: async (a) => { art = await checkedArtifacts(a); prover?.terminate(); prover = null; },
     terminate: () => { prover?.terminate(); prover = null; },
