@@ -1,12 +1,13 @@
-// The relay for completing a Starfish beta TAC deposit box (dapp/starfish/wallet/move.js). A box's owner signs `TacitV2Boxes.complete` naming
+// The relay for completing a Starfish beta TAC or ETH deposit box (dapp/starfish/wallet/move.js, tornado.js). A box's owner signs `TacitV2Boxes.complete` naming
 // this relay as `tipTo`; the relay simulates the call, sends it, pays the gas, and is paid the signed tip in TAC by the same call. Served by
 // tacit-api under /starfish-move/, so a page reaches it through the private route (server/sealed-api.mjs). Off until STARFISH_MOVE_RELAY_KEY is set.
 //
 //   GET  /starfish-move/quote        -> { relay, tip, ready }   tip: the least TAC (base units) a completion should name now, with room
+//   GET  /starfish-move/quote-eth    -> the same for an ETH box, tip in wei
 //   POST /starfish-move/complete     { data } -> { id, state }  data: the whole `complete` calldata; id: keccak256(data)
 //   GET  /starfish-move/status/<id>  -> { id, state, txHash?, error? }   state: queued, sent, mined, reverted, refused, dropped
 //
-// What the key can do here: call `complete` on the one boxes contract, for TAC, with no value, only when the call simulates now and its tip is
+// What the key can do here: call `complete` on the one boxes contract, for TAC or ETH, with no value, only when the call simulates now and its tip is
 // worth at least what the gas can cost. The gas price it signs with is at most the tip's worth over the gas limit, the day's spend is capped, and
 // sending stops for the day after MAX_REVERTS completions that were mined and reverted.
 //
@@ -35,7 +36,7 @@ async function readPrice(call) {
 export const BOXES = '0x0000000000004a589ba6e2eda4b4f4909bba600c';
 export const SEL_COMPLETE = '6cb392d2';
 export const MOVE_CARRIED = [
-  ['GET', /^\/starfish-move\/(quote|status\/[0-9a-f]{64})$/],
+  ['GET', /^\/starfish-move\/(quote|quote-eth|status\/[0-9a-f]{64})$/],
   ['POST', /^\/starfish-move\/complete$/],
 ];
 const UNIT = 10n ** 10n;
@@ -146,15 +147,19 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     const prio = tip < 10_000_000n ? 10_000_000n : tip > 2_000_000_000n ? 2_000_000_000n : tip;
     return { base, prio, least: base * 9n / 8n + prio, most: 2n * base + prio };
   }
-  let quoted = null;
-  async function quote() {
+  // wei one whole token of the box's asset is taken to be worth: ETH is itself
+  const weiPer = (asset) => (asset === 1n ? Promise.resolve(10n ** 18n) : weiPerTac());
+  const quotes = new Map();
+  async function quote(asset = 2n) {
     today();
+    let quoted = quotes.get(asset);
     if (!quoted || now() - quoted.at > 12_000) {
-      const [g, v] = await Promise.all([gasTerms(), weiPerTac()]);
+      const [g, v] = await Promise.all([gasTerms(), weiPer(asset)]);
       // room for the base fee to rise for a few blocks between the quote and the send
       const wei = QUOTE_GAS * (g.base * 3n / 2n + g.prio);
       const tip = ceilDiv(ceilDiv(wei * 10n ** 18n, v), UNIT) * UNIT;
       quoted = { at: now(), tip };
+      quotes.set(asset, quoted);
     }
     return { relay, tip: String(quoted.tip), ready: reverts < MAX_REVERTS && reserved < dailyWei };
   }
@@ -205,7 +210,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     const id = idOf(data);
     const had = jobs.get(id);
     if (had && had.state !== 'refused') return had;
-    if (c.asset !== 2n) throw new Refusal(400, 'this relay completes TAC boxes only');
+    if (c.asset !== 1n && c.asset !== 2n) throw new Refusal(400, 'this relay completes ETH and TAC boxes only');
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
     const secs = BigInt(Math.floor(now() / 1000));
@@ -230,7 +235,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
         }
         const gasLimit = est * 5n / 4n;
         if (gasLimit > MAX_GAS) { fails.add(client); throw new Refusal(400, 'the completion takes more gas than this relay sends'); }
-        const [g, v] = await Promise.all([gasTerms(), weiPerTac()]);
+        const [g, v] = await Promise.all([gasTerms(), weiPer(c.asset)]);
         const worth = c.tip * v / 10n ** 18n;
         const afford = worth / gasLimit;
         if (afford < g.least) {
@@ -276,6 +281,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     if (!MOVE_CARRIED.some(([m, re]) => m === method && re.test(path))) { nodeReq.resume(); return json(nodeRes, 404, { error: 'not a relay call' }); }
     try {
       if (path === '/starfish-move/quote') return json(nodeRes, 200, await quote());
+      if (path === '/starfish-move/quote-eth') return json(nodeRes, 200, await quote(1n));
       if (method === 'GET') {
         const j = jobs.get(path.slice('/starfish-move/status/'.length));
         return j ? json(nodeRes, 200, shown(j)) : json(nodeRes, 404, { error: 'no such completion' });
