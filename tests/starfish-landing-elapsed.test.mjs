@@ -21,15 +21,20 @@ function mount(options = {}, { nodeUp = true } = {}) {
   return { ui, root, press, net, goDisabled, html: () => root.innerHTML, end: () => { globalThis.fetch = undefined; delete globalThis.__tacitV2; } };
 }
 
-
 const start = Date.now(), clock = Date.now;
 const row = { id: 'a', kind: 'deposit', status: 'queued', acceptedAt: start, estimateSeconds: 300 };
 const wallet = { v2Root: new Uint8Array(32).fill(1) };
-const binding = { pending: async () => [row] };
+const binding = { pending: async () => [row], pendingIncoming: async () => [{ asset: 1, value: '300000' }], send: async (_, amount, recipient, { onStage }) => { onStage('accepted', { id: 'b' }); return new Promise(() => {}); } };
 const m = mount({ getWallet: () => wallet, getBinding: () => binding });
 try {
   await m.ui.refresh();
   const card = m.ui.state.progress;
+  assert.match(m.html(), /Accepted · less than 1 min so far/);
+  assert.doesNotMatch(m.html(), /Accepted\.|Waiting for confirmation/, 'the card says it: no second line');
+  assert.doesNotMatch(m.html(), /role="progressbar"/);
+  const account = { innerHTML: '' };
+  m.ui.render({ accountRoot: { querySelector: () => account, addEventListener: () => {} } });
+  assert.match(account.innerHTML, /Incoming, waiting to land · 0\.003 ETH/);
   for (const seconds of [299, 300, 630, 2700]) {
     Date.now = () => start + seconds * 1000;
     m.ui.render();
@@ -40,4 +45,11 @@ try {
   delete card.acceptedAt;
   m.ui.render();
   assert.match(m.html(), /Accepted, waiting to land/);
+  // the same for a submission made on this page
+  Date.now = clock;
+  Object.assign(m.ui.state, { mode: 'send', amount: '0.003', recipient: '0x' + '11'.repeat(20) });
+  m.press('data-v2-go'); await tick();
+  assert.equal(m.ui.state.progress.id, 'b');
+  assert.match(m.html(), /Accepted · less than 1 min so far/);
+  assert.doesNotMatch(m.html(), /Accepted\.|Waiting for confirmation/);
 } finally { Date.now = clock; m.ui.state.progress = null; m.ui.render(); m.end(); }

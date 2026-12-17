@@ -1,12 +1,13 @@
 // /starfish/wallet/: the Starfish beta wallet, and with ?net=alpha the alpha's balances and exits. An Ethereum wallet signs one message for the
 // Starfish key, which stays in this tab's memory. Chain reads go through the private route, and the node only through it.
+import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=e6d77774';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=527a5027';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=37223ceb';
-import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4113b150';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=4fbb0f63';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=65710c53';
+import { moveOpen } from '/starfish/wallet/config.js?cb=f83b3c21';
 
 const $ = (id) => document.getElementById(id);
 const say = (t) => { $('note').textContent = t || ''; };
@@ -21,12 +22,16 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 
 const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
 const S = { key: null, address: null, provider: null };
+// With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
+const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
-async function sendTx({ to, data, value = 0n }) {
+async function sendTx({ to, data, value = 0n, onWalletPhase }) {
+  onWalletPhase?.('prepare');
   const p = provider();
   if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
   if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  onWalletPhase?.('submit');
   return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
 }
 async function waitTx(hash) {
@@ -45,7 +50,14 @@ configureV2Wallet({
   readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
   getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
-  getLogs: (filter) => rpc('eth_getLogs', [filter]),
+  getLogs: async (filter) => {
+    // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
+    const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
+    const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
+    const node = jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], undefined, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+    for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+    return (await Promise.all(asks)).flat();
+  },
   sendTx,
   waitTx,
   signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
@@ -53,15 +65,16 @@ configureV2Wallet({
 });
 
 async function open({ signal, onStep } = {}) {
-  const root = await evm.deriveV2Root({ expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
+  const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
   S.key = { mode: 'eth', v2Root: root };
+  keep(S.address, root);
 }
 async function connect() {
   say('');
   try {
-    S.address = String(await evm.connect().then((x) => x?.address || x)).toLowerCase();
+    S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
     S.key = { mode: 'eth' };
@@ -81,13 +94,13 @@ const ui = createV2Ui({
 let moveMod = null;
 function paint() {
   $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
-  $('connect').textContent = S.address ? 'Connected' : 'Connect';
+  $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=dbbe0587')).then((m) => m.paintMove($('move'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=ebf589a8')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
-      address: () => S.address, read, sendTx, waitTx, say,
+      address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));
   }
 }
@@ -95,5 +108,22 @@ if (V2_ALPHA) {
   $('netname').textContent = 'alpha';
   $('other').textContent = 'Starfish beta'; $('other').href = '/starfish/wallet/';
 }
-$('connect').addEventListener('click', connect);
+$('connect').addEventListener('click', () => {
+  if (!S.key?.v2Root) return connect();
+  if (!confirm('Disconnect this wallet from Starfish on this device?')) return;
+  forget();
+  location.reload();
+});
+window.addEventListener('tacit:evm-accounts', (e) => {
+  const a = e.detail?.accounts?.[0];
+  if (a && String(a).toLowerCase() === S.address) return;
+  if (S.key) { forget(); location.reload(); }
+});
 paint();
+recall(async () => evm).then((got) => {
+  if (!got || S.key) return;
+  S.address = got.address;
+  S.provider = evm.provider();
+  S.key = { mode: 'eth', v2Root: got.root };
+  paint();
+}, () => {});
