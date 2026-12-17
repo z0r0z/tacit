@@ -118,7 +118,7 @@ import { makeExec, fitBlock, blockKeys } from './guest-gate.mjs';
 import { chainCheck } from './check.mjs';
 import { settle, twoStep, readCalls, zirenVerified, fitsMempool, settlementGas, TX_GAS_CAP } from './ziren.mjs';
 import { peerOrigins, mirrorSpends, pullSpends } from './mirror.mjs';
-import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields } from './fees.mjs';
+import { feeTerms, quote, blockReady, landCover, payoutGas, worthWei, blockCostWei, blockPays, subsidyLedger, shortfallAccount, forcedYields, medianBaseFee } from './fees.mjs';
 import { makeRegistrar } from './registry.mjs';
 import { readLogs, mayGiveUp, allBehind } from './reads.mjs';
 import { followStore } from './follow-store.mjs';
@@ -605,13 +605,16 @@ function exitsFromArchive(upTo) {
 // ──────────────────── building, proving and landing ────────────────────
 
 let feeAt = 0;
+const FEE_WINDOW = Math.min(1024, Math.max(0, Math.floor(Number(env.FEE_GAS_WINDOW_BLOCKS || 0))));
 async function refreshFee(force = false) {
   if (!force && Date.now() - feeAt < FEE_REFRESH) return;
   feeAt = Date.now();
   const blk = await rpc.call('eth_getBlockByNumber', ['latest', false]);
   const tipWei = await suggestedTip(rpc);
   gasPrice = BigInt(blk.baseFeePerGas || 0) + tipWei;
-  await node('POST', '/fee', quote(terms, { baseFee: BigInt(blk.baseFeePerGas || 0), tipWei, feeTo: FEE_TO }));
+  let baseFee = BigInt(blk.baseFeePerGas || 0);
+  if (FEE_WINDOW) try { baseFee = medianBaseFee(await rpc.call('eth_feeHistory', ['0x' + FEE_WINDOW.toString(16), 'latest', []]), baseFee); } catch { /* the latest block's */ }
+  await node('POST', '/fee', quote(terms, { baseFee, tipWei, feeTo: FEE_TO }));
 }
 
 // when each waiting entry of the queue was posted (the contract's `queuedAt`, fixed once written), kept until the chain passes the entry
