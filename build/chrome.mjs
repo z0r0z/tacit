@@ -1,5 +1,5 @@
 // The header's links and the footer, made once and stamped into every page that wears them (build.mjs calls this and
-// `--verify-only` fails when a page differs). The styles are dapp/chrome.css and the one script dapp/chrome.js, which closes the
+// `--verify-only` fails when a page differs). The styles are dapp/chrome.css and dapp/sidebar.css and the one script dapp/chrome.js, which closes the
 // menu, draws the sections' heads and the glyph layer; without it the menu still opens and shuts, as a <details>.
 //
 // A page marks where they go:
@@ -144,8 +144,8 @@ export function footHtml(label = 'tacit.finance · mainnet', id = '') {
 
 const token = (dapp, file) => createHash('sha256').update(readFileSync(join(dapp, file))).digest('hex').slice(0, 8);
 // A stylesheet link is a request the first paint waits for, and it queues behind the page's preloads (fonts, modules).
-// `<!-- chrome:head:begin inline -->` puts the styles in the page instead, so the first paint needs the HTML alone.
-export const headHtml = (dapp, inline = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n<script src="/chrome.js?cb=${token(dapp, 'chrome.js')}" defer></script>`;
+// `<!-- chrome:head:begin inline -->` inlines the fallback navigation. Sidebar styles are cached across pages.
+export const headHtml = (dapp, inline = false) => `${inline ? `<style>\n${readFileSync(join(dapp, 'chrome.css'), 'utf8').trim()}\n</style>` : `<link rel="stylesheet" href="/chrome.css?cb=${token(dapp, 'chrome.css')}">`}\n<link rel="stylesheet" media="print" href="/sidebar.css?cb=${token(dapp, 'sidebar.css')}">\n<script type="module" src="/chrome.js?cb=${token(dapp, 'chrome.js')}"></script>`;
 
 // The pages that are a section's view by their path alone, and the view. The view's mark (<html data-sec>) and the section's head (the name, its
 // line, the tabs, the view's own line) are stamped into these, so the page is cut to the view and the head is there from the first paint:

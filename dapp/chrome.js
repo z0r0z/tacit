@@ -196,6 +196,69 @@
   setInterval(check, 60e3);
 })();
 
+// Reuse the stamped header's labels and glyphs, and the section tabs' routes.
+export function Sidebar({ brand, source, sections, hrefs }) {
+  const el = (tag, props) => Object.assign(source.ownerDocument.createElement(tag), props);
+  const icon = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+  const panel = icon('M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16');
+  const sidebar = el('aside', { id: 'tacit-sidebar' });
+  sidebar.innerHTML = `<div class="ts-head"><button type="button" aria-controls="tacit-sidebar">${panel}</button></div>
+    <nav aria-label="Sections"></nav>`;
+  const logo = brand.cloneNode(true);
+  logo.querySelector('i')?.remove();
+  logo.setAttribute('aria-label', 'Tacit home');
+  sidebar.firstElementChild.prepend(logo);
+  const toggle = sidebar.querySelector('button');
+  const mark = logo.querySelector('svg')?.cloneNode(true);
+  if (mark) {
+    mark.classList.add('ts-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    toggle.append(mark);
+  }
+  const nav = sidebar.querySelector('nav');
+  const links = new Map();
+  function group(label, rows) {
+    const section = el('div', { className: 'ts-group' });
+    if (label) section.append(el('div', { className: 'ts-label', textContent: label }));
+    for (const [key, path, title] of rows) {
+      const [area, view] = key.split('/');
+      const route = sections[area]?.[2].find(([id]) => id === view);
+      const href = route ? route[2] : hrefs[key] || key;
+      const original = source.querySelector(`a[href="${href}"]`);
+      const name = title || route?.[1] || original.title || original.textContent.trim();
+      const link = el('a', { href });
+      if (path) link.innerHTML = icon(path);
+      else link.append(original.querySelector('svg').cloneNode(true));
+      link.append(el('span', { textContent: name }));
+      section.append(link);
+      links.set(key, { link, original, name });
+    }
+    nav.append(section);
+  }
+  group('', [
+    ['/', 'M3 10l9-7 9 7v10H15v-7H9v7H3Z', 'Home'], ['portfolio'], ['tac'],
+  ]);
+  group('DeFi', [
+    ['tac/shield', 'M12 3l8 3v5q0 6-8 10-8-4-8-10V6Z'],
+    ['defi/swap', 'M3 8h17l-4-4M21 16H4l4 4'],
+    ['defi/farm', 'M12 21v-7C5 14 3 10 3 6q9 0 9 8c0-8 4-11 10-11q0 10-10 11'],
+    ['defi/stake', 'M3 8l9-5 9 5-9 5ZM3 12l9 5 9-5M3 16l9 5 9-5'],
+    ['chains'], ['borrow'],
+  ]);
+  group('Pay', [
+    ['payments/send', 'M5 19 19 5M6 5h13v13'],
+    ['payments/request', 'M19 5 5 19M5 6v13h13'],
+    ['payments/links', 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2', 'Send via link'],
+    ['/pay/'],
+  ]);
+  group('', [['menu', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'More'], ['/starfish/']]);
+  const promo = links.get('/starfish/').link.cloneNode(true);
+  promo.className = 'ts-starfish';
+  promo.querySelector('span').outerHTML = '<b>Starfish</b><span>Private money, never idle.</span>';
+  sidebar.append(promo);
+  return { sidebar, toggle, nav, links, panel, promo };
+}
+
 // The sections' heads. A page that is a view of a section (the front page's card held to one thing, a part of TAC's page, the farm, the fast bridge,
 // borrowing, rewards) gets the section's name and line over it, and the section's views as tabs, so the seven sections of the header each read as
 // one place however many pages they are made of. Which view a page is, is read from its address alone: the front page's #/section/view, TAC's page's
@@ -295,7 +358,7 @@
     if (mine.length && document.readyState !== 'complete') addEventListener('load', tell, { once: true });
   };
   let head = document.getElementById('sec-head'), shown = null, first = true;      // (the head the build stamped into a page that is a view by its path)
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   // the pill under the current tab: put there at once, or slid there when the tabs were already on screen
   const place = (slide) => {
     const nav = head?.querySelector('.sh-t'), on = nav?.querySelector('a[aria-current="page"]'), ind = nav?.querySelector('.sh-i');
@@ -363,7 +426,7 @@
         place(!first); slid = true;
         if (pressed && !head.contains(document.activeElement)) head.querySelector('.sh-t a[aria-current="page"]')?.focus({ preventScroll: true });      // the page it opened took focus for its own heading: the tab pressed keeps it
         const n = head.querySelector('.sh-n');
-        if (n && n.textContent !== note) { n.textContent = note; if (!first && !calm()) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
+        if (n && n.textContent !== note) { n.textContent = note; if (!first && !reduceMotion.matches) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
       } else {
         // (the vault's two views are its two sides: a tab marked data-side is turned by the page's own switch, vault/app.js, with no reload)
         head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
@@ -377,7 +440,204 @@
   addEventListener('hashchange', () => sync(true)); addEventListener('popstate', () => sync(true));
   // the front page and TAC's page change the address without leaving the document
   for (const k of ['pushState', 'replaceState']) { const was = history[k]; history[k] = function (...args) { const r = was.apply(this, args); queueMicrotask(sync); return r; }; }
+
+  // Keep the original header if the sidebar stylesheet failed to load.
+  const header = document.querySelector('header.top');
+  const source = header?.querySelector('.sn');
+  const brand = header?.querySelector('.brand');
+  const styles = document.querySelector('link[href^="/sidebar.css?"]');
+  if (!source || !brand || !styles) return;
+  const mount = () => mountSidebar({ main, header, brand, source, sections: SEC, hrefs: HREF, reduceMotion });
+  styles.media = 'all';
+  if (styles.sheet) mount();
+  else styles.addEventListener('load', mount, { once: true });
 })();
+
+function mountSidebar({ main, header, brand, source, sections, hrefs, reduceMotion }) {
+  const root = document.documentElement;
+  // Failed requests can still produce a sheet. Check that the sidebar rules actually applied.
+  if (!getComputedStyle(root).getPropertyValue('--ts-expanded')) return;
+  const mobile = matchMedia('(max-width: 959px)');
+  const { sidebar, toggle, nav, links, panel, promo } = Sidebar({ brand, source, sections, hrefs });
+
+  // Render only the two wave fronts from the Starfish curve scene.
+  let drawArt, timer, visible, loading;
+  async function createArt() {
+    const { createStage } = await import('/starfish/glyph/engine.js?cb=88650780');
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-hidden', 'true');
+    promo.prepend(canvas);
+    const stage = createStage(canvas, { crop: [75, 0, 810, 540], clear: true, grid: 1.5 });
+    stage.fit(300, 2);
+    const scene = {
+      T: 2.4,
+      draw(frame) {
+        frame.fieldLevel = 2;
+        frame.shimmer = 0;
+        frame.hits.push([420, 270, 0, 520, 1.3], [420, 270, .14, 340, .7]);
+      },
+    };
+    drawArt = () => stage.render(scene, reduceMotion.matches ? .45 : (performance.now() / 1900) % scene.T);
+    paint();
+  }
+  function paint() {
+    clearTimeout(timer);
+    if (!visible || document.hidden || root.dataset.sidebar === 'icon') return;
+    if (!drawArt) {
+      loading ??= createArt().catch(() => {}); // The card still links without canvas.
+      return;
+    }
+    drawArt();
+    if (!reduceMotion.matches) timer = setTimeout(paint, 66);
+  }
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    paint();
+  }).observe(promo);
+  document.addEventListener('visibilitychange', paint);
+  reduceMotion.addEventListener('change', paint);
+
+  header.insertAdjacentHTML('afterbegin', `<button class="ts-trigger" type="button" aria-label="Open navigation" aria-controls="ts-drawer">${panel}</button>`);
+  const trigger = header.querySelector('.ts-trigger');
+  const drawer = document.createElement('dialog');
+  drawer.id = 'ts-drawer';
+  drawer.setAttribute('aria-label', 'Navigation');
+  const skip = document.querySelector('a[href="#main"]');
+  if (skip) skip.after(drawer); else document.body.prepend(drawer);
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(sidebar.id) === 'icon'; } catch {}
+
+  // The first pointer hover waits. Moving within the rail and keyboard focus are instant.
+  document.body.insertAdjacentHTML('beforeend', '<div id="ts-tip" hidden aria-hidden="true"></div>');
+  const tip = document.getElementById('ts-tip');
+  const finePointer = matchMedia('(hover:hover) and (pointer:fine)');
+  let tipTimer, firstHover, warmed = false;
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tip.hidden = true;
+  }
+  function resetTip() {
+    hideTip();
+    warmed = false;
+  }
+  function showTip(item, keyboard = false) {
+    hideTip();
+    if (!item || root.dataset.sidebar !== 'icon') return;
+    const instant = keyboard || warmed;
+    function reveal() {
+      const rect = item.getBoundingClientRect();
+      tip.textContent = item.getAttribute('aria-label');
+      tip.style.top = Math.max(18, Math.min(innerHeight - 18, rect.top + rect.height / 2)) + 'px';
+      tip.toggleAttribute('data-enter', !instant);
+      tip.hidden = false;
+      warmed = true;
+    }
+    if (instant) reveal();
+    else tipTimer = setTimeout(reveal, 300);
+  }
+  sidebar.addEventListener('pointerover', e => {
+    if (e.pointerType === 'touch' || !finePointer.matches) return;
+    const item = e.target.closest('.ts-group a, .ts-head button');
+    if (item?.contains(e.relatedTarget)) return;
+    if (!firstHover && item?.matches('a')) {
+      firstHover = item;
+      item.classList.add('ts-enter');
+    } else firstHover?.classList.remove('ts-enter');
+    showTip(item);
+  });
+  sidebar.addEventListener('pointerleave', () => {
+    firstHover?.classList.remove('ts-enter');
+    firstHover = null;
+    resetTip();
+  });
+  sidebar.addEventListener('focusin', e => {
+    if (e.target.matches(':focus-visible')) showTip(e.target, true);
+  });
+  sidebar.addEventListener('focusout', resetTip);
+  sidebar.addEventListener('pointerdown', resetTip);
+  nav.addEventListener('scroll', hideTip);
+  addEventListener('resize', resetTip);
+  addEventListener('blur', resetTip);
+  function render() {
+    resetTip();
+    const small = mobile.matches;
+    root.dataset.sidebar = small ? 'mobile' : collapsed ? 'icon' : 'expanded';
+    paint();
+    if (drawer.open) drawer.close();
+    if (small) drawer.append(sidebar);
+    else if (sidebar.previousElementSibling !== drawer) drawer.after(sidebar);
+    toggle.setAttribute('aria-label', small ? 'Close navigation' : collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    toggle.setAttribute('aria-expanded', String(small || !collapsed));
+  }
+  let contentSlide;
+  function change(event) {
+    const animate = event.detail > 0 && !reduceMotion.matches;
+    if (mobile.matches) {
+      drawer.toggleAttribute('data-motion', animate);
+      if (drawer.open) drawer.close();
+      else drawer.showModal();
+      return;
+    }
+    // Lay out once at the new width. Retarget from the visible position on reversal.
+    const center = () => {
+      const box = main.getBoundingClientRect();
+      return box.left + box.width / 2;
+    };
+    const slide = animate && main.animate;
+    const from = slide && center();
+    contentSlide?.cancel();
+    root.toggleAttribute('data-sidebar-motion', animate);
+    collapsed = !collapsed;
+    render();
+    if (slide) {
+      const dx = from - center();
+      if (dx) contentSlide = main.animate([
+        { transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' },
+      ], { duration: collapsed ? 180 : 220, easing: 'cubic-bezier(.22,.8,.24,1)' });
+    }
+    try { localStorage.setItem(sidebar.id, root.dataset.sidebar); } catch {}
+  }
+  trigger.onclick = toggle.onclick = change;
+  drawer.addEventListener('click', e => {
+    if (e.target === drawer || e.target.closest('a')) {
+      drawer.toggleAttribute('data-motion', e.detail > 0);
+      drawer.close();
+    }
+  });
+  drawer.addEventListener('cancel', () => drawer.removeAttribute('data-motion'));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') resetTip();
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b' && !e.repeat &&
+        !e.target.closest('input,textarea,[contenteditable]') && !document.querySelector('dialog:modal:not(#ts-drawer)')) {
+      e.preventDefault();
+      change(e);
+    }
+  });
+  mobile.addEventListener('change', () => {
+    contentSlide?.cancel();
+    drawer.removeAttribute('data-motion');
+    root.removeAttribute('data-sidebar-motion');
+    render();
+  });
+  render();
+  function syncSidebar() {
+    const section = root.dataset.sec;
+    const current = source.querySelector(':scope > a[aria-current], .sm-p a:not(.pr)[aria-current]');
+    const path = location.pathname === '/' ? '/' + location.hash : location.pathname;
+    const active = [section, path, section?.split('/')[0]].find(key => links.has(key))
+      || (current && ([...links].find(([, item]) => item.original === current)?.[0] || 'menu'));
+    for (const [key, {link, original, name}] of links) {
+      if (key === active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+      link.setAttribute('aria-label', original?.getAttribute('aria-label') || name);
+      link.classList.toggle('ts-dot', !!original?.querySelector('.bd:not([hidden])'));
+    }
+  }
+  new MutationObserver(syncSidebar).observe(source, {subtree:true, childList:true, attributes:true, attributeFilter:['aria-current','hidden','aria-label']});
+  addEventListener('hashchange', syncSidebar);
+  document.addEventListener('tacit:sec', syncSidebar);
+  syncSidebar();
+}
 
 // The glyph layer (glyphs.js), drawn once the page is idle. A page works the same without it, and a failure to load it is ignored.
 (() => {
