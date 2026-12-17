@@ -5,8 +5,8 @@ import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=f29ca959';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=bc2b5f19';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=f5dcc212';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=c193b401';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
 
 const $ = (id) => document.getElementById(id);
@@ -92,7 +92,7 @@ const ui = createV2Ui({
 let moveMod = null;
 function paint() {
   $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
-  $('connect').textContent = S.address ? 'Connected' : 'Connect';
+  $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;

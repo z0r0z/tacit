@@ -1244,11 +1244,21 @@ proving files; opening never asks the wallet to connect either.
 
 Full surface: `sync()`, `balance()`, `address`, `notes()`, `receive.address` / `receive.waiting()` /
 `receive.sweep()`, `deposit(wei)`, `depositTo(bp1, wei)`, `send(bp1, wei)`, `withdraw(0x…, wei)`, `quote()`,
-`bridgeOut(toChainId, wei, { l2Rpc })`, `toV1(wei, commit, { via })`, `held()`, `finishHeld(box)`, `rescan()`,
+`bridgeOut(toChainId, wei, { l2Rpc })`, `toV1(wei, commit, { via })`, `held()`, `finishHeld(box)`, `backfill()`, `rescan()`,
 `setArtifacts({ wasm, zkey, vk })`, `terminate()`. `deposit`/`depositTo`/`send`/`withdraw`/`toV1`/`receive.sweep` each
 take a trailing `{ via: 'self' | 'relay', onStep(msg) }` (`bridgeOut`'s is `{ l2Rpc, onStep }`); with no `relay` configured,
 every action is proved on-device and sent from `provider` (no fee beyond gas), and with one, spends go through
 it unless called with `{ via: 'self' }`.
+
+**For a quick first sync, pass `partial: true` and call `backfill()`.** A wallet with nothing stored then starts at the pool's newest
+[catch-up point](./EVM-POOL.md#catch-up-points) instead of its first block. Until the history before the point is read, `sync()`
+returns `behind` (the point, `{ size, block }`), and the balance and spends leave out any older notes, so show the balance as unfinished:
+
+```js
+const w = await makeEvmPoolWallet({ …, partial: true });
+let s = await w.sync();                     // the notes since the point; s.behind is set
+if (s.behind) s = await w.backfill();       // the rest; s.behind is null once the balance is whole, else call it again later
+```
 
 **Pass a `store` that lasts, and check `held()`.** `bridgeOut`, `toV1` and the lower-level `withdrawAndCall` pay a box that only
 their intent opens. The wallet keeps that intent in `store` before anything is sent and throws an error with `escrow` set if the

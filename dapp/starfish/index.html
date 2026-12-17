@@ -192,6 +192,10 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-field input { display: block; width: 100%; min-width: 0; padding: 8px 0 2px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-radius: 0; outline: none; text-overflow: ellipsis; }
 .sfc .sfc-field input:focus-visible { outline: none; }
 .sfc-field input::placeholder { color: var(--mute); opacity: .8; }
+.sfc-self { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 11.5px; color: var(--mute); }
+.sfc-self button { min-height: 28px; margin-left: auto; padding: 4px 10px; font: inherit; font-size: 11px; color: var(--ink); background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .2s ease; }
+.sfc-self button:hover, .sfc-self button:focus-visible { border-color: var(--kem); }
+@media (pointer: coarse) { .sfc-self button { min-height: 36px; } }
 .sfc-pct { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 12px; color: var(--mute); }
 .sfc-pct[hidden] { display: none; }
 .sfc-pct > span:first-child { font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
@@ -225,6 +229,8 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-earn span { color: var(--mute); min-width: 0; }
 .sfc-earn b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
 .sfc-earn b[data-up] { color: var(--kem); }
+.sfc-earn small { grid-column: 2 / -1; margin-top: -4px; font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sfc-earn small em { font-style: normal; color: var(--kem); }
 .sfc-go { display: block; width: 100%; min-height: 54px; margin: 12px 0 0; padding: 10px 16px; font: 500 15px/1.3 var(--mono); color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 16px; cursor: pointer; transition: opacity .2s ease, box-shadow .15s ease, transform .1s ease; }
 .sfc-go:not(:disabled):hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); }
 .sfc-go:not(:disabled):active { transform: scale(.99); }
@@ -402,6 +408,7 @@ footer a:hover { color: var(--ink); }
     <div class="sfc-how" id="sfc-how" role="group" aria-label="How to hold it"><button type="button" data-how="eth" aria-pressed="true"><b>Keep as ETH</b><small>earns pool fees</small></button><button type="button" data-how="wsteth" aria-pressed="false"><b>Earn as wstETH</b><small id="sfc-rate">Lido staking + pool fees</small></button></div>
     <div class="sfc-how" id="sfc-pay" role="group" aria-label="What to pay with" hidden><button type="button" data-pay="token" aria-pressed="true"><b id="sfc-pay-token">Pay with DAI</b><small>from your wallet</small></button><button type="button" data-pay="eth" aria-pressed="false"><b>Pay with ETH</b><small>swapped in the same transaction</small></button></div>
     <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+    <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
@@ -453,7 +460,7 @@ footer a:hover { color: var(--ink); }
     <dl><div><dt>Private</dt><dd>Note values, owners, and the link between a spend's inputs and outputs.</dd></div><div><dt>Public</dt><dd>Commitments, nullifiers, deposits, exits and pool totals.</dd></div><div><dt>Forced entries</dt><dd>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#privacy">What is visible</a></p></article>
   <article><h2>Live now, more on the way</h2><p>Starfish beta is live on Ethereum mainnet. Every block is checked by two proof systems, Ziren and SP1, before it lands.</p>
-    <dl><div><dt>Deposit caps</dt><dd>Starting at 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH, and rising over time. Caps never limit withdrawals.</dd></div><div><dt>Next up</dt><dd>Bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Done in the open, in PR #267.</dd></div></dl>
+    <dl><div><dt>Deposit caps</dt><dd>Shown live on the Private money card, and rising over time. Caps never limit withdrawals.</dd></div><div><dt>Next up</dt><dd>Bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Done in the open, in PR #267.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#status">What is live</a></p></article>
 </div>
 </section>
@@ -522,7 +529,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=79c559ec"></script>
+<script type="module" src="/starfish/card.js?cb=35f6f951"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>

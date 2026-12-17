@@ -102,7 +102,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
         const hash = l.transactionHash;
         const tx = await client.getTransaction({ hash });
         const receipt = from_ === p.zap.toLowerCase() ? await client.getTransactionReceipt({ hash }) : null;
-        const who = attribute({ from: from_, asset, amount: d.amount, logIndex }, tx, receipt?.logs ?? [], p);
+        const who = attribute({ from: from_, asset, amount: d.amount, logIndex, refund: d.refund }, tx, receipt?.logs ?? [], p);
         // Only a deposit somebody can be credited for needs a price.
         const price = who.payer && !excluded.has(who.payer) ? await priceWeiAt(client, asset, block, p) : 0n;
         deps.push({ block, logIndex, time: await timeOf(block), txHash: hash, key: depositKey(d), asset, shares: d.shares, amount: d.amount, refund: d.refund, payer: who.payer, why: who.why, priceWei: price.toString() });
@@ -165,7 +165,13 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
   if (env.POINTS_STARFISH !== '1') return null;
   let sf;
   try {
-    const params = parseParams(env.POINTS_STARFISH_PARAMS);
+    let params = parseParams(env.POINTS_STARFISH_PARAMS);
+    // Swap zap deployments, as a list of addresses. Unset or empty: none.
+    const listed = String(env.POINTS_STARFISH_SWAP_ZAPS || '').trim();
+    if (listed) {
+      const addrs = listed.split(/[\s,]+/).filter(Boolean);
+      params = parseParams(JSON.stringify({ swapZaps: [...params.swapZaps, ...addrs] }), params);
+    }
     const excluded = loadExcluded({ file: env.POINTS_STARFISH_EXCLUDE_FILE, inline: env.POINTS_STARFISH_EXCLUDE, also });
     const path = env.POINTS_STARFISH_DB_PATH || join(dirname(pointsDbPath), 'points-starfish.db');
     if (resolve(path) === resolve(pointsDbPath)) throw new Error('POINTS_STARFISH_DB_PATH is the points database: give it a file of its own');

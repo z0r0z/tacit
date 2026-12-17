@@ -1,10 +1,14 @@
 // The standalone private-ETH wallet (dapp/evm-pool/tacit-evm-pool-wallet.js, built from build/entry-evm-pool-wallet.mjs) hands
-// what a caller gives it on to the wallet core: an action's maxFee, and quote(gas). The core's own behaviour is tested in
-// tests/evm-pool-wallet-rpc.test.mjs; this holds the built file to the wrapper's contract, so a bundle built before a change
+// what a caller gives it on to the wallet core: an action's maxFee, quote(gas), and partial. The core's own behaviour is tested in
+// tests/evm-pool-wallet-rpc.test.mjs and tests/evm-pool-wallet-points.test.mjs; this holds the built file to the wrapper's contract, so a bundle built before a change
 // to either one fails here.
 //   node tests/evm-pool-bundle-wrapper.test.mjs
 
 import assert from 'node:assert/strict';
+import { evmPoolKeys, sealNote } from '../dapp/evm-pool-wallet.js';
+import { makeEvmPoolZk, poolAsset } from '../dapp/evm-pool-zk.js';
+import { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from 'poseidon-lite';
+import { keccak_256 } from '@noble/hashes/sha3';
 
 const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', RELAYER = '0x7c9f8aE4e48Cbb2727F95b6477a1cf92bCFc43D0';
 const FEE = 5_000_000_000_000n, TOO_LOW = FEE - 1n;
@@ -59,6 +63,82 @@ await check('depositTo() takes the payee and the amount, and goes on to prove th
   // No proving files here, so a good call stops at the prover.
   await assert.rejects(() => w.depositTo(payee, 10n ** 12n, { onStep: (m) => steps.push(m) }), /proving files are not set/);
   assert.deepEqual(steps, ['proving on this device']);
+});
+
+// A pool of six transactions, one a block, with a catch-up point after the fourth: the wallet's notes are 100 at block 2 (before the
+// point) and 7 at block 5 (after it). `down` makes the node refuse logs from before the point.
+function pointedPool(identityKey) {
+  const P = { 2: poseidon2, 3: poseidon3, 4: poseidon4, 5: poseidon5, 7: poseidon7 };
+  const zk = makeEvmPoolZk({ poseidon: (xs) => P[xs.length](xs) }), tree = zk.incTree();
+  const keys = evmPoolKeys(zk, identityKey), asset = poolAsset({ chainId: 8453n, pool: POOL, token: '0x' + '00'.repeat(20) });
+  const word = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const topic = (sig) => '0x' + Buffer.from(keccak_256(new TextEncoder().encode(sig))).toString('hex'), sel = (sig) => topic(sig).slice(2, 10);
+  const transact = topic('Transact(bytes32,bytes32,bytes32,bytes32,uint256,bytes32,address,int256,address,uint256,bytes,bytes)');
+  const logs = [], sizeOf = new Map(), sizeAt = [0], asked = [], LAST = 6, AT = 4;
+  let point = null;
+  for (let block = 1; block <= LAST; block++) {
+    const value = { 2: 100n, 5: 7n }[block], o = value && sealNote(zk, { to: { V: keys.V, A: keys.A, N: keys.N }, value, asset });
+    const leaves = [o ? o.leaf : BigInt(block), 5n], memo = o ? Buffer.from(o.memo).toString('hex') : '', first = tree.size;
+    const body = word(memo.length / 2) + memo.padEnd(Math.ceil(memo.length / 64) * 64, '0');
+    tree.append(leaves); sizeOf.set(tree.root, tree.size); sizeAt.push(tree.size);
+    if (block === AT) point = { size: tree.size, words: [block, 0, ...tree.toJSON().filled] };
+    logs.push({ address: POOL, blockNumber: '0x' + block.toString(16), transactionHash: '0x' + word(block), logIndex: '0x0', topics: [transact, '0x' + word(0), '0x' + word(0)],
+      data: '0x' + [...leaves, first, 0, 0, 0, 0, 0, 320, 320 + body.length / 2].map(word).join('') + body + word(0) });
+  }
+  const node = {
+    asked, down: false, size: tree.size, point: { size: point.size, block: AT },
+    request: async ({ method, params }) => {
+      if (method === 'eth_chainId') return '0x2105';
+      if (method === 'eth_blockNumber') return '0x' + LAST.toString(16);
+      if (method === 'eth_getLogs') {
+        const from = Number(params[0].fromBlock), to = Number(params[0].toBlock);
+        asked.push(from);
+        if (node.down && from <= AT) throw new Error('no such history');
+        return logs.filter((l) => Number(l.blockNumber) >= from && Number(l.blockNumber) <= to);
+      }
+      if (method !== 'eth_call') return '0x0';
+      const data = params[0].data.slice(2), is = (sig) => data.startsWith(sel(sig));
+      if (is('latest()')) return '0x' + word(point.size);
+      if (is('pointAt(uint256)')) return '0x' + point.words.map(word).join('');
+      if (is('nextIndex()')) return '0x' + word(sizeAt[params[1] === 'latest' ? LAST : Number(params[1])]);
+      return '0x' + word(sizeOf.get(BigInt('0x' + data.slice(-64))) ?? 0);
+    },
+  };
+  return node;
+}
+const viewKey = new Uint8Array(32).fill(21);
+const openPointed = (provider, extra) => makeEvmPoolWallet({ chainId: 8453, provider, identityKey: viewKey, deployBlock: 1, confirmations: 0, ...extra });
+
+await check('without partial, sync() reads from the first block and returns the whole balance', async () => {
+  const node = pointedPool(viewKey), v = await openPointed(node);
+  const s = await v.sync();
+  assert.equal(s.balance, 107n);
+  assert.equal(s.behind, null);
+  assert.equal(Math.min(...node.asked), 1);
+});
+
+await check('with partial, sync() starts at the newest catch-up point and backfill() brings the notes before it', async () => {
+  const node = pointedPool(viewKey), v = await openPointed(node, { partial: true });
+  const s = await v.sync();
+  assert.equal(s.balance, 7n, 'only the note after the point');
+  assert.deepEqual(s.behind, node.point);
+  assert.equal(s.leaves, node.size);
+  assert.equal(Math.min(...node.asked), node.point.block + 1, 'nothing before the point is read for it');
+  const whole = await v.backfill();
+  assert.equal(whole.balance, 107n);
+  assert.equal(whole.behind, null);
+  assert.equal(v.balance(), 107n, 'balance() is the one backfill() read');
+});
+
+await check('a backfill() that cannot read the older history leaves `behind` set, and a later one finishes', async () => {
+  const node = pointedPool(viewKey), v = await openPointed(node, { partial: true });
+  await v.sync();
+  node.down = true;
+  const s = await v.backfill();
+  assert.equal(s.balance, 7n);
+  assert.deepEqual(s.behind, node.point);
+  node.down = false;
+  assert.equal((await v.backfill()).balance, 107n);
 });
 
 console.log(`\n${n} checks passed`);
