@@ -21,6 +21,8 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 
 const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
 const S = { key: null, address: null, provider: null };
+// With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
+const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 async function sendTx({ to, data, value = 0n }) {
@@ -53,7 +55,7 @@ configureV2Wallet({
 });
 
 async function open({ signal, onStep } = {}) {
-  const root = await evm.deriveV2Root({ expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
+  const root = await evm.deriveV2Root({ pick, expect: S.address, signal, onStep: () => onStep?.('Sign the Starfish wallet message in your wallet.') });
   S.provider = evm.provider();
   if (!S.address) { const a = await S.provider.request({ method: 'eth_accounts' }); S.address = String(a[0]).toLowerCase(); }
   S.key = { mode: 'eth', v2Root: root };
@@ -61,7 +63,7 @@ async function open({ signal, onStep } = {}) {
 async function connect() {
   say('');
   try {
-    S.address = String(await evm.connect().then((x) => x?.address || x)).toLowerCase();
+    S.address = String(await evm.connect({ pick }).then((x) => x?.address || x)).toLowerCase();
     if (!/^0x/.test(S.address)) S.address = '0x' + S.address;
     S.provider = evm.provider();
     S.key = { mode: 'eth' };
