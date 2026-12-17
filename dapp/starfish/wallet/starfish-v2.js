@@ -219,7 +219,8 @@ export function landingEstimateSeconds(quote, state, receipt) {
 // the status line of an accepted submission; its card says the same, with the time so far
 const WAITING = 'Accepted. Waiting for confirmation.';
 function acceptedTitle(progress) {
-  const start = Number(progress.acceptedAt);
+  // a deposit's proof is accepted before its wallet prompt: its wait starts once it is sent
+  const start = Number(progress.sentAt || progress.acceptedAt);
   if (!Number.isFinite(start) || start <= 0) return 'Accepted, waiting to land';
   const elapsed = Math.max(0, Date.now() - start) / 1000;
   const estimate = Number(progress.estimateSeconds || V2_DEFAULT_BLOCK_SECONDS);

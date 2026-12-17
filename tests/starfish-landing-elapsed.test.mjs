@@ -42,7 +42,12 @@ try {
     assert.ok(m.html().includes(`${Math.floor(seconds / 60)} min so far`));
     assert.doesNotMatch(m.html(), /landing in ~|aria-valuenow="94"/);
   }
-  delete card.acceptedAt;
+  // six minutes in the wallet prompt, then sent
+  Date.now = clock;
+  card.acceptedAt = start - 360_000; card.sentAt = Date.now();
+  m.ui.render();
+  assert.match(m.html(), /Accepted · less than 1 min so far/);
+  delete card.sentAt; delete card.acceptedAt;
   m.ui.render();
   assert.match(m.html(), /Accepted, waiting to land/);
   // the same for a submission made on this page

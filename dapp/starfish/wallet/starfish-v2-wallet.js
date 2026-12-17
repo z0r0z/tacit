@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=59b46571';
+} from '/starfish/wallet/starfish-v2.js?cb=ce14d4da';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -1037,6 +1037,7 @@ async function submitDeposit(short, posted, asset, tx, submit = null) {
     throw said(message, { dropped: true, droppedId: posted.pending.id, cause: e });
   }
   posted.pending.uncertain = false;
+  posted.pending.sentAt = Date.now();
   if (pendingRead(short).some(row => row.id === posted.pending.id)) pendingPut(short, posted.pending);
   return txHash;
 }
