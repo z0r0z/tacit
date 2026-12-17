@@ -105,6 +105,10 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-head h2 { margin: 0; font: 400 28px/1.05 var(--serif); }
 .sfc-head .beta { font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--kem); border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; }
 .sfc-who { margin-left: auto; font-size: 12px; color: var(--mute); }
+.sfc-depth { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 12px; color: var(--mute); }
+.sfc-depth[hidden] { display: none; }
+.sfc-depth b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sfc-depth i { width: 7px; height: 7px; border-radius: 50%; background: var(--kem); }
 .sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
@@ -343,6 +347,7 @@ footer a:hover { color: var(--ink); }
 </section>
 <section class="sfc" id="sf-card" aria-labelledby="sfc-h">
   <div class="sfc-head"><h2 id="sfc-h">Private money</h2><span class="beta">Beta</span><span class="sfc-who" id="sfc-who"></span></div>
+  <p class="sfc-depth" id="sfc-depth" hidden><i aria-hidden="true"></i>Anonymity set <b id="sfc-depth-n"></b> deposits</p>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
@@ -479,7 +484,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=a8cea1e0"></script>
-<script type="module" src="/starfish/card.js?cb=5511bea7"></script>
+<script type="module" src="/starfish/card.js?cb=ed4051fd"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>

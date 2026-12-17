@@ -5,8 +5,8 @@ import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=2219c676';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=56dfe593';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=5a944f38';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=e4a07a44';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
 
 const $ = (id) => document.getElementById(id);
