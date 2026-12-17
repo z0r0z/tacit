@@ -4,7 +4,7 @@ import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=5a944f38';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=f29ca959';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -13,7 +13,7 @@ const WSTETH_COST = '20a67ade';
 const WAIT = 'usually about 5 minutes';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
-const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {} };
+const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {} };
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -27,7 +27,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=e4a07a44'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=bc2b5f19'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -252,7 +252,7 @@ async function publishName() {
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=5a944f38'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=f29ca959'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -371,12 +371,45 @@ function usePct(pct) {
 }
 function paintPct() {
   const have = available();
-  $('sfc-pct').hidden = have == null;
+  $('sfc-pct').hidden = have == null || swapping();
   if (have != null) $('sfc-avail').textContent = `${S.tab === 'deposit' ? 'Wallet' : 'Private'} balance ${fmt(have)} ${S.asset.symbol}`;
   if (S.root && S.tab === 'deposit') readPub();
 }
 const zapping = () => S.tab === 'deposit' && S.asset.id === 1 && S.yield;
 const landing = () => (zapping() ? assetOf('wsteth') : S.asset);
+// DAI or wstETH paid for in ETH, offered only once the swap zap's address is configured.
+const canSwap = () => !!V2_CONTRACTS.swapZap && S.tab === 'deposit' && (S.asset.id === 3 || S.asset.id === 4);
+const swapping = () => canSwap() && S.payEth;
+const swapKey = () => `${S.asset.id}:${typed()}`;
+let swapTimer = null;
+// The most the typed amount would cost in ETH now, for the line under the form. The wallet asks again itself before it confirms or sends.
+function priceSwap() {
+  clearTimeout(swapTimer);
+  if (!swapping() || !typed()) return;
+  const key = swapKey();
+  if (S.swap?.key === key && Date.now() - S.swap.at < 30_000) return;
+  swapTimer = setTimeout(async () => {
+    let max = null;
+    try {
+      const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
+      const call = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
+      const token = (await call(V2_CONTRACTS.chain, `0x${TOKEN_OF}${word(S.asset.id)}`)).slice(-40);
+      const out = await call(V2_CONTRACTS.quoter, `0xe7798987${V2_CONTRACTS.swapZap.slice(2).toLowerCase().padStart(64, '0')}${word(1)}${word(0)}${token.padStart(64, '0')}${word(typed() * 10n ** 10n)}${word(100)}${word(Math.floor(Date.now() / 1000) + 1800)}`);
+      max = BigInt(`0x${out.slice(2 + 6 * 64, 2 + 7 * 64)}`) * 10_100n / 10_000n;
+    } catch { /* no price: the line says so */ }
+    if (key !== swapKey()) return;
+    S.swap = { key, max, at: Date.now() };
+    paint();
+  }, 400);
+}
+function swapLine() {
+  const a = S.asset.symbol, back = `If never picked up, it is returned in ${a} after 7 days`;
+  if (!typed()) return back;
+  if (S.swap?.key !== swapKey()) return `Getting the ETH price…\n${back}`;
+  if (!S.swap.max) return `No ETH price for this amount right now\n${back}`;
+  const up = (S.swap.max + 99_999_999_999_999n) / 100_000_000_000_000n;
+  return `You pay at most ${up / 10_000n}.${String(up % 10_000n).padStart(4, '0')} ETH + gas\n${back}`;
+}
 const typed = () => { try { return parseUnits($('sfc-amt').value, VALUE_DECIMALS); } catch { return null; } };
 const fmt = (units) => formatValue(units, 6);
 const feeText = (units) => formatValue(units, 8);
@@ -393,7 +426,7 @@ function line() {
   if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
   if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}`;
-  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}` : `Deposit more than the ${feeText(v)} ${a.symbol} fee`;
+  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}` : `Deposit more than the ${feeText(v)} ${a.symbol} fee`;
   if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol} · ${feePart} · ${WAIT}`;
   return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum · ${feePart} + 0.1% · ${WAIT}`;
 }
@@ -424,6 +457,12 @@ function paint() {
   $('sfc-how').hidden = !(t === 'deposit' && S.asset.id === 1);
   card.querySelectorAll('[data-how]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.how === 'wsteth') === S.yield)));
   $('sfc-rate').textContent = S.rate ? `1 wstETH = ${formatValue(S.rate / 10n ** 10n, 4)} ETH · Lido + pool fees` : 'Lido staking + pool fees';
+  $('sfc-pay').hidden = !canSwap();
+  if (canSwap()) {
+    $('sfc-pay-token').textContent = `Pay with ${S.asset.symbol}`;
+    card.querySelectorAll('[data-pay]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.pay === 'eth') === S.payEth)));
+    priceSwap();
+  }
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   const go = $('sfc-go');
   go.disabled = S.busy;
@@ -525,6 +564,7 @@ async function go() {
     const w = wallet();
     let id = S.asset.id, kind = null;
     if (zapping()) { amount = await ethToWsteth(amount); id = 4; kind = 'eth-wsteth'; }
+    else if (swapping()) kind = 'eth-swap';
     const onStage = (stage, info = {}) => {
       if (flowDone || mine !== flow) return;
       if (stage === 'warning') say(info.message, { bad: true });
@@ -556,7 +596,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: no, ask: () => false });
   card.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-tab]'), chip = e.target.closest('[data-asset]');
-    const how = e.target.closest('[data-how]');
+    const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
+    if (pay) { S.payEth = pay.dataset.pay === 'eth'; paint(); }
     const gone = e.target.closest('[data-dismiss]');
     if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint(); }
     const pct = e.target.closest('[data-pct]');

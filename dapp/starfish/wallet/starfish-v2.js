@@ -16,6 +16,9 @@ export const V2_DEPLOYMENTS = Object.freeze({
   beta: Object.freeze({
     chain: '0x000000000000001a8f86d612db457d7c0252a282',
     zap: '0x0000000000005d6d505cda49ff6c6b2fa23c3632',
+    // TacitV2SwapZap (contracts/starfish-swapzap): empty until it is deployed, and while it is empty nothing offers paying with ETH
+    swapZap: '',
+    quoter: '0x000000bd2DB80567c23E353ca95a251c573cBf9B',
     boxes: '0x0000000000004a589ba6e2eda4b4f4909bba600c',
     calls: '0x000000000001d6c63b3b5a3013ab50215c407afb',
     ziren: '0x0000000000005e0ddc8e5d477bcda62e21b5f1fc',
