@@ -133,21 +133,33 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
 {
   const base = { kind: 'deposit', asset: 1, amount: '300000', acceptedAt: 1700000000000, reclaim: {}, payload: '0x01', status: 'queued' };
   const first = { ...base, id: 'first', uncertain: false }, second = { ...base, id: 'second', uncertain: true };
-  let stored, gated, answers, proved, reply, deposits;
+  let stored, gated, answers, proved, reply, deposits, next, land, accept, cancel;
   const binding = {
-    pending: () => { const rows = stored.map(r => ({ ...r })); return gated ? new Promise(r => answers.push(() => r(rows))) : rows; },
+    pending: ({ onStage }) => {
+      // As the wallet does: a landed row is removed and reported once.
+      const gone = stored.find(r => r.id === land);
+      if (gone) { stored = stored.filter(r => r !== gone); onStage('landed', { ...gone, receipt: { status: 'landed', id: land, height: 7 } }); }
+      const rows = stored.map(r => ({ ...r })); return gated ? new Promise(r => answers.push(() => r(rows))) : rows;
+    },
     deposit: async (_, amount, options) => {
-      if (deposits++) return new Promise(() => {});
+      if (deposits++) return next();
       await new Promise(r => { proved = r; });
       stored = [...stored, second];
       options.onStage('wallet', second);
-      return new Promise((_, lost) => { reply = () => lost(Object.assign(new Error('Your deposit may have been sent.'), { said: true, uncertain: second })); });
+      await new Promise((ok, lost) => {
+        accept = ok;
+        cancel = () => { stored = stored.filter(r => r.id !== 'second'); lost(Object.assign(new Error('You cancelled.'), { said: true, dropped: true, droppedId: 'second' })); };
+        reply = () => lost(Object.assign(new Error('Your deposit may have been sent.'), { said: true, uncertain: second }));
+      });
+      stored = stored.map(r => (r.id === 'second' ? { ...r, uncertain: false } : r));
+      options.onStage('accepted', { ...second, uncertain: false });
+      return new Promise(r => { next.landed = () => { options.onStage('landed', { ...second, receipt: { status: 'landed', id: 'second', height: 8 } }); r({ receipt: { status: 'landed', id: 'second', height: 8 } }); }; });
     },
     freeze: async () => {}, // enables Deposit again when it ends
     reviewDeposit: async id => { stored = stored.map(r => (r.id === id ? { ...r, reviewed: true } : r)); },
   };
   const open = async rows => {
-    stored = rows; gated = false; answers = []; deposits = 0;
+    stored = rows; gated = false; answers = []; deposits = 0; land = null; next = () => new Promise(() => {});
     const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
     await m.ui.refresh();
     m.read = () => { m.ui.state.readAt = 0; return m.ui.refresh(); };
@@ -178,8 +190,10 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   globalThis.confirm = () => true;
   m.press('data-v2-review-deposit', { v2ReviewDeposit: 'second' }); await tick();
   delete globalThis.confirm;
+  assert.match(m.html(), /data-v2-reclaim="second"/, 'reclaim stays while the rows are read again');
   answers[0](); await read; await tick();
   assert.doesNotMatch(m.html(), /Deposit unconfirmed|data-v2-review-deposit/);
+  assert.match(m.html(), /data-v2-reclaim="second"/);
   m.end();
 
   // A newer deposit owns the card. The older one is still known to be in its prompt, and its lost reply still counts.
@@ -188,7 +202,66 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   assert.equal(deposits, 2);
   proved(); await tick(); await m.read();
   assert.doesNotMatch(m.html(), /Deposit recovery|may have been sent/);
-  reply(); await tick(); await m.read();
+  reply(); await tick();
   assert.match(m.html(), /data-v2-reclaim="second"/);
+  m.end();
+
+  // The same, with a read that began before the older one was saved.
+  m = await open([]);
+  await m.go(); m.press('data-v2-freeze'); await tick(); await m.go();
+  gated = true; read = m.read(); proved(); await tick(); reply(); await tick();
+  answers[0](); await read; await tick();
+  assert.match(m.html(), /data-v2-reclaim="second"/);
+  m.end();
+
+  // If the card shows the older deposit, its ending changes the card.
+  for (const lost of [true, false]) {
+    m = await open([]);
+    await m.go(); proved(); await tick(); m.press('data-v2-freeze'); await tick();
+    next = async () => { throw Object.assign(new Error('You cancelled.'), { said: true }); };
+    await m.go(); await m.read();
+    if (lost) reply(); else cancel();
+    await tick();
+    if (lost) assert.match(m.html(), warned);
+    else assert.doesNotMatch(m.html(), /Accepted, landing|data-v2-reclaim="second"/);
+    m.end();
+  }
+
+  // Starting a repeat and cancelling it leaves the lost deposit's recovery in place, with or without a read during its prompt.
+  for (const during of [true, false]) {
+    m = await open([]);
+    next = async () => { throw Object.assign(new Error('You cancelled.'), { said: true }); };
+    await m.go(); proved(); await tick();
+    if (during) await m.read();
+    reply(); await tick();
+    assert.match(m.html(), warned);
+    await m.go();
+    assert.match(m.html(), /You cancelled/);
+    assert.match(m.html(), /data-v2-reclaim="second"[\s\S]*data-v2-review-deposit="second"/, 'read during the prompt: ' + during);
+    m.end();
+  }
+
+  // A landing seen by a read that is then out of date is not lost.
+  m = await open([{ ...first, uncertain: true }, second]);
+  assert.match(m.html(), /Deposit unconfirmed[\s\S]*data-v2-reclaim="first"/);
+  gated = true; land = 'first'; read = m.read(); await tick();
+  globalThis.confirm = () => true;
+  m.press('data-v2-review-deposit', { v2ReviewDeposit: 'second' }); await tick();
+  delete globalThis.confirm;
+  answers[0](); await read; await tick();
+  assert.match(m.html(), /Final on Ethereum in block 7/);
+  assert.doesNotMatch(m.html(), /Deposit unconfirmed|data-v2-reclaim="first"/);
+  answers[1](); await tick();
+  assert.match(m.html(), /Final on Ethereum in block 7/);
+  m.end();
+
+  // An older read does not take a landing back.
+  m = await open([]);
+  await m.go(); proved(); await tick(); accept(); await tick();
+  assert.match(m.html(), /Accepted, landing/);
+  gated = true; read = m.read(); await tick();
+  next.landed(); await tick();
+  answers[0](); await read; await tick();
+  assert.match(m.html(), /Final on Ethereum in block 8/);
   m.end();
 }
