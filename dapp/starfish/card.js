@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
 const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
 const WSTETH_COST = '20a67ade';
-const WAIT = 'usually about 15 minutes';
+const WAIT = 'usually about 10 minutes';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
 const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {} };
@@ -131,7 +131,30 @@ const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state =
 
 // What is on its way, and what became of it. A row is solid ("Landed") only once the wallet has scanned and verified its block.
 const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal' };
-const STEPS = [['sent', 'Sent'], ['waiting', 'Waiting for block'], ['landed', 'Landed']];
+// A spend on its way shows as one bar. It follows the usual time of a block and never claims to be done before the wallet has seen it land.
+const USUAL = 10 * 60e3;
+const seenAt = new Map();
+function since(r) {
+  const id = String(r.id);
+  if (!seenAt.has(id)) seenAt.set(id, Number(r.at) || Date.now());
+  return seenAt.get(id);
+}
+function progressAt(t0) {
+  const t = Math.max(0, Date.now() - t0) / USUAL;
+  const p = t < 1 ? 0.04 + 0.88 * t : 0.92 + 0.06 * (1 - Math.exp(1 - t));
+  const label = t < 0.12 ? 'Securing' : t < 0.72 ? 'Proving privately' : t < 1.15 ? 'Settling on Ethereum' : 'Busy block, still on its way';
+  const left = Math.ceil((1 - t) * USUAL / 60e3);
+  return { p, label, left: t >= 1 ? '' : left <= 1 ? 'about a minute' : `~${left} min` };
+}
+function tickBars() {
+  for (const el of document.querySelectorAll('#sfc-acts [data-t0]')) {
+    const { p, label, left } = progressAt(Number(el.dataset.t0));
+    el.querySelector('i').style.transform = `scaleX(${p.toFixed(4)})`;
+    el.querySelector('span').textContent = label;
+    el.querySelector('em').textContent = left;
+  }
+}
+setInterval(() => { if (!document.hidden) tickBars(); }, 1000);
 const ENDED = {
   refused: 'The node refused this. Nothing has left your balance.',
   reclaimable: 'The node refused this deposit. You can take it back in the wallet.',
@@ -145,13 +168,15 @@ function paintActs() {
     const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
     if (!a) return '';
     const amount = `${r.kind === 'deposit' ? '+' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
-    const at = STEPS.findIndex(([k]) => k === r.state);
     const body = ENDED[r.state]
       ? `<p data-bad>${ENDED[r.state]}${r.state === 'reclaimable' ? ' <a href="/starfish/wallet/">Open wallet</a>' : ''}</p>`
-      : `<ol>${STEPS.map(([, label], i) => `<li${i < at || r.state === 'landed' ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${label}</li>`).join('')}</ol>`;
+      : r.state === 'landed'
+        ? '<div class="sfc-prog" data-done><b><i></i></b><p><span>Done</span><em></em></p></div>'
+        : `<div class="sfc-prog" data-t0="${since(r)}"><b><i></i></b><p><span></span><em></em></p></div>`;
     const x = r.state === 'sent' || r.state === 'waiting' || r.state === 'open' ? '' : `<button type="button" data-dismiss="${String(r.id).replace(/[^\w-]/g, '')}" aria-label="Dismiss">\u00d7</button>`;
     return `<li data-state="${r.state}"><div><span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}</div>${body}</li>`;
   }).join('');
+  tickBars();
 }
 function balanceRow(a) {
   const t = S.view?.totals?.[a.id], e = S.view?.earned?.[a.id], small = [];
@@ -245,7 +270,7 @@ async function goReceive() {
     if (mine !== flow) return;
     if (stage === 'warning') say(info.message, { bad: true });
     else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Confirm in your wallet.');
-    else if (stage === 'accepted') { say('Sent. It lands in about 15 minutes.'); cheer(); S.busy = false; paint(); balances(); }
+    else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
   };
   const r = await wallet().completeBox(b.index, id, b.units, { onStage, confirm: confirmSpend });
   if (mine !== flow) return;
@@ -422,7 +447,7 @@ async function go() {
       else if (stage === 'wallet') say('Confirm in your wallet.');
       else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Sending…');
       else if (stage === 'accepted') {
-        say(t === 'deposit' ? 'Deposit sent. It lands in about 15 minutes.' : t === 'send' ? 'Sent. It lands in about 15 minutes.' : 'Withdrawal sent. It lands in about 15 minutes.');
+        say(t === 'deposit' ? 'Deposit sent.' : t === 'send' ? 'Sent.' : 'Withdrawal sent.');
         $('sfc-amt').value = '';
         if (t === 'deposit') cheer();
         free();
