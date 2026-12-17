@@ -7,7 +7,8 @@
 //   - What counts is what the pool took for it (its shares at the rate before the block), not what was sent: the contract pays anything above
 //     that back to the refund address at landing.
 //   - It is valued in ETH at the price read at the deposit's own block, and credited to the account that signed the deposit's transaction and
-//     paid for it, directly or through the Zap. Deposits from the Boxes or any other contract earn nothing (no signer paid for them).
+//     paid for it, directly, through the Zap, or through a listed swap zap (DAI or wstETH paid for in ETH; none is listed by default).
+//     Deposits from the Boxes or any other contract earn nothing (no signer paid for them).
 //   - Exits (of this chain and of the listed earlier ones) that paid the depositor net against it: in the `lookbackDays` before, they reduce
 //     what a new deposit counts for; after, they reduce what is still unlocking, newest deposit first, from the next UTC day.
 //   - An address counts at most `capEth` a UTC day. What counts earns `pointsPerEth` times an early bonus that shrinks as counted ETH adds up,
@@ -41,6 +42,7 @@ export const DEFAULT_PARAMS = {
   startBlock: 26645808,
   zap: '0x0000000000005d6d505cda49ff6c6b2fa23c3632',
   boxes: '0x0000000000004a589ba6e2eda4b4f4909bba600c',
+  swapZaps: [],                // TacitV2SwapZap deployments whose deposits credit their caller. Also POINTS_STARFISH_SWAP_ZAPS
   exitChains: ['0x0000000000000c9e1d42cbd694a1dd3715e22d83'], // earlier chains whose exits net like this one's (alpha)
   exitStartBlock: 26599069,
   tokens: { 2: '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', 3: '0x6b175474e89094c44da98b954eedeac495271d0f', 4: '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0' },
@@ -60,6 +62,10 @@ export function parseParams(raw, base = DEFAULT_PARAMS) {
   whole('startDay', 1); whole('unlockDays', 1); whole('lookbackDays', 0); whole('confirmations', 0); whole('twapSamples', 1); whole('twapStepBlocks', 1); whole('startBlock', 1); whole('exitStartBlock', 1);
   num('pointsPerEth', 0); num('bonusScale', 0); num('capEth', 0); num('minEth', 0);
   if (!(Number.isFinite(p.bonusHalfEth) && p.bonusHalfEth > 0)) throw new Error('POINTS_STARFISH_PARAMS: bonusHalfEth must be above 0');
+  if (!Array.isArray(p.swapZaps) || !p.swapZaps.every((a) => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a))) throw new Error('POINTS_STARFISH_PARAMS: swapZaps must be a list of addresses');
+  p.swapZaps = p.swapZaps.map((a) => a.toLowerCase());
+  const taken = [p.chain, p.zap, p.boxes].map((a) => String(a).toLowerCase());
+  if (p.swapZaps.some((a) => taken.includes(a))) throw new Error('POINTS_STARFISH_PARAMS: swapZaps must not name the chain, the Zap or the Boxes');
   return p;
 }
 
@@ -103,11 +109,17 @@ export function decodePublished(data) {
 
 // Who paid for a deposit, or why nobody is credited. `tx` is the transaction ({ from, to }), `logs` its receipt's logs (needed for the Zap only).
 const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-export function attribute({ from, asset, amount, logIndex }, tx, logs, p) {
+export function attribute({ from, asset, amount, logIndex, refund }, tx, logs, p) {
   const lc = (a) => String(a ?? '').toLowerCase();
   const signer = lc(tx.from), caller = lc(from);
   if (caller === lc(p.boxes)) return { payer: null, why: 'box' };
   if (caller === signer) return { payer: signer, why: 'direct' };
+  if (p.swapZaps?.includes(caller)) {
+    // The swap zap buys the token with its caller's ETH and takes a deposit only with that caller as the refund address, so a refund
+    // address that is the signer says the signer called it and paid. `to` is the zap, or the signer's own account (EIP-7702).
+    const ok = (asset === 2 || asset === 3 || asset === 4) && lc(refund) === signer && (lc(tx.to) === caller || lc(tx.to) === signer);
+    return ok ? { payer: signer, why: 'swap-zap' } : { payer: null, why: 'swap-zap-contract' };
+  }
   if (caller !== lc(p.zap)) return { payer: null, why: 'contract' };
   const token = lc(p.tokens[asset]), base = BigInt(amount) * UNIT;
   const into = (logs || []).filter((l) => lc(l.address) === token && Number(l.logIndex) < Number(logIndex) && lc(l.topics[0]) === TRANSFER_TOPIC

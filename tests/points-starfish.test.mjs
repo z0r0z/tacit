@@ -170,6 +170,47 @@ await test('attribution: ETH -> wstETH through the Zap is the signer only when t
   assert.deepEqual(who(p.zap, 2, { from: A, to: p.zap }, [xfer('0x' + '00'.repeat(20), 2, 510)]), { payer: null, why: 'zap-contract' });
 });
 
+const SZ = '0x' + '5a'.repeat(20), OTHER = '0x' + 'cc'.repeat(20);
+const ps = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 0, minEth: 0.01, swapZaps: [SZ] }));
+const viaSwap = (asset, { from = SZ, signer = A, to = SZ, refund = A, params = ps } = {}) =>
+  P.attribute({ from, asset, amount: '500', logIndex: 9, refund }, { from: signer, to }, [], params);
+await test('attribution: a swap zap deposit of DAI, TAC or wstETH is the signer who called it', () => {
+  for (const asset of [2, 3, 4]) assert.deepEqual(viaSwap(asset), { payer: A, why: 'swap-zap' });
+  assert.deepEqual(viaSwap(3, { to: A }), { payer: A, why: 'swap-zap' });
+  assert.deepEqual(viaSwap(3, { from: '0x' + '5A'.repeat(20), to: '0x' + '5A'.repeat(20) }), { payer: A, why: 'swap-zap' });
+});
+await test('attribution: swap zap spoofs earn nobody anything', () => {
+  const no = { payer: null, why: 'swap-zap-contract' };
+  assert.deepEqual(viaSwap(3, { refund: B }), no);                         // refund is not the sender
+  assert.deepEqual(viaSwap(3, { refund: OTHER, to: OTHER }), no);          // a contract called the zap and is its own refund
+  assert.deepEqual(viaSwap(3, { to: OTHER }), no);                         // reached through another contract, naming the signer
+  assert.deepEqual(viaSwap(3, { refund: null }), no);
+  for (const asset of [1, 5]) assert.deepEqual(viaSwap(asset), no);        // assets the zap does not take
+  assert.deepEqual(viaSwap(3, { from: OTHER, to: OTHER }), { payer: null, why: 'contract' }); // a look-alike that is not listed
+  assert.deepEqual(viaSwap(3, { from: ps.boxes }), { payer: null, why: 'box' });
+});
+await test('attribution: with no swap zap listed, its deposits are any contract\'s, and the other paths do not change with one listed', () => {
+  assert.deepEqual(P.DEFAULT_PARAMS.swapZaps, []);
+  assert.deepEqual(viaSwap(3, { params: p }), { payer: null, why: 'contract' });
+  const cases = [[A, 1, { from: A, to: p.chain }, []], [B, 1, { from: A, to: B }, []], [p.boxes, 1, { from: A, to: p.boxes }, []], [p.zap, 3, { from: A, to: p.zap }, [xfer(A, 3, 500)]], [p.zap, 4, { from: A, to: p.zap }, [xfer('0x' + '00'.repeat(20), 4, 510)]], [p.zap, 2, { from: A, to: B }, [xfer(B, 2, 500)]]];
+  for (const [from, asset, tx, logs] of cases) assert.deepEqual(P.attribute({ from, asset, amount: '500', logIndex: 9, refund: A }, tx, logs, ps), who(from, asset, tx, logs));
+});
+await test('config: swapZaps takes addresses only, and none of the chain, the Zap or the Boxes', () => {
+  assert.deepEqual(P.parseParams(JSON.stringify({ swapZaps: ['0x' + '5A'.repeat(20)] })).swapZaps, [SZ]);
+  for (const bad of [['nope'], SZ, [p.zap], [p.boxes], [p.chain]]) assert.throws(() => P.parseParams(JSON.stringify({ swapZaps: bad })), /swapZaps/);
+});
+await test('scoring: a swap zap deposit earns what the same direct deposit earns, once', () => {
+  for (const [asset, price] of [[3, WAD / 2000n], [4, WAD * 3n / 2n]]) {
+    const x = asset === 3 ? 4000 : 2, big = (ds) => ({ ...land(ds), pools: Array(4).fill([String(eth(1e6)), String(eth(1e6))]) });
+    const score = (payer) => { const d = dep(x, { asset, price, payer }), b = big([d]); return P.dayRows({ deposits: [d], blocks: [{ ...big([]), block: 0, time: (D0 - 1) * DAY }, b], params: ps, excluded: new Set(), day: D0 + 1 }); };
+    const direct = score(P.attribute({ from: A, asset, amount: '500', logIndex: 9, refund: A }, { from: A, to: p.chain }, [], ps).payer);
+    const swapped = score(viaSwap(asset).payer);
+    assert.equal(swapped.length, 1);
+    assert.ok(swapped[0].points > 0);
+    assert.deepEqual(swapped, direct);
+  }
+});
+
 await test('nobody credited: a deposit without a payer earns nothing', () => {
   const d = dep(3, { payer: null });
   assert.deepEqual(rows([d], [land([d])], D0 + 1), []);
@@ -295,6 +336,29 @@ try {
     r = get(m, `/starfish/${A}`).body;
     near(r.points, 300, 0.05);
     near(r.unlocking, 2700, 0.05);
+  });
+
+  await test('service: POINTS_STARFISH_SWAP_ZAPS credits a listed swap zap\'s caller, and nothing without it', async () => {
+    const client = () => {
+      const w = (v) => BigInt(v).toString(16).padStart(64, '0'), c = fakeChain(), req = c.request;
+      return {
+        ...c,
+        readContract: async () => [0n, 2000_00000000n, 0n, 0n, 0n],
+        getTransaction: async () => ({ from: A, to: SZ }),
+        request: async (q) => (await req(q)).filter((l) => l.topics.length === 3).slice(0, 1).map((l) => ({
+          ...l, topics: [l.topics[0], '0x' + w(3), topic(SZ)], data: '0x' + w(eth(100)) + w(eth(100)) + w(9) + w(BigInt(A)),
+        })),
+      };
+    };
+    const run = async (name, extra) => {
+      const m = startStarfishPoints({ env: { ...env, ...extra, POINTS_STARFISH_DB_PATH: join(dir, name) }, client: client(), pointsDbPath: join(dir, 'points.db'), run: false });
+      await m.service.cycle();
+      return m.service.events().deposits.map(({ asset, payer, priceWei }) => ({ asset, payer, priceWei }));
+    };
+    assert.deepEqual(await run('sz-off.db', {}), [{ asset: 3, payer: null, priceWei: '0' }]);
+    assert.deepEqual(await run('sz-empty.db', { POINTS_STARFISH_SWAP_ZAPS: '' }), [{ asset: 3, payer: null, priceWei: '0' }]);
+    assert.deepEqual(await run('sz-on.db', { POINTS_STARFISH_SWAP_ZAPS: `${OTHER}, ${SZ}` }), [{ asset: 3, payer: A, priceWei: String(WAD / 2000n) }]);
+    assert.equal(startStarfishPoints({ env: { ...env, POINTS_STARFISH_SWAP_ZAPS: 'typo' }, pointsDbPath: join(dir, 'points.db') }), null);
   });
 
   // Season 1: what its store counts, what a day's split pays and the root that would be published, plus the database file's own bytes.

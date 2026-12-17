@@ -1,0 +1,216 @@
+// The relay that completes Starfish TAC deposit boxes (server/starfish-move.mjs): what it sends, what it refuses and what that can cost it.
+//   node tests/starfish-move-relay.test.mjs
+import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { makeStarfishMove, decodeComplete, idOf, BOXES, SEL_COMPLETE } from '../server/starfish-move.mjs';
+import { API_CARRIED } from '../server/sealed-api.mjs';
+
+let n = 0;
+const check = async (name, fn) => { await fn(); n++; console.log(`ok - ${name}`); };
+const KEY = '11'.repeat(32);   // a test key, holding nothing
+const w = (x) => BigInt(x).toString(16).padStart(64, '0');
+const NOW = 1_800_000_000_000, SECS = NOW / 1000;
+const GWEI = 10n ** 9n, TAC = 10n ** 18n;
+let relay;
+const call = ({ asset = 2, owner = '0x' + '22'.repeat(20), tip = 100n * TAC, tipTo = relay, validUntil = SECS + 1800, body = 7 } = {}) =>
+  `0x${SEL_COMPLETE}${w(asset)}${w(owner)}${w(5)}${w(5)}${w(body)}${w('0x' + '33'.repeat(20))}${w(tip)}${w(tipTo)}${w(validUntil)}${w(320)}${w(65)}${'ab'.repeat(65)}${'00'.repeat(31)}`;
+
+function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false, base = GWEI / 2n, sendFails = false, balance = 10n ** 18n } = {}) {
+  const sent = [], asked = [], open = [];
+  let t = NOW;
+  const s = { revert: false };
+  const rpc = async (method, params) => {
+    asked.push(method);
+    if (method === 'eth_estimateGas') { if (revert || s.revert) throw Object.assign(new Error('execution reverted'), { revert: true }); assert.equal(params[0].to, BOXES); return '0x' + estimate.toString(16); }
+    if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x' + base.toString(16) };
+    if (method === 'eth_maxPriorityFeePerGas') return '0x' + (GWEI / 10n).toString(16);
+    if (method === 'eth_getTransactionCount') return '0x0';
+    if (method === 'eth_getBalance') return '0x' + balance.toString(16);
+    if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); return '0x'; }
+    if (method === 'eth_getTransactionReceipt') return null;
+    throw new Error(method);
+  };
+  // 1 TAC = 0.00001 ETH
+  const h = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY, ...env }, rpc, now: () => t, pollMs, log: () => {}, send: async (raw) => { if (sendFails) throw new Error('timeout'); sent.push(raw); }, price: async () => [10n ** 8n, 10n ** 13n] });
+  relay = h.relay;
+  const ask = async (method, url, body, ip = '10.0.0.1') => {
+    const req = Readable.from(body == null ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]);
+    Object.assign(req, { method, url, headers: {}, socket: { remoteAddress: ip } });
+    let status = 0, text = '';
+    await h(req, { writeHead: (s) => { status = s; }, end: (x) => { text = x || ''; } });
+    return { status, body: text ? JSON.parse(text) : null };
+  };
+  return Object.assign(s, { ask, sent, open, asked, post: (data, ip) => ask('POST', '/starfish-move/complete', { data }, ip), tick: (ms) => { t += ms; } });
+}
+
+await check('off without a key', () => {
+  assert.equal(makeStarfishMove({ env: {} }), null);
+  assert.equal(makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: 'nope' }, log: () => {} }), null);
+});
+await check('a quote names the relay and a tip in whole value units', async () => {
+  const s = setup(), r = await s.ask('GET', '/starfish-move/quote');
+  assert.equal(r.status, 200);
+  assert.match(r.body.relay, /^0x[0-9a-f]{40}$/);
+  assert.equal(BigInt(r.body.tip) % 10n ** 10n, 0n);
+  assert.ok(BigInt(r.body.tip) > 30n * TAC && BigInt(r.body.tip) < 100n * TAC, r.body.tip);
+});
+await check('only the canonical encoding of a completion is read', () => {
+  setup();
+  const good = call();
+  assert.equal(decodeComplete(good).asset, 2n);
+  for (const bad of [good + '00', good.slice(0, -2), '0x4c66168c' + good.slice(10), good.slice(0, -2) + '01', good.replace(w(320), w(352)), '0x' + SEL_COMPLETE, good.slice(0, 10 + 64) + 'f'.repeat(64) + good.slice(10 + 128)]) {
+    assert.throws(() => decodeComplete(bad), /not a box completion/);
+  }
+});
+await check('a valid completion is simulated, sent once, and the same data again is the same job', async () => {
+  const s = setup(), data = call();
+  const r = await s.post(data);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'sent');
+  assert.equal(r.body.id, idOf(data));
+  assert.equal(s.sent.length, 1);
+  assert.equal((await s.post(data)).body.txHash, r.body.txHash);
+  assert.equal(s.sent.length, 1);
+  assert.equal((await s.ask('GET', `/starfish-move/status/${r.body.id}`)).body.state, 'sent');
+});
+await check('refused: another asset, another tip address, a signature about to expire or good for too long', async () => {
+  const s = setup();
+  for (const o of [{ asset: 4 }, { asset: 3 }, { tipTo: '0x' + '44'.repeat(20) }, { tipTo: '0x' + '00'.repeat(20) }, { validUntil: SECS + 60 }, { validUntil: SECS + 7200 }]) assert.equal((await s.post(call(o))).status, 400, JSON.stringify(o));
+  assert.equal(s.sent.length, 0);
+  assert.ok(!s.asked.includes('eth_estimateGas'));
+});
+await check('refused: a tip that does not cover the gas, with the tip that would', async () => {
+  const s = setup(), r = await s.post(call({ tip: TAC }));
+  assert.equal(r.status, 402);
+  assert.ok(BigInt(r.body.needTip) > TAC);
+  assert.equal(s.sent.length, 0);
+});
+await check('refused: a completion that does not simulate, or that takes too much gas', async () => {
+  const a = setup({ revert: true });
+  assert.equal((await a.post(call())).status, 400);
+  const b = setup({ estimate: 3_000_000n });
+  assert.equal((await b.post(call({ tip: 10_000n * TAC }))).status, 400);
+  assert.equal(a.sent.length + b.sent.length, 0);
+});
+await check('what it signs can cost no more than the tip is worth', async () => {
+  const { makeEvmTx } = await import('../dapp/evm-tx.js');
+  assert.ok(makeEvmTx);
+  const tip = 40n * TAC, s = setup({ estimate: 400_000n, base: GWEI / 2n });
+  assert.equal((await s.post(call({ tip }))).status, 200);
+  // RLP of an EIP-1559 transaction: [chainId, nonce, prio, maxFee, gas, ...]
+  const b = Buffer.from(s.sent[0].slice(4), 'hex');
+  let at = 1 + (b[0] > 0xf7 ? b[0] - 0xf7 : 0);
+  const next = () => { const c = b[at++]; if (c < 0x80) return BigInt(c); const len = c - 0x80; const v = len ? BigInt('0x' + b.subarray(at, at + len).toString('hex')) : 0n; at += len; return v; };
+  const [chainId, , , maxFee, gas] = [next(), next(), next(), next(), next()];
+  assert.equal(chainId, 1n);
+  assert.ok(maxFee * gas <= tip * 10n ** 13n / TAC, `${maxFee} x ${gas}`);
+});
+await check('a completion goes out privately, and the next one takes the next nonce though no node has seen the first', async () => {
+  const s = setup();
+  assert.equal((await s.post(call({ owner: '0x' + '51'.repeat(20) }))).status, 200);
+  assert.equal((await s.post(call({ owner: '0x' + '52'.repeat(20) }))).status, 200);
+  assert.equal(s.open.length, 0);
+  assert.equal(s.sent.length, 2);
+});
+await check('a completion whose box was taken from under it never reaches the public mempool: only its nonce is taken back', async () => {
+  const s = setup({ pollMs: 5 }), wait = () => new Promise((ok) => setTimeout(ok, 120));
+  assert.equal((await s.post(call())).status, 200);
+  s.revert = true;
+  await wait();
+  assert.equal(s.open.length, 0);
+  s.tick(80e3);
+  await wait();
+  assert.equal(s.open.length, 1);
+  assert.notEqual(s.open[0], s.sent[0]);
+  assert.ok(s.open[0].length < 300);
+  s.revert = false;
+  s.tick(200e3);
+  await wait();
+  assert.ok(!s.open.includes(s.sent[0]));
+});
+await check('a completion that stalls but still simulates is offered publicly after a while', async () => {
+  const s = setup({ pollMs: 5 }), wait = () => new Promise((ok) => setTimeout(ok, 120));
+  assert.equal((await s.post(call())).status, 200);
+  s.tick(200e3);
+  await wait();
+  assert.ok(s.open.length >= 1 && s.open.every((r) => r === s.sent[0]));
+});
+await check('an ETH box is quoted in wei and completed when its tip covers the gas', async () => {
+  const s = setup(), q = await s.ask('GET', '/starfish-move/quote-eth');
+  assert.equal(q.status, 200);
+  assert.ok(BigInt(q.body.tip) > 10n ** 14n && BigInt(q.body.tip) < 10n ** 15n, q.body.tip);
+  assert.equal((await s.post(call({ asset: 1, tip: 10n ** 12n }))).status, 402);
+  assert.equal((await s.post(call({ asset: 1, tip: BigInt(q.body.tip) }))).status, 200);
+  assert.equal(s.sent.length, 1);
+});
+await check('one open completion per box owner', async () => {
+  const s = setup();
+  assert.equal((await s.post(call({ body: 1 }))).status, 200);
+  assert.equal((await s.post(call({ body: 2 }))).status, 409);
+});
+await check('a day’s gas is capped, and an empty key sends nothing', async () => {
+  const a = setup({ env: { STARFISH_MOVE_DAILY_WEI: '1000' } });
+  assert.equal((await a.post(call())).status, 503);
+  const b = setup({ balance: 0n });
+  assert.equal((await b.post(call())).status, 503);
+  assert.equal(a.sent.length + b.sent.length, 0);
+});
+await check('a configured ceiling on TAC’s price holds against a pumped read', async () => {
+  const s = setup({ env: { STARFISH_MOVE_MAX_WEI_PER_TAC: '1000000' } });
+  assert.equal((await s.post(call({ tip: 100n * TAC }))).status, 402);
+});
+await check('a client that keeps failing is stopped, and so is one that keeps sending', async () => {
+  const a = setup({ revert: true });
+  for (let i = 0; i < 8; i++) assert.equal((await a.post(call({ body: i + 1 }))).status, 400);
+  assert.equal((await a.post(call({ body: 99 }))).status, 429);
+  a.tick(11 * 60e3);
+  const b = setup();
+  for (let i = 0; i < 12; i++) assert.equal((await b.post(call({ body: i + 1, owner: '0x' + w(i + 1).slice(24) }))).status, 200);
+  assert.equal((await b.post(call({ body: 99, owner: '0x' + '55'.repeat(20) }))).status, 429);
+});
+await check('a send whose answer is lost stays a sent job', async () => {
+  const s = setup({ sendFails: true }), r = await s.post(call());
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'sent');
+  assert.match(r.body.txHash, /^0x[0-9a-f]{64}$/);
+});
+await check('a send whose nonce another transaction took ends as dropped, and frees its box', async () => {
+  let latest = 0;
+  const rpc = async (method, params) => {
+    if (method === 'eth_estimateGas') return '0x61a80';
+    if (method === 'eth_getBlockByNumber') return { baseFeePerGas: '0x1dcd6500' };
+    if (method === 'eth_maxPriorityFeePerGas') return '0x5f5e100';
+    if (method === 'eth_getTransactionCount') return '0x' + (params[1] === 'latest' ? latest : 0).toString(16);
+    if (method === 'eth_getBalance') return '0xde0b6b3a7640000';
+    if (method === 'eth_sendRawTransaction') throw new Error('timeout');
+    if (method === 'eth_getTransactionReceipt') return null;
+    throw new Error(method);
+  };
+  const h = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: KEY }, rpc, now: () => NOW, pollMs: 5, log: () => {}, price: async () => [10n ** 8n, 10n ** 13n] });
+  const ask = async (method, url, body) => {
+    const req = Readable.from(body == null ? [] : [Buffer.from(JSON.stringify(body))]);
+    Object.assign(req, { method, url, headers: {}, socket: { remoteAddress: '10.0.0.1' } });
+    let status = 0, text = '';
+    await h(req, { writeHead: (x) => { status = x; }, end: (x) => { text = x || ''; } });
+    return { status, body: JSON.parse(text) };
+  };
+  const r = await ask('POST', '/starfish-move/complete', { data: call({ body: 1 }) });
+  assert.equal(r.body.state, 'sent');
+  await new Promise((ok) => setTimeout(ok, 120));
+  assert.equal((await ask('GET', `/starfish-move/status/${r.body.id}`)).body.state, 'sent', 'an unused nonce keeps it open');
+  latest = 1;
+  let s;
+  for (let i = 0; i < 100; i++) { s = (await ask('GET', `/starfish-move/status/${r.body.id}`)).body.state; if (s !== 'sent') break; await new Promise((ok) => setTimeout(ok, 20)); }
+  assert.equal(s, 'dropped');
+  assert.equal((await ask('POST', '/starfish-move/complete', { data: call({ body: 2 }) })).status, 200);
+});
+await check('nothing else is served', async () => {
+  const s = setup();
+  for (const [m, u] of [['GET', '/starfish-move/'], ['GET', '/starfish-move/complete'], ['POST', '/starfish-move/quote'], ['GET', '/starfish-move/status/..'], ['DELETE', '/starfish-move/complete']]) assert.equal((await s.ask(m, u)).status, 404, `${m} ${u}`);
+  assert.equal((await s.ask('POST', '/starfish-move/complete', 'x'.repeat(5000))).status, 413);
+  assert.equal((await s.ask('GET', `/starfish-move/status/${'a'.repeat(64)}`)).status, 404);
+});
+await check('the private route carries it', () => {
+  for (const [m, p] of [['GET', '/starfish-move/quote'], ['POST', '/starfish-move/complete'], ['GET', `/starfish-move/status/${'a'.repeat(64)}`]]) assert.ok(API_CARRIED.some(([mm, re]) => mm === m && re.test(p)), `${m} ${p}`);
+});
+console.log(`${n} checks passed`);

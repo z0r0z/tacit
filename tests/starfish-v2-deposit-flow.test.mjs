@@ -233,6 +233,53 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   reset(); receipts = [{ status: 'landed', id: ID, height: 10 }];
   assert.equal((await complete()).receipt.status, 'landed');
   assert.deepEqual(T.pendingRead(SHORT), []);
+
+  // A relay sends the Move completion, so its own answer decides what is kept.
+  reset();
+  await assert.rejects(complete({ submit: async () => { throw new Error('Press again.'); } }),
+    e => e.dropped && e.droppedId === ID && e.message === 'Press again.');
+  assert.deepEqual(T.pendingRead(SHORT), []);
+  reset();
+  let data;
+  const unknown = Object.assign(new Error('Not confirmed yet.'), { ambiguous: true });
+  await assert.rejects(complete({ submit: async d => { data = d; throw unknown; } }), e => e === unknown);
+  assert.ok(data.startsWith('0x' + T.BOX_SEL.complete + word(2)));
+  const [relayed] = T.pendingRead(SHORT);
+  assert.equal(relayed.uncertain, undefined);
+  assert.equal(relayed.reclaim.amount, '300000');
+  // The box completes once. If the node lost the proof, a refresh posts it again.
+  receipts = [{ status: 'missing' }];
+  assert.equal((await T.reconcilePending(boxWallet, { startup: true }))[0].id, ID);
+  assert.equal(calls.filter(c => c === 'POST /spend').length, 2);
+  receipts = [{ status: 'landed', id: ID, height: 11 }];
+  assert.deepEqual(await T.reconcilePending(boxWallet), []);
+  assert.equal(sent.length, 0, 'the connected wallet sends nothing');
+}
+
+// A DAI approval can lose its reply too. Nothing has been deposited, and the page says so in words.
+{
+  const dai = '0x' + '44'.repeat(20), state = globalThis.fetch;
+  const read = async (to, data) => {
+    const sel = data.slice(2, 10);
+    if (sel === 'b5217bb4') return `0x${word(POOL)}${word(SHARES)}`;
+    if (sel === '6cc6a48c') return `0x${word(CAP)}`;
+    if (sel === '70a08231') return `0x${word(10n ** 30n)}`;
+    if (sel === 'e0bab4c4') return '0x' + word(dai);
+    return `0x${word(0)}`;
+  };
+  globalThis.fetch = async (url, init) => new URL(url).pathname === '/fee'
+    ? { ok: true, status: 200, json: async () => ({ assets: [{ asset: 3, depositFee: String(DEPOSIT_FEE) }] }) } : state(url, init);
+  try {
+    for (const [at, words] of [['prepare', /could not prepare/], ['submit', /approval may have been sent, but nothing was deposited/]]) {
+      reset();
+      T.configure({ read, sendTx: async tx => { sent.push(tx); tx.onWalletPhase(at); throw new Error('offline'); } });
+      await assert.rejects(T.deposit(wallet, 3, 300_000n, {}), e => words.test(e.message));
+      assert.equal(sent.length, 1);
+      assert.ok(sent[0].data.startsWith('0x095ea7b3'));
+      assert.ok(!calls.includes('POST /spend'));
+      assert.deepEqual(T.pendingRead(SHORT), []);
+    }
+  } finally { globalThis.fetch = state; }
 }
 
 // A wallet can broadcast and then lose its reply. A queued proof alone says nothing
