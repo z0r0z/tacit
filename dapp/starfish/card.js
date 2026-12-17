@@ -1,18 +1,19 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=e6d77774';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4113b150';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
-import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=490ad4cb';
+import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=f83b3c21';
+import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=3df3fb2a';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
 const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
 const WSTETH_COST = '20a67ade';
-const WAIT = 'usually about 15 minutes';
+const WAIT = 'usually about 5 minutes';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
-const S = { tab: 'deposit', asset: V2_ASSETS[0], yield: false, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null };
+const S = { move: false, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false };
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -26,7 +27,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=fda24262'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=92c29910'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -43,13 +44,23 @@ function load() {
       readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
       readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
-      getLogs: (filter) => rpc('eth_getLogs', [filter]),
+      getLogs: async (filter) => {
+        // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
+        const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
+        const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
+        const node = jr.jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], undefined, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+        for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+        return (await Promise.all(asks)).flat();
+      },
       txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
-      sendTx: async ({ to, data, value = 0n }) => {
+      sendTx: async ({ to, data, value = 0n, onWalletPhase }) => {
+        onWalletPhase?.('prepare');
         const p = provider();
         if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
         if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-        return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+        const tx = { from: S.address, to, data, value: '0x' + BigInt(value).toString(16) };
+        onWalletPhase?.('submit');
+        return p.request({ method: 'eth_sendTransaction', params: [tx] });
       },
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
       signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
@@ -58,19 +69,48 @@ function load() {
     return { evm, read, rpc, factory: wm.default };
   }).catch((e) => { lib = null; throw e; }));
 }
+// With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
+const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
 const wallet = () => (S.root ? globalThis.__tacitV2Wallet.forRoot(S.root) : null);
 
+// The wallet's wasm is 2 MB: fetched while the wallet asks for its signature (or while a kept wallet reopens), not after.
+let warmed = false;
+function warmWasm() {
+  if (warmed) return;
+  warmed = true;
+  fetch('/starfish/wallet/tacit_wallet_v2_bg.wasm', { credentials: 'same-origin' }).catch(() => { warmed = false; });
+}
 async function connect() {
+  warmWasm();
   const { evm } = await load();
   if (!S.address) {
-    const c = await evm.connect();
+    const c = await evm.connect({ pick });
     S.address = '0x' + String(c.address).replace(/^0x/, '').toLowerCase();
   }
   say('Sign the Starfish wallet message in your wallet.');
-  const root = await evm.deriveV2Root({ expect: S.address });
+  const root = await evm.deriveV2Root({ pick, expect: S.address });
   S.provider = evm.provider();
   S.root = root;
+  keep(S.address, root);
   say('');
+  paint();
+  balances();
+}
+
+// A wallet opened here before comes back open, with nothing asked.
+async function resume() {
+  let timer = null;
+  const got = await recall(async () => {
+    S.opening = true; paint();
+    timer = setTimeout(() => { S.opening = false; paint(); }, 8000);
+    warmWasm();
+    return (await load()).evm;
+  }).finally(() => { clearTimeout(timer); if (S.opening) { S.opening = false; paint(); } });
+  if (!got || S.root || S.busy) return;
+  const { evm } = await load();
+  S.address = got.address;
+  S.provider = evm.provider();
+  S.root = got.root;
   paint();
   balances();
 }
@@ -87,6 +127,8 @@ function cheer() {
 let flow = 0;   // a press owns the status line until the next one
 
 let reading = false, again = false, readAt = 0;
+let readFails = 0;
+const READ_TROUBLE = 'Having trouble reading your balance right now. Your funds are safe, and this keeps retrying.';
 async function balances() {
   const w = wallet();
   if (!w) return;
@@ -95,7 +137,18 @@ async function balances() {
   try {
     const v = await w.view();
     if (w === wallet()) { S.view = v; S.balances = v.balances; }
-  } catch { /* the next tick reads again; a dash stays until then */ }
+    if (readFails >= 3 && $('sfc-card-note-read')) $('sfc-card-note-read').remove();
+    readFails = 0;
+  } catch {
+    // the next tick reads again; after a few misses in a row the card says so
+    if (++readFails === 3 && !$('sfc-card-note-read')) {
+      const p = document.createElement('p');
+      p.id = 'sfc-card-note-read'; p.setAttribute('role', 'status');
+      p.style.cssText = 'margin:10px 0 0;font-size:12px;text-align:center;color:var(--mute)';
+      p.textContent = READ_TROUBLE;
+      $('sfc-bal').after(p);
+    }
+  }
   finally {
     reading = false; readAt = Date.now(); paint();
     if (again) { again = false; balances(); }
@@ -105,7 +158,30 @@ const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state =
 
 // What is on its way, and what became of it. A row is solid ("Landed") only once the wallet has scanned and verified its block.
 const KINDS = { deposit: 'Deposit', send: 'Private send', withdraw: 'Withdrawal' };
-const STEPS = [['sent', 'Sent'], ['waiting', 'Waiting for block'], ['landed', 'Landed']];
+// A spend on its way shows as one bar. It follows the usual time of a block and never claims to be done before the wallet has seen it land.
+const USUAL = 5.5 * 60e3;
+const seenAt = new Map();
+function since(r) {
+  const id = String(r.id);
+  if (!seenAt.has(id)) seenAt.set(id, Number(r.at) || Date.now());
+  return seenAt.get(id);
+}
+function progressAt(t0, sent) {
+  const t = Math.max(0, Date.now() - t0) / USUAL;
+  const p = t < 1 ? 0.04 + 0.88 * t : 0.92 + 0.06 * (1 - Math.exp(1 - t));
+  const label = sent ? 'Waiting for Ethereum to confirm' : t < 0.12 ? 'Securing' : t < 0.72 ? 'Proving privately' : t < 1.15 ? 'Settling on Ethereum' : t < 2.75 ? 'In the queue for a block' : 'Taking longer than usual';
+  const left = Math.ceil((1 - t) * USUAL / 60e3);
+  return { p, label, left: t >= 1 ? `${Math.floor(t * USUAL / 60e3)} min so far` : left <= 1 ? 'about a minute' : `~${left} min` };
+}
+function tickBars() {
+  for (const el of document.querySelectorAll('#sfc-acts [data-t0]')) {
+    const { p, label, left } = progressAt(Number(el.dataset.t0), el.hasAttribute('data-sent'));
+    el.querySelector('i').style.transform = `scaleX(${p.toFixed(4)})`;
+    el.querySelector('span').textContent = label;
+    el.querySelector('em').textContent = left;
+  }
+}
+setInterval(() => { if (!document.hidden) tickBars(); }, 1000);
 const ENDED = {
   refused: 'The node refused this. Nothing has left your balance.',
   reclaimable: 'The node refused this deposit. You can take it back in the wallet.',
@@ -119,27 +195,56 @@ function paintActs() {
     const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
     if (!a) return '';
     const amount = `${r.kind === 'deposit' ? '+' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
-    const at = STEPS.findIndex(([k]) => k === r.state);
     const body = ENDED[r.state]
       ? `<p data-bad>${ENDED[r.state]}${r.state === 'reclaimable' ? ' <a href="/starfish/wallet/">Open wallet</a>' : ''}</p>`
-      : `<ol>${STEPS.map(([, label], i) => `<li${i < at || r.state === 'landed' ? ' data-done' : i === at ? ' aria-current="step"' : ''}>${label}</li>`).join('')}</ol>`;
+      : r.state === 'landed'
+        ? '<div class="sfc-prog" data-done><b><i></i></b><p><span>Done</span><em></em></p></div>'
+        : `<div class="sfc-prog" data-t0="${since(r)}"${r.state === 'sent' ? ' data-sent' : ''}><b><i></i></b><p><span></span><em></em></p></div>`;
+    const tx = /^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? `<p><a href="https://etherscan.io/tx/${r.txHash}" target="_blank" rel="noopener noreferrer">View transaction</a></p>` : '';
     const x = r.state === 'sent' || r.state === 'waiting' || r.state === 'open' ? '' : `<button type="button" data-dismiss="${String(r.id).replace(/[^\w-]/g, '')}" aria-label="Dismiss">\u00d7</button>`;
-    return `<li data-state="${r.state}"><div><span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}</div>${body}</li>`;
+    return `<li data-state="${r.state}"><div><span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}</div>${body}${tx}</li>`;
   }).join('');
+  tickBars();
 }
 function balanceRow(a) {
   const t = S.view?.totals?.[a.id], e = S.view?.earned?.[a.id], small = [];
   if (t?.arriving > 0n) small.push(`<small>+${fmt(t.arriving)} arriving</small>`);
   if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
   if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
-  return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span><b>${S.balances?.[a.id] != null ? fmt(S.balances[a.id]) : '—'}</b> <i>${a.symbol}</i></span>${small.join('')}</span></li>`;
+  return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span>${S.balances?.[a.id] != null ? `<b>${fmt(S.balances[a.id])}</b>` : S.balances ? '<b>0</b>' : '<b class="sfc-load" role="img" aria-label="Loading"></b>'} <i>${a.symbol}</i></span>${small.join('')}</span></li>`;
 }
 async function fee() {
   if (Date.now() - S.feeAt < 30_000) return;
   S.feeAt = Date.now();
-  readV2State().then((s) => { if (Array.isArray(s?.pools)) { S.pools = s.pools; paint(); } }, () => {});
+  readV2State().then((s) => { if (Array.isArray(s?.pools)) { S.pools = s.pools; paint(); } depth(Number(s?.height)); }, () => {});
   try { S.fee = await readV2Fee(); } catch { S.feeAt = Date.now() - 25_000; }
   paint();
+}
+// How many deposits have landed, counted from the blocks themselves. Read again only when a new block has landed, from where the last count stopped.
+const D = { height: 0, count: 0, busy: false }, DEPTH_KEY = `tacit-v2-depth:${V2_CONTRACTS.chain}`;
+try {
+  const kept = JSON.parse(localStorage.getItem(DEPTH_KEY));
+  if (Number.isSafeInteger(kept?.height) && Number.isSafeInteger(kept?.count) && kept.height > 0 && kept.count >= 0) { D.height = kept.height; D.count = kept.count; }
+} catch { /* counted from the first block */ }
+async function depth(height) {
+  if (height < D.height) { D.height = 0; D.count = 0; }   // the node names fewer blocks than were counted here: count again
+  if (D.busy || !(height > 0)) return;
+  D.busy = true;
+  try {
+    while (D.height < height) {
+      const rows = (await readV2Blocks(D.height + 1))?.blocks;
+      if (!Array.isArray(rows) || !rows.length) break;
+      for (const b of rows) {
+        if (Number(b.height) !== D.height + 1) return;
+        D.count += (b.deposits || []).length; D.height += 1;
+      }
+    }
+    if (D.height >= height && D.count) {
+      try { localStorage.setItem(DEPTH_KEY, JSON.stringify({ height: D.height, count: D.count })); } catch {}
+      $('sfc-depth-n').textContent = D.count.toLocaleString('en-US');
+      $('sfc-depth').hidden = false;
+    }
+  } catch {} finally { D.busy = false; }
 }
 // wei that one wstETH costs now, from the zap
 async function rate() {
@@ -177,6 +282,32 @@ async function showBox() {
   paint();
   readBox().catch(() => {});
 }
+// Puts this wallet's Starfish address on a .wei name its Ethereum account owns, so people can pay the name privately.
+async function publishName() {
+  if (S.busy || !S.root) return;
+  const name = $('sfc-name').value.trim().toLowerCase();
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
+  S.busy = true; say(''); paint();
+  try {
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=3df3fb2a'), import('/vendor/tacit-deps.min.js')]);
+    const w = wallet(), short = await w.shortAddress();
+    await postV2Address(await w.address());
+    const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
+    let node = new Uint8Array(32);
+    for (const label of name.split('.').reverse()) node = d.keccak_256(new Uint8Array([...node, ...d.keccak_256(enc.encode(label))]));
+    const str = (t) => word(enc.encode(t).length) + hx(enc.encode(t)).padEnd(Math.ceil(enc.encode(t).length / 32) * 64, '0');
+    const key = str('tacit2');
+    const data = '0x' + hx(d.keccak_256(enc.encode('setText(uint256,string,string)'))).slice(0, 8) + hx(node) + word(96) + word(96 + key.length / 2) + key + str(short);
+    const p = S.provider;
+    if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+    say('Confirm in your wallet.');
+    await p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to: '0x0000000000696760E15f265e828DB644A0c242EB', data }] });
+    say(`Sent. Once it confirms, people can pay ${name} privately.`);
+  } catch (e) {
+    say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e), { bad: true });
+  } finally { S.busy = false; paint(); }
+}
+
 async function goReceive() {
   const b = box(), id = S.asset.id;
   if (!b) return showBox();
@@ -193,7 +324,7 @@ async function goReceive() {
     if (mine !== flow) return;
     if (stage === 'warning') say(info.message, { bad: true });
     else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Confirm in your wallet.');
-    else if (stage === 'accepted') { say('Sent. It lands in about 15 minutes.'); cheer(); S.busy = false; paint(); balances(); }
+    else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
   };
   const r = await wallet().completeBox(b.index, id, b.units, { onStage, confirm: confirmSpend });
   if (mine !== flow) return;
@@ -203,23 +334,141 @@ async function goReceive() {
   balances();
 }
 
+const pct = (g) => (g < 0.0001 ? '<0.0001%' : `${g < 0.01 ? g.toPrecision(2) : g.toFixed(2)}%`);
+// What this wallet holds of an asset and what that holding has gained, from the same verified view as the balances. No rate over time is made of it.
+function yours(a) {
+  const held = S.root ? BigInt(S.balances?.[a.id] ?? 0) : 0n;
+  if (held <= 0n) return '';
+  const e = BigInt(S.view?.earned?.[a.id] ?? 0);
+  const up = e > 0n && held > e ? ` \u00b7 <em>+${formatValue(e, 8)} earned (+${pct(Number(e * 100_000_000n / (held - e)) / 1e6)})</em>` : '';
+  return `<small>You hold ${fmt(held)}${up}</small>`;
+}
 function paintEarn() {
   $('sfc-earn').hidden = !S.pools;
   if (!S.pools) return;
   $('sfc-earn-rows').innerHTML = V2_ASSETS.map((a) => {
-    const p = S.pools.find((x) => Number(x.asset) === a.id), staked = a.id === 4 ? ' + Lido staking' : '';
+    const p = S.pools.find((x) => Number(x.asset) === a.id), staked = a.id === 4 ? ' + Lido' : '';
     let worth = a.id === 4 ? 'Lido staking + fees' : 'no deposits yet', gain = '';
     if (p && BigInt(p.shares || 0) > 0n) {
       const price = sharePrice(p.pool, p.shares, a.id - 1), g = (price - 1) * 100;
       worth = `${price.toFixed(4)} per share${staked}`;
-      gain = g > 0 ? `+${g < 0.01 ? g.toPrecision(2) : g.toFixed(2)}% from fees` : '';
+      gain = g > 0 ? `+${pct(g)} from fees` : '';
     }
-    return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg>${a.symbol}<span>${worth}</span><b${gain ? ' data-up' : ''}>${gain}</b></li>`;
+    return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg>${a.symbol}<span>${worth}</span><b${gain ? ' data-up' : ''}>${gain}</b>${yours(a)}</li>`;
   }).join('');
 }
 
+// What the amount can be taken from: the connected wallet's own balance when depositing, the private balance when sending or withdrawing.
+const GAS_ROOM = 50_000n;   // 0.0005 ETH left for gas by the percent buttons
+let pubKey = '', pubAt = 0;
+async function readPub() {
+  const who = S.address, a = S.asset, key = `${who}:${a.id}`;
+  if (!who || (key === pubKey && Date.now() - pubAt < 20_000)) return;
+  pubKey = key; pubAt = Date.now();
+  try {
+    const { rpc, read } = await load();
+    let wei;
+    if (a.id === 1) wei = BigInt(await rpc('eth_getBalance', [who, 'latest']));
+    else {
+      const token = `0x${(await read(V2_CONTRACTS.chain, `0x${TOKEN_OF}${word(a.id)}`)).slice(-40)}`;
+      wei = BigInt(await read(token, `0x${BALANCE_OF}${word(who)}`));
+    }
+    S.pub[key] = wei / 10n ** 10n;
+    paint();
+  } catch { pubAt = Date.now() - 15_000; }
+}
+// Room under the cap of the asset a deposit lands in, in value units, from the last public state read. Null while unknown or uncapped.
+// A withdrawal lowers the pool, so it shows here as room again at the next read.
+function roomFor(asset) {
+  const p = (S.pools || []).find((x) => Number(x.asset) === asset.id);
+  if (!p || !/^\d+$/.test(String(p.cap)) || !/^\d+$/.test(String(p.pool))) return null;
+  const cap = BigInt(p.cap), pool = BigInt(p.pool);
+  if (cap === (1n << 64n) - 1n) return null;
+  return cap > pool ? cap - pool : 0n;
+}
+function capStop() {
+  if (S.tab !== 'deposit') return null;
+  const a = landing(), room = roomFor(a);
+  if (room == null) return null;
+  if (room < 1000n) return `${a.symbol} is full right now`;
+  let u = typed();
+  if (u && swapping()) u = withFee(u);
+  if (!zapping() && u != null && u > room) return `Room for ${fmt(room)} ${a.symbol} right now`;
+  return null;
+}
+function available() {
+  if (!S.root || S.tab === 'receive') return null;
+  if (S.tab === 'deposit') return S.pub[`${S.address}:${S.asset.id}`] ?? null;
+  const b = S.balances?.[S.asset.id];
+  return b == null ? null : BigInt(b);
+}
+function usePct(pct) {
+  let max = available();
+  if (max == null) return;
+  if (S.tab === 'deposit') {
+    if (S.asset.id === 1) max -= GAS_ROOM;
+    const room = zapping() ? null : roomFor(S.asset);
+    if (room != null && max > room) max = room;
+  }
+  else max -= feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'send') ?? 0n;
+  if (max < 0n) max = 0n;
+  const u = max * BigInt(pct) / 100n, frac = String(u % 100_000_000n).padStart(8, '0').replace(/0+$/, '');
+  $('sfc-amt').value = `${u / 100_000_000n}${frac ? `.${frac}` : ''}`;
+  $('sfc-amt').dispatchEvent(new Event('input'));
+}
+function paintPct() {
+  const have = available();
+  $('sfc-pct').hidden = have == null || swapping();
+  if (have != null) $('sfc-avail').textContent = `${S.tab === 'deposit' ? 'Wallet' : 'Private'} balance ${fmt(have)} ${S.asset.symbol}`;
+  if (S.root && S.tab === 'deposit') readPub();
+}
 const zapping = () => S.tab === 'deposit' && S.asset.id === 1 && S.yield;
 const landing = () => (zapping() ? assetOf('wsteth') : S.asset);
+// DAI or wstETH paid for in ETH, offered only once the swap zap's address is configured.
+const canSwap = () => S.tab === 'deposit' && (S.asset.id === 2 ? !!V2_CONTRACTS.swapZapTac : !!V2_CONTRACTS.swapZap && (S.asset.id === 3 || S.asset.id === 4));
+const swapping = () => canSwap() && S.payEth;
+const swapKey = () => `${S.asset.id}:${typed()}:${withFee(typed() ?? 0n)}`;
+// Paying with ETH, the typed amount is what lands private, so the fee is bought on top of it.
+const withFee = (units) => units + (feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'deposit') ?? 0n);
+let swapTimer = null;
+// The most the typed amount would cost in ETH now, for the line under the form. The wallet asks again itself before it confirms or sends.
+function priceSwap() {
+  clearTimeout(swapTimer);
+  if (!swapping() || !typed()) return;
+  const key = swapKey();
+  if (S.swap?.key === key && Date.now() - S.swap.at < 30_000) return;
+  swapTimer = setTimeout(async () => {
+    let max = null;
+    try {
+      const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
+      const call = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
+      if (S.asset.id === 2) {
+        // TAC is priced by its zap, for each share of the swap that may go to the Tacit AMM
+        const costs = (await Promise.allSettled([0, 5000, 7500].map((bps) => call(V2_CONTRACTS.swapZapTac, `0x9b5be290${word(withFee(typed()) * 10n ** 10n)}${word(bps)}`))))
+          .filter((r) => r.status === 'fulfilled' && /^0x[0-9a-f]{64}$/i.test(r.value)).map((r) => BigInt(r.value)).sort((x, y) => (x < y ? -1 : 1));
+        if (costs[0]) max = costs[0] * 10_100n / 10_000n * 10_100n / 10_000n;
+        if (key !== swapKey()) return;
+        S.swap = { key, max, at: Date.now() };
+        paint();
+        return;
+      }
+      const token = (await call(V2_CONTRACTS.chain, `0x${TOKEN_OF}${word(S.asset.id)}`)).slice(-40);
+      const out = await call(V2_CONTRACTS.quoter, `0xe7798987${V2_CONTRACTS.swapZap.slice(2).toLowerCase().padStart(64, '0')}${word(1)}${word(0)}${token.padStart(64, '0')}${word(withFee(typed()) * 10n ** 10n)}${word(100)}${word(Math.floor(Date.now() / 1000) + 1800)}`);
+      max = BigInt(`0x${out.slice(2 + 6 * 64, 2 + 7 * 64)}`) * 10_100n / 10_000n;
+    } catch { /* no price: the line says so */ }
+    if (key !== swapKey()) return;
+    S.swap = { key, max, at: Date.now() };
+    paint();
+  }, 400);
+}
+function swapLine() {
+  const a = S.asset.symbol, back = `If never picked up, it is returned in ${a} after 7 days`;
+  if (!typed()) return back;
+  if (S.swap?.key !== swapKey()) return `Getting the ETH price…\n${back}`;
+  if (!S.swap.max) return `No ETH price for this amount right now\n${back}`;
+  const up = (S.swap.max + 99_999_999_999_999n) / 100_000_000_000_000n;
+  return `You pay at most ${up / 10_000n}.${String(up % 10_000n).padStart(4, '0')} ETH + gas\n${back}`;
+}
 const typed = () => { try { return parseUnits($('sfc-amt').value, VALUE_DECIMALS); } catch { return null; } };
 const fmt = (units) => formatValue(units, 6);
 const feeText = (units) => formatValue(units, 8);
@@ -231,21 +480,78 @@ function line() {
     return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private\nf` : 'F'}ee ${feeText(v)} ${S.asset.symbol} · ${WAIT}`;
   }
   const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id), v = feeShown(f, S.tab === 'deposit' ? 'deposit' : 'send');
-  if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1);
+  if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1) + (swapping() ? `\n${swapLine()}` : '');
   let n = typed();
   if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
-  if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}`;
-  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}` : `Deposit more than the ${feeText(v)} ${a.symbol} fee`;
-  if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol} · ${feePart} · ${WAIT}`;
-  return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum · ${feePart} + 0.1% · ${WAIT}`;
+  if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}`;
+  if (S.tab === 'deposit' && !swapping() && available() != null && typed() > available()) return `That is more than the ${fmt(available())} ${S.asset.symbol} in your wallet`;
+  if (swapping()) return `${fmt(n)} ${a.symbol} lands private\n${feePart}, added on top · ${WAIT}\n${swapLine()}`;
+  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}` : `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
+  const have = available();
+  if (have != null && n + v > have) return `That is more than your private balance\n${fmt(have)} ${a.symbol}, and the fee is ${feeText(v)}`;
+  if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol}\n${feePart} · ${WAIT}`;
+  return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum\n${feePart} + 0.1% · ${WAIT}`;
 }
 
+// A deposit no larger than its fee lands nothing: the button says the minimum instead of taking the click.
+function feeStop() {
+  if (S.tab !== 'deposit' || swapping()) return null;
+  const a = landing(), v = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === a.id), 'deposit');
+  let n = typed();
+  if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
+  if (v == null || !n || n > v) return null;
+  const min = zapping() ? v * S.rate / 10n ** 18n : v, step = 10n ** BigInt(Math.max(0, String(min).length - 2));
+  return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
+}
+
+// TAC from Tacit V1: the token dropdown's last option, drawn by /starfish/wallet/move.js in place of the deposit form.
+let moveLoad = null, tornadoLoad = null;
+const moving = () => S.move && S.tab === 'deposit';
+function paintMoving() {
+  const on = moving(), tornado = on && S.move === 'tornado', panel = $('sfc-move');
+  panel.hidden = !on || tornado;
+  $('sfc-tornado').hidden = !tornado;
+  card.toggleAttribute('data-move', on);
+  if (!on) return;
+  if (tornado) {
+    $('sfc-unit').textContent = 'ETH (from Tornado)';
+    $('sfc-coin-use').setAttribute('href', '#tk-eth');
+    $('sfc-amt-label').textContent = 'You move';
+    $('sfc-who').textContent = S.address ? short(S.address) : '';
+    card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js')).then((m) => {
+      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
+    }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
+    return;
+  }
+  $('sfc-unit').textContent = 'TAC (from v1)';
+  $('sfc-coin-use').setAttribute('href', '#tk-tac');
+  $('sfc-amt-label').textContent = 'You move';
+  $('sfc-who').textContent = S.address ? short(S.address) : '';
+  card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=e7f6a4b0')).then((m) => {
+    if (!moving()) return;
+    m.mountMove(panel, {
+      wallet, address: () => S.address, amount: moveAmount,
+      connect: () => go(),
+      read: (to, data) => load().then((l) => l.read(to, data)),
+      rpc: (method, params) => load().then((l) => l.rpc(method, params)),
+      sendTx: ({ to, data }) => S.provider.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data }] }),
+    });
+  }, () => { moveLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
+}
+let moveAmount = '';
 function paint() {
   const t = S.tab;
   card.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-  card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.asset === S.asset.key)));
+  card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === S.asset.key)));
   $('sfc-unit').textContent = S.asset.symbol;
+  $('sfc-coin-use').setAttribute('href', `#tk-${S.asset.key}`);
+  $('sfc-amt-label').textContent = { deposit: 'You deposit', send: 'You send', withdraw: 'You withdraw', receive: 'You receive' }[t];
+  $('sfc-recv').hidden = t !== 'receive';
+  const len = $('sfc-amt').value.length;
+  $('sfc-amt').dataset.len = len > 11 ? 'longer' : len > 6 ? 'long' : '';
   $('sfc-to-row').hidden = t === 'deposit' || t === 'receive';
   $('sfc-amt-row').hidden = t === 'receive';
   const b = box();
@@ -255,34 +561,100 @@ function paint() {
     $('sfc-box-has').textContent = b.units ? `${fmt(b.units)} ${S.asset.symbol} arrived` : `Send ${S.asset.symbol} here from any wallet or exchange`;
   }
   $('sfc-v1').hidden = !(t === 'receive' && moveOpen());
+  $('sfc-wei').hidden = !(t === 'receive' && S.root);
   paintEarn();
   $('sfc-to-label').textContent = t === 'withdraw' ? 'To Ethereum address' : 'To';
-  $('sfc-to').placeholder = t === 'withdraw' ? (S.address || '0x…') : 'tacit2:…';
+  $('sfc-to').placeholder = t === 'withdraw' ? '0x…' : 'name.wei or tacit2:…';
+  $('sfc-self').hidden = t !== 'withdraw';
+  $('sfc-mine').hidden = !S.address;
   $('sfc-how').hidden = !(t === 'deposit' && S.asset.id === 1);
   card.querySelectorAll('[data-how]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.how === 'wsteth') === S.yield)));
   $('sfc-rate').textContent = S.rate ? `1 wstETH = ${formatValue(S.rate / 10n ** 10n, 4)} ETH · Lido + pool fees` : 'Lido staking + pool fees';
+  $('sfc-pay').hidden = !canSwap();
+  if (canSwap()) {
+    $('sfc-pay-token').textContent = `Pay with ${S.asset.symbol}`;
+    card.querySelectorAll('[data-pay]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.pay === 'eth') === S.payEth)));
+    priceSwap();
+    const max = S.payEth && typed() && S.swap?.key === swapKey() ? S.swap.max : null, up = max ? (max + 99_999_999_999_999n) / 100_000_000_000_000n : null;
+    $('sfc-pay-eth').textContent = up ? `you pay up to ${up / 10_000n}.${String(up % 10_000n).padStart(4, '0')} ETH` : `enter ${S.asset.symbol}, we work out the ETH`;
+  }
+  if (t === 'deposit' && swapping()) $('sfc-amt-label').textContent = `You get private (in ${S.asset.symbol})`;
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   const go = $('sfc-go');
-  go.disabled = S.busy;
-  go.textContent = !S.root ? (S.address ? 'Sign to open' : 'Connect wallet') : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
+  go.disabled = S.busy || (S.opening && !S.root);
+  go.textContent = !S.root ? (S.opening || S.busy ? 'Opening…' : S.address ? 'Sign to open' : 'Connect wallet') : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
+  const stop = S.root && !S.busy ? capStop() || feeStop() : null;
+  if (stop) { go.disabled = true; go.textContent = stop; }
   const bal = $('sfc-bal');
   bal.hidden = !S.root;
   if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
   paintActs();
   $('sfc-line').textContent = line();
+  paintCaps();
+  paintPct();
+  paintMoving();
+}
+// How much each pool holds against its cap, from the same public state read as the yield rows.
+function paintCaps() {
+  const el = $('sfc-caps');
+  const n = (x) => (x >= 1e4 ? `${+(x / 1e3).toFixed(1)}k` : x >= 100 ? String(Math.round(x)) : String(+x.toPrecision(x < 1 ? 2 : 3)));
+  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8, cap: Number(p.cap) / 1e8 })).filter((r) => r.a && r.cap > 0 && Number.isFinite(r.have));
+  el.hidden = !rows.length;
+  const html = rows.map((r) => `<li><b>${n(r.have)}</b> / ${n(r.cap)} ${r.a.symbol}<i style="--p:${Math.min(100, (r.have / r.cap) * 100).toFixed(1)}%"></i></li>`).join('');
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+}
+
+// The token dropdown. Its options carry data-asset, so a choice goes through the card's click handler like any other.
+function tokenMenu() {
+  const btn = $('sfc-coin'), menu = $('sfc-menu');
+  menu.querySelector('[data-asset="tac-v1"]').hidden = !moveOpen();
+  menu.querySelector('[data-asset="eth-tornado"]').hidden = !tornadoOpen();
+  const opts = [...menu.querySelectorAll('[role="option"]:not([hidden])')];
+  const at = () => Math.max(0, opts.findIndex((o) => o.dataset.asset === (S.move === 'tornado' ? 'eth-tornado' : S.move ? 'tac-v1' : S.asset.key)));
+  const show = (on, i = at()) => {
+    menu.hidden = !on;
+    btn.setAttribute('aria-expanded', String(on));
+    if (on) opts[i].focus({ preventScroll: true });
+  };
+  btn.addEventListener('click', () => show(menu.hidden));
+  btn.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault(); show(true);
+  });
+  menu.addEventListener('click', (e) => {
+    if (!e.target.closest('[role="option"]')) return;
+    show(false);
+    if (e.detail) document.activeElement?.blur(); else btn.focus({ preventScroll: true });
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Tab') { show(false); return; }
+    if (e.key === 'Escape') { e.preventDefault(); show(false); btn.focus(); return; }
+    const i = opts.indexOf(document.activeElement), n = opts.length;
+    let to = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to == null && e.key.length === 1 && e.key !== ' ') to = opts.findIndex((o) => o.dataset.asset.startsWith(e.key.toLowerCase()));
+    if (to == null || to < 0) return;
+    e.preventDefault(); opts[to].focus();
+  });
+  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !$('sfc-pick').contains(e.target)) show(false); });
 }
 
 // What the wallet asks before it proves anything. A deposit at the fee the line showed needs no second question; DAI's permit, a send and a withdrawal do.
 function confirmSpend(info) {
   const v = (units) => `${formatValue(BigInt(units))} ${info.asset}`;
-  if ((info.kind === 'deposit' || info.kind === 'complete-box') && !info.note) {
+  if ((info.kind === 'deposit' || info.kind === 'complete-box') && !info.note && !info.uncertain) {
     const shown = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === landing().id), 'deposit');
     if (shown != null && BigInt(info.fee) <= shown + shown / 10n + 1n) return true;
   }
-  const lines = [info.kind === 'deposit' ? `Deposit ${v(info.amount)}` : info.exit ? `Withdraw ${v(info.amount)} to Ethereum` : `Send ${v(info.amount)} privately`];
-  if (info.exit && info.exitProceeds != null) lines.push(`They receive ${v(info.exitProceeds)}, less the 0.1% exit fee and rounding.`);
+  const lines = [info.kind === 'complete-box' ? `Complete deposit box for ${v(info.amount)}` : info.kind === 'deposit' ? `Deposit ${v(info.amount)}` : info.exit ? `Withdraw ${v(info.amount)} to Ethereum` : `Send ${v(info.amount)} privately`];
+  if (info.exit && info.exitProceeds != null) lines.push(`About ${v(BigInt(info.exitProceeds) - BigInt(info.exitProceeds) / 1000n)} lands on Ethereum, after the 0.1% exit fee.`);
   lines.push(`Fee: ${v(info.fee)}`);
+  if (info.kind === 'send') lines.push(`From your private balance: about ${v(BigInt(info.amount) + BigInt(info.fee))}`);
   if (info.recipient) lines.push(`To: ${info.recipient}`);
+  if (info.uncertain) {
+    if (typeof globalThis.confirm !== 'function') return false;
+    lines.push('', `Your earlier ${v(info.uncertain.amount)} deposit may have been sent. Check your wallet activity before continuing. This creates a separate deposit.`);
+  }
   if (info.note) lines.push('', info.note);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
@@ -298,31 +670,54 @@ async function ethToWsteth(units) {
   throw new Error('That amount is too small to stake.');
 }
 
+// What a failure says on the card. Messages that are already plain pass through.
+function plain(e) {
+  if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') return 'Cancelled. Nothing was sent.';
+  const m = String(e?.message || e);
+  if (e?.code === -32002 || /already pending/i.test(m)) return 'Your wallet already has a request open. Finish it there, then press again.';
+  if (/not enough in two notes/i.test(m)) return 'One payment draws on up to two notes, and no two cover this amount and its fee. Try a smaller amount.';
+  if (/^(failed to fetch|load failed|networkerror)/i.test(m)) return 'The network did not answer. Check your connection and your activity here, then try again.';
+  return m;
+}
+function amountError() {
+  const s = $('sfc-amt').value.trim();
+  if (!s || typed() != null) return 'Enter an amount.';
+  if (/^\d*,\d*$/.test(s)) return 'Use a dot for decimals, like 0.5.';
+  if (/^\.\d+$/.test(s)) return `Write it as 0${s}`;
+  if (/^\d+\.$/.test(s)) return `Write it as ${s.slice(0, -1)}`;
+  if (/^\d+\.\d{9,}$/.test(s)) return 'Use at most 8 decimal places.';
+  return 'Enter the amount in digits, like 0.5.';
+}
 async function go() {
-  if (S.busy) return;
+  if (S.busy || (S.opening && !S.root)) return;
   S.busy = true; say(''); paint();
   const mine = ++flow;
   let flowDone = false;
-  const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; paint(); };
+  const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; paint(); };
   try {
     if (!S.root) { await connect(); return; }
+    S.lock = true;   // the tab and the token stay as they are until this is sent or has failed: the confirmation reads them
     const t = S.tab;
     if (t === 'receive') { await goReceive(); return; }
     let amount = typed();
-    if (!amount) throw new Error('Enter an amount.');
-    const to = t === 'withdraw' ? ($('sfc-to').value.trim() || S.address) : $('sfc-to').value.trim();
+    if (!amount) throw new Error(amountError());
+    const to = $('sfc-to').value.trim();
+    if (t === 'withdraw' && !to) throw new Error('Enter the Ethereum address to withdraw to.');
     if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum') throw new Error('Enter an Ethereum address.');
-    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a tacit2: address.');
+    if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.wei$/i.test(to)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
     const w = wallet();
     let id = S.asset.id, kind = null;
     if (zapping()) { amount = await ethToWsteth(amount); id = 4; kind = 'eth-wsteth'; }
+    else if (swapping()) kind = 'eth-swap';
     const onStage = (stage, info = {}) => {
       if (flowDone || mine !== flow) return;
       if (stage === 'warning') say(info.message, { bad: true });
-      else if (stage === 'wallet') say('Confirm in your wallet.');
-      else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Sending…');
+      else if (stage === 'wallet') say('Confirm the deposit in your wallet.');
+      else if (stage === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm. The deposit comes next.' : `Step 1 of 2: approve exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
+      else if (stage === 'sign') say(`Sign for exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
+      else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : t !== 'deposit' ? 'Proved. Sending…' : id === 3 ? 'Proved. Checking your DAI…' : id !== 1 && !kind ? `Proved. Sign the ${assetOf(S.asset.key).symbol} permit in your wallet.` : 'Proved. Confirm in your wallet.');
       else if (stage === 'accepted') {
-        say(t === 'deposit' ? 'Deposit sent. It lands in about 15 minutes.' : t === 'send' ? 'Sent. It lands in about 15 minutes.' : 'Withdrawal sent. It lands in about 15 minutes.');
+        say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : 'Withdrawal sent. It shows as done here once its block lands.');
         $('sfc-amt').value = '';
         if (t === 'deposit') cheer();
         free();
@@ -331,6 +726,8 @@ async function go() {
     };
     say('Proving on this device…');
     await new Promise((ok) => setTimeout(ok, 30));
+    // A spend that landed after the wallet stopped waiting for it is still on record as pending, and would hold up this one.
+    if (t !== 'deposit') await w.pending?.().catch(() => {});
     const options = { kind, onStage, confirm: confirmSpend };
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : await w.send(id, amount, to, options);
     if (mine !== flow) return;
@@ -339,7 +736,7 @@ async function go() {
     balances();
   } catch (e) {
     if (mine !== flow) return;
-    say(e?.code === 4001 || e?.code === 'ACTION_REJECTED' ? 'Cancelled. Nothing was sent.' : e?.message || String(e), { bad: true });
+    say(plain(e), { bad: true, wallet: Boolean(e?.uncertain) });
   } finally { free(); }
 }
 
@@ -347,13 +744,21 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: no, ask: () => false });
   card.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-tab]'), chip = e.target.closest('[data-asset]');
-    const how = e.target.closest('[data-how]');
+    const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
+    if (pay) { S.payEth = pay.dataset.pay === 'eth'; paint(); }
     const gone = e.target.closest('[data-dismiss]');
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint(); }
+    const pct = e.target.closest('[data-pct]');
+    if (pct) usePct(Number(pct.dataset.pct));
+    if (e.target.closest('#sfc-name-go')) publishName();
     if (gone) wallet()?.dismiss(gone.dataset.dismiss).then(balances, () => {});
+    if (S.lock && (tab || chip || how)) return;
+    if (e.target.closest('#sfc-mine') && S.address && !S.lock) { $('sfc-to').value = S.address; say(''); }
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
     if (tab) { S.tab = tab.dataset.tab; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
-    if (chip) { S.asset = assetOf(chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
+    if (chip) { S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
+    if (e.target.closest('#sfc-v1')) { e.preventDefault(); if (S.lock) return; S.tab = 'deposit'; S.move = true; S.asset = assetOf('tac'); say(''); paint(); }
   });
   let t = null;
   $('sfc-amt').addEventListener('input', () => {
@@ -365,12 +770,27 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   window.addEventListener('tacit:evm-accounts', (e) => {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
+    if (S.address || e.detail?.accounts) forget();
     S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint();
   });
+  window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
+  tokenMenu();
+  // a link from the Tacit V1 balance opens the move, with its amount
+  const asked = new URL(location.href).searchParams;
+  if (moveOpen() && asked.get('move') === 'tac') {
+    S.move = true; S.asset = assetOf('tac');
+    moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
+  }
+  if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); }
   card.hidden = false;
   paint();
+  if (S.move) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));
+  resume().catch(() => {});
   fee();
   rate().then(paint, () => {});
   setInterval(() => { if (document.hidden) return; fee(); balances(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
   setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);
+} else {
+  card.hidden = true;
 }

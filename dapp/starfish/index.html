@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Tacit Starfish: private, yield-bearing DeFi on Ethereum</title>
 <meta name="description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, regenerative by design.">
@@ -81,6 +81,14 @@ h1 { margin: 0; font: 400 clamp(52px, 6.6vw, 96px)/1 var(--serif); letter-spacin
 h1.mark { display: flex; flex-wrap: wrap; align-items: center; column-gap: .2em; }
 h1.mark svg { width: .8em; height: .8em; flex: none; margin-right: .04em; }
 .pqline { display: flex; gap: 10px; align-items: baseline; max-width: 460px; margin: 16px 0 0; font-size: 12px; line-height: 1.6; color: var(--kem); }
+.pqpoints { display: grid; max-width: 500px; margin: 22px 0 0; padding: 4px 18px; list-style: none; border: 1px solid color-mix(in srgb, var(--kem) 22%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--kem) 5%, transparent); }
+.pqpoints li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 12px 0; font-size: 12px; line-height: 1.6; color: var(--mute); }
+.pqpoints li + li { border-top: 1px solid color-mix(in srgb, var(--kem) 14%, transparent); }
+.pqpoints b { font-weight: 500; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--kem); }
+@media (max-width: 520px) { .pqpoints li { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.sfc-bal b.sfc-load { display: inline-block; width: 58px; height: 10px; vertical-align: -1px; border-radius: 6px; background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 7%, transparent) 30%, color-mix(in srgb, var(--ink) 17%, transparent) 50%, color-mix(in srgb, var(--ink) 7%, transparent) 70%) 0 0 / 220% 100%; animation: sfc-load 1.25s linear infinite; }
+@keyframes sfc-load { to { background-position: -220% 0; } }
+@media (prefers-reduced-motion: reduce) { .sfc-bal b.sfc-load { animation: none; } }
 .pqline i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; transform: translateY(-1px); }
 .nets a.pill { color: var(--ink) !important; background: color-mix(in srgb, var(--ink) 8%, transparent) !important; box-shadow: inset 0 0 0 1px var(--hair-2); }
 .nets a.pill:hover { background: color-mix(in srgb, var(--ink) 14%, transparent) !important; }
@@ -105,7 +113,17 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-head h2 { margin: 0; font: 400 28px/1.05 var(--serif); }
 .sfc-head .beta { font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--kem); border: 1px solid currentColor; border-radius: 999px; padding: 5px 10px; }
 .sfc-who { margin-left: auto; font-size: 12px; color: var(--mute); }
-.sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 16px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+.sfc-depth { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 12px; color: var(--mute); }
+.sfc-depth[hidden] { display: none; }
+.sfc-depth b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sfc-depth i { width: 7px; height: 7px; border-radius: 50%; background: var(--kem); }
+.sfc-caps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 16px; margin: 10px 0 0; padding: 0; list-style: none; }
+.sfc-caps[hidden] { display: none; }
+.sfc-caps li { min-width: 0; font-size: 11px; line-height: 1.4; color: var(--mute); font-variant-numeric: tabular-nums; }
+.sfc-caps b { font-weight: 500; color: var(--ink); }
+.sfc-caps i { display: block; height: 4px; margin-top: 4px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.sfc-caps i::after { content: ''; display: block; height: 100%; width: var(--p); min-width: 3px; border-radius: inherit; background: var(--kem); transition: width .6s ease; }
+.sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .sfc-bal li > span { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
 .sfc-bal small { font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -123,38 +141,89 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-acts ol li[data-done] { color: var(--mute); }
 .sfc-acts ol li[aria-current] { color: var(--ink); }
 .sfc-acts > li[data-state="landed"] ol li:last-child { color: var(--kem); }
+.sfc-acts div.sfc-prog { display: block; margin: 8px 0 0; }
+.sfc-prog b { display: block; height: 4px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--kem) 14%, transparent); }
+.sfc-prog i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, color-mix(in srgb, var(--kem) 55%, transparent), var(--kem)); transform-origin: left; transform: scaleX(.04); transition: transform 1s linear; }
+.sfc-prog[data-done] i { transform: none; }
+.sfc-acts .sfc-prog p { display: flex; justify-content: space-between; gap: 8px; margin: 6px 0 0; font-size: 11px; }
+.sfc-prog em { font-style: normal; font-variant-numeric: tabular-nums; }
+.sfc-prog[data-done] span { color: var(--kem); }
+@media (prefers-reduced-motion: reduce) { .sfc-prog i { transition: none; } }
 .sfc-acts p { margin: 5px 0 0; font-size: 11.5px; color: var(--mute); }
 .sfc-acts p a { color: var(--ink); text-underline-offset: 3px; }
 .sfc-bal svg { width: 18px; height: 18px; flex: none; }
 .sfc-bal b { font-weight: 500; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 .sfc-bal i { font-style: normal; color: var(--mute); }
-.sfc-tabs { display: grid; grid-template-columns: repeat(4, 1fr); margin: 16px 0 0; border-bottom: 1px solid var(--hair); }
-.sfc-tabs button { min-height: 44px; padding: 8px 4px; font: inherit; font-size: 13px; color: var(--mute); background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
-.sfc-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 500; }
-.sfc-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 16px 0 0; }
-.sfc-chips button { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; padding: 10px 2px 8px; font: inherit; font-size: 12px; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 12px; cursor: pointer; transition: border-color .2s ease, color .2s ease; }
-.sfc-chips button svg { width: 26px; height: 26px; }
-.sfc-chips button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
-.sfc-field { display: block; margin: 16px 0 0; }
-.sfc-field > span { display: flex; justify-content: space-between; font-size: 12px; color: var(--mute); }
-.sfc-field > span button { padding: 0; font: inherit; color: var(--ink); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.sfc-in { display: flex; align-items: baseline; gap: 8px; border-bottom: 1px solid var(--hair-2); }
-.sfc-in:focus-within { border-bottom-color: var(--ink); box-shadow: 0 1px 0 var(--ink); }
-.sfc-field input { flex: 1; min-width: 0; width: 100%; padding: 8px 0; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 0; outline: none; text-overflow: ellipsis; }
-.sfc-field input.amt { font: 400 40px/1.1 var(--serif); }
-.sfc-field input.txt { font-size: 16px; }
-.sfc-in b { font-weight: 400; font-size: 12px; color: var(--mute); }
-.sfc-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0 0; }
+.sfc { --field: color-mix(in srgb, var(--ink) 4.5%, var(--card)); }
+.sfc-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin: 16px 0 0; padding: 4px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sfc-tabs button { min-height: 38px; min-width: 0; padding: 6px 2px; font: inherit; font-size: 12.5px; color: var(--mute); background: none; border: 0; border-radius: 9px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; }
+.sfc-tabs button[aria-selected="true"] { color: var(--ink); background: color-mix(in srgb, #fff 92%, var(--card)); box-shadow: 0 1px 2px rgba(23, 24, 27, .12); font-weight: 500; }
+@media (prefers-color-scheme: dark) { .sfc-tabs button[aria-selected="true"] { background: #2A2B31; box-shadow: none; } }
+.sfc-tile, .sfc-field { display: block; margin: 10px 0 0; padding: 12px 14px; background: var(--field); border: 1px solid color-mix(in srgb, var(--ink) 4%, transparent); border-radius: 16px; transition: border-color .15s; }
+.sfc-tile:focus-within, .sfc-field:focus-within { border-color: color-mix(in srgb, var(--ink) 18%, transparent); }
+.sfc-fh { display: block; width: fit-content; font-size: 12px; color: var(--mute); }
+.sfc-fm { display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 2px 0 0; }
+.sfc-amtbox, .sfc-recv { flex: 1; min-width: 0; }
+.sfc-amtbox { display: flex; }
+.sfc-recv { font: 400 30px/1.1 var(--serif); color: var(--mute); }
+.sfc input.amt { flex: 1; min-width: 0; width: 100%; padding: 4px 0; font: 400 44px/1.1 var(--serif); letter-spacing: -.01em; font-variant-numeric: tabular-nums; color: var(--ink); background: none; border: 0; border-radius: 0; outline: none; text-overflow: ellipsis; }
+.sfc input.amt[data-len="long"] { font-size: 32px; }
+.sfc input.amt[data-len="longer"] { font-size: 25px; }
+.sfc input.amt:focus-visible { outline: none; }
+.sfc input.amt::placeholder { color: var(--mute); opacity: .7; }
+.sfc-pick { position: relative; flex: none; }
+.sfc-coin { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px 0 6px; font: inherit; font-size: 14px; color: var(--ink); background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: 999px; box-shadow: 0 4px 12px -8px rgba(23, 24, 27, .35); cursor: pointer; transition: border-color .15s, transform .15s; }
+.sfc-coin svg { width: 32px; height: 32px; flex: none; }
+.sfc-coin b { font-weight: 500; }
+.sfc-coin i { flex: none; width: 6px; height: 6px; margin: -3px 0 0; border: solid var(--mute); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .2s ease; }
+.sfc-coin[aria-expanded="true"] { border-color: var(--ink); }
+.sfc-coin[aria-expanded="true"] i { margin-top: 3px; transform: rotate(-135deg); }
+.sfc-coin:active { transform: scale(.97); }
+.sfc-menu { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); width: 232px; padding: 6px; display: grid; gap: 2px; background: var(--card); border: 1px solid var(--hair-2); border-radius: 16px; box-shadow: 0 18px 40px -18px rgba(23, 24, 27, .45); }
+.sfc-menu button { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 6px 10px; font: inherit; text-align: left; color: var(--ink); background: none; border: 0; border-radius: 11px; cursor: pointer; transition: background .12s; }
+.sfc-menu button svg { width: 30px; height: 30px; flex: none; }
+.sfc-menu button span { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.sfc-menu button b { font-weight: 500; font-size: 13.5px; }
+.sfc-menu button small { font-size: 11px; color: var(--mute); }
+.sfc-menu button[aria-selected="true"] { background: color-mix(in srgb, var(--kem) 10%, transparent); }
+.sfc-menu button[aria-selected="true"]::after { content: '\2713'; margin-left: auto; color: var(--kem); }
+.sfc-menu button:focus-visible { outline: 2px solid var(--kem); outline-offset: -2px; }
+.sfc-field > span { display: block; font-size: 12px; color: var(--mute); }
+.sfc-field input { display: block; width: 100%; min-width: 0; padding: 8px 0 2px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-radius: 0; outline: none; text-overflow: ellipsis; }
+.sfc .sfc-field input:focus-visible { outline: none; }
+.sfc-field input::placeholder { color: var(--mute); opacity: .8; }
+.sfc-self { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 11.5px; color: var(--mute); }
+.sfc-self button { min-height: 28px; margin-left: auto; padding: 4px 10px; font: inherit; font-size: 11px; color: var(--ink); background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .2s ease; }
+.sfc-self button:hover, .sfc-self button:focus-visible { border-color: var(--kem); }
+@media (pointer: coarse) { .sfc-self button { min-height: 36px; } }
+.sfc-pct { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 0; font-size: 12px; color: var(--mute); }
+.sfc-pct[hidden] { display: none; }
+.sfc-pct > span:first-child { font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+.sfc-pcts { display: flex; gap: 6px; margin-left: auto; }
+.sfc-pcts button { min-height: 28px; padding: 4px 9px; font: inherit; font-size: 11px; color: var(--mute); background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .2s ease, color .2s ease; }
+.sfc-pcts button:hover, .sfc-pcts button:focus-visible { color: var(--ink); border-color: var(--kem); }
+@media (pointer: coarse) { .sfc-pcts button { min-height: 36px; } }
+.sfc-wei { margin: 16px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); }
+.sfc-wei[hidden] { display: none; }
+.sfc-wei h3 { margin: 0 0 8px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.sfc-wei div { display: flex; gap: 8px; }
+.sfc-wei input { flex: 1; min-width: 0; padding: 9px 12px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 12px; }
+.sfc-wei button { padding: 0 16px; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 1px solid var(--kem); border-radius: 12px; cursor: pointer; }
+.sfc-wei small { display: block; margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--mute); }
+.sfc-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
 .sfc-how button { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 54px; justify-content: center; padding: 8px 10px; font: inherit; font-size: 12.5px; text-align: left; color: var(--mute); background: none; border: 1px solid var(--hair); border-radius: 12px; cursor: pointer; transition: border-color .2s ease, color .2s ease, background .2s ease; }
 .sfc-how button small { font-size: 11px; line-height: 1.35; color: var(--mute); }
 .sfc-how button[aria-pressed="true"] { color: var(--ink); border-color: var(--kem); background: color-mix(in srgb, var(--kem) 9%, transparent); }
 .sfc-how button[aria-pressed="true"] b { font-weight: 500; }
 .sfc-how button b { font-weight: 400; }
-.sfc-box { margin: 16px 0 0; padding: 12px; border: 1px solid var(--hair-2); border-radius: 12px; font-size: 12.5px; }
+.sfc-box { margin: 10px 0 0; padding: 12px 14px; background: var(--field); border: 1px solid color-mix(in srgb, var(--ink) 4%, transparent); border-radius: 16px; font-size: 12.5px; }
 .sfc-box code { display: block; font: inherit; overflow-wrap: anywhere; }
 .sfc-box div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 8px; color: var(--mute); }
 .sfc-box button, .sfc-v1 { padding: 0; font: inherit; font-size: 12px; color: var(--ink); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .sfc-v1 { display: block; width: fit-content; margin: 12px auto 0; }
+.sfc-menu button[hidden] { display: none; }
+.sfc[data-move] :is(#sfc-amt-row, #sfc-pct, #sfc-how, #sfc-pay, #sfc-go, #sfc-line, #sfc-v1, .sfc-boost) { display: none !important; }
+.sfc[data-move] .sfc-fm { justify-content: flex-end; min-height: 48px; }
 .sfc-earn { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); font-size: 12px; }
 .sfc-earn h3 { margin: 0 0 6px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
 .sfc-earn ul { margin: 0; padding: 0; list-style: none; }
@@ -163,17 +232,24 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-earn span { color: var(--mute); min-width: 0; }
 .sfc-earn b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
 .sfc-earn b[data-up] { color: var(--kem); }
-.sfc-go { display: block; width: 100%; min-height: 48px; margin: 16px 0 0; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; transition: opacity .2s ease, background .2s ease; }
-.sfc-go:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 14%, transparent); }
-.sfc-go:disabled { opacity: .45; cursor: default; }
-.sfc-line { margin: 12px 0 0; min-height: 20px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
+.sfc-earn small { grid-column: 2 / -1; margin-top: -4px; font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sfc-earn small em { font-style: normal; color: var(--kem); }
+.sfc-go { display: block; width: 100%; min-height: 54px; margin: 12px 0 0; padding: 10px 16px; font: 500 15px/1.3 var(--mono); color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 16px; cursor: pointer; transition: opacity .2s ease, box-shadow .15s ease, transform .1s ease; }
+.sfc-go:not(:disabled):hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); }
+.sfc-go:not(:disabled):active { transform: scale(.99); }
+.sfc-go:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); cursor: default; }
+@media (prefers-color-scheme: dark) { .sfc-go:not(:disabled) { background: color-mix(in srgb, var(--ink) 82%, var(--card)); border-color: transparent; } }
+.sfc-boost { display: none; margin: 10px 0 0; padding: 8px 12px; font-size: 12px; line-height: 1.5; text-align: center; text-wrap: balance; color: var(--mute); border: 1px solid color-mix(in srgb, var(--kem) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--kem) 7%, transparent); }
+.sfc-boost b { display: block; font: 500 11px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--kem); }
+.sfc:has(.sfc-tabs [data-tab="deposit"][aria-selected="true"]) .sfc-boost { display: block; }
+.sfc-line { margin: 10px 0 0; min-height: 20px; font-size: 12px; color: var(--mute); text-align: center; text-wrap: balance; white-space: pre-line; line-height: 1.6; }
 .sfc-say { display: flex; align-items: baseline; gap: 10px; margin: 12px 0 0; padding: 10px 12px; font-size: 12.5px; background: color-mix(in srgb, var(--ink) 4%, transparent); border-left: 2px solid var(--kem); overflow-wrap: anywhere; }
 .sfc-say:empty { display: none; }
 .sfc-say[data-bad] { border-left-color: var(--orange); }
-@media (hover: hover) { .sfc-chips button[aria-pressed="false"]:hover, .sfc-how button[aria-pressed="false"]:hover { border-color: var(--hair-2); color: var(--ink); } .sfc-tabs button:hover { color: var(--ink); } }
+@media (hover: hover) { .sfc-menu button:hover { background: var(--field); } .sfc-coin:hover { border-color: var(--ink); } .sfc-how button[aria-pressed="false"]:hover { border-color: var(--hair-2); color: var(--ink); } .sfc-tabs button:hover { color: var(--ink); } }
 .sfc :focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
 .sfc-earn li + li { border-top: 1px solid color-mix(in srgb, var(--hair) 55%, transparent); }
-@media (max-width: 560px) { .sfc { padding: 16px 16px 18px; } .sfc-field input.amt { font-size: 34px; } }
+@media (max-width: 560px) { .sfc { padding: 16px 14px 18px; } .sfc input.amt { font-size: 34px; } .sfc input.amt[data-len="long"] { font-size: 25px; } .sfc input.amt[data-len="longer"] { font-size: 19px; } .sfc-tile, .sfc-field { padding: 12px; } .sfc-pcts button { padding: 4px 8px; } }
 .live { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; padding: 16px 22px 16px 26px; border-radius: 18px; }
 .live-nums { display: flex; flex: 1 1 auto; min-width: 0; }
 .live-nums > div { min-width: 0; padding: 0 clamp(14px, 2.4vw, 30px); border-left: 1px solid var(--line); }
@@ -260,13 +336,34 @@ footer a:hover { color: var(--ink); }
   footer { justify-content: flex-start; gap: 8px 20px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+@media (min-width: 1100px) {
+  .page:has(> .sfc:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 460px); column-gap: clamp(48px, 6vw, 88px); align-items: start; align-content: start; }
+  .page:has(> .sfc:not([hidden])) > * { grid-column: 1 / -1; }
+  .page:has(> .sfc:not([hidden])) > .hero { grid-column: 1; grid-row: 1; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .page:has(> .sfc:not([hidden])) > .sfc { grid-column: 2; grid-row: 1; margin: 0; }
+  .page:has(> .sfc:not([hidden])) .hero-art { justify-self: start; width: 100%; max-width: 500px; }
+  .page:has(> .sfc:not([hidden])) .hero-art canvas { max-width: 290px; }
+  .page:has(> .sfc:not([hidden])) .down { display: none; }
+}
+/* Card finish */
+.sfc .sfc-go:not(:disabled) { color: #0f1512; background: #9bd0b0; border-color: #9bd0b0; }
+.sfc .sfc-go:not(:disabled):hover { background: #addcbf; border-color: #addcbf; }
+@media (prefers-color-scheme: light) { .sfc .sfc-go:not(:disabled) { color: #fff; background: var(--kem); border-color: var(--kem); } .sfc .sfc-go:not(:disabled):hover { background: color-mix(in srgb, var(--kem) 88%, #000); } }
+.sfc [data-tab][aria-selected="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, var(--card)); }
+@media (prefers-color-scheme: light) { .sfc [data-tab][aria-selected="true"] { background: var(--card); } }
+.sfc .sfc-caps { margin-top: 12px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.sfc .sfc-caps + .sfc-bal { margin-top: 8px; }
+@media (min-width: 1100px) { .page:has(> .sfc:not([hidden])) > .hero { padding-top: 10px; } }
 </style>
+<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/starfish/tracker.css?cb=0a38f378">
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder.onrender.com" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=5ed0fc4d">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=3a28bfb8">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=6e1f25e9">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=7dcaedcd">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
@@ -276,7 +373,7 @@ footer a:hover { color: var(--ink); }
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol><symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol><symbol id="tk-wsteth" viewBox="0 0 32 32"><g fill="none"><circle fill="#00A3FF" cx="16" cy="16" r="16"/><path d="M9.4 14.9l-.2.3c-2 3.1-1.6 7.3 1 9.8 1.6 1.5 3.6 2.4 5.7 2.4 0 0 0 0-6.5-12.5z" fill="#FFF"/><path opacity=".6" d="M16 18.6l-6.6-3.7c6.6 12.5 6.6 12.5 6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".6" d="M22.6 14.9l.2.3c2 3.1 1.6 7.3-1 9.8-1.6 1.5-3.6 2.4-5.7 2.4 0 0 0 0 6.5-12.5z" fill="#FFF"/><path opacity=".2" d="M16 18.6l6.6-3.7c-6.6 12.5-6.6 12.5-6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".2" d="M16 10.2v6.5l5.7-3.2-5.7-3.2z" fill="#FFF"/><path opacity=".6" d="M16 10.2l-5.7 3.2 5.7 3.2v-6.5z" fill="#FFF"/><path d="M16 4.8l-5.7 8.7 5.7-3.2V4.8z" fill="#FFF"/><path opacity=".6" d="M16 10.2l5.7 3.2-5.7-8.7v5.4z" fill="#FFF"/></g></symbol><symbol id="tk-dai" viewBox="0 0 32 32"><g fill="none" fill-rule="evenodd"><circle fill="#F4B731" fill-rule="nonzero" cx="16" cy="16" r="16"/><path d="M9.277 8h6.552c3.985 0 7.006 2.116 8.13 5.194H26v1.861h-1.611c.031.294.047.594.047.898v.046c0 .342-.02.68-.06 1.01H26v1.86h-2.08C22.767 21.905 19.77 24 15.83 24H9.277v-5.131H7v-1.86h2.277v-1.954H7v-1.86h2.277V8zm1.831 10.869v3.462h4.72c2.914 0 5.078-1.387 6.085-3.462H11.108zm11.366-1.86H11.108v-1.954h11.37c.041.307.063.622.063.944v.045c0 .329-.023.65-.067.964zM15.83 9.665c2.926 0 5.097 1.424 6.098 3.528h-10.82V9.666h4.72z" fill="#FFF"/></g></symbol></defs></svg>
 <header class="top">
   <a class="brand" href="/" aria-label="tacit"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>v2</i></a>
-  <nav class="nets"><span class="beta">Beta</span><a class="pill" href="/starfish/wallet/">Open wallet</a><a class="docs" href="/starfish/docs/">Docs</a></nav>
+  <nav class="nets"><span class="beta">Beta</span><a class="pill" href="/starfish/wallet/">Open wallet</a><a class="docs" href="/starfish/docs/how-it-works/">How it works</a><a class="docs" href="/starfish/docs/">Docs</a></nav>
 </header>
 <main class="page">
 <section class="hero">
@@ -284,26 +381,46 @@ footer a:hover { color: var(--ink); }
     <p class="signal" id="sf-avail" data-state="soon" title="Coming soon to Ethereum"><span class="blink" aria-hidden="true"></span><span class="say">soon</span></p>
     <h1 class="mark" aria-label="Tacit v2, Starfish"><svg aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b> <span>v2</span><small>starfish</small></h1>
     <p class="tag"><span>Your money, private.</span> <span>And never idle.</span></p>
-    <p class="root">Deposit ETH, TAC, DAI or wstETH. Every spend on the chain pays the pool, and every block is proved on Ethereum with hash-based STARKs.</p>
-    <p class="pqline"><i aria-hidden="true"></i>Post-quantum privacy: notes sealed with ML-KEM-768, blocks proved with hash-based STARKs.</p>
+    <p class="root">Deposit ETH, TAC, DAI or wstETH. Send privately, withdraw to any address, and earn from every spend on the chain.</p>
+    <ul class="pqpoints">
+      <li><b>Private</b><span>Notes sealed with ML-KEM-768. Only you can open them.</span></li>
+      <li><b>Post-quantum</b><span>Every block is proved on Ethereum with hash-based STARKs.</span></li>
+      <li><b>Crypto-agile</b><span>When stronger cryptography arrives, the chain can hand over to it and your notes migrate privately.</span></li>
+    </ul>
   </div>
   <div class="hero-art"><canvas id="sf-hero" class="gl" aria-hidden="true"></canvas></div>
 </section>
-<section class="sfc" id="sf-card" aria-labelledby="sfc-h" hidden>
+<section class="sfc" id="sf-card" aria-labelledby="sfc-h">
   <div class="sfc-head"><h2 id="sfc-h">Private money</h2><span class="beta">Beta</span><span class="sfc-who" id="sfc-who"></span></div>
+  <p class="sfc-depth" id="sfc-depth" hidden><i aria-hidden="true"></i>Anonymity set <b id="sfc-depth-n"></b> deposits</p>
+  <ul class="sfc-caps" id="sfc-caps" aria-label="Deposits against each cap" hidden></ul>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
   <form id="sfc-form" novalidate>
-    <div class="sfc-chips" role="group" aria-label="Asset"><button type="button" data-asset="eth" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-eth"/></svg>ETH</button><button type="button" data-asset="tac" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button><button type="button" data-asset="dai" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-dai"/></svg>DAI</button><button type="button" data-asset="wsteth" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg>wstETH</button></div>
+    <div class="sfc-tile" id="sfc-tile">
+      <label class="sfc-fh" for="sfc-amt" id="sfc-amt-label">You deposit</label>
+      <div class="sfc-fm">
+        <span class="sfc-amtbox" id="sfc-amt-row"><input class="amt" id="sfc-amt" inputmode="decimal" autocomplete="off" placeholder="0"></span>
+        <span class="sfc-recv" id="sfc-recv" hidden>Privately</span>
+        <div class="sfc-pick" id="sfc-pick"><button type="button" class="sfc-coin" id="sfc-coin" aria-haspopup="listbox" aria-expanded="false" aria-controls="sfc-menu"><svg aria-hidden="true"><use id="sfc-coin-use" href="#tk-eth"/></svg><span class="vh">Token: </span><b id="sfc-unit">ETH</b><i aria-hidden="true"></i></button>
+          <div class="sfc-menu" id="sfc-menu" role="listbox" aria-label="Token" hidden><button type="button" role="option" tabindex="-1" data-asset="eth" aria-selected="true"><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH</b><small>Ether</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac" aria-selected="false"><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC</b><small>Tacit</small></span></button><button type="button" role="option" tabindex="-1" data-asset="dai" aria-selected="false"><svg aria-hidden="true"><use href="#tk-dai"/></svg><span><b>DAI</b><small>Dai</small></span></button><button type="button" role="option" tabindex="-1" data-asset="wsteth" aria-selected="false"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg><span><b>wstETH</b><small>Lido staked ETH</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac-v1" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC (from v1)</b><small>Your Tacit V1 balance</small></span></button><button type="button" role="option" tabindex="-1" data-asset="eth-tornado" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH (from Tornado)</b><small>Paste a note</small></span></button></div></div>
+      </div>
+      <div class="sfc-pct" id="sfc-pct" hidden><span id="sfc-avail"></span><span class="sfc-pcts"><button type="button" data-pct="25">25%</button><button type="button" data-pct="50">50%</button><button type="button" data-pct="75">75%</button><button type="button" data-pct="100">Max</button></span></div>
+    </div>
     <div class="sfc-how" id="sfc-how" role="group" aria-label="How to hold it"><button type="button" data-how="eth" aria-pressed="true"><b>Keep as ETH</b><small>earns pool fees</small></button><button type="button" data-how="wsteth" aria-pressed="false"><b>Earn as wstETH</b><small id="sfc-rate">Lido staking + pool fees</small></button></div>
-    <label class="sfc-field" id="sfc-amt-row"><span id="sfc-amt-label">Amount</span><span class="sfc-in"><input class="amt" id="sfc-amt" inputmode="decimal" autocomplete="off" placeholder="0"><b id="sfc-unit">ETH</b></span></label>
-    <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><span class="sfc-in"><input class="txt" id="sfc-to" autocomplete="off" spellcheck="false" autocapitalize="off"></span></label>
+    <div class="sfc-how" id="sfc-pay" role="group" aria-label="What to pay with" hidden><button type="button" data-pay="token" aria-pressed="true"><b id="sfc-pay-token">Pay with DAI</b><small>from your wallet</small></button><button type="button" data-pay="eth" aria-pressed="false"><b>Pay with ETH</b><small id="sfc-pay-eth">swapped in the same transaction</small></button></div>
+    <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+    <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div></div>
+    <div id="sfc-move" hidden></div>
+    <div id="sfc-tornado" hidden></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
-  <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
   <p class="sfc-say" id="sfc-say" role="status"></p>
+  <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
+  <div class="sfc-wei" id="sfc-wei" hidden><h3>Get paid at your .wei name</h3><div><input id="sfc-name" placeholder="you.wei" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Your .wei name"><button type="button" id="sfc-name-go">Add</button></div><small>One transaction. It publicly puts your tacit2 address on your name; payments to it stay private.</small></div>
+  <p class="sfc-boost"><b>Early depositor boost</b> up to 5× points. It steps down as Starfish fills.</p>
   <a class="sfc-v1" id="sfc-v1" href="/starfish/wallet/" hidden>Coming from Tacit V1?</a>
   <div class="sfc-earn" id="sfc-earn" hidden><h3>Yield</h3><ul id="sfc-earn-rows"></ul></div>
 </section>
@@ -342,13 +459,13 @@ footer a:hover { color: var(--ink); }
 <p class="built-label" id="more-h">Checks, visibility and status</p>
 <div class="facts">
   <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs.</p>
-    <dl><div><dt>Lean theorems</dt><dd>833, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>11 of 11, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>4,000,000</dd></div><div><dt>Planted bugs</dt><dd>44 of 44 caught</dd></div><div><dt>Where the proofs stop</dt><dd>The soundness of Ziren, SP1 and their hashes is relied on, not proven. Privacy and quantum security are argued in the design documents; no theorem states them.</dd></div></dl>
+    <dl><div><dt>Lean theorems</dt><dd>833, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>11 of 11, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>4,000,000</dd></div><div><dt>Planted bugs</dt><dd>44 of 44 caught</dd></div><div><dt>Source</dt><dd>All code is public and the contracts are source-verified.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#checked">How it is checked</a></p></article>
-  <article><h2>What Ethereum sees</h2><p>Privacy comes from what the note commitments and proofs do not reveal. Ethereum still sees the state transition, the pool accounting, and anything that must touch the public chain.</p>
+  <article><h2>What Ethereum sees</h2><p>Inside Starfish, balances and payments are private. What crosses the edge is public, like any deposit or withdrawal on Ethereum.</p>
     <dl><div><dt>Private</dt><dd>Note values, owners, and the link between a spend's inputs and outputs.</dd></div><div><dt>Public</dt><dd>Commitments, nullifiers, deposits, exits and pool totals.</dd></div><div><dt>Forced entries</dt><dd>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#privacy">What is visible</a></p></article>
-  <article><h2>Live now, more on the way</h2><p>Starfish beta is deployed on Ethereum, and every block it lands is accepted by both the Ziren and SP1 legs. The alpha has been landing blocks since 10 December 2026.</p>
-    <dl><div><dt>Deposit caps, launch values</dt><dd>10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH. Caps bound deposits only, never exits.</dd></div><div><dt>Next up</dt><dd>Bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Continued, in the open in PR #267.</dd></div></dl>
+  <article><h2>Live now, more on the way</h2><p>Starfish beta is live on Ethereum mainnet. Every block is checked by two proof systems, Ziren and SP1, before it lands.</p>
+    <dl><div><dt>Deposit caps</dt><dd>Shown live on the Private money card, and rising over time. Caps never limit withdrawals.</dd></div><div><dt>Next up</dt><dd>Bigger blocks: more spends per proof.</dd></div><div><dt>Review</dt><dd>Done in the open, in PR #267.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#status">What is live</a></p></article>
 </div>
 </section>
@@ -411,12 +528,13 @@ footer a:hover { color: var(--ink); }
 </section>
 </main>
 <footer>
+  <a href="/starfish/docs/how-it-works/">How it works</a>
   <a href="/starfish/docs/">Docs</a>
   <a href="/starfish/?alpha#sf-tracker">Alpha stats</a>
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=5ed0fc4d"></script>
-<script type="module" src="/starfish/card.js?cb=83d32cb1"></script>
+<script type="module" src="/starfish/tracker.js?cb=3a28bfb8"></script>
+<script type="module" src="/starfish/card.js?cb=449d7aec"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>
