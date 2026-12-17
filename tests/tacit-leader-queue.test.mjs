@@ -80,3 +80,27 @@ assert.equal(queueTake({ done: 4, queued: 4, queuedAt: at([]), now: 10_000, forc
 }
 
 console.log('tacit-leader queue: ok');
+
+// hold: entries wait to share a block, and a due one never waits
+{
+  const { queueTake: qt } = await import('../tacit-leader/queue.mjs');
+  const { default: A } = await import('node:assert/strict');
+  const run = (ats, now, o = {}) => qt({ done: 0, queued: ats.length, queuedAt: (i) => ats[i], now, forceDelay: 3600, margin: 300, hold: 1200, target: 16, ...o }).take;
+  A.equal(run([1000], 1100), 0);
+  A.equal(run([1000, 1500, 2000], 2199), 0);
+  A.equal(run([1000, 1500, 2190], 2200), 3);
+  A.equal(run(Array(16).fill(1000), 1001), 16);
+  A.equal(run([1000], 4300, { hold: 999999 }), 1);
+  A.equal(run([1000], 2800, { hold: 999999 }), 1);
+  const low = (i) => i < 2;
+  A.equal(run([1000, 1100], 3200, { low }), 0);
+  A.equal(run([1000, 1100], 4300, { low }), 2);
+  A.equal(run([1000, 1100, 1200], 2400, { low }), 3);
+  const { lowPriority: lp } = await import('../tacit-leader/queue.mjs');
+  const ps = new Map(Array.from({ length: 12 }, (_, i) => [i, i < 10 ? '0xaa' : '0xbb']));
+  A.equal(lp(4, ps, { repeat: 5 }), false);
+  A.equal(lp(5, ps, { repeat: 5 }), true);
+  A.equal(lp(11, ps, { repeat: 5 }), false);
+  A.equal(lp(11, ps, { last: new Set(['0xbb']) }), true);
+  console.log('ok queued entries wait to share a block');
+}

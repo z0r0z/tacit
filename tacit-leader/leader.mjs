@@ -48,7 +48,7 @@ import { makeLooks, pickLooks } from './look.mjs';
 import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
 import { blobLists, makeBlobReader, makeRetries, MAINNET_GENESIS } from './blobs.mjs';
-import { queueTake, backlogged } from './queue.mjs';
+import { queueTake, backlogged, lowPriority } from './queue.mjs';
 import { makeSeedKeeper, sendTurnCall, readyTurnCall } from './seed.mjs';
 import { makeLandCheck } from './land-check.mjs';
 
@@ -119,6 +119,12 @@ const CHAIN_SEED = env.LEADER_CHAIN_SEED || '';
 const FEE_REFRESH = Number(env.FEE_REFRESH_SECS || 60) * 1000;
 const FORCED_PER_BLOCK = Number(env.FORCED_PER_BLOCK ?? 4);
 const FORCED_SOFT = Number(env.FORCED_SOFT_SECS ?? 30);
+// FORCED_HOLD_SECS: queued entries wait up to this long to share one block, FORCED_TARGET of them go at once (queue.mjs `hold`); 0 takes them as they come
+// FORCED_LAST: posters (addresses, comma apart) whose queued entries never start a block before the contract needs them taken
+const FORCED_LAST = new Set((env.FORCED_LAST || '').toLowerCase().split(',').map((a) => a.trim()).filter(Boolean)), posters = new Map();
+// FORCED_REPEAT: the same for any poster past this many of the recent entries; 0 for none
+const FORCED_REPEAT = Number(env.FORCED_REPEAT || 0);
+const FORCED_HOLD = Number(env.FORCED_HOLD_SECS || 0), FORCED_TARGET = Number(env.FORCED_TARGET || 16);
 // the blob sources and the wait between tries (blobs.mjs): a block's blobs are read for as long as it takes, the leader taking no step meanwhile
 const blobReader = makeBlobReader({
   urls: (env.BLOB_URLS ?? 'https://api.blobscan.com/blobs/{hash}').split(',').map((u) => u.trim()).filter(Boolean),
@@ -336,7 +342,7 @@ async function sync() {
       head -= 1;
     }
   }
-  for (const lg of forcedLogs) forced.set(num(lg.topics[1]), decode(['bytes'], bytesOf(lg.data))[0]);
+  for (const lg of forcedLogs) { forced.set(num(lg.topics[1]), decode(['bytes'], bytesOf(lg.data))[0]); posters.set(num(lg.topics[1]), '0x' + String(lg.topics[2]).slice(26).toLowerCase()); }
   for (const lg of landedLogs) {
     const height = num(lg.topics[1]);
     if (height <= nodeHeight) continue;
@@ -597,7 +603,7 @@ async function step() {
     const queuedAt = (i) => at.get(i);
     const now = num(blk.timestamp);
     const margin = Number(env.LAND_MARGIN_SECS ?? BOARD_WAIT / 1000 + 120);
-    plan = queueTake({ done, queued, queuedAt, now, forceDelay, maxForced: MAX_FORCED, perBlock: FORCED_PER_BLOCK, softAge: FORCED_SOFT, margin });
+    plan = queueTake({ done, queued, queuedAt, now, forceDelay, maxForced: MAX_FORCED, perBlock: FORCED_PER_BLOCK, softAge: FORCED_SOFT, margin, hold: FORCED_HOLD, target: FORCED_TARGET, low: (i) => lowPriority(i, posters, { last: FORCED_LAST, repeat: FORCED_REPEAT }) });
     late = backlogged({ done, queued, queuedAt, now, forceDelay, window: window_ });
     for (let i = done; i < done + plan.take; i++) {
       if (!forced.has(i)) throw new Error(`queue entry ${i} is not among the events read`);
