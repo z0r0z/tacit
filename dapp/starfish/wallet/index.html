@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>Tacit Starfish wallet</title>
@@ -31,7 +31,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 .pill, button.pill { text-decoration: none; padding: 5px 12px; font: 500 12px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--card); background: var(--ink); border: 0; border-radius: 999px; cursor: pointer; }
 .pane { max-width: 460px; margin: 0 auto 16px; background: var(--card); border: 1px solid var(--hair-2); border-radius: 18px; }
-.pane[hidden], #acct:empty { display: none; }
+.pane[hidden], #acct:empty, .pane:has(> #acct:empty), .pane:has(> #acct > #v2-account[hidden]) { display: none; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; max-width: 460px; margin: 0 auto 14px; font-size: 12px; color: var(--mute); }
 #acct, #move { padding: 16px; }
 #note { max-width: 460px; margin: 0 auto 16px; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
@@ -45,6 +45,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol><symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol><symbol id="tk-wsteth" viewBox="0 0 32 32"><g fill="none"><circle fill="#00A3FF" cx="16" cy="16" r="16"/><path d="M9.4 14.9l-.2.3c-2 3.1-1.6 7.3 1 9.8 1.6 1.5 3.6 2.4 5.7 2.4 0 0 0 0-6.5-12.5z" fill="#FFF"/><path opacity=".6" d="M16 18.6l-6.6-3.7c6.6 12.5 6.6 12.5 6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".6" d="M22.6 14.9l.2.3c2 3.1 1.6 7.3-1 9.8-1.6 1.5-3.6 2.4-5.7 2.4 0 0 0 0 6.5-12.5z" fill="#FFF"/><path opacity=".2" d="M16 18.6l6.6-3.7c-6.6 12.5-6.6 12.5-6.6 12.5 0-2.7 0-5.6 0-8.7z" fill="#FFF"/><path opacity=".2" d="M16 10.2v6.5l5.7-3.2-5.7-3.2z" fill="#FFF"/><path opacity=".6" d="M16 10.2l-5.7 3.2 5.7 3.2v-6.5z" fill="#FFF"/><path d="M16 4.8l-5.7 8.7 5.7-3.2V4.8z" fill="#FFF"/><path opacity=".6" d="M16 10.2l5.7 3.2-5.7-8.7v5.4z" fill="#FFF"/></g></symbol><symbol id="tk-dai" viewBox="0 0 32 32"><g fill="none" fill-rule="evenodd"><circle fill="#F4B731" fill-rule="nonzero" cx="16" cy="16" r="16"/><path d="M9.277 8h6.552c3.985 0 7.006 2.116 8.13 5.194H26v1.861h-1.611c.031.294.047.594.047.898v.046c0 .342-.02.68-.06 1.01H26v1.86h-2.08C22.767 21.905 19.77 24 15.83 24H9.277v-5.131H7v-1.86h2.277v-1.954H7v-1.86h2.277V8zm1.831 10.869v3.462h4.72c2.914 0 5.078-1.387 6.085-3.462H11.108zm11.366-1.86H11.108v-1.954h11.37c.041.307.063.622.063.944v.045c0 .329-.023.65-.067.964zM15.83 9.665c2.926 0 5.097 1.424 6.098 3.528h-10.82V9.666h4.72z" fill="#FFF"/></g></symbol></defs></svg>
 <header class="top">
   <a class="brand" href="/starfish/"><b>starfish</b><i id="netname">beta</i></a>
   <button class="pill" id="connect" type="button">Connect</button>
@@ -54,6 +55,6 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <div class="pane"><div id="acct"></div></div>
 <section class="pane" id="move" hidden></section>
 <p id="note" role="status"></p>
-<script type="module" src="/starfish/wallet/page.js?cb=fc677aa9"></script>
+<script type="module" src="/starfish/wallet/page.js?cb=86e02b3e"></script>
 </body>
 </html>

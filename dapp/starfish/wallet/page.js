@@ -4,8 +4,8 @@ import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=f402d43a';
-import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=7a07e240';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=6f2883e1';
+import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=69dfa701';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=91784558';
 import { moveOpen } from '/starfish/wallet/config.js?cb=efc8077c';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +49,14 @@ configureV2Wallet({
   readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', callData(to, data))))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
   readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
   getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
-  getLogs: (filter) => rpc('eth_getLogs', [filter]),
+  getLogs: async (filter) => {
+    // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
+    const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
+    const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
+    const node = jsonRpc(['https://rpc.mevblocker.io']), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+    for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
+    return (await Promise.all(asks)).flat();
+  },
   sendTx,
   waitTx,
   signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
@@ -89,7 +96,7 @@ function paint() {
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=ed9b8593')).then((m) => m.paintMove($('move'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=2b807bce')).then((m) => m.paintMove($('move'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, sendTx, waitTx, say,
     }));
