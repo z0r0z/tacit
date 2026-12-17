@@ -3,11 +3,17 @@
 .v2-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 0 14px; }
 .v2-head h2 { margin: 2px 0 0; font: 400 30px/1.02 var(--serif); letter-spacing: -.02em; }
 .v2-kicker { color: var(--mute); font: 11px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
-.v2-mark { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--kem, var(--ink)); font: 20px/1 var(--serif); }
-.v2-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border: 1px solid var(--hair); border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.v2-mark { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--kem, var(--ink)); }
+.v2-mark svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.v2-mode { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border: 1px solid var(--hair); border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .v2-mode button { min-height: 36px; padding: 5px 4px; border: 0; border-radius: 8px; color: var(--mute); background: transparent; font: 12px var(--mono); cursor: pointer; }
 .v2-mode button[aria-selected="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 8%, transparent); }
 .v2-form { display: grid; gap: 10px; padding-top: 14px; }
+.v2-assets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; grid-column: 1 / -1; }
+.v2-assets button { display: grid; justify-items: center; gap: 7px; padding: 12px 4px 10px; border: 1px solid var(--hair); border-radius: 12px; color: var(--mute); background: transparent; font: 12px var(--mono); cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.v2-assets button:hover { border-color: var(--hair-2); color: var(--ink); }
+.v2-assets button[aria-pressed="true"] { border-color: var(--hair-2); color: var(--ink); background: color-mix(in srgb, var(--kem, #3f6b5a) 9%, transparent); }
+.v2-assets svg { width: 27px; height: 27px; border-radius: 50%; }
 .v2-field { display: grid; gap: 5px; color: var(--mute); font: 11px var(--mono); }
 .v2-field input, .v2-field select { width: 100%; min-height: 46px; padding: 9px 12px; border: 1px solid var(--hair-2); border-radius: 10px; color: var(--ink); background: var(--paper); font: 14px var(--mono); outline: none; }
 .v2-field input:focus, .v2-field select:focus { border-color: var(--ink); }
@@ -20,7 +26,8 @@
 .v2-fee b { color: var(--ink); font-weight: 500; }
 .v2-fee small { grid-column: 1 / -1; color: var(--mute); font-size: 11px; }
 .v2-info { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 3px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--mute); background: transparent; font: 11px var(--mono); cursor: pointer; }
-.v2-go { width: 100%; min-height: 48px; margin-top: 2px; padding: 11px 14px; border: 1px solid var(--ink); border-radius: 11px; color: var(--card); background: var(--ink); font: 500 13px var(--mono); cursor: pointer; }
+.v2-go { width: 100%; min-height: 48px; margin-top: 2px; padding: 11px 14px; border: 1px solid var(--hair-2); border-radius: 999px; color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); font: 500 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; transition: background .15s; }
+.v2-go:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 12%, transparent); }
 .v2-go:disabled { cursor: progress; opacity: .55; }
 .v2-note, .v2-public { margin: 0; color: var(--mute); font-size: 11px; line-height: 1.5; }
 .v2-public { padding: 13px 0 0; }
@@ -63,3 +70,6 @@
   .v2-form > :is(.v2-fee, .v2-nudge, .v2-note, .v2-go, .v2-status, .v2-progress-card) { grid-column: 1 / -1; }
   .v2-field.v2-amount-field { grid-column: 1 / -1; }
 }
+
+.v2-mode[hidden] { display: none; }
+.v2-shell:has(.v2-mode[hidden]) .v2-btc-note { display: none; }
