@@ -15,7 +15,8 @@ import {ShieldedPoolV2} from "./ShieldedPoolV2.sol";
 ///         pay the router without running it). Steps: transact pays exit to the router; the router calls venue
 ///         with venueCall (ETH as value, a token by an exact approval it clears after); all of the input must be
 ///         spent and at least minOut (base units of assetOut) must come back; the router shields the output, rounded
-///         down to whole units, to innerOut; the remainder below one unit goes to the relayer (or the submitter).
+///         down to whole units, to innerOut; the remainder below one unit goes to the relayer (or the submitter; ETH is forced, so
+///         the payee's code can neither refuse it nor run).
 ///         Any failure, a full cap included, reverts the whole transaction, so no note is spent.
 ///         The swap is public: a sandwich can push it down to minOut, no further.
 contract SwapShieldRouter {
@@ -92,7 +93,8 @@ contract SwapShieldRouter {
     }
 
     function _payDust(address token, address to, uint256 amount) internal {
-        if (token == address(0)) to.safeTransferETH(amount);
+        // ETH is forced, so a relayer or submitter whose code refuses ETH cannot make the whole transaction revert.
+        if (token == address(0)) to.forceSafeTransferETH(amount);
         else token.safeTransfer(to, amount);
     }
 

@@ -226,12 +226,17 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // The quotes are tried best first, each with the notes its provider takes; one whose notes the bridge's proof cannot follow is passed
   // over for a provider that takes any TAC, and when there is none the holder is told (code 'lineage') and nothing is locked.
   async function begin(quotes, only, onProgress) {
-    const plans = new Map();
-    const planFor = (x) => { const q = x.quote || {}; const opts = { lineage: q.lineage === true, long: q.long === true, pool: q.pool === true }; const key = JSON.stringify([takesAny(x), opts]); if (!plans.has(key)) plans.set(key, pool(quotes, only, takesAny(x), onProgress, opts).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(key); };
     let refused = null, last = null;
     for (const x of quotes) {
-      const plan = await planFor(x);
-      if (plan.error) { if (['lineage', 'long', 'pool', 'mixed'].includes(plan.error.code)) { refused ||= plan.error; continue; } throw plan.error; }
+      const q = x.quote || {};
+      const opts = { lineage: q.lineage === true, long: q.long === true, pool: q.pool === true };
+      let plan;
+      try { plan = { notes: await pool([x], only, takesAny(x), onProgress, opts) }; }
+      catch (error) { plan = { error }; }
+      if (plan.error) {
+        if (['lineage', 'long', 'pool', 'mixed'].includes(plan.error.code)) { refused ||= plan.error; continue; }
+        throw plan.error;
+      }
       try { return await market.start({ quotes: [x], notes: plan.notes }); } catch (e) {
         last = e;
         if (!/cannot hold that amount/.test(String((e && e.message) || e))) throw e;

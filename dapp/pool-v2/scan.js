@@ -9,6 +9,11 @@
 //     (out0, out1) unless both are 0. An output is the wallet's when its memo opens for its keys and h3(LEAF; asset, value, h2(INNER; npk, rho))
 //     is the output: a memo that opens to anything else is ignored.
 // Spent notes are found from Transacted events only, never by asking the pool's `spent(nf)`, which would name a note to whoever answers.
+//
+// A sync applies the logs it read whole or not at all: their insertion indices are checked against the tree before any is applied, and logs
+// that do not follow on (a chain reorganised under the scan, a node that skipped blocks) throw `diverged` and change nothing. A scanner that
+// failed part way through a batch for any other reason is marked broken and every later sync throws `diverged` too: the wallet then starts a
+// fresh scan (wallet.js also checks the rebuilt root against the pool's own at the block the scan reached).
 import { Tree, innerOf, leafOf, nullifierOf } from './model.js';
 import { open, rhoOf } from './memo.js';
 import { TOPIC, decodeLog } from './abi.js';
@@ -63,6 +68,8 @@ export async function readLogs(rpc, pool, from, to, step = LOG_STEP) {
   return Object.assign(out, { upTo });
 }
 
+const diverged = (why) => Object.assign(new Error(`pool-v2 scan: ${why}: scan again`), { diverged: true });
+
 /** A wallet's view of one pool: the whole tree, its own notes, the next deposit number. */
 export class Scanner {
   constructor(keys, { fromBlock = 0n, gap = GAP, logStep = LOG_STEP } = {}) {
@@ -75,6 +82,7 @@ export class Scanner {
     this.nextDeposit = 0; // highest deposit number found, plus one
     this.window = new Map(); // inner -> deposit number, for 0 .. nextDeposit + gap - 1
     this.block = BigInt(fromBlock) - 1n; // last block applied
+    this.broken = false;
     this.widen();
   }
   widen() { for (let k = this.window.size; k < this.nextDeposit + this.gap; k++) this.window.set(this.keys.depositInner(k), k); }
@@ -89,7 +97,7 @@ export class Scanner {
   apply(e) {
     if (e.kind === 'Shielded') {
       if (e.index !== this.tree.next) throw new Error(`pool-v2 scan: a shield at ${e.index}, expected ${this.tree.next}`);
-      this.tree.insertPair(e.leaf, 0n);
+      this.tree.placePair(e.leaf, 0n);
       let rho = null, how = null, deposit;
       const k = this.window.get(e.inner);
       if (k !== undefined) {
@@ -106,7 +114,7 @@ export class Scanner {
       for (const nf of e.nf) { const n = nf && this.byNf.get(nf); if (n) n.spent = true; }
       if (e.out[0] === 0n && e.out[1] === 0n) return;
       if (e.index !== this.tree.next) throw new Error(`pool-v2 scan: outputs at ${e.index}, expected ${this.tree.next}`);
-      this.tree.insertPair(e.out[0], e.out[1]);
+      this.tree.placePair(e.out[0], e.out[1]);
       for (let i = 0; i < 2; i++) {
         if (!e.out[i] || !e.memos[i].length) continue;
         const o = open(this.keys, e.memos[i]);
@@ -118,14 +126,61 @@ export class Scanner {
     }
   }
 
-  /** Reads and applies the pool's logs up to `to` (default: the latest block). */
+  /** Whether `logs` (in chain order) follow on from this tree: each insertion at the index the tree is at. Changes nothing. */
+  follows(logs) {
+    let next = this.tree.next;
+    for (const e of logs) {
+      if (e.kind === 'Transacted' && e.out[0] === 0n && e.out[1] === 0n) continue;
+      if (e.kind !== 'Shielded' && e.kind !== 'Transacted') continue;
+      if (e.index !== next) return false;
+      next += 2n;
+    }
+    return true;
+  }
+
+  /** Reads and applies the pool's logs up to `to` (default: the latest block): all of them, or none and a `diverged` error. */
   async sync(rpc, pool, to = null) {
+    if (this.broken) throw diverged('an earlier batch failed part way');
     const head = to ?? BigInt(await rpc('eth_blockNumber'));
     if (head <= this.block) return this;
     const logs = await readLogs(rpc, pool, this.block + 1n, head, this.logStep);
-    for (const e of logs) this.apply(e);
+    if (!this.follows(logs)) throw diverged(`the logs after block ${this.block} do not follow the tree (${this.tree.next} leaves)`);
+    try {
+      for (const e of logs) this.apply(e);
+    } catch (e) {
+      this.broken = true;
+      throw Object.assign(e, { diverged: true });
+    }
     this.block = logs.upTo;
     return this;
+  }
+
+  /** What a later visit needs to go on from here (wallet.js keeps it sealed): the block reached, the leaves, the notes, the deposit numbers. */
+  snapshot() {
+    const leaves = [];
+    for (let i = 0n; i < this.tree.next; i++) leaves.push((this.tree.levels[0].get(i) ?? 0n).toString(16));
+    const notes = this.notes.map(({ asset, v, rho, index, leaf, how, deposit, spent }) => ({
+      asset: String(asset), v: String(v), rho: String(rho), index: String(index), leaf: String(leaf), how, ...(deposit !== undefined ? { deposit } : {}), spent,
+    }));
+    return { v: 1, block: String(this.block), gap: this.gap, nextDeposit: this.nextDeposit, leaves, notes };
+  }
+
+  /** A scanner that goes on from a snapshot (its tree hashed once; its notes' nullifiers worked out again from the keys). */
+  static restore(keys, snap, opts = {}) {
+    if (snap?.v !== 1 || !Array.isArray(snap.leaves) || snap.leaves.length % 2 || !Array.isArray(snap.notes)) throw new Error('pool-v2 scan: not a snapshot');
+    const s = new Scanner(keys, { ...opts, gap: snap.gap });
+    for (let i = 0; i < snap.leaves.length; i += 2) s.tree.placePair(BigInt('0x' + snap.leaves[i]), BigInt('0x' + snap.leaves[i + 1]));
+    s.tree.settle();
+    s.nextDeposit = Number(snap.nextDeposit) || 0;
+    s.widen();
+    for (const n of snap.notes) {
+      const note = { asset: BigInt(n.asset), v: BigInt(n.v), rho: BigInt(n.rho), index: BigInt(n.index), leaf: BigInt(n.leaf), how: n.how, ...(n.deposit !== undefined ? { deposit: n.deposit } : {}) };
+      if (note.index >= s.tree.next || s.tree.levels[0].get(note.index) !== note.leaf) throw new Error('pool-v2 scan: a kept note is not in the kept tree');
+      s.add(note);
+      note.spent = !!n.spent;
+    }
+    s.block = BigInt(snap.block);
+    return s;
   }
 
   unspent(asset) { return this.notes.filter((n) => !n.spent && (asset == null || n.asset === BigInt(asset))); }

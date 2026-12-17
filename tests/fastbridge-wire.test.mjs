@@ -243,6 +243,44 @@ test('the lock goes to the best provider that takes what it must spend: a provid
   T._testSetScanHoldingsOverride(null);
 });
 
+
+test('each provider screens notes for its own quote amount; a smaller quote cannot lend its notes to a larger one', async () => {
+  const priv = key(12), pubHex = bytesToHex(secp.getPublicKey(priv, true));
+  openWallet(priv);
+  T._testSetScanHoldingsOverride(() => holdings([[TAC_ASSET, { utxos: [
+    { utxo: utxo(1), amount: 5000n, blinding: 7n },
+    { utxo: utxo(3), amount: 900n, blinding: 9n },
+  ] }]]));
+  const tt = { ...T, bridgeUx: () => ({ noteTracking: async () => new Map() }) };
+  const asked = [];
+  const vet = async (ns) => {
+    asked.push(ns.map((n) => n.txid[0]).join(''));
+    return verdicts({ 1: { state: 'unprovable', through: 'shielded' }, 3: { state: 'tracked' } })(ns);
+  };
+  const s = await openFast({
+    T: tt, withKey: (fn) => fn(tt), ux: { cfg: { pool: POOL } },
+    priv, pubHex, hrp: 'tb', counterFor: () => ({}), vet,
+  });
+  const provider = (name) => ({
+    name, ref: { kind: 'http', claimPub: '02' + name.charCodeAt(0).toString(16).repeat(32) },
+    terms: { anyTac: false },
+  });
+  const small = { provider: provider('Small'), quote: { btcValue: 800n } };
+  const large = { provider: provider('Large'), quote: { btcValue: 4000n } };
+  let starts = 0;
+  s.market.start = async () => {
+    starts++;
+    if (starts === 1) throw new Error('cannot hold that amount');
+    return { rec: {} };
+  };
+
+  const error = await s.start({ quotes: [small, large] }).catch((e) => e);
+  assert.match(error.message, /cannot hold that amount/);
+  assert.equal(starts, 1, 'the larger provider must not receive the smaller provider note selection');
+  assert.ok(asked.includes('1'), 'the larger quote screens the shielded-pool note it would need');
+  T._testSetScanHoldingsOverride(null);
+});
+
 test('reach: whether a lock for an amount can be built from notes the bridge\'s proof follows, needs a provider that takes any TAC, or cannot be covered; and the look at a history reports how far it is', async () => {
   const priv = key(9), pubHex = bytesToHex(secp.getPublicKey(priv, true));
   openWallet(priv);
