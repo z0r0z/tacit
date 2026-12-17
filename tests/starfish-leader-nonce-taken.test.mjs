@@ -1,4 +1,4 @@
-// A payout (or announcement) whose nonce the V1 leader took must not hold the V2 leader's sending lock: the call can never be mined, and a wait for it
+// A payout whose nonce the V1 leader took must not hold the V2 leader's sending lock: the call can never be mined, and a wait for it
 // that runs its bump loop holds every settlement queued behind the lock for minutes. With `giveUpWhenNonceTaken` it throws `nonceTaken` within seconds,
 // the lock is released at once, and the exit ledger tries the payout again soon at the next nonce (a failure that is not counted).
 //   node tests/starfish-leader-nonce-taken.test.mjs
@@ -11,10 +11,10 @@ import { makeExitLedger, payExits } from '../tacit-leader/exits.mjs';
 const src = readFileSync(fileURLToPath(new URL('../starfish-leader/leader.mjs', import.meta.url)), 'utf8');
 // every call of the leader that waits for a receipt under its sending lock gives up when its nonce is taken
 const under = src.split('\n').filter((l) => /withTxLock\(\(\) => sendTx\(/.test(l) && !/wait: false/.test(l));
-assert.ok(under.length >= 2, 'the payout and the announcement sends are found');
+assert.ok(under.length >= 2, 'the payout and generic waiting sends are found');
 for (const l of under) assert.match(l, /giveUpWhenNonceTaken: true/, `a send under the lock that cannot be given up: ${l.trim().slice(0, 90)}`);
-const sendNowLine = src.split('\n').find((l) => l.startsWith('const sendNow'));
-assert.match(sendNowLine, /giveUpWhenNonceTaken: true/);
+const sendJournaledLine = src.split('\n').find((l) => l.startsWith('const sendJournaled'));
+assert.match(sendJournaledLine, /giveUpWhenNonceTaken: true/);
 
 // the lock as the leader has it, and a V1 transaction that takes the nonce right after the V2 landing's
 let txLock = Promise.resolve();
@@ -59,5 +59,22 @@ assert.ok(laterRanAt < 20_000, `released within seconds (${laterRanAt} ms), not 
   // the payout that does get through is let go as before
   await payExits({ ledger, owed: async () => 5n, pay: async () => '0xtx', now: () => 1_000_000, log: () => {} });
   assert.equal(ledger.has('0xa'), false);
+}
+// Unlike a taken nonce, a blocked lock must never use the failure budget.
+for (const flag of ['transactionPending', 'transactionJournal']) {
+  const ledger = makeExitLedger();
+  ledger.owe(['0xc'], { now: 0 });
+  let t = 0, deferred = 0, paid = 0;
+  const opts = { ledger, owed: async () => 5n, now: () => t, log: e => { if (e.payOutDeferred) deferred++; } };
+  for (let i = 0; i < 300; i++) {
+    await payExits({ ...opts, pay: async () => { throw Object.assign(new Error('blocked'), { [flag]: true }); } });
+    assert.deepEqual(ledger.due(t + 29_999), []);
+    t += 30_000;
+    assert.deepEqual(ledger.due(t), ['0xc']);
+  }
+  assert.equal(deferred, 300);
+  await payExits({ ...opts, pay: async () => { paid++; return '0xtx'; } });
+  assert.equal(paid, 1);
+  assert.equal(ledger.size(), 0);
 }
 console.log('starfish leader nonce taken: ok');
