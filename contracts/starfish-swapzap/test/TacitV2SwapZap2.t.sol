@@ -101,12 +101,13 @@ contract TacitV2SwapZap2Test {
     address constant WST = 0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0;
     address constant POOL = 0x0155358241411dB868BA714aE7c83A27087e3D6E;
     address constant TACT = 0xA1313eb9f3A445606D9583bcAc3ebeB56a858279;
+    address constant AMM = 0x00000000E36C7EC997CC59DCda9E03673B448119;
     bytes32 constant BODY = bytes32(uint256(0x1234));
     address user = address(uint160(uint256(keccak256("starfish swapzap test user"))));
     TacitV2SwapZap2 zap;
 
     function setUp() public {
-        zap = new TacitV2SwapZap2(IStarfishChain(CH), ZR, IPrecisionPool(POOL));
+        zap = new TacitV2SwapZap2(IStarfishChain(CH), ZR, IPrecisionPool(POOL), ITacitAmm(AMM));
         vm.deal(user, 1000 ether);
     }
 
@@ -274,7 +275,7 @@ contract TacitV2SwapZap2Test {
 
     // ---- TAC, from the pinned pool
     function tac(uint256 units) internal returns (uint256 spent, uint256 cost) {
-        cost = zap.tacCost(units * 1e10);
+        cost = zap.tacCost(units * 1e10, 0);
         uint256 had = IToken(TACT).balanceOf(user);
         spent = ok(2, TACT, units, cost * 101 / 100, "");
         uint256 excess = IToken(TACT).balanceOf(user) - had;
@@ -285,11 +286,11 @@ contract TacitV2SwapZap2Test {
     function test_tac5000() public { tac(5000e8); }
     function test_tacSmall() public { tac(2e8); }
     function test_tacExactValue() public {
-        uint256 cost = zap.tacCost(500e18);
+        uint256 cost = zap.tacCost(500e18, 0);
         ok(2, TACT, 500e8, cost, "");
     }
     function test_tacTooLittleEth() public {
-        uint256 cost = zap.tacCost(500e18);
+        uint256 cost = zap.tacCost(500e18, 0);
         TacitV2SwapZap2.Deposit memory d = dep(2, 500e8);
         uint256 b = user.balance;
         vm.prank(user);
@@ -303,6 +304,42 @@ contract TacitV2SwapZap2Test {
         vm.prank(user);
         vm.expectRevert(TacitV2SwapZap2.BadRoute.selector);
         zap.depositWithEth{value: 1 ether}(d, block.timestamp, r);
+    }
+    function split(uint256 units, uint256 bps) internal {
+        uint256 cost = zap.tacCost(units * 1e10, bps);
+        uint256 had = IToken(TACT).balanceOf(user);
+        uint256 spent = ok(2, TACT, units, cost * 101 / 100, abi.encode(bps));
+        require(spent <= cost + cost / 500, "spends about the least that buys it");
+        require(IToken(TACT).balanceOf(user) - had <= units * 1e10 / 500, "buys almost nothing above the deposit");
+    }
+    function test_tacSplit5000() public { split(5000e8, 5000); }
+    function test_tacSplit1000() public { split(1000e8, 5000); }
+    function test_tacAmmOnly() public { split(100e8, 10_000); }
+    function test_tacSplitIsCheaperAt5000() public view {
+        require(zap.tacCost(5000e18, 5000) < zap.tacCost(5000e18, 0));
+    }
+    function test_tacRefusesBadShares() public {
+        uint256[3] memory bad = [uint256(0), 10_001, type(uint256).max];
+        for (uint256 i; i < 3; i++) {
+            TacitV2SwapZap2.Deposit memory d = dep(2, 100e8);
+            vm.prank(user);
+            vm.expectRevert(TacitV2SwapZap2.BadRoute.selector);
+            zap.depositWithEth{value: 1 ether}(d, block.timestamp, abi.encode(bad[i]));
+        }
+    }
+    function test_tacSplitTooLittleEth() public {
+        uint256 cost = zap.tacCost(500e18, 5000);
+        TacitV2SwapZap2.Deposit memory d = dep(2, 500e8);
+        uint256 b = user.balance;
+        vm.prank(user);
+        vm.expectRevert(TacitV2SwapZap2.Short.selector);
+        zap.depositWithEth{value: cost * 99 / 100}(d, block.timestamp, abi.encode(uint256(5000)));
+        require(user.balance == b);
+    }
+    function test_tacAmmDownStillBuysFromThePool() public {
+        uint256 cost = zap.tacCost(100e18, 0);
+        vm.mockCall(AMM, abi.encodeWithSelector(ITacitAmm.quoteSwap.selector), "");
+        ok(2, TACT, 100e8, cost * 101 / 100, "");
     }
     function test_daiNeedsARoute() public {
         TacitV2SwapZap2.Deposit memory d = dep(3, 100e8);
@@ -339,15 +376,17 @@ contract TacitV2SwapZap2Test {
         IPrecisionPool(POOL).swapExactIn{value: 0.02 ether}(address(0), 0.02 ether, 7e18, address(0xF00D));
         vm.prank(address(0xF00D));
         IToken(TACT).transfer(address(zap), 7e18);
-        cost = zap.tacCost(100e18);
+        cost = zap.tacCost(100e18, 0);
         vm.deal(address(zap), 3 ether);
         ok(2, TACT, 100e8, cost * 2, "");
         require(IToken(TACT).balanceOf(address(zap)) == 7e18 && address(zap).balance == 3 ether);
     }
     /// A front-runner moves the price: either it still fits under msg.value or nothing moves.
-    function testFuzz_tacFrontRun(uint256 units, uint256 push) public {
+    function testFuzz_tacFrontRun(uint256 units, uint256 push, uint256 bps) public {
         units = 1e8 + units % 8000e8;
-        uint256 value = zap.tacCost(units * 1e10) * 101 / 100;
+        bps = bps % 7500;
+        bytes memory route = bps == 0 ? bytes("") : abi.encode(bps);
+        uint256 value = zap.tacCost(units * 1e10, bps) * 101 / 100;
         push = push % 2 ether;
         if (push != 0) {
             vm.deal(address(0xF00D), push);
@@ -357,7 +396,7 @@ contract TacitV2SwapZap2Test {
         TacitV2SwapZap2.Deposit memory d = dep(2, units);
         Snap memory a = snap(2, TACT);
         vm.prank(user);
-        try zap.depositWithEth{value: value}(d, block.timestamp + 600, "") {
+        try zap.depositWithEth{value: value}(d, block.timestamp + 600, route) {
             check(a, 2, TACT, units, value);
         } catch {
             require(user.balance == a.userEth && IToken(TACT).balanceOf(CH) == a.chainTok, "nothing moved");

@@ -31,6 +31,12 @@ interface IPrecisionPool {
     function swapExactIn(address tokenIn, uint256 amountIn, uint256 minOut, address to) external payable returns (uint256);
 }
 
+interface ITacitAmm {
+    function quoteSwap(bytes32 assetIn, bytes32 assetOut, uint32 feeBps, uint256 amountIn) external view returns (uint256);
+    function swapPublic(bytes32 assetIn, bytes32 assetOut, uint32 feeBps, uint256 amountIn, uint256 minOut, uint64 deadline, address to)
+        external payable returns (uint256);
+}
+
 /// @title TacitV2SwapZap2
 /// @notice Deposits DAI, TAC or wstETH into TacitBlocksV2 (Starfish) paid for in ETH, in one transaction: ETH is swapped through
 ///         zRouter for the deposit's token, exactly the deposit goes to the chain, and unspent ETH and any token bought above
@@ -44,9 +50,11 @@ interface IPrecisionPool {
 ///         price: the route is the caller's, so a route through a mispriced pool can spend up to all of `msg.value`. Callers
 ///         set it to the most they accept to pay.
 ///
-///         TAC takes no route: it is bought from one pool fixed at deployment (the hookless ETH/TAC pool), and `route` must be
-///         empty. That pool sells exact-input only, so the input is sized from the pool's own quote, never above msg.value, and
-///         what it buys above the deposit goes back to the caller. TAC is refused once the chain's TAC token is no longer the
+///         TAC takes no zRouter calldata. It is bought from two venues fixed at deployment: the hookless ETH/TAC Precision pool
+///         and the Tacit public AMM's ETH/TAC 0.30% pool. Its `route` is empty (all from the Precision pool) or one word, the
+///         share of the ETH in basis points that goes to the AMM; venue, pair, fee tier and recipient are not the caller's to
+///         choose. Both venues sell exact-input only, so the input is sized from their own quotes, never above msg.value, and
+///         what is bought above the deposit goes back to the caller. TAC is refused once the chain's TAC token is no longer the
 ///         pool's.
 ///
 ///         Everything is accounted by balance change over the call. This contract holds nothing between calls and leaves no
@@ -74,6 +82,10 @@ contract TacitV2SwapZap2 {
     address public immutable WSTETH;
     address public immutable TAC;
     IPrecisionPool public immutable TAC_POOL;
+    ITacitAmm public immutable TAC_AMM;
+    bytes32 internal constant CETH_ID = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34;
+    bytes32 internal constant TAC_ID = 0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b;
+    uint32 internal constant AMM_FEE_BPS = 30;
     bytes32 internal immutable TAC_ASSET;
     bytes32 internal immutable DAI_ASSET;
     bytes32 internal immutable WSTETH_ASSET;
@@ -91,8 +103,9 @@ contract TacitV2SwapZap2 {
     error EthReturnFailed();
     error Reentered();
 
-    constructor(IStarfishChain chain, address zRouter, IPrecisionPool tacPool) {
-        if (address(chain).code.length == 0 || zRouter.code.length == 0 || address(tacPool).code.length == 0) revert BadTarget();
+    constructor(IStarfishChain chain, address zRouter, IPrecisionPool tacPool, ITacitAmm tacAmm) {
+        if (address(chain).code.length == 0 || zRouter.code.length == 0 || address(tacPool).code.length == 0 || address(tacAmm).code.length == 0) revert BadTarget();
+        TAC_AMM = tacAmm;
         if (tacPool.token0() != address(0) || tacPool.hook() != address(0) || tacPool.token1() != chain.tacToken()) revert BadTarget();
         TAC_POOL = tacPool;
         TAC = tacPool.token1();
@@ -109,47 +122,70 @@ contract TacitV2SwapZap2 {
     /// @dev zRouter returns unspent ETH here during a swap.
     receive() external payable {}
 
-    /// @notice The least ETH that buys `amount` base units of TAC from the pool now. For quoting by eth_call: it searches, so it
-    ///         is not meant to be called in a transaction. Reverts `Short` if the pool cannot sell that much.
-    function tacCost(uint256 amount) external view returns (uint256) {
+    /// @notice The least ETH that buys `amount` base units of TAC now with `ammBps` of it sent to the Tacit AMM leg. For
+    ///         quoting by eth_call: it searches, so it is not meant to be called in a transaction. Reverts `Short` if the venues
+    ///         cannot sell that much.
+    function tacCost(uint256 amount, uint256 ammBps) external view returns (uint256) {
+        if (ammBps > 10_000) revert BadRoute();
         uint256 lo;
         uint256 hi = 1;
-        while (!_tacEnough(hi, amount)) {
+        while (!_tacEnough(hi, ammBps, amount)) {
             lo = hi;
             hi <<= 1;
             if (hi > type(uint96).max) revert Short();
         }
         while (hi - lo > 1) {
             uint256 mid = (lo + hi) >> 1;
-            if (_tacEnough(mid, amount)) hi = mid;
+            if (_tacEnough(mid, ammBps, amount)) hi = mid;
             else lo = mid;
         }
-        (uint256 out, bool room) = TAC_POOL.quoteTransition(address(this), address(0), hi);
+        (uint256 out, bool room) = _tacQuote(hi, ammBps);
         if (!room || out < amount) revert Short();
         return hi;
     }
 
-    /// @dev Monotone in `ethIn`: true once the output suffices or the pool's range is used up.
-    function _tacEnough(uint256 ethIn, uint256 amount) internal view returns (bool) {
-        (uint256 out, bool room) = TAC_POOL.quoteTransition(address(this), address(0), ethIn);
+    /// @dev The AMM leg of `ethIn`: its share, floored to the AMM's ETH unit.
+    function _ammPart(uint256 ethIn, uint256 ammBps) internal view returns (uint256) {
+        return ethIn * ammBps / 10_000 / UNIT * UNIT;
+    }
+
+    function _tacQuote(uint256 ethIn, uint256 ammBps) internal view returns (uint256 out, bool room) {
+        uint256 amm = _ammPart(ethIn, ammBps);
+        room = true;
+        if (ethIn > amm) (out, room) = TAC_POOL.quoteTransition(address(this), address(0), ethIn - amm);
+        if (amm != 0) {
+            try TAC_AMM.quoteSwap(CETH_ID, TAC_ID, AMM_FEE_BPS, amm) returns (uint256 o) {
+                out += o;
+            } catch {
+                room = false;
+            }
+        }
+    }
+
+    /// @dev Monotone in `ethIn`: true once the output suffices or a venue's range is used up.
+    function _tacEnough(uint256 ethIn, uint256 ammBps, uint256 amount) internal view returns (bool) {
+        (uint256 out, bool room) = _tacQuote(ethIn, ammBps);
         return !room || out >= amount;
     }
 
     /// @dev Buys at least `base` TAC with as little of `maxIn` as a few quotes find. Output is concave in input, so scaling the
-    ///      input by base/output still buys `base`; each candidate is quoted before it is taken.
-    function _buyTac(uint256 base, uint256 maxIn) internal {
+    ///      input by base/output still buys `base`; each candidate is quoted before it is taken. The legs take no minimum of
+    ///      their own: the caller checks what arrived against `base`.
+    function _buyTac(uint256 base, uint256 maxIn, uint256 ammBps) internal {
         if (base == 0 || maxIn == 0) revert Short();
-        (uint256 out, bool room) = TAC_POOL.quoteTransition(address(this), address(0), maxIn);
+        (uint256 out, bool room) = _tacQuote(maxIn, ammBps);
         if (!room || out < base) revert Short();
         uint256 ethIn = maxIn;
         for (uint256 i; i < 4 && out > base; ++i) {
             uint256 next = (ethIn * base + out - 1) / out;
             if (next >= ethIn) break;
-            (uint256 o, bool r) = TAC_POOL.quoteTransition(address(this), address(0), next);
+            (uint256 o, bool r) = _tacQuote(next, ammBps);
             if (!r || o < base) break;
             (ethIn, out) = (next, o);
         }
-        TAC_POOL.swapExactIn{value: ethIn}(address(0), ethIn, base, address(this));
+        uint256 amm = _ammPart(ethIn, ammBps);
+        if (ethIn > amm) TAC_POOL.swapExactIn{value: ethIn - amm}(address(0), ethIn - amm, 0, address(this));
+        if (amm != 0) TAC_AMM.swapPublic{value: amm}(CETH_ID, TAC_ID, AMM_FEE_BPS, amm, 0, 0, address(this));
     }
 
     /// @notice Buys `d.amount` units of `d.asset` (DAI, TAC or wstETH) with at most msg.value through `route` and deposits them
@@ -165,8 +201,14 @@ contract TacitV2SwapZap2 {
         else if (d.asset == WSTETH_ASSET) token = WSTETH;
         else if (d.asset == TAC_ASSET && CHAIN.tacToken() == TAC) token = TAC;
         else revert BadAsset(d.asset);
+        uint256 ammBps;
         if (token == TAC) {
-            if (route.length != 0) revert BadRoute();
+            if (route.length == 32) {
+                ammBps = uint256(bytes32(route));
+                if (ammBps == 0 || ammBps > 10_000) revert BadRoute();
+            } else if (route.length != 0) {
+                revert BadRoute();
+            }
         } else {
             _checkRoute(token, route);
         }
@@ -177,7 +219,7 @@ contract TacitV2SwapZap2 {
 
         bool ok;
         if (token == TAC) {
-            _buyTac(d.amount * UNIT, msg.value);
+            _buyTac(d.amount * UNIT, msg.value, ammBps);
         } else {
             bytes memory ret;
             (ok, ret) = ZROUTER.call{value: msg.value}(route);
