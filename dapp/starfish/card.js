@@ -27,7 +27,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=c193b401'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=7c49be81'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -375,7 +375,8 @@ function capStop() {
   const a = landing(), room = roomFor(a);
   if (room == null) return null;
   if (room < 1000n) return `${a.symbol} is full right now`;
-  const u = typed();
+  let u = typed();
+  if (u && swapping()) u = withFee(u);
   if (!zapping() && u != null && u > room) return `Room for ${fmt(room)} ${a.symbol} right now`;
   return null;
 }
@@ -410,7 +411,9 @@ const landing = () => (zapping() ? assetOf('wsteth') : S.asset);
 // DAI or wstETH paid for in ETH, offered only once the swap zap's address is configured.
 const canSwap = () => !!V2_CONTRACTS.swapZap && S.tab === 'deposit' && (S.asset.id === 3 || S.asset.id === 4);
 const swapping = () => canSwap() && S.payEth;
-const swapKey = () => `${S.asset.id}:${typed()}`;
+const swapKey = () => `${S.asset.id}:${typed()}:${withFee(typed() ?? 0n)}`;
+// Paying with ETH, the typed amount is what lands private, so the fee is bought on top of it.
+const withFee = (units) => units + (feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'deposit') ?? 0n);
 let swapTimer = null;
 // The most the typed amount would cost in ETH now, for the line under the form. The wallet asks again itself before it confirms or sends.
 function priceSwap() {
@@ -424,7 +427,7 @@ function priceSwap() {
       const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
       const call = (to, data) => jsonRpc(URLS, walletRpcFetch(1))('eth_call', [{ to, data }, 'latest']);
       const token = (await call(V2_CONTRACTS.chain, `0x${TOKEN_OF}${word(S.asset.id)}`)).slice(-40);
-      const out = await call(V2_CONTRACTS.quoter, `0xe7798987${V2_CONTRACTS.swapZap.slice(2).toLowerCase().padStart(64, '0')}${word(1)}${word(0)}${token.padStart(64, '0')}${word(typed() * 10n ** 10n)}${word(100)}${word(Math.floor(Date.now() / 1000) + 1800)}`);
+      const out = await call(V2_CONTRACTS.quoter, `0xe7798987${V2_CONTRACTS.swapZap.slice(2).toLowerCase().padStart(64, '0')}${word(1)}${word(0)}${token.padStart(64, '0')}${word(withFee(typed()) * 10n ** 10n)}${word(100)}${word(Math.floor(Date.now() / 1000) + 1800)}`);
       max = BigInt(`0x${out.slice(2 + 6 * 64, 2 + 7 * 64)}`) * 10_100n / 10_000n;
     } catch { /* no price: the line says so */ }
     if (key !== swapKey()) return;
@@ -457,6 +460,7 @@ function line() {
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
   if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}`;
   if (S.tab === 'deposit' && !swapping() && available() != null && typed() > available()) return `That is more than the ${fmt(available())} ${S.asset.symbol} in your wallet`;
+  if (swapping()) return `${fmt(n)} ${a.symbol} lands private\n${feePart}, added on top · ${WAIT}\n${swapLine()}`;
   if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}` : `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
   const have = available();
   if (have != null && n + v > have) return `That is more than your private balance\n${fmt(have)} ${a.symbol}, and the fee is ${feeText(v)}`;
@@ -466,7 +470,7 @@ function line() {
 
 // A deposit no larger than its fee lands nothing: the button says the minimum instead of taking the click.
 function feeStop() {
-  if (S.tab !== 'deposit') return null;
+  if (S.tab !== 'deposit' || swapping()) return null;
   const a = landing(), v = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === a.id), 'deposit');
   let n = typed();
   if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
@@ -511,7 +515,7 @@ function paint() {
     const max = S.payEth && typed() && S.swap?.key === swapKey() ? S.swap.max : null, up = max ? (max + 99_999_999_999_999n) / 100_000_000_000_000n : null;
     $('sfc-pay-eth').textContent = up ? `you pay up to ${up / 10_000n}.${String(up % 10_000n).padStart(4, '0')} ETH` : `enter ${S.asset.symbol}, we work out the ETH`;
   }
-  if (t === 'deposit' && swapping()) $('sfc-amt-label').textContent = `You deposit (in ${S.asset.symbol})`;
+  if (t === 'deposit' && swapping()) $('sfc-amt-label').textContent = `You get private (in ${S.asset.symbol})`;
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   const go = $('sfc-go');
   go.disabled = S.busy || (S.opening && !S.root);
