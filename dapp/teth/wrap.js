@@ -1,5 +1,5 @@
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { WRAP_TIP, WRAP_WITH_TIP, CETH_ID, POOL } from '/teth/read.js?cb=3784b81d';
+import { WRAP_TIP, WRAP_WITH_TIP, CETH_ID, POOL } from '/teth/read.js?cb=45afa78d';
 import { strip, word, rpc, ethCall, api, E10 } from '/trade/util.js?cb=9c8b4133';
 
 export { getUx, forgetUx };
@@ -250,7 +250,7 @@ export async function selfFinish({ t = null, built, hash = null, jobId = null, o
 }
 
 const stages = new WeakMap();
-const stageOf = async (t) => stages.get(t) || (await import('/confidential-stage.js?cb=92962e8b').then(({ makeConfidentialStage }) => { const st = makeConfidentialStage({ ux: t }); stages.set(t, st); return st; }));
+const stageOf = async (t) => stages.get(t) || (await import('/confidential-stage.js?cb=1ef9af11').then(({ makeConfidentialStage }) => { const st = makeConfidentialStage({ ux: t }); stages.set(t, st); return st; }));
 export async function readHeld({ priv, ux = null }) {
   const t = ux || await getUx();
   const r = await t.balance(priv(), { cbtc: false, bridge: false, positions: true });

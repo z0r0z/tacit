@@ -59,7 +59,7 @@ export function runCommand(command, { timeoutMs = 3600e3, env = process.env, sig
     const t = setTimeout(() => { kill(); reject(new Error(`took over ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
     const end = () => { clearTimeout(t); running.delete(p.pid); signal?.removeEventListener('abort', stop); };
     p.on('error', (e) => { end(); reject(e); });
-    p.on('exit', (c, sig) => { end(); if (c === 0 && !stopped) resolve(); else reject(new Error(stopped ? 'stopped, the other leg having failed' : `exited ${c ?? sig}`)); });
+    p.on('exit', (c, sig) => { end(); if (c === 0 && !stopped) resolve(); else reject(Object.assign(new Error(stopped ? 'stopped, the other leg having failed' : `exited ${c ?? sig}`), { code: stopped ? null : c })); });
   });
 }
 

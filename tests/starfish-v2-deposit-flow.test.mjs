@@ -2,14 +2,22 @@
 // (byte for byte), the order of the stages, and what a refused or interrupted send leaves behind.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { initSync, AssetTerms } from '../dapp/tacit_wallet_v2.js';
-import { __test as T } from '../dapp/starfish-v2-wallet.js';
+import { initSync, AssetTerms } from '../dapp/starfish/wallet/tacit_wallet_v2.js';
+import { register } from 'node:module';
+register('data:text/javascript,' + encodeURIComponent(`
+  const root = ${JSON.stringify(new URL('../dapp/', import.meta.url).href)};
+  export function resolve(spec, ctx, next) {
+    if (spec.startsWith('/starfish/wallet/')) return next(root + spec.slice(1), ctx);
+    return next(spec, ctx);
+  }
+`));
+const { __test: T } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
 
-initSync({ module: readFileSync(new URL('../dapp/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const OWNER = '0x' + '11'.repeat(20);
-const CHAIN = '0x0000000000000c9e1d42cbd694a1dd3715e22d83';
+const CHAIN = '0x000000000000001a8f86d612db457d7c0252a282';
 const SHORT = `tacit2:${'ab'.repeat(32)}`;
 const ID = 'cd'.repeat(32);
 const POOL = 250_000_000n, SHARES = 250_000_000n, CAP = 1_000_000_000n, TIP = 17_168n;
@@ -22,7 +30,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); } };
 const calls = [];                       // every request the page made to the node, in order
 let receipts = [];                      // what GET /receipt answers, one per poll (the last one repeats)
-globalThis.__tacitV2 = { node: 'http://127.0.0.1:1' };
+globalThis.__tacitV2 = { routeFetch: (url, opts) => globalThis.fetch(url.replace('https://api.tacit.finance/v2-beta', 'http://127.0.0.1:1'), opts) };
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url), method = init.method || 'GET';
   calls.push(`${method} ${u.pathname}`);
@@ -65,7 +73,7 @@ reset();
   assert.equal(built.shares, shares); assert.equal(built.fee, DEPOSIT_FEE); assert.equal(built.refund, OWNER.slice(2));
   // the order: the node has the spend, then the wallet is asked, then (and only then) the card says accepted, and once
   const order = calls.filter((c) => c === 'POST /spend' || c === 'SEND' || c.startsWith('stage:'));
-  assert.deepEqual(order, ['stage:sending', 'stage:fee', 'POST /spend', 'stage:wallet', 'SEND', 'stage:accepted', 'stage:landed']);
+  assert.deepEqual(order, ['stage:sending', 'stage:fee', 'stage:proof', 'POST /spend', 'stage:wallet', 'SEND', 'stage:accepted', 'stage:landed']);
   assert.equal(stages.filter(([s]) => s === 'accepted').length, 1, 'two queued polls did not tell the page "accepted" again');
   assert.equal(out.txHash, `0x${'ee'.repeat(32)}`);
   assert.equal(out.receipt.status, 'landed');
@@ -156,8 +164,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   } finally { globalThis.localStorage = storage; }
 }
 
-// Exercise real pending writes through announcement. Neither kind of reclaim row
-// counts towards the 16 ordinary rows, even after more announcements and reload.
+// Exercise real pending writes through announcement. Keep all rows across reload, including both reclaim records.
 {
   reset(); phase = 'submit'; sendError = new Error('offline');
   await assert.rejects(run(300_000n), /may have been sent/);
@@ -175,7 +182,7 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   } finally { globalThis.fetch = fetch; }
   const rows = T.pendingRead(SHORT);
   assert.deepEqual(rows.slice(0, 2), [lost, waiting]);
-  assert.deepEqual(rows.slice(2).map(x => x.id), Array.from({ length: 16 }, (_, i) => word(i + 3)));
+  assert.deepEqual(rows.slice(2).map(x => x.id), Array.from({ length: 18 }, (_, i) => word(i + 1)));
   receipts = [{ status: 'queued' }];
   assert.deepEqual((await T.reconcilePending(wallet))[0], lost);
 }

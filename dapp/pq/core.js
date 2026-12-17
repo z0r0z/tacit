@@ -1,5 +1,5 @@
 // The /pq/ page's core: the 24-word backup phrase, the keys and secrets derived from it, and the calls to the PQ Recovery Registry
-// (ERC-8810). No DOM, no network, no storage. The hashes and ML-DSA come in as arguments so the page and the tests share this code.
+// (ERC-8543). No DOM, no network, no storage. The hashes and ML-DSA come in as arguments so the page and the tests share this code.
 //
 // Recipe (any FIPS 204 implementation reproduces it from the phrase and the account address):
 //   E          = the 32 bytes the 24 BIP-39 words encode (standard checksum, no passphrase, no PBKDF2)

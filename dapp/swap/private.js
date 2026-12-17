@@ -1,7 +1,7 @@
-import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=61b4b859';
+import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=62b8c1b9';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { wrapEth, wrapFirst, wrapCalldata, settle, relayState, relayStopped, relayWords } from '/teth/wrap.js?cb=ce5e16c2';
-import { wrapQuote, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
+import { wrapEth, wrapFirst, wrapCalldata, settle, relayState, relayStopped, relayWords } from '/teth/wrap.js?cb=5c91264d';
+import { wrapQuote, WRAP_TIP } from '/teth/read.js?cb=45afa78d';
 import { secp, keccak_256, sha256, bytesToHex } from '/vendor/tacit-deps.min.js';
 import { makeRunner } from '/activity.js?cb=ae939f76';
 
@@ -265,7 +265,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   }
 
   let stageP = null;
-  const stage = async () => (stageP ||= (async () => { const t = await getUx(); const { makeConfidentialStage } = await import('/confidential-stage.js?cb=92962e8b'); return makeConfidentialStage({ ux: t }); })());
+  const stage = async () => (stageP ||= (async () => { const t = await getUx(); const { makeConfidentialStage } = await import('/confidential-stage.js?cb=1ef9af11'); return makeConfidentialStage({ ux: t }); })());
   async function stagedSwap(plan, say) {
     const t = await getUx();
     if (plan.path?.length !== 1 || lc(plan.asset) !== lc(t.assetByTicker.cETH.assetId)) return null;

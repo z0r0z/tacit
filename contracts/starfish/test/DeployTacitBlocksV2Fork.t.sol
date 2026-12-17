@@ -3,7 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {DeployTacitBlocksV2} from "../script/DeployTacitBlocksV2.s.sol";
-import {TacitBlocksV2} from "../src/TacitBlocksV2.sol";
+import {TacitBlocksV2, SwitchedTac} from "../src/TacitBlocksV2.sol";
 import {TacitV2Boxes} from "../src/TacitV2Boxes.sol";
 import {FixedTurns} from "../src/FixedTurns.sol";
 import {TacitSeatsV2} from "../src/TacitSeatsV2.sol";
@@ -11,6 +11,7 @@ import {TacitV2Hasher} from "../src/TacitV2Hasher.sol";
 
 interface ICreateXView {
     function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
+    function computeCreate3Address(bytes32 salt) external view returns (address);
 }
 
 /// The two-step build's shape: `begin` and `finish`, no `step`.
@@ -24,8 +25,62 @@ contract TwoStepShape {
 /// real kernels come from the Ziren build, which this tree does not hold), so their hash cannot be `ziren_kernels_hash` of `pins.json`;
 /// it answers that pinned value. Every other check, `checkCanonical` (the pins and code pins of `pins.json`, whole) included, is the script's.
 contract KernelStubbedScript is DeployTacitBlocksV2 {
+    /// The mined TAC pair of mainnet is a placeholder until the values for the new chain place are set: the fork suite stands in for it with
+    /// the pair of the scratch chain place (set by the test), so the script's own checks run on it.
+    bytes32 scratchSalt;
+    address scratchTac;
+
+    function setScratchTac(bytes32 salt, address tac) external {
+        (scratchSalt, scratchTac) = (salt, tac);
+    }
+
+    function tacSaltMainnet() public view override returns (bytes32) {
+        return scratchSalt;
+    }
+
+    function switchedTacMainnet() public view override returns (address) {
+        return scratchTac;
+    }
+
     function zirenKernels(address) public view override returns (bytes32) {
         return readCodePins(vm.readFile(PINS)).zirenKernels;
+    }
+}
+
+/// The script with the mined TAC pair back at its zero placeholder: mainnet must refuse, by name.
+contract PlaceholderTacScript is DeployTacitBlocksV2 {
+    function tacSaltMainnet() public pure override returns (bytes32) {
+        return bytes32(0);
+    }
+
+    function switchedTacMainnet() public pure override returns (address) {
+        return address(0);
+    }
+}
+
+/// The committed places on the live chain, in a suite of its own: the suite below puts stand-in code at the Ziren places.
+contract DeployTacitBlocksV2PlacesForkTest is Test {
+    function setUp() public {
+        if (block.chainid != 1) vm.skip(true);
+    }
+
+    /// The NEW deployment's places file (`script/create3.json`, from `script/gen-create3-places.py`) on the live CreateX: every core place is
+    /// the deployer's, is where CreateX's CREATE3 puts its salt and holds no code yet, the Ziren places included; no two places are
+    /// alike. And the mined TAC pair (the chain place was fixed on 14 Dec 2026) gives its address from the chain place.
+    function test_fork_theNewPlacesFileIsFreeAndItsSaltsGiveItsAddresses() public {
+        DeployTacitBlocksV2 plain = new DeployTacitBlocksV2();
+        DeployTacitBlocksV2.Places memory p = plain.readPlaces(vm.readFile(plain.placesFile()));
+        plain.checkPlaces(p, true);
+        plain.checkZirenPlaces(p, true);
+        plain.requireCallsPlace(p);
+        plain.requireLensPlaces(p);
+        assertEq(p.calls.addr.code.length + p.lens.addr.code.length + p.gate.addr.code.length, 0, "router, lens, gate: free");
+        assertEq(p.chain.addr, 0x000000000000001a8f86d612db457d7c0252a282, "the core place fixed on 14 Dec 2026");
+        plain.requireTacMined();
+        address tac = address(
+            uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), p.chain.addr, plain.tacSaltMainnet(), keccak256(type(SwitchedTac).creationCode)))))
+        );
+        assertEq(tac, plain.switchedTacMainnet(), "the TAC pair is the chain place's");
     }
 }
 
@@ -47,7 +102,21 @@ contract DeployTacitBlocksV2ForkTest is Test {
         }
         script = new KernelStubbedScript();
         c.create3 = true;
+        // the Ziren places are the new deployment's (the pinned entry names them; code is put at them below), the eleven the script
+        // makes are SCRATCH places made here, from the live CreateX, for this deployer
         c.places = script.readPlaces(vm.readFile("script/create3.json"));
+        address dep = c.places.deployer;
+        c.places.turns = _scratch(dep, "seats");
+        c.places.sp1 = _scratch(dep, "sp1");
+        c.places.zirenLeg = _scratch(dep, "ziren leg");
+        c.places.sp1Leg = _scratch(dep, "sp1 leg");
+        c.places.hasher = _scratch(dep, "hasher");
+        c.places.chain = _scratch(dep, "chain");
+        c.places.boxes = _scratch(dep, "boxes");
+        c.places.zap = _scratch(dep, "zap");
+        c.places.calls = _scratch(dep, "calls");
+        c.places.lens = _scratch(dep, "lens");
+        c.places.gate = _scratch(dep, "gate");
         // the entry is at its CREATE3 place with its final runtime code, over its tail, closing module and kernels at theirs
         entry = c.places.zirenEntry.addr;
         bytes memory code = vm.parseBytes(vm.readFile("test/fixtures/ziren-streaming-entry.hex"));
@@ -92,9 +161,10 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.relation = c.pins.relationId;
         c.emptyRoot = script.emptyNoteRoot(address(new TacitV2Hasher()));
         c.caps = [uint256(10 ether), 100_000 ether, 25_000 ether, 10 ether];
-        c.window = 600;
+        c.window = 1200;
         c.forceDelay = 1 hours;
         c.minForcedLen = 65_536;
+        c.forceFee = 0.001 ether;
         // the canonical mainnet policy: the house's seats (no leader, no turns), on the live seats' terms
         c.leader = address(0);
         c.turns = address(0);
@@ -105,9 +175,22 @@ contract DeployTacitBlocksV2ForkTest is Test {
         c.seatStake = abi.decode(r, (uint256));
         (, r) = live.staticcall(abi.encodeWithSignature("SLOT_BLOCKS()"));
         c.slotBlocks = abi.decode(r, (uint256));
-        // the mined TAC salt, and the seats' link to the chain's CREATE3 place
-        c.tacSalt = script.TAC_SALT_MAINNET();
+        // the TAC salt (zero here) and the address it gives from the scratch chain place, which stand in for the mined pair, and the seats'
+        // link to the chain's CREATE3 place
+        c.tacSalt = bytes32(0);
+        script.setScratchTac(
+            c.tacSalt,
+            address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), c.places.chain.addr, c.tacSalt, keccak256(type(SwitchedTac).creationCode))))))
+        );
         c.seatsChain = c.places.chain.addr;
+    }
+
+    /// A place of this suite's own: the deployer's salt (its address, a zero byte, eleven bytes of the label's hash) and the address
+    /// CreateX's CREATE3 gives it, which holds no code.
+    function _scratch(address deployer, string memory label) internal view returns (DeployTacitBlocksV2.Place memory p) {
+        p.salt = bytes32(bytes.concat(bytes20(deployer), bytes1(0), bytes11(keccak256(bytes(string.concat("scratch place ", label))))));
+        p.addr = ICreateXView(script.CREATEX()).computeCreate3Address(keccak256(abi.encode(bytes32(uint256(uint160(deployer))), p.salt)));
+        require(p.addr.code.length == 0, "scratch place: taken");
     }
 
     function test_fork_mainnetTurnsDefaultToSeatsWithTheHouse() public {
@@ -116,7 +199,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         TacitSeatsV2 seats = TacitSeatsV2(d.turns);
         assertEq(address(d.chain.TURNS()), d.turns);
         assertEq(d.turns, c.places.turns.addr);
-        assertEq(seats.HOUSE(), c.house);
+        assertEq(seats.house(), c.house);
         assertEq(seats.HOUSE_SEATS(), 10);
         assertEq(address(seats.TAC()), c.tac);
         assertEq(seats.SEAT(), 1000 ether);
@@ -128,9 +211,10 @@ contract DeployTacitBlocksV2ForkTest is Test {
         DeployTacitBlocksV2.Deployed memory d = script.deploy(c);
         TacitBlocksV2 chain = d.chain;
         // each contract where its CREATE3 salt says, through the live CreateX, from the deployer
-        assertEq(address(chain), 0x0000000000000C9e1D42cBD694a1DD3715e22D83, "the chain at its address");
-        assertEq(address(d.zap), 0x0000000000002b78A4B9cDfc4578cd47576B6D16, "the zap at its address");
-        assertEq(address(d.boxes), 0x000000000000405778DcE503380Cfc52Cd3b4116, "the boxes at their address");
+        assertEq(address(chain), c.places.chain.addr, "the chain at its address");
+        assertEq(address(d.zap), c.places.zap.addr, "the zap at its address");
+        assertEq(address(d.boxes), c.places.boxes.addr, "the boxes at their address");
+        assertEq(chain.SWITCHED_TAC(), script.switchedTacMainnet(), "the TAC a switch would make is the pair's");
         assertEq(d.turns, c.places.turns.addr);
         assertEq(address(d.sp1), c.places.sp1.addr);
         assertEq(address(d.zirenLeg), c.places.zirenLeg.addr);
@@ -148,8 +232,8 @@ contract DeployTacitBlocksV2ForkTest is Test {
         assertEq(chain.DAI(), c.dai);
         assertEq(chain.WSTETH(), c.wsteth);
         assertEq(address(chain.TURNS()), d.turns);
-        assertEq(TacitSeatsV2(d.turns).HOUSE(), HOUSE, "the house seats are the turns");
-        assertEq(chain.WINDOW(), 600);
+        assertEq(TacitSeatsV2(d.turns).house(), HOUSE, "the house seats are the turns");
+        assertEq(chain.WINDOW(), 1200);
         assertEq(chain.FORCE_DELAY(), 1 hours);
         assertEq(chain.capOf(chain.ETH_ASSET()), 1e9, "10 ETH in value units");
         assertEq(chain.capOf(chain.TAC_ASSET()), 1e13);
@@ -178,7 +262,7 @@ contract DeployTacitBlocksV2ForkTest is Test {
         vm.deal(box, 0.02 ether + 1e14);
         uint64 until = uint64(block.timestamp + 1 days);
         bytes32 body = bytes32(uint256(0xb0d2));
-        (uint8 v, bytes32 rr, bytes32 s) = vm.sign(key, boxes.completeDigest(eth, 2e6, 2e6, body, refund, 1e14, address(0), until));
+        (uint8 v, bytes32 rr, bytes32 s) = vm.sign(key, boxes.completeDigest(vm.addr(key), eth, 2e6, 2e6, body, refund, 1e14, address(0), until));
         address keeper = makeAddr("keeper");
         uint256 before = keeper.balance;
         vm.prank(keeper);
@@ -191,13 +275,26 @@ contract DeployTacitBlocksV2ForkTest is Test {
 
     function test_fork_eachMainnetCheckRefusesWhatItIsFor() public {
         DeployTacitBlocksV2.Config memory bad = c;
+        // the alpha's own places (the committed fixture) are refused: its chain place is the live chain's, and it holds code
+        bad.places = script.readPlaces(vm.readFile("test/fixtures/create3-alpha.json"));
+        vm.expectRevert(bytes("places: the chain's place is the live alpha's, give CREATE3_PLACES the new deployment's file"));
+        script.deploy(bad);
+
+        // while the mined TAC pair is a placeholder (zero), mainnet refuses by name
+        PlaceholderTacScript plain = new PlaceholderTacScript();
+        vm.expectRevert(bytes("TAC_SALT_MAINNET and SWITCHED_TAC_MAINNET: placeholders, set the values mined for the new chain place"));
+        plain.checkCanonical(c);
+        vm.expectRevert(bytes("TAC_SALT_MAINNET and SWITCHED_TAC_MAINNET: placeholders, set the values mined for the new chain place"));
+        plain.requireTacMined();
+
+        bad = c;
         bad.pins.hasher = keccak256("another hasher");
         vm.expectRevert(bytes("pins: not those of programs/pins.json"));
         script.deploy(bad);
 
         bad = c;
         bad.emptyRoot = bytes32(uint256(0xe0));
-        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note tree's root"));
+        vm.expectRevert(bytes("EMPTY_ROOT: not the empty note root the pins record"));
         script.deploy(bad);
 
         bad = c;
@@ -273,10 +370,10 @@ contract DeployTacitBlocksV2ForkTest is Test {
         vm.expectRevert(bytes("ops: not the ops multisig of deployments/1.json"));
         script.deploy(bad);
 
-        // (b) caps above the pilot's
+        // (b) caps other than the pilot's starting ones
         bad = c;
         bad.caps = [uint256(10 ether) + 1, 100_000 ether, 25_000 ether, 10 ether];
-        vm.expectRevert(bytes("CAP: over the pilot's caps"));
+        vm.expectRevert(bytes("CAP: not the pilot's starting caps"));
         script.deploy(bad);
 
         // (c) another entry in the pins

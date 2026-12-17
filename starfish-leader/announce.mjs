@@ -3,17 +3,19 @@
 //
 // A spend may carry { scheme?, ephemeralPublicKey, viewTag } (POST /spend `announce`, its shape checked by the node, which names it again with
 // the exit's asset and address in the block it builds: /build `announces`). The exit's address is the one-time address, so the leader has all an
-// announcement needs: when it pays that exit out it first sends Announcer.announce(scheme, to, ephemeralPublicKey, metadata), then
-// withdraw(asset, to). The metadata is the ERC-5564 convention: view tag ‖ 0xeeeeeeee ‖ 0xee…ee ‖ amount (wei) for ETH, view tag ‖ a9059cbb ‖
+// announcement needs. `land` pays an exit as the block lands (or credits one it cannot pay), so Announcer.announce(scheme, to,
+// ephemeralPublicKey, metadata) is sent once the landing is mined, never before it: a landing that reverts paid nothing. The metadata is the ERC-5564 convention: view tag ‖ 0xeeeeeeee ‖ 0xee…ee ‖ amount (wei) for ETH, view tag ‖ a9059cbb ‖
 // token ‖ amount for a token, the amount being what the landed exit credits (its value units times UNIT). The announcement is not bound to the
 // block: a leader that skips it costs the recipient finding the payment, never the money (the sender's wallet keeps the same fields and anyone
 // can announce them).
 import { cleanAnnounce, ANNOUNCER } from '../tacit-leader/announce.mjs';
-import { bytesOf, hexOf, calldataOf, EXIT_LEN } from './abi.mjs';
+import { keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
+import { bytesOf, hexOf, calldataOf, decode, EXIT_LEN } from './abi.mjs';
 
 export { ANNOUNCER };
 export const ETH_ASSET = '0x' + '00'.repeat(31) + '01';
 const UNIT = 10n ** 10n;
+const topicOf = (sig) => hexOf(keccak_256(new TextEncoder().encode(sig)));
 const MAX_BOOK = 65536;
 const KEY = /^0x[0-9a-f]{64}:0x[0-9a-f]{40}$/;
 const keyOf = (asset, to) => `${hexOf(bytesOf(asset))}:${String(to).toLowerCase()}`;
@@ -43,13 +45,13 @@ export function makeAnnounceBook({ store = null, max = MAX_BOOK, log = () => {},
     for (const e of (t ? JSON.parse(t) : [])) {
       const a = cleanAnnounce(e?.announce, { pq: true }), key = String(e?.key || '');
       if (!a || !KEY.test(key) || m.size >= max) continue;
-      m.set(key, { ...a, sent: !!e.sent, at: Number(e.at) || now(), ...(/^\d+$/.test(String(e.amount ?? '')) ? { amount: String(e.amount) } : {}), ...(Number.isFinite(Number(e.landedAt)) && e.landedAt != null ? { landedAt: Number(e.landedAt) } : {}) });
+      m.set(key, { ...a, sent: !!e.sent, ...(e.own ? { own: true } : {}), ...(Number.isSafeInteger(e.from) ? { from: e.from } : {}), ...(Number(e.sentAt) ? { sentAt: Number(e.sentAt) } : {}), at: Number(e.at) || now(), ...(/^\d+$/.test(String(e.amount ?? '')) ? { amount: String(e.amount) } : {}), ...(Number.isFinite(Number(e.landedAt)) && e.landedAt != null ? { landedAt: Number(e.landedAt) } : {}) });
     }
   } catch (e) { log({ announceBookUnread: String(e?.message || e).slice(0, 200) }); }
   const save = () => {
     if (!store) return;
     try {
-      store.write(JSON.stringify([...m].map(([key, a]) => ({ key, announce: { ...(a.scheme ? { scheme: a.scheme } : {}), ephemeralPublicKey: a.ephemeralPublicKey, viewTag: a.viewTag }, sent: a.sent, at: a.at, ...(a.amount ? { amount: a.amount } : {}), ...(a.landedAt != null ? { landedAt: a.landedAt } : {}) }))));
+      store.write(JSON.stringify([...m].map(([key, a]) => ({ key, announce: { ...(a.scheme ? { scheme: a.scheme } : {}), ephemeralPublicKey: a.ephemeralPublicKey, viewTag: a.viewTag }, sent: a.sent, ...(a.own ? { own: true } : {}), ...(a.from != null ? { from: a.from } : {}), ...(a.sentAt ? { sentAt: a.sentAt } : {}), at: a.at, ...(a.amount ? { amount: a.amount } : {}), ...(a.landedAt != null ? { landedAt: a.landedAt } : {}) }))));
     } catch (e) { log({ announceBookUnsaved: String(e?.message || e).slice(0, 200) }); }
   };
   return {
@@ -68,8 +70,9 @@ export function makeAnnounceBook({ store = null, max = MAX_BOOK, log = () => {},
       if (n) save();
       return n;
     },
-    /// a landed block's exit list (asset ‖ amount in value units ‖ address, 96 bytes each); → how many keys it named
-    landed(list) {
+    /// a landed block's exit list (asset ‖ amount in value units ‖ address, 96 bytes each), `own` when this leader has just landed it; → how
+    /// many keys it named
+    landed(list, { own = false } = {}) {
       const b = bytesOf(list || '0x'), seen = new Map();
       for (let i = 0; i + EXIT_LEN <= b.length; i += EXIT_LEN) {
         const key = keyOf(b.subarray(i, i + 32), hexOf(b.subarray(i + 76, i + 96)));
@@ -79,13 +82,14 @@ export function makeAnnounceBook({ store = null, max = MAX_BOOK, log = () => {},
       for (const [key, units] of seen) {
         const a = m.get(key);
         if (!a || a.amount) continue;
-        a.amount = String(units * UNIT); a.landedAt = now(); n++;
+        a.amount = String(units * UNIT); a.landedAt = now(); if (own) a.own = true; n++;
       }
       if (n) save();
       return n;
     },
     get: (key) => m.get(String(key).toLowerCase()) || null,
-    sent: (key) => { const a = m.get(String(key).toLowerCase()); if (a) { a.sent = true; save(); } },
+    /// written before the Announcer call is broadcast, with the Ethereum block its log is looked for from
+    sending: (key, from) => { const a = m.get(String(key).toLowerCase()); if (a) { a.sent = true; a.from ??= from; a.sentAt = now(); save(); } },
     done: (key) => { const had = m.delete(String(key).toLowerCase()); if (had) save(); return had; },
     /// entries older than `ms` (sent or not) are let go: a spend the node dropped never lands, and its announcement must not wait forever
     expire(ms, t = now()) { let n = 0; for (const [k, a] of m) if (t - a.at > ms) { m.delete(k); n++; } if (n) save(); return n; },
@@ -93,41 +97,39 @@ export function makeAnnounceBook({ store = null, max = MAX_BOOK, log = () => {},
   };
 }
 
-/// pay(key) with its announcement first, when the book has one: the amount is the landed exit's own, else `owed(key)`; `tokenOf(asset)` is 'eth'
-/// or the token the contract pays the asset in now; `announce(data)` sends the Announcer call and resolves once it is mined. If the
-/// announcement fails the payout throws, so the ledger tries both again later; the `sent` mark is written before the payout, so a restart
-/// between the two does not announce twice.
-export function withAnnounce({ book, owed, announce, pay, tokenOf, log = () => {} }) {
-  return async (key) => {
-    const a = book.get(key);
-    if (a && !a.sent) {
-      const [asset, to] = String(key).split(':');
-      const amount = a.amount ? BigInt(a.amount) : BigInt(await owed(key));
-      if (amount > 0n) {
-        const tx = await announce(announceCalldata(to, a, amount, await tokenOf(asset)));
-        book.sent(key);
-        log({ announced: key, tx });
-      }
-    }
-    const tx = await pay(key);
-    if (a) book.done(key);
-    return tx;
-  };
+const T_ANNOUNCEMENT = topicOf('Announcement(uint256,address,address,bytes,bytes)');
+/// Whether `announcer` has logged exactly this announcement (by anyone: scheme, address, key and metadata) since Ethereum block `from`.
+export async function announcedOn(rpc, announcer, from, to, a, amount, token) {
+  const word = (v) => '0x' + BigInt(v).toString(16).padStart(64, '0');
+  const logs = await rpc.call('eth_getLogs', [{ address: announcer, topics: [T_ANNOUNCEMENT, word(a.scheme ?? 1), null, word(to)], fromBlock: '0x' + from.toString(16), toBlock: 'latest' }]);
+  const key = hexOf(bytesOf(a.ephemeralPublicKey)), meta = metadataOf(a.viewTag, amount, token);
+  return logs.some((lg) => {
+    try { const [k, d] = decode(['bytes', 'bytes'], bytesOf(lg.data)); return hexOf(bytesOf(k)) === key && hexOf(bytesOf(d)) === meta; } catch { return false; }
+  });
 }
 
-/// Announcements whose exit landed but that no payout of this leader's will send (the exit was paid out by someone else, or payouts are off):
-/// each is sent with its landed amount once `graceMs` has passed since the landing, at most `max` a pass. → how many were sent.
-export async function announceLeft({ book, pending = () => false, announce, tokenOf, now = () => Date.now(), graceMs = 120_000, max = 3, log = () => {} }) {
+/// Sends the announcements whose exit has landed: at once for a block this leader landed, and `graceMs` after the landing was read for any other
+/// (whoever landed it may announce it). `send(data)` broadcasts the Announcer call and does not wait for it to be mined; the mark that it is
+/// being sent is written first, and the entry is done only once `seen` finds its log, so a restart in between neither loses it nor repeats it.
+/// One broadcast and not seen is sent again after `retryMs`. At most `max` are sent a pass, none while `busy()`. → how many were sent.
+export async function announceLeft({ book, send, seen, head, tokenOf, busy = () => false, now = () => Date.now(), graceMs = 120_000, retryMs = 1_800_000, max = 3, lookBack = 300, log = () => {} }) {
   let sent = 0;
   for (const [key, a] of book.entries()) {
-    if (a.sent) { if (!pending(key)) book.done(key); continue; }
-    if (sent >= max || !a.amount || a.landedAt == null || now() - a.landedAt < graceMs || pending(key)) continue;
+    if (busy()) break;
+    if (!a.amount || a.landedAt == null || (!a.own && now() - a.landedAt < graceMs)) continue;
     const [asset, to] = key.split(':');
     try {
-      const tx = await announce(announceCalldata(to, a, BigInt(a.amount), await tokenOf(asset)));
-      book.done(key); sent++;
-      log({ announced: key, tx, late: true });
-    } catch (e) { log({ announceFailed: key, error: String(e?.message || e).slice(0, 200) }); }
+      const amount = BigInt(a.amount), token = await tokenOf(asset);
+      const from = a.from ?? Math.max(0, (await head()) - lookBack);
+      if (await seen(from, to, a, amount, token)) { book.done(key); log({ announced: key }); continue; }
+      if (sent >= max || (a.sent && now() - (a.sentAt || 0) < retryMs) || busy()) continue;
+      book.sending(key, from);
+      const tx = await send(announceCalldata(to, a, amount, token)).catch((e) => { a.sentAt = 0; throw e; });
+      sent++;
+      log({ announcing: key, tx });
+    } catch (e) {
+      log({ announceFailed: key, error: String(e?.message || e).slice(0, 200) });
+    }
   }
   return sent;
 }

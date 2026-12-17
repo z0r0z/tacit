@@ -427,3 +427,17 @@ test('the TAC fee is held to fifty times the flat floor, as the other assets are
   const f = await tacGasUx({ gas: 5_000n * GWEI }).ux.quoteOpFee('cTAC', 'route');
   assert.ok(f <= TAC_FLOOR * 50n * 102n / 100n, `${f} units at five thousand gwei (the fee ladder rounds to two digits: under two percent over)`);
 });
+
+// The token's fee follows the relay's own rule: the 30, 100 and 5 bps tiers only, a pool whose tETH side is shallow is not read, and the fee is held to
+// three times what the deepest pool's price gives.
+test('a shallow or 1 bps pool does not set a token\'s fee, and the lowest deep reading sets it with no cap, as at the relay', async () => {
+  const base = tokenUx({ pools: { 30: [R_ETH, R_SPX] } });
+  const f0 = await base.ux.quoteOpFee(base.ticker, 'unwrap');
+  const dust = tokenUx({ pools: { 30: [R_ETH, R_SPX], 5: [1n, R_SPX * 1000n], 1: [R_ETH, R_SPX * 1000n] } });
+  assert.equal(await dust.ux.quoteOpFee(dust.ticker, 'unwrap'), f0, 'the dust 5 bps pool and the 1 bps pool are left out');
+  const only = tokenUx({ pools: { 5: [1000n, R_SPX] } });
+  assert.equal(await only.ux.quoteOpFee(only.ticker, 'unwrap'), 0n, 'a token only a shallow pool pairs with is unpriced, as at the relay');
+  const skew = tokenUx({ pools: { 30: [R_ETH * 4n, R_SPX * 4n], 100: [R_ETH, R_SPX * 100n] } });
+  const fs = await skew.ux.quoteOpFee(skew.ticker, 'unwrap');
+  assert.ok(fs > ladder(f0 * 3n) && fs >= f0 * 90n && fs <= ladder(f0 * 101n), `the lowest deep reading sets the fee, uncapped (${fs} against ${f0})`);
+});

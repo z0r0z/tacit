@@ -18,7 +18,7 @@
 import { createPublicClient, createWalletClient, http, parseAbi, encodeFunctionData, getAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
-import { pickOpen, ethFeeWei } from './lib/open-board.js';
+import { pickOpen, ethFeeWei, feeCoversSettle } from './lib/open-board.js';
 import { makeNonceSlot, findLanded, awaitSend } from './lib/nonce-slot.js';
 
 const env = (k, d) => (process.env[k] && process.env[k].trim()) || d;
@@ -99,8 +99,11 @@ async function pass() {
   const nonce = await getNonce();
   const fees = slot.fees(nonce, { maxFeePerGas: base * 2n + tip, maxPriorityFeePerGas: tip });
   const raised = fees.maxPriorityFeePerGas > tip;
-  // A raised tip has to be covered by the fee too.
-  if (raised && !pick.free && ethFeeWei(pick.publicValues, priced) < gas * (base + fees.maxPriorityFeePerGas)) { skip(pick.jobId, SKIP_REFUSED_MS, 'its fee does not cover the raised tip'); return true; }
+  // The fee has to cover the gas this settle is estimated to take (with the tip as sent, raised or not), not just an ordinary settle's.
+  if (!pick.free && !feeCoversSettle({ feeWei: ethFeeWei(pick.publicValues, priced), gas, gasPrice: base + fees.maxPriorityFeePerGas, marginBps: MARGIN_BPS })) {
+    skip(pick.jobId, SKIP_REFUSED_MS, raised ? 'its fee does not cover the raised tip' : 'its fee does not cover the gas it would take');
+    return true;
+  }
   const h = await sender.sendTransaction({ to: call.address, data, gas: (gas * 12n) / 10n, nonce, ...fees });
   log(`job ${pick.jobId} (${pick.type}): sent ${h}${raised ? ` (tip raised over the one not included)` : ''}`);
   slot.sent(nonce, fees, h, pick.jobId);

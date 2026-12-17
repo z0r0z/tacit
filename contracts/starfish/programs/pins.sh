@@ -2,7 +2,10 @@
 # Rebuilds the block program for one leg of the verifier set and checks its pin in pins.json, or records it with --write.
 #
 #   programs/pins.sh sp1   [--write]   SP1 6.10 (`sp1up`), protoc, rustup's nightly-2026-03-04
-#   programs/pins.sh ziren [--write]   Ziren's guest toolchain at main d991994c (`zkmup`, release 20260917), nightly-2026-09-17; the host's SDK is our fork at c7e7058 (Cargo.toml)
+#   programs/pins.sh ziren [--write]   Ziren's guest toolchain (`zkmup`, release 20260917), nightly-2026-09-17; the guest's RUNTIME (zkm-zkvm: entrypoint,
+#                                      allocator, input reads) is OUR fork's, staged from the git commit pins.json `ziren.guest_runtime_commit` of the
+#                                      checkout ZIREN_FORK_TREE names (guest/Cargo.toml's [patch]); the host's SDK is our fork at the commit its Cargo.toml
+#                                      pins (df22272f)
 #   programs/pins.sh ziren-entry <program.json> <fork vk_root.bin> [--write]
 #                                      the Ziren shrink entry's baked application key (`public_binding.application` of the generator's
 #                                      compiled program, Ziren's koalabears_to_bn254) is the block program's key (`ziren.program_vkey`)
@@ -17,8 +20,18 @@
 #                                      directory of a block, also shrinks it and checks the zk shrink key id is `shrink_key_id` (the
 #                                      id depends on the shrink program's shape alone, the same for every block; about 4 min, 10 GB)
 #
+# The Ziren guest's runtime: the guest depends on upstream's zkm-zkvm (d991994c) and `guest/Cargo.toml` redirects it by a path [patch] to
+# `../../../ziren-fork/crates/zkvm/entrypoint`, i.e. $ROOT/ziren-fork once staged. The `ziren` leg therefore
+# - needs pins.json `ziren.guest_runtime_commit` to be a 40-hex commit (it is a marked placeholder until the final guest is built against the
+#   final fork head: the run stops while it is), and ZIREN_FORK_TREE to be a git checkout of the fork whose HEAD is that commit and whose
+#   Cargo.toml, crates/zkvm and crates/primitives are clean (anything else stops the run);
+# - stages those paths from the commit (git archive, not the working tree) at $ROOT/ziren-fork, next to $ROOT/starfish;
+# - resolves the staged guest with `cargo metadata --locked` and refuses it, before any build, unless its zkm-zkvm, zkm-lib and zkm-primitives
+#   are the fork's path crates (programs/check-guest-runtime.py, which also self-tests first): a guest built without the redirect is never pinned.
+# The ELF pin (`ziren.elf_sha256`) is that of whatever guest this recipe builds, so it moves when the runtime does: re-pin with --write.
+#
 # The build is the same on every Linux x86-64 machine with those toolchains (no Docker is needed):
-# - the sources (block, spend, vendor and the leg's directory) are staged at one fixed path, and the cargo home is reached through a
+# - the sources (block, spend, vendor and the leg's directory; the Ziren fork's runtime crates besides) are staged at one fixed path, and the cargo home is reached through a
 #   link at another ($ROOT/cargo, ROOT fixed at /tmp/tacit-v2-guests: no other root reproduces the pins), so every path the compiler sees is the same everywhere (they would otherwise move the program's code a little,
 #   even with the paths it carries remapped);
 # - dependencies are locked (each guest's and host's Cargo.lock), and the toolchains are pinned (each host's rust-toolchain.toml;
@@ -104,6 +117,23 @@ case $leg in
     TC=$HOME/.zkm-toolchain/rust-toolchain-x86-64-unknown-linux-gnu-20260917
     rustup toolchain list | grep -q '^zkm' || rustup toolchain link zkm "$TC"
     export PATH=$PATH:$TC/bin ZIREN_ZKM_CC=mipsel-zkm-zkvm-elf-gcc
+    # the guest's runtime is the fork's, at the recorded commit: refuse before anything is built
+    python3 -I "$here/check-guest-runtime.py" --self-test
+    guest_commit=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["ziren"].get("guest_runtime_commit", ""))' "$here/pins.json")
+    if ! [[ $guest_commit =~ ^[0-9a-f]{40}$ ]]; then
+      echo "pins.sh: pins.json ziren.guest_runtime_commit is not a 40-hex commit ('$guest_commit'): the guest's runtime commit is not recorded yet" >&2
+      exit 2
+    fi
+    fork=${ZIREN_FORK_TREE:?pins.sh ziren: set ZIREN_FORK_TREE to the checkout of the Ziren fork whose HEAD is ziren.guest_runtime_commit}
+    fork_head=$(git -C "$fork" rev-parse HEAD)
+    if [ "$fork_head" != "$guest_commit" ]; then
+      echo "pins.sh: ZIREN_FORK_TREE is at $fork_head, pins.json ziren.guest_runtime_commit is $guest_commit: check out the recorded commit" >&2
+      exit 2
+    fi
+    if [ -n "$(git -C "$fork" status --porcelain -- Cargo.toml crates/zkvm crates/primitives)" ]; then
+      echo "pins.sh: ZIREN_FORK_TREE has uncommitted changes in Cargo.toml, crates/zkvm or crates/primitives: the runtime must be the recorded commit's" >&2
+      exit 2
+    fi
     ;;
   *) echo "usage: pins.sh sp1|ziren [--write]" >&2; exit 2 ;;
 esac
@@ -120,12 +150,23 @@ esac
 } >&2
 rm -rf "$ROOT/starfish" "$ROOT/target-$leg/elf-compilation"
 mkdir -p "$ROOT/starfish"
+if [ "$leg" = ziren ]; then
+  # the fork's runtime crates (zkvm: entrypoint and lib; primitives; the workspace Cargo.toml they inherit from) as of the recorded commit
+  rm -rf "$ROOT/ziren-fork"
+  mkdir -p "$ROOT/ziren-fork"
+  git -C "$fork" archive "$guest_commit" Cargo.toml crates/zkvm crates/primitives | tar xf - -C "$ROOT/ziren-fork"
+fi
 for d in block spend vendor "$dir"; do
   (cd "$starfish" && tar cf - --exclude=target --exclude=elf "$d") | (cd "$ROOT/starfish" && tar xf -)
 done
 ln -sfn "${CARGO_HOME:-$HOME/.cargo}" "$ROOT/cargo"
 cd "$ROOT/starfish/$dir/host"
 export CARGO_HOME="$ROOT/cargo" CARGO_TARGET_DIR="$ROOT/target-$leg"
+if [ "$leg" = ziren ]; then
+  # the guest as resolved from its (locked) manifest: its runtime must be the staged fork's, never upstream's
+  (cd "$ROOT/starfish/$dir/guest" && RUSTUP_TOOLCHAIN=zkm cargo metadata --locked --format-version 1) > "$ROOT/guest-metadata.json"
+  python3 -I "$here/check-guest-runtime.py" "$ROOT/guest-metadata.json" "$ROOT/ziren-fork"
+fi
 cargo clean --release -p "tacit-block-v2-$leg-host"
 pin=$(cargo run --release --locked ${PINS_FEATURES:+--features "$PINS_FEATURES"} --bin pin | tail -1)
 [ -z "${PINS_FEATURES:-}" ] || cargo build --release --locked --features "$PINS_FEATURES" --bin prove_input

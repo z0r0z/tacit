@@ -56,18 +56,19 @@ interface ITurns {
 ///           block (word 17) and held to those in force at the block's time. Caps bound deposits only, never exits, moves or
 ///           reclaims.
 ///         - Forced queue: anyone may post a spend (`force`); blocks must reach overdue entries in order. Once the chain has been
-///           stuck for `skipWait` a block may pass the next entries over unread, so no unreadable entry holds the chain for good.
+///           stuck for `skipWait` a block may pass the next overdue entries over unread.
 ///         - Moves: a spend may exit to a successor chain; a block publishes only each move's item and the successor's total per
 ///           asset (`migrationsOf`, `migrated`), which the successor makes the notes from.
-///         - Exodus: once the oldest queued entry no block has reached has been overdue for EXODUS_AFTER, whatever has landed
-///           since, anyone may `freeze` the chain, and every note leaves with no proof system (`commit`, `bind`, `exit`).
+///         - Exodus: once the oldest queued entry no block has reached has been overdue for EXODUS_AFTER and either the queue has
+///           been served slower than the service clock allows it, or nothing has landed for STUCK_AFTER, or a pass-over run is on,
+///           anyone may `freeze` the chain, and every note leaves with no proof system (`commit`, `bind`, `exit`).
 ///
 ///         Governance (the ops multisig) may only: switch TAC once (`switchTac`); schedule and cancel a verifier drop, the first
 ///         verifier only from a retired chain that is `stuck`; set the caps; and retire the chain to a successor once (deposits
-///         stop; blocks and exits go on). It can never add a verifier, move funds or change what a block may do, a binding, an exit
-///         or what one pays. After a freeze none of these reaches the exodus: no block lands to need a verifier or caps, retiring
-///         stops only deposits that have stopped already, and a TAC switch pays the rest of every TAC exit, credit and reclaim in
-///         the new TAC at the pool share the freeze fixed.
+///         stop; blocks and exits go on). It can never add a verifier or, apart from that switch of the token TAC is paid in (at
+///         once, the old TAC staying in the chain), move funds or change what a block may do, a binding, an exit or what one pays.
+///         After a freeze none of these reaches the exodus: no block lands to need a verifier or caps, retiring stops only deposits
+///         that have stopped already, and `switchTac` is refused.
 contract TacitBlocksV2 {
     bytes internal constant LIST_DOMAIN = "tacit-v2-list";
     bytes internal constant MEMO_DOMAIN = "tacit-v2-memo";
@@ -102,40 +103,71 @@ contract TacitBlocksV2 {
     /// @notice How long after the time a block names it may land.
     uint256 public constant TIME_WINDOW = 1 hours;
     /// @notice Bytes of each output's memo.
-    uint256 public constant MEMO_LEN = 1152;
+    uint256 internal constant MEMO_LEN = 1152;
     /// @notice How long a deposit stays pending before its refund address may take it back.
     uint256 public constant RECLAIM_AFTER = 7 days;
     /// @notice The longest WINDOW a deployment may set.
-    uint256 public constant MAX_WINDOW = 1 days;
-    /// @notice The most queue entries a block must read before it may stop short of an overdue one.
-    uint256 public constant MAX_FORCED = 16;
-    /// @notice The bounds of FORCE_DELAY.
-    uint256 public constant MIN_FORCE_DELAY = 10 minutes;
-    uint256 public constant MAX_FORCE_DELAY = 1 days;
+    uint256 internal constant MAX_WINDOW = 1 days;
+    /// @notice The most queue entries a block must read before it may stop short of an overdue one. Design rule: this floor is what the
+    ///         weakest landing the design counts on can prove (a leader reads about three spends a block in the time one landing has): a
+    ///         valid forced spend costs the prover the work of an own spend. It is only a floor: a stronger prover reads more per landing,
+    ///         and a queue deeper than the floor is read over several landings.
+    uint256 public constant MAX_FORCED = 4;
+    /// @notice The most keys a landed block may publish into the nullifier tree, fixed at deployment. The unit is keys, not spends: a
+    ///         spend carries one to three keys (up to two note inputs, plus its deposit's key), and the keys of the queue entries the
+    ///         block takes count too, so the cap is on `lists.nullifiers`, and every accepted spend carries at least one key, so
+    ///         spends are at most this many as well. The guest commits that list's hash as a public value (`_listHash(2, ...)` against
+    ///         word 5), so the count is exactly what the block's proof attests to, not a claim `land` takes on faith. It bounds what a
+    ///         block publishes and the key count the proof was sized and tested for (an operator's own batching choice, which nothing
+    ///         else on chain limits); it does not bound all prover work: an entry read and not taken, or a candidate whose proof is bad
+    ///         (one verification, no key), adds no key. A design rule ties it to MAX_FORCED: a landing may have to take MAX_FORCED
+    ///         overdue entries of three keys each, so 3 * MAX_FORCED must stay at most MAX_SPENDS (a test holds it).
+    uint256 internal constant MAX_SPENDS = 45;
+    /// @notice The bounds of FORCE_DELAY. The contract takes a short one (a test chain); a
+    ///         deployment that serves real blocks sets FORCE_DELAY + OVERDUE_SLACK at least TIME_WINDOW, so that an entry posted while a
+    ///         block is proven is not overdue at its landing (see OVERDUE_SLACK): the deploy script takes only the launch value.
+    uint256 internal constant MIN_FORCE_DELAY = 10 minutes;
+    uint256 internal constant MAX_FORCE_DELAY = 1 days;
     /// @notice How long past FORCE_DELAY, by the clock, an entry may wait before every landing must reach it: a block names its own
     ///         time (up to TIME_WINDOW before it lands), and an entry is overdue once it has waited FORCE_DELAY by that time or
     ///         FORCE_DELAY + OVERDUE_SLACK by the clock, so an entry posted while a block is proven makes it late only if proving and
-    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK. A landing reaches every overdue entry or reads MAX_FORCED of
-    ///         them, so it leaves an entry older than that unreached only behind a queue deeper than MAX_FORCED: whoever proves
-    ///         blocks with no one to compete could pace its landings (each costing it junk entries of its own to read) to keep a
-    ///         deep queue's head waiting, and only a competing prover, who may land once WINDOW passes, shortens that wait. That
-    ///         wait is bounded by the exodus all the same: an entry unreached FORCE_DELAY + EXODUS_AFTER after it was posted makes
-    ///         the chain freezable (`freeze`), whatever landed meanwhile.
+    ///         landing take longer than FORCE_DELAY + OVERDUE_SLACK (so a block must be proven and landed within that of the entry's
+    ///         posting: 70 minutes at the launch FORCE_DELAY of 1 hour). A landing reaches every overdue entry or reads MAX_FORCED of
+    ///         them. An entry unreached FORCE_DELAY + EXODUS_AFTER + its lag (at most MAX_LAG) after it was posted makes the chain
+    ///         freezable (`freeze`), whatever landed meanwhile.
     uint256 public constant OVERDUE_SLACK = 10 minutes;
     /// @notice A forced spend's size limit: 124 KiB, so it is one transaction the public mempool takes (128 KB in all, framing
     ///         included).
     uint256 public constant MAX_FORCED_LEN = 126_976;
     /// @notice A forced entry's least size, fixed at deployment (at most MAX_FORCED_LEN): every entry a block can take carries a
     ///         spend proof (119 to 123 KB), so a floor well under that costs a real spend nothing and makes each junk entry pay for
-    ///         its bytes, where whoever proves blocks reads up to MAX_FORCED of them a block.
+    ///         its bytes, where whoever proves blocks reads at least MAX_FORCED of them a block.
     uint256 public immutable MIN_FORCED_LEN;
+    /// @notice The least ETH (wei, a whole number of value units) a forced entry escrows (`force`): paid to whoever lands the block
+    ///         that takes the entry, so a spend nobody wants to serve still pays the leader that must. The escrow of an entry a block
+    ///         passes over unread is paid to no one and stays in the chain for good (counted in `forcedEscrow`, never distributed): a
+    ///         stalled round costs the entries' poster its escrow, where paying it back to the lander (who may be the poster) would
+    ///         price the stall at nothing. Fixed at deployment; zero for none.
+    uint256 public immutable FORCE_FEE;
+    /// @notice The gas `force` prices an entry's escrow at: what posting a forced spend of the largest size costs its poster (MAX_FORCED_LEN
+    ///         bytes of calldata at 35.4 gas a byte: the EIP-7623 floor's 40 for a nonzero byte, about 37 for a real mix, less a margin for
+    ///         the zero bytes a payload has). A landing carries a forced entry's hash and output lists, not its payload, so this is a policy
+    ///         price (the emergency door costs about what it costs to post, and a junk entry pays for the work it makes a prover do),
+    ///         not a recovery of the landing's gas; it follows the base fee so the price follows the cost of posting. A constant, not governed.
+    uint256 internal constant FORCE_FEE_GAS = 4_500_000;
+    /// @notice The most `force` asks to escrow however high the base fee goes (0.01 ether, a multiple of UNIT): the emergency door
+    ///         is never priced out of reach by a gas spike. At least FORCE_FEE (the constructor checks). A constant, not governed.
+    uint256 internal constant FORCE_FEE_CAP = 0.01 ether;
+    /// @notice The most gas a payout made as a block lands may spend in the receiver (`land`): a receiver that needs more is credited
+    ///         instead (`owed`, `withdraw`).
+    uint256 internal constant PUSH_GAS = 10_000;
     /// @notice How long a scheduled verifier drop waits, and how long a first stall must have lasted to drop the first verifier
     ///         (`stuck`): a day past SKIP_AFTER, so a block that passes the stalling entry over always comes first.
-    uint256 public constant DROP_DELAY = 7 days;
-    uint256 public constant STUCK_AFTER = 8 days;
+    uint256 internal constant DROP_DELAY = 7 days;
+    uint256 internal constant STUCK_AFTER = 8 days;
     /// @notice How long past its time a scheduled verifier drop stays good: one that is not made within DROP_GRACE lapses, and
     ///         governance schedules it anew (so a drop scheduled long ago and forgotten can never be made by anyone later).
-    uint256 public constant DROP_GRACE = 30 days;
+    uint256 internal constant DROP_GRACE = 30 days;
     /// @notice How long, by a block's time, the chain must have landed nothing and the first entry no block has reached have waited
     ///         overdue before that block may pass over the queue's next entries unread (`land`): an entry no block can read (one that
     ///         stops the block program, or that one verifier's program refuses and the other's takes) holds the chain for this long,
@@ -149,11 +181,21 @@ contract TacitBlocksV2 {
     ///         it); how old a commitment must be before it binds; and how old a binding must be before it pays. A block that passes
     ///         entries over is a landing, but the fourth stall of a run would wait 56 days to pass them over (`skipWait`), so
     ///         EXODUS_AFTER of it comes first: whoever proves blocks holds an entry out at most three times in a row.
-    uint256 public constant EXODUS_AFTER = 30 days;
+    uint256 internal constant EXODUS_AFTER = 30 days;
+    /// @dev The exodus's service clock: the time one queued entry is allowed. An entry's deadline moves back by the time the entries
+    ///      ahead of it take at this rate (192 a day, half what four a landing every 15 minutes reads), see `_lag` and `_exodusDue`.
+    uint256 internal constant SERVICE_TIME = 450;
+    /// @dev The most an entry's deadline moves back, so no queue however deep holds the exodus past EXODUS_AFTER + MAX_LAG.
+    uint256 internal constant MAX_LAG = 335 days;
+    /// @dev `forcedAt`'s fields between the posting time (40 bits) and the poster (160): the escrow in value units (31 bits, about
+    ///      21.47 ETH) and the entry's lag in seconds (25 bits, more than MAX_LAG).
+    uint256 internal constant FEE_MASK = 0x7fffffff;
+    uint256 internal constant LAG_SHIFT = 71;
+    uint256 internal constant LAG_MASK = 0x1ffffff;
     /// @notice How old a commitment must be before `bind` may reveal it.
-    uint256 public constant REVEAL_DELAY = 1 hours;
+    uint256 internal constant REVEAL_DELAY = 1 hours;
     /// @notice How old a binding must be before `exit` pays to it.
-    uint256 public constant BIND_SETTLE = 1 days;
+    uint256 internal constant BIND_SETTLE = 1 days;
     /// @dev The block program's state bytes (`State::to_bytes`) and where the freeze reads them: the note root and count, the
     ///      nullifier tree's root and record count, and each asset's pool and shares (u64 each, big-endian, in asset order).
     uint256 internal constant STATE_LEN = 2264;
@@ -213,8 +255,10 @@ contract TacitBlocksV2 {
     ///         ones under `capsBefore`.
     uint40 public capsFrom;
     /// @notice When the last block that passed entries over landed, and how many such blocks ran (`skipWait`).
-    uint64 public lastSkipped;
-    uint8 public skipRun;
+    uint64 internal lastSkipped;
+    uint8 internal skipRun;
+    /// @notice ETH escrowed by forced entries no block has taken yet, in value units (`force`).
+    uint64 public forcedEscrow;
     /// @notice Note roots a landed block produced, which a forced spend may anchor to.
     mapping(bytes32 => bool) public knownRoot;
 
@@ -230,13 +274,22 @@ contract TacitBlocksV2 {
     mapping(bytes32 => Pending) public pending;
     /// @notice The queue's running hash before entry i, and when entry i was posted.
     mapping(uint256 => bytes32) public queueHash;
-    mapping(uint256 => uint256) public queuedAt;
+    /// @dev Entry i: when it was posted (low 40 bits), the escrow it carries in value units (31 bits), its lag in seconds (25 bits:
+    ///      how far its exodus deadline is moved back for the queue it was posted behind, `_lag`), who posted it (high 160).
+    mapping(uint256 => uint256) internal forcedAt;
     /// @notice What exits have credited, by asset and address, in base units; `withdraw` pays it out.
     mapping(bytes32 => mapping(address => uint256)) public owed;
     /// @notice Every asset's `owed`, summed: what exits have credited and `withdraw` has not paid, in base units.
     mapping(bytes32 => uint256) public totalOwed;
-    /// @notice Value units behind each asset's notes: its share pool's worth.
-    mapping(bytes32 => uint256) public inChain;
+    /// @notice What the exodus's exits have taken out of each asset's pool, in value units: zero until the freeze (and after it, for a
+    ///         state whose pool is the one the chain counted, as every honest one is, until the first exit).
+    mapping(bytes32 => uint256) public exodusTaken;
+    /// @notice Value units behind each asset's notes: its share pool's worth, which is the pool the last block named (words 13 and 14;
+    ///         a landing holds them to the contract's own count of what came in and went out), less what the exodus has taken.
+    function inChain(bytes32 asset) public view returns (uint256) {
+        return _pool(asset).pool - exodusTaken[asset];
+    }
+
     /// @notice Value units of each asset in deposits no block has taken in yet.
     mapping(bytes32 => uint256) public pendingIn;
     /// @notice The hash of each landed block's moves to successors (the block program's list 6, `SHA-256("tacit-v2-list" ‖ 6 ‖
@@ -281,9 +334,9 @@ contract TacitBlocksV2 {
 
     /// @notice The frozen state's note count, nullifier tree root and nullifier record count, which every exit is checked against
     ///         (with `noteRoot`, set from the same state).
-    uint64 public exodusNotes;
-    uint64 public exodusNfSize;
-    bytes32 public exodusNfRoot;
+    uint64 internal exodusNotes;
+    uint64 internal exodusNfSize;
+    bytes32 internal exodusNfRoot;
     /// @notice What the freeze set aside for each asset's notes, in base units: its pool's worth, or what the chain held beyond its
     ///         pending deposits and credits where that was less. Every exit of the asset pays this share of the pool's worth.
     mapping(bytes32 => uint256) public exodusHeld;
@@ -300,9 +353,15 @@ contract TacitBlocksV2 {
     /// @notice Each owner key's binding, and the nullifier key its binding revealed (what names its notes' nullifiers; it spends
     ///         nothing, which takes the spend key it hashes).
     mapping(bytes32 => Binding) public bindings;
-    mapping(bytes32 => bytes32) public nullifierKeyOf;
+    mapping(bytes32 => bytes32) internal nullifierKeyOf;
     /// @notice Nullifiers of the notes that have exited.
     mapping(bytes32 => bool) public exited;
+    /// @dev `SwitchedTac`'s creation code, written once by the constructor: `switchTac` makes the token from it. Kept in storage and
+    ///      not in this contract's code, which with the code of `new SwitchedTac` in it would pass EIP-170's limit.
+    bytes internal tacCode;
+    /// @dev The first queue entry posted after the current pass-over run began (`land`): only it and the entries after it are
+    ///      under the run's clause of `_exodusDue`. Last in the layout, so the slots before it do not move.
+    uint64 internal runFrom;
 
     bool private transient locked;
     /// @notice The supply `switchTac` mints, while it runs (zero otherwise): `SwitchedTac`'s constructor reads it.
@@ -320,6 +379,9 @@ contract TacitBlocksV2 {
     event Withdrawn(bytes32 indexed asset, address indexed to, uint256 amount);
     event Reclaimed(bytes32 indexed asset, address indexed to, uint256 amount);
     event Forced(uint256 indexed index, address indexed by, bytes payload);
+    /// @notice The escrow of the entries a block took, paid to `to` (or credited, if `to` could not take it in PUSH_GAS).
+    event ForcedPaid(uint256 indexed height, address indexed to, uint256 amount);
+    event ForcedRefunded(uint256 indexed index, address indexed to, uint256 amount);
     event DropScheduled(uint8 indexed index, uint256 when);
     event DropCancelled(uint8 indexed index);
     event VerifierDropped(uint8 indexed index, address verifier);
@@ -353,6 +415,8 @@ contract TacitBlocksV2 {
     error NotYourTurn();
     error BadPublicValues();
     error BadProof(uint256 verifier);
+    /// @dev More keys than MAX_SPENDS in the nullifier list: the count is keys (a spend has one to three), whatever the name says.
+    error TooManySpends(uint256 nullifiers);
     error NotOnTop();
     error WrongRelation();
     error BadList(uint8 list);
@@ -418,9 +482,19 @@ contract TacitBlocksV2 {
     }
 
     modifier nonReentrant() {
+        _lock();
+        _;
+        _unlock();
+    }
+
+    /// @dev The lock as two functions and not inline in the modifier, which every guarded entry would copy: the core must fit EIP-170's
+    ///      limit (24,576 bytes) with the lock on every entry that moves value or state (`test_theCodeFitsTheContractSizeLimit`).
+    function _lock() private {
         if (locked) revert Reentered();
         locked = true;
-        _;
+    }
+
+    function _unlock() private {
         locked = false;
     }
 
@@ -444,6 +518,7 @@ contract TacitBlocksV2 {
     /// @param tacSalt The CREATE2 salt of the TAC `switchTac` would make (`TAC_SALT`), which fixes its address (`SWITCHED_TAC`).
     /// @param hasher The exodus hashes (`TacitV2Hasher`), whose code hash the deploy script checks against programs/pins.json.
     /// @param minForcedLen A forced entry's least size (`MIN_FORCED_LEN`), at most MAX_FORCED_LEN.
+    /// @param forceFee A forced entry's least escrow in wei (`FORCE_FEE`), a multiple of UNIT.
     constructor(
         address[] memory verifiers_,
         address governance,
@@ -458,8 +533,11 @@ contract TacitBlocksV2 {
         uint256[4] memory caps_,
         bytes32 tacSalt,
         ITacitV2Hasher hasher,
-        uint256 minForcedLen
+        uint256 minForcedLen,
+        uint256 forceFee
     ) {
+        if (forceFee % UNIT != 0 || forceFee > FORCE_FEE_CAP) revert BadValue();
+        FORCE_FEE = forceFee;
         uint256 n = verifiers_.length;
         if (n == 0 || n > 4) revert BadVerifierSet();
         for (uint256 i; i < n; ++i) {
@@ -492,9 +570,13 @@ contract TacitBlocksV2 {
         TAC = tac;
         tacToken = tac;
         TAC_SALT = tacSalt;
-        SWITCHED_TAC = address(
+        tacCode = type(SwitchedTac).creationCode;
+        address switched = address(
             uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), tacSalt, keccak256(type(SwitchedTac).creationCode)))))
         );
+        // `switchTac` tells a chain already switched by `tacToken == SWITCHED_TAC`, so the two must differ
+        if (switched == tac) revert BadToken();
+        SWITCHED_TAC = switched;
         DAI = dai;
         WSTETH = wsteth;
         caps = _packCaps(caps_);
@@ -587,7 +669,7 @@ contract TacitBlocksV2 {
     function stuck() public view returns (bool) {
         if (successor == address(0) || queueDone >= queued) return false;
         uint256 wait = skipWait() + (STUCK_AFTER - SKIP_AFTER);
-        return block.timestamp >= uint256(lastLanded) + wait && block.timestamp >= queuedAt[queueDone] + FORCE_DELAY + wait;
+        return block.timestamp >= uint256(lastLanded) + wait && block.timestamp >= queuedAt(queueDone) + FORCE_DELAY + wait;
     }
 
     /// @notice How long, by a block's time, the chain must have landed nothing and the first entry no block has reached have waited
@@ -603,7 +685,7 @@ contract TacitBlocksV2 {
     /// @dev The blocks that passed entries over in the run the queue's first entry continues (none once it fell overdue
     ///      EXODUS_AFTER or more after the last of them landed), at most MAX_SKIP_RUN.
     function _skipRun() internal view returns (uint256) {
-        if (queueDone < queued && queuedAt[queueDone] + FORCE_DELAY < uint256(lastSkipped) + EXODUS_AFTER) return skipRun;
+        if (queueDone < queued && queuedAt(queueDone) + FORCE_DELAY < uint256(lastSkipped) + EXODUS_AFTER) return skipRun;
         return 0;
     }
 
@@ -650,30 +732,45 @@ contract TacitBlocksV2 {
         emit Retired(next);
     }
 
-    /// @notice Governance, once, at once: replace TAC in this chain. A new TAC is made at `SWITCHED_TAC` (CREATE2 under `TAC_SALT`)
-    ///         with a supply equal to what the chain owes in TAC (its notes and the credits not yet withdrawn, as it counts them,
-    ///         whatever its old TAC balance says), minted to the chain, and only while no TAC deposit is pending (`PendingTac`); from then on every TAC deposit, exit, credit and reclaim is in the new TAC, and the old TAC
-    ///         stays here for good: nothing turns new TAC back into old. Nothing else changes: notes keep their shares and the pool its
-    ///         count. A deposit of forged TAC that a block took in before the switch is switched too (the contract cannot tell such
-    ///         a deposit from any other once a block takes it in, and the block program knows nothing of the switch): the TAC cap
-    ///         bounds it, so set the cap to zero ahead of the switch, wait for its change to show in every block's time (TIME_WINDOW),
-    ///         land past any forced entry, reclaim what is pending and switch.
-    ///         Availability limit, not a loss of funds: `switchTac` needs pending TAC at zero, and a stranger can delay it by `force`ing
-    ///         an unreadable entry for a TAC deposit of its own (`reclaim` reverts `DepositQueued` while that entry is ahead of the
-    ///         chain). The remedy is an atomic land-then-reclaim bundle, or waiting for the pass-over (after `skipWait`, 7, 14 or
-    ///         28 days) or the exodus freeze (the fourth pass-over). Minting for pending deposits was refused: it is unbacked supply.
+    /// @notice Governance, once, with no delay: replace TAC in this chain. A new TAC is made at `SWITCHED_TAC` (CREATE2 under `TAC_SALT`)
+    ///         with a supply equal to what the chain owes in TAC (its notes and the credits not yet withdrawn, as it counts them),
+    ///         minted to the chain, and only while no TAC deposit is pending (`PendingTac`); from then on every TAC deposit, exit,
+    ///         credit and reclaim is in the new TAC, and the old TAC stays here for good: nothing turns new TAC back into old. Nothing
+    ///         else changes: notes keep their shares and the pool its count, whichever deposit they came from. A pending deposit a
+    ///         queued entry names stays pending (`DepositQueued`) until a block reaches or passes over the entry, or the chain
+    ///         freezes. To prepare a switch: set the TAC cap to zero, wait for the change to show in every block's time (TIME_WINDOW),
+    ///         land past any forced entry and reclaim what is pending. It is refused once the chain has frozen (`Frozen`), and the
+    ///         token it makes must be the one at `SWITCHED_TAC` (`BadToken`).
     function switchTac() external onlyGovernance nonReentrant {
-        if (tacToken != TAC) revert Switched();
-        // pending TAC counts nothing against any cap, so a supply that covered it would mint what a forger parked there ahead of
-        // the switch, and every reclaim of it would pay the new token: the switch waits until none is pending (set the TAC cap to
-        // zero, so none is made and any pending goes back at once, then reclaim, then switch)
+        if (tacToken == SWITCHED_TAC) revert Switched();
+        // the new supply covers notes and credits only: the switch waits until no TAC deposit is pending
         if (pendingIn[TAC_ASSET] != 0) revert PendingTac();
-        uint256 supply = inChain[TAC_ASSET] * UNIT + totalOwed[TAC_ASSET];
+        // refused once frozen
+        if (frozen) revert Frozen();
+        uint256 supply = inChain(TAC_ASSET) * UNIT + totalOwed[TAC_ASSET];
         switchingSupply = supply;
-        address token = address(new SwitchedTac{salt: TAC_SALT}());
+        address token = _newTac();
+        // the token made is the one wallets and the seats contract were told (SWITCHED_TAC commits to the creation code): code kept in
+        // storage by the constructor is trusted only so far as this address says
+        if (token != SWITCHED_TAC) revert BadToken();
         switchingSupply = 0;
         tacToken = token;
         emit TacSwitched(token, supply);
+    }
+
+    /// @dev Makes `SwitchedTac` at SWITCHED_TAC, as `new SwitchedTac{salt: TAC_SALT}()` would, from the creation code the constructor kept
+    ///      (`tacCode`): this contract's own code could not carry it and stay within EIP-170's limit. A creation that fails reverts with
+    ///      what the token's constructor reverted with, as `new` does.
+    function _newTac() internal returns (address token) {
+        bytes memory code = tacCode;
+        bytes32 salt = TAC_SALT;
+        assembly ("memory-safe") {
+            token := create2(0, add(code, 32), mload(code), salt)
+            if iszero(token) {
+                returndatacopy(0, 0, returndatasize())
+                revert(0, returndatasize())
+            }
+        }
     }
 
     // ──────────────────── deposits ────────────────────
@@ -695,7 +792,7 @@ contract TacitBlocksV2 {
         // what the chain answers for in the asset stays within u64 value units (the block program's counts), and what it holds for
         // notes within the cap: a deposit that could not fit now is refused here, one that no longer fits when a block reaches it
         // is passed over and stays pending, and pending deposits count nothing against the cap
-        uint256 held = inChain[asset];
+        uint256 held = inChain(asset);
         if (held + pendingIn[asset] + amount > type(uint64).max || held + amount > _capIn(caps, asset)) revert OverCap();
         uint256 base = amount * UNIT;
         address token = tokenOf(asset);
@@ -740,7 +837,7 @@ contract TacitBlocksV2 {
     ///      under: the caps now, and until TIME_WINDOW after the latest change those before it (a block timed before the change takes
     ///      its deposits in under them and may land until then).
     function _pastCaps(bytes32 asset, uint256 amount) internal view returns (bool) {
-        uint256 held = inChain[asset] + amount;
+        uint256 held = inChain(asset) + amount;
         return held > _capIn(caps, asset) && (block.timestamp >= uint256(capsFrom) + TIME_WINDOW || held > _capIn(capsBefore, asset));
     }
 
@@ -842,7 +939,7 @@ contract TacitBlocksV2 {
     ///         caller, as its refund address, so no other caller finds it. What is posted is public: a queued spend's
     ///         nullifiers, outputs, memos, values, deposit and exit are linked on Ethereum to one another and to the address that
     ///         posts it, where a spend handed to a leader is seen whole only by whoever proves its block.
-    function force(bytes calldata payload) external nonReentrant {
+    function force(bytes calldata payload) external payable nonReentrant {
         if (frozen) revert Frozen();
         if (payload.length < FORCED_HEADER || payload.length < MIN_FORCED_LEN || payload.length > MAX_FORCED_LEN) revert BadPayload();
         bytes32 anchor = bytes32(payload[0:32]);
@@ -863,15 +960,82 @@ contract TacitBlocksV2 {
             if (p.forced > queueDone) revert DepositQueued();
             p.forced = uint56(i + 1);
         }
+        // the escrow: at least `forceFeeNow()`, whole value units (at most FEE_MASK of them), held for whoever lands the block that takes this entry
+        if (msg.value < forceFeeNow() || msg.value % UNIT != 0 || msg.value / UNIT > FEE_MASK) revert BadValue();
+        uint256 fee = msg.value / UNIT;
+        if (fee != 0) forcedEscrow += uint64(fee);
+        forcedAt[i] = block.timestamp | (fee << 40) | (_lag(i) << LAG_SHIFT) | (uint256(uint160(msg.sender)) << 96);
         queueHash[i + 1] = sha256(abi.encodePacked(QUEUE_DOMAIN, queueHash[i], sha256(payload)));
-        queuedAt[i] = block.timestamp;
         queued = uint64(i + 1);
         emit Forced(i, msg.sender, payload);
     }
 
-    /// @notice Whether a queued entry has waited FORCE_DELAY + WINDOW: then anyone may land a block that reaches it.
+    /// @dev The lag of entry `i`, posted now: how long a server reading one entry every SERVICE_TIME would still need for the entries
+    ///      ahead of it. It is the lesser of two bounds on that: what the previous entry's own lag leaves (so entries posted slower
+    ///      than the service rate earn nothing, however slowly they were read) and the entries actually unread ahead of this one (so
+    ///      a burst that has been read already earns nothing for who comes after it). At most MAX_LAG.
+    function _lag(uint256 i) internal view returns (uint256 lag) {
+        if (i == 0) return 0;
+        uint256 p = forcedAt[i - 1];
+        uint256 due = uint40(p) + ((p >> LAG_SHIFT) & LAG_MASK) + SERVICE_TIME;
+        if (due <= block.timestamp) return 0;
+        lag = due - block.timestamp;
+        uint256 ahead = (i - queueDone) * SERVICE_TIME;
+        if (lag > ahead) lag = ahead;
+        if (lag > MAX_LAG) lag = MAX_LAG;
+    }
+
+    /// @notice The least ETH `force` escrows now (wei): FORCE_FEE_GAS at this block's base fee, at least FORCE_FEE and at most
+    ///         FORCE_FEE_CAP, rounded up to a whole value unit. A wallet quotes it (and adds some for the base fee's next move: any
+    ///         more is escrowed whole, and goes to whoever lands the block that takes the entry).
+    function forceFeeNow() public view returns (uint256 fee) {
+        unchecked {
+            // no overflow: the product is taken only under the cap, and the sum under the cap plus a unit
+            fee = block.basefee;
+            fee = fee > FORCE_FEE_CAP / FORCE_FEE_GAS ? FORCE_FEE_CAP : (fee * FORCE_FEE_GAS + UNIT - 1) / UNIT * UNIT;
+        }
+        if (fee < FORCE_FEE) fee = FORCE_FEE;
+    }
+
+    /// @notice When queue entry `i` was posted.
+    function queuedAt(uint256 i) public view returns (uint256) {
+        return uint40(forcedAt[i]);
+    }
+
+    /// @notice The escrow queue entry `i` carries, in value units, until a block takes it or the freeze returns it.
+    function forcedFee(uint256 i) public view returns (uint256) {
+        return (forcedAt[i] >> 40) & FEE_MASK;
+    }
+
+    /// @notice Who posted queue entry `i`.
+    function forcedBy(uint256 i) public view returns (address) {
+        return address(uint160(forcedAt[i] >> 96));
+    }
+
+    /// @notice After the freeze, credits the escrow of an entry no block took to its poster (`withdraw` pays it). Anyone may call it.
+    function refundForced(uint256 i) external nonReentrant {
+        if (!frozen) revert NotFrozen();
+        uint256 v = forcedAt[i];
+        uint256 fee = (v >> 40) & FEE_MASK;
+        if (i < queueDone || i >= queued || fee == 0) revert NotPending();
+        forcedAt[i] = v & ~(FEE_MASK << 40);
+        address to = address(uint160(v >> 96));
+        forcedEscrow -= uint64(fee);
+        owed[ETH_ASSET][to] += fee * UNIT;
+        totalOwed[ETH_ASSET] += fee * UNIT;
+        emit ForcedRefunded(i, to, fee * UNIT);
+    }
+
+    /// @notice No queued entry is owed before this time: a day after the last block that passed entries over landed. Until then
+    ///         blocks need read none (`land`) and nothing is `backlogged`, so notes can exit or move even with another entry no block
+    ///         can read already queued. The day is under the two a run's third pass-over has to spare before the freeze: do not lengthen it.
+    function openUntil() public view returns (uint256) {
+        return uint256(lastSkipped) + 1 days;
+    }
+
+    /// @notice Whether a queued entry has waited FORCE_DELAY + WINDOW, `openUntil` past: then anyone may land a block that reaches it.
     function backlogged() public view returns (bool) {
-        return queueDone < queued && block.timestamp >= queuedAt[queueDone] + FORCE_DELAY + WINDOW;
+        return queueDone < queued && block.timestamp >= openUntil() && block.timestamp >= queuedAt(queueDone) + FORCE_DELAY + WINDOW;
     }
 
     // ──────────────────── landing ────────────────────
@@ -901,39 +1065,12 @@ contract TacitBlocksV2 {
                 if (lead != address(0) && msg.sender != lead) revert NotYourTurn();
             }
         }
-        if (publicValues.length != 32 * PUBLIC_WORDS) revert BadPublicValues();
         if (proofs.length != VERIFIER_COUNT) revert BadProof(proofs.length);
-        bytes32[18] memory w = abi.decode(publicValues, (bytes32[18]));
-        if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
-        // word 12: how many queue entries the block passed over unread (4 bytes), who the tips are paid to, the block's time
-        uint256 w12 = uint256(w[12]);
-        uint256 t = uint64(w12);
-        if (block.timestamp < t || block.timestamp > t + TIME_WINDOW || t < lastTime) revert BadTime();
-        address feeTo = address(uint160(w12 >> 64));
-        if (feeTo != address(0) && _deadEnd(feeTo)) revert BadFeeTo();
-        if (w[9] != SPEND_VK) revert WrongRelation();
-        uint256 done = uint256(w[10]);
-        if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
-        // the entries passed over are the first the block reached, and only once the chain is stuck, by the block's time (so by the
-        // clock too): nothing landed for `skipWait`, the first entry no block had reached waited overdue for all of it, and the last
-        // one passed over is overdue (so every one is)
-        uint256 skip = w12 >> 224;
-        if (skip != 0) {
-            uint256 wait = skipWait();
-            if (
-                skip > done - queueDone || t < uint256(lastLanded) + wait || t < queuedAt[queueDone] + FORCE_DELAY + wait
-                    || t < queuedAt[queueDone + skip - 1] + FORCE_DELAY
-            ) revert BadSkip();
-        }
-        // the caps the block took deposits in under are those in force at its time
-        bytes32 capsThen = capsAt(t);
-        if (w[17] != capsThen) revert WrongCaps();
-        // an entry is overdue once it has waited FORCE_DELAY by the block's own time (so one posted while a block is proven does not
-        // make it late) or FORCE_DELAY + OVERDUE_SLACK by the clock (so naming an old time leaves none older than that unreached);
-        // a block reaches every overdue entry or reads MAX_FORCED of them, those it passed over aside
-        uint256 judged = block.timestamp > t + OVERDUE_SLACK ? block.timestamp - OVERDUE_SLACK : t;
-        if (done < queued && judged >= queuedAt[done] + FORCE_DELAY && done - queueDone - skip < MAX_FORCED) revert QueueOverdue();
-        if (backlog && done == queueDone) revert QueueOverdue();
+        // checked ahead of verification, so a block over the cap costs no proof check: the keys published (see MAX_SPENDS; the error's
+        // name says spends, its unit is keys)
+        uint256 nSpends = lists.nullifiers.length;
+        if (nSpends > MAX_SPENDS) revert TooManySpends(nSpends);
+        (bytes32[18] memory w, uint256 t, uint256 done, uint256 skip, bytes32 capsThen) = _admit(publicValues, backlog);
         // the proofs last: a block that cannot land on these grounds costs no verification
         for (uint256 i; i < VERIFIER_COUNT; ++i) {
             if (disabled & (1 << i) != 0) continue;
@@ -941,16 +1078,29 @@ contract TacitBlocksV2 {
         }
 
         _checkOutputs(lists.leaves, lists.memos, w[4]);
-        if (_listHash(2, lists.nullifiers.length, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);
+        if (_listHash(2, nSpends, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);
         if (_listHash(3, lists.anchors.length, abi.encodePacked(lists.anchors)) != w[6]) revert BadList(3);
         for (uint256 i; i < lists.anchors.length; ++i) {
             if (!knownRoot[lists.anchors[i]]) revert UnknownAnchor(lists.anchors[i]);
         }
 
+        // what the chain holds for each asset's notes, in value units: the pools the last block named, kept in memory as the lists
+        // are applied and written back as the block's own words 13 and 14 once they match it
+        uint256[4] memory inChain_;
+        {
+            uint256 p0 = uint256(poolWords[0]);
+            uint256 p1 = uint256(poolWords[1]);
+            inChain_ = [uint256(uint64(p0 >> 192)), uint64(p0 >> 64), uint64(p1 >> 192), uint64(p1 >> 64)];
+        }
         bytes calldata deposits = lists.deposits;
         if (deposits.length % DEPOSIT_LEN != 0) revert BadList(4);
         uint256 nDeposits = deposits.length / DEPOSIT_LEN;
         if (_listHash(4, nDeposits, deposits) != w[7] || lists.refunds.length != nDeposits) revert BadList(4);
+        // every payout the block makes, three words each (asset, receiver, base units), in the order they are paid: the exits, then
+        // what each deposit paid above its shares' cost (sent back to its refund address), then the successors' totals, then the
+        // escrow of the forced entries the block took; written as the lists are applied, paid once the books are settled
+        uint256 nExits = lists.exits.length / EXIT_LEN;
+        uint256[] memory pay = new uint256[](3 * (nExits + nDeposits + lists.migrationTotals.length / MIGRATION_TOTAL_LEN + 1));
         for (uint256 i; i < nDeposits; ++i) {
             bytes calldata d = deposits[DEPOSIT_LEN * i:DEPOSIT_LEN * (i + 1)];
             // the deposit kept for this record and the refund address the landing names for it
@@ -962,25 +1112,21 @@ contract TacitBlocksV2 {
             pendingIn[asset] -= amount;
             // the pool takes in what the deposit's shares are worth at the rate before the block, as the block program counts it
             // (`Pool::cost`: shares × (pool + VIRTUAL) / (shares count + VIRTUAL), rounded up); what the depositor paid above it is
-            // theirs again, owed to the deposit's refund address like an exit's payout. A deposit pays at least its cost (the block
+            // theirs again, sent to the deposit's refund address like an exit's payout. A deposit pays at least its cost (the block
             // program checks `covers`); a block that took one in for less than it costs would not match the pool its words state.
             uint256 taken = _cost(asset, uint256(bytes32(d[32:64])));
             if (taken > amount) revert Insolvent();
-            if (taken < amount) {
-                uint256 back = amount - taken;
-                owed[asset][lists.refunds[i]] += back * UNIT;
-                totalOwed[asset] += back * UNIT;
-            }
+            if (taken < amount) _stash(pay, nExits + i, asset, uint160(lists.refunds[i]), (amount - taken) * UNIT);
             // what the chain holds for the asset's notes stays within its cap, counted as the block program counts its pool (what
             // comes in, exits aside), whatever a block says
-            uint256 held = inChain[asset] + taken;
+            uint256 a = uint256(asset) - 1;
+            uint256 held = inChain_[a] + taken;
             if (held > _capIn(capsThen, asset)) revert OverCap();
-            inChain[asset] = held;
+            inChain_[a] = held;
         }
 
         bytes calldata exits = lists.exits;
         if (exits.length % EXIT_LEN != 0) revert BadList(5);
-        uint256 nExits = exits.length / EXIT_LEN;
         if (_listHash(5, nExits, exits) != w[8]) revert BadList(5);
         for (uint256 i; i < nExits; ++i) {
             bytes32 asset = bytes32(exits[EXIT_LEN * i:EXIT_LEN * i + 32]);
@@ -988,19 +1134,18 @@ contract TacitBlocksV2 {
             uint256 out = uint256(bytes32(exits[EXIT_LEN * i + 32:EXIT_LEN * i + 64]));
             uint256 to = uint256(bytes32(exits[EXIT_LEN * i + 64:EXIT_LEN * (i + 1)]));
             if (to >> 160 != 0 || to == 0) revert BadAddress(i);
-            if (out > inChain[asset]) revert Insolvent();
-            inChain[asset] -= out;
-            owed[asset][address(uint160(to))] += out * UNIT;
-            totalOwed[asset] += out * UNIT;
+            uint256 a = uint256(asset) - 1;
+            if (out > inChain_[a]) revert Insolvent();
+            inChain_[a] -= out;
+            _stash(pay, i, asset, to, out * UNIT);
         }
-        _migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1);
+        _migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1, inChain_, pay, nExits + nDeposits);
 
         // words 13 and 14: each asset's pool and shares, two assets a word in asset order (u64 each). The program's pool of an
         // asset (the value behind its notes, by its count) is what this contract holds for them, by its own
         for (uint256 a; a < ASSETS; ++a) {
             uint256 v = uint256(w[13 + a / 2]) >> (a % 2 == 0 ? 128 : 0);
-            bytes32 asset = bytes32(a + 1);
-            if (uint64(v >> 64) != inChain[asset]) revert Insolvent();
+            if (uint64(v >> 64) != inChain_[a]) revert Insolvent();
         }
         poolWords[0] = w[13];
         poolWords[1] = w[14];
@@ -1014,8 +1159,15 @@ contract TacitBlocksV2 {
         if (skip != 0) {
             uint256 run = _skipRun() + 1;
             skipRun = uint8(run < MAX_SKIP_RUN ? run : MAX_SKIP_RUN);
+            if (run == 1) runFrom = queued;
             lastSkipped = uint64(block.timestamp);
             emit Skipped(h, queueDone, skip);
+        }
+        // the escrow of the entries this block took (not of those it passed over, which stays in the chain), to whom its tips go (or to
+        // the lander when it names no one)
+        uint256 escrow;
+        for (uint256 i = queueDone + skip; i < done; ++i) {
+            escrow += forcedFee(i);
         }
         queueDone = uint64(done);
         height = h;
@@ -1023,12 +1175,117 @@ contract TacitBlocksV2 {
         lastTime = uint64(t);
         emit Landed(h, w[1], w[3], msg.sender, sha256(publicValues));
         emit Published(h, publicValues, lists);
+        // the escrow of the entries this block took, to whom its tips go (or to the lander when it names no one)
+        if (escrow != 0) {
+            forcedEscrow -= uint64(escrow);
+            address payee = address(uint160(uint256(w[12]) >> 64));
+            if (payee == address(0)) payee = msg.sender;
+            emit ForcedPaid(h, payee, escrow * UNIT);
+            _stash(pay, pay.length / 3 - 1, ETH_ASSET, uint160(payee), escrow * UNIT);
+        }
+        // payouts last, with every book settled: each is paid as the block lands (a receiver that cannot take it in PUSH_GAS is
+        // credited instead and pulls it with `withdraw`)
+        for (uint256 k; k < pay.length; k += 3) {
+            bytes32 asset;
+            address to;
+            uint256 amount;
+            assembly ("memory-safe") {
+                let at := add(add(pay, 32), mul(k, 32))
+                asset := mload(at)
+                to := mload(add(at, 32))
+                amount := mload(add(at, 64))
+            }
+            _payOrCredit(asset, to, amount);
+        }
+    }
+
+    /// @dev Writes payout `k` of `pay` (asset, receiver, base units): `land` pays them all once its books are settled. `k` is within
+    ///      the list `land` sized for the block's lists.
+    function _stash(uint256[] memory pay, uint256 k, bytes32 asset, uint256 to, uint256 amount) private pure {
+        assembly ("memory-safe") {
+            let at := add(add(pay, 32), mul(k, 96))
+            mstore(at, asset)
+            mstore(add(at, 32), to)
+            mstore(add(at, 64), amount)
+        }
+    }
+
+    /// @dev Pays `amount` base units of `asset` to `to` now, with at most PUSH_GAS of ETH gas in the receiver; what cannot be paid
+    ///      (a dead end, a receiver that refuses or needs more, a token that refuses it) is credited, as an exit always was.
+    function _payOrCredit(bytes32 asset, address to, uint256 amount) internal {
+        if (amount == 0) return;
+        if (!_deadEnd(to)) {
+            address token = tokenOf(asset);
+            bool ok = token == address(0)
+                ? SafeTransferLib.trySafeTransferETH(to, amount, PUSH_GAS)
+                : _tryTransfer(token, to, amount);
+            if (ok) {
+                emit Withdrawn(asset, to, amount);
+                return;
+            }
+        }
+        owed[asset][to] += amount;
+        totalOwed[asset] += amount;
+    }
+
+    /// @dev Everything `land` checks about a block's words before any proof is checked, so a block that cannot land costs no
+    ///      verification: the words' shape, that they build on the chain's head, their time, relation, queue, skip and caps.
+    function _admit(bytes calldata publicValues, bool backlog)
+        internal
+        view
+        returns (bytes32[18] memory w, uint256 t, uint256 done, uint256 skip, bytes32 capsThen)
+    {
+        if (publicValues.length != 32 * PUBLIC_WORDS) revert BadPublicValues();
+        w = abi.decode(publicValues, (bytes32[18]));
+        if (w[0] != state || w[2] != noteRoot) revert NotOnTop();
+        // word 12: how many queue entries the block passed over unread (4 bytes), who the tips are paid to, the block's time
+        uint256 w12 = uint256(w[12]);
+        t = uint64(w12);
+        if (block.timestamp < t || block.timestamp > t + TIME_WINDOW || t < lastTime) revert BadTime();
+        address feeTo = address(uint160(w12 >> 64));
+        if (feeTo != address(0) && _deadEnd(feeTo)) revert BadFeeTo();
+        if (w[9] != SPEND_VK) revert WrongRelation();
+        done = uint256(w[10]);
+        if (done < queueDone || done > queued || w[11] != queueHash[done]) revert BadQueue();
+        // the entries passed over are the first the block reached, and only once the chain is stuck, by the block's time (so by the
+        // clock too): nothing landed for `skipWait`, the first entry no block had reached waited overdue for all of it, and the last
+        // one passed over is overdue (so every one is)
+        skip = w12 >> 224;
+        if (skip != 0) {
+            uint256 wait = skipWait();
+            if (
+                skip > done - queueDone || t < uint256(lastLanded) + wait || t < queuedAt(queueDone) + FORCE_DELAY + wait
+                    || t < queuedAt(queueDone + skip - 1) + FORCE_DELAY
+            ) revert BadSkip();
+        }
+        // the caps the block took deposits in under are those in force at its time
+        capsThen = capsAt(t);
+        if (w[17] != capsThen) revert WrongCaps();
+        // an entry is overdue once it has waited FORCE_DELAY by the block's own time (so one posted while a block is proven does not
+        // make it late) or FORCE_DELAY + OVERDUE_SLACK by the clock (so naming an old time leaves none older than that unreached);
+        // a block reaches every overdue entry or reads MAX_FORCED of them, those it passed over aside; none is owed before `openUntil`
+        uint256 judged = block.timestamp > t + OVERDUE_SLACK ? block.timestamp - OVERDUE_SLACK : t;
+        if (
+            block.timestamp >= openUntil() && done < queued && judged >= queuedAt(done) + FORCE_DELAY
+                && done - queueDone - skip < MAX_FORCED
+        ) revert QueueOverdue();
+        if (backlog && done == queueDone) revert QueueOverdue();
     }
 
     /// @dev A block's moves (words 15 and 16): the lists checked against the words, the hash of the moves kept for successors, and
-    ///      each successor's total in each asset credited to it as an exit is and recorded for the block. A total to this contract or
-    ///      a token it holds stays with the chain, as an exit's would, which only the movers who named it chose.
-    function _migrate(bytes calldata moves, bytes calldata totals, bytes32 movesHash, bytes32 totalsHash, uint256 h) internal {
+    ///      each successor's total in each asset recorded for the block and set down as a payout to it (payout `base` + i of `pay`, which
+    ///      `land` makes as it does an exit). A total to this contract or a token it holds stays with the chain, as an exit's would,
+    ///      which only the movers who named it chose.
+    function _migrate(
+        bytes calldata moves,
+        bytes calldata totals,
+        bytes32 movesHash,
+        bytes32 totalsHash,
+        uint256 h,
+        uint256[4] memory held,
+        uint256[] memory pay,
+        uint256 base
+    ) internal {
         if (moves.length % MIGRATION_LEN != 0 || _listHash(6, moves.length / MIGRATION_LEN, moves) != movesHash) revert BadList(6);
         if (totals.length % MIGRATION_TOTAL_LEN != 0) revert BadList(7);
         uint256 n = totals.length / MIGRATION_TOTAL_LEN;
@@ -1040,12 +1297,11 @@ contract TacitBlocksV2 {
             uint256 out = uint256(bytes32(totals[MIGRATION_TOTAL_LEN * i + 64:MIGRATION_TOTAL_LEN * (i + 1)]));
             if (to >> 160 != 0 || to == 0) revert BadAddress(i);
             if (!_isAsset(asset)) revert BadAsset(asset);
-            if (out > inChain[asset]) revert Insolvent();
-            inChain[asset] -= out;
-            owed[asset][address(uint160(to))] += out * UNIT;
-            totalOwed[asset] += out * UNIT;
+            if (out > held[uint256(asset) - 1]) revert Insolvent();
+            held[uint256(asset) - 1] -= out;
             migrated[h][address(uint160(to))][asset] += out;
             emit Migrated(h, address(uint160(to)), asset, out);
+            _stash(pay, base + i, asset, to, out * UNIT);
         }
     }
 
@@ -1061,6 +1317,20 @@ contract TacitBlocksV2 {
         emit Withdrawn(asset, to, amount);
     }
 
+    /// @dev A token transfer that reports failure instead of reverting: true only when it succeeded and answered true or nothing.
+    function _tryTransfer(address token, address to, uint256 amount) internal returns (bool ok) {
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, 0xa9059cbb00000000000000000000000000000000000000000000000000000000)
+            mstore(add(m, 4), and(to, 0xffffffffffffffffffffffffffffffffffffffff))
+            mstore(add(m, 36), amount)
+            ok := call(gas(), token, 0, m, 68, 0, 32)
+            let size := returndatasize()
+            // an answer of nothing counts only from an account that has code, which a call to an empty one also gives
+            ok := and(ok, or(and(iszero(size), gt(extcodesize(token), 0)), and(eq(size, 32), eq(mload(0), 1))))
+        }
+    }
+
     function _pay(bytes32 asset, address to, uint256 amount) internal {
         if (amount == 0) return;
         address token = tokenOf(asset);
@@ -1071,42 +1341,62 @@ contract TacitBlocksV2 {
     // ──────────────────── exodus ────────────────────
 
     /// @notice Freezes the chain for its exodus, once and for good; anyone may call it once the oldest entry still queued has been
-    ///         overdue (FORCE_DELAY old) for EXODUS_AFTER: there was demand and no block served it, which an idle chain never shows.
-    ///         Landings in the meantime do not matter: a prover who lands now and then, each time reading only entries ahead of the
-    ///         one that waits (a queue of its own junk entries deeper than a landing must read, MAX_FORCED), cannot keep that entry
-    ///         out of reach of the exodus, and no entry waits longer than FORCE_DELAY + EXODUS_AFTER unreached. The price is that a
-    ///         flood of valid entries which the chain's provers cannot read for 30 days (each costs its poster the gas of 64 KiB or
-    ///         more of calldata, and a landing may read as many overdue entries as its proof can carry, MAX_FORCED being the least
-    ///         it must) freezes the chain; a chain that deep behind has stopped serving its users, and the exodus is their way out.
+    ///         overdue (FORCE_DELAY old) for EXODUS_AFTER, and one of: it has waited its lag besides (the time the entries it was posted
+    ///         behind take at one every SERVICE_TIME, at most MAX_LAG, `_lag`), so the queue is being served slower than that; or
+    ///         nothing has landed for STUCK_AFTER (a day past the first pass-over's wait, so a pass-over comes first); or a pass-over
+    ///         run is on (`skipWait`). So a flood of entries does not freeze a chain whose provers read 192 a day until it outlasts
+    ///         EXODUS_AFTER + MAX_LAG, a prover who reads slowly or holds an entry out is bounded by what it posts ahead of that entry
+    ///         at that rate and by MAX_LAG, and a chain nobody serves freezes as early as ever. An idle chain never freezes.
     ///         `s` is the last state's bytes (the block program's `State::to_bytes`),
     ///         checked against `state`; the freeze keeps its note root and count, its nullifier tree's root and record count, and each
     ///         asset's pool and shares, and sets aside for each asset's notes its pool's worth, or what the chain holds of the asset
     ///         beyond its pending deposits and credits where that is less. From then on no block lands and nothing is deposited or
     ///         queued; pending deposits go back at once (`reclaim`), credits are withdrawn as ever, and each note leaves on its own
     ///         (`commit`, `bind`, `exit`).
-    function freeze(bytes calldata s) external {
+
+    ///         It is judged on the deadline of queue entry `i`, so an entry posted behind older entries that carry a longer lag opens
+    ///         the freeze at its own deadline. An `i` already reached, so 0 always, reads as the oldest unreached entry.
+    function freeze(bytes calldata s, uint256 i) external nonReentrant {
         if (frozen) revert Frozen();
-        if (queueDone >= queued || block.timestamp < queuedAt[queueDone] + FORCE_DELAY + EXODUS_AFTER) revert NotStuck();
+        if (!_exodusDue(i)) revert NotStuck();
         if (s.length != STATE_LEN || sha256(abi.encodePacked(STATE_DOMAIN, s)) != state) revert BadState();
         frozen = true;
         noteRoot = bytes32(s[0:32]);
         exodusNotes = uint64(bytes8(s[32:40]));
         exodusNfRoot = bytes32(s[STATE_NF:STATE_NF + 32]);
         exodusNfSize = uint64(bytes8(s[STATE_NF + 32:STATE_NF + 40]));
-        // the state's pools, pool ‖ shares (u64 each) per asset in asset order, are words 13 and 14 as a block names them
-        poolWords[0] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);
-        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);
         for (uint256 a; a < ASSETS; ++a) {
             bytes32 asset = bytes32(a + 1);
             uint64 pool = uint64(bytes8(s[STATE_POOLS + 16 * a:STATE_POOLS + 16 * a + 8]));
+            // the asset's exits are bounded by the lesser of the state's pool and the chain's own count for it
+            uint256 counted = _pool(asset).pool;
+            if (pool > counted) exodusTaken[asset] = pool - counted;
             address token = tokenOf(asset);
             uint256 balance = token == address(0) ? address(this).balance : _heldOf(token);
-            uint256 kept = pendingIn[asset] * UNIT + totalOwed[asset];
+            uint256 kept = pendingIn[asset] * UNIT + totalOwed[asset] + (a == 0 ? uint256(forcedEscrow) * UNIT : 0);
             uint256 held = balance > kept ? balance - kept : 0;
             uint256 worth = uint256(pool) * UNIT;
             exodusHeld[asset] = held < worth ? held : worth;
         }
+        // the state's pools, pool ‖ shares (u64 each) per asset in asset order, are words 13 and 14 as a block names them
+        poolWords[0] = bytes32(s[STATE_POOLS:STATE_POOLS + 32]);
+        poolWords[1] = bytes32(s[STATE_POOLS + 32:STATE_POOLS + 64]);
         emit ExodusBegun(height, noteRoot, exodusNfRoot);
+    }
+
+    /// @dev Whether `freeze` is allowed now on entry `i`, or on the oldest unreached entry if `i` is before it. Never earlier than
+    ///      FORCE_DELAY + EXODUS_AFTER after that entry was posted. The pass-over clause is only for entries posted after the run
+    ///      began and within it, and only once every entry queued before the run is reached: what was queued already keeps its lag,
+    ///      whichever entry is named.
+    function _exodusDue(uint256 i) internal view returns (bool) {
+        if (i < queueDone) i = queueDone;
+        if (i >= queued) return false;
+        uint256 v = forcedAt[i];
+        uint256 late = uint40(v) + FORCE_DELAY;
+        if (block.timestamp < late + EXODUS_AFTER) return false;
+        return block.timestamp >= late + EXODUS_AFTER + ((v >> LAG_SHIFT) & LAG_MASK)
+            || block.timestamp >= uint256(lastLanded) + STUCK_AFTER
+            || (skipRun != 0 && queueDone >= runFrom && late < uint256(lastSkipped) + EXODUS_AFTER);
     }
 
     /// @dev `token`'s balance of this contract for the freeze, which fixes each asset's payout for good: a call that fails or answers
@@ -1130,14 +1420,15 @@ contract TacitBlocksV2 {
 
     /// @notice After the freeze, binds the notes of the owner key `bindKey` and `nullifierKey` give (`ownerOf`:
     ///         compress(compress(bindKey, [4, 0, …]), nullifierKey)) to `to`: anyone may reveal a commitment made at least REVEAL_DELAY
-    ///         before. The two keys spend nothing (a spend proves knowledge of the spend key the nullifier key hashes), on this
-    ///         deployment or any other; they name the owner's nullifiers, which every exit must, and so link its spends. It binds an owner bound to nothing, or replaces a binding made from a later
-    ///         commitment, at any time: the earliest commitment revealed holds the binding. One who copies the keys off a reveal
-    ///         (here, or on another deployment the seed's notes share it with) commits only after seeing it, so the owner's
-    ///         commitment, made before it revealed the keys anywhere, is the earlier: the copier cannot bind over the owner, and
-    ///         a binding the copier made first is the owner's to take back whenever it binds. What paid to the copier's binding
-    ///         before then stays paid, and only a note whose opening the copier knows (one it sent) can have paid. `to` must be an
-    ///         address that can pass a payout on: not zero, this contract or a token it holds.
+    ///         before. The two keys spend nothing (a spend proves knowledge of the spend key the nullifier key hashes); they name the
+    ///         owner's nullifiers, which every exit must, and so link its spends in this contract once revealed.
+    ///         It binds an owner bound to nothing, or replaces a
+    ///         binding made from a later commitment, at any time: the earliest commitment revealed holds the binding. One who copies
+    ///         the keys off a reveal commits only after seeing it, so the owner's commitment, made before it revealed the keys
+    ///         anywhere, is the earlier: the copier cannot bind over the owner, and a binding the copier made first is the owner's to
+    ///         take back whenever it binds. What paid to the copier's binding before then stays paid, and only a note whose opening
+    ///         the copier knows (one it sent) can have paid. `to` must be an address that can pass a payout on: not zero, this
+    ///         contract or a token it holds.
     function bind(bytes32 bindKey, bytes32 nullifierKey, address to) external {
         if (!frozen) revert NotFrozen();
         if (to == address(0) || _deadEnd(to)) revert BadAddress(0);
@@ -1193,8 +1484,8 @@ contract TacitBlocksV2 {
         uint256 units = n.value * (uint256(p.pool) + v) / (uint256(p.shares) + v);
         // what every exit takes is counted out of what the chain holds for the asset's notes, so the exits of an asset never pay more
         // than its pool's worth, nor touch a pending deposit or a credit
-        if (units > inChain[asset]) revert Insolvent();
-        inChain[asset] -= units;
+        if (units > uint256(p.pool) - exodusTaken[asset]) revert Insolvent();
+        exodusTaken[asset] += units;
         uint256 amount = p.pool == 0 ? 0 : units * exodusHeld[asset] / p.pool;
         owed[asset][to] += amount;
         totalOwed[asset] += amount;

@@ -33,3 +33,8 @@ tacit-wallet-v2 = { path = "../wallet", default-features = false }
 [[example]]
 name = "test_wallet"
 required-features = ["sham"]
+
+# The node's build is where the leader learns that a queue entry stops the block program, and the guests are built with overflow
+# checks: without them here, arithmetic that panics in a guest wraps in the node and the block is built as provable.
+[profile.release]
+overflow-checks = true

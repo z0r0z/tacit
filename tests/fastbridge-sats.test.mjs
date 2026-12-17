@@ -396,6 +396,70 @@ test('a swap of sats refuses what it cannot build: an amount too small to claim 
   assert.equal((await w.userStore.list()).length, 0, 'nothing was kept');
 });
 
+// The user's refunds, so that a test can hold them back the way a fee the market has passed is
+function watchRefunds(w) {
+  const ids = new Set(), build = w.uBtc.tx.refundSats;
+  w.uBtc.tx.refundSats = (...a) => { const p = build(...a); ids.add(p.revealTxid); return p; };
+  return ids;
+}
+const feeOf = async (w, id, value) => value - (await w.btc.fetchTx(id)).vout[0].value;
+
+test('a refund waiting in the mempool is not the end of the swap: it stays refund-wait until a block holds it, and one the market has passed is replaced by one that pays more', async () => {
+  const w = satsWorld();
+  w.lpUp = false;
+  w.btc.rbf = true;
+  const refunds = watchRefunds(w);
+  let floor = 10;
+  w.btc.holdBack = (id, rate) => refunds.has(id) && rate < floor;          // the market has moved above what the first refund pays
+  const rec = await w.start();
+  await w.run(async () => (await w.user())?.refund != null);
+  const first = (await w.user()).refund;
+  // blocks go by and the refund is in the mempool, unmined: the swap is not over
+  for (let i = 0; i < 4; i++) { await w.step(); w.btc.mine(1); }
+  const held = await w.user();
+  assert.equal(held.phase, 'refund-wait', 'a refund the mempool holds is not yet a refund');
+  assert.equal(w.btc.spends.get(`${rec.lock.txid}:0`), first.txid, 'the lock is spent only in the mempool, by the first refund');
+  assert.equal(first.feeRate, 3, 'the first refund pays what the explorers asked');
+  assert.equal(first.bumps, 0);
+  // the explorers now ask more: the refund is replaced, once it has waited its time
+  w.uBtc.feeRate = async () => 12;
+  await w.run(async () => (await w.user())?.phase === 'refunded');
+  const user = await w.user();
+  assert.ok(user.refund.bumps >= 1, `replaced ${user.refund.bumps} time(s)`);
+  assert.equal(user.refunds.length, user.refund.bumps + 1, 'every refund it built is kept');
+  assert.equal(user.refunds[0], first.txid);
+  assert.equal(w.btc.spends.get(`${rec.lock.txid}:0`), user.refund.txid, 'the last refund is the one a block took');
+  assert.ok(user.refund.feeRate >= 12, 'and it pays what the market asks');
+  assert.ok(await feeOf(w, user.refund.txid, Number(SATS)) <= Number(SATS) / 4, 'within the share of the lock a refund may pay');
+  assert.ok(w.btc.replaced.includes(first.txid), 'the first refund was replaced in the mempool');
+  assert.deepEqual(w.evm.submitted.map((j) => j.type), [], 'nothing on the pool');
+  floor = 0;
+});
+
+test('a refund the explorers still price at what it pays is replaced once enough blocks have gone by without it, and never past its share of the lock', async () => {
+  const w = satsWorld();
+  w.lpUp = false;
+  w.btc.rbf = true;
+  const refunds = watchRefunds(w);
+  w.btc.holdBack = (id) => refunds.has(id);                               // no refund is mined, whatever it pays
+  await w.start();
+  await w.run(async () => (await w.user())?.refund != null);
+  const first = (await w.user()).refund;
+  // the estimate does not move (3 sat/vB), but blocks go by without the refund
+  await w.run(async () => ((await w.user()).refund.bumps || 0) >= 1);
+  const once = (await w.user()).refund;
+  assert.ok(once.fee >= first.fee + first.vsize, 'a replacement pays at least the relay increment more');
+  // a market far above anything the lock can pay: the bumps stop at the share, not past it
+  w.uBtc.feeRate = async () => 100_000;
+  await w.run(async () => ((await w.user()).refund.bumps || 0) >= 6);
+  const capped = await w.user();
+  assert.ok(capped.refund.fee <= Number(SATS) / 4, `the fee (${capped.refund.fee}) stays within a quarter of the lock`);
+  const n = capped.refunds.length;
+  for (let i = 0; i < 20; i++) { await w.step(); w.clock.advance(600); w.btc.mine(1, { advance: false }); }
+  assert.equal((await w.user()).refunds.length, n, 'and no more replacements are made once the cap is reached');
+  assert.equal((await w.user()).phase, 'refund-wait');
+});
+
 let passed = 0, ran = 0;
 for (const [name, fn] of tests) {
   ran++;

@@ -14,9 +14,18 @@ export const zap = makeBtcPoolZap({ secp, sha256, keccak256: keccak_256 });
 const MAINNET_POOL_API = globalThis.__TACIT_BTC_POOL_API_MAINNET__ || 'https://tacit-btc-pool-mainnet.onrender.com';
 const SIGNET_POOL_RELAY = globalThis.__TACIT_BTC_POOL_RELAY__ || 'https://tacit-btc-pool-relay.onrender.com';
 const MAINNET_POOL_RELAY = globalThis.__TACIT_BTC_POOL_RELAY_MAINNET__ || 'https://tacit-btc-pool-relay-mainnet.onrender.com';
+// The mainnet relayer's calls (its info, a quote, a submission, a status) go through the private route when the page names a gateway for it (dapp/private-route.js btcPoolFetch), so the relayer
+// sees a forwarder and not the person's address with the exit script and the spend. The route loads when first asked for; where it is not named, or cannot load, the call is a plain fetch.
+let btcPoolRoute = null;
+const relayRouted = async (url, init) => {
+  let f = null;
+  try { f = await (btcPoolRoute ||= import('/private-route.js?cb=e6d77774').then((m) => m.btcPoolFetch())); } catch { btcPoolRoute = null; }   // a module that did not load is asked for again at the next call
+  if (!f && String(init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('the private route did not load, so nothing was sent: try again');
+  return (f || ((u, i) => globalThis.fetch(u, i)))(url, init);
+};
 const poolClients = {
   signet: makePoolClient({ base: '/btc-pool/', relayApi: SIGNET_POOL_RELAY }),
-  mainnet: makePoolClient({ api: MAINNET_POOL_API, base: '/btc-pool/', relayApi: MAINNET_POOL_RELAY }),
+  mainnet: makePoolClient({ api: MAINNET_POOL_API, base: '/btc-pool/', relayApi: MAINNET_POOL_RELAY, relayFetch: relayRouted }),
 };
 export const poolClient = poolClients.signet;
 export const poolClientFor = (network) => poolClients[network] || poolClients.signet;
@@ -69,6 +78,17 @@ const outpointBytes = (txid, vout) => {
 // null when every explorer asked has no such thing: one that has not heard of a transaction (it has dropped it from its mempool, or has not been told) says 404 while
 // another still holds it, so a 404 is only believed once the others agree, and an explorer that does not answer leaves the question open (a throw).
 async function esplora(tacit, p) {
+  // a read that names this key's own address or transaction goes through the private route on mainnet (dapp/esplora-route.js): the API asks the explorers and says 404 only when two agree, and a road that
+  // fails throws (it is not asked of the explorers in the open). What names no one (the tip) is read below, as it was.
+  if (tacit.NET?.name === 'mainnet') {
+    const routed = (await import('../esplora-route.js')).esploraRead(p, { signal: AbortSignal.timeout?.(20_000) });
+    if (routed) {
+      const r = await routed;
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`);
+      return r.json();
+    }
+  }
   let last = null, asked = 0, missing = 0;
   for (const base of [tacit.NET.api, tacit.NET.api2]) {
     if (!base) continue;

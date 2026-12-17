@@ -9,10 +9,10 @@ import {TacitBlocksV2FixtureTest} from "../TacitBlocksV2Fixture.t.sol";
 import {GasMeter} from "../TacitBlocksV2Gas.t.sol";
 
 /// Gas measure: lands the four fixture blocks through a GasMeter and prints each landing's execution gas,
-/// for the contract named by VARIANT (e.g. VARIANT=NoPublished.sol:NoPublished; default the audited src). Run with --isolate.
+/// for the contract named by VARIANT (e.g. VARIANT=NoPublished.sol:NoPublished; default src). Run with --isolate.
 ///
 /// Measured 2026-12-08 (land execution, stub verifiers, blocks 1..4 of the fixture):
-///   src (audited)      443,761  504,489  138,934  332,747  total 1,419,931
+///   src                443,761  504,489  138,934  332,747  total 1,419,931
 ///   NoPublished        342,692  394,786  114,608  303,456  total 1,155,542  (-264,389, -18.6%)
 ///   NoPoolsWrite       353,265  482,393  125,250  313,461  total 1,274,369  (upper bound for packing `pools`; it duplicates inChain)
 ///   NoKnownRootWrite   421,567 (block 1; attribution only: anchors need it)
@@ -30,7 +30,7 @@ contract LandGasTest is TacitBlocksV2FixtureTest {
             abi.encode(
                 set, gov, vm.parseJsonBytes32(json, ".relation"), address(new TurnsStub()), uint256(600), uint256(10 minutes), address(tac),
                 address(dai), address(wst), vm.parseJsonBytes32(json, ".emptyRoot"),
-                [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT], bytes32(0), address(new TacitV2Hasher())
+                [caps[0] * UNIT, caps[1] * UNIT, caps[2] * UNIT, caps[3] * UNIT], bytes32(0), address(new TacitV2Hasher()), uint256(0), uint256(0)
             ),
             address(chain)
         );

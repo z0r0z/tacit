@@ -111,6 +111,25 @@ test('totals: counts add, and a volume adds within its own currency only', () =>
   assert.equal(M.totals([ROW({ sales24h: { count: 1, tac: '9'.repeat(40), eth: '0' } }), ROW({ sales24h: { count: 1, tac: '1', eth: '0' } })]).sales24h.tac, (BigInt('9'.repeat(40)) + 1n).toString(), 'beyond 2^53: exact');
 });
 
+test('marketLine: the last 24 h when anything sold, else the week, with each currency that traded; nothing sold is no line', () => {
+  const day = M.marketLine({ listed: 111, sales24h: { count: 14, tac: W(241), eth: W(2) }, sales7d: { count: 20, tac: W(300), eth: '0' } });
+  assert.deepEqual(day, { count: 14, when: 'in the last 24 h', volume: '241 TAC + 2 ETH' });
+  const tacOnly = M.marketLine({ listed: 5, sales24h: { count: 1, tac: W(10), eth: '0' }, sales7d: { count: 1, tac: W(10), eth: '0' } });
+  assert.deepEqual(tacOnly, { count: 1, when: 'in the last 24 h', volume: '10 TAC' }, 'a currency that did not trade is not named');
+  const week = M.marketLine({ listed: 5, sales24h: { count: 0, tac: '0', eth: '0' }, sales7d: { count: 3, tac: W(50), eth: '0' } });
+  assert.deepEqual(week, { count: 3, when: 'this week', volume: '50 TAC' });
+  assert.equal(M.marketLine({ listed: 90, sales24h: { count: 0, tac: '0', eth: '0' }, sales7d: { count: 0, tac: '0', eth: '0' } }), null, 'a count of zero is not news');
+  assert.equal(M.marketLine(null), null);
+  assert.equal(M.marketLine({ listed: 1, sales24h: null, sales7d: undefined }), null, 'windows the API did not give say nothing');
+});
+
+test('activeRows: only the collections that sold in the last 7 d', () => {
+  const rows = [ROW({ key: 'a', sales24h: { count: 2, tac: W(1), eth: '0' }, sales7d: { count: 2, tac: W(1), eth: '0' } }), ROW({ key: 'b', sales24h: { count: 0, tac: '0', eth: '0' }, sales7d: { count: 1, tac: W(1), eth: '0' } }),
+    ROW({ key: 'c', listed: 40, sales24h: { count: 0, tac: '0', eth: '0' }, sales7d: { count: 0, tac: '0', eth: '0' } }), ROW({ key: 'd', sales24h: null, sales7d: null }), null];
+  assert.deepEqual(M.activeRows(rows).map((r) => r.key), ['a', 'b'], 'listed alone is not activity here; a missing window is not a sale');
+  assert.deepEqual(M.activeRows(undefined), []);
+});
+
 test('rangeDays: 1, 7 and 30 only; anything else is 7', () => {
   assert.equal(M.rangeDays(1), 1); assert.equal(M.rangeDays('30'), 30); assert.equal(M.rangeDays(90), 7); assert.equal(M.rangeDays(undefined), 7); assert.equal(M.rangeDays(0), 7);
 });

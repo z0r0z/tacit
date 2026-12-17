@@ -12,17 +12,15 @@
 //!    shares at the frozen pool's rate into `owed`, which `withdraw(asset, to)` pays out. One call carries at most EXITS_PER_CALL
 //!    notes (each costs about 2.7 million gas; a transaction takes at most 2^24).
 //!
-//! Binding reveals the bind key and the nullifier key, which the seed's notes share on every TacitBlocks v2 deployment (one address
-//! serves them all). Neither spends a note anywhere: a spend proves knowledge of the spend secret, which never leaves the wallet,
-//! and the nullifier key is only its hash. But from then on anyone can work out the nullifier of each of the wallet's notes on every
-//! deployment (its spends there are linked), and can commit to bind its notes on any other deployment that freezes later. The earliest commitment revealed always holds a
-//! binding, so a commitment made before the keys are out keeps every binding the owner's: `exodus_commit_calls` gives the `commit`
-//! for every deployment the seed holds notes on (chain id and landing contract), and `exodus_bind_call` refuses until each chain
-//! shows its commitment mined in a block before the one read. A deployment with no such commitment (one left out, or one the seed's
-//! notes reach only after it has bound) is lost to the first copier to commit there. A copier who binds first somewhere (the owner's own
-//! bind not yet sent) is overtaken whenever the owner binds; until then a note whose opening the copier knows (one it sent) could
-//! pay it once that binding is BIND_SETTLE old, so the owner binds on each deployment once it freezes. `exodus_exit_calls` makes
-//! exits only while the chain binds the wallet's notes to the wallet's own address: an exit pays whoever is bound.
+//! Binding reveals the bind key and the nullifier key. Neither spends a note: a spend proves knowledge of the spend secret, which
+//! never leaves the wallet, and the nullifier key is only its hash. Both are this deployment's alone (`Keys::for_chain`): from then on
+//! anyone can work out the nullifiers of the wallet's notes here (its spends here are linked), and nothing about its keys on any
+//! other deployment. The earliest commitment revealed holds a binding, so the commitment made before the keys are out keeps it the
+//! owner's: one who copies them off the reveal can only commit later. `exodus_exit_calls` makes exits only while the chain binds the
+//! wallet's notes to the wallet's own address: an exit pays whoever is bound.
+//!
+//! `exodus_commit_calls` and `exodus_bind_call` still take other deployments (`Elsewhere`), from when one seed's keys served them all.
+//! A wallet needs none: each deployment's notes leave by an exodus of that deployment's own wallet.
 
 use p3_field::PrimeField32;
 use tacit_block_v2::nf_tree::{nf_absent, NfLow};
@@ -235,7 +233,7 @@ pub fn witness_to_bytes(nullifier: &[u8; 32], w: &NfLow) -> Vec<u8> {
 }
 
 impl Wallet {
-    /// The bind key and the nullifier key, as `bind` takes them. Revealing them spends nothing but links the seed's spends on every
+    /// The bind key and the nullifier key, as `bind` takes them. Revealing them spends nothing but links the wallet's spends on its
     /// deployment, and is final: see the module's note. The spend secret is never revealed.
     pub fn exodus_keys(&self) -> ([u8; 32], [u8; 32]) {
         (word_of(&self.keys.bind), word_of(&self.keys.nk))

@@ -313,8 +313,10 @@ test('the read of an address: who it points at, and who points at it with what t
   assert.deepEqual(sam.delegated_to_you.delegators.map((d) => [d.address, d.rights]), [[person('rae').addr, 'all']]);
   const rae = (await call('GET', `/governance/delegation?address=${person('rae').addr}`)).body;
   assert.equal(rae.delegate.to, person('sam').addr); assert.equal(rae.delegate.rights, 'all');
-  // rae moving her TAC away leaves the delegation in place but it carries nothing now
+  // rae moving her TAC away leaves the delegation in place but it carries nothing now (the read is kept for a minute)
   latest[person('rae').addr] = 0;
+  assert.equal((await call('GET', `/governance/delegation?address=${person('sam').addr}`)).body.delegated_to_you.count, 1, 'kept for a minute');
+  advance(61);
   assert.equal((await call('GET', `/governance/delegation?address=${person('sam').addr}`)).body.delegated_to_you.count, 0);
 });
 

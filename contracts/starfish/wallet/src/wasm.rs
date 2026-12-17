@@ -123,14 +123,14 @@ pub fn signature_root(signature: &[u8]) -> Result<Vec<u8>, JsError> {
 /// The short form of a whole address (`Address::encode_short`).
 #[wasm_bindgen(js_name = shortAddressOf)]
 pub fn short_address_of(address: &str) -> Result<String, JsError> {
-    Ok(Address::decode(address).map_err(err)?.encode_short())
+    Ok(format!("{}{}", crate::keys::ADDRESS_PREFIX, hex(&Address::fingerprint_of_text(address).map_err(err)?)))
 }
 
 /// Whether the whole address `address` is the one the short form `short` names: a sender takes a fetched address only when this holds.
 #[wasm_bindgen(js_name = shortAddressMatches)]
 pub fn short_address_matches(short: &str, address: &str) -> Result<bool, JsError> {
     let fp = Address::decode_short(short).map_err(err)?;
-    Ok(Address::decode(address).map_err(err)?.fingerprint() == fp)
+    Ok(Address::fingerprint_of_text(address).map_err(err)? == fp)
 }
 
 fn err(e: impl ToString) -> JsError {
@@ -219,24 +219,31 @@ impl WalletJs {
         Ok(self.0.box_at(index, asset).map_err(err)?.address.to_vec())
     }
 
+    /// The owner of box `index` of `asset`: what the boxes contract's `epoch(owner, asset)` is read for.
+    #[wasm_bindgen(js_name = boxOwner)]
+    pub fn box_owner(&self, index: u32, asset: u32) -> Result<Vec<u8>, JsError> {
+        Ok(self.0.box_at(index, asset).map_err(err)?.owner.to_vec())
+    }
+
     /// Completes box `index` of the terms' asset into a deposit of `amount` units for `shares`, less `fee` shares: the deposit,
     /// proven, and the `complete` call its owner signed, good until `valid_until` (unix seconds). `refund` gets the deposit back if no
     /// block takes it in. The box pays `tip` base units of the asset's token (1e-18 of a token) to `tip_to`, or to whoever sends the
-    /// call when `tip_to` is the zero address, so it must hold `amount` × 1e10 + `tip`.
+    /// call when `tip_to` is the zero address, so it must hold `amount` × 1e10 + `tip`. `epoch` is the boxes contract's
+    /// `epoch(owner, asset)` now.
     #[wasm_bindgen(js_name = completeBox)]
     #[allow(clippy::too_many_arguments)]
-    pub fn complete_box(&mut self, index: u32, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8], tip: u128, tip_to: &[u8], valid_until: u64) -> Result<BoxCall, JsError> {
+    pub fn complete_box(&mut self, index: u32, terms: &AssetTerms, shares: u64, amount: u64, fee: u64, refund: &[u8], tip: u128, tip_to: &[u8], valid_until: u64, epoch: u64) -> Result<BoxCall, JsError> {
         let b = self.0.box_at(index, terms.0.asset).map_err(err)?;
-        let (d, call) = self.0.complete_box(&b, &terms.0, shares, amount, fee, eth_address(refund)?, tip, eth_address(tip_to)?, valid_until).map_err(err)?;
+        let (d, call) = self.0.complete_box(&b, &terms.0, shares, amount, fee, eth_address(refund)?, tip, eth_address(tip_to)?, valid_until, epoch).map_err(err)?;
         Ok(BoxCall { owner: call.owner, signature: call.signature, spent: Some(d.prove().map_err(err)?) })
     }
 
     /// The `reclaim` call of box `index` of `asset` its owner signed: the box's whole balance of `token` (zero: ETH) to `to`, good
     /// until `valid_until`.
     #[wasm_bindgen(js_name = reclaimBox)]
-    pub fn reclaim_box(&self, index: u32, asset: u32, token: &[u8], to: &[u8], valid_until: u64) -> Result<BoxCall, JsError> {
+    pub fn reclaim_box(&self, index: u32, asset: u32, token: &[u8], to: &[u8], valid_until: u64, epoch: u64) -> Result<BoxCall, JsError> {
         let b = self.0.box_at(index, asset).map_err(err)?;
-        let call = self.0.reclaim_box(&b, eth_address(token)?, eth_address(to)?, valid_until).map_err(err)?;
+        let call = self.0.reclaim_box(&b, eth_address(token)?, eth_address(to)?, valid_until, epoch).map_err(err)?;
         Ok(BoxCall { owner: call.owner, signature: call.signature, spent: None })
     }
 
@@ -299,7 +306,7 @@ impl WalletJs {
 
     /// Sends `value` shares of the terms' asset to the address `to` (its text), paying `fee` shares, proven.
     pub fn send(&self, terms: &AssetTerms, to: &str, value: u64, fee: u64) -> Result<Spent, JsError> {
-        let to = Address::decode(to).map_err(err)?;
+        let to = Address::decode_for(to, &self.0.chain).map_err(err)?;
         Ok(Spent(self.0.send(&terms.0, &to, value, fee).map_err(err)?.prove().map_err(err)?))
     }
 
@@ -323,9 +330,8 @@ impl WalletJs {
         Ok(Spent(self.0.deposit(&terms.0, shares, amount, fee, nonce, refund).map_err(err)?.prove().map_err(err)?))
     }
 
-    /// Exodus (`TacitBlocksV2.freeze`): the `commit` call that commits to bind the wallet's notes to `to`. Commit on every deployment
-    /// the seed holds notes on before binding on any: binding reveals the bind key and nullifier key they all share (which
-    /// spend nothing, but link the seed's spends and open its other deployments' exodus to a copier who commits first).
+    /// Exodus (`TacitBlocksV2.freeze`): the `commit` call that commits to bind the wallet's notes to `to`. Binding reveals this
+    /// deployment's bind key and nullifier key, which spend nothing and are no other deployment's.
     #[wasm_bindgen(js_name = exodusCommitCall)]
     pub fn exodus_commit_call(&self, to: &[u8]) -> Result<Vec<u8>, JsError> {
         self.0.exodus_commit_call(eth_address(to)?).map_err(err)
