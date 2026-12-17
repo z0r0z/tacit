@@ -331,6 +331,24 @@ async function readPub() {
     paint();
   } catch { pubAt = Date.now() - 15_000; }
 }
+// Room under the cap of the asset a deposit lands in, in value units, from the last public state read. Null while unknown or uncapped.
+// A withdrawal lowers the pool, so it shows here as room again at the next read.
+function roomFor(asset) {
+  const p = (S.pools || []).find((x) => Number(x.asset) === asset.id);
+  if (!p || !/^\d+$/.test(String(p.cap)) || !/^\d+$/.test(String(p.pool))) return null;
+  const cap = BigInt(p.cap), pool = BigInt(p.pool);
+  if (cap === (1n << 64n) - 1n) return null;
+  return cap > pool ? cap - pool : 0n;
+}
+function capStop() {
+  if (S.tab !== 'deposit') return null;
+  const a = landing(), room = roomFor(a);
+  if (room == null) return null;
+  if (room < 1000n) return `${a.symbol} is full right now`;
+  const u = typed();
+  if (!zapping() && u != null && u > room) return `Room for ${fmt(room)} ${a.symbol} right now`;
+  return null;
+}
 function available() {
   if (!S.root || S.tab === 'receive') return null;
   if (S.tab === 'deposit') return S.pub[`${S.address}:${S.asset.id}`] ?? null;
@@ -340,7 +358,11 @@ function available() {
 function usePct(pct) {
   let max = available();
   if (max == null) return;
-  if (S.tab === 'deposit') { if (S.asset.id === 1) max -= GAS_ROOM; }
+  if (S.tab === 'deposit') {
+    if (S.asset.id === 1) max -= GAS_ROOM;
+    const room = zapping() ? null : roomFor(S.asset);
+    if (room != null && max > room) max = room;
+  }
   else max -= feeShown(S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), 'send') ?? 0n;
   if (max < 0n) max = 0n;
   const u = max * BigInt(pct) / 100n, frac = String(u % 100_000_000n).padStart(8, '0').replace(/0+$/, '');
@@ -406,6 +428,8 @@ function paint() {
   const go = $('sfc-go');
   go.disabled = S.busy;
   go.textContent = !S.root ? (S.address ? 'Sign to open' : 'Connect wallet') : t === 'deposit' ? 'Deposit' : t === 'send' ? 'Send privately' : t === 'withdraw' ? 'Withdraw' : !b ? 'Show my address' : b.units ? 'Complete' : 'Check for payment';
+  const stop = S.root && !S.busy ? capStop() : null;
+  if (stop) { go.disabled = true; go.textContent = stop; }
   const bal = $('sfc-bal');
   bal.hidden = !S.root;
   if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
