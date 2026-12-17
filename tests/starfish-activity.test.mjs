@@ -173,12 +173,12 @@ const blocks = [
   { height: 2, noteRoot: h32(12), leaves: [h32(4)], memos: ['00'.repeat(1152)], nullifiers: [h32(6)], deposits: [] },
 ];
 const poolAt = [[10n ** 9n, 10n ** 9n], [12n * 10n ** 8n, 10n ** 9n]];
-let height = 0, served = [], receipts = {};
+let height = 0, served = [], receipts = {}, index = { deposits: [] };
 globalThis.__tacitV2 = { routeFetch: async (url) => {
   const p = url.replace(/^.*\/v2-beta/, ''), ok = (v) => ({ ok: true, json: async () => v });
   if (p === '/state') return ok({ height });
   if (p.startsWith('/blocks')) { const from = Number(/from=(\d+)/.exec(p)[1]); served.push(from); return ok({ blocks: blocks.slice(from - 1, height) }); }
-  if (p === '/deposits') return ok({ deposits: [] });
+  if (p === '/deposits') return index ? ok(index) : { ok: false, status: 503 };
   if (p === '/pending-notes') return ok({ leaves: [], memos: [] });
   if (p.startsWith('/receipt/')) return ok({ status: receipts[p.slice(9)] || 'queued' });
   return { ok: false, status: 404 };
@@ -256,6 +256,24 @@ test('wallet: kept blocks are not taken, and not thrown away, when the chain can
   assert.deepEqual(w.taken, []);
   assert.equal(store.m.size, 1);
   W.configure({ getLogs: chainOf(blocks, poolAt) });
+});
+test('wallet: the deposit index counts as checked only when every record is read', async () => {
+  const good = { record: '00'.repeat(128) }, read = [];
+  const check = async (answer) => {
+    const w = stubWallet(), said = [];
+    w.pending = (r) => { if (r[0]) throw new Error('not a deposit'); read.push(r.length); };
+    index = answer;
+    try { await W.scanWallet(w, (ok) => said.push(ok)); } finally { index = { deposits: [] }; }
+    return said;
+  };
+  height = 0;
+  assert.deepEqual(await check({ deposits: [] }), [true]);
+  assert.deepEqual(await check({ deposits: [good] }), [true]);
+  read.length = 0;
+  assert.deepEqual(await check({ deposits: [{ record: 'ff'.repeat(128) }, { record: 'zz' }, good] }), [false]);
+  assert.deepEqual(read, [128], 'a bad record does not stop the next one');
+  assert.deepEqual(await check({}), [false]);
+  assert.deepEqual(await check(null), [false]);
 });
 
 let failed = 0;

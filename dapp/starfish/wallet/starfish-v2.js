@@ -397,7 +397,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
       // The rows were read when this refresh began. If a deposit was saved or dismissed since, they are out of date: they are read again.
       stale = seq !== ui.rowsSeq;
-      if (!landed && ['accepted', 'uncertain'].includes(ui.progress?.stage)) landed = ui.landed.get(String(ui.progress.id));
+      if (!landed && ui.progress?.id && !['sending', 'landed'].includes(ui.progress.stage)) landed = ui.landed.get(String(ui.progress.id));
       const showLanded = () => {
         ui.progress = { ...ui.progress, id: landed.id, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
         ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
@@ -582,6 +582,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (stage === 'wallet' && info.id) { ui.own.add(String(info.id)); ui.rowsSeq++; }
       if (stage === 'landed' && info.id) ui.landed.set(String(info.id), { ...(info.receipt || info), id: info.id });
       if (!live()) return;   // a newer press owns the card now
+      // a refresh may see the landing before the wallet's prompt answers
+      const seen = stage === 'accepted' && info.id && ui.landed.get(String(info.id));
+      if (seen) { stage = 'landed'; info = { ...info, receipt: seen }; if (kind === 'deposit') ui.busy = false; }
       const base = { ...(ui.progress || {}), ...info };
       if (stage === 'warning') { notify?.(info.message); ui.status = `error:${info.message}`; render(); return; }
       if (stage === 'wallet') {
@@ -629,6 +632,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (e?.uncertain) {
         // its recovery is listed from here on, whatever the card shows next
         ui.own.delete(String(e.uncertain.id));
+        ui.readAt = 0;   // it may have landed already: the rows are read again at once
         ui.pending = [...ui.pending.filter((x) => String(x.id) !== String(e.uncertain.id)), e.uncertain];
       }
       // A definite refusal should not reappear on a late refresh.
