@@ -180,7 +180,7 @@ function balanceRow(a) {
   if (t?.arriving > 0n) small.push(`<small>+${fmt(t.arriving)} arriving</small>`);
   if (t?.leaving > 0n) small.push(`<small>\u2212${fmt(t.leaving)} leaving</small>`);
   if (e) { const n = formatValue(BigInt(e), 8); small.push(`<small data-earned>+${n} earned</small>`); }
-  return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span><b>${S.balances?.[a.id] != null ? fmt(S.balances[a.id]) : '—'}</b> <i>${a.symbol}</i></span>${small.join('')}</span></li>`;
+  return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><span><span>${S.balances?.[a.id] != null ? `<b>${fmt(S.balances[a.id])}</b>` : S.balances ? '<b>0</b>' : '<b class="sfc-load" role="img" aria-label="Loading"></b>'} <i>${a.symbol}</i></span>${small.join('')}</span></li>`;
 }
 async function fee() {
   if (Date.now() - S.feeAt < 30_000) return;
@@ -411,7 +411,17 @@ function paint() {
   if (S.root) bal.innerHTML = V2_ASSETS.map(balanceRow).join('');
   paintActs();
   $('sfc-line').textContent = line();
+  paintCaps();
   paintPct();
+}
+// How much each pool holds against its cap, from the same public state read as the yield rows.
+function paintCaps() {
+  const el = $('sfc-caps');
+  const n = (x) => (x >= 1e4 ? `${+(x / 1e3).toFixed(1)}k` : x >= 100 ? String(Math.round(x)) : String(+x.toPrecision(x < 1 ? 2 : 3)));
+  const rows = (S.pools || []).map((p) => ({ a: V2_ASSETS.find((a) => a.id === Number(p.asset)), have: Number(p.pool) / 1e8, cap: Number(p.cap) / 1e8 })).filter((r) => r.a && r.cap > 0 && Number.isFinite(r.have));
+  el.hidden = !rows.length;
+  const html = rows.map((r) => `<li><b>${n(r.have)}</b> / ${n(r.cap)} ${r.a.symbol}<i style="--p:${Math.min(100, (r.have / r.cap) * 100).toFixed(1)}%"></i></li>`).join('');
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
 }
 
 // The token dropdown. Its options carry data-asset, so a choice goes through the card's click handler like any other.
