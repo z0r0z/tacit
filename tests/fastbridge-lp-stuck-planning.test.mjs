@@ -112,7 +112,7 @@ test('a direct sell adds to the budget it finds, and an under-floor fill halts',
 test('unsupported manual asks do not halt a loop with usable instant liquidity', async () => {
   const b = buildBook({ assetId: 'aa', decimals: 8, nowSec: NOW, listings: [
     { kind: 'intent', intent_id: 'manual', asset_id: 'aa', expiry: NOW + 9999, created_at: NOW, maker_pubkey: 'other', amount: String(100n * T), price_sats: 9000 },
-    { kind: 'preauth', sale_id: 'instant', asset_id: 'aa', expiry: NOW + 9999, seller_pubkey: 'other', asset_opening: { amount: String(100n * T) }, min_price_sats: 10000 },
+    { kind: 'preauth', sale_id: 'instant', asset_id: 'aa', expiry: NOW + 9999, seller_pubkey: 'other', asset_opening: { amount: String(100n * T) }, min_price_sats: 10000, asset_outpoint: { txid: 'c'.repeat(64), vout: 1 } },
   ], bids: [] });
   let bought = 0;
   const l = live({ tacit: { takePreauthSale: async () => { bought++; return { reveal_txid: 'b'.repeat(64) }; } } });
@@ -163,7 +163,7 @@ test('the live adapters send through the dapp\'s own signed order-book calls, an
   }, btc: chain({ [`${'b'.repeat(64)}:0`]: { txid, vout: [{ value: 10000, scriptpubkey: spkHex }] } }) });
   const listed = await l.list({ note: { txid: 'a'.repeat(64), vout: 0, amount: 100n * T, blinding: 1n }, sats: 10000, unit: 100 });
   assert.equal(listed.id, '1'.repeat(32)); assert.equal(calls[0][1].minPriceSats, 10000);
-  const bought = await l.buy({ plan: { fills: [{ sats: 10000, amount: 100n * T, ask: { kind: 'preauth', raw: { sale_id: '2'.repeat(32) } } }] } });
+  const bought = await l.buy({ plan: { fills: [{ sats: 10000, amount: 100n * T, ask: { kind: 'preauth', raw: { sale_id: '2'.repeat(32), asset_outpoint: { txid: 'c'.repeat(64), vout: 1 } } } }] } });
   assert.equal(bought.note.txid, txid);
   const sold = await l.sell({ note: { txid: 'b'.repeat(64), vout: 0, amount: 100n * T, blinding: 1n }, plan: { fills: [{ sats: 10000, amount: 100n * T, bid: { raw: { bid_id: 'bid' } } }] } });
   assert.equal(sold.pending, true);

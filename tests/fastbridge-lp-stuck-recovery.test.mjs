@@ -136,3 +136,53 @@ test('tools/stuck-loop-reset.mjs shows the record without --yes and resets it wi
   const after = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(after.halted, null); assert.equal(after.pending, null); assert.equal(after.open.length, 1); assert.equal(after.unbooked.length, 1); assert.equal(after.id, 'stuck-loop');
 });
+
+// Found on signet: the book view (`view=book`) carries no outpoint and no signatures, so a buy planned from it journalled ref.txid null, and a restart
+// could not tell whether that buy had landed. The live book now reads the buyable asks in full; an ask it could not read is refused before anything is sent.
+const SALE_NOTE = 'e'.repeat(64);
+const viewSale = { kind: 'preauth', sale_id: 'ab'.repeat(16), asset_id: 'aa', expiry: Math.floor(Date.now() / 1000) + 3600, min_price_sats: 1000, asset_opening: { amount: String(10n * T) }, seller_pubkey: 'other' };
+const fullSale = { ...viewSale, asset_outpoint: { txid: SALE_NOTE, vout: 1, value: 546 }, seller_payout_script: '0014' + '11'.repeat(20), sig: '22'.repeat(64) };
+const bookFetch = ({ full = true } = {}) => async (u) => ({ ok: true, json: async () => (u.includes('/preauth-sales/') ? (full ? { ok: true, sale: fullSale } : {}) : u.includes('preauth-sales') ? { sales: [viewSale] } : u.includes('bid-intents') ? { bids: [] } : { listings: [] }) });
+
+test('the live book reads a buyable ask in full, so a buy journals the outpoint it spends and a restart can find it', async () => {
+  const lv = live({ fetchImpl: bookFetch() });
+  const b = await lv.book();
+  assert.equal(b.asks[0].raw.asset_outpoint.txid, SALE_NOTE);
+  const store = memory(base({ proceedsSats: 10000 }));
+  const loop = makeStuckLoop({ cfg, ...store, ...reads({ book: lv.book }), buy: async () => { throw new Error('reply lost'); } });
+  await loop.step();
+  const st = await store.load();
+  assert.equal(st.pending.action, 'buy');
+  assert.equal(st.pending.ref.txid, SALE_NOTE);
+  assert.equal(st.pending.ref.vout, 1);
+});
+
+test('an ask the book could not read in full is refused before anything is sent', async () => {
+  let takes = 0;
+  const lv = live({ fetchImpl: bookFetch({ full: false }), tacit: { takePreauthSale: async () => { takes++; return {}; } } });
+  const b = await lv.book();
+  assert.equal(b.asks[0].raw.asset_outpoint, undefined);
+  await assert.rejects(lv.buy({ plan: { fills: [{ ask: b.asks[0], sats: 1000, amount: 10n * T }] } }), (e) => e.preflight === true);
+  assert.equal(takes, 0);
+});
+
+// Found on signet after the interrupted buy was booked: the book still listed the sale whose note the buy had spent, so the same look planned that sale
+// again, the take refused it as stale, and the refusal halted the loop. The live book now leaves out an ask whose note is spent on the chain.
+test('a sale the book still lists after its note was spent is not planned again, so booking an interrupted buy does not end in a halt', async () => {
+  const spent = chain({ [SALE_NOTE + ':1']: { txid: 'd'.repeat(64) } });
+  const lv = live({ fetchImpl: bookFetch(), btc: spent });
+  assert.equal((await lv.book()).asks.length, 0);
+  assert.equal((await live({ fetchImpl: bookFetch() }).book()).asks.length, 1, 'no chain reader: the ask stays');
+  assert.equal((await live({ fetchImpl: bookFetch(), btc: chain() }).book()).asks.length, 1, 'note unspent: the ask stays');
+  assert.equal((await live({ fetchImpl: bookFetch(), btc: { outspend: async () => { throw new Error('explorer down'); } } }).book()).asks.length, 1, 'chain unreadable: the ask stays');
+  let takes = 0;
+  const store = memory(base({ proceedsSats: 10000, pending: { action: 'buy', at: NOW, possibleLand: true, note: null, amount: null, ref: { txid: SALE_NOTE, vout: 1, sats: 1000, amount: String(10n * T) } } }));
+  const loop = makeStuckLoop({ cfg, ...store, ...reads({ book: lv.book }), reconcile: async () => ({ status: 'bought', sats: 1000, note: { txid: 'd'.repeat(64), vout: 0, amount: String(10n * T) } }), buy: async () => { takes++; throw new Error('asset outpoint already spent'); } });
+  const r = await loop.step();
+  const st = await store.load();
+  assert.equal(takes, 0);
+  assert.equal(st.halted ?? null, null);
+  assert.equal(st.pending ?? null, null);
+  assert.deepEqual(st.bought, ['d'.repeat(64) + ':0']);
+  assert.equal(r.did, 'hold-proceeds');
+});

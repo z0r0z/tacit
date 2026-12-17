@@ -65,7 +65,33 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     storage.flush?.();
     return out;
   };
-  const book = () => fetchStuckBook({ base: cfg.bookBase, assetId: C.btcAsset, network, myPubHex: pubHex, fetchImpl });
+  // The book view (`view=book`) leaves out the outpoint and the signatures a buyer reads. The asks the loop could buy (other sellers' preauth sales at or
+  // under maxBuyUnit, cheapest first) are read again in full, so a buy's journal names the note the take spends (an interrupted buy is told from the chain
+  // by that outpoint) and the take gets the signed sale. An ask that cannot be read in full is left as it was, and buy refuses it before sending.
+  const fullSale = async (id) => {
+    const root = String(cfg.bookBase || '').replace(/\/$/, '');
+    const j = await json(await fetchImpl(`${root}/assets/${clean(C.btcAsset)}/preauth-sales/${encodeURIComponent(id)}?network=${encodeURIComponent(network)}`, { signal: AbortSignal.timeout(15000) }), 'preauth sale');
+    return j?.sale || null;
+  };
+  const book = async () => {
+    const b = await fetchStuckBook({ base: cfg.bookBase, assetId: C.btcAsset, network, myPubHex: pubHex, fetchImpl });
+    const want = (b.asks || []).filter((a) => !a.mine && a.kind === 'preauth' && a.raw?.sale_id && Number(a.unit) <= cfg.maxBuyUnit).slice(0, 3);
+    const gone = new Set();
+    for (const a of want) {
+      try {
+        const s = await fullSale(a.raw.sale_id);
+        if (s && s.sale_id === a.raw.sale_id && /^[0-9a-f]{64}$/.test(clean(s.asset_outpoint?.txid))) a.raw = { ...a.raw, ...s, asset_id: a.raw.asset_id, seller_pubkey: a.raw.seller_pubkey };
+      } catch { /* left as the book view gave it: buy refuses it */ }
+      // The book keeps listing a sale after its note was spent (seen on signet: after a buy, the next look planned the same sale again, the take refused it
+      // as stale, and that refusal halted the loop). A sale whose note is spent on the chain is not an ask any more. If the chain cannot be read, it stays.
+      const op = a.raw?.asset_outpoint;
+      if (/^[0-9a-f]{64}$/.test(clean(op?.txid)) && typeof btc?.outspend === 'function') {
+        try { if (await btc.outspend(clean(op.txid), Number(op.vout))) gone.add(a); } catch { /* unknown: left as an ask */ }
+      }
+    }
+    if (gone.size) b.asks = b.asks.filter((a) => !gone.has(a));
+    return b;
+  };
 
   const list = async (p) => {
     setWallet();
@@ -99,6 +125,7 @@ export function makeStuckLive({ cfg, C, tacit, key, prims, btc, inventory, netwo
     const f = p.plan.fills[0];
     // nothing was sent: a known refusal, not an uncertain broadcast
     if (!f || f.ask.kind !== 'preauth') throw Object.assign(new Error('stuck loop buys only an instant preauth sale'), { preflight: true });
+    if (!/^[0-9a-f]{64}$/.test(clean(f.ask.raw?.asset_outpoint?.txid))) throw Object.assign(new Error('the ask was not read in full (no outpoint): nothing was sent'), { preflight: true });
     setWallet();
     const r = await tacit.takePreauthSale({ assetIdHex: clean(C.btcAsset), saleIdHex: f.ask.raw.sale_id, sale: f.ask.raw, _skipApiFailurePrompt: true });
     return { sats: f.sats, note: { txid: r.reveal_txid, vout: 0, amount: f.amount } };
