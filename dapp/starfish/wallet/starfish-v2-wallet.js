@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=354df6d2';
+} from '/starfish/wallet/starfish-v2.js?cb=f5dcc212';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -305,6 +305,66 @@ async function daiDeposit(built, token, who, c, options) {
 }
 function chainDepositData(asset, spent, refund) { return staticCall(SEL.deposit, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
 function ethWstethData(asset, spent, refund) { return staticCall(SEL.ethWst, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
+// DAI or wstETH paid for in ETH (TacitV2SwapZap): zQuoter builds the exact-output swap, with the zap as its recipient, and names the most ETH it can cost.
+const SWAP_SEL = Object.freeze({ quote: 'e7798987', deposit: 'e6d51f19' }), SWAP_SLIPPAGE_BPS = 100n, SWAP_AGREE_BPS = 200n;
+// What is confirmed leaves the price this much room to rise while the proof is made.
+const swapCeiling = (max) => max * 10_100n / 10_000n;
+const isSwapKind = (asset, kind) => kind === 'eth-swap' && (Number(asset) === 3 || Number(asset) === 4);
+function decodeSwapQuote(result) {
+  const s = strip(result || '');
+  if (s.length < 9 * 64) return null;
+  const at = Number(readWord(s, 4)) * 2, len = Number(BigInt(`0x${s.slice(at, at + 64) || '0'}`));
+  const route = s.slice(at + 64, at + 64 + len * 2), max = readWord(s, 6);
+  return len >= 68 && route.length === len * 2 && max > 0n ? { route, max } : null;
+}
+// What a route swaps through, without its price limit and deadline: selector, recipient, direction, venue words, tokens and amount.
+// By selector: the route's length in words, and how many of them lead up to and include the amount. null: not a route the zap takes.
+const SWAP_ROUTES = Object.freeze({
+  c391b381: [2, 2], // ethToExactWSTETH
+  '6e0a4f98': [7, 5], // swapV2
+  afeae12b: [8, 6], // swapV3
+  '21c0dad2': [9, 7], // swapV4
+  '9d5b5af8': [10, 8], // swapVZ
+});
+function swapVenue(route) {
+  const r = route.toLowerCase(), sel = r.slice(0, 8), shape = SWAP_ROUTES[sel];
+  if (!shape || r.length !== 8 + shape[0] * 64) return null;
+  // on V2 the deadline word also picks the pool: all ones is Sushi
+  return r.slice(0, 8 + shape[1] * 64) + (sel === '6e0a4f98' && /^f+$/.test(r.slice(-64)) ? ':sushi' : '');
+}
+async function swapQuote(info, asset, units, deadline) {
+  const c = configuredContracts(), token = tokenFor(info, asset);
+  if (!/^0x[0-9a-f]{40}$/i.test(String(c.swapZap || '')) || !token) throw said('Paying with ETH is not available. Nothing was sent.');
+  const data = `0x${SWAP_SEL.quote}${addr(c.swapZap)}${word(1)}${word(0)}${addr(token)}${word(amountBase(units))}${word(SWAP_SLIPPAGE_BPS)}${word(deadline)}`;
+  const none = `There is no ETH price for this much ${tokenName(asset)} right now. Nothing was sent. Try another amount, or pay with ${tokenName(asset)}.`;
+  if (typeof cfg.readEach !== 'function') {
+    const q = decodeSwapQuote(await read(c.quoter, data).catch(() => null));
+    if (!q) throw said(none);
+    return q;
+  }
+  // the price is an endpoint's word, and it bounds what the swap may take: two endpoints must name about the same
+  const all = (await cfg.readEach(c.quoter, data)).map(decodeSwapQuote).filter(Boolean).sort((x, y) => (x.max < y.max ? -1 : 1));
+  if (!all.length) throw said(none);
+  // the route too: it is taken only when two endpoints name the same venue for it, so one endpoint cannot pick the pool
+  for (let i = 0; i < all.length; i++) {
+    const venue = swapVenue(all[i].route);
+    if (!venue) continue;
+    for (let j = i + 1; j < all.length; j++) {
+      if ((all[j].max - all[i].max) * 10_000n <= all[i].max * SWAP_AGREE_BPS && swapVenue(all[j].route) === venue) return all[i];
+    }
+  }
+  throw said('The price of this swap could not be checked against two Ethereum nodes. Nothing was sent. Try again in a moment.');
+}
+function ethText(wei) {
+  const up = (BigInt(wei) + 999_999_999_999n) / 1_000_000_000_000n, frac = String(up % 1_000_000n).padStart(6, '0').replace(/0+$/, '');
+  return `${up / 1_000_000n}${frac ? `.${frac}` : ''}`;
+}
+function swapNote(asset, max) {
+  return `You pay at most ${ethText(max)} ETH, plus the network fee. The swap to ${tokenName(asset)} and the deposit are one transaction, and ETH it does not need comes back in it.\nIf this deposit is never picked up, it is returned to you in ${tokenName(asset)}, not ETH, after 7 days.`;
+}
+function ethSwapData(asset, spent, refund, deadline, route) {
+  return `0x${SWAP_SEL.deposit}${depositTuple(asset, spent, refund)}${word(deadline)}${word(224)}${dynamicBytes(route)}`;
+}
 function forcedData(payload) { return `0x${SEL.force}${word(32)}${dynamicBytes(hex(payload))}`; }
 function tokenFor(info, asset) {
   if (asset === 2) return info.tac || info.switchedTac;
@@ -879,26 +939,35 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
   const feeUnits = checkFee(terms, asset, fee, value, options);
-  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits) });
+  // paying with ETH: priced before anything is proven, so the most it can cost is in what the user confirms
+  let swapMax = null;
+  if (isSwapKind(asset, kind)) swapMax = (await swapQuote(await initWallet(), Number(asset), value, BigInt(now() + 1800))).max;
+  if (swapMax != null) swapMax = swapCeiling(swapMax);
+  await confirmSpend(options, { kind: 'deposit', asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: swapMax != null ? swapNote(asset, swapMax) : undefined });
   const refund = refundAddress();
   // (each attempt takes its own deposit nonce from the wallet's counter, which is fine: nothing has gone to Ethereum, and the body the transaction names is the last proof's)
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
-  return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind };
+  return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind, swapMax };
 }
 async function deposit(wallet, asset, amount, options = {}) {
   assertOpenForDeposits();
   options.onStage?.('sending', { asset, amount: String(amount), kind: 'deposit' });
   const who = owner();
-  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), Number(asset) === 4 ? options.kind : null, options);
+  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), Number(asset) === 4 || isSwapKind(asset, options.kind) ? options.kind : null, options);
   saveCounters(wallet, wallet.shortAddress());
   const info = await initWallet();
   const c = configuredContracts(), body = built.spent.body();
   const base = amountBase(built.value);
   let data, value = 0n, to = built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap;
-  if (built.asset === 3) {
+  if (built.asset === 3 && !isSwapKind(built.asset, built.kind)) {
     ({ to, data } = await daiDeposit(built, tokenFor(info, 3), who, c, options));
   } else if (built.asset === 1 && built.kind !== 'wsteth') {
     data = chainDepositData(built.asset, built.spent, built.refund); value = base;
+  } else if (isSwapKind(built.asset, built.kind)) {
+    // the route is asked for again after the proof, and is not sent if it could cost more than what was confirmed
+    const deadline = BigInt(now() + 1800), q = await swapQuote(info, built.asset, built.value, deadline);
+    if (q.max > built.swapMax) throw said(`The ETH price moved while this was proving: it could now cost ${ethText(q.max)} ETH. Nothing was sent. Press again for a fresh quote.`);
+    to = c.swapZap; data = ethSwapData(built.asset, built.spent, built.refund, deadline, q.route); value = q.max;
   } else if (built.asset === 4 && built.kind === 'eth-wsteth') {
     const cost = readWord(await read(c.zap, `0x${SEL.wstethCost}${word(built.value)}`));
     data = ethWstethData(built.asset, built.spent, built.refund); value = cost;
@@ -931,7 +1000,7 @@ async function deposit(wallet, asset, amount, options = {}) {
     // Whatever stopped it (a refused prompt, a gas estimate that failed, a revert, the network), nothing went to Ethereum: the spend's record goes at once,
     // so it is never posted again, and the page gets plain words, never the wallet's raw text.
     pendingDrop(short, posted.pending.id);
-    throw said(sendFailureText(e, built.asset), { dropped: true, droppedId: posted.pending.id, cause: e });
+    throw said(sendFailureText(e, built.kind === 'eth-swap' ? 1 : built.asset), { dropped: true, droppedId: posted.pending.id, cause: e });
   }
   addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: built.asset, units: String(built.terms.paidOut(built.shares - built.fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(built.spent.payload()) });
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
