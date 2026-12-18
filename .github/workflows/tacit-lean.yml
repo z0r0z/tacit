@@ -1,4 +1,4 @@
-name: Tacit V2 Lean round-five source review
+name: Tacit V2 Lean source review
 
 on:
   push:
@@ -9,6 +9,7 @@ on:
       - 'contracts/starfish/vendor/p3-uni-stark/**'
       - 'contracts/starfish/wallet/src/**'
       - 'contracts/starfish/src/TacitBlocksV2.sol'
+      - 'contracts/starfish/src/TacitSeatsV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
       - 'contracts/starfish/programs/pins.json'
       - 'contracts/starfish/ziren-block/host/Cargo.toml'
@@ -18,13 +19,12 @@ on:
       - 'contracts/starfish/programs/ziren-entry.sh'
       - 'contracts/starfish/fv/ziren/frontrun.py'
       - 'contracts/starfish/test/fixtures/ziren-streaming-entry.hex'
-      - 'docs/QUANTUM-STATUS.md'
+      - 'contracts/starfish/test/ZkShrinkStream.t.sol'
       - 'contracts/starfish/src/ZirenBlockVerifier.sol'
       - 'contracts/starfish/src/zk/**'
       - 'contracts/starfish/fv/ziren/params.py'
       - 'contracts/starfish/fv/s1/balance.rs'
       - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
-      - 'contracts/starfish/fv/RESULTS.md'
       - '.github/workflows/tacit-lean.yml'
   pull_request:
     paths:
@@ -34,6 +34,7 @@ on:
       - 'contracts/starfish/vendor/p3-uni-stark/**'
       - 'contracts/starfish/wallet/src/**'
       - 'contracts/starfish/src/TacitBlocksV2.sol'
+      - 'contracts/starfish/src/TacitSeatsV2.sol'
       - 'contracts/starfish/src/TacitV2Hasher.sol'
       - 'contracts/starfish/programs/pins.json'
       - 'contracts/starfish/ziren-block/host/Cargo.toml'
@@ -43,13 +44,12 @@ on:
       - 'contracts/starfish/programs/ziren-entry.sh'
       - 'contracts/starfish/fv/ziren/frontrun.py'
       - 'contracts/starfish/test/fixtures/ziren-streaming-entry.hex'
-      - 'docs/QUANTUM-STATUS.md'
+      - 'contracts/starfish/test/ZkShrinkStream.t.sol'
       - 'contracts/starfish/src/ZirenBlockVerifier.sol'
       - 'contracts/starfish/src/zk/**'
       - 'contracts/starfish/fv/ziren/params.py'
       - 'contracts/starfish/fv/s1/balance.rs'
       - 'contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol'
-      - 'contracts/starfish/fv/RESULTS.md'
       - '.github/workflows/tacit-lean.yml'
   workflow_dispatch:
 
