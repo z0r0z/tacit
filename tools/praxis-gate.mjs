@@ -14,9 +14,15 @@
 //   state   --gate 0x.. --output-key <32 bytes>
 //
 // The pool over the locks (praxis/sol/src/PraxisPool.sol):
-//   pool-deploy  --pool-artifact <forge json> --factory <CanonicalAssetFactory> --gate 0x.. --curator 0x..
+//   pool-deploy  --pool-artifact <forge json> --factory <CanonicalAssetFactory> --gate 0x..
+//                --makers 0x..,0x.. --gate-vkey <32 bytes> --words <9 numbers, comma-separated>   (open listing)
+//                or --curator 0x..                                       (a pool from before open listing)
 //                [--size <sats, 10000>] [--salt <32 bytes>]
-//   pool-list    --pool 0x.. --output-key <32 bytes>                     (curator)
+//   pool-header  --pool 0x.. --seed <32 bytes>       the header every maker of that seed encrypts to, and its five inputs
+//   pool-share   --pool 0x.. --seed <32 bytes> --point <33 bytes> --proof <64 bytes> --uri <text> [--output-key <32 bytes>]
+//                (a maker; the last maker's share lists the lock when it names the key)
+//   pool-list    --pool 0x.. --seed <32 bytes> --output-key <32 bytes>  (anyone, once every maker shared)
+//                without --seed: the curator's list on a pool from before open listing
 //   pool-book    --pool 0x.. --output-key <32 bytes>                     (the depositor, before paying)
 //   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account that booked)
 //   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>
@@ -31,8 +37,9 @@ import { makeEvmTx } from '../dapp/evm-tx.js';
 import {
   SELECTOR, encodeCall, reverseHex, reserveData, burnData, advanceData, publishData, claimData, claimPlan, parseLock, esplora,
   sharedHeight, headerBatches, depositData, listData, bookData, redeemData, relayView as relayViewOf,
+  shareData, listSeedData, headerData, returnedBytes,
 } from '../dapp/praxis/signet/gate.js';
-import { taprootAddress } from './praxis-signet.mjs';
+import { taprootAddress, verifyShare } from './praxis-signet.mjs';
 
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(sha256, key, concatBytes(...m));
 
@@ -44,6 +51,7 @@ const arg = (name, fallback) => {
   if (fallback !== undefined) return fallback;
   throw new Error('missing --' + name);
 };
+const has = (name) => argv.includes('--' + name);
 const RPC = arg('rpc', 'https://ethereum-sepolia-rpc.publicnode.com');
 const CHAIN_ID = BigInt(arg('chain-id', '11155111'));
 const chain = esplora(arg('esplora', 'https://mempool.space/signet/api'));
@@ -177,13 +185,28 @@ const poolToken = async (pool) => lastAddress(await call(pool, '0x' + SELECTOR.t
 async function poolDeploy() {
   const code = JSON.parse(readFileSync(arg('pool-artifact'), 'utf8')).bytecode.object;
   const size = BigInt(arg('size', '10000'));
-  const curator = arg('curator');
-  if (!/^0x[0-9a-fA-F]{40}$/.test(curator)) throw new Error('--curator is not an address');
+  const open = has('makers');
+  const curator = open ? '' : arg('curator');
+  if (!open && !/^0x[0-9a-fA-F]{40}$/.test(curator)) throw new Error('--curator is not an address');
   const word = (v) => BigInt(v).toString(16).padStart(64, '0');
   // the pool has the factory issue its token
   const factory = arg('factory');
   if ((await codeAt(factory)) === '0x') throw new Error('there is no factory at --factory on this chain');
-  const initCode = code + word(factory) + word(arg('gate')) + word(size) + word(curator);
+  let initCode, makers, vkey, words;
+  if (open) {
+    makers = arg('makers').split(',').map((m) => m.trim().toLowerCase());
+    if (!makers.length || makers.some((m) => !/^0x[0-9a-f]{40}$/.test(m)) || new Set(makers).size !== makers.length) {
+      throw new Error('--makers is a comma-separated list of distinct addresses');
+    }
+    vkey = BigInt(arg('gate-vkey'));
+    words = arg('words').split(',').map((w) => BigInt(w.trim()));
+    if (words.length !== 9 || words.some((w) => w < 0n || w >= 1n << 64n)) throw new Error('--words is nine u64 numbers');
+    // (factory, locks, size, makers offset, gateVkey, uint64[9]) then the makers array
+    initCode = code + word(factory) + word(arg('gate')) + word(size) + word(32 * 14) + word(vkey) + words.map(word).join('')
+      + word(makers.length) + makers.map(word).join('');
+  } else {
+    initCode = code + word(factory) + word(arg('gate')) + word(size) + word(curator);
+  }
   const salt = arg('salt', '');
   let pool;
   if (salt) {
@@ -196,8 +219,17 @@ async function poolDeploy() {
   console.log('pool', pool);
   // a node can be a moment behind the receipt
   for (let i = 0; i < 5 && (await codeAt(pool)) === '0x'; i++) await new Promise((r) => setTimeout(r, 4000));
-  const got = [await poolGate(pool), BigInt(await call(pool, '0x' + SELECTOR.size)), lastAddress(await call(pool, '0x' + SELECTOR.curator))];
-  if (got[0] !== arg('gate').toLowerCase() || got[1] !== size || got[2] !== curator.toLowerCase()) throw new Error('the pool does not read back as asked: ' + got.join(' '));
+  const got = [await poolGate(pool), BigInt(await call(pool, '0x' + SELECTOR.size))];
+  if (got[0] !== arg('gate').toLowerCase() || got[1] !== size) throw new Error('the pool does not read back as asked: ' + got.join(' '));
+  if (open) {
+    const set = [];
+    for (let i = 0; i < makers.length; i++) set.push(lastAddress(await call(pool, encodeCall(SELECTOR.makers, [['uint', i]]))));
+    if (BigInt(await call(pool, '0x' + SELECTOR.makerCount)) !== BigInt(makers.length) || set.join() !== makers.join()
+      || BigInt(await call(pool, '0x' + SELECTOR.gateVkey)) !== vkey) throw new Error('the pool does not read back its makers and gate as asked');
+    console.log('makers', makers.join(' '));
+  } else if (lastAddress(await call(pool, '0x' + SELECTOR.curator)) !== curator.toLowerCase()) {
+    throw new Error('the pool does not read back its curator');
+  }
   const token = await poolToken(pool);
   if (lastAddress(await call(token, '0x' + SELECTOR.minter)) !== pool.toLowerCase() || BigInt(await call(token, '0x' + SELECTOR.decimals)) !== 18n) {
     throw new Error('the pool is not the minter of an 18 decimal token: ' + token);
@@ -209,12 +241,37 @@ const lockOf = async (gate, key) => parseLock(await call(gate, encodeCall(SELECT
 const keyArg = () => arg('output-key').replace(/^0x/, '').toLowerCase();
 const history = async (key) => chain.address(taprootAddress('tb', hexToBytes(key)));
 
+const seedArg = () => {
+  const s = arg('seed').replace(/^0x/, '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(s)) throw new Error('--seed is 32 bytes');
+  return s;
+};
+
+async function poolHeader() {
+  const header = returnedBytes(await call(arg('pool'), headerData(seedArg())));
+  const inputs = header.slice(2 * 112).match(/.{64}/g).map((le) => BigInt('0x' + reverseHex(le)).toString());
+  console.log('header', header);
+  console.log(JSON.stringify({ public_inputs: inputs }));
+}
+
+async function poolShare() {
+  const pool = arg('pool'), seed = seedArg();
+  const point = arg('point').replace(/^0x/, '').toLowerCase(), proof = arg('proof').replace(/^0x/, '').toLowerCase();
+  if (!/^0[23][0-9a-f]{64}$/.test(point) || !/^[0-9a-f]{128}$/.test(proof)) throw new Error('--point is 33 bytes, --proof 64');
+  // the pool would refuse a proof over any other header: check it here before paying gas
+  const header = returnedBytes(await call(pool, headerData(seed)));
+  if (!verifyShare(hexToBytes(header), { point: hexToBytes(point), proof: hexToBytes(proof) })) {
+    throw new Error("the proof is not by the point over this pool's header for that seed");
+  }
+  await send('share', pool, shareData({ seed, point, proof, uri: arg('uri'), outputKey: has('output-key') ? keyArg() : undefined }));
+}
+
 async function poolList() {
   const key = keyArg();
   // a lock that was ever paid may already be spoken for, or its key known
   const seen = await history(key);
   if (seen.chain_stats.funded_txo_count + seen.mempool_stats.funded_txo_count) throw new Error('that lock has been paid before: list only a new one');
-  await send('list', arg('pool'), listData(key));
+  await send('list', arg('pool'), has('seed') ? listSeedData(seedArg(), key) : listData(key));
 }
 
 async function poolDeposit() {
@@ -288,6 +345,8 @@ const commands = {
   burn: () => send('burn', arg('gate'), burnData(arg('output-key'), redeemKey())),
   'pool-deploy': poolDeploy,
   'pool-list': poolList,
+  'pool-header': poolHeader,
+  'pool-share': poolShare,
   'pool-book': () => send('book', arg('pool'), bookData(arg('output-key'))),
   'pool-deposit': poolDeposit,
   'pool-redeem': poolRedeem,

@@ -161,6 +161,35 @@ pub fn write_header(w: &mut impl Write, h: &Header) -> io::Result<()> {
     for x in &h.public { put(w, x)?; }
     Ok(())
 }
+
+/// `ceremony-phase2/STATEMENT.md`'s ciphertext id: SHA-256 of the header without its public inputs (the magic, the nine
+/// words and the seed), all fixed before any share is made
+pub fn ciphertext_id(h: &Header) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut s = Sha256::new();
+    s.update(MAGIC);
+    for x in h.words() { s.update((x as u64).to_le_bytes()); }
+    s.update(h.seed);
+    s.finalize().into()
+}
+
+/// SP1's field (KoalaBear): a nonce word at or above it is reduced by a release build and panics a debug one
+pub const KOALABEAR: u32 = (1 << 31) - (1 << 24) + 1;
+
+/// STATEMENT.md's proof nonce: the first 16 bytes of SHA-256("tacit-praxis-nonce-v1" ‖ ciphertext id) as four u32 words,
+/// each read big-endian, then reduced into SP1's field: the words a decryptor hands SP1 (`with_proof_nonce`)
+pub fn proof_nonce(h: &Header) -> [u32; 4] {
+    use sha2::{Digest, Sha256};
+    let d: [u8; 32] = Sha256::new().chain_update(b"tacit-praxis-nonce-v1").chain_update(ciphertext_id(h)).finalize().into();
+    std::array::from_fn(|i| u32::from_be_bytes(d[4 * i..4 * i + 4].try_into().unwrap()) % KOALABEAR)
+}
+
+/// the nonce as SP1's Groth16 takes it in its fifth public input: Σ w_i · 2^(31·(3−i))
+pub fn proof_nonce_input(words: [u32; 4]) -> Fr {
+    let mut n = num_bigint::BigUint::from(0u32);
+    for w in words { n = (n << 31u32) + num_bigint::BigUint::from(w % KOALABEAR); }
+    Fr::from(n)
+}
 fn get_u64(r: &mut impl Read) -> io::Result<u64> {
     let mut b = [0u8; 8];
     r.read_exact(&mut b)?;

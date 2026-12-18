@@ -1,0 +1,111 @@
+# Listing a Praxis lock without a curator
+
+Status: design, with a contract draft (`sol/src/PraxisPool.sol`). Nothing here is deployed. The gate program it
+names does not exist yet.
+
+## 1. Why the pool has a curator today
+
+txBTC is one token over many locks, so every holder is backed by every lock: one bad lock takes from all of them.
+`PraxisPool.list` is open to the curator alone, because the contract checks nothing about a lock. The curator vouches
+for four things:
+
+| # | What the curator vouches for | Can a contract or a proof check it? |
+|---|---|---|
+| 1 | The lock is new and used nowhere else, and its ciphertexts open for a burn at this pool and nothing else | **Yes**, all but the ciphertexts' correctness (row 4) |
+| 2 | Its key stays private until the listing is final | **Goes away** when row 3 holds: nobody knows the key |
+| 3 | Its makers forgot their shares | **No.** A deleted secret cannot be shown. The trust can be spread: §3 |
+| 4 | Its ciphertexts really open, to the shares' scalars | **No**, not at the ciphertexts' size today |
+
+## 2. What a lock fixes, and the problem with the statement
+
+A lock's header (`file::write_header`) is `"PXLOCK01" ‖ 9 u64 words ‖ seed ‖ 5 Fr`. The 9 words are the encoder's
+sizes and parameters. The 5 Fr are SP1 v6.1.0's Groth16 public inputs: program vkey, public-values digest, exit code,
+vk root, proof nonce. Every share is encrypted to "a valid proof exists for exactly these five inputs".
+
+So the public values are fixed when the lock is made. Two consequences:
+
+- **They cannot name the redeemer.** The burn comes later. If the gate program's public values only say "this lock
+  was burned", anyone who can prove the burn can decrypt the key and race the redeemer for the coins. The gate
+  program must take the redeem key as a **private** input and require a BIP-340 signature by it, so only the
+  redeemer can produce the proof.
+- **They cannot name the output key.** The output key comes from the shares, and the shares come after the header.
+  The digest names the **seed** instead, and the pool ties each seed to one output key at listing time.
+
+The statement follows `ceremony-phase2/STATEMENT.md` (v1), fixed before the ceremony closed. The gate commits the
+statement bytes
+
+    S = "tacit-praxis-statement-v1" ‖ u32 kind ‖ u32 len ‖ params        (integers little-endian)
+
+with kind 1 ("an Ethereum pool's burn", provisional until `praxis-gate` is published) and params
+`u64 chainid ‖ pool (20 bytes) ‖ seed (32 bytes)`, 60 bytes. The five inputs are
+`[gateVkey, sha256(S) with the top 3 bits cleared, 0, VK_ROOT, proofNonce(seed)]`:
+
+- **The nonce** is STATEMENT.md's: the first 16 bytes of `sha256("tacit-praxis-nonce-v1" ‖ ciphertext id)` as four
+  u32 words read big-endian, so a proof that leaks opens only the ciphertext it was made for. SP1 packs the words
+  into one input as `Σ (w mod p) · 2^(31·(3−i))`, p being its field (KoalaBear, 2³¹ − 2²⁴ + 1): a word at or above
+  p is reduced in a release build and panics in a debug one, so a decryptor passes the reduced words. About half of
+  all words are at or above p; the pool's test vector has one.
+- **The ciphertext id** is `sha256` of the header without its public inputs (magic, the nine words, the seed): the
+  header's "seed and parameters", fixed before any share is made. Every share of a lock has the same header, so one
+  proof opens them all.
+- **The key** is the ceremony's, not Succinct's: a proof made on Succinct's network never satisfies a lock. The last
+  step, the Groth16 wrap, is made with the ceremony's proving key on the decryptor's machine.
+
+**What the gate program must prove** is in `DESIGN-gate.md`. In short, from private inputs: a final Ethereum state,
+the pool's `redeemKeyOf[seed] = K` in it, and a signature by `K`. Without the signature, anyone could open a
+redeemed lock.
+
+**Locks made today.** The locks listed on Sepolia were made before any gate program, so no gate program is tied to
+them, as the pool's own comment says. None of them can move to an open-listed pool.
+
+## 3. The change
+
+**A maker set, fixed at deploy, instead of a curator.** The pool takes a list of maker accounts in its constructor
+and never changes it. A lock is listed only when **every** maker has put a share into it. A lock's key is the sum of
+the shares' scalars, so it stays unknown if any one maker forgot its share: 1-of-n honest, the model of the Praxis
+ceremony itself.
+
+**`share(seed, point, proof, uri)`**, by a maker, once per seed. The pool:
+- builds the header itself from the pinned words, the seed and the five inputs above, so a share for some other
+  statement, or for toy parameters, cannot be put in;
+- checks the BIP-340 proof of possession over `sha256("tacit-praxis/share/v1" ‖ header ‖ point)`, the challenge
+  `lock::Share::verify` uses, so no maker can pick its point to cancel the others';
+- stores the point, write-once.
+
+**`list(seed, outputKey)`**, by anyone, or inside the last maker's `share` when it passes the output key. The pool:
+- requires a share from every maker;
+- adds the points, lifts the sum to its even-y internal key and checks that its BIP-341 tweak (no script tree) is
+  `outputKey`;
+- refuses a seed listed before, and reserves `outputKey` on `PraxisLocks`, which refuses a reserved key.
+
+`book`, `deposit` and `redeem` do not change.
+
+## 4. What holders trust after the change
+
+- **One maker of every lock forgot its share** (row 3). Unchanged in kind, but spread over n makers instead of one
+  curator, and the set is public and fixed for the life of the pool.
+- **Every maker's ciphertext opens** (row 4). This is all n, not 1 of n: one bad ciphertext leaves a lock that cannot
+  open, and its coins are stuck. Nobody can steal with it. The curator could not check this either.
+- The gate program (§2), the encryption, the ceremony behind the statement and the header relay, as before.
+
+The deploy fixes: the maker set, the gate vkey, the 9 header words, the size. Anyone can read all of them once.
+
+## 5. Costs and open points
+
+- Every maker must be online for every lock, and each ciphertext is large.
+- One maker who stops sharing stops new locks. Existing locks are unaffected.
+- **Front-running the reservation** is closed by listing inside the last share: the output key is public only from
+  that transaction on. A last share sent without the key leaves the gap open: anyone could `PraxisLocks.reserve` the
+  key first, and the makers would start again from a new seed.
+- Gas, 3 makers: about 110k per share and 123k to list.
+- Tested (`sol/test/PraxisPool.t.sol`): shares and keys are made with Foundry's own secp256k1 (`vm.createWallet`),
+  not with the pool's code: wrong seed, gate, pool or key, a point whose scalar the sender lacks, a sum that is not
+  the key, a seed listed twice, a key reserved first, the header's byte layout.
+- Cross-checked in Rust (`tests/pool_header.rs`): the crate's `read_header` reads the pool's header and writes it
+  back byte for byte; its five inputs are the gate vkey, the digest of `S`, 0, `VK_ROOT` and the nonce computed by
+  `file::proof_nonce`; and a share signed by the crate's maker (`lock::sign_share`) over it is taken by the pool
+  (`test_a_share_made_in_rust`) and refused over another seed.
+- `tools/praxis-gate.mjs` speaks open listing (`pool-deploy --makers`, `pool-header`, `pool-share`, `pool-list --seed`),
+  run end to end on anvil: deploy, header, three shares with the last listing the lock. The curator's calls stay for
+  the pool deployed on Sepolia, which the signet page still uses.
+- Not done: the gate program (its checks after the light client are in `praxis/gate/core`); any deploy.

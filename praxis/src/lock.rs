@@ -66,18 +66,23 @@ impl Share {
     }
 }
 
+/// the share's point and its proof of possession over the header, as a pool checks it before taking the share
+pub fn sign_share(h: &Header, secret: &SecretKey, aux: &[u8; 32]) -> Share {
+    let mut point = [0u8; 33];
+    point.copy_from_slice(secret.public_key().to_encoded_point(true).as_bytes());
+    let scalar: [u8; 32] = secret.to_bytes().into();
+    let signer = SigningKey::from_bytes(&scalar).expect("a nonzero scalar");
+    let sig = signer.sign_prehash_with_aux_rand(&challenge(h, &point), aux).expect("signing");
+    Share { point, proof: sig.to_bytes() }
+}
+
 /// draw a share and encrypt it; the scalar and the encryption coins do not leave this function
 pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bn254>) {
     // from the operating system: whoever can guess these can open the lock
     let mut rng = StdRng::from_entropy();
     let secret = SecretKey::random(&mut rng);
-    let mut point = [0u8; 33];
-    point.copy_from_slice(secret.public_key().to_encoded_point(true).as_bytes());
     let scalar: [u8; 32] = secret.to_bytes().into();
-    let aux: [u8; 32] = rng.gen();
-    let signer = SigningKey::from_bytes(&scalar).expect("a nonzero scalar");
-    let sig = signer.sign_prehash_with_aux_rand(&challenge(h, &point), &aux).expect("signing");
-    let share = Share { point, proof: sig.to_bytes() };
+    let share = sign_share(h, &secret, &rng.gen());
 
     let q = Qap::setup_cosets(system);
     let ext = Ext::new(h.n, Fr::from(5u64));
