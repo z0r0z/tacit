@@ -1,4 +1,4 @@
-# Isolated test-only project for the round-three handoff specifications.
+# Isolated test-only project for the specification harnesses in this directory (see ../SYMBOLIC.md).
 # This file does not alter the production Foundry profile.
 [profile.default]
 src = "."

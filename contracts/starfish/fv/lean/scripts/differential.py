@@ -18,11 +18,14 @@ import shutil
 import subprocess
 import tempfile
 
+import lock as source_lock
+
 HERE = Path(__file__).resolve().parents[1]
 SOURCE = HERE.parents[1] / "block/src/lib.rs"
 U64 = 2**64 - 1
 SEED = 0x54414349545632
-REVIEWED_SHA256 = "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388"
+BLOCK_LIB = "contracts/starfish/block/src/lib.rs"
+REVIEWED_SHA256 = source_lock.tacit_sha256(BLOCK_LIB)
 NAMED_COST_CASES = {
     "funded_20_cost_13_refund_7": (0, 1000000, 500000, 20, 7, 0),
     "funded_exact_cost": (0, 1000000, 500000, 13, 7, 0),
@@ -113,7 +116,7 @@ def corpus() -> list[tuple[int, ...]]:
 def run() -> None:
     text = SOURCE.read_text()
     if hashlib.sha256(text.encode()).hexdigest() != REVIEWED_SHA256:
-        raise SystemExit("block source changed; review the pricing projection before changing its digest")
+        raise SystemExit("block source differs from the source lock; review the pricing projection, then run scripts/repin.py")
     model = rust_source(text)
     cases = corpus()
     wire = "".join(" ".join(map(str, c)) + "\n" for c in cases)
@@ -135,8 +138,8 @@ def run() -> None:
         if r != l:
             raise AssertionError(f"mismatch at case {index}: {cases[index]}, Rust={r}, Lean={l}")
     result = {
-        "source_commit": json.loads((HERE/"source-lock.json").read_text())["current_tacit"],
-        "source": "contracts/starfish/block/src/lib.rs",
+        "source_commit": source_lock.current_tacit(),
+        "source": BLOCK_LIB,
         "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "extracted_harness_sha256": hashlib.sha256(model.encode()).hexdigest(),
         "rustc": subprocess.check_output([rustc, "--version"], text=True).strip(),
