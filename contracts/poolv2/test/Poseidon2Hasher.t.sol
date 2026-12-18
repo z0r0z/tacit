@@ -3,7 +3,9 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {Poseidon2BLS} from "../src/Poseidon2BLS.sol";
+import {Poseidon2H2, Poseidon2H3, Poseidon2Climb} from "../src/Poseidon2Parts.sol";
 
 contract ChainHarness {
     /// 64 chained node hashes inline: the gas of one t = 3 permutation without call overhead.
@@ -27,7 +29,7 @@ contract Poseidon2HasherTest is Test {
     string json;
 
     function setUp() public {
-        hasher = new Poseidon2Hasher();
+        hasher = HasherStack.make();
         chain = new ChainHarness();
         json = vm.readFile("../../tests/vectors/pool-v2-poseidon2-bls.json");
     }
@@ -66,6 +68,46 @@ contract Poseidon2HasherTest is Test {
             cur = (index >> l) & 1 == 0 ? hasher.h2(0, cur, hasher.zero(l)) : hasher.h2(0, f[l - 1], cur);
         }
         assertEq(root, cur);
+    }
+
+    /// The work is split so that each piece fits one transaction on a chain that prices code by the byte (Sepolia today: about
+    /// 1,549 gas per byte, 16,777,216 gas per transaction, so about 10,700 bytes at most). Growth past it would stop a deploy there.
+    function test_everyPieceFitsOneRepricedTransaction() public view {
+        assertLt(address(hasher.PART_H2()).code.length, 10_700);
+        assertLt(address(hasher.PART_H3()).code.length, 10_700);
+        assertLt(address(hasher.PART_CLIMB()).code.length, 10_700);
+        assertLt(address(hasher).code.length, 10_700);
+    }
+
+    /// The address the pool holds forwards to the three parts and the parts' revert data comes back unchanged.
+    function test_theFacadeForwardsAndPassesErrorsThrough() public {
+        vm.expectRevert(Poseidon2Hasher.NotField.selector);
+        hasher.h2(R, 0, 0);
+        vm.expectRevert(Poseidon2Hasher.NotField.selector);
+        hasher.h3(0, 0, 0, R);
+        uint256[31] memory f;
+        vm.expectRevert(Poseidon2Hasher.NotField.selector);
+        hasher.insertPair(R, 0, 0, f);
+        vm.expectRevert(Poseidon2Hasher.BadIndex.selector);
+        hasher.insertPair(0, 0, 1, f);
+        vm.expectRevert(Poseidon2Hasher.BadIndex.selector);
+        hasher.insertPair(0, 0, 2 ** 32 - 2 + 2, f);
+        assertEq(hasher.R(), R);
+        assertEq(hasher.DEPTH(), 32);
+        assertEq(hasher.zero(0), 0);
+        assertEq(hasher.zero(1), Poseidon2BLS.zeros()[1]);
+    }
+
+    function test_theFacadeNeedsAllThreeParts() public {
+        Poseidon2H2 a = new Poseidon2H2();
+        Poseidon2H3 b = new Poseidon2H3();
+        Poseidon2Climb c = new Poseidon2Climb();
+        vm.expectRevert(Poseidon2Hasher.BadConfig.selector);
+        new Poseidon2Hasher(Poseidon2H2(address(0)), b, c);
+        vm.expectRevert(Poseidon2Hasher.BadConfig.selector);
+        new Poseidon2Hasher(a, Poseidon2H3(address(1)), c);
+        vm.expectRevert(Poseidon2Hasher.BadConfig.selector);
+        new Poseidon2Hasher(a, b, Poseidon2Climb(makeAddr("no code")));
     }
 
     function test_gasPerHashAndInsert() public {

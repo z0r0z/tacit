@@ -1,5 +1,5 @@
 // Pool v2's note model for the circuit tests and the contract fixtures: the wallet's own (dapp/pool-v2/model.js), plus
-// a deterministic memo stand-in that only fixtures use. Design: /Users/z/praxis-notes/designs/confidential-pool-v2.md §3-§5.
+// a deterministic memo stand-in that only fixtures use.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { MEMO_BYTES } from '../../dapp/pool-v2/model.js';
 

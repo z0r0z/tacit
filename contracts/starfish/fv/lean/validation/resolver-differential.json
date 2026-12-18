@@ -1,0 +1,13 @@
+{
+  "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "source_commit": "7b8ba2963f8388ffa4d563ad05360007eb374665",
+  "source_fragments": 63,
+  "harness_sha256": "ce38a1259bc041a6c4f2f56828ac7365f35724520714d9055c16834519fc4dbd",
+  "accepted_configurations": 50,
+  "rejected_configurations": 42,
+  "query_minima": 138,
+  "fold_floors": 547,
+  "lowest_returned_fold_floor": 111,
+  "mismatches": 0,
+  "scope": "Exact selected Rust bodies; default environment; field constants fixed; no full PCS build, Rust semantics proof, environment override or deployed artifact claim."
+}

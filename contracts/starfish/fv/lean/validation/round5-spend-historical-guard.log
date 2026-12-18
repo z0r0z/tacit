@@ -1,0 +1,3 @@
+RUN: python scripts/round4_spend_security.py
+Historical Round 4 reproducer requires its original source pin; use scripts/round5_spend_security.py for the 32-query source. Historical validation/round4-spend-* outputs were left unchanged.
+EXPECTED EXIT: 1

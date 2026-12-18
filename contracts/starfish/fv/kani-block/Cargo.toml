@@ -1,0 +1,14 @@
+[package]
+name = "tacitblocks-v2-fv-kani-block"
+version = "0.1.0"
+edition = "2021"
+description = "The block crate's sources with the Kani harnesses (fv/kani/block_props.rs) compiled in, kept out of the pinned guest crate"
+publish = false
+
+[dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["compress"] }
+
+[features]
+default = ["testing"]
+tree = []
+testing = ["tree"]

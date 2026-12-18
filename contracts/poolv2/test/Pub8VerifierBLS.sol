@@ -11,8 +11,11 @@ pragma solidity 0.8.39;
 ///         - a public input >= R (the G1MSM precompile takes any 32-byte scalar, so x and x + R would both verify);
 ///         - a point off the curve, outside its prime-order subgroup or not canonically encoded (the MSM and pairing
 ///           precompiles check every point; a failed precompile call is a false result).
-///         Each precompile call is given exactly its EIP-2537 price (MSM 69888, G1ADD 375, pairing 168100),
-///         because a failed call burns all the gas it was given.
+///         Each precompile call is given all the gas left (at most 63/64 of it), not a fixed allowance: a call given less than its
+///         price fails, which reads as an invalid proof, so a fixed allowance would freeze every exit for ever once a fork repriced a
+///         precompile past it, and this contract cannot be changed. (Prices today: MSM by its number of pairs, the inputs that are not 0,
+///         at most 69888; G1ADD 375; pairing 168100.) A call that succeeds uses its price and the rest comes
+///         back; one that fails burns what it was given, which only the sender of such a proof pays. Each output's size is checked too.
 contract Pub8VerifierBLS {
     /// The BLS12-381 scalar field.
     uint256 internal constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
@@ -28,15 +31,24 @@ contract Pub8VerifierBLS {
         for (uint256 i; i < 8; ++i) {
             if (pub[i] >= R) return false;
         }
-        assembly ("memory-safe") {
+        {
+            // A's y coordinate must be a canonical field element (below Q): the negation below is Q - y, and y = Q would read as
+            // 0, which turns the point (0, Q) into the encoding of infinity (0, 0).
+            uint256 yHi = uint256(bytes32(proof[64:96]));
+            uint256 yLo = uint256(bytes32(proof[96:128]));
+            if (yHi > Q_HI || (yHi == Q_HI && yLo >= Q_LO)) return false;
+        }
+        // Not marked memory-safe: the pairing input is built past the free memory pointer without moving it (scratch that is dead
+        // once the block returns), which is outside what the annotation promises.
+        assembly {
             let p := mload(0x40)
             // slot 0: -A, B
             calldatacopy(p, proof.offset, 64)
             {
                 let yHi := calldataload(add(proof.offset, 64))
                 let yLo := calldataload(add(proof.offset, 96))
-                // y' = Q - y over the two words; y = 0 or y >= Q gives a value that is not a canonical Fp encoding, which the
-                // pairing precompile refuses
+                // y' = Q - y over the two words (y < Q is checked above); y = 0 gives Q, which is not a canonical Fp encoding, and the
+                // pairing precompile refuses it
                 mstore(add(p, 96), sub(Q_LO, yLo))
                 mstore(add(p, 64), sub(sub(Q_HI, yHi), lt(Q_LO, yLo)))
             }
@@ -73,55 +85,146 @@ contract Pub8VerifierBLS {
             mstore(add(p, 1440), 0x7c067a7750283d4cef26ff8cdd7a6aaa43a6f305fe6f7e3a4bcf27ae36756798)
             mstore(add(p, 1472), 0x0000000000000000000000000000000007c6a17b86950f90921c96aea8e4067c)
             mstore(add(p, 1504), 0x658ccd4979e555aee02ad55b81d729debdf4884cee274bdb1c655aae1b12b32c)
-            // vk_x = IC[0] + sum pub[i] IC[i + 1]: one G1MSM over 8 points, then G1ADD
+            // vk_x = IC[0] + sum pub[i] IC[i + 1]: one G1MSM over the points whose input is not 0 (0 IC[i + 1] adds nothing, and the
+            // precompile is priced by its number of pairs), then G1ADD. With every input 0 the sum is the point at infinity (all zero bytes).
             let s := add(p, 1536)
-            mstore(add(s, 0), 0x0000000000000000000000000000000003ae5ae7fa77a2e2a5c9a0a64686f874)
-            mstore(add(s, 32), 0x7f81e7574bcbf943c6163a3986b08bf0bbc7cd9f80d1ad7d98d6e61fcb9531cc)
-            mstore(add(s, 64), 0x000000000000000000000000000000001509141bb3f3d177096ead7d78756533)
-            mstore(add(s, 96), 0x1119bd6d2133fb63df9b3cef8dbfa0338fbaceeb91ed3829958a5a050f9afb6c)
-            mstore(add(s, 128), calldataload(add(pub, 0)))
-            mstore(add(s, 160), 0x000000000000000000000000000000000484678965b12098e40a3e0460348bc7)
-            mstore(add(s, 192), 0xdffdad8fcfbcc11099e79b841c6ecbf17fa36d293b4a555e1daee586ff36a7ba)
-            mstore(add(s, 224), 0x00000000000000000000000000000000190b1126913cf56455bbdfb20b11c41b)
-            mstore(add(s, 256), 0xeced64ddeef86ca8a9ecfee8db03895e644327ea331270149a447c8751f5aa61)
-            mstore(add(s, 288), calldataload(add(pub, 32)))
-            mstore(add(s, 320), 0x00000000000000000000000000000000067c641338d0c17728d212e6d83379bb)
-            mstore(add(s, 352), 0x0bcedf9a4ec1ca971c4977ec597bb740881b610a5295a351a84af84e8df7a2cb)
-            mstore(add(s, 384), 0x000000000000000000000000000000000917a1eb829e6fc802bd93dc1f5e24f2)
-            mstore(add(s, 416), 0x5ae0a470946064461022f5969b427edf2e491600620ee762bfe3fb2e8be84d65)
-            mstore(add(s, 448), calldataload(add(pub, 64)))
-            mstore(add(s, 480), 0x00000000000000000000000000000000173fafe5b3bbeb3e5ee68a62a939f2cb)
-            mstore(add(s, 512), 0x3835063e7e6f5385ada9ff275015ab511da0c74b9608d95fb40a74c334883a13)
-            mstore(add(s, 544), 0x00000000000000000000000000000000189427dd0e61a152135ca7a12ead29f4)
-            mstore(add(s, 576), 0x10767db48cacea523a1dbb75e7e965c06d6c74002c381300872c08bef7de9cff)
-            mstore(add(s, 608), calldataload(add(pub, 96)))
-            mstore(add(s, 640), 0x00000000000000000000000000000000158691abf44d694314a6c8e65fa58965)
-            mstore(add(s, 672), 0x27d5ca88acd5350d00a92b29153650e328c5709839796b19f23f6ffee36628ad)
-            mstore(add(s, 704), 0x0000000000000000000000000000000019ea19774aa44baabace6547cca26dd2)
-            mstore(add(s, 736), 0xde361f9e8f95e04e99e6ab5a9391a69810f62437f56d93208da77143711fbda0)
-            mstore(add(s, 768), calldataload(add(pub, 128)))
-            mstore(add(s, 800), 0x000000000000000000000000000000000161b348f445966af4988690fa2a0555)
-            mstore(add(s, 832), 0x4f00671ea89eb91c51e4da3a9c9ffc493e683f289d570dc08cc09d8f01c5155b)
-            mstore(add(s, 864), 0x0000000000000000000000000000000012f4ea5a4bfbb670bff21be5a4323370)
-            mstore(add(s, 896), 0xc84533e8bc9c5246bb203cc03dcebb6390325a3badb4838b983065ab020406e6)
-            mstore(add(s, 928), calldataload(add(pub, 160)))
-            mstore(add(s, 960), 0x000000000000000000000000000000001916550734dfac3705c76f3da45e523e)
-            mstore(add(s, 992), 0x77734be124f958190839bb5633205e4bf81f58ffd468e07f04d7390f15d89f37)
-            mstore(add(s, 1024), 0x0000000000000000000000000000000001101bf430b278479ef7d98fd6e51a72)
-            mstore(add(s, 1056), 0xe5068f15591dd8ea4eecd0d174c1422046c6b52dedb1f9136ce776a0aeca9259)
-            mstore(add(s, 1088), calldataload(add(pub, 192)))
-            mstore(add(s, 1120), 0x0000000000000000000000000000000004b4bad9c6b3134052dee296f7b45018)
-            mstore(add(s, 1152), 0xc99480852616cf16ed527a334cd111a5a09432fd2b33f344091e49f1a7c73ca4)
-            mstore(add(s, 1184), 0x0000000000000000000000000000000004a8bda9d6b866408ea95a4481a2b5f6)
-            mstore(add(s, 1216), 0x2e031516b9b32f99b3e794cdf531ddc0a737dda784b9cd54d8ba048d5194e00d)
-            mstore(add(s, 1248), calldataload(add(pub, 224)))
-            let ok := staticcall(69888, 0x0c, s, 1280, s, 128)
+            let q := s
+            {
+                let x := calldataload(add(pub, 0))
+                if x {
+                    mstore(add(q, 0), 0x0000000000000000000000000000000003ae5ae7fa77a2e2a5c9a0a64686f874)
+                    mstore(add(q, 32), 0x7f81e7574bcbf943c6163a3986b08bf0bbc7cd9f80d1ad7d98d6e61fcb9531cc)
+                    mstore(add(q, 64), 0x000000000000000000000000000000001509141bb3f3d177096ead7d78756533)
+                    mstore(add(q, 96), 0x1119bd6d2133fb63df9b3cef8dbfa0338fbaceeb91ed3829958a5a050f9afb6c)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            {
+                let x := calldataload(add(pub, 32))
+                if x {
+                    mstore(add(q, 0), 0x000000000000000000000000000000000484678965b12098e40a3e0460348bc7)
+                    mstore(add(q, 32), 0xdffdad8fcfbcc11099e79b841c6ecbf17fa36d293b4a555e1daee586ff36a7ba)
+                    mstore(add(q, 64), 0x00000000000000000000000000000000190b1126913cf56455bbdfb20b11c41b)
+                    mstore(add(q, 96), 0xeced64ddeef86ca8a9ecfee8db03895e644327ea331270149a447c8751f5aa61)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            {
+                let x := calldataload(add(pub, 64))
+                if x {
+                    mstore(add(q, 0), 0x00000000000000000000000000000000067c641338d0c17728d212e6d83379bb)
+                    mstore(add(q, 32), 0x0bcedf9a4ec1ca971c4977ec597bb740881b610a5295a351a84af84e8df7a2cb)
+                    mstore(add(q, 64), 0x000000000000000000000000000000000917a1eb829e6fc802bd93dc1f5e24f2)
+                    mstore(add(q, 96), 0x5ae0a470946064461022f5969b427edf2e491600620ee762bfe3fb2e8be84d65)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            {
+                let x := calldataload(add(pub, 96))
+                if x {
+                    mstore(add(q, 0), 0x00000000000000000000000000000000173fafe5b3bbeb3e5ee68a62a939f2cb)
+                    mstore(add(q, 32), 0x3835063e7e6f5385ada9ff275015ab511da0c74b9608d95fb40a74c334883a13)
+                    mstore(add(q, 64), 0x00000000000000000000000000000000189427dd0e61a152135ca7a12ead29f4)
+                    mstore(add(q, 96), 0x10767db48cacea523a1dbb75e7e965c06d6c74002c381300872c08bef7de9cff)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            {
+                let x := calldataload(add(pub, 128))
+                if x {
+                    mstore(add(q, 0), 0x00000000000000000000000000000000158691abf44d694314a6c8e65fa58965)
+                    mstore(add(q, 32), 0x27d5ca88acd5350d00a92b29153650e328c5709839796b19f23f6ffee36628ad)
+                    mstore(add(q, 64), 0x0000000000000000000000000000000019ea19774aa44baabace6547cca26dd2)
+                    mstore(add(q, 96), 0xde361f9e8f95e04e99e6ab5a9391a69810f62437f56d93208da77143711fbda0)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            {
+                let x := calldataload(add(pub, 160))
+                if x {
+                    mstore(add(q, 0), 0x000000000000000000000000000000000161b348f445966af4988690fa2a0555)
+                    mstore(add(q, 32), 0x4f00671ea89eb91c51e4da3a9c9ffc493e683f289d570dc08cc09d8f01c5155b)
+                    mstore(add(q, 64), 0x0000000000000000000000000000000012f4ea5a4bfbb670bff21be5a4323370)
+                    mstore(add(q, 96), 0xc84533e8bc9c5246bb203cc03dcebb6390325a3badb4838b983065ab020406e6)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            {
+                let x := calldataload(add(pub, 192))
+                if x {
+                    mstore(add(q, 0), 0x000000000000000000000000000000001916550734dfac3705c76f3da45e523e)
+                    mstore(add(q, 32), 0x77734be124f958190839bb5633205e4bf81f58ffd468e07f04d7390f15d89f37)
+                    mstore(add(q, 64), 0x0000000000000000000000000000000001101bf430b278479ef7d98fd6e51a72)
+                    mstore(add(q, 96), 0xe5068f15591dd8ea4eecd0d174c1422046c6b52dedb1f9136ce776a0aeca9259)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            {
+                let x := calldataload(add(pub, 224))
+                if x {
+                    mstore(add(q, 0), 0x0000000000000000000000000000000004b4bad9c6b3134052dee296f7b45018)
+                    mstore(add(q, 32), 0xc99480852616cf16ed527a334cd111a5a09432fd2b33f344091e49f1a7c73ca4)
+                    mstore(add(q, 64), 0x0000000000000000000000000000000004a8bda9d6b866408ea95a4481a2b5f6)
+                    mstore(add(q, 96), 0x2e031516b9b32f99b3e794cdf531ddc0a737dda784b9cd54d8ba048d5194e00d)
+                    mstore(add(q, 128), x)
+                    q := add(q, 160)
+                }
+            }
+            let ok := 1
+            switch div(sub(q, s), 160)
+            case 0 {
+                mstore(s, 0)
+                mstore(add(s, 32), 0)
+                mstore(add(s, 64), 0)
+                mstore(add(s, 96), 0)
+            }
+            case 1 {
+                ok := staticcall(gas(), 0x0c, s, 160, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
+            case 2 {
+                ok := staticcall(gas(), 0x0c, s, 320, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
+            case 3 {
+                ok := staticcall(gas(), 0x0c, s, 480, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
+            case 4 {
+                ok := staticcall(gas(), 0x0c, s, 640, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
+            case 5 {
+                ok := staticcall(gas(), 0x0c, s, 800, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
+            case 6 {
+                ok := staticcall(gas(), 0x0c, s, 960, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
+            case 7 {
+                ok := staticcall(gas(), 0x0c, s, 1120, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
+            case 8 {
+                ok := staticcall(gas(), 0x0c, s, 1280, s, 128)
+                ok := and(ok, eq(returndatasize(), 128))
+            }
             mstore(add(s, 128), 0x0000000000000000000000000000000004bc7ac437181618c9d6b6024b9bd496)
             mstore(add(s, 160), 0x739c7d160b09495d8a7c6581d83ac6375f674fe123d1fc25b9dfb56a800e0181)
             mstore(add(s, 192), 0x000000000000000000000000000000000aeb81353b095fe642dafddb82cdb544)
             mstore(add(s, 224), 0x22988d8b467a29ec4116368b27f3fbdfb3502b85155de5cb94a3057499c89c45)
-            ok := and(ok, staticcall(375, 0x0b, s, 256, add(p, 768), 128))
-            ok := and(ok, staticcall(168100, 0x0f, p, 1536, s, 32))
+            ok := and(ok, staticcall(gas(), 0x0b, s, 256, add(p, 768), 128))
+            ok := and(ok, eq(returndatasize(), 128))
+            ok := and(ok, staticcall(gas(), 0x0f, p, 1536, s, 32))
+            ok := and(ok, eq(returndatasize(), 32))
             r := and(ok, eq(mload(s), 1))
         }
     }
