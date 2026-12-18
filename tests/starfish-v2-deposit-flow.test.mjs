@@ -254,6 +254,46 @@ for (const mode of ['quota', 'blocked', 'silent', 'corrupt']) {
   receipts = [{ status: 'landed', id: ID, height: 11 }];
   assert.deepEqual(await T.reconcilePending(boxWallet), []);
   assert.equal(sent.length, 0, 'the connected wallet sends nothing');
+
+  // Receive and Move now share the ETH box helper. A lost relay reply and a
+  // lost wallet reply must still take different paths on the next refresh.
+  const { completeEthBox } = await import('../dapp/starfish/wallet/box-complete.js');
+  const address = '0x' + '22'.repeat(20);
+  const ethBox = {
+    w: { completeBox: (...args) => T.completeBox(boxWallet, ...args) },
+    index: 0, address, held: 300_000n * 10n ** 10n,
+    quote: async () => ({ relay: '0x' + '33'.repeat(20), tip: 10n ** 10n }),
+  };
+  reset();
+  let submissions = 0;
+  await assert.rejects(completeEthBox({
+    ...ethBox, auto: true,
+    submit: async () => { submissions++; throw unknown; },
+  }), e => e === unknown);
+  const [relayRow] = T.pendingRead(SHORT);
+  assert.equal(relayRow.uncertain, undefined);
+  assert.equal(relayRow.reclaim.amount, '299999');
+  assert.equal(relayRow.reclaim.refund, address);
+  receipts = [{ status: 'missing' }];
+  await T.reconcilePending(boxWallet, { startup: true });
+  assert.equal(calls.filter(c => c === 'POST /spend').length, 2);
+  assert.equal(submissions, 1);
+  assert.equal(sent.length, 0);
+
+  reset(); phase = 'submit'; sendError = new Error('Failed to fetch');
+  const offline = { ...ethBox, quote: async () => { throw new Error('Relay offline'); } };
+  await assert.rejects(completeEthBox({ ...offline, auto: true }), /Relay offline/);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(T.pendingRead(SHORT), []);
+  await assert.rejects(completeEthBox({ ...offline, confirm: () => true }), /may have been sent/);
+  const [walletRow] = T.pendingRead(SHORT);
+  assert.equal(walletRow.uncertain, true);
+  assert.equal(walletRow.reclaim.amount, '300000');
+  assert.equal(walletRow.reclaim.refund, address);
+  receipts = [{ status: 'missing' }];
+  assert.deepEqual(await T.reconcilePending(boxWallet, { startup: true }), [walletRow]);
+  assert.equal(calls.filter(c => c === 'POST /spend').length, 1);
+  assert.equal(sent.length, 1);
 }
 
 // A DAI approval can lose its reply too. Nothing has been deposited, and the page says so in words.
