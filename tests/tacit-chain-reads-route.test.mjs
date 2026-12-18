@@ -198,7 +198,7 @@ await check('when the road is down a broadcast makes no direct retry (the person
   assert.ok(atWorker.includes('POST /chain/main/broadcast'));
 });
 
-await check('when the call to the API fails too the person is asked a second time, and a "yes" sends the signed transaction to the explorers the way the wallet did before the route; a "no" sends nothing', async () => {
+await check('when the call to the API fails too the person is asked a second time, and a "yes" sends the signed transaction to the explorers the way the wallet did before the route; a "no" skips the direct explorer fallback', async () => {
   reset();
   const { hex: HEX } = rawTx(5);
   const apiUrl = 'https://api.tacit.finance/chain/main/broadcast', asked = [];
