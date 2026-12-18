@@ -702,9 +702,9 @@ Poseidon2 and SHA-256 for the Merkle paths and the nullifier absence proof. Ther
 
 **The design intent.** The SP1 check is a *sidecar*, there to carry the system from known, tested cryptography to newer, more
 robust cryptography. SP1 with Groth16 over BN254 is the proven route (it is the path V1 runs today) and a bridge. The Ziren leg
-with the streaming WHIR verifier is the newer, hash-based route the system is moving to. The spec says the same in its own words:
-the SP1 leg "keeps v2 no weaker than the live chain while the hash leg is new", and "later, drop SP1 (7 days' notice) for a
-hash-only chain" (`docs/TACITBLOCKS-V2.md`, "The block verifiers" and "Rollout").
+with the streaming WHIR verifier is the newer, hash-based route the system is moving to. The contract is built for that move:
+the SP1 leg keeps a block no weaker than the proven route while the hash leg is new, and governance can drop it with 7 days'
+notice, which leaves a hash-only chain (below; `docs/TACITBLOCKS-V2.md`, "The block verifiers").
 
 **What the code does, exactly** (`TacitBlocksV2.sol`):
 
