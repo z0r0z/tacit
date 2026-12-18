@@ -157,8 +157,8 @@ every step checked before the next:
 - [ ] 4. `reclaim` every pending TAC deposit until `pendingIn(TAC_ASSET) == 0` (anyone may call it; it pays the deposit's refund address in old TAC).
 - [ ] 5. Pay every TAC credit in old TAC: call `withdraw(TAC_ASSET, to)` for each address that is credited (a payout `land` could not make). List the
   candidates from the `Published` logs since the deploy block, TAC entries only (asset 2): the addresses in each block's `exits` list (the exits' payees),
-  its `refunds` list (a refund address is credited only when its deposit paid more than its shares' cost), and its `migrationTotals` list (a move's
-  successor); `owed(TAC_ASSET, to)` is the amount for each. Read
+  its `refunds` list (a refund address is credited only when its deposit paid more than its shares' cost), and its `migrationTotals` list (the address
+  a move goes to); `owed(TAC_ASSET, to)` is the amount for each. Read
   `totalOwed(TAC_ASSET)` after the last one. It reads zero, or only what is owed to the addresses `withdraw` refuses (this contract, old TAC,
   `SWITCHED_TAC`, DAI and wstETH: such a credit stays with the chain and is switched with it); any other remainder means an address was
   missed. Exits can still land after step 2 (they take notes out of `inChain`, and a payout that fails becomes a credit), so run this step again right

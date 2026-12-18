@@ -57,8 +57,7 @@ were stated wrongly. The sections below say which, and what we checked in our ow
   grinding at half credit, 131.00 / 128.02. The pinned scoring function (`batching_credit_bits` in `crates/pcs/src/whir/jagged.rs`:
   the batching term's raw bits, floored, plus the exact grinding credit) puts the weakest component at 114.2 raw bits at 21
   stacking-height bits and 544 stripes, so **141.99** with the 28-bit grind credited in full (27.989) and **127.99** with it at
-  half credit; the earlier figures are superseded. The union over all components was not recomputed. Under no grinding credit the
-  batching row is 114.01 raw (8-column union), or 117.01 raw in the interleaved form of Jo26, which is a lead we have not checked.
+  half credit; the earlier figures are superseded. The union over all components was not recomputed.
   "Half credit for grinding" is an accounting convention, not a theorem.
 - **Where we are with no grinding credit.** In the pinned build (`9dad0989`, see `contracts/starfish/programs/pins.json`) every
   query phase and every folding step of the compact schedule is solved to at least **112 raw bits** with no grinding credit, which
