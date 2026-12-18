@@ -218,14 +218,16 @@ export function landingEstimateSeconds(quote, state, receipt) {
 
 // the status line of an accepted submission; its card says the same, with the time so far
 const WAITING = 'Accepted. Waiting for confirmation.';
-function acceptedTitle(progress) {
+function acceptedTiming(progress) {
   // a deposit's proof is accepted before its wallet prompt: its wait starts once it is sent
   const start = Number(progress.sentAt || progress.acceptedAt);
-  if (!Number.isFinite(start) || start <= 0) return 'Accepted, waiting to land';
+  if (!Number.isFinite(start) || start <= 0) return { title: 'Accepted, waiting to land', pastEstimate: false };
   const elapsed = Math.max(0, Date.now() - start) / 1000;
   const estimate = Number(progress.estimateSeconds || V2_DEFAULT_BLOCK_SECONDS);
   const waited = elapsed < 60 ? 'less than 1 min' : `${Math.floor(elapsed / 60)} min`;
-  return elapsed >= estimate ? `Taking longer than estimated · ${waited} so far` : `Accepted · ${waited} so far`;
+  const pastEstimate = elapsed >= estimate;
+  const title = pastEstimate ? `Accepted, waiting for a block · ${waited} so far` : `Accepted · ${waited} so far`;
+  return { title, pastEstimate };
 }
 
 function progressPercent(progress) {
@@ -289,8 +291,9 @@ function progressPanel(label, progress) {
     title = 'Waiting for your wallet';
     detail = 'Confirm the deposit in your wallet. Nothing moves until you do.';
   } else if (progress.stage === 'accepted') {
-    title = acceptedTitle(progress);
-    detail = 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
+    const timing = acceptedTiming(progress);
+    title = timing.title;
+    detail = (timing.pastEstimate ? 'Blocks land every 5 to 20 minutes and take the spends in line. Yours is in the queue and safe: you do not need to resend. ' : '') + 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {

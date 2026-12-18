@@ -38,7 +38,8 @@ try {
   for (const seconds of [299, 300, 630, 2700]) {
     Date.now = () => start + seconds * 1000;
     m.ui.render();
-    assert.equal(m.html().includes('Taking longer than estimated'), seconds >= 300);
+    assert.equal(m.html().includes('Accepted, waiting for a block'), seconds >= 300);
+    assert.equal(m.html().includes('you do not need to resend'), seconds >= 300);
     assert.ok(m.html().includes(`${Math.floor(seconds / 60)} min so far`));
     assert.doesNotMatch(m.html(), /landing in ~|aria-valuenow="94"/);
   }
@@ -47,6 +48,7 @@ try {
   card.acceptedAt = start - 360_000; card.sentAt = Date.now();
   m.ui.render();
   assert.match(m.html(), /Accepted · less than 1 min so far/);
+  assert.doesNotMatch(m.html(), /you do not need to resend/);
   delete card.sentAt; delete card.acceptedAt;
   m.ui.render();
   assert.match(m.html(), /Accepted, waiting to land/);
