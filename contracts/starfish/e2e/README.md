@@ -99,7 +99,13 @@ node that enforces the cap:
 | `step(1)` (rounds 1-4 and the closing) | 92,388 bytes | 5,558,835 | 11,218,381 | 5,933,832 |
 | total | 228,812 bytes | 19,441,127 | | 21,657,134 under EIP-7976 |
 
-This table is the earlier schedule. The latest measurement (Q6 compact proof with 30-round Poseidon2, `docs/V2-AUDIT-GUIDE.md`) is `begin` 11,641,140, `step(0)` 2,960,100, `step(1)` 5,350,041, 19,951,281 gas in all; it was not re-run from this README's fixtures.
+The deployed entry merges the first WHIR step into `begin` (`src/IZirenStream.sol`), so a block settles in `begin` plus the steps from index 1. Block 141, landed on mainnet by the house leader, cost:
+
+| Transaction | Calldata | Gas | Block |
+| --- | --- | --- | --- |
+| `begin`, `0x0193329c145108bb310f9caaf3687f28f850ec81fdb0ec591963437c14bccf03` | 127,428 bytes | 12,798,521 | 26,658,415 |
+| `step(1)`, `0x96b949751fcb28d9870072d1c0be82d2f56e81ec8d23cab9fa2e91771077372a` | 87,556 bytes | 5,134,250 | 26,658,431 |
+| `land`, `0x128696a6ad660bfe03f1d290d382606a348b136b8b45dce0973a61586d92a2fd` | 4,484 bytes | 471,062 | 26,658,447 |
 
 The 602-mutant suite gives the same verdict through the three transactions as through one (302 refused at `begin`, 84 at `step(0)`,
 216 at `step(1)`, the one unread field accepted by both and by Ziren's own verifier), and 34 attacks on the carried states and the
@@ -119,18 +125,14 @@ Three Ziren pins sit in this folder. Only the last is the one V2 launched with (
 The fork's Poseidon2 has 38 rounds (`RC_16_38` in `zkm-primitives`); main has `RC_16_30` and no `RC_16_38`.
 
 **The generator for `prove-ziren-rec-leg.sh`** (`OPSUCCINCT`, and `EXPORT_FIXTURE` built from it) is `z0r0z/OPSuccinct`, tag
-`starfish-beta` (the tree the beta prover runs; the older branch `tune-first-fold` is its ancestor). Its first commit, `874ae63`, is by its own message `f7fcb14` plus the Ziren-main port diffs, so `ziren-main-cargo.diff` and
-`ziren-main-port.diff` are not applied again. Its `Cargo.toml` still names the six `zkm-*` crates at ProjectZKM main `d991994c`, and since `b7cf99d`
-`crates/ziren-shrink-export/src/machine.rs` writes `zkm_primitives::RC_16_38`, which main does not have, so `export_fixture` does not
-compile as checked out on that old branch; the `starfish-beta` tag already points them at the fork commit. On the old branch, point the six dependencies at the fork commit first (the pin is `programs/pins.json` `ziren_zk.commit`):
+`starfish-beta` (commit `1e2856b8`), the tree the beta prover runs. Its first commit, `874ae63`, is by its own message `f7fcb14` plus the
+Ziren-main port diffs, so `ziren-main-cargo.diff` and `ziren-main-port.diff` are not applied again, and its `Cargo.toml` names the six
+`zkm-*` crates at the fork commit (`programs/pins.json` `ziren_zk.commit`). Build the exporter with `nightly-2026-09-17`:
 
-    sed -i 's#https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8"#https://github.com/z0r0z/Ziren.git", rev = "9dad0989406fb25943e8ffd2945a7abc8e5b321f"#' Cargo.toml
-    cargo build --release -p ziren-shrink-export --features machine --example export_fixture    # toolchain nightly-2026-09-17
+    cargo build --release -p ziren-shrink-export --features machine --example export_fixture
 
-Checked on 2026-12-12 from `tune-first-fold` at `49c8fdf9d`, the commit the deployed entry's build record names: with those six lines
-changed it builds in 1 m 47 s (`Cargo.lock` is rewritten for those packages) and `export_fixture` prints its usage; unchanged, the build
-stops with `machine.rs:299: cannot find value RC_16_38 in crate zkm_primitives`. Not checked here: that the machine it exports is the
-deployed verifier's (step 6 of the script checks that on every block).
+A rebuild from this tag produces entry build files byte-identical to the deployed entry's (`docs/REPRODUCE-BETA.md`, step 5). Step 6
+of `prove-ziren-rec-leg.sh` checks on every block that the machine it exports is the deployed verifier's.
 
 ## The leader's provers
 
@@ -168,12 +170,12 @@ tens of GB):
 
 ## A second leader: what to expect
 
-How a seat holder's leader fits beside the house leader, from reading the code (`TacitBlocksV2.land`, `TacitSeatsV2`, `starfish-leader/leader.mjs`, `dapp/starfish-v2.js`). None of it was run as a two-leader test.
+How a seat holder's leader fits beside the house leader, from reading the code (`TacitBlocksV2.land`, `TacitSeatsV2`, `starfish-leader/leader.mjs`, `dapp/starfish/wallet/starfish-v2.js`). None of it was run as a two-leader test.
 
-- **Where spends go.** The V2 wallet (`dapp/starfish-v2.js`) sends every spend to one node, `https://api.tacit.finance/v2`, a proxy (`server/v2-node.mjs`) in front of the house node. It does not read announced endpoints (`announce(url)` only emits an `Endpoint` event, and nothing on V2 reads it). A spend names no leader (its tip is shares, and the block's builder picks the address the tips go to), so any leader that holds a spend can include it. To give a second leader spends there are two ways, and the first covers every spend however it came (the wallet, the proxy, a script, the cover bot): the house leader's `PEER_NODES` (https origins on a DNS name, comma apart) makes it post each spend waiting in its node to those nodes too (`starfish-leader/mirror.mjs`, read from the node's mempool file every few seconds). The second is the proxy: it hands each spend the node accepted on to the nodes in `V2_PEER_NODES` (https origins on a DNS name, comma apart), after the caller has its answer. A peer that is down changes nothing, a spend the node refused is not handed on, and the proxy's secret is never sent to a peer. Both leaders then hold the spend, whichever leads the slot lands it, and the other drops it when the block lands. Neither the wallet nor the proxy is on `main` yet (they are in this branch), so no public page sends spends today.
+- **Where spends go.** The V2 wallet (`dapp/starfish/wallet/starfish-v2.js`) sends every spend to one node, `https://api.tacit.finance/v2-beta` (`V2_NODE_URL`), a proxy (`server/v2-node.mjs`) in front of the house node. It does not read announced endpoints (`announce(url)` only emits an `Endpoint` event, and nothing in the wallet, node, proxy or leader reads it). A spend names no leader (its tip is shares, and the block's builder picks the address the tips go to), so any leader that holds a spend can include it. To give a second leader spends there are two ways, and the first covers every spend however it came (the wallet, the proxy, a script, the cover bot): the house leader's `PEER_NODES` (https origins on a DNS name, comma apart) makes it post each spend waiting in its node to those nodes too (`starfish-leader/mirror.mjs`, read from the node's mempool file every few seconds). The second is the proxy: it hands each spend the node accepted on to the nodes in `V2_PEER_NODES` (https origins on a DNS name, comma apart), after the caller has its answer. A peer that is down changes nothing, a spend the node refused is not handed on, and the proxy's secret is never sent to a peer. Both leaders then hold the spend, whichever leads the slot lands it, and the other drops it when the block lands.
 - **A leader that takes no connection in can pull.** The house node (or any node) answers `GET /spends` with `{ spends: [ { payload, announce? } ] }` to a caller that holds `TACIT_NODE_PEER_TOKEN` (or the leader's own token), and to no one else; with the token unset the route answers 404. The peer token reads the waiting spends and nothing more (it builds and drops nothing). A leader that sets `PULL_NODE` (the other node's https origin) and `PULL_TOKEN` polls it outbound and hands what it finds to its own node, so it needs no public address (`starfish-leader/mirror.mjs`). Ids stay the leader's alone: the route returns spend bytes, not receipts.
-- **A slot that has no spends costs at most WINDOW.** In a slot, only the seat that leads may land, unless `WINDOW` (600 s) has passed with no block. The house waits in another leader's slot, then lands once the window is over.
+- **A slot that has no spends costs at most WINDOW.** In a slot, only the seat that leads may land, unless `WINDOW` (1,200 s) has passed with no block. The house waits in another leader's slot, then lands once the window is over.
 - **Endpoint form.** The v1 front accepts an https origin on a DNS name (no IP, no credentials, a path is dropped, at most 200 characters). The node answers with `Access-Control-Allow-Origin: *` and handles `OPTIONS`.
-- **Forced entries are shared.** Before an entry is `FORCE_DELAY + WINDOW` (4,200 s) old, only the slot's leader may land a block that reaches it. After that, anyone may, and a leader that sees a due entry builds at once, so two leaders can prove the same block: the first to land wins and the other's proof and settlement gas are lost. Leaders cannot see each other's work in progress, so a short delay does not prevent it.
+- **Forced entries are shared.** Before an entry is `FORCE_DELAY + WINDOW` (4,800 s) old, only the slot's leader may land a block that reaches it. After that (and past `openUntil()`, a day after the last block that passed entries over), anyone may, and a leader that sees a due entry builds at once, so two leaders can prove the same block: the first to land wins and the other's proof and settlement gas are lost. Leaders cannot see each other's work in progress, so a short delay does not prevent it.
 - **`FORCED_YIELD_SECS` (leader setting, default 0 = off).** A second leader that sets it (an hour is reasonable) leaves due entries to the house: with no spend of its own waiting and not leading, it builds only after nothing has landed for `WINDOW` plus that many seconds. The chain never waits on it, because after that time it builds as before.
 - `SUBSIDY_BUDGET_WEI=0` does not stop a leader building a block for a due forced entry (the budget limits blocks that do not pay for themselves, but a forced one is built regardless, unless the leader is paused or below `MIN_BALANCE_WEI`).
