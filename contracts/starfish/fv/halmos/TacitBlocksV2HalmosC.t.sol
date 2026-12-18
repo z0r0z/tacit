@@ -308,7 +308,9 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         assertTrue(_solvent(ETH), "solvent after reclaim");
         try chain.reclaim(ETH, shares, amount, body, refund) {
             assert(false);
-        } catch {}
+        } catch (bytes memory err) {
+            assertEq(bytes4(err), TacitBlocksV2.NotPending.selector, "a second reclaim: refused for another reason");
+        }
     }
 
     /// C1 over deposit, from any solvent books (ETH and DAI).
@@ -333,7 +335,13 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
 
     // ── C4: governance ──
 
-    /// C4: no address but GOVERNANCE may call a governance function.
+    /// A refusal by `err` is the governance refusal and no other: a call that failed for another reason would not show that the
+    /// access check is there (in this fixture `switchTac` and `retire` fail further on without it).
+    function _refusedAsNotGovernance(bytes memory err) internal pure {
+        assertEq(bytes4(err), TacitBlocksV2.NotGovernance.selector, "refused for another reason");
+    }
+
+    /// C4: no address but GOVERNANCE may call a governance function: each is refused `NotGovernance`.
     function check_governance_only(address caller, uint8 which, uint8 i, address next, uint256[4] calldata caps) public {
         vm.assume(caller != GOV);
         uint256 w = which % 5;
@@ -341,23 +349,33 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         if (w == 0) {
             try chain.scheduleDrop(i) {
                 assert(false);
-            } catch {}
+            } catch (bytes memory err) {
+                _refusedAsNotGovernance(err);
+            }
         } else if (w == 1) {
             try chain.cancelDrop() {
                 assert(false);
-            } catch {}
+            } catch (bytes memory err) {
+                _refusedAsNotGovernance(err);
+            }
         } else if (w == 2) {
             try chain.retire(next) {
                 assert(false);
-            } catch {}
+            } catch (bytes memory err) {
+                _refusedAsNotGovernance(err);
+            }
         } else if (w == 3) {
             try chain.switchTac() {
                 assert(false);
-            } catch {}
+            } catch (bytes memory err) {
+                _refusedAsNotGovernance(err);
+            }
         } else {
             try chain.setCaps(caps) {
                 assert(false);
-            } catch {}
+            } catch (bytes memory err) {
+                _refusedAsNotGovernance(err);
+            }
         }
     }
 
@@ -416,16 +434,22 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         }
     }
 
-    /// C11: no SP1 leg over a gateway (no VERIFIER_HASH) or with a zero program key.
+    /// C11: no SP1 leg over a gateway (no VERIFIER_HASH) or with a zero program key: refused `NotAVersionsVerifier` and `BadProgram`, and
+    /// by no other error (without its refusal a gateway's empty answer would still fail the leg's constructor, on the decoding).
     function check_sp1_leg_refuses_gateway(bytes32 pinned) public {
+        vm.assume(pinned != 0);
         address g = address(new FVSP1Gateway());
         try new SP1BlockVerifier(ISP1Verifier(g), pinned) {
             assert(false);
-        } catch {}
+        } catch (bytes memory err) {
+            assertEq(bytes4(err), SP1BlockVerifier.NotAVersionsVerifier.selector, "gateway: refused for another reason");
+        }
         address v = address(new FVSP1());
         try new SP1BlockVerifier(ISP1Verifier(v), bytes32(0)) {
             assert(false);
-        } catch {}
+        } catch (bytes memory err) {
+            assertEq(bytes4(err), SP1BlockVerifier.BadProgram.selector, "zero key: refused for another reason");
+        }
     }
 
     // ── C13: the freeze's deadline (`freeze(s, i)`, `_exodusDue`) ──
@@ -708,7 +732,8 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         assertEq(chain.successor(), plain);
     }
 
-    /// C8: `switchTac` refuses while a TAC deposit is pending, and once the chain has frozen.
+    /// C8: `switchTac` refuses while a TAC deposit is pending (`PendingTac`), and once the chain has frozen (`Frozen`): by those errors
+    /// and no other, since in this fixture the call fails further on whether or not these refusals are there.
     function check_switch_tac_refusals(uint256 pending, bool isFrozen) public {
         vm.assume(pending != 0 || isFrozen);
         vm.store(CHAIN, _map(S_PENDING_IN, TAC_ASSET), bytes32(pending));
@@ -716,6 +741,8 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         vm.prank(GOV);
         try chain.switchTac() {
             assert(false);
-        } catch {}
+        } catch (bytes memory err) {
+            assertEq(bytes4(err), pending != 0 ? TacitBlocksV2.PendingTac.selector : TacitBlocksV2.Frozen.selector, "refused for another reason");
+        }
     }
 }

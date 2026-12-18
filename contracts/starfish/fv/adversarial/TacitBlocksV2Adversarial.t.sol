@@ -1679,6 +1679,23 @@ contract TacitBlocksV2AdversarialTest is Test {
         assertEq(h.broken(), bytes32(0), h.why());
     }
 
+    /// C8: a switch waits until no TAC deposit is pending (M86). With a TAC deposit pending, governance's `switchTac` is refused; once
+    /// the deposit has gone back (after RECLAIM_AFTER) the same call switches. (The campaigns meet a switch with a TAC deposit pending
+    /// only by chance.)
+    function test_switch_tac_refuses_a_pending_tac_deposit() public {
+        h.deposit(0, 1, 1000, 1, 2);
+        assertEq(h.mPendingIn(1), 1000, "a TAC deposit is pending");
+        h.gov(4, 0, 1);
+        assertFalse(h.switched(), "no switch with a TAC deposit pending");
+        assertEq(h.broken(), bytes32(0), h.why());
+        h.warp(8 days);
+        h.reclaim(0, 0);
+        assertEq(h.mPendingIn(1), 0, "the deposit went back");
+        h.gov(4, 0, 1);
+        assertTrue(h.switched(), "the same call switches once none is pending");
+        assertEq(h.broken(), bytes32(0), h.why());
+    }
+
     /// `forceFeeNow` is the stated formula at any base fee: min(cap, max(floor, base fee x FEE_GAS rounded up to a value unit)),
     /// so never below the floor, never above the cap, always a whole value unit.
     function testFuzz_force_fee_formula(uint256 basefee) public {
