@@ -6,6 +6,7 @@ import Tacit.StripeBounds
 import Tacit.PrivateGeometry
 import Tacit.SettlementLiveness
 import Tacit.CurrentParameters
+import Tacit.CurveCertificates
 import Tacit.DKT26
 import Tacit.BlockControlFlow
 import Tacit.AuthenticatedOpening
@@ -28,9 +29,13 @@ import Tacit.MerkleRefinement
 import Tacit.Statement
 import Tacit.ContractRefinement
 import Tacit.SecurityBudget
-import Tacit.ResolverFixtures
 import Tacit.SecurityComposition
 import Tacit.Memo
 import Tacit.Obligations
+import Tacit.HouseTransfer
+import Tacit.ForcedQueue
+import Tacit.ForcedEscrow
+import Tacit.LandAdmission
+import Tacit.SeatsStakes
 
-/-! Entry point for the Tacit V2 round-five source-directed proof package. -/
+/-! Entry point for the Tacit V2 proof package. -/

@@ -1,23 +1,25 @@
-import Tacit.CurrentParameters
+import Tacit.CurveCertificates
 
 /-!
 # Stripe cardinality and conditional batching budgets
 
-This models the `area >> 21` cardinality used by the pinned jagged PCS.
-It checks a finite shape registry without supplying or assuming that the
-registry enumerates every native verifier shape. At Ziren 6a9a8f2 the
-recorded runtime cap check is only in the zk verifier; the other four
-numbers are sizing assumptions. A future source patch and enumeration
-must supply both coverage and authenticated round areas.
+This models the `area >> 21` cardinality used by the pinned jagged PCS and the
+cap check on it: a proof that `check_stripe_cap` (called by
+`verify_jagged_no_observe_with_profile`) or the `ZK_MAX_STRIPES` test of
+`verify_zk_whir_rounds` accepts has a stripe total within the profile's cap, so
+the cap bounds the degree of the batching curve. It checks a finite shape
+registry without supplying or assuming that the registry enumerates every native
+verifier shape; coverage of the native shapes and the authenticity of the
+committed round areas the verifier reads are premises of the registry results.
 
-The five batching certificates use separately justified finite curve
-interpolation counts. They establish arithmetic at the declared upper
-bound on challenge degree. They do not formalize DKT26, Rust execution,
-machine-integer overflow, shape enumeration, or a cryptographic experiment.
+The five batching legs of `Tacit.CurveCertificates` are evaluated at the cap's
+curve degree. They establish arithmetic at that upper bound on the challenge
+degree. They do not formalize DKT26, Rust execution, machine-integer overflow,
+shape enumeration, or a cryptographic experiment.
 -/
 
 namespace Tacit.StripeBounds
-open Tacit.DKT26
+open Tacit.DKT26 Tacit.CurveCertificates
 
 set_option maxRecDepth 100000
 set_option maxHeartbeats 0
@@ -85,28 +87,40 @@ theorem per_round_padding_changes_cardinality :
     totalStripes [paddedArea 1,paddedArea 1] = 2 ∧
     totalStripes [paddedArea (1+1)] = 1 := by decide
 
+/-- The profiles with their own cap: `core` also stands for the shrink
+profile, which has the same `CORE_MAX_STRIPES`, and `zk` for both zk profiles. -/
 inductive Profile where
   | core | compress | wrap | compact | zk
   deriving DecidableEq, Repr
 
 def profiles : List Profile := [.core,.compress,.wrap,.compact,.zk]
 
+/-- The stripe count each profile's batching term is charged at. -/
 def cap : Profile → Nat
-  | .core => 544
-  | .compress => 64
+  | .core => 688
+  | .compress => 128
   | .wrap => 24
   | .compact => 544
   | .zk => 544
 
-theorem declared_caps : profiles.map cap = [544,64,24,544,544] := by decide
+theorem declared_caps : profiles.map cap = [688,128,24,544,544] := by decide
 
-/-- A source inventory entry, not a theorem about compiled Rust. -/
+/-- A source inventory entry, not a theorem about compiled Rust: each profile has
+a check that rejects a stripe total past its cap (`check_stripe_cap` in
+`verify_jagged_no_observe_with_profile` for the jagged profiles, the
+`ZK_MAX_STRIPES` test in `verify_zk_whir_rounds` for the zk profile). -/
 def recordedRuntimeCheck : Profile → Bool
-  | .zk => true
-  | _ => false
+  | _ => true
 
 theorem recorded_runtime_inventory :
-    profiles.filter recordedRuntimeCheck = [.zk] := by decide
+    profiles.filter recordedRuntimeCheck = profiles := by decide
+
+/-- The verifier's check on the committed round areas: it accepts exactly when
+the stripe total is within the profile's cap. The native sum saturates at the
+machine maximum, which is far above every cap, so its comparison with a cap
+gives the same answer as this unbounded sum. -/
+def capCheck (p : Profile) (areas : List Nat) : Bool :=
+  decide (totalStripes areas ≤ cap p)
 
 structure Shape where
   name : String
@@ -178,59 +192,64 @@ theorem curve_degree_monotone (a b : Nat) (h : a ≤ b) :
   unfold curveDegree
   omega
 
-/-- The wrap profile was not a round-three curve-certificate row. -/
-def wrapBatch : CurveTerm :=
-  ⟨⟨"batch/wrap/21",524288,4194304,3,3,1730061,9,32,23,0,123⟩,492,120⟩
+instance : Inhabited BatchLeg :=
+  ⟨⟨⟨"", 0, 0, 0, 0, 0, 0⟩, none, none, ⟨0, 0, 0⟩⟩⟩
 
-/-- Concrete witnesses at each declared cap; compact is the source q6 profile. -/
-def batchAtCap : Profile → CurveTerm
-  | .core =>
-      ⟨⟨"batch/core/21",262144,524288,0,9,393216,13,60,543,0,123⟩,11504,116⟩
-  | .compress =>
-      ⟨⟨"batch/compress/21",524288,16777216,1,3,4448727,19,130,63,0,119⟩,1102,117⟩
-  | .wrap => wrapBatch
-  | .compact =>
-      ⟨⟨"batch/q6/21",262144,16777216,1,3,3145722,28,261,543,0,116⟩,14156,113⟩
-  | .zk =>
-      ⟨⟨"batch/private/21",132154,8388608,1,3,1579337,27,259,543,0,117⟩,14092,114⟩
+/-- Position of each profile's batching leg in `batchLegs`: `compact` is the q6
+leg and `zk` the private one. -/
+def legIndex : Profile → Nat
+  | .core => 0
+  | .compress => 1
+  | .wrap => 2
+  | .compact => 3
+  | .zk => 4
 
+def leg (p : Profile) : BatchLeg := batchLegs.getD (legIndex p) default
+
+theorem legs_are_the_profiles : profiles.map leg = batchLegs := by decide
+
+/-- Each leg's curve has the degree of its profile's cap. -/
 theorem cap_curves_use_cap_degree (p : Profile) :
-    (batchAtCap p).base.curve = curveDegree (cap p) := by cases p <;> decide
+    (leg p).code.curve = curveDegree (cap p) := by cases p <;> decide
 
-theorem cap_curves_have_interpolation_surplus (p : Profile) :
-    CurveGeometry (batchAtCap p) := by cases p <;> decide
+/-- Every candidate of every leg passes at its floor and fails one bit above. -/
+theorem cap_legs_exact (p : Profile) : (leg p).exact = true := by cases p <;> decide
 
-theorem cap_curve_floors : profiles.map (fun p => (batchAtCap p).floor) =
-    [116,117,120,113,114] := by decide
+theorem cap_charged_floors :
+    profiles.map (fun p => (leg p).charged) = [128, 116, 120, 114, 115] := by decide
 
-theorem cap_curve_floors_exact (p : Profile) :
-    curveCertificate (batchAtCap p) (batchAtCap p).floor = true ∧
-    curveCertificate (batchAtCap p) ((batchAtCap p).floor+1) = false := by
+/-- Every profile's charged batching floor is at least 112 raw bits. The core leg rests
+on the plain unique-decoding curve bound (128.52 raw bits); the compress, wrap, q6 and
+private legs rest on the finite interpolation certificate (116.94, 120.31, 114.21 and
+115.21 raw bits). -/
+theorem cap_charged_floors_reach_112 (p : Profile) : 112 ≤ (leg p).charged := by
   cases p <;> decide
-
-theorem cap_curves_clear_112 (p : Profile) :
-    curveCertificate (batchAtCap p) 112 = true := by cases p <;> decide
 
 /-- The arithmetic interface to a curve with degree at most the cap degree.
 The coding-theory interpretation of that degree bound stays external. -/
 def BatchBudget (profile : Profile) (areas : List Nat) : Prop :=
   totalStripes areas ≤ cap profile ∧
-  curveDegree (totalStripes areas) ≤ (batchAtCap profile).base.curve ∧
-  curveNumerator (batchAtCap profile) * 2^112 ≤
-    denominator (batchAtCap profile).base * SecurityBudget.fieldCard
+  curveDegree (totalStripes areas) ≤ (leg profile).code.curve ∧
+  (leg profile).exact = true ∧ 112 ≤ (leg profile).charged
 
 theorem cap_implies_batch_budget (p : Profile) (areas : List Nat)
     (h : totalStripes areas ≤ cap p) : BatchBudget p areas := by
-  refine ⟨h, ?_, curve_certificate_exact_bound _ 112 (cap_curves_clear_112 p)⟩
+  refine ⟨h, ?_, cap_legs_exact p, cap_charged_floors_reach_112 p⟩
   rw [cap_curves_use_cap_degree]
   exact curve_degree_monotone _ _ h
+
+/-- A proof the verifier's cap check accepts has the conditional batching
+budget. -/
+theorem cap_check_batch_budget (p : Profile) (areas : List Nat)
+    (h : capCheck p areas = true) : BatchBudget p areas :=
+  cap_implies_batch_budget p areas (of_decide_eq_true h)
 
 theorem covered_shape_batch_budget (registry : List Shape) (p : Profile)
     (areas : List Nat) (hc : registryCertificate registry = true)
     (covered : Covered registry p areas) : BatchBudget p areas :=
   cap_implies_batch_budget p areas (covered_shape_cap registry p areas hc covered)
 
-/-- The modeled guard itself is sufficient; an absent native guard is not. -/
+/-- A shape accepted by the modeled guard has the conditional batching budget. -/
 theorem accepted_shape_batch_budget (s : Shape)
     (h : shapeCertificate s = true) : BatchBudget s.profile s.areas :=
   cap_implies_batch_budget s.profile s.areas (accepted_shape_cap s h)
