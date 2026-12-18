@@ -376,8 +376,8 @@ footer a:hover { color: var(--ink); }
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=570347e7">
-<link rel="modulepreload" href="/starfish/tracker-config.js?cb=6e1f25e9">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=e3dcb68d">
+<link rel="modulepreload" href="/starfish/tracker-config.js?cb=9d18f045">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
 <!-- preload:end -->
@@ -455,16 +455,16 @@ footer a:hover { color: var(--ink); }
       <dl><div><dt>Block proof</dt><dd>hash-based STARK</dd></div><div><dt>Memo keys</dt><dd>ML-KEM-768 and secp256k1</dd></div><div><dt>Memo size</dt><dd>1,152 bytes, whatever it carries</dd></div></dl></div></article>
     <article class="part" data-chapter="1"><div class="part-in"><h2>Two independent proofs</h2><p>SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands. A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one.</p>
       <dl><div><dt>Proofs per block</dt><dd>2, both required</dd></div><div><dt>First</dt><dd>Ziren, hash-based</dd></div><div><dt>Second</dt><dd>SP1</dd></div></dl></div></article>
-    <article class="part" data-chapter="2"><div class="part-in"><h2>Four assets, one yield</h2><p>ETH, TAC, DAI and wstETH each have their own share pool, backed by the assets deposited, with no lending layer. Every spend's base fee and every exit fee stay in the pool, so each share is worth more after every block.</p>
-      <dl><div><dt>Exit fee</dt><dd>10 bps, kept by the pool</dd></div><div><dt>Base spend fee</dt><dd>0.01 TAC, 0.02 DAI, 0.00001 ETH or wstETH</dd></div><div><dt>Above the base</dt><dd>a tip for the leader</dd></div></dl></div></article>
-    <article class="part" data-chapter="3"><div class="part-in"><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum and every block must take it in order. If a chain ever stops, anyone can open the exodus and each note withdraws on its own.</p>
-      <dl><div><dt>Exit</dt><dd>in any block, less 10 bps</dd></div><div><dt>Forced spend</dt><dd>due 1 hour after posting</dd></div><div><dt>Deposit reclaim</dt><dd>after 7 days</dd></div><div><dt>Exodus</dt><dd>after 30 days overdue</dd></div></dl></div></article>
+    <article class="part" data-chapter="2"><div class="part-in"><h2>Four assets, one yield</h2><p>ETH, TAC, DAI and wstETH each have their own share pool, backed by the assets deposited, with no lending layer. Every spend's base fee and every exit fee stay in the pool, so each share is worth more as the chain is used.</p>
+      <dl><div><dt>Exit fee</dt><dd>10 bps, kept by the pool</dd></div><div><dt>Base spend fee</dt><dd>0.01 TAC, 0.02 DAI, 0.00001 ETH or wstETH</dd></div><div><dt>Above the base</dt><dd>a tip, to the address the leader names</dd></div></dl></div></article>
+    <article class="part" data-chapter="3"><div class="part-in"><h2>Your exit is yours</h2><p>Post an exit straight to Ethereum with an ETH escrow for the leader, and once it is due blocks must take it in order, unless nothing has landed for a week. If a chain ever stops, anyone can open the exodus and each note withdraws on its own.</p>
+      <dl><div><dt>Exit</dt><dd>in any block, less 10 bps</dd></div><div><dt>Forced spend</dt><dd>due 1 hour after posting</dd></div><div><dt>Deposit reclaim</dt><dd>after 7 days</dd></div><div><dt>Exodus</dt><dd>30 days overdue at the earliest</dd></div></dl></div></article>
     <article class="part" data-chapter="4"><div class="part-in"><h2>Who lands a block</h2><p>The beta has one leader in turn. It has the first say after every landing, never the only one: once its window passes, anyone may land the next block. Every landing needs both proofs.</p>
-      <dl><div><dt>Open to anyone</dt><dd>after the window, or for an overdue spend</dd></div><div><dt>Leader window</dt><dd>20 minutes after each landing</dd></div><div><dt>Gas per block</dt><dd>20.5M to 20.7M, paid by the leader</dd></div></dl></div></article>
+      <dl><div><dt>Open to anyone</dt><dd>after the window, or for an overdue spend</dd></div><div><dt>Leader window</dt><dd>20 minutes after each landing</dd></div><div><dt>Gas per block</dt><dd>18.4M to 19.0M, paid by the leader</dd></div></dl></div></article>
     <article class="part" data-chapter="5"><div class="part-in"><h2>Regenerative by design</h2><p>A chain can retire to a successor with new cryptography, the way a starfish regrows an arm. Notes move across in one private spend, exits stay open, and history stays on Ethereum.</p>
       <dl><div><dt>Retirement</dt><dd>once, to a successor</dd></div><div><dt>Dropping a proof</dt><dd>7 days' notice; one always stays</dd></div><div><dt>Upgrade path</dt><dd>none, and no owner</dd></div></dl></div></article>
-    <article class="part" data-chapter="6"><div class="part-in"><h2>Every spend pays the pool</h2><p>Each spend leaves its base fee in the pool, and each exit leaves 10 bps. The pool grows while the number of shares stays the same, so every share is worth more after every block. Nothing is lent out: the yield comes only from people using the chain.</p>
-      <dl><div><dt>Base spend fee</dt><dd>stays in the pool</dd></div><div><dt>Exit fee</dt><dd>10 bps, stays in the pool</dd></div><div><dt>Above the base</dt><dd>a tip for the leader</dd></div></dl></div></article>
+    <article class="part" data-chapter="6"><div class="part-in"><h2>Every spend pays the pool</h2><p>Each spend leaves its base fee in the pool, and each exit leaves 10 bps. A fee's shares end while the pool keeps their worth, so every share is worth more as the chain is used. Nothing is lent out: the yield comes only from people using the chain.</p>
+      <dl><div><dt>Base spend fee</dt><dd>stays in the pool</dd></div><div><dt>Exit fee</dt><dd>10 bps, stays in the pool</dd></div><div><dt>Above the base</dt><dd>a tip, to the address the leader names</dd></div></dl></div></article>
   </div>
 </div>
 </section>
@@ -546,8 +546,8 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/?alpha#sf-tracker">Alpha stats</a>
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=570347e7"></script>
-<script type="module" src="/starfish/card.js?cb=6c2dda53"></script>
+<script type="module" src="/starfish/tracker.js?cb=e3dcb68d"></script>
+<script type="module" src="/starfish/card.js?cb=10dd5030"></script>
 <script type="module" src="/starfish/glyphs.js?cb=f4a17596"></script>
 </body>
 </html>

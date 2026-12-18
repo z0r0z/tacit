@@ -248,7 +248,7 @@ function forceButtons(progress) {
   if (!progress?.payload) return '';
   const reclaim = progress.kind === 'deposit' && progress.reclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Reclaim my deposit</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
-  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas, and the spend is then public and linked to your address.</small>`;
+  return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
 }
 
 export const UNCERTAIN_DEPOSIT = 'Your deposit may have been sent. Check your wallet activity before depositing again.';
