@@ -1,0 +1,25 @@
+{
+  "stuckSell": {
+    "floorSatsPerTac": 1000,
+    "startSatsPerTac": 1800,
+    "undercutBps": 0,
+    "stepBps": 300,
+    "stepSecs": 21600,
+    "expirySecs": 604800,
+    "classes": ["shielded-pool exit", "too long"],
+    "minNoteTac": "1",
+    "minRefTac": "10",
+    "maxListedTac": "5000",
+    "maxOfferedPerDayTac": "2000",
+    "buy": {
+      "enabled": false,
+      "ceilingSatsPerTac": 1700,
+      "minTac": "10",
+      "maxPerBuySats": 500000,
+      "maxPerDaySats": 2000000,
+      "feeReserveSats": 15000,
+      "maxHops": 200,
+      "minExpirySecs": 600
+    }
+  }
+}
