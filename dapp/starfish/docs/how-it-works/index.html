@@ -232,7 +232,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <div><dt>Runs on</dt><dd>Ethereum mainnet<small>live in beta</small></dd></div>
         <div><dt>Assets</dt><dd>ETH, TAC, DAI, wstETH<small>one pool each</small></dd></div>
         <div><dt>Proofs per block</dt><dd>Two, both required<small>one of them hash-based</small></dd></div>
-        <div><dt>Admin keys over funds</dt><dd>None<small>no owner, no upgrade path</small></dd></div>
+        <div><dt>Admin keys over funds</dt><dd>Only a TAC switch<small>once; no owner, no upgrade path</small></dd></div>
       </dl>
     </div>
 
@@ -292,9 +292,9 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <h2 id="h-out">You can always get your money out.</h2>
           <ol class="flow">
             <li><h3>Usually</h3><p>Press Withdraw. It goes out in an upcoming block.</p></li>
-            <li><h3>If you're being ignored</h3><p>After an hour the wallet lets you send the withdrawal to the contract yourself. You pay the gas and it's public. After a waiting period, blocks have to include it, and anyone can build one.</p></li>
+            <li><h3>If you're being ignored</h3><p>After an hour the wallet lets you send the withdrawal to the contract yourself. You pay the gas and an ETH escrow (at least 0.001 ETH, paid to whoever lands the block that includes it), and it's public. An hour after you post it, blocks have to include it in order (unless nothing has landed for a week), and 20 minutes after that anyone can build one.</p></li>
             <li><h3>If a deposit is stuck</h3><p>If no block picks it up, reclaim it from the contract after 7 days.</p></li>
-            <li><h3>If the chain stops</h3><p>Once a request posted to the contract is 30 days overdue, anyone can freeze the chain. Every note can then be withdrawn on its own, with no proofs needed.</p></li>
+            <li><h3>If the chain stops</h3><p>If no block lands for 8 days and a request posted to the contract has gone unserved for 30 days past its due time, anyone can freeze the chain. Every note can then be withdrawn on its own, with no proofs needed.</p></li>
           </ol>
         </section>
 
