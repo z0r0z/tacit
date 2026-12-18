@@ -16,14 +16,12 @@ const CSS = `
 .sfg .sfg-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .sfg .sfg-row > * { min-width: 0; }
 .sfg label { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
-.sfg input[type="text"], .sfg input:not([type]), .sfg select { width: 100%; min-width: 0; padding: 8px 0 4px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--hair-2); border-radius: 0; outline: none; text-overflow: ellipsis; }
-.sfg select { padding: 8px 4px 4px 0; cursor: pointer; }
-.sfg input.sfg-amt { font-size: 26px; }
-.sfg input:focus-visible, .sfg select:focus-visible { border-bottom-color: var(--kem); }
+.sfg input[type="text"]:not(.amt), .sfg input:not([type]):not(.amt) { width: 100%; min-width: 0; padding: 8px 0 4px; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--hair-2); border-radius: 0; outline: none; text-overflow: ellipsis; }
+.sfg input:not(.amt):focus-visible { border-bottom-color: var(--kem); }
 .sfg input[readonly] { font-size: 12.5px; color: var(--ink); }
 .sfg input.sfg-pin { font: 500 20px/1.2 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
-.sfg button { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px; font: inherit; font-size: 13px; line-height: 1.3; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 14px; cursor: pointer; text-align: center; transition: border-color .2s ease, opacity .2s ease; }
-.sfg button:hover:not(:disabled), .sfg button:focus-visible { border-color: var(--kem); }
+.sfg button:not(.sfc-coin, [role="option"], .sfg-max) { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px; font: inherit; font-size: 13px; line-height: 1.3; color: var(--ink); background: none; border: 1px solid var(--hair-2); border-radius: 14px; cursor: pointer; text-align: center; transition: border-color .2s ease, opacity .2s ease; }
+.sfg button:not(.sfc-coin, [role="option"], .sfg-max):hover:not(:disabled), .sfg button:not(.sfc-coin, [role="option"], .sfg-max):focus-visible { border-color: var(--kem); }
 .sfg button:disabled { opacity: .5; cursor: default; }
 .sfg button.sfg-go { width: 100%; min-height: 54px; font: 500 15px/1.3 var(--mono); color: var(--card); background: var(--ink); border-color: var(--ink); border-radius: 16px; }
 .sfg button.sfg-go:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); }
@@ -95,6 +93,54 @@ export function claimQuote({ have, send, fee, asset, partial = false, exit = fal
 
 /// Draws the sender's panel into `root`. env: { wallet(), root(), factory, ready(), connect(), fee(assetId), balances(), lock(on), cheer(el), plain(e), origin, leave(), asset?, amount? }.
 /// Called again it only refreshes what changes (balance, fee, connection): what the reader is typing stays.
+// ───────────── the token dropdown: the card's own (icon, symbol, chevron, a menu of the tokens) with its keys ─────────────
+// It wears the card's classes (sfc-pick, sfc-coin, sfc-menu), so it looks and moves like the one above it in the light and the dark. The options carry data-gift-asset, not
+// data-asset: the card listens to every click inside it for data-asset, data-pct and data-tab, and a gift panel must not press those.
+const SUB = { eth: 'Ether', tac: 'Tacit', dai: 'Dai', wsteth: 'Lido staked ETH' };
+const SVG = 'http://www.w3.org/2000/svg';
+const icon = (key) => { const s = document.createElementNS(SVG, 'svg'), u = document.createElementNS(SVG, 'use'); s.setAttribute('aria-hidden', 'true'); u.setAttribute('href', `#tk-${key}`); s.append(u); return s; };
+function tokenPick({ get, set }) {
+  const now = () => assetOf(get());
+  const ico = icon(now().key), sym = el('b', {});
+  const coin = el('button', { type: 'button', class: 'sfc-coin', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' }, ico, el('span', { class: 'vh' }, 'Token: '), sym, el('i', { 'aria-hidden': 'true' }));
+  const opts = V2_ASSETS.map((a) => el('button', { type: 'button', role: 'option', tabindex: '-1', 'data-gift-asset': a.key, 'aria-selected': 'false' }, icon(a.key), el('span', {}, el('b', {}, a.symbol), el('small', {}, SUB[a.key] || a.name))));
+  const menu = el('div', { class: 'sfc-menu', role: 'listbox', 'aria-label': 'Token', hidden: true }, ...opts);
+  const node = el('div', { class: 'sfc-pick' }, coin, menu);
+  const show = (on) => { menu.hidden = !on; coin.setAttribute('aria-expanded', String(on)); if (on) opts[Math.max(0, V2_ASSETS.findIndex((a) => a.id === get()))].focus({ preventScroll: true }); };
+  coin.addEventListener('click', () => show(menu.hidden));
+  coin.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); show(true); } });
+  menu.addEventListener('click', (e) => {
+    const o = e.target.closest('[role="option"]');
+    if (!o) return;
+    show(false);
+    set(V2_ASSETS.find((a) => a.key === o.dataset.giftAsset).id);
+    if (e.detail) document.activeElement?.blur?.(); else coin.focus({ preventScroll: true });
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Tab') { show(false); return; }
+    if (e.key === 'Escape') { e.preventDefault(); show(false); coin.focus(); return; }
+    const i = opts.indexOf(document.activeElement), n = opts.length;
+    let to = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to == null && e.key.length === 1 && e.key !== ' ') to = opts.findIndex((o) => o.dataset.giftAsset.startsWith(e.key.toLowerCase()));
+    if (to == null || to < 0) return;
+    e.preventDefault(); opts[to].focus();
+  });
+  // a tap outside closes it; the listener goes when the panel does
+  const away = (e) => { if (!node.isConnected) { document.removeEventListener('pointerdown', away); return; } if (!menu.hidden && !node.contains(e.target)) show(false); };
+  document.addEventListener('pointerdown', away);
+  const paint = (busy) => {
+    const a = now();
+    ico.firstChild.setAttribute('href', `#tk-${a.key}`);
+    sym.textContent = a.symbol;
+    for (const o of opts) o.setAttribute('aria-selected', String(o.dataset.giftAsset === a.key));
+    coin.disabled = !!busy;
+    if (busy) show(false);
+  };
+  paint(false);
+  return { node, paint };
+}
+
 export function mountMakeGift(root, env) {
   let m = mounted.get(root);
   if (m) { m.env = env; m.sync(); return m; }
@@ -105,11 +151,11 @@ export function mountMakeGift(root, env) {
   const say = (text, bad = false) => { S.msg = text || ''; S.bad = bad; paintSay(); };
 
   const back = el('button', { type: 'button', class: 'sfg-link', onclick: () => { if (!S.busy) m.env.leave?.(); } }, '← Back to send');
-  const assetSel = el('select', { 'aria-label': 'Token', onchange: () => { S.asset = Number(assetSel.value); sync(); } }, ...V2_ASSETS.map((a) => el('option', { value: String(a.id) }, a.symbol)));
-  assetSel.value = String(S.asset);
-  const amt = el('input', { class: 'sfg-amt', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', 'aria-label': 'Gift amount', value: S.text, oninput: () => { S.text = amt.value; sync(); } });
+  const tokens = tokenPick({ get: () => S.asset, set: (id) => { if (!S.busy) { S.asset = id; sync(); } } });
+  const amt = el('input', { class: 'amt sfg-amt', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', 'aria-label': 'Gift amount', value: S.text, oninput: () => { S.text = amt.value; sync(); } });
   const avail = el('span', {});
-  const maxBtn = el('button', { type: 'button', class: 'sfg-link', onclick: () => { const m2 = maxUnits(); if (m2 != null) { S.text = formatValue(m2, 8); amt.value = S.text; sync(); } } }, 'Max');
+  const maxBtn = el('button', { type: 'button', class: 'sfg-max', onclick: () => { const m2 = maxUnits(); if (m2 != null) { S.text = formatValue(m2, 8); amt.value = S.text; sync(); } } }, 'Max');
+  const pctRow = el('div', { class: 'sfc-pct' }, avail, el('span', { class: 'sfc-pcts' }, maxBtn));
   const pinBox = el('input', { type: 'checkbox', checked: true, onchange: () => { S.pinned = pinBox.checked; sync(); } });
   const quoteP = el('p', { class: 'sfg-quote', 'aria-live': 'polite' });
   const go = el('button', { type: 'button', class: 'sfg-go', onclick: () => create() }, 'Connect wallet');
@@ -126,9 +172,10 @@ export function mountMakeGift(root, env) {
     back,
     el('h3', {}, 'Send a gift link'),
     el('p', {}, 'For someone with no Starfish wallet yet. You get a link, and whoever opens it can move the gift to a wallet or an Ethereum address of their own. Sending and claiming are both ordinary private payments.'),
-    el('div', { class: 'sfg-tile' },
-      el('label', {}, 'Gift', el('span', { class: 'sfg-row' }, amt, assetSel)),
-      el('span', { class: 'sfg-row', style: 'justify-content:space-between;font-size:12px;color:var(--mute)' }, avail, maxBtn)),
+    el('div', { class: 'sfc-tile' },
+      el('span', { class: 'sfc-fh' }, 'Gift'),
+      el('div', { class: 'sfc-fm' }, el('span', { class: 'sfc-amtbox' }, amt), tokens.node),
+      pctRow),
     el('label', { class: 'sfg-check' }, pinBox, el('span', {}, 'Ask for a PIN', el('small', {}, 'Recommended. You get an 8-character PIN to tell them another way, so the link alone opens nothing.'))),
     quoteP,
     go,
@@ -139,7 +186,8 @@ export function mountMakeGift(root, env) {
 
   const unitsOf = () => { try { return S.text.trim() ? parseUnits(S.text, VALUE_DECIMALS) : null; } catch { return null; } };
   const feeNow = () => m.env.fee(S.asset);
-  const balanceNow = () => { const b = m.env.balances?.(); return b && b[S.asset] != null ? BigInt(b[S.asset]) : null; };
+  // null while the balances are still being read; once they are, a token the wallet holds none of is 0 (the map lists only what is held)
+  const balanceNow = () => { const b = m.env.balances?.(); return !b ? null : b[S.asset] != null ? BigInt(b[S.asset]) : 0n; };
   const maxUnits = () => { const b = balanceNow(), f = feeNow(); if (b == null || f == null) return null; return b > f ? b - f : 0n; };
   const problem = () => {
     const a = assetOf(S.asset), u = unitsOf(), f = feeNow(), b = balanceNow();
@@ -176,11 +224,13 @@ export function mountMakeGift(root, env) {
   }
   function sync() {
     const w = m.env.wallet(), a = assetOf(S.asset), b = balanceNow();
-    if (assetSel.value !== String(S.asset)) assetSel.value = String(S.asset);
+    tokens.paint(S.busy);
     avail.textContent = !w ? '' : b == null ? 'Reading your private balance…' : `Private balance ${fmt(b, a)}`;
-    maxBtn.hidden = !w || maxUnits() == null;
+    maxBtn.hidden = !w || !(maxUnits() > 0n);
     maxBtn.disabled = S.busy;
-    amt.disabled = assetSel.disabled = pinBox.disabled = S.busy;
+    pctRow.hidden = !w;
+    amt.dataset.len = amt.value.length > 11 ? 'longer' : amt.value.length > 6 ? 'long' : '';   // the card's own shrink for a long figure
+    amt.disabled = pinBox.disabled = S.busy;
     paintQuote();
     const p = w ? problem() : null;
     go.disabled = S.busy || (!!w && !S.made && !!p);
