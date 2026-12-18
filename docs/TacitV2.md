@@ -63,7 +63,7 @@ into wstETH on the way in.
   fuller blocks, a smaller slice of gas per spend, and more yield for holders.
 - **TAC has a job.** Leaders stake TAC for seats and keep the tips from the blocks they land. Tips paid in TAC cost half, which
   makes TAC the cheapest way to use v2, and the protocol's own leader keeps every TAC tip it earns.
-- **Leaders compete, users don't wait.** A leader who stalls loses the block: ten minutes after the last block, anyone may land the
+- **Leaders compete, users don't wait.** A leader who stalls loses the block: twenty minutes after the last block, anyone may land the
   next one. Owners can force ignored spends in, and a chain that stops for good opens the exodus.
 
 ## How it compares
@@ -87,21 +87,21 @@ and each exit leaves 0.1% behind, both kept by the pool.
 3. The contract accepts the block only if both proofs check, then records the new state and pays out exits.
 
 Leaders take turns, set by TacitSeatsV2: anyone can stake TAC for a seat, and the protocol holds ten standing seats so there is
-always a leader. If no block lands for ten minutes, anyone may land the next one.
+always a leader. If no block lands for twenty minutes, anyone may land the next one.
 
 ### What a block costs
 
-Private blocks with a hash-based proof land directly on Ethereum mainnet, with no rollup or bridge in between. A block is about 20M gas,
-roughly 0.002 ETH at 0.1 gwei, shared by every spend inside it. At sixteen spends a block, each pays about 0.000125 ETH, a few
-cents. The cost barely moves as a block fills, so the busier v2 gets, the less each spend pays.
+Private blocks with a hash-based proof land directly on Ethereum mainnet, with no rollup or bridge in between. A block is about 18.4M gas,
+roughly 0.0018 ETH at 0.1 gwei, shared by every spend inside it. At sixteen spends a block, each pays about 0.000115 ETH. The cost
+barely moves as a block fills, so the busier v2 gets, the less each spend pays.
 
 It stays this low because the heavy work happens off chain. A block of any size is proven down to one plain hash-based proof and
 one small classical proof, and the chain checks only those two.
 
-The 20M is spread over four transactions. Three settle the Ziren proof on its streaming verifier (about 19.5M gas), and `land`
-checks the SP1 proof and moves the state (0.4M to 0.8M, depending on the block's deposits and forced entries). Each fits under
-Ethereum's 16,777,216-gas transaction cap and goes through the public mempool. These are measured numbers, from the real deploy on
-a mainnet fork. The tuned Ziren verifier brings a block down to about 18.5M.
+The 18.4M is spread over three transactions. Two settle the Ziren proof on its streaming verifier (`begin` and `step`, about 12.8M and
+5.1M gas), and `land` checks the SP1 proof and moves the state (461,204 to 950,774 gas over the ten blocks at heights 133 to 142). Each
+fits under Ethereum's 16,777,216-gas transaction cap, and the larger calldata, 127,428 bytes, is under the public mempool's 128 KiB
+limit. These are measured numbers, from mainnet: the block at height 141 took 12,798,521 + 5,134,250 + 471,062 gas.
 
 ## Post-quantum by design
 
@@ -119,31 +119,31 @@ Ziren is ZKM's zero-knowledge virtual machine, but the compact proof it ships is
 how a block's spends fit together: which deposit funded which outputs, which spend paid which exit, and the amounts. It never shows
 keys, note secrets, balances or memos, because every spend proof is zero-knowledge on its own.
 
-Checking the zero-knowledge proof directly on Ethereum costs 80M to 134M gas a block over nine transactions, around $11 to $19 a
-block at today's prices. That cost is what kept private, hash-based blocks off mainnet.
+Tacit closes that gap with recursion: zero-knowledge inside, plain outside. The block is proven with a zero-knowledge Ziren proof, a
+recursion program checks that proof in full, and only a plain proof of the recursion program goes on chain. What's posted is meant
+to say nothing about the block beyond its result.
 
-Tacit gets around it with recursion: zero-knowledge inside, plain outside. The block is proven with a zero-knowledge Ziren proof, a
-recursion program checks that proof in full, and only a plain proof of the recursion program goes on chain. What's posted says
-nothing about the block beyond its result, and it is the same kind of proof the contract already checks, at about the same gas.
-
-This route runs end to end on real blocks today ([source](https://github.com/z0r0z/Ziren/tree/zk-recursion)). Its circuit agrees
-with Ziren's own verifier on all 2,228 cases of a corpus of tampered proofs, and three internal reviews found nothing to exploit.
-It is in the outside audit alongside the core.
+This route runs end to end on real blocks today ([source](https://github.com/z0r0z/Ziren/tree/starfish-beta)).
 
 Each proof leg checks exactly one block program, fixed at deployment. Anyone can rebuild both programs from source and get the same
-bytes and keys (`contracts/starfish/programs/pins.sh`).
+bytes and keys (`contracts/starfish/programs/pins.sh`, step by step in `docs/REPRODUCE-BETA.md`).
 
 ## Guarantees
 
-- **Forced spends.** If the leader ignores your spend, post it to the contract yourself. An hour later every block must reach
-  it (a block reads at most 16 overdue entries, so a longer backlog takes more blocks). A leader can pass it over only by halting the whole chain for a week, in public, and each further pass in a row doubles the
-  halt (14 days, then 28). There is no fourth: the exodus opens first. A prover with no competitor could also land a block now and then that reads only the
-  entries ahead of yours (a queue of its own junk, each entry paid for in gas), so the chain never halts; that holds your entry no longer than
-  an hour plus 30 days, because the exodus opens on how long the oldest unreached entry has waited, whatever landed meanwhile.
+- **Forced spends.** If the leader ignores your spend, post it to the contract yourself, with an ETH escrow that goes to whoever lands
+  the block that reads it (at least `forceFeeNow()`, which follows the base fee between 0.001 and 0.01 ETH). An hour later every block
+  must reach it (a block reads at most 4 overdue entries, so a longer backlog takes more blocks). A leader can pass it over only by
+  halting the whole chain for a week, in public, and each further pass in a row doubles the halt (14 days, then 28). There is no
+  fourth: the exodus opens first. A prover with no competitor could also land a block now and then that reads only the entries ahead
+  of yours (a queue of its own junk, each entry paid for in gas), so the chain never halts; that holds your entry no longer than an
+  hour plus 30 days plus the time the entries ahead of it are allowed (450 seconds each, at most 335 days), because the exodus opens
+  on how long the oldest unreached entry has waited, whatever landed meanwhile.
 - **Deposits come back.** A deposit no block takes in returns to its refund address after 7 days. One that no longer fits under
   the cap can be taken back at once.
-- **Exodus.** If a forced spend has gone unreached for 30 days past its hour (whether or not other blocks landed meanwhile), or a leader keeps passing forced spends over, anyone can
-  freeze it. Every note then leaves on its own, with no leader and no proof.
+- **Exodus.** Anyone can freeze the chain once a forced spend has gone unreached for 30 days past its hour and one of these holds:
+  the time the entries posted ahead of it are allowed has passed too (450 seconds each, at most 335 days), whether or not other
+  blocks landed meanwhile; no block has landed for 8 days; or a leader keeps passing forced spends over. Every note then leaves on
+  its own, with no leader and no proof, and the escrow of an entry no block reached is credited back to its poster.
 - **No owner, no upgrades.** The ops multisig can do four things:
   - set the deposit caps, at most once an hour;
   - schedule dropping a proof leg, effective after 7 days so anyone who disagrees can leave first (the hash-based leg only from a
@@ -166,11 +166,11 @@ The least fee and the exit fee stay in the pool for holders. Both are fixed in t
 The tip pays the leader, who pays the gas. It is one spend's share of a full block plus 20%, about 0.00016 ETH at 0.1 gwei, quoted
 live by the node (`GET /fee`) and payable in the asset you spend. There is no minimum tip, and a tip paid in TAC costs half.
 
-## Pilot caps
+## Caps
 
-v2 opens with a cap on what each pool may hold: 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH. The cap limits deposits only;
-exits, moves and reclaims always work. The live value is on the contract (`capOf`) and the node (`GET /fee`). The caps lift as
-the pilot runs.
+v2 opened with a cap on what each pool may hold: 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH. The cap limits deposits only;
+exits, moves and reclaims always work. The ops multisig can change the caps, at most once an hour. The live value is on the
+contract (`capOf`) and the node (`GET /fee`).
 
 ## Moving from v1
 
@@ -184,32 +184,37 @@ The same address on every chain (CREATE3 through CreateX).
 
 | Contract | Address | Role |
 |---|---|---|
-| TacitBlocksV2 | `0x0000000000000c9e1d42cbd694a1dd3715e22d83` | The chain: deposits, blocks, forced spends, exits, caps, exodus |
-| TacitV2Zap | `0x0000000000002b78a4b9cdfc4578cd47576b6d16` | One-transaction deposits: tokens with a permit, ETH as wstETH |
-| TacitV2Boxes | `0x000000000000405778dce503380cfc52cd3b4116` | Deposit boxes: move in from v1, or receive with a plain transfer |
-| ZirenBlockVerifier | `0x000000000001a487b4bf52ac31f5f678f6375644` | Proof leg 1: a block's Ziren proof |
-| ZirenShrinkVerifier | `0x00000000000142412d89f92d9bb215f96cf8741d` | The Ziren proof checker leg 1 calls |
-| SP1BlockVerifier | `0x0000000000014948b52365a4bf3456aa6cd4a5a1` | Proof leg 2: a block's SP1 proof |
-| SP1VerifierPraxis | `0x0000000000018f42cc24fb231a34e79ab7a88ff4` | SP1's Groth16 checker, keyed by Tacit's own setup ceremony (Praxis) |
-| TacitSeatsV2 | `0x000000000001d9435df37952cec1fa0745303698` | Whose turn it is to land a block: TAC stakers hold seats, the protocol holds ten standing ones |
-| TacitV2Hasher | `0x000000000001ff6d6228b14c7120565e801fbc0e` | The hashes the exodus needs |
+| TacitBlocksV2 | `0x000000000000001a8f86d612db457d7c0252a282` | The chain: deposits, blocks, forced spends, exits, caps, exodus |
+| TacitV2Zap | `0x0000000000005d6d505cda49ff6c6b2fa23c3632` | One-transaction deposits: tokens with a permit, ETH as wstETH |
+| TacitV2Boxes | `0x0000000000004a589ba6e2eda4b4f4909bba600c` | Deposit boxes: move in from v1, or receive with a plain transfer |
+| TacitV2Calls | `0x000000000001d6c63b3b5a3013ab50215c407afb` | Exit and call: a spend exits to an escrow whose address fixes the calls to run with the funds (a swap, a zap, a repayment). Public; the core has no hook for it |
+| ZirenBlockVerifier | `0x0000000000005e0ddc8e5d477bcda62e21b5f1fc` | Proof leg 1: a block's Ziren proof |
+| ZirenShrinkVerifier | `0x000000000001a133bb85ca514d60ef5a62acbeea` | The Ziren proof checker leg 1 calls, streamed in two transactions |
+| ZirenStreamGate | `0x0000000000015049bb296f7709d3994b1ec5cd17` | Stops a streaming call early and cheaply when its block can no longer land. Holds nothing; the checker takes the same calls without it |
+| SP1BlockVerifier | `0x000000000000d3a9d3c6ca12d444d32e4e42681b` | Proof leg 2: a block's SP1 proof |
+| SP1VerifierPraxis | `0x000000000000fa120efbce808fb2e21a1fba21f6` | SP1's Groth16 checker, keyed by Tacit's own setup ceremony (Praxis) |
+| TacitSeatsV2 | `0x000000000001c30175a9c8d3f72cd1b756fcd312` | Whose turn it is to land a block: TAC stakers hold seats, the protocol holds ten standing ones |
+| TacitV2Hasher | `0x000000000000d60948f04bae9eef705346924947` | The hashes the exodus needs |
+| TacitV2Lens | `0x0000000000013d13b17f26ed92c1a145c047ef05` | Advisory read: whether a block could land now. Nothing in the chain reads it |
+
+The Ziren proof checker also uses a WHIR verifier, a closing module and 36 kernel contracts; their addresses and salts are in
+`contracts/starfish/script/create3.json`, with the rest of the table. The chain's code hashes and the Ziren program key are in
+`contracts/starfish/programs/pins.json`, and `contracts/starfish/script/verify-pins.sh` checks them against these contracts
+(`docs/REPRODUCE-BETA.md`).
 
 Stealth payments use Ethereum's standard ERC-5564 Announcer and ERC-6538 registry.
 
 ## Where it stands
 
-**Built and run end to end:** the contracts, the block program, the wallet, the leader and its node, deposit boxes, the exodus,
-and blocks landed with both real proofs. On a mainnet fork, the real deploy script put every contract at the address above, then
-blocks landed with deposits in all four assets, a forced entry, a private send and an exit, and the exit paid out in full.
+**Live on Ethereum mainnet** since 16 December 2026 (deploy block 26,645,808), at the addresses above. Blocks land with both real
+proofs.
 
-**Formal verification:** the contract's money rules are proven with Halmos where the tool reaches, and fuzzed for millions of
-calls by an attacker who controls every verifier answer. They cover solvency, notes moving only by proof, governance never
-touching funds, deposits, withdrawals, the TAC switch, reentrancy and the exodus. Each check was shown to catch a deliberately
-broken contract (44 of them, all caught). The spend proof's value balance is proven, and the block rules are tested against a
-separately written spec over 1,800 blocks. Details in
-[`fv/RESULTS.md`](https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md).
+**Formal verification:** Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled
+contract, and planted bugs that the tests catch. Each report states its scope, in
+[`fv/RESULTS.md`](https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md). These results are for the contract as
+of 8 to 10 December; the beta contract of 16 December changed after them and is not covered by them.
 
-**Under outside audit now:** [PR #267](https://github.com/z0r0z/tacit/pull/267). Start with the
-[auditors' guide](https://github.com/z0r0z/tacit/blob/starfish-spec/docs/V2-AUDIT-GUIDE.md).
-
-**Next:** both programs pinned, the code frozen, then the pilot at the addresses above.
+**For reviewers:** start with the [auditors' guide](https://github.com/z0r0z/tacit/blob/main/docs/V2-AUDIT-GUIDE.md) and
+[`docs/REPRODUCE-BETA.md`](https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md), which rebuilds the proof program and
+checks the deployed contracts against the source. The researchers' page is
+[tacit.finance/starfish/docs/#researchers](https://tacit.finance/starfish/docs/#researchers).
