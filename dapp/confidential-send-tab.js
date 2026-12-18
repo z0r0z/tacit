@@ -10,6 +10,12 @@ import { openedSendLink, dropOpenedSendLink, applySendLink } from './confidentia
 import { makeStealthSendStore } from './confidential-secret-store.js';
 import { scanHealthHtml, lockScanHealthHtml, inboundSummaryHtml, pendingWrapRowsHtml, notifyPendingWrapsOnce } from './confidential-scan-health.js';
 
+// A payout link (the Starfish move's) fills the form until the payer changes anything. It only saves typing, so a failure here
+// must never take the Send tab down with it: the payer then fills the form by hand.
+function fillFromLink() {
+  try { const link = openedSendLink(); if (link) applySendLink(document, link, { onTouched: dropOpenedSendLink }); } catch { /* typed by hand */ }
+}
+
 let _ux = null;
 let _pendingSend = null;
 function getUx() {
@@ -932,7 +938,7 @@ export async function renderSendTab(wallet, helpers = {}) {
     }
     wireSend(wallet, ux, notes || [], helpers);
     wirePayout({ ux, wallet, scan: { notes: notes || [], poolStats, diag }, own: myTacit || id.pubHex, keccak256: keccak_256 });
-    if (openedSendLink()) applySendLink(document, openedSendLink(), { onTouched: dropOpenedSendLink });      // a payout link (the Starfish move's) fills the form until the payer changes anything
+    fillFromLink();
     wireResumeWraps(wallet, ux, diag, () => renderSendTab(wallet, helpers));
     wireResumeWrapSend(wallet, ux, wrapSendResume, () => renderSendTab(wallet, helpers));
   } catch (e) {
@@ -940,6 +946,6 @@ export async function renderSendTab(wallet, helpers = {}) {
     if (balEl) balEl.textContent = 'Could not scan existing notes. Fresh ETH wrap-and-send is still available.';
     wireSend(wallet, ux, [], helpers);
     wirePayout({ ux, wallet, scan: null, own: myTacit || id.pubHex, keccak256: keccak_256 });
-    if (openedSendLink()) applySendLink(document, openedSendLink(), { onTouched: dropOpenedSendLink });      // a payout link (the Starfish move's) fills the form until the payer changes anything
+    fillFromLink();
   }
 }

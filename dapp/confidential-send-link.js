@@ -28,6 +28,10 @@ try { opened = parseSendLink(globalThis.location?.hash); } catch { /* no link */
 export const openedSendLink = () => opened;
 export const dropOpenedSendLink = () => { opened = null; };
 
+// True while a fill is firing its own input/change events. The Send tab can wire the same form twice (its scan-failed path runs again
+// on the fields of a scan that threw late), and the second fill's events must not read as the payer touching what the first one put in.
+let filling = false;
+
 /// Fills the Send tab's public payout from `link`: the address (which opens the payout panel), then the asset, then the amount.
 /// `onTouched` runs once, when the payer edits any of it or presses Review. Returns whether the address was put in.
 export function applySendLink(doc, link, { onTouched = () => {} } = {}) {
@@ -35,18 +39,20 @@ export function applySendLink(doc, link, { onTouched = () => {} } = {}) {
   const fire = (node, type) => node.dispatchEvent(new Event(type, { bubbles: true }));
   const recipient = at('csend-recipient');
   if (!recipient || !link) return false;
-  recipient.value = link.to;
-  fire(recipient, 'input');
-  const top = at('csend-asset');
-  const want = top && Array.from(top.options || []).find((o) => (o.dataset?.ticker ?? o.getAttribute?.('data-ticker')) === link.asset);
-  if (want) { top.value = want.value; fire(top, 'change'); }
-  // an amount is put in only under the asset it was meant for: if the panel does not offer that asset, the payer picks both
-  const panel = at('cpay-asset'), amount = at('cpay-amount');
-  if (want && amount && link.amt && (!panel || String(panel.value).toLowerCase() === String(want.value).toLowerCase())) { amount.value = link.amt; fire(amount, 'input'); }
+  const top = at('csend-asset'), panel = at('cpay-asset'), amount = at('cpay-amount');
+  filling = true;
+  try {
+    recipient.value = link.to;
+    fire(recipient, 'input');
+    const want = top && Array.from(top.options || []).find((o) => (o.dataset?.ticker ?? o.getAttribute?.('data-ticker')) === link.asset);
+    if (want) { top.value = want.value; fire(top, 'change'); }
+    // an amount is put in only under the asset it was meant for: if the panel does not offer that asset, the payer picks both
+    if (want && amount && link.amt && (!panel || String(panel.value).toLowerCase() === String(want.value).toLowerCase())) { amount.value = link.amt; fire(amount, 'input'); }
+  } finally { filling = false; }
   const note = at('cpay-link-note');
   if (note) note.style.display = '';
   let touched = false;
-  const touch = () => { if (touched) return; touched = true; if (note) note.style.display = 'none'; onTouched(); };
-  for (const [node, type] of [[recipient, 'input'], [top, 'change'], [amount, 'input'], [at('cpay-asset'), 'change'], [at('cpay-review-btn'), 'click']]) node?.addEventListener(type, touch);
+  const touch = () => { if (filling || touched) return; touched = true; if (note) note.style.display = 'none'; onTouched(); };
+  for (const [node, type] of [[recipient, 'input'], [top, 'change'], [amount, 'input'], [panel, 'change'], [at('cpay-review-btn'), 'click']]) node?.addEventListener(type, touch);
   return true;
 }

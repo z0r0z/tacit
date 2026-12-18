@@ -112,6 +112,27 @@ test('the payer changing anything, or pressing Review, ends the link once; the n
   }
 });
 
+test('filling the same form twice (the Send tab\'s scan-failed path runs again on the fields of a scan that threw late) does not end the link', () => {
+  const dom = mount();
+  const link = { to: BOX, asset: 'cTAC', amt: '12.5' };
+  let dropped = 0;
+  const onTouched = () => { dropped++; };
+  applySendLink(dom.doc, link, { onTouched });
+  applySendLink(dom.doc, link, { onTouched });
+  assert.equal(dropped, 0, 'its own fill events are not the payer touching the form');
+  assert.equal(shown(dom.at('cpay-link-note')), true);
+  assert.equal(dom.at('cpay-amount').value, '12.5');
+  type(dom.at('cpay-amount'), '3');
+  assert.ok(dropped >= 1, 'the payer typing still ends it');
+  assert.equal(shown(dom.at('cpay-link-note')), false);
+  // and an event the payer fires while no fill is running is never mistaken for one
+  const later = mount();
+  let n = 0;
+  applySendLink(later.doc, link, { onTouched: () => n++ });
+  later.at('csend-recipient').dispatchEvent(new Event('input', { bubbles: true }));
+  assert.equal(n, 1);
+});
+
 test('an amount is never put under another asset: when the panel does not offer the link\'s asset only the address is filled', () => {
   const dom = mount({ offerTac: false });
   assert.equal(applySendLink(dom.doc, { to: BOX, asset: 'cTAC', amt: '12.5' }), true);
@@ -146,12 +167,12 @@ test('the page keeps the link it was opened with until it is dropped: read as th
   try { assert.equal((await import('../dapp/confidential-send-link.js?opened=2')).openedSendLink(), null); } finally { delete globalThis.location; }
 });
 
-test('the Send tab fills from the link after both ways of wiring its payout panel, and the panel has the note', () => {
+test('the Send tab fills from the link after both ways of wiring its payout panel, through a helper that cannot break the tab, and the panel has the note', () => {
   const src = readFileSync(new URL('../dapp/confidential-send-tab.js', import.meta.url), 'utf8');
   assert.match(src, /import \{ openedSendLink, dropOpenedSendLink, applySendLink \} from '\.\/confidential-send-link\.js';/);
-  const fills = src.match(/if \(openedSendLink\(\)\) applySendLink\(document, openedSendLink\(\), \{ onTouched: dropOpenedSendLink \}\);/g) || [];
-  assert.equal(fills.length, 2, 'once after the scan, once when the scan failed');
-  const wires = [...src.matchAll(/wirePayout\(\{[^\n]*\}\);\n( *)if \(openedSendLink\(\)\)/g)];
-  assert.equal(wires.length, 2, 'each right after its wirePayout');
+  assert.match(src, /function fillFromLink\(\) \{\n  try \{ const link = openedSendLink\(\); if \(link\) applySendLink\(document, link, \{ onTouched: dropOpenedSendLink \}\); \} catch/, 'the fill is guarded: a link only saves typing');
+  assert.equal((src.match(/applySendLink\(document/g) || []).length, 1, 'and nothing else calls it unguarded');
+  const wires = [...src.matchAll(/wirePayout\(\{[^\n]*\}\);\n( *)fillFromLink\(\);/g)];
+  assert.equal(wires.length, 2, 'once right after the scan, once right after the scan-failed wiring');
   assert.match(payoutPanelHtml(), /id="cpay-link-note"[^>]*display:none/);
 });
