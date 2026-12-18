@@ -75,7 +75,7 @@ async function poolPays(box, tac) {
   assert.equal(await tacOf(box), was + tac);
 }
 
-let relay = null;
+let relay = null, skew = 0;   // skew: how far the fork's clock has been moved on (section 5); the page and the relay both follow it
 const nodePosts = [], relayPosts = [];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 const server = http.createServer((req, res) => {
@@ -177,7 +177,7 @@ const head = async () => BigInt(await rpc('eth_blockNumber'));
 try {
   for (let i = 0; ; i++) { try { await rpc('eth_chainId'); break; } catch (e) { if (i > 60) throw e; await pause(1000); } }
   born = BigInt(await rpc('eth_blockNumber'));
-  relay = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC }, pollMs: 700, log: (m) => console.log(`  relay: ${m}`) });
+  relay = makeStarfishMove({ env: { STARFISH_MOVE_RELAY_KEY: RELAY_KEY, STARFISH_MOVE_RPC_URLS: RPC }, pollMs: 700, now: () => Date.now() + skew, log: (m) => console.log(`  relay: ${m}`) });
   await rpc('anvil_setBalance', [relay.relay, '0xde0b6b3a7640000']);
   await rpc('anvil_setCode', [relay.relay, '0x']);
   await rpc('anvil_setCode', [USER, '0x']);
@@ -207,9 +207,11 @@ try {
     await page.fill('.sfm input[name="amount"]', '500', { timeout: 120_000 });
     await shot(page, '#sf-card', 'desktop-1-amount');
     await noOverflow(page, 'desktop amount');
+    // the figures are under the field as it is typed; the page asks again in a dialog only when they had not loaded then or have risen by a fifth since
+    assert.match(await page.locator('.sfm-costs').innerText(), /No ETH needed/);
     await page.click('.sfm button.sfm-go');
     const one = await boxOfLink(page);
-    assert.match(page.lastDialog, /Move 500 TAC to Starfish[\s\S]*Relay: about[\s\S]*No ETH needed/);
+    if (page.lastDialog) assert.match(page.lastDialog, /Move 500 TAC to Starfish[\s\S]*Relay: about[\s\S]*No ETH needed/);
     assert.equal(one.amount, '500');
     assert.equal(await tacOf(one.box), 0n);
     await shot(page, '#sf-card', 'desktop-2-waiting');
@@ -288,9 +290,10 @@ try {
     // 5. a deposit no block takes in: after seven days it comes back to its box, and from there out
     await rpc('evm_increaseTime', [7 * 86400 + 60]);
     await rpc('evm_mine');
+    skew = (7 * 86400 + 60) * 1000;   // the relay judges a signature's window by its own clock, so it goes with the fork's too
     ctx = await context();
     // the page's clock goes with the fork's: what it signs is good for half an hour from now
-    await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, (7 * 86400 + 60) * 1000);
+    await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, skew);
     page = await open(ctx, '/starfish/wallet/');
     await page.click('#move-flow button.sfm-go');
     const back = page.locator('.sfm button', { hasText: 'Bring it back to my box' });
@@ -326,7 +329,7 @@ try {
     const nonce = BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), spends = nodePosts.filter((p) => p === '/spend').length;
     ctx = await context();
     // the fork's clock went on in section 5, and what the page signs must be good for the fork's now
-    if (!ONLY) await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, (7 * 86400 + 60) * 1000);
+    if (skew) await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, skew);
     page = await open(ctx, '/starfish/');
     await page.waitForSelector('#sf-card:not([hidden])');
     await page.click('#sfc-coin');
@@ -336,10 +339,10 @@ try {
     // two places to move from, the Tacit wallet the default; choosing the pool changes what is asked and what is said, not the amount typed
     assert.deepEqual(await page.locator('.sfm-src button[role="radio"]').allInnerTexts(), ['Tacit wallet', 'V1 DeFi pool']);
     assert.equal(await page.locator('.sfm-src button[aria-checked="true"]').innerText(), 'Tacit wallet');
-    assert.doesNotMatch(await page.locator('.sfm-costs').innerText(), /V1 pool takes its own/);
+    assert.doesNotMatch(await page.locator('.sfm-costs').innerText(), /V1 pool adds its own/);
     await page.locator('.sfm-src button', { hasText: 'V1 DeFi pool' }).click();
     assert.equal(await page.locator('.sfm-src button[aria-checked="true"]').innerText(), 'V1 DeFi pool');
-    assert.match(await page.locator('.sfm-costs').innerText(), /The V1 pool takes its own small relay fee on top, from your pool balance/);
+    assert.match(await page.locator('.sfm-costs').innerText(), /The V1 pool adds its own relay fee on top, from your pool balance\. You see it before you pay/);
     assert.equal(await page.locator('.sfm input[name="amount"]').inputValue(), '200');
     await shot(page, '#sf-card', 'desktop-5-pool-amount');
     await noOverflow(page, 'pool amount');
