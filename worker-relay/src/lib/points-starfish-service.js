@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import { parseAbi, parseAbiItem, toEventSelector } from 'viem';
+import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress } from 'viem';
+import { readJson } from './http-json.js';
 import { DAY, BUILTIN_EXCLUDED, attribute, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
 
 const DEPOSITED = parseAbiItem('event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from)');
@@ -46,6 +47,12 @@ export async function priceWeiAt(client, asset, block, p) {
   throw new Error(`unknown asset ${asset}`);
 }
 
+// What a person signs to say a box is theirs, before it is funded: the box's deposits then count for that address.
+export const bindMessage = (box, address) => `Tacit Starfish points\nDeposits from box ${box.toLowerCase()} count for ${address.toLowerCase()}`;
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const HASH = /^0x[0-9a-fA-F]{64}$/;
+
 export function createStarfish({ db, client, params, excluded, chunk = 2000, maxChunksPerCycle = 25, nowSec = () => Math.floor(Date.now() / 1000), log = () => {} }) {
   const p = params, chain = p.chain.toLowerCase(), addresses = [p.chain, ...p.exitChains];
   db.exec(`
@@ -60,6 +67,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       keys_json TEXT NOT NULL, exits_json TEXT NOT NULL, pools_json TEXT NOT NULL,
       PRIMARY KEY (block, log_index)
     );
+    CREATE TABLE IF NOT EXISTS sf_binds (box TEXT PRIMARY KEY, address TEXT NOT NULL, signature TEXT NOT NULL, time INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sf_claims (tx_hash TEXT PRIMARY KEY, box TEXT NOT NULL, payer TEXT NOT NULL, source TEXT NOT NULL, time INTEGER NOT NULL);
   `);
   const getMeta = (k) => db.prepare('SELECT value FROM sf_meta WHERE key = ?').get(k)?.value ?? null;
   const setMeta = (k, v) => db.prepare('INSERT INTO sf_meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(k, v);
@@ -145,7 +154,88 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     return snap;
   }
 
-  async function cycle() {
+  // ---- boxes: a deposit a box made has no signer to credit, so its payer is who bound the box before it was funded, or who sent it the funds
+  // (a claim by transaction, or the explorer's list of what the box was sent). The earliest of them counts; a bind comes first.
+  const boxPayer = (box) => db.prepare('SELECT address FROM sf_binds WHERE box = ?').get(box)?.address
+    ?? db.prepare('SELECT payer FROM sf_claims WHERE box = ? ORDER BY time, tx_hash LIMIT 1').get(box)?.payer ?? null;
+  async function resolveBoxes() {
+    const open = db.prepare(`SELECT block, log_index AS logIndex, asset, refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL`).all();
+    const upd = db.prepare('UPDATE sf_deposits SET payer = ?, why = ?, price_wei = ? WHERE block = ? AND log_index = ?');
+    let changed = 0;
+    for (const d of open) {
+      const payer = boxPayer(d.refund);
+      if (!payer || excluded.has(payer)) continue;
+      const bound = !!db.prepare('SELECT 1 FROM sf_binds WHERE box = ?').get(d.refund);
+      const price = await priceWeiAt(client, d.asset, d.block, p);
+      upd.run(payer, bound ? 'box-bind' : 'box-claim', price.toString(), d.block, d.logIndex);
+      changed++;
+    }
+    if (changed) snapKey = '';
+    return changed;
+  }
+  const isBox = (a) => !!db.prepare(`SELECT 1 FROM sf_deposits WHERE refund = ? AND why LIKE 'box%'`).get(a);
+
+  /// A person's word, signed before the box is funded, that its deposits are theirs. Refused for a box that has been funded or has deposited:
+  /// by then its address is public, and anyone could say it was theirs.
+  async function bind({ box, address, signature }) {
+    if (!ADDR.test(String(box)) || !ADDR.test(String(address)) || !/^0x[0-9a-fA-F]{130}$/.test(String(signature))) return { status: 400, body: { error: 'a box, an address and a signature are needed' } };
+    box = box.toLowerCase(); address = address.toLowerCase();
+    if (excluded.has(address)) return { status: 403, body: { error: 'this address does not earn' } };
+    let who; try { who = (await recoverMessageAddress({ message: bindMessage(box, address), signature })).toLowerCase(); } catch { who = null; }
+    if (who !== address) return { status: 400, body: { error: 'the signature is not from that address' } };
+    const have = db.prepare('SELECT address FROM sf_binds WHERE box = ?').get(box);
+    if (have) return have.address === address ? { status: 200, body: { ok: true, box, address } } : { status: 409, body: { error: 'this box is bound to another address' } };
+    const [code, balance] = await Promise.all([client.getCode({ address: box }), client.getBalance({ address: box })]);
+    if ((code && code !== '0x') || balance > 0n || isBox(box) || db.prepare('SELECT 1 FROM sf_deposits WHERE refund = ?').get(box)) {
+      return { status: 409, body: { error: 'this box has been funded already, so it can no longer be linked' } };
+    }
+    db.prepare('INSERT INTO sf_binds VALUES (?, ?, ?, ?)').run(box, address, signature.toLowerCase(), nowSec());
+    return { status: 200, body: { ok: true, box, address } };
+  }
+
+  /// A claim by transaction: the transaction that sent a box its funds, from an ordinary account straight to the box (ETH), or a token transfer from
+  /// the account that signed it. The credit goes to the sender, so anyone may submit it. The box must already have deposited.
+  async function claim({ tx: hash }) {
+    if (!HASH.test(String(hash))) return { status: 400, body: { error: 'a transaction hash is needed' } };
+    hash = hash.toLowerCase();
+    if (db.prepare('SELECT 1 FROM sf_claims WHERE tx_hash = ?').get(hash)) return { status: 200, body: { ok: true, already: true } };
+    const [tx, receipt] = await Promise.all([client.getTransaction({ hash }), client.getTransactionReceipt({ hash })]).catch(() => [null, null]);
+    if (!tx || !receipt || receipt.status !== 'success') return { status: 404, body: { error: 'that transaction was not found, or it failed' } };
+    const from = tx.from.toLowerCase();
+    let box = null;
+    if (tx.to && tx.value > 0n && isBox(tx.to.toLowerCase())) box = tx.to.toLowerCase();
+    else {
+      const t = (receipt.logs || []).find((l) => l.topics?.[0] === TRANSFER && l.topics.length === 3 && `0x${l.topics[1].slice(26)}`.toLowerCase() === from && isBox(`0x${l.topics[2].slice(26)}`.toLowerCase()));
+      if (t) box = `0x${t.topics[2].slice(26)}`.toLowerCase();
+    }
+    if (!box) return { status: 404, body: { error: 'that transaction did not fund a box that has deposited yet. If the deposit is still waiting for a block, try again after it lands.' } };
+    if (excluded.has(from)) return { status: 403, body: { error: 'this address does not earn' } };
+    const code = await client.getCode({ address: from });
+    if (code && code !== '0x') return { status: 403, body: { error: 'only an ordinary account that sent the funds itself can claim' } };
+    db.prepare('INSERT OR IGNORE INTO sf_claims VALUES (?, ?, ?, ?, ?)').run(hash, box, from, 'claim', nowSec());
+    await resolveBoxes();
+    return { status: 200, body: { ok: true, box, address: boxPayer(box) } };
+  }
+
+  /// Who sent the ETH to a box that has deposited and has no payer, from the explorer's list of its ordinary transactions (what contracts sent it
+  /// is not in that list: a Tornado withdrawal or a move from the old chain is never credited this way). Credited only when one account sent it all.
+  async function fromExplorer(key, fetchImpl = fetch) {
+    const open = db.prepare(`SELECT DISTINCT refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL AND NOT EXISTS (SELECT 1 FROM sf_claims c WHERE c.box = sf_deposits.refund)`).all().slice(0, 20);
+    for (const { refund } of open) {
+      if (db.prepare('SELECT 1 FROM sf_binds WHERE box = ?').get(refund)) continue;
+      try {
+        const r = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=${refund}&startblock=0&endblock=99999999&sort=asc&apikey=${key}`)).json();
+        const list = Array.isArray(r?.result) ? r.result.filter((t) => String(t.to).toLowerCase() === refund && t.isError === '0' && BigInt(t.value) > 0n) : [];
+        const senders = new Set(list.map((t) => String(t.from).toLowerCase()));
+        if (senders.size !== 1) continue;
+        const t = list[0];
+        db.prepare('INSERT OR IGNORE INTO sf_claims VALUES (?, ?, ?, ?, ?)').run(String(t.hash).toLowerCase(), refund, String(t.from).toLowerCase(), 'explorer', nowSec());
+      } catch { /* looked at again next cycle */ }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
+  async function cycle(explorerKey = null) {
     const tip = Number(await client.getBlockNumber()) - p.confirmations;
     let from = cursor().block + 1;
     for (let i = 0; i < maxChunksPerCycle && from <= tip; i++) {
@@ -153,10 +243,12 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       await scanChunk(from, to);
       from = to + 1;
     }
+    if (explorerKey) await fromExplorer(explorerKey).catch(() => {});
+    await resolveBoxes();
     refresh();
   }
 
-  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap };
+  return { cycle, refresh, scanChunk, events, cursor, snapshot: () => snap, bind, claim, resolveBoxes, fromExplorer };
 }
 
 // The service's part: opens the ledger, runs the scan on its own timer and answers GET /starfish (totals and every account) and
@@ -182,11 +274,21 @@ export function startStarfishPoints({ env = process.env, client, pointsDbPath, a
   }
   let timer = null, stopped = false;
   const loop = async () => {
-    try { await sf.cycle(); } catch (err) { log('Starfish scan cycle failed:', err?.shortMessage || err?.message || err); }
+    try { await sf.cycle(env.POINTS_STARFISH_ETHERSCAN_KEY || null); } catch (err) { log('Starfish scan cycle failed:', err?.shortMessage || err?.message || err); }
     if (!stopped) { timer = setTimeout(loop, 60_000); timer.unref?.(); }
   };
   if (run) { log('Starfish deposit points on'); loop(); }
-  function handle(url, res) {
+  function handle(url, res, req) {
+    if (req?.method === 'POST' && (url.pathname === '/starfish/box-bind' || url.pathname === '/starfish/box-claim')) {
+      (async () => {
+        try {
+          const body = await readJson(req);
+          const r = await (url.pathname === '/starfish/box-bind' ? sf.bind(body || {}) : sf.claim(body || {}));
+          res.statusCode = r.status; res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(r.body));
+        } catch (err) { res.statusCode = 400; res.end(JSON.stringify({ error: String(err?.message || 'bad request').slice(0, 200) })); }
+      })();
+      return true;
+    }
     const m = /^\/starfish(?:\/(0x[0-9a-fA-F]{40}))?$/.exec(url.pathname);
     if (!m) return false;
     const snap = sf.snapshot();

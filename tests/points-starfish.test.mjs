@@ -393,7 +393,7 @@ try {
     assert.deepEqual(lines, [
       "import { startStarfishPoints } from './lib/points-starfish-service.js';",
       'let starfishPoints = null;',
-      'if (starfishPoints?.handle(url, res)) return;',
+      'if (starfishPoints?.handle(url, res, req)) return;',
       'starfishPoints = startStarfishPoints({',
       'client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,',
     ]);
