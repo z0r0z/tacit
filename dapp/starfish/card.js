@@ -1,6 +1,6 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4113b150';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
 import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
@@ -294,6 +294,7 @@ async function publishName() {
   } finally { S.busy = false; paint(); }
 }
 
+const QUOTE_PATH = { 1: '/starfish-move/quote-eth', 2: '/starfish-move/quote', 3: '/starfish-move/quote-dai', 4: '/starfish-move/quote-wsteth' };
 async function goReceive() {
   const b = box(), id = S.asset.id;
   if (!b) return showBox();
@@ -313,18 +314,16 @@ async function goReceive() {
     else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
   };
   const self = S.self === true;
-  // ETH goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
-  const r = id === 1
-    ? await (async () => {
-      const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js'), import('/starfish/wallet/box-complete.js')]);
-      const room = await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null);
-      return completeEthBox({
-        room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, self, onStage, spend: confirmSpend,
-        confirm: (text) => globalThis.confirm(text), say,
-        quote: () => relayQuote('/starfish-move/quote-eth'), submit: (data, o) => relaySubmit(data, o),
-      });
-    })()
-    : await wallet().completeBox(b.index, id, b.units, { onStage, confirm: confirmSpend });
+  // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
+  const r = await (async () => {
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js'), import('/starfish/wallet/box-complete.js')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null) : null;
+    return completeEthBox({
+      room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
+      confirm: (text) => globalThis.confirm(text), say,
+      quote: () => relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1]), submit: (data, o) => relaySubmit(data, o),
+    });
+  })();
   if (mine !== flow) return;
   if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
   else if (r?.receipt?.status === 'landed') say('');
@@ -528,7 +527,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=81ba0f0c')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=09c9e91d')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -554,7 +553,7 @@ function paint() {
   $('sfc-amt-row').hidden = t === 'receive';
   const b = box();
   $('sfc-box').hidden = !(t === 'receive' && S.root && b);
-  $('sfc-box-self').hidden = !(b && b.units && S.asset.id === 1);
+  $('sfc-box-self').hidden = !(b && b.units);
   if (b) {
     $('sfc-box-addr').textContent = b.address;
     $('sfc-box-has').textContent = b.units ? `${fmt(b.units)} ${S.asset.symbol} arrived` : `Send ${S.asset.symbol} here from any wallet or exchange`;
