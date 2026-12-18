@@ -17,10 +17,10 @@
 // the amount field. Notes are never kept: only where a note is (nonce, pool) and what it is called on chain, since its
 // secrets come from signing the nonce again.
 
-import { planSplit, FIXED_POOLS, DEFAULT_MIN_DENOMINATION, DEFAULT_MAX_NOTES, commitmentBytes32, parseNoteString } from '/fixed-pool-notes.js?cb=ab06e6d2';
-import { makeFlow, newSession, parseEther, formatEther } from '/fixed-pool-flow.js?cb=b1bbd477';
+import { planSplit, FIXED_POOLS, DEFAULT_MIN_DENOMINATION, DEFAULT_MAX_NOTES, commitmentBytes32, parseNoteString } from '/fixed-pool-notes.js?cb=82058dec';
+import { makeFlow, newSession, parseEther, formatEther } from '/fixed-pool-flow.js?cb=585a76b8';
 import { workerProver } from '/fixed-pool-prover.js?cb=307cfddc';
-import { PAYMASTERS, MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js?cb=f5e75013';
+import { PAYMASTERS, MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js?cb=a4e2db72';
 export { MAX_FEE_PERCENT };
 import { depositAddressOfName, signBox } from '/fixed-pool-box.js?cb=884cf651';
 import { callIntent, call as intentCall } from '/evm-pool-gateway.js';
