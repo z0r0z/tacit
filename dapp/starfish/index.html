@@ -62,11 +62,14 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .hero-copy { max-width: 700px; }
 /* over the name: a light that blinks, and the word, while blocks are landing (glyphs.js says, from the chain) */
 .signal { display: inline-flex; align-items: center; gap: 9px; margin: 0 0 16px; font: 500 14px/1 var(--mono); letter-spacing: .04em; color: var(--mute); }
-.signal .blink { width: 8px; height: 8px; border-radius: 50%; background: var(--hair-2); }
+.signal .blink { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--hair-2); }
 .signal[data-state="ok"] { color: var(--kem); }
-.signal[data-state="ok"] .blink { background: var(--kem); box-shadow: 0 0 8px var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
-@keyframes sf-blink { 0%, 100% { opacity: 1; } 55% { opacity: .2; box-shadow: none; } }
-@media (prefers-reduced-motion: reduce) { .signal .blink { animation: none !important; } }
+/* the glow is a layer of its own, so the blink changes opacity and nothing else: the browser runs that off the page's thread (a box-shadow that changes redraws the whole page 60 times a second, for as long as the tab is open) */
+.signal[data-state="ok"] .blink { background: var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
+.signal[data-state="ok"] .blink::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 8px var(--kem); animation: sf-glow 1.6s ease-in-out infinite; }
+@keyframes sf-blink { 0%, 100% { opacity: 1; } 55% { opacity: .2; } }
+@keyframes sf-glow { 0%, 100% { opacity: 1; } 55% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .signal .blink, .signal .blink::after { animation: none !important; } }
 /* under the live strip, a way down: a ring with two arrowheads in it that fall in turn */
 .live { position: relative; }
 .down { position: absolute; left: 50%; top: 100%; z-index: 2; display: grid; place-items: center; width: 42px; height: 42px; margin: 22px 0 0 -21px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--kem); transition: border-color .2s ease; }
@@ -94,6 +97,10 @@ h1.mark svg { width: .8em; height: .8em; flex: none; margin-right: .04em; }
 .nets a.pill:hover { background: color-mix(in srgb, var(--ink) 14%, transparent) !important; }
 .pill.pill { color: var(--ink) !important; background: color-mix(in srgb, var(--ink) 8%, transparent) !important; box-shadow: inset 0 0 0 1px var(--hair-2); }
 .pill.pill:hover { background: color-mix(in srgb, var(--ink) 14%, transparent) !important; }
+/* on the dark panel the pill takes the panel's own light ink: --ink is the page's dark one there and the label went to 1.1 : 1 in the light scheme */
+.sfd .pill.pill { color: var(--fg) !important; background: color-mix(in srgb, var(--fg) 8%, transparent) !important; box-shadow: inset 0 0 0 1px var(--line); }
+.sfd .pill.pill:hover { background: color-mix(in srgb, var(--fg) 14%, transparent) !important; }
+.sfd .pill:focus-visible { outline-color: var(--fg); }
 h1.mark b { font-weight: 400; font-style: italic; letter-spacing: -.02em; }
 h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 400 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); border: 1px solid var(--hair); border-radius: 999px; }
 .tag { margin: 16px 0 0; font: 400 clamp(26px, 2.7vw, 38px)/1.12 var(--serif); letter-spacing: -.006em; color: var(--ink); }
@@ -335,6 +342,12 @@ footer a:hover { color: var(--ink); }
   .facts article:nth-child(n + 2) { margin-top: 18px; border-top: 1px solid var(--hair); }
   footer { justify-content: flex-start; gap: 8px 20px; }
 }
+/* a phone: the nav wraps under the name, a word to a line is never split, and nothing runs past the edge (it was 27 px over at 360 wide and 67 at 320) */
+@media (max-width: 560px) {
+  .top { flex-wrap: wrap; row-gap: 12px; }
+  .nets { flex-wrap: wrap; gap: 8px 12px; }
+  .nets > * { white-space: nowrap; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 @media (min-width: 1100px) {
   .page:has(> .sfc:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 460px); column-gap: clamp(48px, 6vw, 88px); align-items: start; align-content: start; }
@@ -363,9 +376,9 @@ footer a:hover { color: var(--ink); }
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=3a28bfb8">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=570347e7">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=6e1f25e9">
-<link rel="modulepreload" href="/starfish/tracker-core.js?cb=7dcaedcd">
+<link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
 <!-- preload:end -->
 </head>
@@ -458,7 +471,7 @@ footer a:hover { color: var(--ink); }
 <section class="more" aria-labelledby="more-h">
 <p class="built-label" id="more-h">Checks, visibility and status</p>
 <div class="facts">
-  <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs.</p>
+  <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs. These results are for the contract as of 8 to 10 December and do not cover the 16 December beta contract.</p>
     <dl><div><dt>Lean theorems</dt><dd>833, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>11 of 11, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>4,000,000</dd></div><div><dt>Planted bugs</dt><dd>44 of 44 caught</dd></div><div><dt>Source</dt><dd>All code is public and the contracts are source-verified.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#checked">How it is checked</a></p></article>
   <article><h2>What Ethereum sees</h2><p>Inside Starfish, balances and payments are private. What crosses the edge is public, like any deposit or withdrawal on Ethereum.</p>
@@ -533,8 +546,8 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/?alpha#sf-tracker">Alpha stats</a>
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=3a28bfb8"></script>
-<script type="module" src="/starfish/card.js?cb=deca331e"></script>
-<script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
+<script type="module" src="/starfish/tracker.js?cb=570347e7"></script>
+<script type="module" src="/starfish/card.js?cb=ca5f40fe"></script>
+<script type="module" src="/starfish/glyphs.js?cb=f4a17596"></script>
 </body>
 </html>
