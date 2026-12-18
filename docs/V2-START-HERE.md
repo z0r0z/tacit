@@ -62,4 +62,3 @@ Kept for the record; the files above supersede them.
 | [`STARFISH-V2-MIN.md`](STARFISH-V2-MIN.md) | the scope draft of 2026-12-07 |
 | [`V2-FV-BRIEF.md`](V2-FV-BRIEF.md), [`V2-UI-BRIEF.md`](V2-UI-BRIEF.md) | working briefs of 2026-12-07 for the verification and UI work |
 | [`V2-GRIND-HEADROOM.md`](V2-GRIND-HEADROOM.md) | a working note on the lookup argument's grinding margin |
-| `contracts/starfish/fv/lean/ROUND*.md` | the record of each Lean review round |

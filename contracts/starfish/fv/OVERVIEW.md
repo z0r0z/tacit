@@ -5,7 +5,8 @@ is a summary of the reports in this folder; each section names the file that car
 wherever this page and they differ.
 
 State as of 12 December 2026: Lean round five (833 theorems, reviewed source `8e8dfab21`), and the tool checks in
-[`RESULTS.md`](RESULTS.md).
+[`RESULTS.md`](RESULTS.md). V2 itself is live on Ethereum mainnet since 10 December 2026 (TacitBlocksV2
+`0x0000000000000c9e1d42cbd694a1dd3715e22d83`).
 
 ## The short version
 
