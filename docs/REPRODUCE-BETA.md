@@ -54,12 +54,20 @@ The rebuilt program key is the key the on-chain Ziren verifier checks, so a matc
 ## 2. Check the deployed contracts against the source
 
 ```sh
-cd tacit/contracts/starfish
+# Foundry v1.5.1 (the pinned compiler, solc 0.8.39, is fetched by forge)
+curl -L https://foundry.paradigm.xyz | bash && export PATH=$HOME/.foundry/bin:$PATH
+foundryup -i v1.5.1
+
+# from tacit/contracts/starfish (where step 1 ended)
 bash programs/install-forge-deps.sh        # forge-std and solady at the pinned commits
 bash script/verify-pins.sh https://ethereum-rpc.publicnode.com
 ```
 
 It compiles the contracts with the pinned compiler, compares the 12 creation-code hashes, the hasher and the Ziren program key with `pins.json` and with the bytecode deployed on mainnet, and checks the Ziren entry contract's code hash and the kernel hash. It ends with `source and deployed contracts match the pins`. An archive node is not needed. Use any mainnet RPC.
+
+## What this does and does not cover
+
+Steps 1 and 2 show that the program you rebuild is the one the on-chain verifier holds, and that the deployed contracts are this source. They do not generate a Ziren proof; the proving pipeline is not part of this guide yet.
 
 ## 3. The SP1 side
 
