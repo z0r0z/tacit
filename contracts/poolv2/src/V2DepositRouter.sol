@@ -21,10 +21,15 @@ interface ITacitBlocksV2 {
 ///                                 address refund)
 ///
 ///         The transaction must name this router as recipient and caller, and exit exactly `amount` units: pool v2 and V2
-///         count in the same unit (1e10 base units), so the exit pays V2's deposit to the wei. The pool asset's token must be
-///         V2's token for `v2Asset` (ETH for ETH). V2's own checks then apply: a stale rate, a full cap, a retired or frozen
-///         chain, a deposit already pending on the same record, a bad body or refund all revert the whole transaction, so
-///         no note is spent. The user then hands the V2 spend whose body is `body` to a V2 leader.
+///         count in the same unit (1e10 base units), so the exit pays V2's deposit to the wei.
+///
+///         The two ids differ: pool v2's ETH is v1's tETH id (POOL_ETH), V2's is 1, and V2's own ids (ETH 1, TAC 2, DAI 3,
+///         wstETH 4) are the only ones it has. `v2AssetOf` maps a pool asset to V2's: POOL_ETH to V2's ETH, and an ERC-20 to the
+///         V2 asset whose token (V2's `tokenOf`) is that token. `v2Asset` in exitData must be exactly that, and a pool asset
+///         with none (txBTC, a token V2 does not take) reverts with UnmappedAsset, and an id the pool does not list reverts in
+///         the pool (UnknownAsset): nothing is guessed, and no one can name a V2 asset the pool asset does not map to.
+///         V2's own checks then apply: a stale rate, a full cap, a retired or frozen chain, a deposit already pending on the
+///         same record, a bad body or refund all revert the whole transaction, so no note is spent. The user then hands the V2 spend whose body is `body` to a V2 leader.
 ///
 ///         `refund` gets the deposit back from V2 if no block takes it in (V2's `reclaim`; V2 forces ETH). A ShieldBoxes
 ///         address works, so a refund can go back into pool v2 without a public balance.
@@ -33,6 +38,12 @@ contract V2DepositRouter {
     using SafeTransferLib for address;
 
     uint8 public constant V2_DEPOSIT = 3;
+
+    /// Pool v2's ETH asset id: v1's tETH id (contracts/deployments/1.json tethBitcoinId; below the field order).
+    uint256 public constant POOL_ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34;
+    /// Starfish V2's own ids: ETH, and the three tokens it takes (TAC, DAI, wstETH).
+    bytes32 public constant V2_ETH = bytes32(uint256(1));
+    uint256 internal constant V2_LAST_ASSET = 4;
 
     ShieldedPoolV2 public immutable pool;
     ITacitBlocksV2 public immutable v2;
@@ -46,8 +57,10 @@ contract V2DepositRouter {
     error BadKind();
     error WrongAmount();
     error WrongAsset();
+    error UnmappedAsset();
     error ShortArrival();
     error InputLeft();
+    error BadRefund();
     error NotRunning();
 
     constructor(ShieldedPoolV2 pool_, ITacitBlocksV2 v2_) {
@@ -62,6 +75,19 @@ contract V2DepositRouter {
         if (!_running) revert NotRunning();
     }
 
+    /// @notice Starfish V2's asset for a pool v2 asset: V2's ETH for POOL_ETH, else the V2 asset (2-4) whose token is the
+    ///         pool asset's token. Reverts with UnmappedAsset for any other listed asset, and with the pool's UnknownAsset for an id it does not list.
+    function v2AssetOf(uint256 poolAsset) public view returns (bytes32) {
+        if (poolAsset == POOL_ETH) return V2_ETH;
+        address token = pool.tokenOf(poolAsset); // reverts UnknownAsset for an id the pool does not list
+        if (token != address(0)) {
+            for (uint256 a = 2; a <= V2_LAST_ASSET; ++a) {
+                if (v2.tokenOf(bytes32(a)) == token) return bytes32(a);
+            }
+        }
+        revert UnmappedAsset();
+    }
+
     function run(ShieldedPoolV2.Transaction calldata t) external {
         if (_running) revert Busy();
         _running = true;
@@ -70,7 +96,10 @@ contract V2DepositRouter {
         (uint8 kind, bytes32 v2Asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) =
             abi.decode(t.exitData, (uint8, bytes32, uint256, uint256, bytes32, address));
         if (kind != V2_DEPOSIT) revert BadKind();
+        // V2's reclaim could force ETH to either address, and nothing moves it out of the router, nor counts it in the pool
+        if (refund == address(this) || refund == address(pool)) revert BadRefund();
         if (amount != t.exit) revert WrongAmount();
+        if (v2Asset != v2AssetOf(t.asset)) revert WrongAsset();
         address token = pool.tokenOf(t.asset);
         if (pool.unitOf(t.asset) != unit || v2.tokenOf(v2Asset) != token) revert WrongAsset();
 

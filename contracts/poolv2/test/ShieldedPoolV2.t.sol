@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {Poseidon2H2, Poseidon2H3, Poseidon2Climb} from "../src/Poseidon2Parts.sol";
 import {SwapShieldRouter} from "../src/SwapShieldRouter.sol";
 import {MockToken, MockVenue} from "./PoolV2Mocks.sol";
 import {TransactVerifierDEV} from "./TransactVerifierDEV.sol"; // for deployCodeTo: forge only links what a test imports
@@ -14,7 +15,7 @@ import {TransactVerifierDEV} from "./TransactVerifierDEV.sol"; // for deployCode
 ///   transaction); T3 2-in txBTC exit with no outputs; T4 2-in 1-out with no exit.
 contract ShieldedPoolV2Test is Test {
     uint256 constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 
@@ -33,14 +34,18 @@ contract ShieldedPoolV2Test is Test {
         assertEq(block.chainid, vm.parseJsonUint(json, ".chainId"));
         recipient = _addr("recipient");
         relayer = _addr("relayer");
-        deployCodeTo("src/Poseidon2Hasher.sol:Poseidon2Hasher", _addr("hasher"));
+        deployCodeTo(
+            "src/Poseidon2Hasher.sol:Poseidon2Hasher",
+            abi.encode(new Poseidon2H2(), new Poseidon2H3(), new Poseidon2Climb()),
+            _addr("hasher")
+        );
         deployCodeTo("test/TransactVerifierDEV.sol:TransactVerifierDEV", _addr("verifier"));
         deployCodeTo("test/PoolV2Mocks.sol:MockToken", _addr("txbtc"));
         txbtc = MockToken(_addr("txbtc"));
 
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8); // 10 ETH, +10/week, 1000
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8); // 0.1 BTC, +0.1/week, 10
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         deployCodeTo(
             "src/ShieldedPoolV2.sol:ShieldedPoolV2",
             abi.encode(IPoolV2Verifier(_addr("verifier")), IPoolV2Hasher(_addr("hasher")), cfg),
@@ -315,8 +320,8 @@ contract ShieldedPoolV2Test is Test {
     function test_proofForAnotherPoolIsRefused() public {
         // Same verifier and hasher, same deposits, another address: extHash names the pool.
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(txbtc), UNIT);
         ShieldedPoolV2 other =
             new ShieldedPoolV2(IPoolV2Verifier(_addr("verifier")), IPoolV2Hasher(_addr("hasher")), cfg);
         ShieldedPoolV2 keep = pool;
@@ -356,25 +361,6 @@ contract ShieldedPoolV2Test is Test {
         // The same proof goes through once the price is back.
         venue.setRate(vm.parseJsonUint(json, ".rate"));
         _runT2();
-    }
-
-    function test_routerFullCapRevertsEverything() public {
-        _shields();
-        _runT1();
-        ShieldedPoolV2.Transaction memory t = _tx(4);
-        // Bob fills the txBTC cap, leaving less room than the swap brings.
-        uint256 room = pool.room(TXBTC);
-        vm.prank(bob);
-        pool.shield(TXBTC, uint64(room - 1000), 7, "");
-        vm.prank(relayer);
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        router.run(t);
-        assertFalse(pool.spent(t.nf[0]), "note not spent");
-        // The ramp grows the cap; then it goes through (on a tree with Bob's extra note, so another root).
-        vm.warp(block.timestamp + 7 days);
-        vm.prank(relayer);
-        router.run(t);
-        assertTrue(pool.spent(t.nf[0]));
     }
 
     function test_routerExpired() public {

@@ -32,7 +32,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /rewards/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/rewards/app.js?cb=54e0d7a5">
+<link rel="modulepreload" href="/rewards/app.js?cb=c535ddfc">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/confidential-names.js?cb=5a3ba07b">
 <link rel="modulepreload" href="/tacit-address.js">
@@ -54,7 +54,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/trade/rewards-dot.js?cb=31450ff3">
-<link rel="modulepreload" href="/rewards/earn.js?cb=fb1332dd">
+<link rel="modulepreload" href="/rewards/earn.js?cb=85eb2477">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
 <link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
@@ -725,6 +725,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
             <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
+            <a href="/pq/#qday"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path fill-rule="evenodd" d="M6 3h2v2H6zM16 3h2v2h-2zM8 5h2v2H8zM14 5h2v2h-2zM6 7h12v2H6zM4 9h16v6H4zM8 11v2h2v-2zM14 11v2h2v-2zM2 11h2v6H2zM20 11h2v6h-2zM6 15h2v4H6zM16 15h2v4h-2zM8 19h3v2H8zM13 19h3v2h-3z"/></svg>Q-Day</a>
             </div>
           </details>
         </nav>
@@ -776,6 +777,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <details class="fold" id="lb"><summary>Leaderboard</summary><div class="fold-b" id="lb-b"></div></details>
           </div>
         </details>
+        <details class="ern" id="sf-row" hidden>
+          <summary><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span><span class="rt"><b>Starfish V2</b><small>Points for deposits</small></span><span class="ra"><b id="sf-f"></b><small>points accruing</small></span><span class="cv" aria-hidden="true"></span></summary>
+          <div class="fm-in" id="sf-b"></div>
+        </details>
         <a class="ern" id="tk-row" href="/tasks/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span><span class="rt"><b>Tasks</b><small>Small jobs paid in TAC</small></span><span class="ra"><b id="tk-f"></b><small>TAC left</small></span><span class="go o">Open</span></a>
         <a class="ern" id="tb-row" href="/#/chains/bridge" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 8h3.7a2 2 0 0 1 0 4H9.5h4.2a2 2 0 0 1 0 4H9.5M10 8v8M11.5 6.5V8m0 8v1.5"/></svg></span><span class="rt"><b>tETH on Bitcoin</b><small><span id="tb-what">Bridge tETH to Bitcoin and hold it there: TAC each day</span><span id="tb-back"></span></small></span><span class="ra"><b id="tb-f"></b><small>TAC a day per tETH</small></span><span class="go o">Bridge</span></a>
         <a class="ern" id="tbl-row" href="/swap/#pool" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg></span><span class="rt"><b>tETH in the Bitcoin pool</b><small><span id="tbl-what">Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH</span></small></span><span class="ra"><b id="tbl-f"></b><small>TAC a day per tETH</small></span><span class="go o">Add</span></a>
@@ -812,6 +817,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/rewards/app.js?cb=54e0d7a5"></script>
+<script type="module" src="/rewards/app.js?cb=c535ddfc"></script>
 </body>
 </html>

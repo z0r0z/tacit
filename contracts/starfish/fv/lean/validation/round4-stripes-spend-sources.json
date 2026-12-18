@@ -1,0 +1,170 @@
+{
+  "sources": [
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/src/lib.rs",
+      "sha256": "e68d64965d6752a8d5038cb954f62efee714832203e623a41e8608df6e529087",
+      "role": "round-four spend configuration and source-report evidence",
+      "url": "https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/lib.rs"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/src/tests.rs",
+      "sha256": "7a7c7bb15177a6812287738d94f5959c38dbe730c5004b7bf1741d392e4bd1c5",
+      "role": "round-four spend configuration and source-report evidence",
+      "url": "https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/tests.rs"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/src/shape.rs",
+      "sha256": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3",
+      "role": "round-four spend configuration and source-report evidence",
+      "url": "https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/src/shape.rs"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/Cargo.toml",
+      "sha256": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d",
+      "role": "round-four spend configuration and source-report evidence",
+      "url": "https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/Cargo.toml"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/spend/Cargo.lock",
+      "sha256": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552",
+      "role": "round-four spend configuration and source-report evidence",
+      "url": "https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/spend/Cargo.lock"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "contracts/starfish/vendor/p3-uni-stark/src/security.rs",
+      "sha256": "d3b692c49faad781971a9fba002153f01b899daaa20170cbe3b77bf568117510",
+      "role": "round-four spend configuration and source-report evidence",
+      "url": "https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/contracts/starfish/vendor/p3-uni-stark/src/security.rs"
+    },
+    {
+      "repository": "z0r0z/tacit",
+      "commit": "f818d3562ad6d63bdcda027eb569a26e15e5c780",
+      "path": "docs/QUANTUM-STATUS.md",
+      "sha256": "ff5dcb7e2b4547e59fa463ac009be9b120b4297588a581199809808842c8160b",
+      "role": "round-four spend configuration and source-report evidence",
+      "url": "https://github.com/z0r0z/tacit/blob/f818d3562ad6d63bdcda027eb569a26e15e5c780/docs/QUANTUM-STATUS.md"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/jagged_pcs.rs",
+      "sha256": "e45b9baf4560211039259f0d6af5f45f5bbb232823848213a599847df86a7f27",
+      "role": "round-four stripe cardinality and observed cap inventory",
+      "url": "https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/jagged_pcs.rs"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/jagged.rs",
+      "sha256": "1b2bb1da77ab832f0f692b2029ea9e6e58806fd78669b7596b5bd1184046bc05",
+      "role": "round-four stripe cardinality and observed cap inventory",
+      "url": "https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/jagged.rs"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/compact_params.rs",
+      "sha256": "c7ff4d0b12f739db02633c5efb4387f4f0fa0cb2b0a1e56abf378d70f3708c79",
+      "role": "round-four stripe cardinality and observed cap inventory",
+      "url": "https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/compact_params.rs"
+    },
+    {
+      "repository": "z0r0z/Ziren",
+      "commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+      "path": "crates/pcs/src/whir/zk.rs",
+      "sha256": "759cb61f4b61fc840fbdb82ffe87e9fb7ab32c7a137f54cd2db071e6dd8b776f",
+      "role": "round-four stripe cardinality and observed cap inventory",
+      "url": "https://github.com/z0r0z/Ziren/blob/6a9a8f27af5573394a4ee6965e16056d7e473a7d/crates/pcs/src/whir/zk.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/proximity.rs",
+      "sha256": "eb2d1b7a07794a21616fb43221c7f42bf725a1d40ee3de2ca51278f20410c7d3",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/proximity.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/fri.rs",
+      "sha256": "01341c05e2675e076cd5ba113ce431bf840d2970d2af594e4914ac566cbb376b",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/fri.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/stark.rs",
+      "sha256": "e148b53d7593a09d9e0d30a5259ca37458d7dba080cbd57e5030ad9566898afd",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/stark.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/error.rs",
+      "sha256": "9f4327fda2d61104fd82f9427595fcfc325c1b851ae3be8871e348e1fa5fe966",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/error.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/shape.rs",
+      "sha256": "877d4f627ace244cb4856b0389a43979502330ee158c2b265fe21006ddb53f64",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/shape.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/air.rs",
+      "sha256": "4e846d5597de9ae636f943f20629981edcf961ccafea01ba65f6174874d27bcf",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/air.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/deep.rs",
+      "sha256": "ef91d9d96e69714bd800ca31b5acfdcbc3e70d5a496514fb5cf67e39b9a13fae",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/deep.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "security/src/grinding.rs",
+      "sha256": "97fb8cb10b351caa73ebf585399993b559a54c9263751800bb71c74e280d1581",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/security/src/grinding.rs"
+    },
+    {
+      "repository": "Plonky3/Plonky3",
+      "commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+      "path": "fri/src/hiding_pcs.rs",
+      "sha256": "d71ddf5e342e579667514e3ad665a6e1f0ee8c6f749717cafb0ac96ba7f46728",
+      "role": "round-four pinned spend security expression and geometry",
+      "url": "https://github.com/Plonky3/Plonky3/blob/0d803737b681774186cd283b1fd2d8e493655c82/fri/src/hiding_pcs.rs"
+    }
+  ],
+  "paper": {
+    "url": "https://opencryptology.org/2026/2056.pdf",
+    "sha256": "76a387313adbbd8bc1dd74b5450a4c6efa5a2a61012ac54bd6feaa3954339c6f",
+    "reference": "Lemma3.11, Lemma4.3, Theorem4.4, Cor6.6, Section7.1"
+  },
+  "final_release_pin": false
+}

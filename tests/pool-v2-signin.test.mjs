@@ -130,6 +130,25 @@ await t('a passkey\'s root is the one a v1-key sign-in reads back sealed under t
   for (const mode of ['btc', 'ext']) assert.equal(v2RootOf({ mode, priv }, kept), null, mode);
   assert.equal(v2RootOf({ mode: 'local', priv: bytesToHex(secp.utils.randomPrivateKey()) }, kept), null); // a key with nothing sealed
   assert.equal(v2RootOf(null, kept), null);
+  // a passkey that gives no root at its touch (none kept yet) still gives its own
+  const fresh = bytesToHex(secp.utils.randomPrivateKey());
+  assert.equal(bytesToHex(v2RootOf({ mode: 'passkey', priv: fresh, v2Root: new Uint8Array(second) }, kept)), bytesToHex(second));
+});
+
+await t('one device opens one pool v2 wallet for one v1 key: a root kept from another passkey stands, touched or not', async () => {
+  // a PQ ID made with passkey B for passkey A's key (tacit-chain-client.js harden) seals B's root under A's key; A later gives its own second
+  // output at a touch, which keyOf leaves unkept. The touch and the reload open the same wallet
+  const priv = bytesToHex(secp.utils.randomPrivateKey()), rootB = secp.utils.randomPrivateKey(), secondA = secp.utils.randomPrivateKey();
+  keepRoot(priv, new Uint8Array(rootB), 'cred-B');
+  const kept = (p) => keptRoot(p);
+  const touched = v2RootOf({ mode: 'passkey', priv, credentialId: 'cred-A', v2Root: new Uint8Array(secondA) }, kept);
+  const reloaded = v2RootOf({ mode: 'passkey', priv, credentialId: 'cred-A' }, kept);
+  assert.equal(bytesToHex(touched), bytesToHex(rootB));
+  assert.equal(bytesToHex(reloaded), bytesToHex(rootB));
+  assert.equal(poolKeys(touched).address, poolKeys(reloaded).address);
+  // an Ethereum sign-in's root is its signature's, whatever is kept under the key
+  const ethRoot = await expectedRoot();
+  assert.equal(bytesToHex(v2RootOf({ mode: 'eth', priv, v2Root: ethRoot }, kept)), bytesToHex(ethRoot));
 });
 
 if (SF) { rmSync(SF.dir, { recursive: true, force: true }); console.log(`checked against ${REF} as well as the pinned vectors`); }

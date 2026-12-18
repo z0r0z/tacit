@@ -37,6 +37,7 @@
       "dapp/discord/message.js",
       "dapp/eth-nodes.js",
       "dapp/evm-confidential.js",
+      "dapp/evm-tx.js",
       "dapp/nostr-board.js",
       "dapp/pool-snapshot.js",
       "dapp/pool-v2/abi.js",
