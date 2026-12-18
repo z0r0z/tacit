@@ -183,40 +183,37 @@ export async function openGift(env, link, pin = '') {
   return env.factory.forRoot(root);
 }
 
-/// What the one-time wallet holds and what is on its way to it, by asset, in value units: { have: {asset: BigInt}, coming: {asset: BigInt} }.
+/// What the one-time wallet holds and what is on its way to it, by asset, in value units:
+///   { have: {asset: worth of its notes}, send: {asset: the most one spend can move}, partial: {asset: it needs more than one spend}, coming: {asset: arriving, in the wallet's own balance terms} }.
+/// `have` is the notes' worth at the pool's rate (what the sender's payment was worth, give or take rounding), not the wallet's balance: `balances()` is what an EXIT would pay, 10 bps less.
 export async function giftContents(adapter) {
-  const have = {}, coming = {};
-  for (const [asset, units] of Object.entries(await adapter.balances())) if (BigInt(units) > 0n) have[asset] = BigInt(units);
+  const have = {}, send = {}, partial = {}, coming = {};
+  for (const [asset, units] of Object.entries(await adapter.balances())) {
+    if (BigInt(units) <= 0n) continue;
+    const s = await adapter.sendable(Number(asset));
+    if (BigInt(s.gross) > 0n) { have[asset] = BigInt(s.gross); send[asset] = BigInt(s.send); partial[asset] = !!s.partial; }
+  }
   for (const x of await adapter.pendingIncoming().catch(() => [])) if (BigInt(x.value) > 0n) coming[x.asset] = (coming[x.asset] || 0n) + BigInt(x.value);
-  return { have, coming };
+  return { have, send, partial, coming };
 }
 
 const NOT_ENOUGH = /not enough in two notes/i;
-/// The most that one spend of the wallet's notes can move of `asset`, in value units, before the fee: all of it, or, when it is held in more than two
-/// notes (a spend takes two), the share the two largest hold.
-export function sweepable(haveUnits, notes, asset) {
-  const shares = (Array.isArray(notes) ? notes : []).filter((n) => n && Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-  if (shares.length <= 2) return { units: haveUnits, partial: false };
-  const all = shares.reduce((a, b) => a + b, 0n);
-  return { units: haveUnits * (shares[0] + shares[1]) / all, partial: true };
-}
-
-/// Moves everything of `asset` the wallet can spend at once to `to` (a whole Starfish address, or an Ethereum address: an exit), paying the node's fee
-/// out of it. `feeUnits` is what a spend of notes pays now (the node's quote, value units): the page shows it before this is called, and the node's own
-/// quote is held to a bound of one and a half times it. The amount is tried at `have - fee` and then a few units lower: the wallet counts shares, the
-/// page units, and the two meet within rounding. → the wallet's send result.
+/// Moves everything of `asset` that one spend can (the wallet's own `sendable`: the notes' worth less the fee, which is more than its balance less the fee) to `to`: a whole Starfish
+/// address, a .wei name, or an Ethereum address (an exit). `feeUnits` is what a spend of notes pays now (the node's quote, value units): the page shows it before this is called,
+/// and the node's own quote is held to a bound of one and a half times it. A rate that moved between the reading and the send makes the wallet say the notes do not cover it:
+/// the amount then comes down by a millionth, then twice that, and so on, a few times. → the wallet's send result.
 export async function sweepGift(adapter, { asset, to, feeUnits, hooks = {} }) {
   const fee = feeUnits == null ? null : BigInt(feeUnits);
   if (fee == null || fee < 0n) throw said('The Starfish fee has not loaded yet. Try again in a moment.');
-  const have = BigInt((await adapter.balances())[asset] ?? 0);
-  const { units } = sweepable(have, await adapter.notes(), asset);
-  const top = units - fee;
-  if (top <= 0n) throw said('This gift is no more than the Starfish fee for moving it, so there is nothing to claim.');
+  await adapter.balances();   // a scan first
+  const { send } = await adapter.sendable(Number(asset));
+  let amount = BigInt(send);
+  if (amount <= 0n) throw said('This gift is no more than the Starfish fee for moving it, so there is nothing to claim.');
   const maxTip = fee * 3n / 2n + 10n;
   let last = null;
-  for (let k = 0n; k < 24n && top - k > 0n; k++) {
-    try { return await adapter.send(Number(asset), top - k, to, { maxTip, onStage: hooks.onStage, confirm: hooks.confirm }); }
-    catch (e) { if (!NOT_ENOUGH.test(String(e?.message || e))) throw e; last = e; }
+  for (let k = 0n; k < 12n && amount > 0n; k++) {
+    try { return await adapter.send(Number(asset), amount, to, { maxTip, onStage: hooks.onStage, confirm: hooks.confirm }); }
+    catch (e) { if (!NOT_ENOUGH.test(String(e?.message || e))) throw e; last = e; amount -= (1n + (amount >> 20n)) << k; }
   }
   throw said('Starfish could not fit this move to what the gift holds. Nothing was sent. Try again in a minute.', { cause: last });
 }

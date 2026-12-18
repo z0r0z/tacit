@@ -4,7 +4,7 @@
 // It keeps no secret longer than the screen needs it: the link's secret is in the address bar's fragment (a browser never sends that to a server), the PIN
 // is typed by the claimer or derived from the sender's keys, and nothing here is written to storage but gift.js's record (which holds no secret).
 import { V2_ASSETS, VALUE_DECIMALS, assetOf, classifyRecipient, formatValue, parseUnits } from '/starfish/wallet/starfish-v2.js?cb=b7e87f98';
-import { findGifts, giftAt, giftContents, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift, sweepable } from '/starfish/wallet/gift.js?cb=740747ad';
+import { findGifts, giftAt, giftContents, giftUrl, makeGift, normalizePin, openGift, parseGiftHash, putGift, readGifts, sweepGift } from '/starfish/wallet/gift.js?cb=d89674b9';
 
 const CSS = `
 .sfg { display: grid; gap: 14px; margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink); }
@@ -50,7 +50,7 @@ const CSS = `
 .sfg li b { font-weight: 500; color: var(--ink); }
 .sfg li small { color: var(--mute); }
 .sfg li .sfg-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.sfg .sfg-coin { display: inline-block; animation: sfg-bob 2.4s ease-in-out infinite; }
+.sfg .sfg-coin { display: inline-block; margin-right: .45em; animation: sfg-bob 2.4s ease-in-out infinite; }
 @keyframes sfg-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 @media (prefers-reduced-motion: reduce) { .sfg .sfg-coin { animation: none; } }
 `;
@@ -75,16 +75,15 @@ async function copy(text, button, field) {
 }
 const when = (ms) => (ms ? new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 
-/// A line that says what the claimer's amount is worth after the claim fee, as one place for the words and the arithmetic.
-/// `have` and `fee` are value units; `partial` is the share one move can take (a gift in more than two notes).
-export function claimQuote({ have, fee, asset, partial = null, exit = false }) {
+/// What the claimer is told about the claim, as one place for the words and the arithmetic. `have` is the gift's worth, `send` the most one move can send (both value units, from
+/// gift.js's giftContents), `fee` what a move costs; `partial`: the gift sits in more notes than one move takes. An exit pays out its worth less 10 bps, rounded up.
+export function claimQuote({ have, send, fee, asset, partial = false, exit = false }) {
   if (fee == null) return { ok: false, text: 'Getting the Starfish fee…' };
-  const top = partial ?? have, net = top - fee;
-  if (net <= 0n) return { ok: false, net: 0n, text: `This gift is no more than the ${fmt(fee, asset)} fee for moving it, so there is nothing to claim.` };
-  const lands = exit ? net - net / 1000n : net;
-  const lines = [`Fee ${fmt(fee, asset)}, taken from the gift`, exit ? `About ${fmt(lands, asset)} lands on Ethereum, after the 0.1% exit fee` : `About ${fmt(net, asset)} lands in the wallet you name`];
-  if (partial != null && partial < have) lines.push(`The gift sits in several notes and one move takes up to ${fmt(partial, asset)}. Claim again for the rest.`);
-  return { ok: true, net, lands, text: lines.join('\n') };
+  if (send <= 0n) return { ok: false, net: 0n, text: `This gift is no more than the ${fmt(fee, asset)} fee for moving it, so there is nothing to claim.` };
+  const lands = exit ? send - (send + 999n) / 1000n : send;
+  const lines = [`Fee ${fmt(fee, asset)}, taken from the gift`, exit ? `About ${fmt(lands, asset)} lands on Ethereum, after the 0.1% exit fee` : `About ${fmt(send, asset)} lands in the wallet you name`];
+  if (partial) lines.push(`The gift sits in several notes and one move takes up to ${fmt(send, asset)}. Claim again for the rest.`);
+  return { ok: true, net: send, lands, text: lines.join('\n') };
 }
 
 // ───────────── the sender ─────────────
@@ -269,8 +268,8 @@ export function mountMakeGift(root, env) {
     S.looking = true; setDetail(r.i, { text: 'Reading the chain for this gift…', have: null });
     try {
       const a = assetOf(r.asset), g = await giftAt(genv(), r.i, r.pinned), c = await giftContents(g.adapter);
-      const have = c.have[a.id] ?? 0n, coming = c.coming[a.id] ?? 0n;
-      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way: ${fmt(coming, a)}. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : 'Nothing is left here: it was claimed, or it never went out.' });
+      const have = c.have[a.id] ?? 0n, coming = c.coming[a.id] ?? 0n;   // `coming` is in balance terms (10 bps under the gift's worth), so no figure is given for it
+      setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : 'Nothing is left here: it was claimed, or it never went out.' });
     } catch (e) { setDetail(r.i, { text: m.env.plain ? m.env.plain(e) : said(e) }); }
     S.looking = false;
   }
@@ -321,7 +320,7 @@ export function mountClaimGift(root, env, hash) {
   if (m) { m.env = env; m.sync(); return m; }
   injectCss();
   const link = parseGiftHash(hash);
-  const S = { link, pin: '', phase: link ? (link.pinned ? 'pin' : 'opening') : 'bad', adapter: null, have: {}, coming: {}, asset: null, dest: 'mine', to: '', mine: null, busy: false, msg: '', bad: false, checking: false, done: null, timer: null };
+  const S = { link, pin: '', phase: link ? (link.pinned ? 'pin' : 'opening') : 'bad', adapter: null, have: {}, send: {}, partial: {}, coming: {}, asset: null, dest: 'mine', to: '', mine: null, busy: false, msg: '', bad: false, checking: false, done: null, timer: null };
   root.classList.add('sfg');
   const say = (text, bad = false) => { S.msg = text || ''; S.bad = bad; sayP.textContent = S.msg; sayP.toggleAttribute('data-bad', bad); };
   const genv = () => ({ wallet: () => m.env.wallet(), root: () => m.env.root(), factory: m.env.factory });
@@ -348,7 +347,7 @@ export function mountClaimGift(root, env, hash) {
   const useCard = el('button', { type: 'button', class: 'sfg-link', onclick: () => m.env.leave?.() }, 'Use the card instead');
 
   root.append(
-    el('h3', {}, el('span', { class: 'sfg-coin', 'aria-hidden': 'true' }, '✦ '), 'A private gift for you'),
+    el('h3', {}, el('span', { class: 'sfg-coin', 'aria-hidden': 'true' }, '✦'), 'A private gift for you'),
     lead, pinSec, lookP, giftSec, sayP, again,
     el('p', { class: 'sfg-fine' }, 'Whoever holds this link can take the gift, so keep it to yourself. The person who sent it can take it back until you claim it.'),
     useCard);
@@ -365,11 +364,6 @@ export function mountClaimGift(root, env, hash) {
     if (c.kind === 'ethereum') return { kind: 'ethereum', to: t };
     return { kind: 'bad', text: c.label };
   };
-  const partial = () => {
-    if (S.asset == null || !S.adapter || !S.notes) return null;
-    const p = sweepable(S.have[S.asset] ?? 0n, S.notes, S.asset);
-    return p.partial ? p.units : null;
-  };
   function sync() {
     const has = S.asset != null && (S.have[S.asset] ?? 0n) > 0n;
     pinSec.hidden = S.phase !== 'pin';
@@ -382,7 +376,7 @@ export function mountClaimGift(root, env, hash) {
     if (has) {
       const a = asset(), have = S.have[S.asset], d = destKind(), exit = d?.kind === 'ethereum';
       big.textContent = fmt(have, a);
-      const q = claimQuote({ have, fee: feeNow(), asset: a, partial: partial(), exit });
+      const q = claimQuote({ have, send: S.send[S.asset] ?? 0n, fee: feeNow(), asset: a, partial: !!S.partial[S.asset], exit });
       quoteP.textContent = q.text;
       segMine.setAttribute('aria-pressed', String(S.dest === 'mine'));
       segOther.setAttribute('aria-pressed', String(S.dest === 'other'));
@@ -419,13 +413,13 @@ export function mountClaimGift(root, env, hash) {
     S.checking = true; lookP.textContent = 'Reading the chain… the first time this takes a few seconds.'; sync();
     try {
       const c = await giftContents(S.adapter);
-      S.have = c.have; S.coming = c.coming; S.notes = await S.adapter.notes();
+      S.have = c.have; S.send = c.send; S.partial = c.partial; S.coming = c.coming;
       const ids = Object.keys(c.have).map(Number);
       S.asset = ids.length ? ids.sort((x, y) => (c.have[y] > c.have[x] ? 1 : -1))[0] : Object.keys(c.coming).length ? Number(Object.keys(c.coming)[0]) : null;
       const has = S.asset != null && (c.have[S.asset] ?? 0n) > 0n;
       // a read never wipes an error: a failed claim is read again at once, and its reason has to stay on screen
       if (has) { lookP.textContent = ''; if (!S.bad) say(''); if (m.env.fee(S.asset) == null) m.env.refresh?.(); }
-      else if (Object.keys(c.coming).length) lookP.textContent = `${fmt(c.coming[S.asset], assetOf(S.asset))} is on its way to this link. It can be claimed once its block lands (${WAIT}). This page checks again by itself.`;
+      else if (Object.keys(c.coming).length) lookP.textContent = `A gift is on its way to this link. It can be claimed once its block lands (${WAIT}). This page checks again by itself.`;
       else lookP.textContent = S.link.pinned ? 'Nothing is here. If the PIN is right, the gift was already claimed, or has not been sent yet. A wrong PIN also shows nothing.' : 'Nothing is here yet: the gift was already claimed, or has not been sent yet.';
       schedule();
     } catch (e) { lookP.textContent = ''; say(m.env.plain ? m.env.plain(e) : said(e), true); schedule(60_000); }

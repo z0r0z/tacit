@@ -5,12 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   b64u, findGifts, giftAt, giftContents, giftFragment, giftHash, giftIndexOf, giftPinAt, giftRoot, giftSecretAt, giftUrl, makeGift, normalizePin, openGift,
-  parseGiftHash, putGift, readGifts, sweepGift, sweepable, PIN_SYMBOLS,
+  parseGiftHash, putGift, readGifts, sweepGift, PIN_SYMBOLS,
 } from '../dapp/starfish/wallet/gift.js';
 
 const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 const ROOT_A = new Uint8Array(32).fill(7), ROOT_B = new Uint8Array(32).fill(9);
-const FAST = { iterations: 1000 };   // the real cost (600,000) is checked once below
+const FAST = { iterations: 1000 };
+const WALLET_FEE = 50_000n;   // what the stand-in wallet takes for a spend   // the real cost (600,000) is checked once below
 
 // ───────── a stand-in for the wallet adapter and its factory ─────────
 // One adapter per root, as `forRoot` gives them: its whole address is made from the root, so two sides that derive the same root meet at one wallet.
@@ -23,7 +24,14 @@ function world() {
         key, notes: [], sent: [], held: {}, coming: [], failSends: [],
         address: async () => `tacit2:${key}`,
         shortAddress: async () => `tacit2:${key.slice(0, 16)}`,
-        balances: async () => Object.fromEntries(Object.entries(w.held).map(([a, v]) => [a, String(v)])),
+        // as the real wallet: a balance is what an EXIT would pay, 10 bps under the notes' worth; `held` here is the worth
+        balances: async () => Object.fromEntries(Object.entries(w.held).map(([a, v]) => [a, String(v - (v + 999n) / 1000n)])),
+        // what one spend can send: the two largest notes' worth less the wallet's fee (no note list: one note of all it holds)
+        sendable: async (asset) => {
+          const notes = (w.noteList || []).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+          const gross = BigInt(w.held[asset] ?? 0), two = notes.length ? notes[0] + (notes[1] ?? 0n) : gross;
+          return { send: two > WALLET_FEE ? two - WALLET_FEE : 0n, gross, partial: notes.length > 2 };
+        },
         pendingIncoming: async () => w.coming,
         // a note of `value` shares; units count the same as shares here (rate 1)
         send: async (asset, amount, to, options = {}) => {
@@ -227,31 +235,32 @@ test('a wallet that stops after the node took the spend still has its record as 
 test('what the one-time wallet holds and what is on its way, by asset', async () => {
   const w = world();
   const g = w.factory.forRoot(ROOT_B);
-  assert.deepEqual(await giftContents(g), { have: {}, coming: {} });
-  g.held = { 1: 50_000n, 2: 0n, 3: 7n };
+  assert.deepEqual(await giftContents(g), { have: {}, send: {}, partial: {}, coming: {} });
+  g.held = { 1: 5_000_000n, 2: 0n, 3: 7n };
   g.coming = [{ asset: 4, value: '12' }, { asset: 4, value: '8' }, { asset: 2, value: '0' }];
-  assert.deepEqual(await giftContents(g), { have: { 1: 50_000n, 3: 7n }, coming: { 4: 20n } });
+  // what the notes are worth (not the balance, which is 10 bps less), and what one spend can move of it
+  assert.deepEqual(await giftContents(g), { have: { 1: 5_000_000n, 3: 7n }, send: { 1: 4_950_000n, 3: 0n }, partial: { 1: false, 3: false }, coming: { 4: 20n } });
   g.pendingIncoming = async () => { throw new Error('node down'); };
   assert.deepEqual((await giftContents(g)).coming, {}, 'a failed read of what is coming is not a failed read of what is held');
 });
 
-test('a sweep moves what the gift holds less the fee, trying a few units lower when the wallet counts shares otherwise', async () => {
+test('a sweep moves what the gift\'s notes are worth less the fee (not its balance less the fee), and comes down in growing steps when the rate moved', async () => {
   const w = world();
   const g = w.factory.forRoot(ROOT_B); g.held = { 1: 5_000_000n }; g.noteList = [{ asset: 1, value: '5000000', spent: null }];
   const stages = [];
   const r = await sweepGift(g, { asset: 1, to: 'tacit2:dest', feeUnits: 50_000n, hooks: { onStage: (s) => stages.push(s), confirm: () => true } });
   assert.equal(r.status, 'queued');
-  assert.equal(g.sent[0].amount, 4_950_000n);
+  assert.equal(g.sent[0].amount, 4_950_000n, 'the worth less the fee: the balance (10 bps under the worth) less the fee would leave 5,000 behind');
   assert.equal(g.sent[0].to, 'tacit2:dest');
   assert.equal(g.sent[0].options.maxTip, 75_010n, 'the node\'s fee is held to one and a half times what was shown');
   assert.equal(typeof g.sent[0].options.confirm, 'function');
-  // rounding: the wallet refuses by a unit or two, then takes it
+  // a rate that moved between the reading and the send: the wallet says the notes do not cover it, and the amount comes down by a millionth, twice that, four times that
   g.sent.length = 0;
   const notEnough = () => Object.assign(new Error('not enough in two notes of the asset'), {});
   g.failSends.push(notEnough(), notEnough(), notEnough());
   await sweepGift(g, { asset: 1, to: '0x' + 'ab'.repeat(20), feeUnits: 50_000n });
   assert.equal(g.sent.length, 1);
-  assert.equal(g.sent[0].amount, 4_950_000n - 3n);
+  assert.equal(g.sent[0].amount, 4_950_000n - 5n - 10n - 20n);
   assert.equal(g.sent[0].to, '0x' + 'ab'.repeat(20), 'an Ethereum address is an exit: the wallet\'s own send handles it');
   // any other failure is the caller's, at once, with nothing tried again
   g.sent.length = 0; let attempts = 0;
@@ -262,7 +271,7 @@ test('a sweep moves what the gift holds less the fee, trying a few units lower w
   g.send = async () => { attempts++; throw notEnough(); };
   attempts = 0;
   await assert.rejects(() => sweepGift(g, { asset: 1, to: 'tacit2:dest', feeUnits: 50_000n }), /Nothing was sent/);
-  assert.equal(attempts, 24);
+  assert.equal(attempts, 12, 'a dozen tries, then it stops');
 });
 
 test('a sweep refuses a gift no larger than its fee, an unknown fee, and an empty wallet, before asking the wallet to prove anything', async () => {
@@ -280,13 +289,21 @@ test('a sweep refuses a gift no larger than its fee, an unknown fee, and an empt
   assert.equal(asked, 0);
 });
 
-test('held in more than two notes, one sweep moves what the two largest hold, in proportion', () => {
-  const note = (value, spent = null) => ({ asset: 1, value: String(value), spent });
-  assert.deepEqual(sweepable(100n, [note(60), note(40)], 1), { units: 100n, partial: false });
-  assert.deepEqual(sweepable(100n, [], 1), { units: 100n, partial: false });
-  assert.deepEqual(sweepable(1000n, [note(500), note(300), note(100), note(100)], 1), { units: 800n, partial: true });
-  // spent notes, other assets and empty notes are not held
-  assert.deepEqual(sweepable(1000n, [note(500), note(500), note(900, 7), { asset: 2, value: '900', spent: null }, note(0)], 1), { units: 1000n, partial: false });
+test('held in more than two notes, one sweep moves what the wallet says one spend can (the two largest), and the contents say it is partial', async () => {
+  const w = world();
+  const g = w.factory.forRoot(ROOT_B), note = (value, spent = null) => ({ asset: 1, value: String(value), spent });
+  g.held = { 1: 1_000_000n }; g.noteList = [note(500_000), note(300_000), note(100_000), note(100_000)];
+  const c = await giftContents(g);
+  assert.equal(c.have[1], 1_000_000n);
+  assert.equal(c.send[1], 750_000n, 'the two largest (800,000) less the 50,000 fee');
+  assert.equal(c.partial[1], true);
+  await sweepGift(g, { asset: 1, to: 'tacit2:dest', feeUnits: 50_000n });
+  assert.equal(g.sent[0].amount, 750_000n);
+  // spent notes and other assets are not held: two notes make one spend
+  g.sent.length = 0; g.held = { 1: 1_000_000n }; g.noteList = [note(500_000), note(500_000), note(900_000, 7), { asset: 2, value: '900000', spent: null }, note(0)];
+  const d = await giftContents(g);
+  assert.equal(d.send[1], 950_000n);
+  assert.equal(d.partial[1], false);
 });
 
 test('rediscovery from the keys finds each gift that still holds something, with or without a PIN', async () => {

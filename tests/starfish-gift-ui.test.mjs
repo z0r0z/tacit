@@ -37,7 +37,13 @@ function world() {
         key, held: {}, coming: [], sends: [], noteList: [], scanned: 0, refuse: false, failWith: null, onlyTwo: 0,
         address: async () => `tacit2:${key}`,
         shortAddress: async () => `tacit2:${key.slice(0, 16)}`,
-        balances: async () => { w.scanned++; return Object.fromEntries(Object.entries(w.held).map(([a, v]) => [a, String(v)])); },
+        // a balance is what an EXIT would pay: 10 bps under the notes' worth, which is what `held` is here
+        balances: async () => { w.scanned++; return Object.fromEntries(Object.entries(w.held).map(([a, v]) => [a, String(v - (v + 999n) / 1000n)])); },
+        sendable: async (asset) => {
+          const notes = w.noteList.filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+          const gross = BigInt(w.held[asset] ?? 0), two = notes.length ? notes[0] + (notes[1] ?? 0n) : gross;
+          return { send: two > FEE ? two - FEE : 0n, gross, partial: notes.length > 2 };
+        },
         notes: async () => w.noteList,
         pendingIncoming: async () => w.coming.map((x) => ({ asset: x.asset, value: String(x.value) })),
         send: async (asset, amount, to, options = {}) => {
@@ -242,7 +248,7 @@ await check('sender: the list shows the link again from the keys, checks the gif
   const gw = gift.adapter;
   gw.coming = [{ asset: 1, value: 100_000_000n }];
   click(btn(root, 'Check'));
-  await until(() => /On its way: 1 ETH/.test(text(root)), 'on its way');
+  await until(() => /On its way\. It lands in a block/.test(text(root)), 'on its way');
   // it lands: waiting to be claimed, and Take back appears
   w.land();
   gw.coming = [];
@@ -418,7 +424,7 @@ await check('claimer: a gift still on its way says so, and shows the gift once i
   const { w, env, root } = setup({ connected: false });
   const { gift, hash } = await giftLink(w, { land: false });
   const m = UI.mountClaimGift(root, env, hash);
-  await until(() => /2 ETH is on its way to this link/.test(text(root)), 'on its way');
+  await until(() => /A gift is on its way to this link/.test(text(root)), 'on its way');
   assert.equal(root.querySelector('.sfg-tile:not([hidden]) .sfg-big'), null);
   gift.adapter.coming = [];
   gift.adapter.held = { 1: 2n * E8 };
@@ -441,7 +447,7 @@ await check('claimer: a gift held in several notes says one move takes part of i
   gift.adapter.noteList = [4n, 3n, 2n, 1n].map((x) => ({ asset: 1, value: String(x * E8), spent: null }));   // four notes: one move takes the two largest
   UI.mountClaimGift(root, env, hash);
   await until(() => root.querySelector('.sfg-big')?.textContent === '10 ETH', 'the gift');
-  assert.match(text(root), /one move takes up to 7 ETH.* Claim again for the rest/);
+  assert.match(text(root), /one move takes up to 6\.99995 ETH.* Claim again for the rest/);
 });
 
 await check('claimer: a claim that fails shows the reason, keeps the gift, and reads what is there again', async () => {
