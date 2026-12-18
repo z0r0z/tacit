@@ -46,7 +46,7 @@ export const BETA = {
   contracts: [                      // the deployed set (contracts/starfish/script/create3.json), every one verified
     { name: 'Chain', note: 'blocks, deposits, exits', addr: '0x000000000000001a8f86d612db457d7c0252a282' },
     { name: 'Turns', note: 'who may land a block, and when', addr: '0x000000000001c30175a9c8d3f72cd1b756fcd312' },
-    { name: 'Boxes', note: 'deposit and exit boxes', addr: '0x0000000000004a589ba6e2eda4b4f4909bba600c' },
+    { name: 'Boxes', note: 'deposit boxes', addr: '0x0000000000004a589ba6e2eda4b4f4909bba600c' },
     { name: 'Zap', note: 'one-step deposit', addr: '0x0000000000005d6d505cda49ff6c6b2fa23c3632' },
     { name: 'Calls', note: 'exit and call', addr: '0x000000000001d6c63b3b5a3013ab50215c407afb' },
     { name: 'Lens', note: 'read-only checks', addr: '0x0000000000013d13b17f26ed92c1a145c047ef05' },

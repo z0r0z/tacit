@@ -9,7 +9,7 @@ leg (Groth16 over BN254), each pinned to one block program. This page says, for 
 |---|---|---|
 | Spend relation (`spend`, hash-based AIR) | A spend proof shows the spender owns the notes, the nullifiers are theirs, and values balance | The block program accepts a bad spend; both legs prove it faithfully. **Soundness rests on it.** Checked by the relation's tests, and the malformed corpus; formal verification (S1) is in progress, status in `fv/RESULTS.md` |
 | Block program (`block`) | Applies only valid spends, conserves every pool, refuses double spends, honours caps, the queue and fees | Both legs prove the wrong rule. **Soundness rests on it.** Checked by unit, property and replay tests against the contract; formal verification (B1 to B6) is in progress, status in `fv/RESULTS.md` |
-| Ziren leg (`ZirenBlockVerifier`, streaming verifier of Ziren main's compact shrink) | The block program ran on this input and committed these public values | A forger still needs a valid SP1 proof too. Privacy: the pilot posts a plain proof of a recursion program that checks the block's zero-knowledge proof, so it reveals nothing beyond the block's result; Ziren's compact shrink of the block itself is never posted, since it could show how a block's spends link (never keys, note secrets or memos) |
+| Ziren leg (`ZirenBlockVerifier`, the streaming verifier of our Ziren fork's compact shrink) | The block program ran on this input and committed these public values | A forger still needs a valid SP1 proof too. Privacy: the route posts a plain proof of a recursion program that checks the block's zero-knowledge proof, which is meant to reveal nothing beyond the block's result (that rests on the hiding of the wrap, `docs/V2-AUDIT-GUIDE.md` section 5); Ziren's compact shrink of the block itself is never posted, since it could show how a block's spends link (never keys, note secrets or memos) |
 | SP1 leg (`SP1BlockVerifier`, `SP1VerifierPraxis`, the Praxis ceremony key) | The same statement, independently | A forger still needs a valid Ziren proof too. A quantum computer or the ceremony's toxic waste breaks this leg alone |
 | Both legs together | Block validity | A forged block needs a flaw in each leg at once. Neither leg alone is trusted with funds |
 | `TacitBlocksV2` | Holds funds; pays exits and reclaims only as landed words and lists say; enforces the queue, the escape run, caps, drops and the exodus | Funds are at risk directly. Checked by unit, fuzz, invariant, replay and fork tests; formal verification (C1 to C13, P2) is in progress, status in `fv/RESULTS.md` |
@@ -30,8 +30,9 @@ degree-5 extension. See `docs/QUANTUM-STATUS.md`.
 
 - **Spends:** hash-based proofs. Owner keys and nullifiers are hashes of the wallet's secrets. The owner key is
   `compress(bind_hash, nk)`: the exodus's `bind` reveals the bind key and the nullifier key, never the spend key, so a revealed bind
-  spends nothing (`a_revealed_bind_key_spends_nothing` in `spend` and `wallet`). It does let anyone derive that seed's nullifiers on
-  every deployment, which links its spends; a wallet that used the exodus moves to a new seed.
+  spends nothing (`a_revealed_bind_key_spends_nothing` in `spend` and `wallet`). It does let anyone derive the nullifiers of that
+  wallet's notes on that deployment, which links its spends there. Keys are per deployment (`Keys::for_chain` in `wallet/src/keys.rs`), so a
+  `bind` reveals no key of any other deployment (`keys_revealed_on_one_deployment_bind_nothing_on_another` in `wallet`).
 - **Memos:** ML-KEM-768 together with a classical key; reading one takes breaking both.
 - **Blocks:** the Ziren leg is hash-based, with no known quantum attack and no proven quantum level; the SP1 leg is not post-quantum.
   With both required, a quantum computer alone cannot forge a block. The post-quantum statement covers the Ziren leg only and assumes
@@ -44,4 +45,5 @@ degree-5 extension. See `docs/QUANTUM-STATUS.md`.
 
 The deploy script checks each contract's code hash against `programs/pins.json`, and each leg's program key is fixed in its
 verifier. `programs/pins.sh` rebuilds both block programs from source and reproduces the keys, so anyone can check that the deployed
-verifiers check exactly this code.
+verifiers check exactly this code. `script/verify-pins.sh <rpc url>` compares the deployed contracts with the pins
+(`docs/REPRODUCE-BETA.md`, step 2).

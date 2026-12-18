@@ -60,7 +60,7 @@ From [`lean/LIMITATIONS.md`](lean/LIMITATIONS.md) and [`lean/REMAINING.md`](lean
 - Networking, censorship resistance, gas and liveness beyond the conditional settlement theorems.
 - Token behaviour beyond exact transfers, price or incentive models, and the honesty of the governance multisig.
 - Deployment identity: the Lean checks that one observed entry-code pin equals a file; it does not tie the theorems to the
-  deployed build. (The deployed Ziren entry's code hash, `0xebdaade5...864c`, equals the pin in `programs/pins.json`.)
+  deployed build. (The deployed Ziren entry's code hash, `0x1d831543...22de`, equals the pin in `programs/pins.json`.)
 - Symbolic results from Kontrol, and from Halmos on the generated Ziren verifier: the harnesses compile, no solver results are recorded.
 
 ## Check it yourself

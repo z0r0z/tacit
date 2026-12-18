@@ -20,8 +20,11 @@
 #     the pins, and the script's own checks (places, kernel list, parts' scan, table) pass;
 #  4. a second fresh anvil: the generator's measure.py with --places deploys the same way and settles the real proof in the
 #     streaming transactions (begin, steps) under the transaction cap; the entry there is at the same place with the same code hash;
-#  5. fv/ziren/frontrun.py: a step front-run with a re-encoded chunk kills the honest transaction, the honest prover resumes from the
-#     StateRecorded log alone and the statement verifies.
+#  5. fv/ziren/frontrun.py, on a fresh copy of the entry that is checked to have the deployed entry's runtime code (up to the addresses of
+#     the modules its constructor creates): a step front-run with a re-encoded chunk kills the honest transaction (in the merged-begin entry
+#     that step is the last, so the front-runner completes the statement); a front-run begin leaves the honest begin standing; and the
+#     honest prover resumes from the StateRecorded log alone and the statement verifies. It drives the entry ABIs it knows (the first
+#     shape, begin-steps-v3, and the merged-begin begin-steps-v5-merged-dfs) and fails the script on any other: this stage is never skipped.
 #
 # EXERCISE_ONLY=1 (never with --write) goes on after a key mismatch, to try the flow on artifacts of another program.
 # FORK_VK_ROOT: the fork's crates/verifier/bn254-vk/vk_root.bin (the recursion root the entry must bake).
@@ -119,14 +122,8 @@ SECOND=$(cast keccak "$(cast code "$ENTRY" --rpc-url "$M")")
 [ "$SECOND" = "$CODEHASH" ] || { echo "the entry's runtime code differs between the two anvils: $CODEHASH != $SECOND" >&2; exit 1; }
 echo "same runtime code hash on both anvils: $CODEHASH"
 echo "== front-run and resume from the logs"
-ABI=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["two_step"]["abi"])' "$OUT/buildA/native.json")
-if [ "$ABI" = begin-steps-v3 ]; then
-  (cd "$here/../fv/ziren" && python3 frontrun.py "$OUT/buildA" "$OUT/fxA" "$OUT/measured.json" "$M")
-else
-  # fv/ziren/frontrun.py and stream.py drive the first entry shape (begin(bytes,bytes32), steps from 0). The deployed entry is the merged-begin
-  # build (begin(bytes,bytes32,bytes), steps from 1), which they do not cover: say so, never pass it silently.
-  echo "!! SKIPPED: the front-run harness (fv/ziren/frontrun.py) covers the begin-steps-v3 entry; this entry is $ABI, which it does not drive yet"
-fi
+# frontrun.py exits with an error for an entry ABI it does not drive (and set -e stops the script there), so this is never a silent skip
+(cd "$here/../fv/ziren" && python3 frontrun.py "$OUT/buildA" "$OUT/fxA" "$OUT/measured.json" "$M")
 
 if [ "$write" = --write ]; then
   # every check above has passed. The two files change together: on any failure from here the originals are put back.
