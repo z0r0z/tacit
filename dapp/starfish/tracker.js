@@ -7,10 +7,10 @@ import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren,
-} from '/starfish/tracker-core.js?cb=adc92202';
+} from '/starfish/tracker-core.js?cb=5a513525';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
-for (const u of ["/private-route.js?cb=4113b150","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=bb913964","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const root = document.getElementById('sf-tracker');
@@ -51,7 +51,7 @@ function assetTable(d, wait) {
     const name = el('b', 'sft-aname', a.name); name.setAttribute('role', 'rowheader');
     const pct = wait ? 0 : capPct(a.inChain, a.cap), cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
     const pool = el('span', 'sft-apool'); pool.setAttribute('role', 'cell');
-    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${a.name} ${pct.toFixed(1)} percent of its cap`);
+    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', cap === 'no cap' ? `${a.name} has no cap` : `${a.name} ${pct.toFixed(1)} percent of its cap`);
     pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)), el('span', 'cap', 'of ' + cap), bar);
     row.append(name, pool);
     const f = flows[i], e = earn[i];
@@ -251,7 +251,7 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=4113b150'), import('/json-rpc.js?cb=03f17406')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=bb913964'), import('/json-rpc.js?cb=03f17406')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
@@ -415,6 +415,6 @@ if (root) {
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
-    restore().then(fromKept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).finally(go);      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
   }
 }

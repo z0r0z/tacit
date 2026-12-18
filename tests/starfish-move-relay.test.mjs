@@ -28,6 +28,7 @@ function setup({ env = {}, pollMs = 3600e3, estimate = 400_000n, revert = false,
     if (method === 'eth_getBalance') return '0x' + balance.toString(16);
     if (method === 'eth_sendRawTransaction') { if (sendFails) throw new Error('timeout'); open.push(params[0]); return '0x'; }
     if (method === 'eth_getTransactionReceipt') return null;
+    if (method === 'eth_call') { const r = s.reads?.[params[0].to.toLowerCase()]; if (r) return r; throw new Error('no read'); }
     throw new Error(method);
   };
   // 1 TAC = 0.00001 ETH
@@ -75,7 +76,7 @@ await check('a valid completion is simulated, sent once, and the same data again
 });
 await check('refused: another asset, another tip address, a signature about to expire or good for too long', async () => {
   const s = setup();
-  for (const o of [{ asset: 4 }, { asset: 3 }, { tipTo: '0x' + '44'.repeat(20) }, { tipTo: '0x' + '00'.repeat(20) }, { validUntil: SECS + 60 }, { validUntil: SECS + 7200 }]) assert.equal((await s.post(call(o))).status, 400, JSON.stringify(o));
+  for (const o of [{ asset: 5 }, { asset: 0 }, { tipTo: '0x' + '44'.repeat(20) }, { tipTo: '0x' + '00'.repeat(20) }, { validUntil: SECS + 60 }, { validUntil: SECS + 7200 }]) assert.equal((await s.post(call(o))).status, 400, JSON.stringify(o));
   assert.equal(s.sent.length, 0);
   assert.ok(!s.asked.includes('eth_estimateGas'));
 });
@@ -142,6 +143,33 @@ await check('an ETH box is quoted in wei and completed when its tip covers the g
   assert.equal((await s.post(call({ asset: 1, tip: 10n ** 12n }))).status, 402);
   assert.equal((await s.post(call({ asset: 1, tip: BigInt(q.body.tip) }))).status, 200);
   assert.equal(s.sent.length, 1);
+});
+const word = (n) => BigInt.asUintN(256, BigInt(n)).toString(16).padStart(64, '0');
+const feed = (answer, at) => '0x' + word(1) + word(answer) + word(at) + word(at) + word(1);
+await check('a DAI box is priced from Chainlink ETH/USD and a stale or broken feed prices nothing', async () => {
+  const s = setup(), CL = '0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419';
+  s.reads = { [CL]: feed(250_000_000_000n, Math.floor(NOW / 1000)) };            // 2,500 USD per ETH
+  const q = await s.ask('GET', '/starfish-move/quote-dai');
+  assert.equal(q.status, 200);
+  const dai = BigInt(q.body.tip), eth = BigInt((await s.ask('GET', '/starfish-move/quote-eth')).body.tip);
+  assert.ok(dai > eth * 2400n && dai < eth * 2600n, `${dai} vs ${eth}`);        // the same gas costs about 2,500 DAI per ETH
+  assert.equal((await s.post(call({ asset: 3, tip: dai / 10n }))).status, 402);
+  assert.equal((await s.post(call({ asset: 3, tip: dai }))).status, 200);
+  const old = setup(); old.reads = { [CL]: feed(250_000_000_000n, Math.floor(NOW / 1000) - 4 * 3600) };
+  assert.equal((await old.ask('GET', '/starfish-move/quote-dai')).status, 503);
+  const neg = setup(); neg.reads = { [CL]: feed(-5n, Math.floor(NOW / 1000)) };
+  assert.equal((await neg.ask('GET', '/starfish-move/quote-dai')).status, 503);
+  assert.equal((await setup().ask('GET', '/starfish-move/quote-dai')).status, 503);
+});
+await check('a wstETH box is priced from its own stETH rate and an odd rate prices nothing', async () => {
+  const s = setup(), W = '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0';
+  s.reads = { [W]: '0x' + word(12n * 10n ** 17n) };                              // 1.2 stETH per wstETH
+  const q = await s.ask('GET', '/starfish-move/quote-wsteth');
+  assert.equal(q.status, 200);
+  const eth = BigInt((await s.ask('GET', '/starfish-move/quote-eth')).body.tip), ws = BigInt(q.body.tip);
+  assert.ok(ws < eth && ws > eth * 80n / 100n, `${ws} vs ${eth}`);               // a wstETH is worth more than an ETH, so its tip is smaller
+  assert.equal((await s.post(call({ asset: 4, tip: ws }))).status, 200);
+  for (const bad of [0n, 10n ** 17n, 10n ** 20n]) { const x = setup(); x.reads = { [W]: '0x' + word(bad) }; assert.equal((await x.ask('GET', '/starfish-move/quote-wsteth')).status, 503); }
 });
 await check('one open completion per box owner', async () => {
   const s = setup();

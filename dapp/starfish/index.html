@@ -97,6 +97,10 @@ h1.mark svg { width: .8em; height: .8em; flex: none; margin-right: .04em; }
 .nets a.pill:hover { background: color-mix(in srgb, var(--ink) 14%, transparent) !important; }
 .pill.pill { color: var(--ink) !important; background: color-mix(in srgb, var(--ink) 8%, transparent) !important; box-shadow: inset 0 0 0 1px var(--hair-2); }
 .pill.pill:hover { background: color-mix(in srgb, var(--ink) 14%, transparent) !important; }
+/* on the dark panel the pill takes the panel's own light ink: --ink is the page's dark one there and the label went to 1.1 : 1 in the light scheme */
+.sfd .pill.pill { color: var(--fg) !important; background: color-mix(in srgb, var(--fg) 8%, transparent) !important; box-shadow: inset 0 0 0 1px var(--line); }
+.sfd .pill.pill:hover { background: color-mix(in srgb, var(--fg) 14%, transparent) !important; }
+.sfd .pill:focus-visible { outline-color: var(--fg); }
 h1.mark b { font-weight: 400; font-style: italic; letter-spacing: -.02em; }
 h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 400 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); border: 1px solid var(--hair); border-radius: 999px; }
 .tag { margin: 16px 0 0; font: 400 clamp(26px, 2.7vw, 38px)/1.12 var(--serif); letter-spacing: -.006em; color: var(--ink); }
@@ -338,6 +342,12 @@ footer a:hover { color: var(--ink); }
   .facts article:nth-child(n + 2) { margin-top: 18px; border-top: 1px solid var(--hair); }
   footer { justify-content: flex-start; gap: 8px 20px; }
 }
+/* a phone: the nav wraps under the name, a word to a line is never split, and nothing runs past the edge (it was 27 px over at 360 wide and 67 at 320) */
+@media (max-width: 560px) {
+  .top { flex-wrap: wrap; row-gap: 12px; }
+  .nets { flex-wrap: wrap; gap: 8px 12px; }
+  .nets > * { white-space: nowrap; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 @media (min-width: 1100px) {
   .page:has(> .sfc:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 460px); column-gap: clamp(48px, 6vw, 88px); align-items: start; align-content: start; }
@@ -366,9 +376,9 @@ footer a:hover { color: var(--ink); }
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=89ea989a">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=570347e7">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=6e1f25e9">
-<link rel="modulepreload" href="/starfish/tracker-core.js?cb=adc92202">
+<link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
 <!-- preload:end -->
 </head>
@@ -536,8 +546,8 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/?alpha#sf-tracker">Alpha stats</a>
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=89ea989a"></script>
-<script type="module" src="/starfish/card.js?cb=bbee9bb8"></script>
-<script type="module" src="/starfish/glyphs.js?cb=50793105"></script>
+<script type="module" src="/starfish/tracker.js?cb=570347e7"></script>
+<script type="module" src="/starfish/card.js?cb=9a57d4c9"></script>
+<script type="module" src="/starfish/glyphs.js?cb=f4a17596"></script>
 </body>
 </html>
