@@ -1,7 +1,8 @@
 // READ-ONLY inventory of the house LP's TAC on Bitcoin, split by whether the regular bridge could carry each note home.
 // The LP key is read from FB_LP_KEY in the environment, used only to find and open the key's own notes, and never printed. Nothing is sent or signed.
 //   FB_LP_KEY=$(security find-generic-password -s tacit-fastbridge-lp -w) node --no-experimental-global-navigator tools/fastbridge-lp-inventory.mjs
-// The trace service answers a note in about 50 s: reuse completed traces only for notes opened in this run. --refresh traces them all again.
+// The trace service answers a note in about 50 s: reuse current holdings only under the same policy and tracking status. --refresh traces all again.
+// Older cache rows without this context are retraced once; the JSON array format is unchanged.
 import { tmpdir } from 'node:os';
 import { readInventoryCache, reconcileInventoryCache, writeInventoryCache } from './lib/fastbridge-lp-inventory-cache.mjs';
 const REPO = new URL('..', import.meta.url).pathname.replace(/\/$/, ''), OUT = `${tmpdir()}/fastbridge-lp-inventory.json`;   // saved as it goes; a second run resumes from it
@@ -78,7 +79,11 @@ notes.length = 0; notes.push(...holding);
 
 // the regular bridge's own question, as burndep-ux.js traceNote asks it
 const API = 'https://api.tacit.finance';
-async function trace(n) {
+// The most transfers of source history the bridge follows for a note the reflection does not track: the guest's 256, less the
+// move to the burn such a note makes first (MAX_HOPS_SOURCE in dapp/burndep-ux.js). The trace is still asked for 256, as the page
+// asks it. A tracked note is burned in one step with no trace, so no limit applies to it (burndep-ux.js preflight).
+const MAX_HOPS_SOURCE = 255;
+async function trace(n, { tracked = false } = {}) {
   for (let a = 0; a < 6; a++) {
     let r;
     try { r = await fetch(API + '/reflection/burndep/trace', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: { txid: n.txid, vout: n.vout }, assetId: TAC, maxDepth: 256 }), signal: AbortSignal.timeout(120000) }); }
@@ -86,8 +91,9 @@ async function trace(n) {
     if (r.status === 429) { await new Promise((x) => setTimeout(x, (Math.min(60, Number(r.headers.get('retry-after')) || 30) + 1) * 1000)); continue; }
     const j = await r.json().catch(() => ({}));
     if (j.pending) { await new Promise((x) => setTimeout(x, Math.min(10, Math.max(2, Number(j.retryAfter) || 3)) * 1000)); continue; }
-    if (j.ok) return { cls: 'bridgeable', hops: j.hops };
+    if (j.ok) return !tracked && j.hops > MAX_HOPS_SOURCE ? { cls: 'too long', hops: j.hops, why: `${j.hops} transfers to the etch; the bridge follows at most ${MAX_HOPS_SOURCE} (one more is the move)` } : { cls: 'bridgeable', hops: j.hops };
     const m = String(j.error || r.status);
+    if (tracked && /provenance exceeded/i.test(m)) return { cls: 'bridgeable', hops: null, why: 'tracked by the reflection: burned in one step, with no trace' };
     const op = /opcode 0x([0-9a-f]{2})/i.exec(m), kind = /classified as '([a-z_]+)'/.exec(m);
     if (/does not recogni/.test(m) || (op && /^6[cd]$/i.test(op[1]))) return { cls: 'shielded-pool exit', why: m.slice(0, 90) };
     if (kind) return { cls: kind[1] === 'crossout_mint' ? 'arrived from Ethereum' : /^(swap|lp_|harvest|protocol_fee|farm)/.test(kind[1]) ? 'pool/farm trade' : 'other', why: m.slice(0, 90) };
@@ -96,14 +102,26 @@ async function trace(n) {
   }
   return { cls: 'unknown', why: 'rate limited' };
 }
+// Whether the reflection tracks each note, from one read of its live set (burndep-ux.js noteTracking, as the bridge's preflight
+// reads it). When it cannot be read, every note is held to the untracked limit: a note is then reported too long, never bridgeable,
+// on a guess.
+let tracking = null;
+try { tracking = await T.bridgeUx().noteTracking(notes); console.log(`${at()} the reflection tracks ${[...tracking.values()].filter((v) => v === 'tracked').length} of the ${notes.length} notes`); }
+catch (e) { console.log(`${at()} could not read the reflection's tracked set (${String(e.message).slice(0, 60)}): every note is held to the untracked limit`); }
+// A cached classification depends on both the source-history rule and the current tracked exception.
+const cachePolicy = 'source-history-255-v1';
+const trackedNow = n => !!tracking && tracking.get(`${n.txid}:${n.vout}`) === 'tracked';
 const cached = readInventoryCache(OUT, (m) => console.log(`${at()} ${m}`));
-const { results, done } = reconcileInventoryCache(notes, cached, { refresh: process.argv.includes('--refresh') });
+const { results, done } = reconcileInventoryCache(notes, cached, {
+  refresh: process.argv.includes('--refresh'),
+  canReuse: (old, n) => old.cachePolicy === cachePolicy && old.tracked === trackedNow(n),
+});
 console.log(`${at()} reusing ${done.size} completed traces for current holdings; ${notes.length - done.size} to trace`);
 writeInventoryCache(OUT, results); // discard stale holdings even if there are no new traces (or this run is interrupted)
 for (const [i, n] of notes.entries()) {
   if (done.has(`${n.txid}:${n.vout}`)) continue;
-  const r = await trace(n);
-  results[i] = { txid: n.txid, vout: n.vout, amount: n.amount.toString(), ...r };
+  const r = await trace(n, { tracked: !!tracking && tracking.get(`${n.txid}:${n.vout}`) === 'tracked' });
+  results[i] = { txid: n.txid, vout: n.vout, amount: n.amount.toString(), ...r, cachePolicy, tracked: trackedNow(n) };
   if ((i + 1) % 10 === 0 || i + 1 === notes.length) console.log(`${at()} traced ${i + 1}/${notes.length}`);
   writeInventoryCache(OUT, results);
   await new Promise((x) => setTimeout(x, 2500));
