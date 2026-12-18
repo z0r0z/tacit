@@ -27,7 +27,7 @@ to. Everything here is a leader setting on the Render service, changed without a
 | `MAX_WAIT_SECS` | `900` | A lone spend waits at most 15 minutes for company, then gets its own block (within the budget below) |
 | `BATCH_WAIT_SECS` | `90` (default) | Applies to a block that has its `MIN_SPENDS`; a lone spend's wait is `MAX_WAIT_SECS` |
 
-At 1.1 gwei (the planning price here; the base fee on 2026-12-10 was about 0.09 gwei) a block below about 13 spends costs the leader more than its tips. Batching to four roughly halves that launch
+At 1.1 gwei (the planning price here) a block below about 13 spends costs the leader more than its tips. Batching to four roughly halves that launch
 subsidy without charging users more. With `MIN_SPENDS` at 4 the longest a user waits alone is 15 minutes, and the most blocks a
 single sender can make the leader build is one per 15 minutes (96 a day) instead of one per 90 seconds (960 a day).
 

@@ -1,6 +1,7 @@
 # TacitBlocks v2 formal verification: results
 
-Current status as of `9c60f2d42` (branch `starfish-spec`), 2026-12-08 UTC. The sections below are in the order the work was done; the
+Status as of `9c60f2d42`, 2026-12-08 UTC. These results are for the contract as of that commit; the beta contract of 16 December
+changed after them and is not covered by them. The sections below are in the order the work was done; the
 per-property table ("Per property") is the place to look up one property. The first pass ran against `461610874a60`.
 
 ## Summary
@@ -244,7 +245,7 @@ reproduces was not run.
 | `wire_scan.py`, all 61,248 wire bytes of `begin` | Exhaustive (one flip per byte) | 40 accepted, each with the same state but for the calldata running hash, each finishing `verified` (previous build: 51 of 60,864) |
 | `stream_fuzz.py` | Fuzz | 550 sequences, 6,600 transactions, 423 verified, 0 violations (previous build: 11,400 transactions) |
 | `whir_mut.py` over all 542 mutation sites with the extended corpus | Mutation | 510 killed, 3 do not compile, 29 survivors, all accounted for (below). Previous build: 140 of 140 |
-| `params.py` at Q6 (m=1, target 145) | Static | As printed: weakest component 145.00 bits, union of 27 components 142.02 bits. Two external reviews (9 December 2026) corrected the batching row: 142.01 / 141.01 at full grinding credit and 128.01 / 127.01 at half credit (`--quantum`); the script is unchanged and its 145.00 / 142.02 and 131.00 / 128.02 are superseded. This is accounting of the final WHIR stage under conventions (half credit for grinding is not a theorem), not a quantum security level, and not a statement about the whole proof. Zero grinding credit: batching 114.01 raw (117.01 in the Jo26 form, unchecked by us); the weakest component of the whole stack is about 101.5 raw. See `docs/QUANTUM-STATUS.md` |
+| `params.py` at Q6 (m=1, target 145) | Static | As printed: weakest component 145.00 bits, union of 27 components 142.02 bits. The batching row was corrected afterwards (`docs/QUANTUM-STATUS.md`, "Q6 batching, corrected"): the pinned scoring function gives 141.99 (weakest component) at full grinding credit and 127.99 at half credit (`--quantum`); the script is unchanged and its 145.00 / 142.02 and 131.00 / 128.02 are superseded. This is accounting of the final WHIR stage under conventions (half credit for grinding is not a theorem), not a quantum security level, and not a statement about the whole proof. See `docs/QUANTUM-STATUS.md` |
 
 The 29 survivors: Merkle loops for the 41- and 30-query rounds and several call offset, length and carried-state guards were a gap in
 the tamper corpus, now killed by added tampers. The final-polynomial checks (Yul lines 716, 718, 728) cannot be reached by tampering a
