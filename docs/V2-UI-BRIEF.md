@@ -113,18 +113,17 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   4. A box can also be reclaimed to any address at any time with a signature (`reclaim_box`). Nothing is ever stuck in a box.
   - The move is public: the earlier pool's withdrawal and the box's completion are linked on chain. Say that once, plainly, where the
     user starts a move.
-- **Exodus.** If the chain ever stops for good, there is a way out that needs no proofs. The contract, wallet calls and node
-  endpoint are built; its UI comes later. Leave room for a "recover my funds" path in the account area. Don't build it yet. When it
-  is built, the wallet sends the commit call on every deployment the seed holds notes on (`exodusCommitCalls`, each on its own chain),
-  waits until each has settled, reads `commits(c)`, the block's time and `frozen()` from each chain at one settled block and hands
-  them to `exodusBindCall` (which refuses until all are in order), and makes exits only while the chain binds the notes to the user's
-  own address (`exodusExitCalls` checks it). The first address a seed commits to on a deployment is final there: commit only to a
-  durable address the user controls.
-  The JS signatures are unchanged: `exodusCommitCall(to)`, `exodusCommitCalls(to, elsewhere)`, `exodusBindCall(to, elsewhere,
-  reads)`, `exodusNullifiers()`, `exodusExitCalls(state, witnesses, bound, to)`. What they encode changed with the split keys: the
-  commitment is keccak256(abi.encode(chainid, lander, bindKey, nullifierKey, to)), the bind call is `bind(bytes32 bindKey, bytes32
-  nullifierKey, address to)` (100 bytes) and each exit note's rho is six words (`uint256[6]`). A bind reveals the bind key and the
-  nullifier key, which spend nothing but link the seed's spends on every deployment: say so plainly in the recover screen.
+- **Exodus.** If the chain ever stops for good, there is a way out that needs no proofs. The wallet sends the commit call
+  (`exodusCommitCall(to)`), waits until it has settled, reads `commits(c)`, the block's time and `frozen()` at one settled block and
+  hands them to `exodusBindCall`, which refuses until they are in order, and it makes exits only while the chain binds the notes to
+  the user's own address (`exodusExitCalls` checks it). The first address a wallet commits to on a deployment is final there: commit
+  only to a durable address the user controls.
+  The JS calls are `exodusCommitCall(to)`, `exodusCommitCalls(to, elsewhere)`, `exodusBindCall(to, elsewhere, reads)`,
+  `exodusNullifiers()` and `exodusExitCalls(state, witnesses, bound, to)`; `elsewhere` takes other deployments and a wallet needs none,
+  because keys are per deployment. The commitment is keccak256(abi.encode(chainid, lander, bindKey, nullifierKey, to)), the bind call
+  is `bind(bytes32 bindKey, bytes32 nullifierKey, address to)` (100 bytes) and each exit note's rho is six words (`uint256[6]`). A bind
+  reveals the bind key and the nullifier key, which spend nothing but link the wallet's spends on that deployment: say so plainly in
+  the recover screen.
 
 ## 3. Contract addresses (CREATE3, the same on every chain)
 

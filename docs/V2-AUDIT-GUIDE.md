@@ -350,19 +350,21 @@ larger impact, or a broken assumption.
 - **The escape and exodus trade-off.** An entry no block can read, if re-posted after each pass within a month, ends the chain in an
   exodus instead of a stall. This is accepted: it is what bounds a censoring prover to three passes.
 - **What `bind` reveals.**
-  - `bind` reveals the bind key and the nullifier key. These are one pair per seed, the same on every v2 deployment.
+  - `bind` reveals the bind key and the nullifier key. Keys are per deployment (`Keys::for_chain` in `wallet/src/keys.rs`), so these two
+    are that deployment's own and no key of the same seed on any other deployment
+    (`keys_revealed_on_one_deployment_bind_nothing_on_another` in `wallet`).
   - The spend key is never revealed. The relation's owner key is `compress(bind_hash, nk)`, and the test
     `a_revealed_bind_key_spends_nothing` in `spend` and in `wallet` covers this.
-  - Once a seed is bound, anyone can derive that seed's nullifiers on every deployment.
-  - A deployment the seed had not committed on before the reveal belongs to the first copier, which is why the wallet commits
-    everywhere before it binds anywhere.
-- **An exodus reveals keys and a payout address, permanently, on every deployment.**
-  - `bind` posts the bind key, the nullifier key and the payout address `to` in calldata. The owner key of every note of that seed is
-    derived from the two keys, and a v2 address contains that owner key, so the reveal links the ETH payout address to the seed's
-    tacit2 address.
-  - The nullifier key names every nullifier of the seed, so anyone can compute which of its notes were spent, and when, from the nullifier
-    tree: the spend history of the seed is exposed. The pair is the same on every deployment the seed has notes on, so the
-    exposure holds on all of them, even where no exodus happened.
+  - Once a wallet is bound, anyone can derive the nullifiers of its notes on that deployment.
+  - The earliest commitment revealed holds the binding (`bind` in `TacitBlocksV2.sol`): a copier who sees the keys can only commit
+    later, so cannot bind over the owner.
+- **An exodus reveals keys and a payout address, permanently, on the deployment it happens on.**
+  - `bind` posts the bind key, the nullifier key and the payout address `to` in calldata. The owner key of every note of that wallet on
+    that deployment is derived from the two keys, and a v2 address contains that owner key, so the reveal links the ETH payout address
+    to the wallet's tacit2 address there.
+  - The nullifier key names every nullifier of the wallet's notes on that deployment, so anyone can compute which of them were spent,
+    and when, from the nullifier tree: the spend history of the wallet there is exposed. No key of the wallet on any other deployment
+    is.
   - The reveal is chain data and cannot be taken back. The spend key is never revealed (see "What `bind` reveals"), so funds are not at risk; privacy is.
 - **A leader that stops.** A block needs both legs' proofs, so only a party running both provers can land one. `TacitSeatsV2` names
   who has the turn (the house leader holds its ten standing seats), and once `WINDOW` (1,200 s on mainnet) has passed without a
