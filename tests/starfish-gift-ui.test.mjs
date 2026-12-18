@@ -486,6 +486,51 @@ await check('sender: Find my gift links says a node did not answer in one plain 
   await until(() => /No unclaimed gifts found/.test(text(root)), 'the second press finds nothing, with no error', 20000);
 });
 
+await check('sender: the token is chosen from the card\'s dropdown (icon, symbol, menu, keys), and the panel carries none of the card\'s own click hooks', async () => {
+  const { w, env, root } = setup();
+  UI.mountMakeGift(root, env);
+  const coin = root.querySelector('.sfc-coin'), menu = root.querySelector('.sfc-menu');
+  assert.ok(coin && menu, 'the card\'s pill and menu');
+  assert.equal(root.querySelector('select'), null, 'no browser select');
+  assert.equal(menu.hidden, true);
+  assert.match(coin.textContent, /ETH/);
+  assert.equal(coin.querySelector('use').getAttribute('href'), '#tk-eth');
+  assert.ok(root.querySelector('.sfc-tile input.amt.sfg-amt'), 'the amount sits in the card\'s tile, in its input style');
+  click(coin);
+  assert.equal(menu.hidden, false);
+  assert.equal(coin.getAttribute('aria-expanded'), 'true');
+  const opts = [...menu.querySelectorAll('[role="option"]')];
+  assert.deepEqual(opts.map((o) => o.dataset.giftAsset), ['eth', 'tac', 'dai', 'wsteth']);
+  for (const o of opts) assert.equal(o.querySelector('svg use').getAttribute('href'), '#tk-' + o.dataset.giftAsset, 'each option shows its token icon');
+  assert.equal(menu.querySelector('[aria-selected="true"]').dataset.giftAsset, 'eth');
+  assert.equal(document.activeElement, opts[0], 'the chosen one has the focus when it opens');
+  // keys: an arrow moves, a letter jumps, Escape closes and gives the focus back to the pill
+  const key = (el, k) => el.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  key(opts[0], 'ArrowDown'); assert.equal(document.activeElement, opts[1]);
+  key(opts[1], 'End'); assert.equal(document.activeElement, opts[3]);
+  key(opts[3], 'd'); assert.equal(document.activeElement, opts[2]);
+  key(opts[2], 'Escape'); assert.equal(menu.hidden, true); assert.equal(coin.getAttribute('aria-expanded'), 'false'); assert.equal(document.activeElement, coin);
+  // a choice: the pill, the icon, the figures and the selected mark follow
+  click(coin);
+  click(menu.querySelector('[data-gift-asset="tac"]'));
+  assert.equal(menu.hidden, true);
+  assert.match(coin.textContent, /TAC/);
+  assert.equal(coin.querySelector('use').getAttribute('href'), '#tk-tac');
+  assert.equal(menu.querySelector('[aria-selected="true"]').dataset.giftAsset, 'tac');
+  assert.match(text(root), /Private balance 0 TAC/, 'a token the wallet holds none of reads 0, not "Reading…" for ever');
+  assert.equal(btn(root, 'Max'), undefined, 'and Max is not offered for nothing');
+  click(coin); click(menu.querySelector('[data-gift-asset="eth"]'));
+  assert.ok(btn(root, 'Max'), 'Max is back for a token that is held');
+  click(coin); click(menu.querySelector('[data-gift-asset="tac"]'));
+  // a tap elsewhere closes an open menu
+  click(coin); assert.equal(menu.hidden, false);
+  document.body.append(root);
+  document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+  assert.equal(menu.hidden, true);
+  // the card listens to every click inside it for these: none may be in this panel, or choosing a token here would press the card's own
+  assert.equal(root.querySelectorAll('[data-asset], [data-pct], [data-tab], [data-how], [data-pay], [data-dismiss], #sfc-giftlink').length, 0);
+});
+
 await check('claimer: a gift no larger than the fee has nothing to claim', async () => {
   const { w, env, root } = setup({ connected: false });
   const { hash } = await giftLink(w, { units: FEE });
