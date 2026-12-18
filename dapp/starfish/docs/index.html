@@ -401,21 +401,21 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="checked" aria-labelledby="h-checked">
           <p class="label">09 / Verification</p>
           <h2 id="h-checked">How it is checked.</h2>
-          <p class="intro">We wrote machine-checked Lean proofs about models of the block program and the contract. We also ran symbolic checks and fuzzing on the compiled contract, and planted bugs to make sure the tests catch them. Each report states its scope. The results below are for the contract as of 8 to 10 December (the Lean proofs: commit <code>8e8dfab21</code>); the beta contract of 16 December changed after them and is not covered by them.</p>
+          <p class="intro">We wrote machine-checked Lean proofs about models of the block program and the contract. We also ran symbolic checks and fuzzing on the compiled contract, and planted bugs to make sure the tests catch them. Each report states its scope. The results below are for the beta contract deployed on 16 December (block 26,645,808).</p>
           <dl class="tally">
-            <div><dt>Lean theorems</dt><dd>833<small>kernel-checked, no <code>sorry</code></small></dd></div>
+            <div><dt>Lean theorems</dt><dd>922<small>kernel-checked, no <code>sorry</code></small></dd></div>
             <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
-            <div><dt>Symbolic checks</dt><dd>11 / 11<small>Halmos, on the compiled contract</small></dd></div>
-            <div><dt>Fuzzed calls</dt><dd>4,000,000<small>attacker picks every proof answer</small></dd></div>
-            <div><dt>Contract mutants</dt><dd>44 / 44<small>planted bugs, all caught</small></dd></div>
+            <div><dt>Symbolic checks</dt><dd>28 / 28<small>Halmos, on the compiled contract</small></dd></div>
+            <div><dt>Fuzzed calls</dt><dd>12,000,000<small>calls on the chain contract, attacker picks every proof answer</small></dd></div>
+            <div><dt>Contract mutants</dt><dd>129 / 129<small>planted bugs, all caught</small></dd></div>
           </dl>
           <div class="tablewrap">
             <table class="stack">
-              <caption>What the 833 Lean theorems cover (the contract as of 10 December)</caption>
+              <caption>What the 922 Lean theorems cover</caption>
               <thead><tr><th scope="col">Area</th><th scope="col">Theorems</th><th scope="col">What is shown</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">191</td><td>Deposit cost, refunds, fees, tips and exits add up; every asset stays solvent over any sequence of contract calls; exodus payouts stay within what is held.</td></tr>
-                <tr><th scope="row">What a block may do</th><td data-k="theorems" class="n">108</td><td>Spend order, cap and conflict rejection, queue order, a block's effects and the encoding of its 18 public words.</td></tr>
+                <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">271</td><td>Deposit cost, refunds, fees, tips and exits add up; every asset stays solvent over any sequence of contract calls; exodus payouts stay within what is held; forced-entry escrow, stake claims and the house transfer.</td></tr>
+                <tr><th scope="row">What a block may do</th><td data-k="theorems" class="n">117</td><td>Spend order, cap and conflict rejection, queue order, the checks made before a proof is verified, a block's effects and the encoding of its 18 public words.</td></tr>
                 <tr><th scope="row">Landing and liveness</th><td data-k="theorems" class="n">62</td><td>Settlement clears before it advances, rolls back on failure and refuses replays; under stated fairness premises, a block that can land eventually does.</td></tr>
                 <tr><th scope="row">Trees and openings</th><td data-k="theorems" class="n">88</td><td>Note-tree and nullifier-tree updates keep their invariants; an accepted opening is genuine or exhibits a hash collision.</td></tr>
                 <tr><th scope="row">Spend relation and encoding</th><td data-k="theorems" class="n">152</td><td>Value balance and range checks of the spend constraints; byte codecs that round-trip and parse one way only.</td></tr>
@@ -426,9 +426,9 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           </div>
           <div class="split">
             <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed from the Rust block program or the Solidity contract, and differential tests run the real code against it: 156,751 pricing comparisons with no mismatch, plus statements, nullifiers, codecs and spend layout.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
-            <div class="panel"><h3>Scope</h3><ul><li>The proofs and test suites are for the contract as of 8 to 10 December. The beta contract of 16 December changed after them and is not covered by them.</li><li>Differential tests tie the models to the code.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Privacy and quantum security are covered in the design documents.</li></ul></div>
+            <div class="panel"><h3>Scope</h3><ul><li>The proofs and test suites are for the beta contracts deployed on 16 December, at the commits pinned in the Lean source lock.</li><li>Differential tests tie the models to the code.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Privacy and quantum security are covered in the design documents.</li></ul></div>
           </div>
-          <p class="more"><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 833 theorems</a></p>
+          <p class="more"><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 922 theorems</a></p>
         </section>
         <section id="status" aria-labelledby="h-status">
           <p class="label">10 / Status</p>
@@ -474,7 +474,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="researchers" aria-labelledby="h-researchers">
           <p class="label">12 / Researchers</p>
           <h2 id="h-researchers">Rebuild what runs on chain.</h2>
-          <p class="intro">Everything the beta runs on Ethereum can be rebuilt from public sources. Rebuild the Ziren proof program, compare its key with the one the verifier contract holds, check the deployed contracts against the source, then make a real proof and rebuild the on-chain verifier from it.</p>
+          <p class="intro">Everything the beta runs on Ethereum can be rebuilt from public sources. Rebuild the Ziren proof program, compare its key with the one the verifier contract holds, check the deployed contracts against the source, then make a real proof and rebuild the on-chain verifier from it. The formal-verification results can be re-run from the same repository.</p>
           <div class="shelf">
             <div class="shelfgroup"><h3>Reproduce the beta</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md">Step-by-step guide</a></li>
@@ -484,6 +484,8 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
               <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/programs/ziren-beta-proof">A real Ziren proof to rebuild the verifier from</a></li>
               <li><a href="https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr">IPFS backup of the sources and sample proof (manifest)</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCIBLE-BUILDS.md">SP1 reproducible build</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#7-the-formal-verification-results">Re-run the formal verification (Lean, Halmos, fuzzing, mutation testing)</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Formal-verification results, and what they do not cover</a></li>
             </ul></div>
           </div>
         </section>

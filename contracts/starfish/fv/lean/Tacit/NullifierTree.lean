@@ -4,8 +4,8 @@ import Tacit.Block
 # Indexed nullifier records and the insertion verifier
 
 Faithful hand transcription of the control flow in `block/src/lib.rs:272-278,
-325-347`, and the two record writes in `block/src/nf_tree.rs:61-69`, at
-d26310b301a38dbaf3d936671218566ec77bcf45. Keys denote the unsigned big-endian
+325-347`, and the two record writes in `block/src/nf_tree.rs:61-69`, at the commit pinned in
+`source-lock.json`. Keys denote the unsigned big-endian
 interpretation of the 32-byte arrays; Rust's array comparison has that order.
 The SHA-256 compression function is a parameter, not an injective function.
 `OpeningBinds` is a *local authenticated-opening premise*, not a global hash
@@ -302,7 +302,7 @@ theorem insert_represents_cons (t : Records) (lowIndex v : Nat) (used : List Nat
     · exact Or.inl hv
     · exact Or.inr ((representation k).mpr ⟨hk, hp⟩)
 
-/-- The source verifier's success discharges the guard of round one's abstract
+/-- The source verifier's success discharges the guard of the abstract
 set-backed transition. `representation` only identifies the abstract key set. -/
 theorem nfInsert_refines_spendNullifier (h : Nat → Nat → Nat) (root v result : Nat)
     (t : Records) (w : Witness) (used : List Nat)
@@ -344,7 +344,7 @@ inductive VerifiedRun (h : Nat → Nat → Nat) : Records → Nat → List Nat �
       VerifiedRun h t root (key :: keys) final finalRoot
 
 /-- Any finite sequence of authenticated source-style insertions refines
-round one's abstract NullifierRun and preserves both indexed invariants. -/
+the abstract `NullifierRun` and preserves both indexed invariants. -/
 theorem verifiedRun_refines (h : Nat → Nat → Nat) {t final : Records}
     {root finalRoot : Nat} {keys : List Nat}
     (run : VerifiedRun h t root keys final finalRoot) (used : List Nat)
