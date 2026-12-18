@@ -68,9 +68,11 @@ export function runCommand(command, { timeoutMs = 3600e3, env = process.env, sig
     p.on('error', (e) => { end(); reject(e); });
     p.on('exit', (c, sig) => {
       end();
-      if (c === 0 && !stopped) return resolve();
-      const error = stopped ? new CommandCancelled('stopped, the other leg having failed') : new Error(`exited ${c ?? sig}`);
-      reject(Object.assign(error, { code: stopped ? null : c }));
+      // A peer can request a stop after this command exited but before its exit event arrived.
+      if (c === 0) return resolve();
+      const cancelled = stopped && sig === 'SIGKILL';
+      const error = cancelled ? new CommandCancelled('stopped, the other leg having failed') : new Error(`exited ${c ?? sig}`);
+      reject(Object.assign(error, { code: c }));
     });
   });
 }
@@ -100,7 +102,7 @@ export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, 
   const stop = new AbortController();
   const o = { inputFile, publicValues, timeoutMs, env, signal: stop.signal };
   let first = null;
-  const proverLegs = {};
+  const proverLegs = { ziren: null, sp1: null };
   async function run(leg, template, enabled) {
     if (!enabled || template === 'stub') {
       proverLegs[leg] = { outcome: enabled ? 'stub' : 'disabled', ms: 0 };
