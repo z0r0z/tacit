@@ -6,7 +6,9 @@ The lock pins every source the models and differentials read.
   current_tacit  the newest public z0r0z/tacit commit that touched a pinned local
                  source; every pinned local source has its pinned content at it.
   sources        one entry per file: repository, commit, path, sha256, role.
-                 External entries may add `url` and `local_snapshot`.
+                 External entries may add `url` and `local_snapshot`. A snapshot that
+                 differs from the published file by one declared line also carries
+                 `snapshot_sha256` (the stored bytes) and `snapshot_edit` (`line`, `text`).
 
 Local entries (repository z0r0z/tacit) are written by scripts/repin.py, never by
 hand: `commit` is the last public commit that changed the path and `sha256` the
@@ -45,6 +47,18 @@ def entry(repository: str, path: str, lock: dict | None = None) -> dict:
     found = [item for item in sources(repository, lock) if item["path"] == path]
     assert len(found) == 1, f"missing or ambiguous source-lock entry: {repository}:{path}"
     return found[0]
+
+
+def snapshot_of(published: bytes, edit: dict | None) -> bytes:
+    """The stored copy of a published file: the file itself, or with one declared line replaced."""
+    if not edit:
+        return published
+    lines = published.splitlines(keepends=True)
+    index = edit["line"] - 1
+    assert 0 <= index < len(lines), "the declared snapshot edit names a line the published file lacks"
+    ending = lines[index][len(lines[index].rstrip(b"\r\n")):]
+    lines[index] = edit["text"].encode() + ending
+    return b"".join(lines)
 
 
 def current_tacit() -> str:

@@ -492,7 +492,12 @@
       "sha256": "841caa7161f43596dc2c2c1dc607c2455a6d21a365da538c8d905b5eb251ca3b",
       "role": "independent calculator",
       "url": "https://gist.githubusercontent.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a/raw/206b148c49a50f04bbba2f1f5b1b2a483ce0d44f/calc.py",
-      "local_snapshot": "validation/independent-calculator/calc.py"
+      "local_snapshot": "validation/independent-calculator/calc.py",
+      "snapshot_sha256": "1fe6ed517380450f676b3fa60baafa8ee3e0f07942dd6a86155973b205192d57",
+      "snapshot_edit": {
+        "line": 182,
+        "text": "        print(\"\\n######## m=3 candidate\")"
+      }
     },
     {
       "repository": "gist:z0r0z/9ae6837ddb12852e2aab9971c67fae0a",

@@ -48,10 +48,11 @@ def main() -> None:
     ziren = ziren_binding()
     local = external = skipped = snapshots = 0
     for item in locked["sources"]:
+        stored = None
         if "local_snapshot" in item:
-            snapshot = ROOT/item["local_snapshot"]
-            if hashlib.sha256(snapshot.read_bytes()).hexdigest() != item["sha256"]:
-                raise SystemExit("CALCULATOR SNAPSHOT DRIFT: " + str(snapshot))
+            stored = (ROOT/item["local_snapshot"]).read_bytes()
+            if hashlib.sha256(stored).hexdigest() != item.get("snapshot_sha256", item["sha256"]):
+                raise SystemExit("CALCULATOR SNAPSHOT DRIFT: " + item["local_snapshot"])
             snapshots += 1
         if item["repository"] == "z0r0z/tacit":
             data = (REPO/item["path"]).read_bytes()
@@ -68,6 +69,9 @@ def main() -> None:
         actual = hashlib.sha256(data).hexdigest()
         if actual != item["sha256"]:
             raise SystemExit(f'SOURCE DRIFT: {item["repository"]}:{item["path"]}; expected {item["sha256"]}, got {actual}. Review the model before repinning.')
+        if stored is not None and source_lock.snapshot_of(data, item.get("snapshot_edit")) != stored:
+            raise SystemExit("CALCULATOR SNAPSHOT DRIFT: " + item["local_snapshot"] +
+                             " differs from the published file by more than its declared edit")
     print(f"PASS: {local} local source hashes, {external} external source hashes; {skipped} external hashes not fetched; {snapshots} local calculator snapshots checked; Ziren {ziren[:9]} is the host crate's and pins.json's.")
 
 

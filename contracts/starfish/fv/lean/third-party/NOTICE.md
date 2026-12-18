@@ -23,7 +23,11 @@ and compiler binaries are not included.
 
 `validation/independent-calculator/` preserves the two calculator files
 published in gist `9ae6837ddb12852e2aab9971c67fae0a`, with provenance and
-hashes in `source.json`. No independent license grant is inferred here.
+hashes in `source.json`. The stored `calc.py` is the published file with the
+run label on line 182 shortened to `m=3 candidate`. `source-lock.json`
+declares that edit, and `scripts/check_sources.py --fetch-external` checks the
+stored file against the published one with only that edit applied.
+No independent license grant is inferred here.
 
 The parameter reports cite Dao, Kominers and Thaler, *Reed–Solomon Codes
 Beyond Johnson: Efficient Decoding and Smaller Cryptographic Proofs*,
