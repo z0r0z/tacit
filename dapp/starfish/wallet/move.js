@@ -292,7 +292,7 @@ export function mountMove(root, env) {
     let units = null;
     try { units = parseUnits(S.amount, 8); } catch { /* nothing to show yet */ }
     const fee = feeUnits();
-    const onTop = S.src === 'pool' ? ' The V1 pool takes its own small relay fee on top, from your pool balance.' : '';
+    const onTop = S.src === 'pool' ? ' The V1 pool adds its own relay fee on top, from your pool balance. You see it before you pay.' : '';
     if (!S.quote || !fee) return `No ETH needed.${onTop}`;
     const tip = S.quote.tip / UNIT, take = tip + fee;
     if (!units) return `No ETH needed. Fees are about ${show(take)} TAC, whatever the amount.${onTop}`;
@@ -373,7 +373,7 @@ export function mountMove(root, env) {
         const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, pool ? 'Pay from the V1 DeFi pool' : 'Send from my Tacit wallet'), code = el('code', {}, '…'), earn = el('div', {});
         out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0, pool ? 'pool' : 'chain'), link, code, earn,
           el('p', {}, pool
-            ? 'The V1 DeFi pool opens on its Send tab with the payment filled in. Check the address, press Review, then Pay, and come back: the rest happens by itself, usually in 5 to 20 minutes. Ethereum shows this box and the amount, not who paid.'
+            ? 'The V1 DeFi pool opens on its Send tab with the payment filled in. Check the address, press Review, then Confirm and pay publicly, and come back: the rest happens by itself, usually in 5 to 20 minutes. Ethereum shows this box and the amount, not who paid.'
             : 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually in 5 to 20 minutes.'),
           el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: () => { writeRec(S.short, null); S.rec = null; paint(); } }, 'Change the amount')));
         w.boxAt(MOVE_BASE + waiting.n, TAC).then((a) => {

@@ -63,7 +63,7 @@ await check('choosing the pool says so in the field and under it (its own relay 
   assert.equal(radios(root)[1].getAttribute('aria-checked'), 'true');
   assert.equal(radios(root)[0].getAttribute('aria-checked'), 'false');
   assert.match(say(root), /TAC to move from the V1 DeFi pool/);
-  assert.match(say(root), /own small relay fee on top, from your pool balance/);
+  assert.match(say(root), /own relay fee on top, from your pool balance\. You see it before you pay/);
   assert.equal(localStorage.getItem('tacit-starfish-move-src'), 'pool');
   root.remove();
   const again = await mount();
