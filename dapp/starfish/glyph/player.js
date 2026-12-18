@@ -13,9 +13,9 @@
 // Every clip is drawn exactly as in the film, on the fine glyph cell it was made for, on every
 // machine: the glyphs are never widened to save work. A clip that takes too long for 60 frames a
 // second here is drawn 30 times a second instead.
-import { createStage } from "/starfish/glyph/engine.js?cb=88650780";
-import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=cf0510c9";
-import { story } from "/starfish/glyph/story.js?cb=d533efdb";
+import { createStage } from "/starfish/glyph/engine.js?cb=86470b7a";
+import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=a194de3a";
+import { story } from "/starfish/glyph/story.js?cb=63fdd017";
 
 const ACCENT = "155,208,176";                 // the tracker's sage
 const CARD = [120, 0, 720, 540];              // the middle of the stage, 4 : 3: a clip on a narrow screen

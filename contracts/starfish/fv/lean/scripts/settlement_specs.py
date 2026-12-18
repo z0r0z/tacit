@@ -13,12 +13,13 @@ import re
 import shutil
 import subprocess
 
+import lock as source_lock
+
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[3]
-SOURCES = {
-    "contracts/starfish/src/zk/ZkStreamBase.sol": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b",
-    "contracts/starfish/src/zk/IZkStage.sol": "dd01e6cbc499a6857bc4ee444aa9acb86b4188e51aaa72ab2cddfe32478201e7",
-}
+SOURCES = {path: source_lock.tacit_sha256(path) for path in (
+    "contracts/starfish/src/zk/ZkStreamBase.sol",
+    "contracts/starfish/src/zk/IZkStage.sol")}
 HARNESS = "contracts/starfish/fv/lean/symbolic/SettlementHalmos.t.sol"
 
 
@@ -37,7 +38,7 @@ def main():
         data = (REPO/name).read_bytes()
         actual = hashlib.sha256(data).hexdigest()
         if name in SOURCES and SOURCES[name] != actual:
-            raise SystemExit("Source drift requires review: "+name)
+            raise SystemExit("Source drift requires review, then scripts/repin.py: "+name)
         hashes[name] = actual
         inputs[name] = {"content":data.decode()}
     request = {"language":"Solidity","sources":inputs,"settings":{
@@ -56,7 +57,7 @@ def main():
     checks = output["contracts"][HARNESS]["SettlementHalmos"]
     names = sorted(item["name"] for item in checks["abi"] if item.get("type")=="function")
     assert len(names)==10 and all(n.startswith("check_") for n in names)
-    report = {"source_commit":json.loads((ROOT/"source-lock.json").read_text())["current_tacit"],
+    report = {"source_commit":source_lock.current_tacit(),
         "compiler":version,"optimizer_runs":200,"via_ir":True,"evm_version":"prague",
         "compile_status":"pass","source_sha256":hashes,"checks":names,
         "check_count":len(names),"symbolic_execution":"not run",
@@ -64,7 +65,7 @@ def main():
         "runtime_sha256":hashlib.sha256(bytes.fromhex(checks["evm"]["deployedBytecode"]["object"])).hexdigest(),
         "warnings":[e["formattedMessage"] for e in errors],
         "scope":"Actual ZkStreamBase with two-step test plan and deliberately non-cryptographic deterministic stages. Compilation only; no Halmos, Kontrol, EVM execution, real proof verification, final release plan or gas claim."}
-    (ROOT/"validation/round5-settlement-specs.json").write_text(json.dumps(report,indent=2)+"\n")
+    (ROOT/"validation/settlement-specs.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
 
 

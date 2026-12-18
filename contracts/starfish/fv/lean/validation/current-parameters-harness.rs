@@ -105,10 +105,7 @@ pub struct ZkBudget; impl ZkBudget {
         for (s, st) in stages.iter().enumerate() {
             let k = st.width.trailing_zeros() as usize;
             let pad = (s > 0).then(|| {
-                (
-                    st.aux * st.width - ZK_MASK_COORDS * st.width - st.carried,
-                    config.round_parameters[s - 1].ood_samples,
-                )
+                (st.pad_cells(), config.round_parameters[s - 1].ood_samples)
             });
             structural_counts(
                 &mut check,
@@ -218,8 +215,8 @@ use super::config::{WhirConfig,RoundConfig}; use crate::{Field as JaggedVal,p3_f
 const DEFAULT_PER_COMPONENT_TARGET_BITS: f64 = 128.0;
 pub const DEFAULT_ZERO_CREDIT_FLOOR_BITS: f64 = 112.0;
 pub static COMPRESS_LOG_INV_RATES: [usize; 4] = [5, 9, 10, 12];
-pub const CORE_MAX_STRIPES: usize = 544;
-pub const COMPRESS_MAX_STRIPES: usize = 64;
+pub const CORE_MAX_STRIPES: usize = 688;
+pub const COMPRESS_MAX_STRIPES: usize = 128;
 pub const WRAP_MAX_STRIPES: usize = 24;
 pub const BCHKS_MIN_M: usize = 3;
 pub const BATCHING_TARGET_BITS: f64 = 128.0;
@@ -476,6 +473,40 @@ fn dkt_psi(d: f64, b: f64) -> f64 {
     1.0 + (2.0 * d - 1.0) * (2.0 * b - 1.0) + 2.0 * (b - 2.0 * d - 1.0).max(0.0)
 }
 
+fn dkt_finite_certificate(coefficients: f64, n: f64, agree: f64, curve: f64) -> Option<f64> {
+    let k = coefficients as i128;
+    let d = k - 1;
+    let n_i = n as i128;
+    let a = agree as i128;
+    let ell = curve as i128;
+    let m: i128 = 3;
+    let c = m * a;
+    let mut best: Option<f64> = None;
+    for b in 1..=((c - 1) / d) {
+        let local_b = (m - 1).min(b);
+        let kk: i128 = (0..=b).map(|j| c - d * j).sum();
+        let w: i128 = (0..=b).map(|j| j * (c - d * j)).sum();
+        let r: i128 = n_i * (0..=local_b).map(|j| m - j).sum::<i128>();
+        let v: i128 = n_i * (0..=local_b).map(|j| j * (m - j)).sum::<i128>();
+        if kk <= r {
+            continue;
+        }
+        let h = (ell * b).max(ell * (w - v) / (kk - r)).max(0);
+        let nvar: i128 = (0..=b).map(|j| (c - d * j) * (h + 1 - ell * j)).sum();
+        let neq: i128 = n_i * (0..=local_b).map(|j| (m - j) * (h + 1 - ell * j)).sum::<i128>();
+        if nvar <= neq {
+            continue;
+        }
+        let (bf, hf, df) = (b as f64, h as f64, d as f64);
+        let psi = dkt_psi(df, bf);
+        let bound = (2.0 * bf - 1.0) * hf
+            + curve * (n - df - 1.0) * bf
+            + (n - df) / (agree - df) * (curve * bf + hf * psi);
+        best = Some(best.map_or(bound, |x: f64| x.min(bound)));
+    }
+    best
+}
+
 pub fn dkt_bounds(coefficients: f64, n: f64, radius: DktRadius, curve: f64) -> (f64, f64) {
     let d = coefficients - 1.0;
     let rho_minus = d / n;
@@ -492,9 +523,26 @@ pub fn dkt_bounds(coefficients: f64, n: f64, radius: DktRadius, curve: f64) -> (
     let b_jet = (t / sqrt_rm).ceil() - 1.0;
     let b_z = (t * t / (3.0 * rho_minus)).ceil() - 1.0;
     let l = d + 1.0;
-    let bcf = (2.0 * b_jet - 1.0) * b_z
-        + (n - l + 1.0) / (agree - l + 1.0) * (curve * b_jet + b_z * dkt_psi(d, b_jet))
-        + curve * (n - l) * b_jet;
+    let e_ord = |h: f64, b: f64| {
+        (2.0 * b - 1.0) * h
+            + (n - l + 1.0) / (agree - l + 1.0) * (curve * b + h * dkt_psi(d, b))
+            + curve * (n - l) * b
+    };
+    // A curve of degree `curve > 1` needs the challenge degree of the curve
+    // (DKT26 Remark 6.1, Equation (18)): `ceil(curve * t^2 / (3 rho_-)) - 1`,
+    // not the line's.  The finite interpolation certificate below is a second
+    // sufficient bound; the smaller of the two is charged.  Lines (`curve = 1`,
+    // every fold) keep the line value, so no schedule value moves.
+    let bcf = if curve > 1.0 {
+        let h_curve = (curve * t * t / (3.0 * rho_minus)).ceil() - 1.0;
+        let corrected = e_ord(h_curve, b_jet);
+        match dkt_finite_certificate(coefficients, n, agree, curve) {
+            Some(finite) => corrected.min(finite),
+            None => corrected,
+        }
+    } else {
+        e_ord(b_z, b_jet)
+    };
     let list = if agree * agree > n * d {
         b_jet.min((n * (agree - d) / (agree * agree - n * d)).floor())
     } else {
@@ -528,7 +576,13 @@ pub fn batching_soundness_bits(log_inv_rate: f64, log_n: usize, m0: usize, strip
     } else {
         DktRadius::Multiplicity(m0)
     };
-    let (bcf, _) = dkt_bounds(n * 2f64.powf(-log_inv_rate), n, radius, stripes.saturating_sub(1).max(1) as f64);
+    let curve = stripes.saturating_sub(1).max(1) as f64;
+    let coefficients = n * 2f64.powf(-log_inv_rate);
+    let (mut bcf, _) = dkt_bounds(coefficients, n, radius, curve);
+    if m0 == 0 {
+        // Unique decoding also admits the plain curve bound `ell ((n - k)/2 + 1)`.
+        bcf = bcf.min(curve * ((n - coefficients) / 2.0 + 1.0));
+    }
     let log_field = crate::air::EXTENSION_DEGREE as f64
         * (<JaggedVal as p3_field::PrimeField64>::ORDER_U64 as f64).log2();
     log_field - bcf.log2()
@@ -555,6 +609,10 @@ pub fn batching_credit_bits(
 
 pub fn compress_whir_config(lsh: usize) -> WhirConfig {
     size_tuned_whir_config(lsh, SizeTunedParams::compress())
+}
+
+pub fn wrap_whir_config(lsh: usize) -> WhirConfig {
+    size_tuned_whir_config(lsh, SizeTunedParams::wrap())
 }
 
 pub fn size_tuned_whir_config(lsh: usize, params: SizeTunedParams) -> WhirConfig {
@@ -686,6 +744,41 @@ impl SizeTunedParams {
             },
             raw_floor: Some(zero_credit_floor_bits()),
             max_stripes: COMPRESS_MAX_STRIPES,
+        }
+    }
+
+    pub const fn wrap_defaults() -> Self {
+        Self {
+            log_inv_rate: 3,
+            round0_folding: 2,
+            later_folding: 4,
+            johnson_m: 3,
+            query_pow: 24,
+            fold_pow: None,
+            batch_pow: 24,
+            log_inv_rates: None,
+            raw_floor: None,
+            max_stripes: WRAP_MAX_STRIPES,
+        }
+    }
+
+    pub fn wrap() -> Self {
+        let env = crate::params::env_usize;
+        let defaults = Self::wrap_defaults();
+        Self {
+            log_inv_rate: env("ZIREN_WRAP_LOG_INV_RATE", defaults.log_inv_rate),
+            round0_folding: env("ZIREN_WRAP_ROUND0_FOLDING", defaults.round0_folding),
+            later_folding: env("ZIREN_WRAP_LATER_FOLDING", defaults.later_folding),
+            johnson_m: env("ZIREN_WRAP_JOHNSON_M", defaults.johnson_m),
+            query_pow: env("ZIREN_WRAP_WHIR_QUERY_GRINDING_BITS", defaults.query_pow),
+            fold_pow: crate::params::env_opt_usize(
+                "ZIREN_WRAP_FOLD_GRINDING_BITS",
+                defaults.fold_pow,
+            ),
+            batch_pow: env("ZIREN_WRAP_BATCH_GRINDING_BITS", defaults.batch_pow),
+            log_inv_rates: None,
+            raw_floor: None,
+            max_stripes: WRAP_MAX_STRIPES,
         }
     }
 }
@@ -843,6 +936,14 @@ pub struct ZkStage {
     pub domain_log: usize,
     pub queries: usize,
 }impl ZkStage {
+    /// Uniform pad cells of this stage's auxiliary block after the row
+    /// rounding (`aux` rows of `width`, less the mask coordinates and the
+    /// carried entries): the cells that absorb the previous round's OOD
+    /// answers.  Meaningless for the input stage (`carried == 0`).
+    pub fn pad_cells(&self) -> usize {
+        (self.aux * self.width).saturating_sub(ZK_MASK_COORDS * self.width + self.carried)
+    }
+
     pub fn coefficients(&self) -> usize {
         self.seeds + self.main + self.aux
     }
@@ -1121,19 +1222,22 @@ pub fn zk_compact_whir_config(lsh: usize) -> WhirConfig {
 
 fn main() {
  std::panic::set_hook(Box::new(|_| {}));
- for profile in ["core","compress","q6","private"] {
+ for profile in ["core","compress","q6","private","wrap"] {
   for lsh in [21usize] {
    let attempt=std::panic::catch_unwind(|| {
     let cfg=match profile {
      "core"=>whir::jagged::core_whir_config(lsh),
      "compress"=>whir::jagged::compress_whir_config(lsh),
      "q6"=>whir::compact_params::compact_whir_config(lsh),
+     "wrap"=>whir::jagged::wrap_whir_config(lsh),
      _=>whir::zk::zk_compact_whir_config(lsh),
     };
     let mut output=String::new();
     output+=&format!("S {profile} {lsh} {} {} {}\n",cfg.final_poly_log_degree,cfg.batch_pow_bits,cfg.final_pow_bits);
     let stages=if profile=="private" { Some(whir::zk::zk_stages(&cfg,lsh)) } else { None };
     let mut rem=lsh;
+    // The wrap schedule is read for its batching term; its queries and folds are not swept.
+    if profile!="wrap" {
     for (i,rp) in cfg.round_parameters.iter().enumerate() {
      let m=if profile=="core" {if i==0 {0} else {3}} else {1};
      let rate=if i==0 {cfg.starting_log_inv_rate} else {cfg.round_parameters[i-1].log_inv_rate};
@@ -1154,18 +1258,38 @@ fn main() {
      }
      rem-=rp.folding_factor;
     }
-    let (bc,bd,bm,bs,bits)=if let Some(st)=&stages {
-      let first=st[0];
-      (first.coefficients(),1usize<<first.domain_log,1,whir::zk::ZK_MAX_STRIPES,
-       whir::zk::zk_batching_bits(&cfg,lsh,1,whir::zk::ZK_MAX_STRIPES))
-    } else {
+    }
+    // The batching term as each profile's schedule check calls it.
+    let (log_inv_rate,log_n,m,stripes,first_fold,k)=match profile {
+     "private"=>{
+      let first=whir::zk::zk_stages_unchecked(&cfg,lsh)[0];
+      (first.log_inv_rate(),first.domain_log,whir::zk::zk_compact_parameters().johnson_m,whir::zk::ZK_MAX_STRIPES,cfg.round_parameters[0].folding_factor,first.coefficients())
+     }
+     _=>{
       let rate=cfg.starting_log_inv_rate;
-      let log_n=lsh-cfg.round_parameters[0].folding_factor+rate;
-      let stripes=match profile {"core"=>whir::jagged::CORE_MAX_STRIPES,"compress"=>whir::jagged::COMPRESS_MAX_STRIPES,_=>whir::compact_params::COMPACT_MAX_STRIPES};
-      let m=if profile=="core" {0} else {1};
-      (1usize<<(log_n-rate),1usize<<log_n,m,stripes,whir::jagged::batching_soundness_bits(rate as f64,log_n,m,stripes))
+      let fold=cfg.round_parameters[0].folding_factor;
+      let (m,stripes)=match profile {
+       "core"=>(0usize,whir::jagged::CORE_MAX_STRIPES),
+       "compress"=>(whir::jagged::SizeTunedParams::compress().johnson_m,whir::jagged::COMPRESS_MAX_STRIPES),
+       "wrap"=>(whir::jagged::SizeTunedParams::wrap().johnson_m,whir::jagged::WRAP_MAX_STRIPES),
+       _=>(whir::compact_params::CompactWhirParameters::default().johnson_m,whir::compact_params::COMPACT_MAX_STRIPES),
+      };
+      (rate as f64,lsh-fold+rate,m,stripes,fold,1usize<<(lsh-fold))
+     }
     };
-    output+=&format!("B {profile}/{lsh} {bc} {bd} {bm} {bs} {} {bits:.15}\n",bits.floor() as usize);
+    let bits=whir::jagged::batching_soundness_bits(log_inv_rate,log_n,m,stripes);
+    output+=&format!("B {profile}/{lsh} {k} {} {m} {stripes} {} {bits:.15} {log_inv_rate:?} {first_fold}\n",1usize<<log_n,bits.floor() as usize);
+    // The same inputs through dkt_bounds: the curve bound and the line bound.
+    let n=2f64.powi(log_n as i32);
+    let coefficients=n*2f64.powf(-log_inv_rate);
+    let radius=if m==0 {
+     let rho=2f64.powf(-log_inv_rate);
+     whir::jagged::DktRadius::Gap((1.0+rho)/2.0-(n*rho-1.0).sqrt()/n.sqrt())
+    } else { whir::jagged::DktRadius::Multiplicity(m) };
+    let curve=stripes.saturating_sub(1).max(1) as f64;
+    let (curve_bound,_)=whir::jagged::dkt_bounds(coefficients,n,radius,curve);
+    let (line_bound,_)=whir::jagged::dkt_bounds(coefficients,n,radius,1.0);
+    output+=&format!("D {profile}/{lsh} {coefficients:?} {} {curve_bound:?} {line_bound:?}\n",coefficients as i128);
     if let Some(st)=&stages {
       let last=st.last().unwrap();
       let bits=whir::zk::final_mix_bits(last,1);

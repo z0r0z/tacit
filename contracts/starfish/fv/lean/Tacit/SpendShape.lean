@@ -3,8 +3,8 @@ import Std
 /-!
 # Spend proof shape and the byte-codec boundary
 
-Faithful metadata transcription of `spend/src/shape.rs` at
-`8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45` (32-query configuration).
+Faithful metadata transcription of `spend/src/shape.rs` at the commit pinned in
+`source-lock.json` (32-query configuration).
 The shape guard only inspects
 lengths, option tags, and zero grinding witnesses, so this model erases other
 contents while retaining every value the guard reads. The serializer/parser

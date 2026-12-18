@@ -5,8 +5,10 @@
 // What it stands up (the same stand-ins as tests/starfish-leader-anvil.mjs, so what works here works in that test):
 //   - anvil on 127.0.0.1:$ANVIL_PORT (default 8545), chain id 31337, a block a second;
 //   - the ERC-6538 registry and ERC-5564 announcer at their mainnet addresses, with mainnet's code (test/fixtures/stealth-contracts.json);
-//   - TacitBlocksV2 with both proof legs stubbed (the hash leg's streaming settlement mimicked, the SP1 leg taking any proof), caps off,
-//     the TacitV2Hasher, and ERC-20 stand-ins for TAC, DAI and wstETH (18 decimals, anyone mints);
+//   - TacitBlocksV2 (the beta constructor: `minForcedLen` and `forceFee` follow the hasher, $MIN_FORCED_LEN and $FORCE_FEE, both 0 here) with
+//     both proof legs stubbed (the hash leg's streaming settlement mimicked, the SP1 leg taking any proof), caps off, the TacitV2Hasher, the
+//     TacitV2Boxes of that chain (no live Tacit chain: its `BOX_CODE_HASH` is what a wallet's box addresses are built on) and ERC-20 stand-ins
+//     for TAC, DAI and wstETH (18 decimals, anyone mints; no permit, so TAC, DAI and wstETH deposits through the zap are not offered here);
 //   - the leader, which proves blocks natively in a second or two, lands them, pays exits out and sends registrations; its node serves wallets
 //     on 127.0.0.1:$NODE_PORT (default 8797).
 //
@@ -45,6 +47,8 @@ const ANVIL_ACCOUNTS = ['0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266', '0x7099797
   '0x23618e81e3f5cdf7f54c3d65f7fbc0abf5b21e8f', '0xa0ee7a142d267c1f36714e4a8f75612f20a79720'];
 const FUND = (process.env.FUND || '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
 const RELATION = process.env.STACK_RELATION || 'checked';
+// the beta constructor's last two words: the shortest forced payload the chain takes, and the fee a forced spend pays (a multiple of 1e10 wei)
+const MIN_FORCED_LEN = process.env.MIN_FORCED_LEN || '0', FORCE_FEE = process.env.FORCE_FEE || '0';
 if (!['checked', 'spend'].includes(RELATION)) { console.log('STACK_RELATION is `checked` or `spend`'); process.exit(1); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -76,7 +80,8 @@ async function main() {
   const dir = process.env.STACK_DIR || mkdtempSync(join(tmpdir(), 'starfish-stack-'));
   mkdirSync(dir, { recursive: true });
   try { await rpc('eth_chainId'); console.log(`something already answers on ${RPC}: stop it or set ANVIL_PORT`); process.exit(1); } catch { /* free */ }
-  procs.push(spawn('anvil', ['--port', String(ANVIL_PORT), '--chain-id', String(CHAIN_ID), '--block-time', '1', '--silent'], { stdio: 'ignore' }));
+  const anvil = spawn('anvil', ['--port', String(ANVIL_PORT), '--chain-id', String(CHAIN_ID), '--block-time', '1', '--silent'], { stdio: 'ignore' });
+  procs.push(anvil);
   for (let i = 0; i < 60; i++) { try { await rpc('eth_blockNumber'); break; } catch { await sleep(500); } }
 
   const stealth = JSON.parse(readFileSync(join(STARFISH, 'test/fixtures/stealth-contracts.json'), 'utf8'));
@@ -96,10 +101,12 @@ async function main() {
   const hasher = await deploy(artifact(out('TacitV2Hasher.sol', 'TacitV2Hasher')));
   const g0 = JSON.parse(execFileSync(NODE_BIN, ['genesis', String(CHAIN_ID), '0x' + '00'.repeat(20)], { env: { ...process.env, TACIT_NODE_RELATION: RELATION }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   const max = (2n ** 256n - 1n).toString();
-  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32,address)',
-    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${max},${max}]`, '0x' + '00'.repeat(32), hasher], { encoding: 'utf8' }).trim();
+  const ctor = execFileSync('cast', ['abi-encode', 'constructor(address[],address,bytes32,address,uint256,uint256,address,address,address,bytes32,uint256[4],bytes32,address,uint256,uint256)',
+    `[${zirenLeg},${sp1Leg}]`, DEPLOYER, g0.relation, turns, '600', '600', tac, dai, wst, g0.emptyRoot, `[${max},${max},${max},${max}]`, '0x' + '00'.repeat(32), hasher, MIN_FORCED_LEN, FORCE_FEE], { encoding: 'utf8' }).trim();
   const fromBlock = Number(await rpc('eth_blockNumber'));
   const blocks = await deploy(artifact(out('TacitBlocksV2.sol', 'TacitBlocksV2')), ctor);
+  // the chain's boxes contract, with no live Tacit chain behind it (address(0): `LIVE_TAC` is then zero too)
+  const boxes = await deploy(artifact(out('TacitV2Boxes.sol', 'TacitV2Boxes')), encode(['address', 'address'], [blocks, '0x' + '00'.repeat(20)]));
   await tx(DEPLOYER, turns, calldataOf('setLead(address)', ['address'], [LEADER.addr]));
   const switchedTac = String(await view(blocks, 'TacitBlocksV2', 'SWITCHED_TAC')).toLowerCase();
 
@@ -128,7 +135,9 @@ async function main() {
 
   const stack = {
     rpc: RPC, chainId: CHAIN_ID, relation: RELATION, node: `http://${NODE}`, nodeAdminToken: admin, fromBlock,
-    contracts: { blocks, switchedTac, tac, dai, wsteth: wst, hasher, turns, zirenLeg, sp1Leg, shrink, registry: REGISTRY, announcer: stealth.announcer.address.toLowerCase() },
+    // what a caller that started this may stop, by pid: this tool (SIGTERM stops the rest), anvil and the leader (which stops its node)
+    pids: { stack: process.pid, anvil: anvil.pid, leader: leader.pid },
+    contracts: { blocks, boxes, switchedTac, tac, dai, wsteth: wst, hasher, turns, zirenLeg, sp1Leg, shrink, registry: REGISTRY, announcer: stealth.announcer.address.toLowerCase() },
     registryScheme: SCHEME,
     assets: { ETH: 1, TAC: 2, DAI: 3, wstETH: 4 },
     accounts: { deployer: DEPLOYER, leader: LEADER.addr, funded },

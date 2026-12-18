@@ -170,6 +170,24 @@ These are the hashes of the build the beta's verifier was deployed from, and the
 
 The SP1 guest rebuilds the same way with `bash programs/pins.sh sp1` (SP1 6.10 via `sp1up`). See [`REPRODUCIBLE-BUILDS.md`](REPRODUCIBLE-BUILDS.md).
 
+## 7. The formal-verification results
+
+The proofs and test suites behind the formal-verification claims on the Starfish docs page are in this repository under `contracts/starfish/fv`, and each result can be re-run.
+
+**Lean (922 theorems).** [`fv/lean/source-lock.json`](../contracts/starfish/fv/lean/source-lock.json) pins every file the Lean models are checked against (this repository's contracts, and the Ziren and Plonky3 sources) at a public commit, and the check fetches them itself. On Linux x86-64 you need Python 3.12 (standard library only), the Lean launcher `elan` v4.1.2 (it installs Lean 4.19.0 from `lean-toolchain`) and Rust 1.100.1. From a clone of this repository:
+
+```
+cd contracts/starfish/fv/lean
+python3 scripts/setup_symbolic.py
+python3 scripts/setup_pin_checker.py
+python3 scripts/validate.py --clean --fetch-external \
+  --solc "$PWD/.cache/tools/solc-0.8.39" --cast "$PWD/.cache/tools/cast-v1.10.1"
+```
+
+It rebuilds every proof from scratch, audits the axioms (only Lean's three standard ones are used, and there is no `sorry`), checks the models against the pinned sources and ends with `PASS: all checks`. The workflow `.github/workflows/tacit-lean.yml` runs exactly these steps, in under five minutes.
+
+**Halmos, fuzzing, mutation testing and Kani.** [`contracts/starfish/fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md) gives, for each tool, the pinned version, the command, the counts, and what is not covered. Halmos 0.3.3 needs the one-line fix in [`contracts/starfish/fv/halmos/halmos-0.3.3-sha256.patch`](../contracts/starfish/fv/halmos/halmos-0.3.3-sha256.patch): stock 0.3.3 stops with a sort-mismatch error (never a counterexample) on 11 of the 28 checks, as `RESULTS.md` explains. Run the Halmos checks on an otherwise idle machine.
+
 ## Backup copy on IPFS
 
 If GitHub is unreachable, or a tag ever moves, the sources and the sample proof are also pinned on IPFS. Each file below is a plain file; fetch it from any gateway (`https://ipfs.filebase.io/ipfs/<CID>`) and check its SHA-256 against the manifest.
