@@ -1,12 +1,12 @@
 // The standalone private-ETH wallet (dapp/evm-pool/tacit-evm-pool-wallet.js, built from build/entry-evm-pool-wallet.mjs) hands
-// what a caller gives it on to the wallet core: an action's maxFee, quote(gas), and partial. The core's own behaviour is tested in
+// what a caller gives it on to the wallet core: an action's maxFee, quote(gas), prove, and partial. The core's own behaviour is tested in
 // tests/evm-pool-wallet-rpc.test.mjs and tests/evm-pool-wallet-points.test.mjs; this holds the built file to the wrapper's contract, so a bundle built before a change
 // to either one fails here.
 //   node tests/evm-pool-bundle-wrapper.test.mjs
 
 import assert from 'node:assert/strict';
 import { evmPoolKeys, sealNote } from '../dapp/evm-pool-wallet.js';
-import { makeEvmPoolZk, poolAsset } from '../dapp/evm-pool-zk.js';
+import { makeEvmPoolZk, poolAsset, publicSignals } from '../dapp/evm-pool-zk.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from 'poseidon-lite';
 import { keccak_256 } from '@noble/hashes/sha3';
 
@@ -63,6 +63,117 @@ await check('depositTo() takes the payee and the amount, and goes on to prove th
   // No proving files here, so a good call stops at the prover.
   await assert.rejects(() => w.depositTo(payee, 10n ** 12n, { onStep: (m) => steps.push(m) }), /proving files are not set/);
   assert.deepEqual(steps, ['proving on this device']);
+});
+
+const FROM = '0x' + '44'.repeat(20), PROOF = { pi_a: ['101', '102', '1'], pi_b: [['103', '104'], ['105', '106'], ['1', '0']], pi_c: ['107', '108', '1'] };
+// A wallet with a prover of its own and no proving files. Its provider refuses to send, and keeps what it was asked to.
+async function withProver(prove, extra = {}, answers = {}) {
+  const sent = [];
+  const request = async ({ method, params }) => {
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [FROM];
+    if (method === 'eth_sendTransaction') { sent.push(params[0]); throw new Error('not sent'); }
+    return { eth_chainId: '0x1', eth_blockNumber: '0x64', eth_getLogs: [], eth_getCode: '0x', ...answers }[method] ?? '0x0';
+  };
+  return { sent, v: await makeEvmPoolWallet({ chainId: 1, provider: { request }, identityKey: '05'.repeat(32), confirmations: 0, prove, ...extra }) };
+}
+const hex32 = (x) => BigInt(x).toString(16).padStart(64, '0');
+
+await check('with `prove`, an action is proved by the caller, with no proving files and no Worker', async () => {
+  assert.equal(globalThis.Worker, undefined);
+  let signals;
+  const { v, sent } = await withProver(async (input) => ({ proof: PROOF, publicSignals: (signals = publicSignals(input)) }));
+  await assert.rejects(() => v.deposit(10n ** 12n), /not sent/);
+  assert.equal(sent.length, 1);
+  assert.equal(BigInt(sent[0].value), 10n ** 12n);
+  for (const x of ['101', '102', '103', '104', '105', '106', '107', '108', ...signals]) assert.ok(sent[0].data.includes(hex32(x)), `${x} is in the call`);
+});
+
+const refusedBy = async (prove, why) => {
+  const { v, sent } = await withProver(prove);
+  await assert.rejects(() => v.deposit(10n ** 12n), why);
+  assert.equal(sent.length, 0);
+};
+
+await check('an answer from `prove` for another statement is refused, whichever public signal differs, and nothing is sent', async () => {
+  const other = (f) => refusedBy(async (input) => ({ proof: PROOF, publicSignals: f(publicSignals(input)) }), /the prover answered for another statement/);
+  for (let i = 0; i < 11; i++) await other((s) => s.with(i, String(BigInt(s[i]) + 1n)));
+  await other((s) => s.slice(1));
+  await other((s) => [...s, '0']);
+});
+
+await check('a prover that rewrites its input and answers for that is refused too', async () => {
+  for (const key of ['root', 'extDataHash', 'nf', 'outLeaf']) {
+    await refusedBy(async (input) => {
+      if (Array.isArray(input[key])) input[key][0] = '5'; else input[key] = '5';
+      return { proof: PROOF, publicSignals: publicSignals(input) };
+    }, /the prover answered for another statement/);
+  }
+});
+
+await check('an answer from `prove` in another shape is refused, and so is a `prove` that is not a function', async () => {
+  const shape = /prove must answer \{ proof, publicSignals \}/;
+  await refusedBy(async () => undefined, shape);
+  await refusedBy(async (input) => ({ publicSignals: publicSignals(input) }), shape);
+  await refusedBy(async (input) => ({ proof: new Uint8Array(256), publicSignals: publicSignals(input) }), shape);
+  await refusedBy(async () => ({ proof: PROOF }), shape);
+  for (const part of [{ pi_a: undefined }, { pi_b: undefined }, { pi_c: undefined }, { pi_a: [] }, { pi_b: [['1'], ['2']] }, { pi_c: ['a', 'b'] }]) {
+    await refusedBy(async (input) => ({ proof: { ...PROOF, ...part }, publicSignals: publicSignals(input) }), shape);
+  }
+  for (const prove of [{}, 0, '']) await assert.rejects(() => withProver(prove), /prove must be a function/);
+});
+
+await check('the public signals from `prove` may be decimal, hex or BigInt, and the call carries them the same', async () => {
+  for (const as of [String, BigInt, (x) => '0x' + BigInt(x).toString(16)]) {
+    let signals;
+    const { v, sent } = await withProver(async (input) => ({ proof: { ...PROOF, protocol: 'groth16', curve: 'bn128' }, publicSignals: (signals = publicSignals(input)).map(as) }));
+    await assert.rejects(() => v.deposit(10n ** 12n), /not sent/);
+    for (const x of signals) assert.ok(sent[0].data.includes(hex32(x)));
+  }
+  await refusedBy(async (input) => ({ proof: PROOF, publicSignals: publicSignals(input).map(() => 'x') }), /the prover answered for another statement/);
+});
+
+await check('the call carries the public signals the wallet asked for, not the objects `prove` answered with', async () => {
+  let signals;
+  const { v, sent } = await withProver(async (input) => {
+    signals = publicSignals(input);
+    return { proof: PROOF, publicSignals: signals.map((x) => ({ valueOf: () => BigInt(x), toString: () => '5' })) };
+  });
+  await assert.rejects(() => v.deposit(10n ** 12n), /not sent/);
+  for (const x of signals) assert.ok(sent[0].data.includes(hex32(x)));
+});
+
+await check('with `prove`, proving files are not needed: a loader is not called, and files that are not the pinned ones are refused at open', async () => {
+  let loads = 0;
+  const bad = { wasm: new Uint8Array(1), zkey: new Uint8Array(1), vk: {} }, prove = async (input) => ({ proof: PROOF, publicSignals: publicSignals(input) });
+  const { v, sent } = await withProver(prove, { artifacts: async () => { loads++; return bad; } });
+  await assert.rejects(() => v.deposit(10n ** 12n), /not sent/);
+  assert.equal(sent.length, 1);
+  assert.equal(loads, 0);
+  await assert.rejects(() => withProver(prove, { artifacts: bad }), /does not match the ceremony pin/);
+});
+
+await check('terminate() leaves a `prove` of the caller in place', async () => {
+  const { v, sent } = await withProver(async (input) => ({ proof: PROOF, publicSignals: publicSignals(input) }));
+  v.terminate();
+  await assert.rejects(() => v.deposit(10n ** 12n), /not sent/);
+  assert.equal(sent.length, 1);
+});
+
+await check('receive.sweep() is proved with `prove` too, and refuses its answer for another statement', async () => {
+  for (const honest of [true, false]) {
+    let signals;
+    const prove = async (input) => ({ proof: PROOF, publicSignals: honest ? (signals = publicSignals(input)) : publicSignals(input).with(9, '5') });
+    const { v, sent } = await withProver(prove, {}, { eth_getBalance: '0xe8d4a51000' });
+    await assert.rejects(() => v.receive.sweep(), honest ? /not sent/ : /the prover answered for another statement/);
+    assert.equal(sent.length, honest ? 1 : 0);
+    if (honest) for (const x of signals) assert.ok(sent[0].data.includes(hex32(x)));
+  }
+});
+
+await check('an error from `prove` reaches the caller', async () => {
+  const { v, sent } = await withProver(async () => { throw new Error('prover is down'); });
+  await assert.rejects(() => v.deposit(10n ** 12n), /prover is down/);
+  assert.equal(sent.length, 0);
 });
 
 // A pool of six transactions, one a block, with a catch-up point after the fourth: the wallet's notes are 100 at block 2 (before the
@@ -139,6 +250,26 @@ await check('a backfill() that cannot read the older history leaves `behind` set
   assert.deepEqual(s.behind, node.point);
   node.down = false;
   assert.equal((await v.backfill()).balance, 107n);
+});
+
+await check('send() and withdraw() spend with `prove` too, and refuse its answer for another statement', async () => {
+  for (const act of [(v) => v.send(v.address, 50n, { via: 'self' }), (v) => v.withdraw('0x' + '22'.repeat(20), 50n, { via: 'self' })]) {
+    for (const honest of [true, false]) {
+      const node = pointedPool(viewKey), sent = [];
+      let signals;
+      const request = async (call) => {
+        if (call.method === 'eth_requestAccounts') return [FROM];
+        if (call.method === 'eth_sendTransaction') { sent.push(call.params[0]); throw new Error('not sent'); }
+        return node.request(call);
+      };
+      const prove = async (input) => ({ proof: PROOF, publicSignals: honest ? (signals = publicSignals(input)) : publicSignals(input).with(9, '5') });
+      const v = await openPointed({ request }, { prove });
+      assert.equal((await v.sync()).balance, 107n);
+      await assert.rejects(() => act(v), honest ? /not sent/ : /the prover answered for another statement/);
+      assert.equal(sent.length, honest ? 1 : 0);
+      if (honest) for (const x of signals) assert.ok(sent[0].data.includes(hex32(x)));
+    }
+  }
 });
 
 console.log(`\n${n} checks passed`);
