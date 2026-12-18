@@ -14,6 +14,7 @@ import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';
 import { MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js';
 import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js';
+import { completeEthBox } from '/starfish/wallet/box-complete.js';
 
 export const TORNADO_BASE = 0x54430000;
 export const ETH = 1, UNIT = 10n ** 10n;
@@ -130,17 +131,15 @@ export async function withdrawToBox(noteText, box, say) {
 }
 
 /// Completes box `b` into Starfish with what it holds, less the relay's tip.
-export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000 } = {}) {
-  const [q, s, room] = await Promise.all([relayQuote('/starfish-move/quote-eth'), boxState(b.address), ethRoom()]);
-  const units = (s.held - q.tip) / UNIT;
-  if (s.held <= q.tip || units <= 0n) throw said(`The box holds ${show(s.held)} ETH and the relay takes ${show(q.tip)}. It waits here until gas comes down.`);
-  if (units * UNIT > room) throw said(`Starfish has room for ${show(room)} ETH right now. Your ETH waits in your box until there is room.`);
-  if (q.tip * 20n > s.held && !confirm(`Gas is high: the relay takes ${show(q.tip)} of the ${show(s.held)} ETH in your box. Continue?`)) throw said('Your ETH stays in your box. Press again whenever you like.');
-  say('Proving your deposit on this device…');
-  return w.completeBox(TORNADO_BASE + b.n, ETH, units, {
-    refund: b.address, tip: q.tip, tipTo: q.relay, timeoutMs: 1, read,
+/// The relay sends it, with the box as the refund address, so no Ethereum account shows. `self` completes it from the connected wallet instead (asked first: that wallet is then public on the deposit);
+/// `auto` is the page's own retry, which never asks and so never takes that road.
+export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000, self = false, auto = false } = {}) {
+  const [s, room] = await Promise.all([boxState(b.address), ethRoom()]);
+  return completeEthBox({
+    w, index: TORNADO_BASE + b.n, address: b.address, held: s.held, room, self, auto, confirm, say, read,
+    quote: () => relayQuote('/starfish-move/quote-eth'),
+    submit: (data, o) => relaySubmit(data, { pollMs, ...o }),
     onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); },
-    submit: (data) => relaySubmit(data, { pollMs, onSent: () => say('Sent. Waiting for Ethereum to confirm…') }),
   });
 }
 
@@ -195,15 +194,15 @@ export function mountTornado(root, env) {
       if (mine && !(mine.held >= DUST) && mine.created) { writeRec(short, null); S.rec = null; S.done = true; }
       if (S.msg.startsWith('Having trouble')) S.msg = '';
       paint();
-      if (mine?.held >= DUST && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(mine); }
+      if (mine?.held >= DUST && !S.busy && Date.now() - S.autoAt > 90e3) { S.autoAt = Date.now(); finish(mine, { auto: true }); }
     } catch {
       if (!S.msg) S.msg = 'Having trouble reading your move right now. This keeps retrying.';
       paint();
     } finally { S.looking = false; }
   }
-  function finish(b) {
+  function finish(b, { self = false, auto = false } = {}) {
     const run = () => act(async (w) => {
-      await completeFromBox(w, b, { say, confirm: (t) => globalThis.confirm(t) });
+      await completeFromBox(w, b, { say, confirm: (t) => globalThis.confirm(t), self, auto });
       writeRec(S.short, null);
       Object.assign(S, { rec: null, done: true, scanned: false });
       say('');
@@ -297,6 +296,7 @@ export function mountTornado(root, env) {
         out.push(el('div', { class: 'sfm-tile' },
           el('b', {}, `${show(b.held)} ETH in your box`), steps(1),
           el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: () => finish(b) }, S.busy ? 'Moving…' : 'Move into Starfish'),
+          el('p', {}, 'The relay sends it, so your wallet stays out of it. If the relay is down, you can ', el('button', { type: 'button', disabled: S.busy, onclick: () => finish(b, { self: true }) }, 'complete it with your wallet'), ' (public on the deposit).'),
           el('details', { 'data-k': `out${b.n}`, open: open.has(`out${b.n}`) }, el('summary', {}, 'Send it to an Ethereum address instead'),
             el('label', {}, 'Address', el('input', { name: `to${b.n}`, placeholder: '0x…', autocomplete: 'off', spellcheck: 'false', value: kept[`to${b.n}`] || '' })),
             el('button', { type: 'button', disabled: S.busy, onclick: () => takeOut(b, root.querySelector(`input[name="to${b.n}"]`).value.trim()) }, 'Send it there'))));

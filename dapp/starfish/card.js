@@ -340,10 +340,22 @@ async function goReceive() {
   const onStage = (stage, info = {}) => {
     if (mine !== flow) return;
     if (stage === 'warning') say(info.message, { bad: true });
-    else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Confirm in your wallet.');
+    else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : info.relay ? 'Proved. Sending it through the relay…' : 'Proved. Confirm in your wallet.');
     else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
   };
-  const r = await wallet().completeBox(b.index, id, b.units, { onStage, confirm: confirmSpend });
+  const self = S.self === true;
+  // ETH goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
+  const r = id === 1
+    ? await (async () => {
+      const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js'), import('/starfish/wallet/box-complete.js')]);
+      const room = await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null);
+      return completeEthBox({
+        room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, self, onStage, spend: confirmSpend,
+        confirm: (text) => globalThis.confirm(text), say,
+        quote: () => relayQuote('/starfish-move/quote-eth'), submit: (data, o) => relaySubmit(data, o),
+      });
+    })()
+    : await wallet().completeBox(b.index, id, b.units, { onStage, confirm: confirmSpend });
   if (mine !== flow) return;
   if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
   else if (r?.receipt?.status === 'landed') say('');
@@ -547,7 +559,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=48edf3aa')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=81ba0f0c')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -573,6 +585,7 @@ function paint() {
   $('sfc-amt-row').hidden = t === 'receive';
   const b = box();
   $('sfc-box').hidden = !(t === 'receive' && S.root && b);
+  $('sfc-box-self').hidden = !(b && b.units && S.asset.id === 1);
   if (b) {
     $('sfc-box-addr').textContent = b.address;
     $('sfc-box-has').textContent = b.units ? `${fmt(b.units)} ${S.asset.symbol} arrived` : `Send ${S.asset.symbol} here from any wallet or exchange`;
@@ -769,6 +782,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (S.lock && (tab || chip || how)) return;
     if (e.target.closest('#sfc-mine') && S.address && !S.lock) { $('sfc-to').value = S.address; say(''); }
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
+    if (e.target.closest('#sfc-box-self') && box()?.units && !S.busy) { S.self = true; go().finally(() => { S.self = false; }); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
     if (tab) { S.tab = tab.dataset.tab; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
     if (chip) { S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
