@@ -87,6 +87,25 @@ contract Poseidon2BLSTest is Test {
     }
 
     /// Gas of one hash as a library call inside a contract (the harness adds a message call around it).
+    /// An input at or above R is reduced mod R inside the library, so x + R hashes like x in every argument position
+    /// (this is why callers, Poseidon2Hasher included, must refuse it before it gets here).
+    function test_inputsAtOrAboveRAliasTheReducedValue() public view {
+        uint256 R = Poseidon2BLS.R;
+        uint256[4] memory base = [uint256(11), 22, 33, 44];
+        uint256 ref3 = h.h3(base[3], base[0], base[1], base[2]);
+        uint256 ref2 = h.h2(base[2], base[0], base[1]);
+        for (uint256 pos; pos < 4; ++pos) {
+            uint256[4] memory v = base;
+            v[pos] += R;
+            assertEq(h.h3(v[3], v[0], v[1], v[2]), ref3, "h3 position");
+        }
+        for (uint256 pos; pos < 3; ++pos) {
+            uint256[4] memory v = base;
+            v[pos] += R;
+            assertEq(h.h2(v[2], v[0], v[1]), ref2, "h2 position");
+        }
+    }
+
     function test_gas() public {
         uint256 g = gasleft();
         h.h2(0, 123, 456);

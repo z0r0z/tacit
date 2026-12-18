@@ -2285,7 +2285,7 @@ await test('a bad envelope is refused the same way whatever is wrong with it, on
     assert.deepEqual(answers, Array(5).fill([400, 'bad request']));
     assert.equal((await post(good)).status, 200);
     assert.equal((await post(good)).status, 400, 'the same envelope twice');
-    assert.equal((await post(new Uint8Array(70000))).status, 413);
+    assert.equal((await post(new Uint8Array(2200000))).status, 413);
     assert.equal((await fetch(`${r.base}/sealed`)).status, 404, 'only POST');
   } finally { r.close(); }
 });
@@ -2308,7 +2308,7 @@ await test('the forwarder serves only its chains, limits each caller, and says p
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get('content-type'), 'application/octet-stream');
     assert.deepEqual([...new Uint8Array(await ok.arrayBuffer())], [1, 2, 3]);
-    assert.equal((await post('/f/1', new Uint8Array(70000), '6.6.6.6')).status, 413);
+    assert.equal((await post('/f/1', new Uint8Array(2200000), '6.6.6.6')).status, 413);
     up = { status: 400, body: new Uint8Array(1) };
     assert.equal((await post('/f/1', undefined, '7.7.7.7')).status, 400);
     up = { status: 503, body: new Uint8Array(1) };

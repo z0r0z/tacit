@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {MockToken, FlagVerifier} from "./PoolV2Mocks.sol";
 
 /// Stateful fuzzing (not proof) of ShieldedPoolV2's own accounting, in the style of Starfish V2's PeripheryAdversarial:
@@ -12,7 +13,7 @@ import {MockToken, FlagVerifier} from "./PoolV2Mocks.sol";
 /// Its dishonest ones (double spends, overdraws, a spend past held) must be refused by the contract alone.
 contract PoolHandler is Test {
     uint256 constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 
@@ -66,7 +67,7 @@ contract PoolHandler is Test {
         uint256 asset = _assetOf(assetSeed);
         units = uint64(bound(units, 1, 3e9));
         inner = inner % R;
-        bool fits = pool.held(asset) + units <= pool.capOf(asset);
+        bool fits = true; // no cap: the actors are funded far past anything shielded here
         vm.prank(who);
         bool ok;
         if (asset == ETH) {
@@ -78,7 +79,7 @@ contract PoolHandler is Test {
                 ok = true;
             } catch {}
         }
-        if (ok != fits) _break("shield", ok ? "shield went over the cap" : "shield within the cap refused");
+        if (ok != fits) _break("shield", "a funded shield was refused");
         if (ok) {
             notes.push(Note(asset, units, _fresh(), false));
             inserts++;
@@ -197,7 +198,7 @@ contract PoolHandler is Test {
 }
 
 contract ShieldedPoolV2InvariantTest is Test {
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
 
@@ -208,10 +209,10 @@ contract ShieldedPoolV2InvariantTest is Test {
     function setUp() public {
         token = new MockToken();
         ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(token), UNIT, 0.1e8, 0.1e8, 7 days, 10e8);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, address(token), UNIT);
         pool = new ShieldedPoolV2(
-            IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(new Poseidon2Hasher())), cfg
+            IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(HasherStack.make())), cfg
         );
         h = new PoolHandler(pool, token);
         targetContract(address(h));
@@ -240,11 +241,6 @@ contract ShieldedPoolV2InvariantTest is Test {
     function invariant_solvent() public view {
         assertEq(address(pool).balance, pool.held(ETH) * UNIT + h.donatedEth());
         assertEq(token.balanceOf(address(pool)), pool.held(TXBTC) * UNIT);
-    }
-
-    function invariant_heldWithinCap() public view {
-        assertLe(pool.held(ETH), pool.capOf(ETH));
-        assertLe(pool.held(TXBTC), pool.capOf(TXBTC));
     }
 
     function invariant_tree() public view {

@@ -18744,12 +18744,12 @@ const poolV2Chain = (v) => (/^\d{1,12}$/.test(String(v ?? '')) ? String(v) : nul
 function poolV2Rpcs(env, chainId) {
   try { return String(JSON.parse(env.POOL_V2_RELAY_RPCS || '{}')[chainId] || '').split(',').map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u)); } catch { return []; }
 }
-// One eth_call, with the revert's data kept (the reason a wallet is shown). Throws { revert } when the node says it reverts, else a plain error.
-async function poolV2Call(env, chainId, call) {
+// One JSON-RPC read, with a revert's data kept (the reason a wallet is shown). Throws { revert } when the node says it reverts, else a plain error.
+async function poolV2Rpc(env, chainId, method, params) {
   for (const rpc of poolV2Rpcs(env, chainId)) {
     let j = null;
     try {
-      const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [call, 'latest'] }), signal: AbortSignal.timeout(10e3) });
+      const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(10e3) });
       j = r.ok ? await r.json() : null;
     } catch {}
     if (j && 'result' in j) return j.result;
@@ -18757,10 +18757,25 @@ async function poolV2Call(env, chainId, call) {
   }
   throw new Error('no Ethereum node answered');
 }
+// An asker's allowance of spends that fail their checks on chain (the simulation reverts, or an ETH exit names an account with code): read
+// before the allowance every asker shares is drawn, taken only when a spend fails. Callers that carry the box token are not counted.
+const POOL_V2_FAILS = { bucket: 'pool-v2-relay-fail', burst: 3, refillMs: 200e3 };
+async function poolV2FailsLeft(req, env) {
+  const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  if (!kv || ip === 'anon' || checkConfidentialAuth(req, env)) return { ok: true };
+  let b; try { b = JSON.parse((await kv.get(`cps:rl:${POOL_V2_FAILS.bucket}:${ipBucket(env, ip)}`)) || 'null'); } catch { b = null; }
+  if (!b || typeof b.tokens !== 'number') return { ok: true };
+  const since = Date.now() - b.ts;
+  if (b.tokens + Math.floor(since / POOL_V2_FAILS.refillMs) > 0) return { ok: true };
+  return { ok: false, retryAfter: Math.max(1, Math.ceil((POOL_V2_FAILS.refillMs - (since % POOL_V2_FAILS.refillMs)) / 1000)) };
+}
+const poolV2Failed = (req, env) => (checkConfidentialAuth(req, env) ? null
+  : proveRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon', POOL_V2_FAILS.bucket, POOL_V2_FAILS.burst, POOL_V2_FAILS.refillMs).catch(() => null));
 async function poolV2Info(env, chainId) {
   return env.REGISTRY_KV && poolV2RelayOn(env) && chainId ? env.REGISTRY_KV.get(poolV2Relay.infoKey(chainId), 'json') : null;
 }
-const poolV2Err = (e, cors) => jsonResponse({ error: String(e?.message || e), ...(e?.needFee ? { needFee: e.needFee } : {}) }, e?.status || 500, { ...cors, 'Cache-Control': 'no-store' });
+const poolV2Err = (e, cors) => jsonResponse({ error: String(e?.message || e), ...(e?.needFee ? { needFee: e.needFee } : {}), ...(e?.retryAfter ? { retryAfter: e.retryAfter } : {}) },
+  e?.status || 500, { ...cors, 'Cache-Control': 'no-store', ...(e?.retryAfter ? { 'Retry-After': String(e.retryAfter) } : {}) });
 async function poolV2Body(req, max = 2 * poolV2Relay.MAX_DATA + 4096) {
   const t = await req.text();
   if (t.length > max) throw new poolV2Relay.RelayError(413, 'too large');
@@ -18773,14 +18788,14 @@ async function handlePoolV2RelayInfo(url, env, cors) {
   const info = poolV2Relay.publicInfo(await poolV2Info(env, chainId));
   return jsonResponse({ chainId, enabled: poolV2RelayOn(env), ...(info || { ready: false }) }, 200, { ...cors, 'Cache-Control': 'no-store' });
 }
-// POST /pool-v2/relay/quote { chainId, to, asset }: from the sender's terms only (no chain read).
+// POST /pool-v2/relay/quote { chainId, to, asset, outs? }: from the sender's terms only (no chain read).
 async function handlePoolV2RelayQuote(req, env, cors) {
   try {
     if (!poolV2RelayOn(env)) throw new poolV2Relay.RelayError(410, 'the pool v2 relayer is off');
     const b = await poolV2Body(req, 4096);
     const info = await poolV2Info(env, poolV2Chain(b?.chainId));
     if (!info || !poolV2Relay.publicInfo(info).ready) throw new poolV2Relay.RelayError(503, 'the pool v2 relayer is not ready on that chain');
-    if (!/^0x[0-9a-fA-F]{40}$/.test(String(b.to)) || !/^\d{1,77}$/.test(String(b.asset))) throw new poolV2Relay.RelayError(400, 'a quote is { chainId, to, asset }');
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(b.to)) || !/^\d{1,77}$/.test(String(b.asset))) throw new poolV2Relay.RelayError(400, 'a quote is { chainId, to, asset, outs? }');
     return jsonResponse(poolV2Relay.quoteOf(info, b), 200, { ...cors, 'Cache-Control': 'no-store' });
   } catch (e) { return poolV2Err(e, cors); }
 }
@@ -18789,8 +18804,8 @@ async function handlePoolV2RelaySubmit(req, env, cors) {
   try {
     if (!env.REGISTRY_KV) throw new poolV2Relay.RelayError(500, 'no kv');
     if (!poolV2RelayOn(env)) throw new poolV2Relay.RelayError(410, 'the pool v2 relayer is off');
-    // a submission costs one eth_call: 10 for an asker, then one every 6 s, and 60 then one every 2 s for all askers together
-    { const m = await meterWork(req, env, cors, 'pool-v2-relay', 10, 6000) || await globalMeter(env, cors, 'pool-v2-relay-all', 60, 2000); if (m) return m; }
+    // an asker's allowance: 10, then one every 6 s
+    { const m = await meterWork(req, env, cors, 'pool-v2-relay', 10, 6000); if (m) return m; }
     const b = await poolV2Body(req);
     const chainId = poolV2Chain(b?.chainId);
     const info = await poolV2Info(env, chainId);
@@ -18799,21 +18814,33 @@ async function handlePoolV2RelaySubmit(req, env, cors) {
     const kv = env.REGISTRY_KV, key = poolV2Relay.jobKey(chainId, job.id);
     const had = await kv.get(key, 'json');
     if (had && had.state !== 'refused') return jsonResponse(poolV2Relay.publicStatus(had), 200, { ...cors, 'Cache-Control': 'no-store' });
+    for (const a of job.plain) if (await kv.get(poolV2Relay.heldAddrKey(chainId, a))) throw new poolV2Relay.RelayError(409, 'a payout to this account failed on chain: this relayer does not pay it again');
     for (const nf of job.nfs) {
+      if (await kv.get(poolV2Relay.heldKey(chainId, nf))) throw new poolV2Relay.RelayError(409, 'a spend of this note failed on chain: this relayer does not send it again');
       const holder = await kv.get(poolV2Relay.nfKey(chainId, nf));
       if (holder && holder !== job.id) {
         const other = await kv.get(poolV2Relay.jobKey(chainId, holder), 'json');
         if (other && poolV2Relay.OPEN.has(other.state)) throw new poolV2Relay.RelayError(409, 'a spend of the same note is already being sent');
       }
     }
-    try { await poolV2Call(env, chainId, { from: info.address, to: job.to, data: job.data }); } catch (e) {
-      if (e.revert) throw new poolV2Relay.RelayError(400, `the spend would fail: ${poolV2Relay.revertReason(e)}`);
+    // only now does the spend cost chain reads: an asker whose spends keep failing on chain is turned away before it draws on the allowance
+    // all askers share (60, then one every 2 s; the private route's askers have their own, so a crowd asking directly cannot use theirs up)
+    { const f = await poolV2FailsLeft(req, env); if (!f.ok) throw new poolV2Relay.RelayError(429, `too many failed spends, retry in ~${f.retryAfter}s`, { retryAfter: f.retryAfter }); }
+    const sealed = /^fd00:/i.test(req.headers.get('CF-Connecting-IP') || '');
+    { const m = await globalMeter(env, cors, sealed ? 'pool-v2-relay-all-sealed' : 'pool-v2-relay-all', 60, 2000); if (m) return m; }
+    try {
+      for (const a of job.plain) {
+        if (poolV2Relay.hasCode(await poolV2Rpc(env, chainId, 'eth_getCode', [a, 'latest']))) throw new poolV2Relay.RelayError(400, 'this relayer pays ETH out only to an account without code');
+      }
+      await poolV2Rpc(env, chainId, 'eth_call', [poolV2Relay.simCall(info, job, poolV2Relay.simGas(info, job.kind, job.outs)), 'latest']);
+    } catch (e) {
+      if (e instanceof poolV2Relay.RelayError) { await poolV2Failed(req, env); throw e; }
+      if (e.revert) { await poolV2Failed(req, env); throw new poolV2Relay.RelayError(400, `the spend would fail: ${poolV2Relay.revertReason(e)}`); }
       throw new poolV2Relay.RelayError(503, 'the chain cannot be read just now');
     }
-    const rec = { id: job.id, chainId, kind: job.kind, to: job.to, data: job.data, nfs: job.nfs, fee: job.fee, asset: job.asset, state: 'queued', at: Date.now() };
-    const ttl = { expirationTtl: poolV2Relay.JOB_TTL_S };
-    await kv.put(key, JSON.stringify(rec), ttl);
-    for (const nf of job.nfs) await kv.put(poolV2Relay.nfKey(chainId, nf), job.id, ttl);
+    const rec = { id: job.id, chainId, kind: job.kind, to: job.to, data: job.data, nfs: job.nfs, plain: job.plain, fee: job.fee, asset: job.asset, state: 'queued', at: Date.now() };
+    await kv.put(key, JSON.stringify(rec), poolV2Relay.jobPutOpts(rec));
+    for (const nf of job.nfs) await kv.put(poolV2Relay.nfKey(chainId, nf), job.id, { expirationTtl: poolV2Relay.JOB_TTL_S });
     return jsonResponse(poolV2Relay.publicStatus(rec), 200, { ...cors, 'Cache-Control': 'no-store' });
   } catch (e) { return poolV2Err(e, cors); }
 }

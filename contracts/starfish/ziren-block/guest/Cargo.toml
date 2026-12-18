@@ -1,0 +1,31 @@
+[package]
+name = "tacit-block-v2-ziren"
+version = "0.1.0"
+edition = "2021"
+description = "TacitBlocks v2's block program as a Ziren guest: the program the hash leg pins"
+publish = false
+
+[dependencies]
+# Ziren main after PR #597 (no curve in the proof system), which the ported shrink verifier generator pairs with. The crate is UPSTREAM's
+# here and the fork's by the [patch] below: the guest's runtime (entrypoint, allocator, input reads) is the fork's, whose commit
+# `programs/pins.json` records as `ziren.guest_runtime_commit`.
+zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8" }
+tacit-block-v2 = { path = "../../block" }
+tacit-spend-v2 = { path = "../../spend", default-features = false }
+
+# The guest's runtime comes from OUR Ziren fork, not upstream: its allocator (live-frame guard, STACK_RESERVE, zeroed fresh blocks) and its
+# input cap are what the block program runs on. The fork's `crates/zkvm` (and its path dependencies, `crates/zkvm/lib` and `crates/primitives`,
+# which it brings) are staged by `programs/pins.sh` at $ROOT/ziren-fork, ROOT being /tmp/tacit-v2-guests, so this path is the staged one; a
+# build anywhere else finds no such path and stops (it must never fall back to upstream's runtime). The lock records no source for the
+# three path crates; `programs/check-guest-runtime.py` refuses a guest that does not resolve them from the fork.
+[patch."https://github.com/ProjectZKM/Ziren"]
+zkm-zkvm = { path = "../../../ziren-fork/crates/zkvm/entrypoint" }
+
+# The zkVM's SHA-256 (precompile) in place of software rounds: the block's nullifier tree, list hashes and digests.
+[patch.crates-io]
+sha2 = { git = "https://github.com/ziren-patches/RustCrypto-hashes", package = "sha2", rev = "dbfdbd088ac7b55e03c0b9eb192278efe35d67dc" }
+
+# A guest that wraps on overflow would prove a wrong block as readily as a right one: arithmetic past a type panics, so the block
+# is unprovable instead. The block crate's own corpus runs with the same checks (tests build in debug).
+[profile.release]
+overflow-checks = true

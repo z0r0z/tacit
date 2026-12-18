@@ -1,0 +1,42 @@
+{
+  "status": "compiled",
+  "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Linux.g++",
+  "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "solady_tag": "v0.1.26",
+  "solady_commit": "acd959aa4bd04720d640bf4e6a5c71037510cc4b",
+  "solady_used_source_sha256": {
+    "tokens/ERC20.sol": "0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d",
+    "utils/SafeTransferLib.sol": "9d3f890f184b26b67f56097085e8a3286089a1c77e390f1a5bd4498cbeb0956e"
+  },
+  "harness_sha256": "52568bce737fdf4ff58f25d8712c5bdf6bc896c0ebb785d99640f2a76ab689a4",
+  "source_sha256": "fb326480d98043b026255263aa53671309987476fdb99e26d3e94d98c9ad31b3",
+  "contracts": {
+    "contracts/starfish/fv/lean/symbolic/TacitRound3Solvency.t.sol:TacitRound3Solvency": {
+      "creation_bytes": 58435,
+      "runtime_bytes": 58409,
+      "creation_sha256": "307ea07549c607a37c925863f06aad4ab6f0dd7c6283ad4104d79ead8ef50cbe",
+      "runtime_template_sha256": "8c53248f4572411a0d818410ab3af59d19d4e3a4a25c347e4d52e2ebd02e2d44"
+    },
+    "contracts/starfish/src/TacitBlocksV2.sol:TacitBlocksV2": {
+      "creation_bytes": 28336,
+      "runtime_bytes": 23742,
+      "creation_sha256": "736e05f4616148339aa5c56a24d0464701964ec16fd22c12c43a491d9dbe6b78",
+      "runtime_template_sha256": "bab47471482f9f258a80af4448a0783bfcf6689920198cfd5511ee1f53ba7f90"
+    }
+  },
+  "symbolic_execution": "NOT RUN",
+  "scope": "Compiled actual production contract and direct-call harness; exact-transfer token, accepted-proof and owner-hasher stubs; no deployed runtime, test execution or formal EVM verification claim.",
+  "specifications": [
+    "check_bind_chain_id_domain",
+    "check_cost_fit_blocks_early_reclaim",
+    "check_failed_withdraw_rolls_back",
+    "check_land_and_payout_keep_backing",
+    "check_over_cap_land_rolls_back_refund",
+    "check_overfunded_land_refund",
+    "check_previous_cap_reclaim_boundary",
+    "check_recent_landing_does_not_postpone_exodus",
+    "check_switch_currency_backing",
+    "check_switch_refuses_pending",
+    "check_young_queue_after_skip_delays_freeze"
+  ]
+}
