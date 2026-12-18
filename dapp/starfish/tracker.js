@@ -415,6 +415,6 @@ if (root) {
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
-    restore().then(fromKept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).finally(go);      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
   }
 }

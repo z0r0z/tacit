@@ -3,7 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as C from '../dapp/starfish/tracker-core.js';
 import * as K from '../dapp/starfish/tracker-store.js';
 
@@ -459,6 +462,61 @@ test('the light over the name blinks by opacity alone, its glow a layer of its o
   }
   assert.match(html, /\.signal\[data-state="ok"\] \.blink::after \{[^}]*box-shadow: 0 0 8px var\(--kem\)[^}]*animation: sf-glow /);
   assert.match(html, /\.signal \.blink, \.signal \.blink::after \{ animation: none !important; \}/);   // reduced motion: still, glow and all
+});
+
+// The page's own tracker.js, run in jsdom against a kept store, with the private route left where no node can find it: the first read fails, as it does for a visitor whose route and nodes are both down.
+async function bootTracker(kept) {
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const dir = new URL('../dapp/starfish/', import.meta.url);
+  let src = readFileSync(new URL('tracker.js', dir), 'utf8');
+  for (const f of ['tracker-config', 'tracker-core', 'tracker-store']) src = src.replace(new RegExp(`'/starfish/${f}\\.js\\?cb=[0-9a-f]+'`), `'${new URL(f + '.js', dir).href}'`);
+  assert.ok(!/from '\/starfish\//.test(src), 'the three sibling imports point at the files');
+  const tmp = mkdtempSync(join(tmpdir(), 'sft-')), file = join(tmp, 'tracker.mjs');
+  writeFileSync(file, src);
+  const dom = new JSDOM('<!doctype html><html><head></head><body><section id="sf-tracker" class="sft sft-loading" aria-busy="true"></section></body></html>', { url: 'https://tacit.finance/starfish/' });
+  const mem = new Map(kept ? [['sft:v2:' + (await import('../dapp/starfish/tracker-config.js')).TRACKER.chain, kept]] : []);
+  const was = {}, set = (k, v) => { was[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
+  set('document', dom.window.document); set('location', dom.window.location); set('Event', dom.window.Event);
+  set('localStorage', { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) });
+  const realInterval = globalThis.setInterval, realTimeout = globalThis.setTimeout;
+  globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
+  globalThis.setTimeout = (...a) => { const t = realTimeout(...a); t.unref?.(); return t; };
+  const root = dom.window.document.getElementById('sf-tracker'), views = [];
+  root.addEventListener('sf-view', () => views.push({ height: root.dataset.height, landed: root.dataset.landed, notes: root.dataset.notes }));      // the dataset is set before the event, the drawing after it
+  try {
+    await import(pathToFileURL(file).href);
+    for (let i = 0; i < 80 && views.length < 2; i++) await new Promise((r) => realTimeout(r, 50));
+    return { views, root };
+  } finally {
+    globalThis.setInterval = realInterval; globalThis.setTimeout = realTimeout;
+    for (const k of Object.keys(was)) { if (was[k]) Object.defineProperty(globalThis, k, was[k]); else delete globalThis[k]; }
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('a first read that fails leaves the picture the page drew from its store, and what the header light follows, with a note that it is reconnecting', async () => {
+  const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
+  const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map() };
+  for (let h = 1; h <= 5; h++) {
+    const words = Array.from({ length: 18 }, () => 0n); words[12] = BigInt(1_765_000_000 + h * 3000);
+    const pv = words.map((x) => w(x)).join(''), tx = '0x' + w(h + 1000), block = TRACKER.startBlock + h * 300;
+    S.landed.set(h, { height: h, state: '0x' + w(1), noteRoot: '0x' + w(2), by: '0x' + w(0xabc).slice(24), words: '0x' + (await sha(pv)), tx, block });
+    S.published.set(h, { height: h, publicValues: pv, counts: { spends: 2, notes: 4, deposits: 1, exits: 0 }, volume: { in: [10n ** 8n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] }, outs: [], tx, block });
+    S.times.set(block, 1_765_000_000 + h * 3000); S.gas.set(tx, 20_500_000);
+  }
+  const state = { atBlock: TRACKER.startBlock + 2000, chainAddr: TRACKER.chain, height: 5, lastLanded: 1_765_015_000, window: 1200, queued: 0, queueDone: 0, disabled: 0, frozen: false, successor: '0x' + '0'.repeat(40), dropping: false,
+    legs: [{ index: 0, address: '0xaa', name: 'Ziren', enabled: true }, { index: 1, address: '0xbb', name: 'SP1', enabled: true }],
+    assets: C.ASSETS.map((name) => ({ name, inChain: 10n ** 8n, cap: 10n ** 9n, pool: 10n ** 8n, shares: 10n ** 8n, pending: 0n })), tacPot: null };
+  const { views, root } = await bootTracker(K.toJson(K.toLocal(S, TRACKER.startBlock, TRACKER.startBlock + 1500, state)));
+  assert.ok(views.length >= 2, `the kept picture, then what the failed read draws (${views.length} views)`);
+  assert.equal(views[0].height, '5', 'the kept picture is drawn at once');
+  const after = views[1];
+  assert.equal(after.height, '5', 'the failed read leaves the height the header light and the strip follow');
+  assert.equal(after.landed, String(state.lastLanded));
+  assert.equal(after.notes, views[0].notes);
+  assert.match(root.textContent, /reconnecting to Ethereum/);      // what the page shows once that second view is drawn
+  assert.match(root.textContent, /latest block/);
+  assert.doesNotMatch(root.textContent, /PILOT OPENS SOON|RECONNECTING/);
 });
 
 test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
