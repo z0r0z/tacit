@@ -1855,7 +1855,7 @@ function startHttp(store, evmState) {
         }));
         return;
       }
-      if (starfishPoints?.handle(url, res)) return;
+      if (starfishPoints?.handle(url, res, req)) return;
       if (url.pathname === '/supply') {
         const r = await circulating();
         res.statusCode = r.status; res.setHeader('Cache-Control', r.status === 200 ? 'public, max-age=60' : 'no-store'); res.end(JSON.stringify(r.body));

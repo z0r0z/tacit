@@ -623,6 +623,7 @@ export function attach(env) {
       <div class="lbl"><span>Send to</span><span>empty: your own deposit address</span></div>
       <div class="amt text"><input id="lg-pto" placeholder="Empty: your deposit address. Or an address, or a name" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Send to"></div>
       <p class="note">The note stays in this page. Nothing here is signed by your wallet.</p>
+      <p class="note">Or <a href="/starfish/?move=tornado">move it into Starfish</a>: private ETH that earns, and no gas to pay.</p>
       <div style="display:flex;gap:8px"><button class="btn" type="button" id="lg-pgo" style="margin-top:6px">Withdraw</button><button class="btn ghost" type="button" id="lg-pno" style="margin-top:6px">Cancel</button></div>`;
     ask.querySelector('#lg-pno').onclick = closeAsk;
     const go = ask.querySelector('#lg-pgo');

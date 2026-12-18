@@ -281,8 +281,10 @@ function progressPanel(label, progress) {
     title = 'Waiting for your wallet';
     detail = 'Confirm the deposit in your wallet. Nothing moves until you do.';
   } else if (progress.stage === 'accepted') {
-    title = `Accepted, landing in ~${estimate} min`;
-    detail = 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
+    const waited = Math.floor(Math.max(0, Date.now() - Number(progress.acceptedAt || Date.now())) / 60000);
+    // past its estimate a block is not late, it is in line: they land every 5 to 20 minutes, so say how long it has been and that it is safe
+    title = waited >= estimate ? `Accepted, waiting for a block (${waited} min so far)` : `Accepted, landing in ~${estimate} min`;
+    detail = (waited >= estimate ? 'Blocks land every 5 to 20 minutes and take the spends in line. Yours is in the queue and safe: you do not need to resend. ' : '') + 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {

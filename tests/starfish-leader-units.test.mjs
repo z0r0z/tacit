@@ -703,3 +703,10 @@ console.log('starfish leader units: all passed');
   assert.strictEqual(forcedYields({ ...base, now: 9_000 + 600 + 3600 }), false, 'nothing landed for the whole time: it builds');
 }
 
+
+{
+  const { medianBaseFee } = await import('../starfish-leader/fees.mjs');
+  assert.equal(medianBaseFee({ baseFeePerGas: ['0x5', '0x1', '0x384', '0x3', '0x4'] }, 9n), 4n, 'a spike does not move the median');
+  assert.equal(medianBaseFee({}, 9n), 9n);
+  assert.equal(medianBaseFee(null, 9n), 9n);
+}
