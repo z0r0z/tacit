@@ -8,9 +8,13 @@ Env:
   FV_JOBS            mutants run at once, each in its own copy of the project (default 1: in place). Warm `forge build`
                      (FOUNDRY_TEST=fv/adversarial) first, so every copy starts from the same cache.
   FV_HALMOS          a halmos binary: also run the Halmos check a mutant names, against the mutant's code.
+  FV_HALMOS_ALL=1    with FV_HALMOS: run every Halmos check against each mutant of the chain (and of the SP1 leg), not only the
+                     one it names, and print for each check the mutants it fails on (a check that fails on none is listed).
+                     Mutants of code the chain fixture does not carry (INPLACE) are written over src/ in the job's own copy,
+                     so FV_JOBS must be above 1.
   FV_FUZZ=0          with FV_HALMOS: skip the fuzz run and run only the Halmos checks.
 """
-import concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time
+import collections, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]  # contracts/starfish
 MUT_DIR = "fv/adversarial/mut"
@@ -198,17 +202,34 @@ MUTANTS = [(m[0], m[1], CHAIN, m[2], m[3], m[4]) for m in CHAIN_MUTANTS] + [
 ]
 
 
+# Mutants the Halmos harnesses read from src/ itself (the old harness builds the chain in its setUp; the SP1 checks build the leg),
+# not from the chain fixture: with FV_HALMOS_ALL each is written over src/ in the job's own copy and both harnesses run on it.
+INPLACE = {"M46", "M94", "L06", "L07", "L08", "L09"}
+HALMOS_ALL = "^TacitBlocksV2Halmos(C)?$"
+HALMOS_C = "TacitBlocksV2HalmosC"
+
+
 def mut_path(root, target):
     return root / MUT_DIR / target[0].replace(".sol", "Mut.sol")
 
 
-def write_mutant(root, target, old, new):
+def mutated_text(root, target, old, new):
     text = (root / "src" / target[0]).read_text()
     if text.count(old) != 1:
         raise SystemExit(f"mutation text found {text.count(old)} times in {target[0]}: {old!r}")
-    text = text.replace(old, new).replace('from "./', 'from "../../../src/')
+    return text.replace(old, new)
+
+
+def write_mutant(root, target, old, new):
+    text = mutated_text(root, target, old, new).replace('from "./', 'from "../../../src/')
     (root / MUT_DIR).mkdir(parents=True, exist_ok=True)
     mut_path(root, target).write_text(text)
+
+
+def halmos_verdicts(out):
+    """check name -> PASS, FAIL (a counterexample), ERROR or TIMEOUT, from a halmos run's output."""
+    out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+    return {m.group(2): m.group(1) for m in re.finditer(r"^\[(PASS|FAIL|ERROR|TIMEOUT)\]\s+(check_\w+)", out, re.M)}
 
 
 def run(cmd, env, cwd):
@@ -234,7 +255,8 @@ def make_tree(work, k):
     return tree
 
 
-def one(root, mutant, runs, depth, halmos, fuzz):
+def one(root, mutant, runs, depth, halmos, fuzz, every=False, private=False):
+    """Runs one mutant; returns its result line and, with Halmos on, {check: verdict} for the checks that ran."""
     mid, prop, target, old, new, hcheck = mutant
     fresh(root)
     write_mutant(root, target, old, new)
@@ -245,37 +267,71 @@ def one(root, mutant, runs, depth, halmos, fuzz):
     if bc != 0:
         raise SystemExit(f"{mid}: build failed: {bout[-800:]}")
     line = f"{mid} {prop}:"
+    verdicts = {}
     if fuzz:
         code, out, dt = run(["forge", "test", "--match-contract", target[3], "-vv"], env, root)
         fails = re.findall(r"\[FAIL[^\n]*", out)
         # a kill is a property failing, never setUp or the build
         killed = code != 0 and bool(fails) and not any("setUp()" in f or "deploy failed" in f for f in fails)
         line += f" fuzz {'KILLED' if killed else 'SURVIVED'} ({dt:.0f}s)"
-        # the failing tests' names, each at the end of its [FAIL ...] line
+        # the failing tests' names: a test's at the end of its [FAIL ...] line, an invariant's on the line after its call sequence
         names = []
-        for f in fails:
-            n = re.findall(r"\]\s+((?:test|invariant)\w*)\(", f)
-            if n and n[-1] not in names:
-                names.append(n[-1])
+        for n in [m[-1] for m in (re.findall(r"\]\s+((?:test|invariant)\w*)\(", f) for f in fails) if m] + re.findall(r"^\s+(invariant_\w+)\(\)\s+\(runs:", out, re.M):
+            if n not in names:
+                names.append(n)
         if names:
             line += " by " + ", ".join(names)
         if fails:
             line += " :: " + fails[0][:200]
         if code != 0 and not fails:
             line += " :: forge error: " + out[-400:].replace("\n", " ")
-    if halmos and hcheck:
+    if halmos and every and (target == CHAIN or mid in INPLACE):
+        sep = ";" if fuzz else ""
+        henv = {k: v for k, v in env.items() if k != "FOUNDRY_TEST"}
+        henv["FOUNDRY_DYNAMIC_TEST_LINKING"] = "false"
+        if mid in INPLACE:
+            if not private:
+                return line + f"{sep} halmos not run: {mid} is written over src/, which needs FV_JOBS above 1", verdicts
+            # the mutant over src/ itself (restored below), the fixture made from it, then both harnesses
+            src = root / "src" / target[0]
+            pristine = src.read_text()
+            src.write_text(mutated_text(root, target, old, new))
+            genv = {k: v for k, v in env.items() if k != target[2]}
+            hcmd = [halmos, "--root", ".", "--match-contract", HALMOS_ALL, "--loop", "4", "--solver-timeout-assertion", "0"]
+            try:
+                gen = run([sys.executable, "fv/halmos/gen_fixture.py"], genv, root)
+                hc, hout, hdt = run(hcmd, henv, root)
+            finally:
+                src.write_text(pristine)
+        else:
+            gen = run([sys.executable, "fv/halmos/gen_fixture.py"], env, root)
+            hc, hout, hdt = run([halmos, "--root", ".", "--contract", HALMOS_C, "--loop", "4", "--solver-timeout-assertion", "0"], henv, root)
+        verdicts = halmos_verdicts(hout)
+        failed = sorted(c for c, v in verdicts.items() if v == "FAIL")
+        other = sorted(f"{c} {v}" for c, v in verdicts.items() if v in ("ERROR", "TIMEOUT"))
+        line += f"{sep} halmos {'KILLED by ' + ', '.join(failed) if failed else 'SURVIVED'} ({hdt:.0f}s, {len(verdicts)} checks)"
+        if other:
+            line += " [" + ", ".join(other) + "]"
+        if hcheck and hcheck not in failed:
+            line += f" [the named check {hcheck} did not fail]"
+        if gen[0] != 0:
+            line += " [fixture gen failed]"
+        if not verdicts:
+            line += " [no verdicts: " + hout[-300:].replace("\n", " ") + "]"
+    elif halmos and hcheck:
         gen = run([sys.executable, "fv/halmos/gen_fixture.py"], env, root) if target == CHAIN else (0, "", 0)
         henv = {k: v for k, v in env.items() if k != "FOUNDRY_TEST"}
         henv["FOUNDRY_DYNAMIC_TEST_LINKING"] = "false"
-        hc, hout, hdt = run([halmos, "--root", ".", "--loop", "4", "--contract", "TacitBlocksV2HalmosC", "--function", hcheck,
+        hc, hout, hdt = run([halmos, "--root", ".", "--loop", "4", "--contract", HALMOS_C, "--function", hcheck,
                              "--solver-timeout-assertion", "0"], henv, root)
-        hk = hc != 0 and ("Counterexample" in hout or "[FAIL]" in hout)
+        verdicts = halmos_verdicts(hout)
+        hk = verdicts.get(hcheck) == "FAIL"
         herr = hc != 0 and "Sort mismatch" in hout and "f_sha256" in hout
         verdict = "KILLED" if hk else "ERROR past the guard (Halmos 0.3.3 sha256 sort bug)" if herr else "SURVIVED"
         line += f"{';' if fuzz else ''} halmos {hcheck} {verdict} ({hdt:.0f}s)"
         if gen[0] != 0:
             line += " [fixture gen failed]"
-    return line
+    return line, verdicts
 
 
 def main():
@@ -284,13 +340,19 @@ def main():
     depth = os.environ.get("FV_DEPTH", "100")
     jobs = int(os.environ.get("FV_JOBS", "1"))
     halmos = os.environ.get("FV_HALMOS")
+    every = bool(halmos) and os.environ.get("FV_HALMOS_ALL") == "1"
     fuzz = os.environ.get("FV_FUZZ", "1") != "0"
     todo = [m for m in MUTANTS if not want or m[0] in want]
+    if every and not fuzz:  # only the mutants a Halmos harness reads; the ones written over src/ last, when the jobs are free
+        todo = [m for m in todo if m[2] == CHAIN or m[0] in INPLACE]
+        todo.sort(key=lambda m: m[0] in INPLACE)
     for m in todo:  # every anchor is in the source exactly once, checked before any build
         text = (ROOT / "src" / m[2][0]).read_text()
         if text.count(m[3]) != 1:
             raise SystemExit(f"{m[0]}: mutation text found {text.count(m[3])} times in {m[2][0]}")
     results = {}
+    checks = {}  # check -> the mutants it fails on
+    seen = collections.defaultdict(collections.Counter)  # check -> how often each verdict came
     lock = threading.Lock()
     work = pathlib.Path(tempfile.mkdtemp(prefix="fv-mutants-")) if jobs > 1 else None
     trees = [make_tree(work, k) for k in range(jobs)] if jobs > 1 else [ROOT]
@@ -300,12 +362,16 @@ def main():
         with lock:
             tree = free.pop()
         try:
-            line = one(tree, mutant, runs, depth, halmos, fuzz)
+            line, verdicts = one(tree, mutant, runs, depth, halmos, fuzz, every, jobs > 1)
         finally:
             with lock:
                 free.append(tree)
         with lock:
             results[mutant[0]] = line
+            for c, v in verdicts.items():
+                seen[c][v] += 1
+                if v == "FAIL":
+                    checks.setdefault(c, []).append(mutant[0])
             print(line, flush=True)
 
     try:
@@ -319,8 +385,15 @@ def main():
             shutil.rmtree(work, ignore_errors=True)
         elif halmos:
             run([sys.executable, "fv/halmos/gen_fixture.py"], dict(os.environ, FOUNDRY_TEST="fv/adversarial"), ROOT)  # back to src/
-    survived = [r for r in results.values() if "SURVIVED" in r]
-    print(f"{len(results) - len(survived)} of {len(results)} killed")
+    if every:
+        print(f"Halmos checks, and the mutants each fails on ({len(results)} mutants run):")
+        for c in sorted(seen):
+            ms = sorted(checks.get(c, []))
+            odd = {v: n for v, n in seen[c].items() if v not in ("PASS", "FAIL")}
+            print(f"  {c}: {len(ms)}" + (f" ({', '.join(ms)})" if ms else " (kills none)") + (f"; other verdicts {odd}" if odd else ""))
+    survived = [r for r in results.values() if ("fuzz SURVIVED" in r if every else "SURVIVED" in r) or "did not fail" in r]
+    if not every or fuzz:
+        print(f"{len(results) - len(survived)} of {len(results)} killed")
     sys.exit(1 if survived else 0)
 
 
