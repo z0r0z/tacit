@@ -3,6 +3,7 @@
 // The lane gives this view its tacit.js, its key's balances and its wallet prompts (`ctx`); nothing here builds or signs a transaction: tacit.js does
 // (bitcoinPoolAdd, bitcoinPoolRemove, and signBtcPoolClaim for the points).
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { offMarket, ackFor, pairCost } from '/lp-zap.js?cb=1cc6342a';
 import { joined, join, openNow, tacPerTethDay, tacSays, untilSays, readPoolPoints, registerAdds } from '/swap/pool-points.js?cb=4e1e891c';
 
@@ -112,7 +113,7 @@ export function makePoolView({ host, ctx }) {
     </div>`);
 
   // compact name and figure rows; the rest of a form behind a disclosure that stays as the reader left it across repaints
-  const kv = (rows) => `<dl class="pl-kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
+  const kv = (rows) => `<dl class="pl-kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v && v.html != null ? v.html : esc(v)}</dd></div>`).join('')}</dl>`;
   const more = (id, label, body) => `<details class="pl-more" data-more="${id}"${P.more[id] ? ' open' : ''}><summary>${esc(label)}</summary>${body}</details>`;
   host.addEventListener('toggle', (e) => { const id = e.target?.dataset?.more; if (id) P.more[id] = e.target.open; }, true);
   const say = (h, cls = '') => { P.line = h; P.cls = cls; const q = $('pl-q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h; };
@@ -363,7 +364,7 @@ export function makePoolView({ host, ctx }) {
       .map(([v, t]) => `<button type="button" data-prpick="${esc(v)}" aria-pressed="${P.pick === v}">${esc(t)}</button>`).join('')}</div>` : '';
     const top = q ? [
       ['You get back', paused() ? 'shown once the check passes' : `about ${fmt(q.teth, TETH)} tETH + ${fmt(q.tac, TAC)} TAC`],
-      ['To', addr ? `your Bitcoin address, ${addr.slice(0, 10)}…${addr.slice(-6)}` : 'your Bitcoin address'],
+      ['To', addr ? { html: `your Bitcoin address, ${addrView(addr, 6, 10)}` } : 'your Bitcoin address'],
     ] : [];
     const rest = q ? [
       ['Burns', `${q.shares.toLocaleString('en-US')} shares`],
@@ -379,7 +380,7 @@ export function makePoolView({ host, ctx }) {
   function paintSent() {
     const box = $('pl-sent'), any = P.adds.length; box.hidden = !any;
     box.innerHTML = P.adds.map((s, i) => {
-      const link = `<a href="${MEMPOOL}/tx/${esc(s.txid)}" target="_blank" rel="noopener noreferrer">${esc(s.txid.slice(0, 10))}…↗</a>`;
+      const link = `<a href="${MEMPOOL}/tx/${esc(s.txid)}" target="_blank" rel="noopener noreferrer">${addrFlat(s.txid, 0, 10)}↗</a>`;
       const out = s.kind === 'remove', done = s.state === 'added' || s.state === 'removed', back = s.state === 'refunded', passed = s.state === 'passed' || back;
       const head = done ? (out ? 'Taken out' : 'In the pool') : back ? 'Returned to you' : passed ? 'The pool did not take it' : 'Waiting for Bitcoin';
       const tail = done ? (out ? 'Your tokens show at your Bitcoin address once read again.' : 'Your share shows above.')

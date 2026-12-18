@@ -1,5 +1,6 @@
-import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
+import { makeConnect } from '/trade/connect.js?cb=62a73e79';
 import { $, esc, short, word, strip, fmtUnits, parseUnits, rpc, ethCall } from '/trade/util.js?cb=9c8b4133';
+import { addrView } from '/address-view.js?cb=58dd4914';
 import { SALE, FROM_BLOCK, TOTAL, FACE, LOCK_DAYS } from '/face/config.js?cb=aa6672a5';
 import { pixelText, ghost, blocks } from '/face/pixel.js?cb=2a763b38';
 
@@ -235,7 +236,7 @@ function render() {
 
   const lead = st.leader && !/^0x0+$/.test(st.leader) ? st.leader : null;
   $('#lead').innerHTML = `<span>${st.fin ? 'Winner' : 'Leading'}</span>
-    <b>${lead ? esc(short(lead, 5)) : '—'}</b><em>${lead ? `${eth(st.leaderSpent, 3)} ETH` : 'no one yet'}</em>`;
+    <b>${lead ? addrView(lead, 5) : '—'}</b><em>${lead ? `${eth(st.leaderSpent, 3)} ETH` : 'no one yet'}</em>`;
 
   const quote = st.price && S.eth ? (() => { try { return (parseUnits(S.eth, 18) * 10n ** 18n) / st.price; } catch { return null; } })() : null;
  $('#buy').innerHTML = ph.done
@@ -267,7 +268,7 @@ function render() {
 
   $('#board').innerHTML = S.board.length
     ? `<ol>${S.board.slice(0, 50).map((r, i) => `<li class="${i === 0 ? 'top' : ''}${r.who === me ? ' you' : ''}">
-        <span class="rk">${i + 1}</span><span class="who">${esc(short(r.who, 5))}${i === 0 && st.fin ? ' <em class="won">winner</em>' : ''}${r.who === me ? ' <em>you</em>' : ''}</span>
+        <span class="rk">${i + 1}</span><span class="who">${addrView(r.who, 5)}${i === 0 && st.fin ? ' <em class="won">winner</em>' : ''}${r.who === me ? ' <em>you</em>' : ''}</span>
         <span class="amt">${eth(r.eth, 3)} ETH</span><span class="tc">${tac(r.tac)} TAC</span></li>`).join('')}</ol>`
     : `<p class="small">No racers yet.</p>`;
 

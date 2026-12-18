@@ -1,6 +1,6 @@
 import { openBtcWallet } from '/trade/btc-session.js?cb=6dcd18e0';
 import { isPasskeyAvailable } from '/prf-wallet.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=62b8c1b9';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=b88f3424';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';

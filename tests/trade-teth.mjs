@@ -833,7 +833,7 @@ try {
   await p.click('#prover-line #ps-open');
   await until(p, () => /Credit/.test(document.querySelector('.bsheet #ps-acct')?.textContent || '') && !/reading/.test(document.querySelector('.bsheet #ps-acct').textContent), null, 20000);
   let sheet = await text(p, '.bsheet');
-  ok(sheet.includes(`${ACCT.address.slice(0, 8)}…${ACCT.address.slice(-6)}`) && /your Tacit account/.test(sheet) && /Credit0 PROVE · enough for about 0 proofs/.test(sheet), `the sheet shows the prover account (the Tacit account) and its credit (${sheet.slice(0, 260)})`);
+  ok(sheet.includes(ACCT.address) && /your Tacit account/.test(sheet) && /Credit0 PROVE · enough for about 0 proofs/.test(sheet), `the sheet shows the prover account (the Tacit account) and its credit (${sheet.slice(0, 260)})`);
   ok(/go to Succinct’s own prover as a private input, passing through Tacit’s API without being kept/.test(sheet) && !/never sees|neither proves/.test(sheet) && /no relay tip/.test(sheet) && /about 0\.39 PROVE/.test(sheet) && !(await p.$eval('#ps-on', (x) => x.checked)), 'it says where the private input goes, what a failed request costs, and the switch starts off');
   await until(p, () => /Wallet 10 PROVE/.test(document.querySelector('#ps-bal')?.textContent || ''), null, 15000);
   ok((await p.inputValue('#ps-amt')) === '2' && (await text(p, '#ps-go')) === 'Add PROVE', 'Add PROVE starts at 2 PROVE, with the wallet\'s PROVE shown');

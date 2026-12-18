@@ -13,7 +13,7 @@ import { poolRecipient } from '/pool-recipient.js';
 import { L2_BRIDGES } from '/evm-pool-gateway.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from '../vendor/tacit-poseidon.min.js';
 import { guardProvider } from '../wallet-prompts.js';
-import { addrView } from '../address-view.js';
+import { addrView, addrFlat } from '../address-view.js';
 
 const WORKER_URL = '/evm-pool-prove-worker.js?cb=7f41e5e0';
 const O = globalThis.__TACIT_EVM_POOL__ || {};
@@ -37,8 +37,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 
-// an address drawn as a node: all its characters stay in the page (find, copy), and a tap opens it
-const addrNode = (a, n, head) => { const t = document.createElement('template'); t.innerHTML = addrView(a, n, head); return t.content; };
+// an address drawn as a node: all its characters stay in the page (find, copy), and a tap opens it (flat: inside a link, with no tap of its own)
+const addrNode = (a, n, head, flat = false) => { const t = document.createElement('template'); t.innerHTML = (flat ? addrFlat : addrView)(a, n, head); return t.content; };
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -326,7 +326,7 @@ export async function mount(root, ctx) {
     const sendBtn = el('button', { class: 'btn', type: 'button', disabled: !relayed }, 'Send privately');
     const wdBtn = el('button', { class: 'btn quiet', type: 'button', disabled: !relayed }, 'Withdraw');
     const checkBtn = el('button', { class: 'btn quiet sm', type: 'button', disabled: !relayed }, 'Check for payments');
-    const explorer = (h) => el('a', { href: `${chain.explorer}/tx/${h}`, target: '_blank', rel: 'noopener noreferrer' }, short(h, 8));
+    const explorer = (h) => el('a', { href: `${chain.explorer}/tx/${h}`, target: '_blank', rel: 'noopener noreferrer' }, addrNode(h, 8, 8, true));
     const step = (m) => say(m[0].toUpperCase() + m.slice(1) + '…');
     const val = (id) => root.querySelector('#' + id).value;
 

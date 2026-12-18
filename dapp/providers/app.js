@@ -3,6 +3,7 @@
 import { discoverProviders, TAC_PAIR } from '/fast/discover.js?cb=c5f9d05e';
 import { readMarket } from '/swap/atomic-market.js?cb=5b0150ce';
 import { invaderSvg } from '/prove/invader.js';
+import { addrView } from '/address-view.js?cb=58dd4914';
 
 // tETH's asset id (fastbridge-teth.js TETH_ASSET, which loads the bridge's proving code with it: tests/providers-page.test.mjs keeps the two the same)
 export const TETH_ASSET = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
@@ -74,7 +75,7 @@ function paint(key, items, { sides, unreached = false, none }) {
     list.innerHTML = head + rank.map((it) => {
       const full = !sides.some((_, i) => takes(it.t[i]));
       const cells = sides.map((s, i) => way(s, it.t[i], lowest[i] != null && cost(it, i) === lowest[i])).join('');
-      return `<li${full ? ' class="idle"' : ''}><span class="nm">${face(it.p.id)}<span class="who"><b>${esc(it.p.name || 'Provider')}</b><span class="num">${esc(String(it.p.id).replace(/^0x/, '').slice(0, 10))}&hellip;</span></span></span>${cells}</li>`;
+      return `<li${full ? ' class="idle"' : ''}><span class="nm">${face(it.p.id)}<span class="who"><b>${esc(it.p.name || 'Provider')}</b><span class="num">${addrView(String(it.p.id).replace(/^0x/, ''), 0, 10)}</span></span></span>${cells}</li>`;
     }).join('');
   }
   sum.textContent = items.length ? `${items.length} online` : unreached ? 'not reached just now' : 'none online';

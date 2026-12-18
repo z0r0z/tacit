@@ -295,7 +295,7 @@ try {
     const gpuRow = await page.locator('#feed li').first().innerText();
     check(gpuRow.includes('Tacit GPU') && !gpuRow.includes('TAC '), 'the feed shows Tacit\'s GPU, earning nothing', gpuRow);
     check(!(await text(page, '#board')).includes('Tacit GPU'), 'Tacit\'s GPU is never on the leaderboard');
-    check((await text(page, '#me')) === '0x66f5…3db5', 'the rig shows the address beside its invader, no NFT number', await text(page, '#me'));
+    check(/^0x66f5[0-9a-f]{32}3db5$/i.test(await text(page, '#me')) && (await page.locator('#me .tv').count()) === 1, 'the rig shows the address beside its invader, short on screen and whole in the page, no NFT number', await text(page, '#me'));
     check(!(await page.content()).includes('zorgz #'), 'no page text names an NFT number');
     check((await text(page, '#next-o')) === '5 pending', 'the next block says how many proofs are waiting or being proved', await text(page, '#next-o'));
     check((await page.locator('#chain .blk .badge img.inv').count()) === 3, 'each proved block wears its prover\'s invader');
@@ -647,7 +647,7 @@ try {
     await page.click('#tb-relay');
     await page.waitForFunction(() => /1,000 TAC · listed/.test(document.querySelector('#pay-box')?.textContent || ''), null, { timeout: 20000 });
     const box = await page.locator('#pay-box').innerText();
-    check(/1,000 TAC · listed/.test(box) && /0x7c9f…43d0/i.test(box), 'the Pay relays card lists the relay the registry holds, with its stake and that it is listed', box.slice(0, 200));
+    check(/1,000 TAC · listed/.test(box) && /0x7c9f[0-9a-f]{32}43d0/i.test(box) && (await page.locator('#pay-box .tv').count()) > 0, 'the Pay relays card lists the relay the registry holds, with its stake and that it is listed', box.slice(0, 200));
     check(/1,000 TAC, 7-day wait to leave/.test(box), 'and says what it takes to list one');
     check(!/onrender|https?:|\.com/.test(box) && (await page.locator('#pay-box img.inv').count()) >= 1, 'each relay is drawn by its mark and short address, with no host shown');
     check(/Connect your wallet to manage a relay you listed/.test(await page.locator('#pay-mine').innerText()), 'with no wallet connected it offers to connect one');

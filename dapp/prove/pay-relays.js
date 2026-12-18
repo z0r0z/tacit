@@ -7,6 +7,7 @@
 import { calls, readEntries, stateOf, mine, urlProblem, tacText, parseTac, RELAY_REGISTRY } from '/relay-registry-ui.js';
 import { verifyDoc } from '/relay-gateway-doc.js';
 import { invaderSvg } from '/prove/invader.js';
+import { addrView } from '/address-view.js?cb=58dd4914';
 
 const GAS = { approve: 70_000n, topUp: 160_000n, startExit: 110_000n, finishExit: 130_000n, setUrl: 170_000n };
 const STATE_TEXT = { listed: 'listed', below: 'under the minimum: not shown to wallets', leaving: 'leaving', ready: 'ready to take out' };
@@ -19,7 +20,7 @@ const face = (a) => {
 const day = (s) => new Date(s * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export function startPayRelays(ctx, { forwarders = [], fetchImpl = globalThis.fetch?.bind(globalThis), now = () => Math.floor(Date.now() / 1000) } = {}) {
-  const { $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy } = ctx;
+  const { $, esc, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy } = ctx;
   const box = $('#pay-box'), mineBox = $('#pay-mine'), status = $('#pay-status'), cmd = $('#pay-cmd');
   if (!box || !mineBox) return null;
   const raw = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);       // what readEntries calls
@@ -52,7 +53,7 @@ export function startPayRelays(ctx, { forwarders = [], fetchImpl = globalThis.fe
     await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => { while (i < rows.length) { const r = rows[i++]; if (r.state === 'listed') { r.route = await routeOf(r); paint(); } } }));
   }
 
-  const who = (a) => `<span class="who">${face(a)}${esc(short(a))}</span>`;
+  const who = (a) => `<span class="who">${face(a)}${addrView(a, 4)}</span>`;
   function paint() {
     if (!model) return;
     const { rows } = model;
@@ -74,7 +75,7 @@ export function startPayRelays(ctx, { forwarders = [], fetchImpl = globalThis.fe
     if (!S.address) { mineBox.hidden = false; mineBox.innerHTML = '<button class="btn ghost" id="pay-connect" type="button">Connect your wallet to manage a relay you listed</button>'; return; }
     const owned = mine(model.rows, S.address);
     mineBox.hidden = false;
-    if (!owned.length) { mineBox.innerHTML = `<p class="plan">No relay is listed with ${esc(short(S.address))} as its owner.</p>`; return; }
+    if (!owned.length) { mineBox.innerHTML = `<p class="plan">No relay is listed with ${addrView(S.address, 4)} as its owner.</p>`; return; }
     mineBox.innerHTML = '<h3 class="plan">Yours</h3>' + owned.map((e) => `<div class="relay" data-id="${e.id}">
       <div class="kv"><span>${who(e.relayer)}</span><b>${esc(tacText(e.stake))} TAC · ${esc(e.state === 'leaving' ? `leaving, ready ${day(e.exitAt)}` : STATE_TEXT[e.state])}</b></div>
       ${e.exitAt === 0 ? `<label class="fld"><span>Add stake (TAC)</span><input data-k="amount" type="text" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" placeholder="${esc(tacText(model.min))}"></label>

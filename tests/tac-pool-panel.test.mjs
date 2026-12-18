@@ -91,9 +91,12 @@ assert.ok(calls.sync.length >= 1 && calls.sync.every((c) => c.w === pw && c.t ==
   assert.deepEqual(calls.hist[0].o, { relayFund: 'bc1qrelayfund' }, 'with the relay’s funding address, to tell its fee output apart');
   const rows = [...$('tp-hist').querySelectorAll('.kv')].map((r) => r.textContent.replace(/\s+/g, ' ').trim());
   assert.equal(rows.length, 4);
-  assert.match(rows[0], /^Jan 15 · Taken out for sale, to bc1qzwnfncdg…ttg50z\s*−987\.07564851 TAC\s*1a1a1a1a1a…$/);
-  assert.match(rows[1], /^Jan 14 · Shielded\s*\+987 TAC\s*6161616161…$/);
-  assert.match(rows[2], /^Jan 13 · Withdrawn to your Bitcoin address\s*−987 TAC\s*9393939393…$/);
+  // addresses and txids go through address-view: every character stays in the page (find, copy), the cut is drawn by CSS
+  assert.match(rows[0], /^Jan 15 · Taken out for sale, to bc1qzwnfncdgxs0hx0rmsuhd0jhgat37rfvzttg50z\s*−987\.07564851 TAC\s*(1a){32}tacitscan ↗$/);
+  assert.match(rows[1], /^Jan 14 · Shielded\s*\+987 TAC\s*(61){32}tacitscan ↗$/);
+  assert.match(rows[2], /^Jan 13 · Withdrawn to your Bitcoin address\s*−987 TAC\s*(93){32}tacitscan ↗$/);
+  const kv0 = $('tp-hist').querySelector('.kv');
+  assert.ok(kv0.querySelector('span .tv:not(.tv-f)') && kv0.querySelector('a .tv.tv-f'), 'the address opens with a tap; the txid sits flat in its link');
   assert.equal(rows[3].startsWith(`Jun 1, ${Y - 1} · Received`), true, `a past year is named: ${rows[3]}`);
   assert.equal($('tp-hist-go').textContent, 'Hide history');
   await click('tp-hist-go');
@@ -135,7 +138,7 @@ assert.equal(calls.pay[0].poolWallet, pw, 'paid from the key’s pool wallet');
 assert.equal(calls.pay[0].to, 'tacit1someone');
 assert.equal(calls.pay[0].amount, 10n * TAC);
 assert.equal(calls.pay[0].maxFee, (2n * TAC * 5n) / 4n, 'a fee up to a quarter over the one shown goes through');
-assert.match(st('tp-st-send'), /Sent 10 TAC in aaaaaaaaaa…\. The relay posted it/);
+assert.match(st('tp-st-send'), /Sent 10 TAC in a{64}tacitscan ↗\. The relay posted it/);
 
 // A claim link: its secret is kept on this device before the payment, then listed with its link
 type('tp-claim-amt', '5');
@@ -202,14 +205,14 @@ assert.equal($('tp-wait').hidden, true, 'nothing to say while every shield is jo
 refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: '' }];
 await click('tp-refresh');
 assert.equal($('tp-wait').hidden, false);
-assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. It confirmed in Bitcoin in block 977900, and the pool has read that block and holds no note from it\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. It confirmed in Bitcoin in block 977900, and the pool has read that block and holds no note from it\. Transaction d{64}tacitscan ↗ · ask in the Tacit Discord/);
 assert.ok($('tp-wait').querySelector(`a[href="https://mempool.space/tx/${'dd'.repeat(32)}"]`), 'it links the transaction');
 assert.equal(tp.totals().refused.length, 1);
 assert.doesNotMatch(st('tp-bal'), /joining/, 'and the refused amount is not counted as on its way');
 // with the pool's reason: it is said instead of the guess that the pool holds no note
 refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: 'The pool did not accept the TAC note it spent as a valid note of this asset.' }];
 await click('tp-refresh');
-assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. The pool did not accept the TAC note it spent as a valid note of this asset\. It confirmed in Bitcoin in block 977900\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. The pool did not accept the TAC note it spent as a valid note of this asset\. It confirmed in Bitcoin in block 977900\. Transaction d{64}tacitscan ↗ · ask in the Tacit Discord/);
 assert.doesNotMatch(st('tp-wait'), /holds no note/);
 refusedNow = [];
 await click('tp-refresh');

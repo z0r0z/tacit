@@ -31,7 +31,6 @@ const KEY = 'tacit-splitter-v1';
 
 const $ = (s, el = document) => el.querySelector(s);
 const lc = (a) => String(a || '').toLowerCase();
-const short = (a, k = 6) => `${a.slice(0, 2 + k)}…${a.slice(-4)}`;
 // an address drawn as a node: all its characters stay in the page (find, copy), and a tap opens it (inside a link it stays short)
 const addrNode = (a, k = 6, flat = false) => { const t = document.createElement('template'); t.innerHTML = (flat ? addrFlat : addrView)(a, 4, 2 + k); return t.content; };
 const nameOf = (a) => KNOWN.get(lc(a))?.[0] || null;
@@ -232,7 +231,7 @@ function paintChip() {
   const chip = $('#wallet-chip'); if (!provider()) return;
   chip.hidden = false;
   $('#wallet-dot').className = `dot ${S.account ? 'on' : ''}`;
-  $('#wallet-label').textContent = S.account ? `${short(S.account, 4)}${isOwner() ? ' · owner' : ''}` : 'Connect';
+  if (S.account) $('#wallet-label').replaceChildren(addrNode(S.account, 4, true), isOwner() ? ' · owner' : ''); else $('#wallet-label').textContent = 'Connect';
 }
 const ago = (blocks) => { const s = blocks * 12; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 
@@ -247,9 +246,9 @@ function paintState() {
   go.addEventListener('click', () => busy(go, out, async (say_) => {
     say_('Confirm in your wallet…');
     const tx = await sendTx({ to: S.addr, data: encDistribute() });
-    say_(h('span', {}, 'Sent ', scan(`tx/${tx}`, short(tx, 8)), '. Waiting for it to land…'));
+    say_(h('span', {}, 'Sent ', scan(`tx/${tx}`, addrNode(tx, 8, true)), '. Waiting for it to land…'));
     await waitReceipt(tx);
-    say_(h('span', { class: 'ok' }, 'Sent on. ', scan(`tx/${tx}`, short(tx, 8))));
+    say_(h('span', { class: 'ok' }, 'Sent on. ', scan(`tx/${tx}`, addrNode(tx, 8, true))));
     await load();
   }));
   const tipsHere = S.quote && lc(S.quote) === lc(S.addr);
@@ -279,7 +278,7 @@ function paintEdit() {
   const check = () => {
     hint.textContent = rowsProblem(rows, S.addr) || ''; hint.className = 'hint err';
     go.disabled = S.sending || !isOwner() || !!rowsProblem(rows, S.addr);
-    ownerNote.textContent = isOwner() ? 'You are connected as the owner.' : `Only the owner (${nameOf(S.owner) || short(S.owner, 8)}) can change the list. From a Safe, use the batch below.`;
+    if (isOwner()) ownerNote.textContent = 'You are connected as the owner.'; else ownerNote.replaceChildren('Only the owner (', nameOf(S.owner) || addrNode(S.owner, 8), ') can change the list. From a Safe, use the batch below.');
     sb.redraw();
   };
   S.editCheck = check;
@@ -294,10 +293,10 @@ function paintEdit() {
     }
     say_('Confirm the new list in your wallet…');
     const t2 = await sendTx({ to: S.addr, data: encSetShares(to, weight) });
-    say_(h('span', {}, 'Sent ', scan(`tx/${t2}`, short(t2, 8)), '. Waiting for it to land…'));
+    say_(h('span', {}, 'Sent ', scan(`tx/${t2}`, addrNode(t2, 8, true)), '. Waiting for it to land…'));
     await waitReceipt(t2);
     S.dirty = false;
-    say_(h('span', { class: 'ok' }, 'The list is changed. ', scan(`tx/${t2}`, short(t2, 8))));
+    say_(h('span', { class: 'ok' }, 'The list is changed. ', scan(`tx/${t2}`, addrNode(t2, 8, true))));
     await load();
   }));
   const sb = safeBox(rows, out);
@@ -379,7 +378,7 @@ function paintDeploy() {
     const { to, weight } = rowsArgs(D.rows);
     say_('Confirm the deploy in your wallet…');
     const tx = await sendTx({ data: deployData(SPLITTER_INITCODE, D.owner, to, weight) });
-    say_(h('span', {}, 'Sent ', scan(`tx/${tx}`, short(tx, 8)), '. Waiting for it to land…'));
+    say_(h('span', {}, 'Sent ', scan(`tx/${tx}`, addrNode(tx, 8, true)), '. Waiting for it to land…'));
     const rc = await waitReceipt(tx);
     if (!isAddress(rc.contractAddress)) throw new Error('The transaction did not create a contract.');
     S.addr = rc.contractAddress; S.dirty = false; S.rows = null; D.ownerOk = false;

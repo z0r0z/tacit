@@ -1,7 +1,8 @@
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=ee561a77';
 import { makeWallet, UserStopped } from '/trade/wallet.js?cb=497e124b';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
-import { rpc, RPCS, short, $ } from '/trade/util.js?cb=9c8b4133';
+import { rpc, RPCS, $ } from '/trade/util.js?cb=9c8b4133';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
 
 export { UserStopped };
 
@@ -49,7 +50,7 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
   function renderChip() {
     const on = !!W.account, wrong = on && W.chain && W.chain !== '0x1';
     $('#wallet-dot').classList.toggle('on', on && !wrong && !connecting); $('#wallet-dot').classList.toggle('warn', !!wrong || connecting);
-    $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
+    if (on) $('#wallet-label').innerHTML = addrFlat(W.account, 4); else $('#wallet-label').textContent = idle;
     $('#wallet-chip').setAttribute('aria-label', connecting ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);
     $('#wallet-chip').toggleAttribute('aria-busy', connecting);
     if (on) import('/pfp-ui.js?cb=0d194143').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();

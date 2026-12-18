@@ -1,5 +1,6 @@
 // The nodes page: the leaderboard of operators and the list of nodes behind it, drawn from the prober's signed status. `load` and the pinned keys are
 // passed in, so the page's logic runs without a network (tests/nodes-page.test.mjs). Every string from the status is written as text, never as markup.
+import { addrView } from '../address-view.js';
 
 export const FILTERS = [['all', 'All'], ['community', 'Community'], ['tacit', 'Tacit'], ['public', 'Public']];
 const STATE = { shadow: 'testing', probation: 'probation', listed: 'listed', down: 'down', removed: 'removed' };
@@ -8,6 +9,8 @@ export const roleName = (r) => ROLE[r] || r;
 const pct = (x) => (x == null || !Number.isFinite(x) ? '–' : `${Math.round(x * 100)}%`);
 const host = (u) => { try { const x = new URL(u); return x.host + (x.pathname === '/' ? '' : x.pathname); } catch { return String(u).slice(0, 60); } };
 const short = (k) => `${String(k).slice(0, 8)}…${String(k).slice(-4)}`;
+// an operator's key in its cell: short, with every character still in the page and a tap to open it
+const keyNode = (doc, k) => { const t = doc.createElement('template'); t.innerHTML = addrView(String(k), 4, 8); return t.content; };
 const ago = (s) => (s < 90 ? 'moments' : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`);
 
 export const operatorName = (o) => (o.baseline ? (o.own ? 'Tacit nodes' : 'Public services') : o.name ? String(o.name).slice(0, 40) : `Operator ${short(o.operator)}`);
@@ -43,7 +46,7 @@ export function mountNodes({ root, load, check, pubs, now = () => Math.floor(Dat
     ops.forEach((o) => {
       body.append(el(doc, 'tr', {},
         el(doc, 'td', { class: 'num' }, o.rank),
-        el(doc, 'td', {}, el(doc, 'b', {}, operatorName(o)), el(doc, 'small', {}, o.roles.map(roleName).join(', '))),
+        el(doc, 'td', {}, el(doc, 'b', {}, o.baseline || o.name ? operatorName(o) : ['Operator ', keyNode(doc, o.operator)]), el(doc, 'small', {}, o.roles.map(roleName).join(', '))),
         el(doc, 'td', { class: 'num' }, pct(o.uptime)), el(doc, 'td', { class: 'num' }, pct(o.fresh)), el(doc, 'td', { class: 'num' }, pct(o.correct)),
         el(doc, 'td', { class: 'num' }, o.baseline ? '–' : o.score ? o.score.toFixed(1) : '0')));
     });

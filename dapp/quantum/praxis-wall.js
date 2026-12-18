@@ -8,7 +8,7 @@ if (wall) {
 }
 
 async function draw() {
-  const [{ invaderSvg }, { SUCCINCT_LINKS, faceKey }] = await Promise.all([import('/prove/invader.js?cb=e8a5ec59'), import('/praxis/receipt.js?cb=3ee17087')]);
+  const [{ invaderSvg }, { SUCCINCT_LINKS, faceKey }] = await Promise.all([import('/prove/invader.js?cb=e8a5ec59'), import('/praxis/receipt.js?cb=50ccbc69')]);
   let receipts = [];
   try { receipts = (await (await fetch('/praxis/transcript.json', { cache: 'force-cache' })).json()).receipts || []; } catch { /* Succinct's 18 still draw */ }
   const keys = [...SUCCINCT_LINKS.map((h) => [`0x${h}`, 'sg']), ...receipts.map((r) => [faceKey(r), 'ours'])];

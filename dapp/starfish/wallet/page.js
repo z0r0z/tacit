@@ -24,7 +24,7 @@ const no = () => Promise.reject(new Error('The private route is not answering, s
 const evm = makeEvmWallet({ secp, sha256, hmac, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar: (b) => b, netName: 'mainnet' });
 const S = { key: null, address: null, provider: null };
 // With more than one wallet installed the reader chooses, on the sheet the rest of the site uses.
-const pick = (list) => import('/trade/sign-in.js?cb=36c51eb5').then((m) => m.pickWalletSheet(list));
+const pick = (list) => import('/trade/sign-in.js?cb=4d3144ff').then((m) => m.pickWalletSheet(list));
 const provider = () => S.provider || evm.provider();
 
 async function sendTx({ to, data, value = 0n }) {

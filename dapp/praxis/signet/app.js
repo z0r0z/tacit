@@ -1,7 +1,8 @@
 // The Praxis signet page: the rounds from rounds.json, checked live against signet and Sepolia.
 import { esplora, encodeCall, parseLock, SELECTOR } from '/praxis/signet/gate.js?cb=2cd6f6f6';
-import { mintPanel } from '/praxis/signet/mint-ui.js?cb=4effa5ca';
+import { mintPanel } from '/praxis/signet/mint-ui.js?cb=c07826c6';
 import { injectedWallet } from '/praxis/signet/wallet.js?cb=a84366b5';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
 
 const SIGNET = 'https://mempool.space/signet';
 const SEPOLIA_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
@@ -15,11 +16,13 @@ const el = (tag, attrs = {}, ...kids) => {
   return n;
 };
 const short = (h) => h.slice(0, 8) + '…' + h.slice(-6);
-const out = (href, label) => el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label);
+const out = (href, ...label) => el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, ...label);
+// a hash in a link: short on screen, whole in the page (find, copy)
+const hashNode = (h) => { const t = document.createElement('template'); t.innerHTML = addrFlat(h, 6, 8); return t.content; };
 const links = {
-  'signet-tx': (v) => out(`${SIGNET}/tx/${v}`, `signet ${short(v)}`),
+  'signet-tx': (v) => out(`${SIGNET}/tx/${v}`, 'signet ', hashNode(v)),
   'signet-address': (v) => out(`${SIGNET}/address/${v}`, v),
-  'sepolia-tx': (v) => out(`${SEPOLIA_SCAN}/tx/${v}`, `Sepolia ${short(v)}`),
+  'sepolia-tx': (v) => out(`${SEPOLIA_SCAN}/tx/${v}`, 'Sepolia ', hashNode(v)),
 };
 const STATE = { done: 'Done', now: 'Now', next: 'Next' };
 // a note links to files of the repo only

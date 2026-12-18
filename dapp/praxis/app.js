@@ -1,22 +1,28 @@
 // The Tacit Praxis ceremony page: the wall of contributors (each receipt's signature checked in the browser against the coordinator's key,
 // each face the zOrgz invader its address picks, as on the prover pool page), the stats, the rewards, and the command to take part.
-import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=3ee17087';
+import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, nameValue, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=50ccbc69';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { chime } from '/reward-pop.js?cb=88973dac';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// an address kept whole in the page (find, copy), short on screen; flat inside a button
+const addrNode = (s, flat = false, n = 4, head = n + 2) => { const t = document.createElement('template'); t.innerHTML = (flat ? addrFlat : addrView)(s, n, head); return t.content; };
+const nameNode = (s, flat) => (isAddress(s) ? addrNode(s, flat) : String(s ?? ''));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ── copy buttons
 function copyButton(get, label = 'Copy') {
-  const b = el('button', 'cp', label);
+  const b = el('button', 'cp');
+  b.append(label);
+  const shown = [...b.childNodes];
   b.type = 'button';
   b.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(get()); b.textContent = 'Copied'; } catch { b.textContent = 'Select it'; }
-    setTimeout(() => { b.textContent = label; }, 1500);
+    setTimeout(() => { b.replaceChildren(...shown); }, 1500);
   });
   return b;
 }
@@ -73,8 +79,9 @@ function tile(r, fresh) {
   if (mine && mine.index === r.index) b.classList.add('mine');
   const tick = el('span', 'tick', '…');
   tick.title = 'checking the coordinator’s signature';
-  const nm = el('span', 'nm', nameOf(r));
-  if (hasName(r) && r.handle && String(r.handle).toLowerCase() !== String(r.name).toLowerCase() && !isProver(r)) nm.append(el('span', 'mute', ` ${label(r.handle)}`));
+  const nm = el('span', 'nm');
+  nm.append(nameNode(nameValue(r), true));
+  if (hasName(r) && r.handle && String(r.handle).toLowerCase() !== String(r.name).toLowerCase() && !isProver(r)) { const h = el('span', 'mute', ' '); h.append(nameNode(r.handle, true)); nm.append(h); }
   const meta = el('span', 'meta');
   const time = el('time', null, ago(r.at));
   time.dateTime = r.at;
@@ -217,7 +224,7 @@ function drawRecord() {
     const li = el('li');
     const name = el('span', 'who-c');
     name.append(...who);
-    const b = copyButton(() => hash, `${hash.slice(0, 8)}…${hash.slice(-8)}`);
+    const b = copyButton(() => hash, addrNode(hash, true, 8, 8));
     b.title = hash;
     li.append(el('span', 'num mute', `#${index}`), name, el('span', 'mute', at ? when(at) : ''), b);
     return li;
@@ -227,8 +234,9 @@ function drawRecord() {
     ...receipts.map((r) => {
       const a = addressOf(r), nm = nameOf(r);
       const short = a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '';
-      const who = [el('span', null, nm)];
-      if (short && nm.toLowerCase() !== short) { const s = el('span', 'mute', ` ${short}`); s.title = a; who.push(s); }
+      const who = [el('span')];
+      who[0].append(nameNode(nameValue(r)));
+      if (short && nm.toLowerCase() !== short) { const s = el('span', 'mute', ' '); s.append(addrNode(a)); s.title = a; who.push(s); }
       return row(r.index, who, r.at, r.contribution_hash);
     }),
   );

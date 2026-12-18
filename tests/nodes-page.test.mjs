@@ -36,7 +36,8 @@ test('a verified status draws the operators in rank order and every node with it
   assert.match(h.doc.getElementById('sig').textContent, /^Signed by .*Verified\.$/);
   const ops = h.rows('ops-body');
   assert.equal(ops.length, 4);
-  assert.match(ops[0], /^1 Operator 0[23][0-9a-f]{6}…[0-9a-f]{4} Ethereum reads 99% 97% 100% 9\.0$/);
+  assert.match(ops[0], /^1 Operator 0[23][0-9a-f]{64} Ethereum reads 99% 97% 100% 9\.0$/);
+  assert.ok(h.doc.querySelector('#ops-body tr .tv'), 'an unnamed operator\'s key is shown short, whole in the page');
   assert.match(ops[1], /^2 Tacit nodes .* –$/); assert.match(ops[2], /^3 Public services .* 90% –$/);
   const nodes = h.rows('nodes-body');
   assert.equal(nodes.length, 4);

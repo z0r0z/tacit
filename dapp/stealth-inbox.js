@@ -9,6 +9,7 @@
 // scheme 3 announcements and moves what they paid the same two ways (stealth-receive-pq.js, loaded through ctx.loadPq as it brings ML-KEM-768).
 import * as SW from './stealth-withdraw.js';
 import * as SR from './stealth-receive.js';
+import { addrView } from './address-view.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (a, n = 6) => (a && a.length > 2 * n + 2 ? `${a.slice(0, n + 2)}…${a.slice(-n)}` : a || '');
@@ -253,7 +254,7 @@ export function makeInbox(ctx, root) {
   // amount are whatever the sender wrote, and anyone may announce to these keys) is not shown and decides nothing: a made-up "1,000,000 TAC" is no row, and an
   // announcement that got in first with other words cannot hide what the address holds.
   const isNothing = (held) => held && held.tac === 0n && held.owed === 0n && (held.eth === 0n || (S.sendCost != null && held.eth <= S.sendCost));
-  const who = (h) => `${h.scheme === 3 ? '<span class="tag">post-quantum</span> ' : ''}<span class="mono" title="${esc(h.stealthAddress)}">${esc(short(h.stealthAddress))}</span>${h.tx ? ` <a href="${esc(ctx.txUrl?.(h.tx) || '#')}" target="_blank" rel="noopener">tx</a>` : ''}`;
+  const who = (h) => `${h.scheme === 3 ? '<span class="tag">post-quantum</span> ' : ''}<span class="mono" title="${esc(h.stealthAddress)}">${addrView(h.stealthAddress, 6)}</span>${h.tx ? ` <a href="${esc(ctx.txUrl?.(h.tx) || '#')}" target="_blank" rel="noopener">tx</a>` : ''}`;
   function row(h) {
     const held = S.held.get(h.stealthAddress), mine = S.busy === h.stealthAddress;
     if (!held) return `<li class="st-row"><div class="st-top"><b class="st-amt">${S.heldErr ? 'Not read' : 'Reading…'}</b><span class="st-who">${who(h)}</span></div><p class="note">${S.heldErr ? 'Could not read what this address holds. Scan again in a moment.' : 'Reading what this address holds…'}</p></li>`;
@@ -287,12 +288,12 @@ export function makeInbox(ctx, root) {
     return `${live.length ? `<ul class="st-list">${live.map(row).join('')}</ul>` : ''}${gone.length ? `<details class="st-gone"><summary>${gone.length} with nothing left to move, or too little to pay its own fee</summary><ul class="st-list">${gone.map(goneRow).join('')}</ul></details>` : ''}`;
   }
   function pqPart() {
-    const r = S.regPq === 'same' ? `<p class="note">Registered under scheme 3 to <span class="mono">${esc(short(S.regAddr))}</span>.</p>`
-      : S.regAddr ? `<p class="note">${S.regPq === 'other' ? `<span class="mono">${esc(short(S.regAddr))}</span> has another post-quantum meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${esc(short(S.regAddr))}</span> so senders can choose a post-quantum one-time address for it.`}</p><button class="btn ghost" type="button" data-register-pq${S.busy ? ' disabled' : ''}${S.busy === 'registerPq' ? ' aria-busy="true"' : ''}>${S.busy === 'registerPq' ? 'Registering…' : 'Register post-quantum (one transaction, more gas: 1,250 bytes)'}</button>`
+    const r = S.regPq === 'same' ? `<p class="note">Registered under scheme 3 to <span class="mono">${addrView(S.regAddr, 6)}</span>.</p>`
+      : S.regAddr ? `<p class="note">${S.regPq === 'other' ? `<span class="mono">${addrView(S.regAddr, 6)}</span> has another post-quantum meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${addrView(S.regAddr, 6)}</span> so senders can choose a post-quantum one-time address for it.`}</p><button class="btn ghost" type="button" data-register-pq${S.busy ? ' disabled' : ''}${S.busy === 'registerPq' ? ' aria-busy="true"' : ''}>${S.busy === 'registerPq' ? 'Registering…' : 'Register post-quantum (one transaction, more gas: 1,250 bytes)'}</button>`
       : '';
     return `<h3>Post-quantum meta-address (ERC-8441 scheme 3)</h3>
       <p class="note mute">Hybrid ML-KEM-768 and secp256k1: someone who records announcements today and later breaks secp256k1 still cannot tell which payments are yours. Its keys come from your PQ ID (a passkey, or its 24 words), never from your Tacit key, so keep those safe: they restore it.</p>
-      <p class="mono st-meta" id="st-meta-pq" title="${esc(S.pqKeys.st)}">${esc(short(S.pqKeys.st, 16))}</p>
+      <p class="mono st-meta" id="st-meta-pq" title="${esc(S.pqKeys.st)}">${addrView(S.pqKeys.st, 16)}</p>
       <button class="btn ghost" type="button" data-copy-pq>Copy</button>
       ${r}`;
   }
@@ -302,15 +303,14 @@ export function makeInbox(ctx, root) {
   function paint() {
     if (!root) return;
     const regBtn = S.busy === 'register' ? ' aria-busy="true"' : '';
-    const reg = S.reg === 'same' ? `<div class="st-reg ok">${CHECK}<p>Registered to <span class="mono">${esc(short(S.regAddr))}</span>: senders can type that address.</p></div>`
-      : S.regAddr ? `<div class="st-reg"><p>${S.reg === 'other' ? `<span class="mono">${esc(short(S.regAddr))}</span> has another meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${esc(short(S.regAddr))}</span> so senders can type that address.`}</p><button class="btn ghost" type="button" data-register${S.busy ? ' disabled' : ''}${regBtn}>${S.busy === 'register' ? 'Registering…' : 'Register (one transaction, needs ETH)'}</button></div>`
+    const reg = S.reg === 'same' ? `<div class="st-reg ok">${CHECK}<p>Registered to <span class="mono">${addrView(S.regAddr, 6)}</span>: senders can type that address.</p></div>`
+      : S.regAddr ? `<div class="st-reg"><p>${S.reg === 'other' ? `<span class="mono">${addrView(S.regAddr, 6)}</span> has another meta-address registered. Registering replaces it.` : `Register it to <span class="mono">${addrView(S.regAddr, 6)}</span> so senders can type that address.`}</p><button class="btn ghost" type="button" data-register${S.busy ? ' disabled' : ''}${regBtn}>${S.busy === 'register' ? 'Registering…' : 'Register (one transaction, needs ETH)'}</button></div>`
       : '<p class="note mute">Connect an Ethereum wallet to register it to an address, or share the meta-address itself.</p>';
-    const stShort = `${keys.st.slice(0, 16)}…${keys.st.slice(-6)}`;
     root.innerHTML = `
       <p class="st-lead">Get paid at a fresh address every time. Share one address, and each payment lands somewhere new that only your keys can find.</p>
       <details class="st-how"><summary>How it works</summary><p class="note how">${esc(PRIVACY_NOTE)}</p></details>
       <h3>Your one-time address</h3>
-      <div class="st-addr"><span class="st-addr-v mono" title="Your stealth meta-address (ERC-5564)">${esc(stShort)}</span><button class="btn ghost" type="button" data-copy>Copy</button></div>
+      <div class="st-addr"><span class="st-addr-v mono" title="Your stealth meta-address (ERC-5564)">${addrView(keys.st, 6, 16)}</span><button class="btn ghost" type="button" data-copy>Copy</button></div>
       <details class="st-full"><summary>Show the full address</summary><p class="mono st-meta" id="st-meta">${esc(keys.st)}</p></details>
       ${reg}
       ${S.pq ? pqPart() : S.pqNeed ? pqNeedPart() : ''}

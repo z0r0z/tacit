@@ -788,7 +788,7 @@ if (!process.env.SKIP_GASRELAY) {
     await page.fill('#to-in', '0x0000000000000000000000000000000000000000');
     ok(/contract this swap uses/.test(await note()), 'the zero address is refused');
     await page.fill('#to-in', other.toLowerCase());
-    ok((await note()) === good && /^to 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}$/.test((await page.textContent('#get-where')).trim()) && !(await page.isDisabled('#go')), 'a right address typed in lowercase shows its checksummed form, and its short form on the get side');
+    ok((await note()) === good && /^to 0x[0-9a-fA-F]{40}$/.test((await page.textContent('#get-where')).trim()) && !(await page.isDisabled('#go')), 'a right address typed in lowercase shows its checksummed form, and its short form on the get side');
     await page.fill('#to-in', good);
     ok((await note()) === '' && !(await page.isDisabled('#go')), 'the checksummed form needs no second line');
     ok(/^Buy TAC → 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}$/.test(await go()), `the button names where it sends (${await go()})`);

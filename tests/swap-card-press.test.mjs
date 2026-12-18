@@ -159,9 +159,9 @@ function payouts({ store = {}, clock = { t: 1800000000 } } = {}) {
   const src = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('// The card as it stood for the payout'));
   assert.ok(src.includes('function payoutLine('), 'the payout store and its line are one block of card.js');
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-  const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', `${src}; return { readPayouts, savePayout, putPayout, dropPayout, dropPayoutsTo, payoutLine, payoutAmt, payoutAuto };`);
+  const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', 'shortAddrH', `${src}; return { readPayouts, savePayout, putPayout, dropPayout, dropPayoutsTo, payoutLine, payoutAmt, payoutAuto };`);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  return { store, clock, ...make(ls, () => clock.t, (x) => String(x).toLowerCase(), (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), esc, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, { ZERO: ETH_ }) };
+  return { store, clock, ...make(ls, () => clock.t, (x) => String(x).toLowerCase(), (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), esc, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, { ZERO: ETH_ }, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`) };
 }
 const ADDR1 = '0x' + 'a1'.repeat(20), ADDR2 = '0x' + 'b2'.repeat(20), USDC_ = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', ETH_ = '0x0000000000000000000000000000000000000000';
 const rec = (o = {}) => ({ id: '0xleaf1', to: ADDR1, get: ETH_, sym: 'ETH', value: '6220000', at: 1800000000, ...o });
@@ -285,11 +285,11 @@ export const tickOf = (o = {}) => {
     swapOut: async (plan, ctx) => { swaps.push({ plan, busy: S.busy, stored: JSON.parse(store['tacit-swap-payouts-v1'] || '[]')[0] }); ctx.say('exit'); return env.swapOut(plan, ctx); },
   };
   const names = ['localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', 'R', 'H', 'S', 'ROOT', 'pvLoad', 'getUx', 'idsOf', 'IDS', 'tokenOf', 'isEth', 'chainTime', 'opFee', 'buyQuote', 'chainDeadline',
-    'say', 'remember', 'paint', 'paintQuote', 'changed', 'txLink', 'whoH', 'saveExit', 'exitLine', 'readExits', 'amtFmt', 'PV', '$', 'setTimeout', 'clearTimeout'];
+    'say', 'remember', 'paint', 'paintQuote', 'changed', 'txLink', 'whoH', 'saveExit', 'exitLine', 'readExits', 'amtFmt', 'PV', '$', 'setTimeout', 'clearTimeout', 'shortAddrH'];
   const vals = [ls, () => clock.t, (x) => String(x).toLowerCase(), (v) => v.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), (v) => String(v), (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, { ZERO: ETH_ },
     H, S, { isConnected: true }, async () => pv, async () => ({}), () => {}, { eth: '0xeth' }, (k) => (env.tokens ? { sym: k === ETH_ ? 'ETH' : 'USDC', dec: k === ETH_ ? 18 : 6 } : null), (k) => k === ETH_, async () => {}, async () => 7n,
     async (q) => ({ quoted: q }), () => 99n, (h, c, st) => said.push([h, c, st]), (h, t) => remembered.push([h, t]), () => {}, () => {}, () => {}, (h) => h, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`, (x) => exits.unshift(x), (x) => `exit ${x.escrow}`, () => exits,
-    (v, d) => String(Number(v) / 10 ** d), { read: () => Promise.resolve() }, () => input, (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, () => {}];
+    (v, d) => String(Number(v) / 10 ** d), { read: () => Promise.resolve() }, () => input, (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, () => {}, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`];
   const make = new Function(...names, `${storeSrc}\n${tickSrc}\nreturn { payoutTick, payoutSoon, savePayout, readPayouts };`);
   const api = make(...vals);
   const mk = (x = {}) => ({ id: 'p1', to: ADDR1, get: ETH_, sym: 'ETH', name: 'alice.eth', value: '6220000', leaf: '0xaa01', before: [], min: '400', minFee: '9', slip: 50, pub: PUB, tries: 0, run: 0, at: clock.t, ...x });

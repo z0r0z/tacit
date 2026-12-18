@@ -6,6 +6,7 @@ import { CONFIDENTIAL_DEPLOYMENTS, shownTicker } from '/confidential-deployments
 import { pvFees, pvDeadline, settleCalldata, typeWords } from '/relay/abi.js?cb=190ea12d';
 import { UserStopped } from '/trade/wallet.js?cb=497e124b';
 import { rpc, esc, fmtUnits, short } from '/trade/util.js?cb=9c8b4133';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 
 const API = 'https://api.tacit.finance';
 const SCAN = 'https://etherscan.io/';
@@ -81,7 +82,7 @@ export function mountOpen({ el, wallet, W, connect, say }) {
     if (!job || S.busy) return;
     if (!W.account && !(await connect.connect())) return;
     if (S.pool && lc(S.pool) !== lc(POOL)) { say('The board names a pool this page does not know, so nothing will be sent.', true); return; }
-    const from = W.account, data = settleCalldata(job), f = feeOf(job), link = (h) => `<a href="${SCAN}tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}… ↗</a>`;
+    const from = W.account, data = settleCalldata(job), f = feeOf(job), link = (h) => `<a href="${SCAN}tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${addrFlat(h, 0, 10)} ↗</a>`;
     S.busy = id; render();
     try {
       say('Checking it first…');
@@ -97,7 +98,7 @@ export function mountOpen({ el, wallet, W, connect, say }) {
       if (rc.status !== '0x1') { say(`It did not go through ${link(hash)}: someone most likely sent it first. Nothing was lost but its network fee.`, true); return; }
       const mined = rc.transactionHash || hash;                                   // a sped-up send went in under another hash
       await relay.landed(job.jobId, mined);
-      say(`<span class="ok">Sent.</span> ${link(mined)} ${f.none ? 'It carried no fee.' : `Its fee, ${esc(f.text)}, went to ${esc(short(from, 4))}.`}`);
+      say(`<span class="ok">Sent.</span> ${link(mined)} ${f.none ? 'It carried no fee.' : `Its fee, ${esc(f.text)}, went to ${addrView(from, 4)}.`}`);
     } catch (e) { say(esc(e instanceof UserStopped || e?.userStopped ? e.message : (e?.message || 'It could not be sent.')), true); }
     finally { S.busy = null; render(); load(); }
   }

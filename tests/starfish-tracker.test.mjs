@@ -471,6 +471,7 @@ async function bootTracker(kept) {
   const dir = new URL('../dapp/starfish/', import.meta.url);
   let src = readFileSync(new URL('tracker.js', dir), 'utf8');
   for (const f of ['tracker-config', 'tracker-core', 'tracker-store']) src = src.replace(new RegExp(`'/starfish/${f}\\.js\\?cb=[0-9a-f]+'`), `'${new URL(f + '.js', dir).href}'`);
+  src = src.replace(/'\/address-view\.js\?cb=[0-9a-f]+'/, `'${new URL('../address-view.js', dir).href}'`);
   assert.ok(!/from '\/starfish\//.test(src), 'the three sibling imports point at the files');
   const tmp = mkdtempSync(join(tmpdir(), 'sft-')), file = join(tmp, 'tracker.mjs');
   writeFileSync(file, src);
