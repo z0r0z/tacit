@@ -22,7 +22,9 @@ jobs:
           - { os: ubuntu-22.04-arm, name: tacit-prover-linux-aarch64 }   # a Linux VM on an Apple-silicon Mac, or an arm64 server (same glibc floor; CPU only, Metal is macOS's)
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Build deps (protoc for sp1-prover-types)
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y protobuf-compiler; else brew install protobuf; fi
@@ -50,7 +52,7 @@ jobs:
           mkdir -p dist && cp target/release/tacit-prover dist/
           tar -C dist -czf "${{ matrix.name }}.tar.gz" tacit-prover
           shasum -a 256 "${{ matrix.name }}.tar.gz" | tee "${{ matrix.name }}.tar.gz.sha256"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
           path: |

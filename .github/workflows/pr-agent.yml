@@ -45,14 +45,14 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 60
           # the push token is handed to the agent's delivery step alone (as a one-shot header), never stored in .git/config, where a test the model wrote could read it
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
 
@@ -96,7 +96,7 @@ jobs:
       # What the model and the tests said, for a person to read. (The model never sees a secret: tests and builds run with a scrubbed environment.)
       - name: Keep the transcript
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pr-agent-${{ github.run_id }}
           path: ${{ runner.temp }}/out

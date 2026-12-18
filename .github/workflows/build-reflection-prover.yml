@@ -18,7 +18,9 @@ jobs:
   build:
     runs-on: ubuntu-22.04   # GLIBC 2.35 <= the worker-relay image's Bookworm 2.36
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Build deps (protoc for sp1-prover-types)
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler time
       # The Groth16 FFI's build script runs `go`: the version its go.mod asks for.
@@ -89,7 +91,7 @@ jobs:
             fi
           else tail -30 stdin-new.log; exit 1; fi
           mkdir -p dist && cp "$B" dist/ && (cd dist && sha256sum bitcoin_prove | tee bitcoin_prove.sha256)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bitcoin_prove
           path: dist/
