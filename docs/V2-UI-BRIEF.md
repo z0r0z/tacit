@@ -79,8 +79,8 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
   - On top of that, a tip pays the leader, who pays the gas; the node quotes it (`GET /fee`).
   - An exit leaves 0.1% in the pool.
   - Show one fee number with a breakdown on tap.
-- **Caps.** Each asset's pool has a cap, which the ops multisig can change at any time (pilot start: 10 ETH, 100,000 TAC, 25,000 DAI,
-  10 wstETH). Read it live from `GET /fee` (`cap`) or the contract's `capOf(asset)`, never from a constant. A deposit that would pass the
+- **Caps.** Each asset's pool has a cap, which the ops multisig can change, at most once an hour (launch values: 10 ETH, 100,000 TAC,
+  25,000 DAI, 10 wstETH). Read it live from `GET /fee` (`cap`) or the contract's `capOf(asset)`, never from a constant. A deposit that would pass the
   cap is refused by the contract; one that was made but no longer fits (the cap lowered, or others taken in first) can be taken back at
   once. Show the room left, and stop a deposit that doesn't fit before the user signs. A cap never holds anyone in: exits always work.
 - **Deposits.** One transaction:
@@ -104,8 +104,10 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
     too few shares; the contract refuses one that asks for too many, never one that asks for too few.
 - **If the leader ignores a spend:** the user can post it to the forced queue (`TacitBlocksV2.force`, payload from `POST /forced`).
   Every block must take it within the force delay (1 hour at launch). The UI offers this after a spend has waited past a threshold, as
-  "Send it yourself" (a public Ethereum transaction that costs gas). It is the user's guarantee and should be easy to find, never in
-  the way.
+  "Send it yourself" (a public Ethereum transaction that costs gas). `force` is payable: it escrows ETH, at least `forceFeeNow()`
+  (it follows the base fee, between 0.001 and 0.01 ETH at launch), and the contract pays the escrow to whoever lands the block that
+  takes the entry. Quote `forceFeeNow()` and add some for the base fee's next move; any more is escrowed whole. It is the user's
+  guarantee and should be easy to find, never in the way.
 - **Moving in from the earlier pools: deposit boxes (`TacitV2Boxes`).**
   1. The wallet takes its next box: an address from the seed and an index (`new_box`).
   2. The earlier pool's withdrawal pays that address with a plain transfer.
@@ -129,23 +131,28 @@ Full spec: `docs/TACITBLOCKS-V2.md` (read "What it is", "Changed", "Forced spend
 
 ## 3. Contract addresses (CREATE3, the same on every chain)
 
-These are fixed now and deployed later by the lead, through CreateX, from the protocol's deployer. The addresses follow from the salts
-alone, so they hold whatever the constructor arguments turn out to be. Nothing is deployed at them yet. Wire them through the deployment
-config as the other pools are, behind a flag that is off until z turns v2 on.
+These are deployed on Ethereum mainnet (16 December 2026, deploy block 26,645,808), through CreateX, from the protocol's deployer. The
+addresses follow from the salts alone, so they hold whatever the constructor arguments are. Wire them through the deployment config as
+the other pools are.
 
 | Contract | Address | What the UI does with it |
 |---|---|---|
-| TacitBlocksV2 (the chain) | `0x0000000000000c9e1d42cbd694a1dd3715e22d83` | ETH deposits, forced spends, reclaiming a waiting deposit, reading caps and state |
-| TacitV2Zap | `0x0000000000002b78a4b9cdfc4578cd47576b6d16` | Token deposits with a permit (TAC, DAI, wstETH), ETH as wstETH |
-| TacitV2Boxes | `0x000000000000405778dce503380cfc52cd3b4116` | Box addresses (`boxOf`), completions and reclaims (moving in, private receive) |
-| ZirenBlockVerifier | `0x000000000001a487b4bf52ac31f5f678f6375644` | None (verifier) |
-| SP1BlockVerifier | `0x0000000000014948b52365a4bf3456aa6cd4a5a1` | None (verifier) |
-| SP1VerifierPraxis | `0x0000000000018f42cc24fb231a34e79ab7a88ff4` | None (verifier) |
-| FixedTurns (leader turns) | `0x000000000001d9435df37952cec1fa0745303698` | None |
-| TacitV2Hasher (exodus hashes) | `0x000000000001ff6d6228b14c7120565e801fbc0e` | With the chain, which takes its address |
-| Ziren shrink verifier | `0x00000000000142412d89f92d9bb215f96cf8741d` | None (verifier) |
+| TacitBlocksV2 (the chain) | `0x000000000000001a8f86d612db457d7c0252a282` | ETH deposits, forced spends, reclaiming a waiting deposit, reading caps and state |
+| TacitV2Zap | `0x0000000000005d6d505cda49ff6c6b2fa23c3632` | Token deposits with a permit (TAC, DAI, wstETH), ETH as wstETH |
+| TacitV2Boxes | `0x0000000000004a589ba6e2eda4b4f4909bba600c` | Box addresses (`boxOf`), completions and reclaims (moving in, private receive) |
+| TacitV2Calls (exit and call escrows) | `0x000000000001d6c63b3b5a3013ab50215c407afb` | `escrowOf`, `execute` and `refund` for an exit that runs calls |
+| ZirenBlockVerifier | `0x0000000000005e0ddc8e5d477bcda62e21b5f1fc` | None (verifier) |
+| SP1BlockVerifier | `0x000000000000d3a9d3c6ca12d444d32e4e42681b` | None (verifier) |
+| SP1VerifierPraxis | `0x000000000000fa120efbce808fb2e21a1fba21f6` | None (verifier) |
+| TacitSeatsV2 (leader turns; its place in `create3.json` is named `FixedTurns`) | `0x000000000001c30175a9c8d3f72cd1b756fcd312` | None |
+| TacitV2Hasher (exodus hashes) | `0x000000000000d60948f04bae9eef705346924947` | With the chain, which takes its address |
+| Ziren shrink verifier | `0x000000000001a133bb85ca514d60ef5a62acbeea` | None (verifier) |
+| ZirenStreamGate | `0x0000000000015049bb296f7709d3994b1ec5cd17` | None (the leader's streaming calls) |
+| TacitV2Lens | `0x0000000000013d13b17f26ed92c1a145c047ef05` | None (advisory `check`) |
 
-Each address was checked against the live CreateX (`computeCreate3Address`) on Ethereum on 2026-12-07, and none has code yet.
+The Ziren shrink verifier also uses a WHIR verifier, a closing module and 36 kernel contracts, whose addresses are in `create3.json` too.
+Each address holds the code in `contracts/starfish/programs/pins.json`; `contracts/starfish/script/verify-pins.sh` checks that
+(`docs/REPRODUCE-BETA.md`).
 
 - Box addresses are not in this table: each is CREATE2 by TacitV2Boxes from (asset, owner), computed with `boxOf` or by the wallet.
 - The deploy script (`contracts/starfish/script/DeployTacitBlocksV2.s.sol`) deploys to exactly these addresses from
