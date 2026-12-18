@@ -366,7 +366,8 @@ export function mountClaimGift(root, env, hash) {
   };
   function sync() {
     const has = S.asset != null && (S.have[S.asset] ?? 0n) > 0n;
-    pinSec.hidden = S.phase !== 'pin';
+    // a mistyped PIN opens a wallet that holds nothing and raises no error, so the box stays until a gift shows, is on its way, or is claimed: the PIN is typed again here
+    pinSec.hidden = !(S.phase === 'pin' || (S.link?.pinned && S.phase === 'open' && !has && !Object.keys(S.coming).length && !S.done));
     pinGo.disabled = !normalizePin(S.pin);
     lookP.hidden = !lookP.textContent || S.phase === 'pin' || S.phase === 'bad' || has || !!S.done;
     giftSec.hidden = !has || !!S.done;

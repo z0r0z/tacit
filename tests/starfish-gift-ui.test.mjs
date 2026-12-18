@@ -412,6 +412,9 @@ await check('claimer: a PIN link asks for the PIN, a wrong one shows nothing, th
   await until(() => /Nothing is here/.test(text(root)), 'nothing for a wrong PIN');
   assert.match(text(root), /wrong PIN also shows nothing/);
   assert.equal(root.querySelector('.sfg-big').textContent, '');
+  // a mistyped PIN opens an empty wallet and says nothing is wrong: the box has to stay on the screen, or the page would have to be loaded again to try another
+  assert.equal(pin.closest('.sfg-tile').hidden, false, 'the PIN box stays after a PIN that opened nothing');
+  assert.equal(btn(root, 'Open the gift').closest('.sfg-tile').hidden, false);
   // the right PIN, typed the way people type it
   type(pin, gift.pin.toLowerCase().replace('-', ' '));
   await until(() => !btn(root, 'Open the gift')?.disabled || btn(root, 'Open the gift') == null, 'the PIN accepted');
