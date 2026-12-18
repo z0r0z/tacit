@@ -1,10 +1,10 @@
 import Tacit.Contract
 
 /-!
-# N5: source-derived accounting and exodus lemmas
+# Source-derived accounting and exodus lemmas
 
-Handwritten local transcriptions of TacitBlocksV2.sol at
-8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45. Theorems cover record sums,
+Handwritten local transcriptions of TacitBlocksV2.sol at the commit pinned in
+`source-lock.json`. Theorems cover record sums,
 source arithmetic updates, freeze reserve and aggregate exodus scaling,
 commit timing, skip/stuck predicates, and the one-time TAC switch.
 They do not establish whole-EVM refinement, hash/owner authentication,
@@ -231,28 +231,42 @@ theorem withdraw_record_refines (s : Tacit.Contract.State) (records : List Nat)
   · exact cash
 
 /-- Exact source freeze expression: max(balance-kept,0), capped by pool worth.
-Nat subtraction already saturates, including the source's balance≤kept branch. -/
-def freezeHeld (balance pendingIn totalOwed pool : Nat) : Nat :=
-  min (balance - (pendingIn * unit + totalOwed)) (pool * unit)
+`escrow` is the source's `(a == 0 ? uint256(forcedEscrow) * UNIT : 0)` term
+(TacitBlocksV2.sol:1376-1379, already in base units here): callers pass the
+live escrow balance for the ETH instance and zero for every other asset, since
+only ETH ever carries a `force` escrow. Nat subtraction already saturates,
+including the source's balance≤kept branch. -/
+def freezeHeld (balance pendingIn totalOwed escrow pool : Nat) : Nat :=
+  min (balance - (pendingIn * unit + totalOwed + escrow)) (pool * unit)
 
-theorem freezeHeld_bounds (balance pendingIn totalOwed pool : Nat) :
-    freezeHeld balance pendingIn totalOwed pool ≤ pool * unit ∧
-    freezeHeld balance pendingIn totalOwed pool ≤ balance - (pendingIn * unit + totalOwed) := by
+theorem freezeHeld_bounds (balance pendingIn totalOwed escrow pool : Nat) :
+    freezeHeld balance pendingIn totalOwed escrow pool ≤ pool * unit ∧
+    freezeHeld balance pendingIn totalOwed escrow pool ≤
+      balance - (pendingIn * unit + totalOwed + escrow) := by
   exact ⟨Nat.min_le_right _ _, Nat.min_le_left _ _⟩
 
-/-- A positive reserve cannot consume the pending/owed amounts observed at freeze.
-The explicit coverage premise is necessary if the token is already insolvent. -/
-theorem freezeHeld_preserves_kept (balance pendingIn totalOwed pool : Nat)
-    (covered : pendingIn * unit + totalOwed ≤ balance) :
-    freezeHeld balance pendingIn totalOwed pool + pendingIn * unit + totalOwed ≤ balance := by
-  have := (freezeHeld_bounds balance pendingIn totalOwed pool).2
+/-- A positive reserve cannot consume the pending/owed/escrow amounts observed
+at freeze. The explicit coverage premise is necessary if the token is already
+insolvent. -/
+theorem freezeHeld_preserves_kept (balance pendingIn totalOwed escrow pool : Nat)
+    (covered : pendingIn * unit + totalOwed + escrow ≤ balance) :
+    freezeHeld balance pendingIn totalOwed escrow pool +
+      pendingIn * unit + totalOwed + escrow ≤ balance := by
+  have := (freezeHeld_bounds balance pendingIn totalOwed escrow pool).2
   omega
+
+/-- When `escrow = 0` (every non-ETH asset), `freezeHeld` is exactly the pre-escrow
+expression: the ETH-only widening changes nothing for the other three assets. -/
+theorem freezeHeld_zero_escrow_is_unchanged (balance pendingIn totalOwed pool : Nat) :
+    freezeHeld balance pendingIn totalOwed 0 pool =
+      min (balance - (pendingIn * unit + totalOwed)) (pool * unit) := by
+  simp [freezeHeld]
 
 /-- The source's _exit scaling, including its zero-pool branch. -/
 def payout (pool held units : Nat) : Nat :=
   if pool = 0 then 0 else units * held / pool
 
-/-- The freeze bound derives (rather than assumes) the old model's paid≤reserve
+/-- The freeze bound derives (rather than assumes) the abstract model's paid≤reserve
 premise for each successful exodus note, in base token units. -/
 theorem payout_le_reserved (pool held units : Nat) (bound : held ≤ pool * unit) :
     payout pool held units ≤ units * unit := by
@@ -295,10 +309,39 @@ theorem payouts_weighted_bound (pool held : Nat) (us : List Nat) :
     simp only [List.map_cons, List.sum_cons, Nat.add_mul]
     omega
 
+/-- What `freeze` marks as taken from one asset's pool before any exit (TacitBlocksV2.sol:1371-1373):
+when the frozen state names a larger `pool` than the chain's own count of it (`counted`, the pool
+the last block named), the excess is counted as taken already (`exodusTaken`). Both are in value
+units. -/
+def takenAtFreeze (pool counted : Nat) : Nat := pool - counted
+
+/-- `inChain()` as the exits first see it (TacitBlocksV2.sol:289-291): the frozen pool less what
+the freeze counted as taken. -/
+def inChainAtFreeze (pool counted : Nat) : Nat := pool - takenAtFreeze pool counted
+
+/-- The exits of an asset start from the lesser of the frozen state's pool and the chain's count. -/
+theorem inChainAtFreeze_eq_min (pool counted : Nat) :
+    inChainAtFreeze pool counted = min pool counted := by
+  unfold inChainAtFreeze takenAtFreeze
+  omega
+
+theorem inChainAtFreeze_le_pool (pool counted : Nat) : inChainAtFreeze pool counted ≤ pool := by
+  unfold inChainAtFreeze takenAtFreeze
+  omega
+
+/-- A frozen state whose pool is the one the chain counted (every honest one) takes nothing at the
+freeze: the exits start from the whole pool. -/
+theorem nothing_taken_when_pool_is_counted (pool : Nat) :
+    takenAtFreeze pool pool = 0 ∧ inChainAtFreeze pool pool = pool := by
+  unfold inChainAtFreeze takenAtFreeze
+  omega
+
 /-- Aggregate exodus payments, including every rounding operation, never
-exceed the frozen reserve when the initial inChain equals the frozen pool. -/
-theorem aggregate_exodus_le_held (pool held rest : Nat) (us : List Nat)
-    (accepted : takeUnits pool us = some rest) :
+exceed the frozen reserve when the exits start from an inChain of at most the frozen pool:
+`inChain()` is the pool less `exodusTaken`, so it is the pool itself unless the freeze counted
+part of it as taken. -/
+theorem aggregate_exodus_le_held (pool held initial rest : Nat) (us : List Nat)
+    (start : initial ≤ pool) (accepted : takeUnits initial us = some rest) :
     (us.map (payout pool held)).sum ≤ held := by
   by_cases hp : pool = 0
   · subst pool
@@ -317,8 +360,15 @@ theorem aggregate_exodus_le_held (pool held rest : Nat) (us : List Nat)
       exact Nat.le_trans hw hm
     exact Nat.le_of_mul_le_mul_right hh (by omega)
 
+/-- The same bound from the freeze's own start: exits that begin at `inChain()` after `freeze`
+(the lesser of the state's pool and the chain's count) cannot be paid more than the reserve. -/
+theorem aggregate_exodus_le_held_from_freeze (pool counted held rest : Nat) (us : List Nat)
+    (accepted : takeUnits (inChainAtFreeze pool counted) us = some rest) :
+    (us.map (payout pool held)).sum ≤ held :=
+  aggregate_exodus_le_held pool held _ rest us (inChainAtFreeze_le_pool pool counted) accepted
+
 /-- A successful _exit arithmetic update refines Contract.Step.exodus.
-The old book is in base units, so its chain reserve must correspond to the
+The abstract book is in base units, so its chain reserve must correspond to the
 source inChain units. External authentication and storage correspondence
 remain named premises, not part of this local arithmetic theorem. -/
 theorem scaled_exit_refines_exodus (s : Tacit.Contract.State)
@@ -386,9 +436,15 @@ theorem bindCall_replacement_is_earlier (frozen validDestination : Bool)
   have hh := bindCall_refines_earliest frozen validDestination now committed destination (some old) result h
   exact (Tacit.Contract.bind_only_replaces_with_earlier hh).2
 
-/-- skipWait's run selection, in seconds. skipRun itself is capped by land. -/
+/-- EXODUS_AFTER (TacitBlocksV2.sol:184) and STUCK_AFTER (:167), in seconds: thirty and eight days. -/
+def exodusAfter : Nat := 2592000
+
+def stuckAfter : Nat := 691200
+
+/-- `_skipRun()` (TacitBlocksV2.sol:687-690): skipWait's run selection. skipRun itself is capped by
+land. -/
 def effectiveRun (queueDone queued queuedAt forceDelay lastSkipped skipRun : Nat) : Nat :=
-  if queueDone < queued ∧ queuedAt + forceDelay < lastSkipped + 2592000 then skipRun else 0
+  if queueDone < queued ∧ queuedAt + forceDelay < lastSkipped + exodusAfter then skipRun else 0
 
 def skipWait (run : Nat) : Nat := 604800 * 2 ^ run
 
@@ -411,7 +467,10 @@ theorem capped_skip_waits (run : Nat) (h : run ≤ 3) :
   have hc : run = 0 ∨ run = 1 ∨ run = 2 ∨ run = 3 := by omega
   rcases hc with rfl | rfl | rfl | rfl <;> decide
 
-theorem fourth_wait_after_exodus : 2592000 < skipWait 3 := by decide
+theorem fourth_wait_after_exodus : exodusAfter < skipWait 3 := by decide
+
+/-- STUCK_AFTER is the first stall's `skipWait` and a day (`stuck` waits `skipWait run + 86400`). -/
+theorem stuckAfter_is_first_wait_and_a_day : stuckAfter = skipWait 0 + 86400 := by decide
 
 structure TacAccount where
   token : Nat
@@ -424,7 +483,11 @@ def switchSupply (s : TacAccount) : Nat :=
   s.chainUnits * unit + s.totalOwed
 
 /-- Successful constructor creation is abstracted by its fixed fresh address.
-Actual token deployment and minting behavior are explicit external premises. -/
+Actual token deployment and minting behavior are explicit external premises. The source
+(TacitBlocksV2.sol:744-761) refuses a chain already switched by
+`tacToken == SWITCHED_TAC` (`Switched`), and a creation that does not answer `SWITCHED_TAC`
+(`BadToken`); the model's `s.token = initialTac` is that once-only guard (see
+`not_switched_iff_initial`). The freeze guard is in `CurrencySolvency.Step.switchTac`. -/
 def switchTac (initialTac newTac : Nat) (s : TacAccount) : Option TacAccount :=
   if s.token = initialTac ∧ s.pendingUnits = 0 then some {s with token := newTac} else none
 
@@ -448,6 +511,15 @@ theorem switchTac_once (initialTac newTac : Nat) (s t : TacAccount)
     cases ht
     simp [switchTac, fresh]
   · contradiction
+
+/-- The source tests `tacToken == SWITCHED_TAC`. The constructor rejects `SWITCHED_TAC == TAC`
+(`BadToken`) and `switchTac` rejects a creation that is not `SWITCHED_TAC`, so the token is
+always one of the two: "not yet switched" is exactly `token = initialTac`. -/
+theorem not_switched_iff_initial (initialTac switchedTac token : Nat)
+    (distinct : switchedTac ≠ initialTac)
+    (known : token = initialTac ∨ token = switchedTac) :
+    token ≠ switchedTac ↔ token = initialTac := by
+  omega
 
 /-- If the fresh token mints precisely switchingSupply to the chain, its
 balance backs all three TAC liabilities exactly when the source pending guard holds,

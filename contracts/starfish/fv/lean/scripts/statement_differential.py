@@ -14,11 +14,12 @@ import random
 import re
 import subprocess
 import tempfile
+import lock as source_lock
 from differential import block, tool
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT.parents[1] / "block/src/lib.rs"
-SOLIDITY = ROOT.parents[1] / "src/TacitBlocksV2.sol"
+ROOT = source_lock.ROOT
+SOURCE = "contracts/starfish/block/src/lib.rs"
+SOLIDITY = "contracts/starfish/src/TacitBlocksV2.sol"
 SEED = 0x4E345354415445
 WIDTHS = [256]*10 + [64,256,32,160,64] + [64]*8 + [256]*2 + [64]*4
 
@@ -90,17 +91,20 @@ def check_solidity_source(text):
     flat=" ".join(text.split())
     snippets=[
       "if (publicValues.length != 32 * PUBLIC_WORDS) revert BadPublicValues();",
-      "bytes32[18] memory w = abi.decode(publicValues, (bytes32[18]));",
-      "uint256 w12 = uint256(w[12]);", "uint256 t = uint64(w12);",
-      "address feeTo = address(uint160(w12 >> 64));", "uint256 skip = w12 >> 224;",
+      "returns (bytes32[18] memory w, uint256 t, uint256 done, uint256 skip, bytes32 capsThen)",
+      "w = abi.decode(publicValues, (bytes32[18]));",
+      "uint256 w12 = uint256(w[12]);", "t = uint64(w12);",
+      "address feeTo = address(uint160(w12 >> 64));", "skip = w12 >> 224;",
       "uint256 v = uint256(w[13 + a / 2]) >> (a % 2 == 0 ? 128 : 0);",
-      "if (uint64(v >> 64) != inChain[asset]) revert Insolvent();",
+      "inChain_ = [uint256(uint64(p0 >> 192)), uint64(p0 >> 64), uint64(p1 >> 192), uint64(p1 >> 64)];",
+      "if (uint64(v >> 64) != inChain_[a]) revert Insolvent();",
       "poolWords[0] = w[13];", "poolWords[1] = w[14];",
       "return Pool(uint64(v >> 64), uint64(v));",
       "return uint64(uint256(packed) >> (64 * (ASSETS - uint256(asset))));",
       "if (w[17] != capsThen) revert WrongCaps();",
-      "_migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1);",
-      "if (_listHash(2, lists.nullifiers.length, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);",
+      "_migrate(lists.migrations, lists.migrationTotals, w[15], w[16], height + 1, inChain_, pay, nExits + nDeposits);",
+      "uint256 nSpends = lists.nullifiers.length;",
+      "if (_listHash(2, nSpends, abi.encodePacked(lists.nullifiers)) != w[5]) revert BadList(2);",
       "if (_listHash(3, lists.anchors.length, abi.encodePacked(lists.anchors)) != w[6]) revert BadList(3);",
       "if (_listHash(4, nDeposits, deposits) != w[7] || lists.refunds.length != nDeposits) revert BadList(4);",
       "if (_listHash(5, nExits, exits) != w[8]) revert BadList(5);",
@@ -114,7 +118,7 @@ def check_solidity_source(text):
 
 
 def run():
-    text=SOURCE.read_text();sol=SOLIDITY.read_text()
+    text=source_lock.read_pinned(SOURCE).decode();sol=source_lock.read_pinned(SOLIDITY).decode()
     snippets=check_solidity_source(sol)
     rng=random.Random(SEED)
     cases=[[0]*29,[(1<<w)-1 for w in WIDTHS],[(i+1)% (1<<w) for i,w in enumerate(WIDTHS)]]
@@ -134,7 +138,7 @@ def run():
     for i,(case,r,l) in enumerate(zip(cases,rust,lean)):
         if r!=l:raise AssertionError(f"Rust/Lean byte mismatch case {i}")
         if solidity_adapter(bytes.fromhex(r))!=case:raise AssertionError(f"Solidity adapter mismatch case {i}")
-    report={"source_commit":json.loads((ROOT/"source-lock.json").read_text())["current_tacit"], "cases":len(cases),
+    report={"source_commit":source_lock.current_tacit(), "cases":len(cases),
       "byte_comparisons":len(cases)*576,"field_comparisons":len(cases)*29,
       "rust_decode_negative_checks":len(cases)*3,"mismatches":0,
       "source_sha256":hashlib.sha256(text.encode()).hexdigest(),

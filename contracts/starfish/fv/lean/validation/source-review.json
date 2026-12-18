@@ -1,0 +1,210 @@
+{
+  "current_tacit": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8",
+  "working_tree_equals_public_blobs": true,
+  "local_sources": [
+    {
+      "path": "contracts/starfish/block/src/lib.rs",
+      "commit": "091dac9e1ca8a2eb2bbef6849ad0e607c0c25245",
+      "git_blob": "5055afb9c5f5b8f033804e84d6ed0199ae0564d0",
+      "sha256": "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388"
+    },
+    {
+      "path": "contracts/starfish/block/src/nf_tree.rs",
+      "commit": "7ab606e721afe1d942f10ae34de6f504bcf72e2a",
+      "git_blob": "8a7b081c58be5747636955b1f9596f720f0bbc84",
+      "sha256": "03e0736668a3b4dd9911556952b1e01198862b1f4653ff786e41bb99077c35b9"
+    },
+    {
+      "path": "contracts/starfish/spend/src/lib.rs",
+      "commit": "65c7fba00bbde22751710b4a41823302cb92d8e8",
+      "git_blob": "3e9123fa44e4f3a9141b259499e08cbba806a3f3",
+      "sha256": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649"
+    },
+    {
+      "path": "contracts/starfish/spend/src/shape.rs",
+      "commit": "2570027c95826b5184012ad7b3be8c425bd29310",
+      "git_blob": "0d02893fdbe231b68237c6da0b67aca6675f590d",
+      "sha256": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3"
+    },
+    {
+      "path": "contracts/starfish/spend/src/relation.rs",
+      "commit": "65c7fba00bbde22751710b4a41823302cb92d8e8",
+      "git_blob": "e44c6bd8762bd302cbd0882f963162084a07d290",
+      "sha256": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94"
+    },
+    {
+      "path": "contracts/starfish/src/TacitBlocksV2.sol",
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "git_blob": "2c7e355564941c357390d2fa0dc8b24abc0202f9",
+      "sha256": "5b31bf4c558990120d06c7d1ecae8038098113ce13130a8ef9b6de113980f857"
+    },
+    {
+      "path": "contracts/starfish/src/TacitSeatsV2.sol",
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "git_blob": "1124fcc6663582cae74da052bbda5176e53e4679",
+      "sha256": "a37ea32fce31456a43792e6e370059dfb7fa5615a072621481c254eea95a49f6"
+    },
+    {
+      "path": "contracts/starfish/wallet/src/memo.rs",
+      "commit": "8957e30eb6b81b139c5e5783c0e9414c7cc00b0a",
+      "git_blob": "a6a540616a25ad11cb8c59551e0a1d5753d717fa",
+      "sha256": "a6b702602174b0e1cf0d3c4b342aff2323510798ffd2191559f1e18a4cc1fad1"
+    },
+    {
+      "path": "contracts/starfish/wallet/src/keys.rs",
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "git_blob": "edc6ded514535f279a7d9c102fa90f9bcbddd751",
+      "sha256": "b65cfd530a1c228fa33df2fdac3f5c1d56ab7d19235c23dc117f8ef0ab4d3d21"
+    },
+    {
+      "path": "contracts/starfish/wallet/src/lib.rs",
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "git_blob": "5cca1b88c3b54f9df254eddccf8c61812260a82c",
+      "sha256": "0fed8becb00a15b1d0ed55aed514f5b954f896555f67b2d0ed0a6b14ead6ab82"
+    },
+    {
+      "path": "contracts/starfish/fv/ziren/params.py",
+      "commit": "6f89e7df0fa555fa3c7acadd02da148cd17cd5b2",
+      "git_blob": "b9501c4e95438f670dd8879983e970ccbe676dfe",
+      "sha256": "d71657c67b1a43362615493fac482580b79a84d4a5f900c805287047ed2e295d"
+    },
+    {
+      "path": "contracts/starfish/fv/s1/balance.rs",
+      "commit": "51b52df1aad942502f3368ecf0cd7472ef77b2a4",
+      "git_blob": "db62c8de44a4e3517097658bdc3202f29f42ef88",
+      "sha256": "78811c1ec306ea339c32cb58684016c4aedb6d17630d78a77c0f971dc5be7d37"
+    },
+    {
+      "path": "contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol",
+      "commit": "f441195e1875c78629e03053b637c89a4e2576fd",
+      "git_blob": "965a339d3a25764f0e03ef8c77d36fd572073f7f",
+      "sha256": "ccc45b3d8c61c58a574e53fb3dfdcf4bf82a504b048889e7c62b47e2653807a1"
+    },
+    {
+      "path": "contracts/starfish/src/TacitV2Hasher.sol",
+      "commit": "f7e99e5004928214fd3641f9e2e53c2e8b2ca921",
+      "git_blob": "3f68edd3a684f5ef0afe1468eb1d3e45e0572483",
+      "sha256": "444aa6a512d24e6dd47aa33091e14744060dee63189cd81ad73dc5da11473873"
+    },
+    {
+      "path": "contracts/starfish/block/src/relation.rs",
+      "commit": "8957e30eb6b81b139c5e5783c0e9414c7cc00b0a",
+      "git_blob": "66031c53f585709191e098dda30405763c166447",
+      "sha256": "61a4d5bd43099d28f3f6d34cdccc6cd280e22a2ce06d8209c484cac4a96da06a"
+    },
+    {
+      "path": "contracts/starfish/spend/Cargo.toml",
+      "commit": "7816407422acca44cef38b9e24f43d066d680be6",
+      "git_blob": "a6f67fa2d912b80de56755eea309ec05e8bfc26a",
+      "sha256": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d"
+    },
+    {
+      "path": "contracts/starfish/spend/src/tests.rs",
+      "commit": "f397b1ffb47e51486ec6831b36e20620e784482f",
+      "git_blob": "af417834a19154973cd46dd97ceba096e97dc5ad",
+      "sha256": "7a7c7bb15177a6812287738d94f5959c38dbe730c5004b7bf1741d392e4bd1c5"
+    },
+    {
+      "path": "contracts/starfish/spend/Cargo.lock",
+      "commit": "fedc171f1d5604554d786a450ee4c922f130a924",
+      "git_blob": "40dafd9a20dfff50def94f1bfd67dac28d98347e",
+      "sha256": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552"
+    },
+    {
+      "path": "contracts/starfish/block/Cargo.toml",
+      "commit": "643558cc6e7c6101f8c1d0670dd264e76e965f1d",
+      "git_blob": "cadc616ddd9bfd593e84a5265b9874c75db3810f",
+      "sha256": "b7f0ed02dbff68b70ddb54c8722abc0589facd95031ba2db2375ab9c511251f3"
+    },
+    {
+      "path": "contracts/starfish/block/Cargo.lock",
+      "commit": "bedce8029d827ac64ea989a0d782ab6f450a68ca",
+      "git_blob": "d8b9e7a38c04a18f5090d2c266d7912c4d090eee",
+      "sha256": "fca10eda029ad318bb2df90b066173dadd35f78d278eee1b3f77f84345b7dd63"
+    },
+    {
+      "path": "contracts/starfish/src/zk/ZkStreamBase.sol",
+      "commit": "d4c83b5f1fc3cb587e63a2bdbc3571c874b64689",
+      "git_blob": "a9bcd819cbbf80b022b8e1677b73b32fde362173",
+      "sha256": "ee415bd873228e659b6895742b0e59ca5a4a162adca476fade67687734b5a30b"
+    },
+    {
+      "path": "contracts/starfish/src/zk/ZkShrinkStream.sol",
+      "commit": "94e5030328a9a87a61f1b142d3082a2929034508",
+      "git_blob": "377a11a2bc36302ecd7ec048928d5182463bd98c",
+      "sha256": "a79bc2eb6e137d5ebdb6d9fb04a8041a66c1995a9b6aab8999662229a697629b"
+    },
+    {
+      "path": "contracts/starfish/src/zk/IZkStage.sol",
+      "commit": "94e5030328a9a87a61f1b142d3082a2929034508",
+      "git_blob": "832b44b05d7dd97bf1b7c4f9b838b67a7437f59e",
+      "sha256": "dd01e6cbc499a6857bc4ee444aa9acb86b4188e51aaa72ab2cddfe32478201e7"
+    },
+    {
+      "path": "contracts/starfish/src/zk/ZkStubStage.sol",
+      "commit": "94e5030328a9a87a61f1b142d3082a2929034508",
+      "git_blob": "6405e8e211d85f0778287252edb2ce52c2ed9b20",
+      "sha256": "a794a106e90783273140a4b08280f8bdc27b106dd6bddb74e31234448b5004fd"
+    },
+    {
+      "path": "contracts/starfish/src/ZirenBlockVerifier.sol",
+      "commit": "f82d1c47b8951209e5d3995d6e3a5a47ab7ebf2a",
+      "git_blob": "e1a6ceb9c9c376d196419cdfddbb6a617f5da879",
+      "sha256": "95d2b20525366e9507aa79064e3346ff5c58f265b40471f1a4cab76c88ece0ba"
+    },
+    {
+      "path": "contracts/starfish/test/ZkShrinkStream.t.sol",
+      "commit": "d4c83b5f1fc3cb587e63a2bdbc3571c874b64689",
+      "git_blob": "1e253b0667c966d12c0486949e28f27f32b42612",
+      "sha256": "24b9a5463d0b1b19e811097e9d01270090e4a459bac50f8cbd8f5b3cb4cdf41c"
+    },
+    {
+      "path": "contracts/starfish/programs/pins.json",
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "git_blob": "1681b98189fa401c0971d71664259fc7ea5cc542",
+      "sha256": "7f8ff07e8ee9eb03c7cfe77d275ced8583df5fabe9ab178a532f533ce47de287"
+    },
+    {
+      "path": "contracts/starfish/ziren-block/host/Cargo.toml",
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "git_blob": "5277f6075606279bca0f5ee4ed1e4c229a3edb1c",
+      "sha256": "87cff6feb3e3f49c3b3fd12340c90df0d46fdf416234bc62e0015893e7156ba7"
+    },
+    {
+      "path": "contracts/starfish/vendor/p3-uni-stark/src/security.rs",
+      "commit": "b5b9f7ce1c0d4d2bfe6aac190aeacde53c94f79a",
+      "git_blob": "d94c9eb3d9540c4bc269cd11c777db012f402b98",
+      "sha256": "d3b692c49faad781971a9fba002153f01b899daaa20170cbe3b77bf568117510"
+    },
+    {
+      "path": "contracts/starfish/test/fixtures/ziren-streaming-entry.hex",
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "git_blob": "c4f4ea7db97364f5587914764810a9082f082bce",
+      "sha256": "f5fc8bc15660b6d397ba17a88acb9e6c1d23c4247f8b7db9b7ee0ad635fbb799"
+    },
+    {
+      "path": "contracts/starfish/programs/check-binding.py",
+      "commit": "c18db9bc49fcb2c4efd59a820aa388d716a96ea8",
+      "git_blob": "4a5d0c69a393f23bdfb5d132c9bcd1890f89bacf",
+      "sha256": "a870555efb0630f9772ed9876df97a3a72335cac039a53822c2e1da3ea636a65"
+    },
+    {
+      "path": "contracts/starfish/programs/ziren-entry.sh",
+      "commit": "99f708630233a6e3eda051700a6a0b8cfb4505c4",
+      "git_blob": "1ffb399b1dcf694a16cea25a1a104625a159cc3a",
+      "sha256": "3aa1b95e87d150c2115f8d38ff770f057b4774520cc64a003a4cc56c8af41569"
+    },
+    {
+      "path": "contracts/starfish/fv/ziren/frontrun.py",
+      "commit": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8",
+      "git_blob": "6e6e286a9e3545a67330ab722cc7526193d266b0",
+      "sha256": "e3fcea0901c8ce1d088e9583ab10a5410ca5fb6d38da0d1a710a9644e433fdc7"
+    },
+    {
+      "path": "contracts/starfish/vendor/p3-uni-stark/src/proof.rs",
+      "commit": "b5b9f7ce1c0d4d2bfe6aac190aeacde53c94f79a",
+      "git_blob": "866da5538755b8bfaf672d2417963df552e3b13e",
+      "sha256": "73aa8cd250bdd7ebc8045bbdbcea883d79a391dd44a22be46a733765e3932aec"
+    }
+  ]
+}

@@ -3,8 +3,8 @@ import Tacit.Settlement
 /-!
 # Continuation preservation and conditional settlement liveness
 
-This module adds liveness statements to the round-three source-directed
-ZkStreamBase model. It does not obtain progress from permissionless access.
+This module adds liveness statements to the source-directed
+ZkStreamBase model of `Settlement`. It does not obtain progress from permissionless access.
 A continuation policy supplies successful-prefix provenance, availability of
 one accepting next chunk, and closure of every accepted intermediate output.
 The last property permits different encodings/contexts with the same continuing

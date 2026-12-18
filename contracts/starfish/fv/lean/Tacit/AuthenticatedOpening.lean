@@ -3,8 +3,8 @@ import Tacit.MerkleRefinement
 /-!
 # Deterministic authentication reduction with encountered collision witnesses
 
-Source-directed root calculation at Tacit d26310b301a38dbaf3d936671218566ec77bcf45,
-block/src/lib.rs:272-278,325-347 and block/src/nf_tree.rs:103-111.
+Source-directed root calculation of block/src/lib.rs:272-278,325-347 and
+block/src/nf_tree.rs:103-111 (the commit pinned in `source-lock.json`).
 An accepted opening of the exact height either equals the genuine opening or
 exhibits two distinct compression inputs actually used by the claimed and
 actual paths, with the same output. Indexed record fields have a separate

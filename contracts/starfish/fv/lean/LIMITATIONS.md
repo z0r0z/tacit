@@ -1,52 +1,56 @@
 # Limitations
 
-What the Lean development (`contracts/starfish/fv/lean`, 833 theorems, Lean 4.19.0) does not prove. Read with `AXIOMS.md` (premises per theorem family) and `README.md` (theorem index).
+What the Lean development (`contracts/starfish/fv/lean`, 947 theorems, Lean 4.19.0) does not prove. Read with `AXIOMS.md` (premises per theorem family), `CONTRACT.md` (contract functions to Lean) and `README.md` (theorem index).
 
 ## What is formalized
 
-An accounting and refinement specification of TacitBlocks v2, hand-transcribed from the Rust block guest (`block/src/lib.rs`) and the Solidity contract (`TacitBlocksV2.sol`) at the pinned sources:
+An accounting and refinement specification of TacitBlocks v2, hand-transcribed from the Rust block guest (`block/src/lib.rs`), the Solidity contracts (`TacitBlocksV2.sol`, `TacitSeatsV2.sol`) at the beta commit `58afa1ea8fbb4da9a515ae516618a1e7aa56cac9`, and the spend program:
 
-- Deposits with the round-up pool cost (`Pool::cost`) and the refund credit (L-12): intake plus refund equals what was paid, each refund is credited once to its named address (`BlockRefinement`, `Conformance`, `Contract`).
-- Pricing, fee, tip, cover and pay arithmetic, with u64/u128 overflow guards (`Pricing`, `Conformance`).
-- Caps, masks, queue order, conflict rejection, settlement and per-currency solvency, exodus scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`).
+- Deposits with the round-up pool cost (`Pool::cost`) and the refund credit: intake plus refund equals what was paid, each refund is credited once to its named address (`BlockRefinement`, `Conformance`, `Contract`).
+- Pricing, fee, tip, cover and pay arithmetic, with u64/u128 overflow guards (`Pricing`, `RecipientPayouts`, `Conformance`).
+- Caps, masks, queue order, the queue guard with its open day, conflict rejection, settlement and per-currency solvency, payouts pushed or credited, and the exodus: its clock (lag, `STUCK_AFTER`, the pass-over run), its starting balance and its scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`, `ContractRefinement`, `EntryPoints`).
+- The seats contract's stake claim and house transfer (`SeatsStakes`, `HouseTransfer`).
 - Byte codecs and the spend relation's arithmetic, and conditional security-parameter calculations (`ByteCodec`, `SpendAir`, `StripeBounds`, `DKT26`, ...).
 
 These are theorems about Lean models of the rules. A theorem applies to the real system only through the correspondences listed below.
 
 ## What is not formalized
 
-- The Rust guest and the Solidity contract themselves. There is no machine-checked refinement from either to the Lean. Compilers, the EVM, and u64/u128 machine behaviour are assumed to match the arithmetic projection.
+- The Rust guest and the Solidity contracts themselves. There is no machine-checked refinement from either to the Lean. Compilers, the EVM, and u64/u128 machine behaviour are assumed to match the arithmetic projection.
 - Soundness or zero-knowledge of the hash-based proof systems (Plonky3 / DKT26-style folding, FRI-like queries). Only finite parameter arithmetic and deterministic reductions are checked; the batching premise, grinding credit and curve envelope are external (`AXIOMS.md` M14, M15, M19, M21).
 - The Ziren and SP1 verifiers, and accepted-proof-to-trace soundness.
 - Poseidon2 and SHA-256: abstract. Hash collisions appear as explicit alternatives in deterministic disjunctions, with no probability bound.
-- Networking, inclusion fairness, censorship resistance, gas and liveness beyond the conditional theorems in `SettlementLiveness`.
+- Networking, inclusion fairness, censorship resistance, gas and liveness beyond the conditional theorems in `SettlementLiveness`. A push to a receiver is modeled as succeeding or as a credit; what a receiver can do with its `PUSH_GAS` allowance is not modeled.
 - Economic assumptions: token behaviour (no unrecorded negative rebases), price or incentive models, governance multisig honesty.
 - Privacy. No theorem states that the protocol is private.
 - Quantum security. All reductions are classical.
-- Deployment identity. The requested source repin is complete, but final release/build/deployment correspondence is unestablished; the entry-code check proves file equality to an observed pin only.
-- Symbolic tools: the Halmos and Kontrol harnesses compile, but no solver results are recorded as discharged (`ROUND5_SYMBOLIC.md`).
+- Deployment identity. The entry-code check proves file equality to an observed pin only.
 
 Nothing here establishes that the protocol, its privacy or its deployment is "formally verified".
 
 ## Trust base
 
 - The Lean 4.19.0 kernel and correct hardware.
-- Exactly three standard axioms: `propext`, `Classical.choice`, `Quot.sound`. No project-defined axiom, no `sorry`/`sorryAx`, no `native_decide`, no `unsafe`. Closed certificates use kernel `decide`. `scripts/audit_axioms.py` asks Lean for the transitive axioms of every declaration; its output, `validation/axioms.txt`, has 833 lines, one per theorem, each listing only those three or none.
+- Exactly three standard axioms: `propext`, `Classical.choice`, `Quot.sound`. No project-defined axiom, no `sorry`/`sorryAx`, no `native_decide`, no `unsafe`. Closed certificates use kernel `decide`. `scripts/audit_axioms.py` asks Lean for the transitive axioms of every declaration; its output, `validation/axioms.txt`, has 947 theorem lines, each listing only those three or none.
 - The premises M1-M21 in `AXIOMS.md` are theorem parameters, not axioms. The statements assume them; they are not proved here.
 
 ## Matched by hand versus extracted
 
-The Lean is not extracted from the Rust or Solidity. Each Lean definition (`Conformance.cost`, `rate`, `covers`, `pays`, the effects guards, the statement encoding) is a hand transcription, with a source reference per theorem in the README index. Correspondence is checked only by evidence:
+The Lean is not extracted from the Rust or Solidity. Each Lean definition (`Conformance.cost`, `rate`, `covers`, `pays`, the effects guards, the statement encoding, the exodus clock) is a hand transcription, with a source reference per theorem in the README index and a function-by-function map in `CONTRACT.md`. Correspondence is checked only by evidence:
 
-- `scripts/differential.py` extracts the pinned Rust `Pool` methods verbatim into a temporary harness and compares seven functions (`covers`, `pays`, `bought`, `paid_out`, `tip`, `least_fee`, `cost`) against the Lean mirror: 22,393 cases, 156,751 comparisons, 0 mismatches (`validation/pricing-differential.json`). It is a finite test of the arithmetic, not a refinement proof, and it excludes `run`, `apply`, proof verification, hashing and Solidity.
-- Further differentials exist for statements, nullifiers, the codec (133,084 comparisons), spend layout and block selection (`validation/*-differential.json`), plus source hashes (`scripts/check_sources.py`, `check_entry_pin.py`).
+- `scripts/differential.py` extracts the pinned Rust `Pool` methods verbatim into a temporary harness and compares seven functions (`covers`, `pays`, `bought`, `paid_out`, `tip`, `least_fee`, `cost`) against the Lean mirror (`validation/pricing-differential.json` records the corpus and the zero mismatches). It is a finite test of the arithmetic, not a refinement proof, and it excludes `run`, `apply`, proof verification, hashing and Solidity.
+- Further differentials exist for statements, nullifiers, the codec, spend layout and block selection (`validation/*-differential.json`), plus source hashes (`scripts/check_sources.py`, `check_entry_pin.py`).
 
 ## Known deviations and approximations
 
 - Natural numbers model u64/u128; overflow is handled by explicit guards in `cost`, `covers` and `pays`, not by machine semantics.
-- Current theorem-map links identify the reviewed Tacit snapshot. Some inherited module comments and historical reports retain their original input commits. Mathematical Ziren certificates remain at 6a9a8f2; the newer observed host/artifact revision df22272 needs separate correspondence review.
 - Block flows are successful-transition projections; the full note frontier, migration lists and complete `run`/`apply` state are not modeled.
-- Several security figures are conservative or credited calculator results (32-query list-decoding floor 113 includes 20 query-grinding bits; fixed-m raw floor is 93 and reoptimized zero-credit floor is 95), not whole-protocol theorems.
+- `RecipientPayouts` projects a validated list to one asset in base units. It assumes the slot addresses, dead-end tests and transfer outcomes. The amount order must match the landing inputs. The aggregate API alone still accepts an independent push list. Roster accounting requires a duplicate-free list covering initial credit and every destination. Mixed histories assume prefunding, exact transfers and a fixed token. They exclude unrelated credit writers, including forced refunds and exodus, and do not imply that pulls can interleave inside a landing.
+- A payout the contract pushes as a block lands is modeled as its credit followed at once by its withdrawal (`EntryPoints.landPushedCall_refines`); the passed-over escrow stays in the chain (`ForcedQueue.passed_over_escrow_stays`). Whether a given receiver accepts a push is an input.
+- The exodus clock reads the queue's posting times and lags as given; how a prover reads the queue, and so what lags arise, is outside the model. `EntryPoints.exodus_due_within_max_lag_of_well_lagged` bounds every deadline by `FORCE_DELAY + EXODUS_AFTER + MAX_LAG` for entries posted through `force`.
+- Several security figures are conservative or credited calculator results, not whole-protocol theorems. `README.md` lists the certified floors.
+- The parameter accounting covers the deployed profiles at stacking height 21 with the DKT26 and BCHKS25 bounds at Ziren `9dad0989`. The tables follow that tree's code and its tests (for the batching term, `the_batching_term_is_sized_for_the_stripe_cap`); two doc comments in the tree, in `whir/zk.rs` near `ZK_MAX_STRIPES` and in `whir/jagged.rs` on the batching term, describe a different batching bound than the code charges.
+- For q6 and private, the charged batching floor is the finite interpolation certificate (114.21 and 115.21 raw bits); the Remark 6.1 curve bound alone gives 110.51 and 111.57 raw bits; the code charges the better of the two, and both are checked in `Tacit/CurveCertificates.lean`.
 
 ## How to check
 
@@ -56,8 +60,8 @@ From `contracts/starfish/fv/lean`:
 lake build                              # every theorem is kernel-checked
 python3 scripts/audit_axioms.py         # axioms per declaration; fails on anything but the three
 python3 scripts/check_documentation.py  # every theorem has a plain-English entry and source link
-rg -c "depends on|does not depend" validation/axioms.txt   # 833
-rg -n "sorry|native_decide|^axiom" Tacit            # no proof shortcut (one comment mention of native_decide)
+rg -c "depends on|does not depend" validation/axioms.txt   # 947
+rg -n "sorry|native_decide|^axiom" Tacit            # no proof shortcut
 python3 scripts/differential.py         # re-runs the pricing differential (needs rustc)
 python3 scripts/validate.py --clean --fetch-external ...   # full source/Rust/solc/pin checks (Linux x86-64)
 ```
