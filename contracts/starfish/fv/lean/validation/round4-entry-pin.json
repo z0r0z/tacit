@@ -1,0 +1,145 @@
+{
+  "status": "pass",
+  "case_count": 13,
+  "cases": [
+    {
+      "case": "current_fixture_matches_observed_pin",
+      "exit": 0,
+      "result": {
+        "status": "pass",
+        "pin": "ziren.entry_codehash",
+        "expected": "0xcb04bb9a489b4ab750707177b9fee0a3a388514927cf98f80e08da4e7d6fee06",
+        "actual": "0xcb04bb9a489b4ab750707177b9fee0a3a388514927cf98f80e08da4e7d6fee06",
+        "runtime_bytes": 13338,
+        "runtime_sha256": "e3a66c0b6ca6701a10e0680a3225bc23b1bced62dcec971bc903d49a44e6fdd0",
+        "runtime_file_sha256": "31bd6027505d0cc13a94a98881152e00111e6d9f3e3281051d7bab348b3e9d15",
+        "pins_file_sha256": "c602109e4d0464bd2f9f648c6c21ceb952447816b412569f491c603b8c535368",
+        "hash_function": "Ethereum Keccak-256",
+        "backend": "cast Version: 1.10.1\nCommit SHA: 7c15a1dd0ca75f2b4d6d7961ac55aacbe5cf6378\nBuild Timestamp: 2026-11-26T19:16:30.033872644Z (1795720590)\nBuild Profile: build",
+        "deployment_identity_verified": false,
+        "scope": "Exact supplied-runtime-to-pin equality only. Does not validate deployment, compiler templates, application/recursion binding, release finality, or proof soundness."
+      }
+    },
+    {
+      "case": "changed_runtime_refused",
+      "exit": 1,
+      "result": {
+        "status": "mismatch",
+        "pin": "ziren.entry_codehash",
+        "expected": "0xcb04bb9a489b4ab750707177b9fee0a3a388514927cf98f80e08da4e7d6fee06",
+        "actual": "0x84d504ff01b7059e24f182472263cf9fb5e67e4e16fb37bdcb9b6edf8a95927f",
+        "runtime_bytes": 13338,
+        "runtime_sha256": "8d01de3b181e5f86f46eae72b7f42cd7bcb0b51c6d1e5206053689d91a27f701",
+        "runtime_file_sha256": "f83153282bcb59d222a4dce7b44cd410934d23f1f58e59c8ad726e39242f1041",
+        "pins_file_sha256": "c602109e4d0464bd2f9f648c6c21ceb952447816b412569f491c603b8c535368",
+        "hash_function": "Ethereum Keccak-256",
+        "backend": "cast Version: 1.10.1\nCommit SHA: 7c15a1dd0ca75f2b4d6d7961ac55aacbe5cf6378\nBuild Timestamp: 2026-11-26T19:16:30.033872644Z (1795720590)\nBuild Profile: build",
+        "deployment_identity_verified": false,
+        "scope": "Exact supplied-runtime-to-pin equality only. Does not validate deployment, compiler templates, application/recursion binding, release finality, or proof soundness."
+      }
+    },
+    {
+      "case": "empty_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "runtime must be nonempty, even-length hexadecimal bytes; artifact JSON and unresolved placeholders are refused"
+      }
+    },
+    {
+      "case": "odd_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "runtime must be nonempty, even-length hexadecimal bytes; artifact JSON and unresolved placeholders are refused"
+      }
+    },
+    {
+      "case": "nonhex_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "runtime must be nonempty, even-length hexadecimal bytes; artifact JSON and unresolved placeholders are refused"
+      }
+    },
+    {
+      "case": "artifact_json_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "runtime must be nonempty, even-length hexadecimal bytes; artifact JSON and unresolved placeholders are refused"
+      }
+    },
+    {
+      "case": "missing_pin_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "pins.json must contain a complete 32-byte ziren.entry_codehash"
+      }
+    },
+    {
+      "case": "zero_pin_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "zero entry_codehash is not a usable release pin"
+      }
+    },
+    {
+      "case": "short_pin_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "pins.json must contain a complete 32-byte ziren.entry_codehash"
+      }
+    },
+    {
+      "case": "list_pins_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "pins.json and its ziren member must be JSON objects"
+      }
+    },
+    {
+      "case": "null_ziren_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "pins.json and its ziren member must be JSON objects"
+      }
+    },
+    {
+      "case": "invalid_json_refused",
+      "exit": 2,
+      "result": {
+        "status": "error",
+        "error": "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+      }
+    },
+    {
+      "case": "sha3_is_not_ethereum_keccak",
+      "exit": 1,
+      "result": {
+        "status": "mismatch",
+        "pin": "ziren.entry_codehash",
+        "expected": "0x596da3329814e0d031629fe040f67d90a7032cfb936f470338f5e2001016f8f3",
+        "actual": "0xcb04bb9a489b4ab750707177b9fee0a3a388514927cf98f80e08da4e7d6fee06",
+        "runtime_bytes": 13338,
+        "runtime_sha256": "e3a66c0b6ca6701a10e0680a3225bc23b1bced62dcec971bc903d49a44e6fdd0",
+        "runtime_file_sha256": "31bd6027505d0cc13a94a98881152e00111e6d9f3e3281051d7bab348b3e9d15",
+        "pins_file_sha256": "0a4721d7a12b636885268628200def7a4d7871c5002efe2ef477f6ee7f62454a",
+        "hash_function": "Ethereum Keccak-256",
+        "backend": "cast Version: 1.10.1\nCommit SHA: 7c15a1dd0ca75f2b4d6d7961ac55aacbe5cf6378\nBuild Timestamp: 2026-11-26T19:16:30.033872644Z (1795720590)\nBuild Profile: build",
+        "deployment_identity_verified": false,
+        "scope": "Exact supplied-runtime-to-pin equality only. Does not validate deployment, compiler templates, application/recursion binding, release finality, or proof soundness."
+      }
+    }
+  ],
+  "checker_sha256": "a44b77ce4ee98e4552383ade690fbe552435aed6945998df88b4a083098d6a2a",
+  "pins_sh_sha256": "c2685c8902efa1fe5cce63cbce2d16440b387d9dd6364584aadebfb9100d380b",
+  "release_finality_checked": false,
+  "deployment_identity_verified": false,
+  "scope": "Current supplied fixture-to-observed-pin equality and fail-closed input checks only; final release commit/runtime remain separately identified."
+}

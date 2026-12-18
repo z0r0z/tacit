@@ -1,0 +1,82 @@
+{
+  "Tacit.SettlementLiveness.verified_progress": {
+    "statement": "A verified statement satisfies every lower bound on continuation progress.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.progress_weaken": {
+    "statement": "A viable frontier at a later index also satisfies every earlier progress bound.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.progress_at_end_verified": {
+    "statement": "At the final step count, viable progress entails the statement is already verified.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.finish_keeps_record": {
+    "statement": "The source-modeled finish operation preserves every previously true recorded key.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.advance_keeps_record": {
+    "statement": "A successful stage advance, before any separate consumption, preserves every previously true recorded key.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.accepted_good_step_progresses": {
+    "statement": "A successful call consuming a policy-good continuation either verifies the statement or records a policy-good successor at the next index.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.enabled_good_step": {
+    "statement": "The policy availability condition supplies a successful modeled call for any currently recorded good continuation.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.transaction_preserves_progress": {
+    "statement": "Under the actual call\u2019s local key binding and continuation closure, any transaction preserves each existing viable-progress lower bound.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.stranger_preserves_progress": {
+    "statement": "The same progress-preservation statement holds for every caller identity under the model\u2019s caller-neutral execution interface.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.history_preserves_progress": {
+    "statement": "Every arbitrary finite history with the per-call binding conditions preserves viable continuation progress.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.completion_with_fuel": {
+    "statement": "A viable frontier can be completed within the supplied remaining-step budget, using the policy availability and closure conditions.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.completion_with_remaining_steps": {
+    "statement": "A viable frontier at least k admits a modeled completion using at most steps minus k calls; failed/unrelated calls and elapsed time are not bounded.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.completion_after_interference": {
+    "statement": "Any finite locally bound interference history preserves the existence of completion within the original remaining-step budget.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.fair_progress_reaches_rank": {
+    "statement": "An explicit rank-progress fairness hypothesis eventually reaches any finite higher progress rank.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.eventual_verified_of_progress_fairness": {
+    "statement": "Initial viable progress plus explicit rank-progress fairness implies eventual verification.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.nonfinal_returns_viable_carry": {
+    "statement": "A successful intermediate call returns exactly a good carried state whose next-index record is true; public recovery of that output is a separate premise.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.execution_verified_persists": {
+    "statement": "Along a trace of actual modeled transactions, a verified flag remains true at every later finite time.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.continuation_fair_implies_progress_fair": {
+    "statement": "Eventual inclusion of successful calls on viable frontiers implies rank-progress fairness for a trace following the modeled execution.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.eventual_verified_of_continuation_fairness": {
+    "statement": "Initial viable progress and explicit successful-continuation inclusion fairness imply permanent eventual verification.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  },
+  "Tacit.SettlementLiveness.begin_establishes_progress": {
+    "statement": "A successful begin whose output satisfies the continuation policy establishes the initial recorded viable frontier.",
+    "source": "[ZkStreamBase.sol:51\u201388](https://github.com/z0r0z/tacit/blob/bb9cc015b5f42e07a917e280441bcb76c93956d4/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L88)"
+  }
+}

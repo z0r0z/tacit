@@ -112,7 +112,7 @@ func writeKeys(pk *groth16Impl.ProvingKey, vk *groth16Impl.VerifyingKey, pkOut, 
 // PinnedCommonsSHA256 is the SHA-256 of the sealed phase-1 commons this ceremony starts from: the file tacit-p1ceremony seal
 // writes from the closed phase-1 chain, which anyone re-derives from the published phase-1 transcript. Empty until phase 1 is
 // sealed: until then init, verify-chain and seal need --commons-sha256. Once set, they refuse any other commons.
-const PinnedCommonsSHA256 = ""
+const PinnedCommonsSHA256 = "179c2f49c6a24d036f7036af271f944bc3fe58d4c43c6b47b90ebd1d609ef438"
 
 // InitRecord is init.json: what the chain was initialized from and what Initialize wrote.
 type InitRecord struct {

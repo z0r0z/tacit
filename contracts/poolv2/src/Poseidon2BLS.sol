@@ -1484,7 +1484,9 @@ library Poseidon2BLS {
         pure
         returns (uint256 root)
     {
-        assembly ("memory-safe") {
+        // Not marked memory-safe: the table below is written past the free memory pointer without moving it (scratch that is dead
+        // when this block ends), which is outside what the annotation promises.
+        assembly {
             // Empty-subtree roots z[1..31] as a table past the free memory pointer (scratch, not allocated).
             let zt := mload(0x40)
             mstore(add(zt, 32), 0x44fbea4934de59fe3dea4bb6ce5f053fe967f8c43a872b343a6d12fe40d75ca3)

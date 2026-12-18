@@ -1,0 +1,400 @@
+{
+  "tacit_base": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "plonky3_revision": "0d803737b681774186cd283b1fd2d8e493655c82",
+  "status": "PASS_SOURCE_REPORT_ARITHMETIC",
+  "claim_level": "L0 exact arithmetic; L1 source probe; protocol soundness remains conditional",
+  "composition_convention": "minimum bit count across rounds; maximum over candidate multiplicities",
+  "whole_protocol_sum_bound_certified": false,
+  "source_probe_reexecuted": true,
+  "source_probe": {
+    "collision_resistance": 128,
+    "commit_pow_bits": 0,
+    "conjectured": 128,
+    "degree_bits": 8,
+    "log_blowup": 6,
+    "log_final_poly_len": 0,
+    "log_rows": 7,
+    "main_next": true,
+    "main_width": 254,
+    "max_combo": 2,
+    "max_constraint_degree": 3,
+    "max_log_arity": 3,
+    "num_batched_functions": 636,
+    "num_constraints": 371,
+    "num_modulus_bits": 154,
+    "num_queries": 32,
+    "num_quotient_chunks": 8,
+    "preprocessed_next": true,
+    "preprocessed_width": 14,
+    "proven": 113,
+    "proven_ldr": 113,
+    "proven_udr": 51,
+    "query_pow_bits": 20,
+    "random_codewords": 5,
+    "zero_query_grinding_credit": 95,
+    "zero_query_grinding_credit_ldr": 95,
+    "zero_query_grinding_credit_udr": 31
+  },
+  "relation_binding": {
+    "description": "tacit-spend-v2 relation 2 split keys rho 6 plonky3 0d803737b681774186cd283b1fd2d8e493655c82 koalabear quintic sha256 hiding 5 rows 128 blowup 2^6 queries 32 pow 20 arity 2^3",
+    "id_hex": "43f9d81777712d01fb2f81e718e7633476c3de291f1c563e112e8bd23907519d",
+    "query_count_matches": true,
+    "sha256_matches": true
+  },
+  "historical_round4": {
+    "queries": 30,
+    "credited_floor": 109,
+    "credited_m": 25,
+    "reoptimized_zero_credit_floor": 89,
+    "zero_credit_m": 128,
+    "artifact": "validation/round4-spend-security.json",
+    "status": "HISTORICAL_UNCHANGED"
+  },
+  "source_hashes": [
+    {
+      "path": "contracts/starfish/spend/src/lib.rs",
+      "sha256": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649"
+    },
+    {
+      "path": "contracts/starfish/spend/src/tests.rs",
+      "sha256": "7a7c7bb15177a6812287738d94f5959c38dbe730c5004b7bf1741d392e4bd1c5"
+    },
+    {
+      "path": "contracts/starfish/spend/src/shape.rs",
+      "sha256": "0c4cf76684e21cb0fa696e3cad348cbc37705f2c04f4dce17de1376f386900f3"
+    },
+    {
+      "path": "contracts/starfish/spend/src/relation.rs",
+      "sha256": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94"
+    },
+    {
+      "path": "contracts/starfish/spend/Cargo.toml",
+      "sha256": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d"
+    },
+    {
+      "path": "contracts/starfish/spend/Cargo.lock",
+      "sha256": "7bef36acc27610ac2fb5632f8cdf4d992641f0958fa408716f9c796184d27552"
+    },
+    {
+      "path": "contracts/starfish/vendor/p3-uni-stark/src/security.rs",
+      "sha256": "d3b692c49faad781971a9fba002153f01b899daaa20170cbe3b77bf568117510"
+    },
+    {
+      "path": "docs/QUANTUM-STATUS.md",
+      "sha256": "4f43d3ae2293064ea3b4a6a827d87fa87795687f5357fd72086f48885fc87587"
+    }
+  ],
+  "geometry": {
+    "trace_rows": 128,
+    "hiding_committed_coefficients": 256,
+    "lde_domain": 16384,
+    "nominal_rate": "1/64",
+    "fri_degree": 255,
+    "johnson_rate": "255/16384",
+    "list_decoding_degree": 256,
+    "opening_powers": 636,
+    "batch_curve_degree": 635,
+    "field_lower_bound_bits": 154,
+    "field_cardinality": 43915525653922199095960759124272039194517307393
+  },
+  "dkt26": {
+    "credit_bits": 20,
+    "best_m": 9,
+    "candidate_min": 3,
+    "candidate_max": 128,
+    "candidate_count": 126,
+    "binding_terms": [
+      "query"
+    ],
+    "optimum": {
+      "numerator": 83198449060887472631428936505541918917761,
+      "denominator": 1225179327498568557493640902867368447236816713089717558530870692809944334336,
+      "integer_bit_floor": 113,
+      "approx_bits": "113.503919615959259811646670879641555034435879863149699402559378502964199916264071623739293"
+    },
+    "terms": {
+      "ALI": {
+        "numerator": 7049,
+        "denominator": 5708990770823839524233143877797980545530986496,
+        "integer_bit_floor": 139,
+        "approx_bits": "139.216797109935611219483733241321247125504114302544336318822107725145159409528331031760490"
+      },
+      "DEEP": {
+        "numerator": 43795,
+        "denominator": 5708990770823839524233143877797980545530986496,
+        "integer_bit_floor": 136,
+        "approx_bits": "136.581521451239714181259487149426256486611418484989569593044268337887616182769558621083242"
+      },
+      "query": {
+        "numerator": 83198449060887472631428936505541918917761,
+        "denominator": 1225179327498568557493640902867368447236816713089717558530870692809944334336,
+        "integer_bit_floor": 113,
+        "approx_bits": "113.503919615959259811646670879641555034435879863149699402559378502964199916264071623739293"
+      },
+      "fold_curve": {
+        "numerator": 48013,
+        "denominator": 65079002673629481137370393671325670440960,
+        "integer_bit_floor": 120,
+        "approx_bits": "120.028178475191653530209335742243093470674178155803620593671004852620811267766136762286059"
+      },
+      "fold_weighted": {
+        "numerator": 311315,
+        "denominator": 356811923176489970264571492362373784095686656,
+        "integer_bit_floor": 129,
+        "approx_bits": "129.751984434126292329297842707094805858976343376929892137964992161963449319347632044796175"
+      },
+      "batch_curve": {
+        "numerator": 871093,
+        "denominator": 13015800534725896227474078734265134088192,
+        "integer_bit_floor": 113,
+        "approx_bits": "113.524920615589729436500981737683831333768808741793994232349438133749371035137688120025734"
+      },
+      "collision": {
+        "numerator": 1,
+        "denominator": 340282366920938463463374607431768211456,
+        "integer_bit_floor": 128,
+        "approx_bits": "128.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  "dkt26_zero_query_grinding_credit": {
+    "credit_bits": 0,
+    "best_m": 128,
+    "candidate_min": 3,
+    "candidate_max": 128,
+    "candidate_count": 126,
+    "binding_terms": [
+      "query"
+    ],
+    "optimum": {
+      "numerator": 131177680263302284391066300803453359759062536674893711844319054121088616243201,
+      "denominator": 9173994463960286046443283581208347763186259956673124494950355357547691504353939232280074212440502746218496,
+      "integer_bit_floor": 95,
+      "approx_bits": "95.8200144257959005785645087144298687449244901907727348509665350888560327202089150536952559"
+    },
+    "terms": {
+      "ALI": {
+        "numerator": 95347,
+        "denominator": 5708990770823839524233143877797980545530986496,
+        "integer_bit_floor": 135,
+        "approx_bits": "135.459100074185318606357393561554014946476512190667518297496336677536475640240324513991175"
+      },
+      "DEEP": {
+        "numerator": 592385,
+        "denominator": 5708990770823839524233143877797980545530986496,
+        "integer_bit_floor": 132,
+        "approx_bits": "132.823824415489421568133147469659024307583816373112751571718497290278932413481552103313926"
+      },
+      "query": {
+        "numerator": 131177680263302284391066300803453359759062536674893711844319054121088616243201,
+        "denominator": 9173994463960286046443283581208347763186259956673124494950355357547691504353939232280074212440502746218496,
+        "integer_bit_floor": 95,
+        "approx_bits": "95.8200144257959005785645087144298687449244901907727348509665350888560327202089150536952559"
+      },
+      "fold_curve": {
+        "numerator": 118822151,
+        "denominator": 65079002673629481137370393671325670440960,
+        "integer_bit_floor": 108,
+        "approx_bits": "108.755087367940775690830316702941396933591371820173166529693691709794759959902117208978113"
+      },
+      "fold_weighted": {
+        "numerator": 4210945,
+        "denominator": 356811923176489970264571492362373784095686656,
+        "integer_bit_floor": 125,
+        "approx_bits": "125.994287398375999716171503027327573679948741265053074116639221114354765550059625527026860"
+      },
+      "batch_curve": {
+        "numerator": 2155773311,
+        "denominator": 13015800534725896227474078734265134088192,
+        "integer_bit_floor": 102,
+        "approx_bits": "102.251829508338851597121962698382134796686002406163540168372124990923319727273668566717788"
+      },
+      "collision": {
+        "numerator": 1,
+        "denominator": 340282366920938463463374607431768211456,
+        "integer_bit_floor": 128,
+        "approx_bits": "128.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  "bciks20_source_comparison": {
+    "credit_bits": 20,
+    "best_m": 3,
+    "candidate_min": 3,
+    "candidate_max": 128,
+    "candidate_count": 126,
+    "binding_terms": [
+      "batch_curve"
+    ],
+    "optimum": {
+      "numerator": 522949805,
+      "denominator": 63802943797675961899382738893456539648,
+      "integer_bit_floor": 96,
+      "approx_bits": "96.6228652646583992282096304015339079027262319859537284297158521431070912042683660282790679"
+    },
+    "terms": {
+      "ALI": {
+        "numerator": 2597,
+        "denominator": 5708990770823839524233143877797980545530986496,
+        "integer_bit_floor": 140,
+        "approx_bits": "140.657369701321592605835283346996250739556595246239729549726340731939403768871602932065337"
+      },
+      "DEEP": {
+        "numerator": 16135,
+        "denominator": 5708990770823839524233143877797980545530986496,
+        "integer_bit_floor": 138,
+        "approx_bits": "138.022094042625695567611037255101260100663899428684962823948501344681860542112830521388089"
+      },
+      "query": {
+        "numerator": 1104427674243920646305299201,
+        "denominator": 661179697269088027330355069276909278156717543908065144733696,
+        "integer_bit_floor": 108,
+        "approx_bits": "108.883442517233666368376628054911542403801209015242888856910749775064876125829298432781423"
+      },
+      "fold_curve": {
+        "numerator": 5764801,
+        "denominator": 63802943797675961899382738893456539648,
+        "integer_bit_floor": 103,
+        "approx_bits": "103.126123124260323321917984406093170039631601399963354791037418861978531436896814670539392"
+      },
+      "fold_weighted": {
+        "numerator": 114695,
+        "denominator": 356811923176489970264571492362373784095686656,
+        "integer_bit_floor": 131,
+        "approx_bits": "131.192557025512273715649392812769809473028824320625285368869225168757693678690903945101022"
+      },
+      "batch_curve": {
+        "numerator": 522949805,
+        "denominator": 63802943797675961899382738893456539648,
+        "integer_bit_floor": 96,
+        "approx_bits": "96.6228652646583992282096304015339079027262319859537284297158521431070912042683660282790679"
+      },
+      "collision": {
+        "numerator": 1,
+        "denominator": 340282366920938463463374607431768211456,
+        "integer_bit_floor": 128,
+        "approx_bits": "128.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  "dkt26_zero_credit_at_credited_optimum": {
+    "m": 9,
+    "credit_bits": 0,
+    "optimum_recomputed": false,
+    "binding_terms": [
+      "query"
+    ],
+    "reported_error": {
+      "numerator": 83198449060887472631428936505541918917761,
+      "denominator": 1168422057627266461843148138873451659428421700563161428957815831003136,
+      "integer_bit_floor": 93,
+      "approx_bits": "93.5039196159592598116466708796415550344358798631496994025593785029641999162640716237392927"
+    },
+    "interpretation": "Source comment about 93 without credit, holding credited optimum m=9 fixed; reoptimized zero-credit result is separate."
+  },
+  "conjectured_source_report": {
+    "bits": 128,
+    "proved_as_cryptography": false
+  },
+  "curve_witnesses": [
+    {
+      "m": 9,
+      "curve_degree": 7,
+      "coefficients": 256,
+      "degree": 255,
+      "domain": 16384,
+      "agreement": 2158,
+      "jet": 76,
+      "line_H": 1932,
+      "curve_H": 13530,
+      "variables": 10008211290,
+      "equations": 9962373120,
+      "surplus": 45838170,
+      "finite_E_numerator": 16793026327606,
+      "finite_E_denominator": 1903,
+      "closed_charge_numerator": 12888391548928,
+      "closed_charge_denominator": 765,
+      "finite_count_below_closed_charge": true,
+      "actual_nominal_rate_agreement_at_least_witness_threshold": true
+    },
+    {
+      "m": 9,
+      "curve_degree": 635,
+      "coefficients": 256,
+      "degree": 255,
+      "domain": 16384,
+      "agreement": 2158,
+      "jet": 76,
+      "line_H": 1932,
+      "curve_H": 1227381,
+      "variables": 907833034878,
+      "equations": 903675740160,
+      "surplus": 4157294718,
+      "finite_E_numerator": 1523388113374013,
+      "finite_E_denominator": 1903,
+      "closed_charge_numerator": 233832246673408,
+      "closed_charge_denominator": 153,
+      "finite_count_below_closed_charge": true,
+      "actual_nominal_rate_agreement_at_least_witness_threshold": true
+    },
+    {
+      "m": 128,
+      "curve_degree": 7,
+      "coefficients": 256,
+      "degree": 255,
+      "domain": 16384,
+      "agreement": 2052,
+      "jet": 1030,
+      "line_H": 353642,
+      "curve_H": 2475499,
+      "variables": 334863188828895,
+      "equations": 334811651637248,
+      "surplus": 51537191647,
+      "finite_E_numerator": 41895925608676897,
+      "finite_E_denominator": 1797,
+      "closed_charge_numerator": 31896078286585856,
+      "closed_charge_denominator": 765,
+      "finite_count_below_closed_charge": true,
+      "actual_nominal_rate_agreement_at_least_witness_threshold": true
+    },
+    {
+      "m": 128,
+      "curve_degree": 635,
+      "coefficients": 256,
+      "degree": 255,
+      "domain": 16384,
+      "agreement": 2052,
+      "jet": 1030,
+      "line_H": 353642,
+      "curve_H": 224563146,
+      "variables": 30376865875983342,
+      "equations": 30372190725603328,
+      "surplus": 4675150380014,
+      "finite_E_numerator": 3800559345514483988,
+      "finite_E_denominator": 1797,
+      "closed_charge_numerator": 578685991770914816,
+      "closed_charge_denominator": 153,
+      "finite_count_below_closed_charge": true,
+      "actual_nominal_rate_agreement_at_least_witness_threshold": true
+    }
+  ],
+  "paper_reference": {
+    "url": "https://opencryptology.org/2026/2056.pdf",
+    "sha256": "76a387313adbbd8bc1dd74b5450a4c6efa5a2a61012ac54bd6feaa3954339c6f",
+    "sections": [
+      "Lemma 3.11",
+      "Lemma 4.3",
+      "Theorem 4.4",
+      "Corollary 6.6",
+      "Section 7.1"
+    ]
+  },
+  "limits": [
+    "No formalization of DKT26 or the PCS reduction",
+    "No Rust refinement proof",
+    "No cryptographic grinding reduction",
+    "No claim that minimum equals summed error",
+    "Source 154-bit lower-bound convention retained",
+    "Rounded decimals are display only; decisions use fractions"
+  ]
+}

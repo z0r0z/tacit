@@ -4,14 +4,28 @@ pragma solidity 0.8.39;
 import {Test} from "forge-std/Test.sol";
 import {ShieldedPoolV2, IPoolV2Verifier, IPoolV2Hasher} from "../src/ShieldedPoolV2.sol";
 import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
+import {HasherStack} from "./HasherStack.sol";
 import {PraxisAdapter, IPraxisPool} from "../src/PraxisAdapter.sol";
 import {FlagVerifier, MockToken, MockPraxisPool, MockPraxisToken, MockPraxisLocks} from "./PoolV2Mocks.sol";
 
-/// PraxisAdapter against a PraxisPool stand-in (same book / deposit / redeem rules, no Bitcoin) and the pool with a
-/// stub verifier. The real PraxisPool, relay and a real proof: PraxisAdapterFork.t.sol.
+/// The shape of the booking PraxisPool that is live on Sepolia: the views the adapter's constructor reads, and no `paymentOf`.
+contract BookingPraxisPool {
+    uint256 public constant UNIT_SCALE = 1e10;
+    address public immutable token;
+    uint64 public immutable size;
+
+    constructor(address token_, uint64 size_) {
+        token = token_;
+        size = size_;
+    }
+}
+
+/// PraxisAdapter against a PraxisPool stand-in (the pay-first deposit / redeem rules, no Bitcoin: `MockPraxisPool`) and
+/// the pool with a stub verifier. A payment names the adapter and the hash of an intent in its OP_RETURN; the stand-in
+/// takes the account and reference from `rawTx` as PraxisPool reads them from the transaction.
 contract PraxisAdapterTest is Test {
     uint256 constant R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
-    uint256 constant ETH = 1;
+    uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant TXBTC = 5;
     uint256 constant UNIT = 1e10;
     uint64 constant SIZE = 10_000;
@@ -36,13 +50,12 @@ contract PraxisAdapterTest is Test {
 
     function _cfg(address token) internal pure returns (ShieldedPoolV2.AssetConfig[] memory cfg) {
         cfg = new ShieldedPoolV2.AssetConfig[](2);
-        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT, 10e8, 10e8, 7 days, 1000e8);
-        // txBTC: room for two locks at deploy, one more each week
-        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT, 2 * SIZE, SIZE, 7 days, 100 * SIZE);
+        cfg[0] = ShieldedPoolV2.AssetConfig(ETH, address(0), UNIT);
+        cfg[1] = ShieldedPoolV2.AssetConfig(TXBTC, token, UNIT);
     }
 
     function setUp() public {
-        hasher = new Poseidon2Hasher();
+        hasher = HasherStack.make();
         verifier = new FlagVerifier();
         praxis = new MockPraxisPool(SIZE);
         txbtc = praxis.token();
@@ -60,23 +73,48 @@ contract PraxisAdapterTest is Test {
         m[0] = bytes1(fill);
     }
 
-    function _depositCall(bytes32 k, uint256 sats) internal pure returns (bytes memory) {
-        return abi.encodeCall(MockPraxisPool.deposit, (k, "", "", sats, "", new bytes32[](0), 0, 0));
+    /// the reference alice's payment carries for her intent (INNER, memo `fill`, refund alice)
+    function _ref(uint8 fill) internal view returns (bytes32) {
+        return adapter.intentRef(INNER, _memo(fill), alice);
     }
 
-    function _book(bytes32 k, uint8 memoFill) internal {
-        vm.prank(alice);
-        adapter.book(k, INNER, alice, _memo(memoFill));
+    /// the `rawTx` of a payment: the account and reference it names, and a salt that makes it its own payment
+    function _raw(address to, bytes32 ref, uint256 salt) internal pure returns (bytes memory) {
+        return abi.encode(to, ref, salt);
     }
 
-    function _bookAndDeposit(bytes32 k) internal returns (bool) {
-        _book(k, 1);
+    function _depositCall(bytes32 k, uint256 sats, address to, bytes32 ref, uint256 salt) internal pure returns (bytes memory) {
+        return abi.encodeCall(
+            MockPraxisPool.deposit, (k, "", "", sats, _raw(to, ref, salt), new bytes32[](0), 0, 0)
+        );
+    }
+
+    /// a payment of `sats` to `k` naming the adapter and alice's intent with memo `fill`
+    function _alicePays(bytes32 k, uint256 sats, uint8 fill, uint256 salt) internal view returns (bytes memory) {
+        return _depositCall(k, sats, address(adapter), _ref(fill), salt);
+    }
+
+    function _id(bytes memory raw) internal pure returns (bytes32) {
+        return keccak256(abi.encode(keccak256(raw), uint256(0)));
+    }
+
+    function _idOf(address to, bytes32 ref, uint256 salt) internal pure returns (bytes32) {
+        return _id(_raw(to, ref, salt));
+    }
+
+    /// shows alice's payment through the adapter (shield included)
+    function _payAndDeposit(bytes32 k, uint256 salt) internal returns (bytes32 id) {
+        id = _idOf(address(adapter), _ref(1), salt);
         vm.prank(keeper);
-        return adapter.deposit(_depositCall(k, SIZE), _memo(1));
+        assertTrue(adapter.deposit(_alicePays(k, SIZE, 1, salt), INNER, alice, _memo(1)));
     }
 
-    function _done(bytes32 k) internal view returns (bool done) {
-        (,,, done) = adapter.intentOf(k);
+    /// shows alice's payment straight at PraxisPool: the adapter is only the account it mints to
+    function _payDirect(bytes32 k, uint256 sats, uint8 fill, uint256 salt) internal returns (bytes32 id) {
+        id = _idOf(address(adapter), _ref(fill), salt);
+        vm.prank(keeper);
+        bytes32 got = praxis.deposit(k, "", "", sats, _raw(address(adapter), _ref(fill), salt), new bytes32[](0), 0, 0);
+        assertEq(got, id);
     }
 
     function _redeemTx(bytes32 k, uint256 nf, uint64 fee) internal view returns (ShieldedPoolV2.Transaction memory t) {
@@ -91,7 +129,7 @@ contract PraxisAdapterTest is Test {
         t.exitData = abi.encode(uint8(2), k, REDEEM_KEY);
     }
 
-    // ─────────── constructor ───────────
+    // ─────────── constructor and the interface it was written against ───────────
 
     function test_constructorChecksTokenAndUnit() public {
         // a pool whose txBTC is another token
@@ -111,62 +149,49 @@ contract PraxisAdapterTest is Test {
         new PraxisAdapter(pool, IPraxisPool(address(praxis)), ETH);
         vm.expectRevert(ShieldedPoolV2.UnknownAsset.selector);
         new PraxisAdapter(pool, IPraxisPool(address(praxis)), 7);
+        // a booking PraxisPool (it has no payment records) is refused
+        BookingPraxisPool old = new BookingPraxisPool(address(txbtc), SIZE);
+        vm.expectRevert(PraxisAdapter.BadConfig.selector);
+        new PraxisAdapter(pool, IPraxisPool(address(old)), TXBTC);
 
         assertEq(adapter.size(), SIZE);
         assertEq(adapter.amount(), AMOUNT);
         assertEq(adapter.token(), address(txbtc));
-        assertEq(address(adapter.locks()), address(locks));
     }
 
-    // ─────────── book ───────────
+    /// The selectors of the real pay-first PraxisPool (praxis/sol/src/PraxisPool.sol), written out: the adapter's
+    /// interface and the stand-in must not drift from them.
+    function test_theInterfaceIsTheRealPoolsSelectors() public pure {
+        assertEq(IPraxisPool.deposit.selector, bytes4(0x197e9c95), "deposit(bytes32,bytes,bytes,uint256,bytes,bytes32[],uint256,uint256)");
+        assertEq(IPraxisPool.paymentOf.selector, bytes4(0xf25a0a89), "paymentOf(bytes32)");
+        assertEq(IPraxisPool.redeem.selector, bytes4(0xb31597ad), "redeem(bytes32,bytes32)");
+        assertEq(IPraxisPool.size.selector, bytes4(0x949d225d), "size()");
+        assertEq(IPraxisPool.UNIT_SCALE.selector, bytes4(0xb158e39a), "UNIT_SCALE()");
+        assertEq(IPraxisPool.token.selector, bytes4(0xfc0c546a), "token()");
+        assertEq(MockPraxisPool.deposit.selector, IPraxisPool.deposit.selector);
+    }
 
-    function test_bookRecordsTheIntent() public {
+    // ─────────── the reference ───────────
+
+    function test_theReferenceIsTheHashOfTheIntent() public view {
         bytes memory memo = _memo(9);
-        vm.expectEmit(address(adapter));
-        emit PraxisAdapter.Booked(K1, alice, INNER, memo);
-        vm.prank(alice);
-        adapter.book(K1, INNER, alice, memo);
-        assertEq(praxis.bookedBy(K1), address(adapter));
-        (uint256 inner, bytes32 memoHash, address refund, bool done) = adapter.intentOf(K1);
-        assertEq(inner, INNER);
-        assertEq(memoHash, keccak256(memo));
-        assertEq(refund, alice);
-        assertFalse(done);
-
-        // an empty memo is allowed
-        adapter.book(K2, INNER, alice, "");
-        (, memoHash,,) = adapter.intentOf(K2);
-        assertEq(memoHash, keccak256(""));
-    }
-
-    function test_bookRefusals() public {
-        _book(K1, 1);
-        vm.expectRevert(bytes("Taken")); // a booking never changes, through the adapter or not
-        adapter.book(K1, 7, keeper, "");
-        vm.expectRevert(bytes("NotListed"));
-        adapter.book(keccak256("unlisted"), INNER, alice, "");
-        vm.expectRevert(PraxisAdapter.Zero.selector);
-        adapter.book(K2, INNER, address(0), "");
-        vm.expectRevert(PraxisAdapter.NotField.selector);
-        adapter.book(K2, R, alice, "");
-        vm.expectRevert(PraxisAdapter.BadMemo.selector);
-        adapter.book(K2, INNER, alice, new bytes(1151));
-        // booked straight at PraxisPool: the adapter has no intent for it
-        vm.prank(keeper);
-        praxis.book(K3);
-        vm.expectRevert(PraxisAdapter.NoIntent.selector);
-        adapter.deposit(_depositCall(K3, SIZE), "");
+        assertEq(adapter.intentRef(INNER, memo, alice), keccak256(abi.encode(INNER, keccak256(memo), alice)));
+        // every part of the intent is in it
+        assertTrue(adapter.intentRef(INNER, memo, alice) != adapter.intentRef(INNER + 1, memo, alice));
+        assertTrue(adapter.intentRef(INNER, memo, alice) != adapter.intentRef(INNER, _memo(8), alice));
+        assertTrue(adapter.intentRef(INNER, memo, alice) != adapter.intentRef(INNER, memo, keeper));
+        assertTrue(adapter.intentRef(INNER, "", alice) != adapter.intentRef(INNER, memo, alice));
     }
 
     // ─────────── deposit and settle ───────────
 
     function test_depositMintsAndShieldsInOneTransaction() public {
-        _book(K1, 1);
+        bytes32 id = _idOf(address(adapter), _ref(1), 1);
         vm.expectEmit(address(adapter));
-        emit PraxisAdapter.Settled(K1, 0);
+        emit PraxisAdapter.Settled(id, 0);
         vm.prank(keeper);
-        assertTrue(adapter.deposit(_depositCall(K1, SIZE), _memo(1)));
-        assertTrue(_done(K1));
+        assertTrue(adapter.deposit(_alicePays(K1, SIZE, 1, 1), INNER, alice, _memo(1)));
+        assertTrue(adapter.done(id));
         assertEq(pool.held(TXBTC), SIZE);
         assertEq(txbtc.balanceOf(address(pool)), AMOUNT);
         assertEq(txbtc.balanceOf(address(adapter)), 0);
@@ -176,118 +201,225 @@ contract PraxisAdapterTest is Test {
         assertEq(pool.root(), _rootOfOne(hasher.h3(3, TXBTC, SIZE, INNER)));
     }
 
-    function test_fullCapKeepsTheMintAndSettlesLater() public {
-        assertTrue(_bookAndDeposit(K1));
-        assertTrue(_bookAndDeposit(K2));
-        assertEq(pool.room(TXBTC), 0);
-
-        _book(K3, 1);
-        vm.expectEmit(address(adapter));
-        emit PraxisAdapter.Pending(K3);
+    /// PraxisPool takes exactly one lockful per payment (a larger or smaller one is refused, and mints nothing), so nothing but `size` is ever shielded.
+    function test_aPaymentOfAnotherSizeIsRefused() public {
+        bytes memory big = _alicePays(K1, SIZE + 2_500, 1, 1);
+        bytes memory small = _alicePays(K1, SIZE - 1, 1, 1);
+        bytes memory raw = _raw(address(adapter), _ref(1), 1);
+        bytes memory memo = _memo(1);
         vm.prank(keeper);
-        assertFalse(adapter.deposit(_depositCall(K3, SIZE), _memo(1)));
-        // minted to the adapter, not shielded, approval cleared
+        vm.expectRevert(bytes("WrongAmount"));
+        adapter.deposit(big, INNER, alice, memo);
+        vm.expectRevert(bytes("WrongAmount"));
+        adapter.deposit(small, INNER, alice, memo);
+        vm.expectRevert(bytes("WrongAmount"));
+        praxis.deposit(K1, "", "", SIZE + 700, raw, new bytes32[](0), 0, 0);
+        assertEq(txbtc.totalSupply(), 0);
+        assertEq(praxis.mintedOn(K1), 0);
+        // the lock is still open to its one payment of `size`
+        _payAndDeposit(K1, 1);
+        assertEq(pool.held(TXBTC), SIZE);
+    }
+
+    function test_depositWithTooLittleGasRevertsInsteadOfLeavingItPending() public {
+        bytes memory call_ = _alicePays(K1, SIZE, 1, 1);
+        bytes memory memo = _memo(1);
+        // a stingy caller (an estimate that stopped at the mint, a third party): the whole call reverts, nothing is minted
+        vm.prank(keeper);
+        (bool ok, bytes memory ret) =
+            address(adapter).call{gas: 700_000}(abi.encodeCall(adapter.deposit, (call_, INNER, alice, memo)));
+        assertFalse(ok);
+        assertEq(bytes4(ret), PraxisAdapter.LowGas.selector);
+        assertEq(txbtc.balanceOf(address(adapter)), 0);
+        assertEq(txbtc.totalSupply(), 0);
+        // with the gas it shields in the same call
+        vm.prank(keeper);
+        (ok, ret) = address(adapter).call{gas: 2_500_000}(abi.encodeCall(adapter.deposit, (call_, INNER, alice, memo)));
+        assertTrue(ok);
+        assertEq(pool.held(TXBTC), SIZE);
+    }
+
+    function test_aRefusedShieldLeavesThePaymentPending() public {
+        // inner is not a field element: the pool refuses the note, the payment stays minted here and pending
+        bytes32 ref = adapter.intentRef(R, _memo(1), alice);
+        bytes32 id = _idOf(address(adapter), ref, 1);
+        vm.expectEmit(address(adapter));
+        emit PraxisAdapter.Pending(id);
+        vm.prank(keeper);
+        assertFalse(adapter.deposit(_depositCall(K1, SIZE, address(adapter), ref, 1), R, alice, _memo(1)));
+        assertFalse(adapter.done(id));
         assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
         assertEq(txbtc.allowance(address(adapter), address(pool)), 0);
-        assertFalse(_done(K3));
-        (,,, bytes32 claimed,) = locks.locks(K3);
-        assertTrue(claimed != 0);
+        vm.expectRevert(ShieldedPoolV2.NotField.selector);
+        adapter.settle(id, R, alice, _memo(1));
+        // the refund address takes it
+        vm.prank(alice);
+        adapter.withdraw(id, R, keccak256(_memo(1)), alice);
+        assertEq(txbtc.balanceOf(alice), AMOUNT);
+    }
 
-        vm.expectRevert(ShieldedPoolV2.OverCap.selector);
-        adapter.settle(K3, _memo(1));
-        assertFalse(_done(K3));
-
-        vm.warp(block.timestamp + 7 days);
-        vm.prank(keeper);
-        assertEq(adapter.settle(K3, _memo(1)), 4);
-        assertTrue(_done(K3));
-        assertEq(pool.held(TXBTC), 3 * SIZE);
+    function test_depositRefusesAPaymentThatNamesSomeoneElse() public {
+        // a payment minting to alice: the adapter cannot shield it, and the call shows nothing
+        bytes memory call_ = _depositCall(K1, SIZE, alice, _ref(1), 1);
+        vm.expectRevert(PraxisAdapter.NotForThisAdapter.selector);
+        adapter.deposit(call_, INNER, alice, _memo(1));
+        assertEq(txbtc.totalSupply(), 0);
+        // it is still there to be shown directly
+        praxis.deposit(K1, "", "", SIZE, _raw(alice, _ref(1), 1), new bytes32[](0), 0, 0);
+        assertEq(txbtc.balanceOf(alice), AMOUNT);
         assertEq(txbtc.balanceOf(address(adapter)), 0);
     }
 
-    function test_wrongMemoLeavesItPending() public {
-        _book(K1, 1);
-        vm.prank(keeper);
-        assertFalse(adapter.deposit(_depositCall(K1, SIZE), _memo(2)));
-        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
-        vm.expectRevert(PraxisAdapter.BadMemo.selector);
-        adapter.settle(K1, _memo(2));
-        adapter.settle(K1, _memo(1));
-        assertEq(pool.held(TXBTC), SIZE);
+    function test_depositRefusesAnIntentThePaymentDoesNotName() public {
+        bytes memory call_ = _alicePays(K1, SIZE, 1, 1);
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.deposit(call_, INNER + 1, alice, _memo(1)); // another note
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.deposit(call_, INNER, keeper, _memo(1)); // another refund address
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.deposit(call_, INNER, alice, _memo(2)); // another memo
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.deposit(call_, INNER, alice, ""); // no memo
+        assertEq(txbtc.totalSupply(), 0, "nothing was shown, so nothing minted");
+        // the right one goes through
+        assertTrue(adapter.deposit(call_, INNER, alice, _memo(1)));
     }
 
     function test_depositSentStraightToPraxisThenSettle() public {
-        _book(K1, 0);
-        // anyone may send PraxisPool's deposit; it mints to the adapter, which booked the lock
-        vm.prank(keeper);
-        praxis.deposit(K1, "", "", SIZE, "", new bytes32[](0), 0, 0);
+        bytes32 id = _payDirect(K1, SIZE, 1, 1);
         assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
         vm.prank(keeper);
-        adapter.settle(K1, _memo(0));
-        assertTrue(_done(K1));
+        vm.expectEmit(address(adapter));
+        emit PraxisAdapter.Settled(id, 0);
+        adapter.settle(id, INNER, alice, _memo(1));
+        assertTrue(adapter.done(id));
+        assertEq(pool.held(TXBTC), SIZE);
+        assertEq(txbtc.balanceOf(address(adapter)), 0);
+        assertEq(pool.root(), _rootOfOne(hasher.h3(3, TXBTC, SIZE, INNER)));
+    }
+
+    function test_aPaymentSettlesOnlyWithItsOwnIntent() public {
+        bytes32 id = _payDirect(K1, SIZE, 1, 1);
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.settle(id, INNER, alice, _memo(2)); // a wrong memo stays pending
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.settle(id, INNER + 1, alice, _memo(1)); // another note
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.settle(id, INNER, keeper, _memo(1)); // another refund address
+        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
+        adapter.settle(id, INNER, alice, _memo(1));
         assertEq(pool.held(TXBTC), SIZE);
     }
 
-    function test_depositRefusalsBubbleAndMintNothing() public {
-        _book(K1, 1);
-        vm.expectRevert(bytes("TooSmall"));
-        adapter.deposit(_depositCall(K1, SIZE - 1), _memo(1));
-        assertEq(txbtc.totalSupply(), 0);
-        (,,, bytes32 claimed,) = locks.locks(K1);
-        assertEq(claimed, 0);
-
-        vm.expectRevert(PraxisAdapter.BadCall.selector);
-        adapter.deposit(abi.encodeCall(MockPraxisPool.redeem, (K1, REDEEM_KEY)), _memo(1));
-        vm.expectRevert(PraxisAdapter.BadCall.selector);
-        adapter.deposit(hex"00", _memo(1));
-        vm.expectRevert(PraxisAdapter.NoIntent.selector);
-        adapter.deposit(_depositCall(K2, SIZE), _memo(1));
-
-        adapter.deposit(_depositCall(K1, SIZE), _memo(1));
-        vm.expectRevert(bytes("AlreadyClaimed"));
-        adapter.deposit(_depositCall(K1, SIZE), _memo(1));
+    function test_aPaymentSettlesOnce() public {
+        bytes32 id = _payDirect(K1, SIZE, 1, 1);
+        adapter.settle(id, INNER, alice, _memo(1));
+        vm.expectRevert(PraxisAdapter.Done.selector);
+        adapter.settle(id, INNER, alice, _memo(1));
+        // and not after a deposit either
+        bytes32 id2 = _payAndDeposit(K2, 2);
+        vm.expectRevert(PraxisAdapter.Done.selector);
+        adapter.settle(id2, INNER, alice, _memo(1));
+        assertEq(pool.held(TXBTC), 2 * SIZE);
     }
 
-    function test_settleAndWithdrawGuards() public {
-        vm.expectRevert(PraxisAdapter.NoIntent.selector);
-        adapter.settle(K1, "");
-        _book(K1, 1);
-        vm.expectRevert(PraxisAdapter.NotClaimed.selector);
-        adapter.settle(K1, _memo(1));
+    function test_aPaymentNamingSomeoneElseOrNobodyIsNotSettled() public {
+        praxis.deposit(K1, "", "", SIZE, _raw(alice, _ref(1), 1), new bytes32[](0), 0, 0);
+        bytes32 hers = _idOf(alice, _ref(1), 1);
+        vm.expectRevert(PraxisAdapter.NotForThisAdapter.selector);
+        adapter.settle(hers, INNER, alice, _memo(1));
+        vm.expectRevert(PraxisAdapter.NotForThisAdapter.selector);
+        adapter.settle(keccak256("no such payment"), INNER, alice, _memo(1));
         vm.prank(alice);
-        vm.expectRevert(PraxisAdapter.NotClaimed.selector);
-        adapter.withdraw(K1);
+        vm.expectRevert(PraxisAdapter.NotForThisAdapter.selector);
+        adapter.withdraw(hers, INNER, keccak256(_memo(1)), alice);
+    }
 
-        praxis.deposit(K1, "", "", SIZE, "", new bytes32[](0), 0, 0);
+    function test_paymentsToTwoLocksSettleIndependently() public {
+        bytes32 a = _payDirect(K1, SIZE, 1, 1);
+        bytes32 b = _payDirect(K2, SIZE, 1, 2);
+        assertTrue(a != b);
+        assertEq(txbtc.balanceOf(address(adapter)), 2 * AMOUNT);
+        adapter.settle(b, INNER, alice, _memo(1));
+        assertEq(pool.held(TXBTC), SIZE);
+        assertFalse(adapter.done(a));
+        adapter.settle(a, INNER, alice, _memo(1));
+        assertEq(pool.held(TXBTC), 2 * SIZE);
+        assertEq(txbtc.balanceOf(address(adapter)), 0);
+    }
+
+    /// A lock takes one payment: a second one on it (a second payer, or a second payment) is refused and mints nothing.
+    function test_aSecondPaymentToOneLockIsRefused() public {
+        _payDirect(K1, SIZE, 1, 1);
+        bytes memory raw = _raw(address(adapter), _ref(1), 2);
+        vm.expectRevert(bytes("AlreadyPaid"));
+        praxis.deposit(K1, "", "", SIZE, raw, new bytes32[](0), 0, 0);
+        assertEq(praxis.mintedOn(K1), AMOUNT);
+        assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
+    }
+
+    function test_depositRefusalsBubbleAndMintNothing() public {
+        bytes memory small = _alicePays(K1, SIZE - 1, 1, 1);
+        vm.expectRevert(bytes("WrongAmount"));
+        adapter.deposit(small, INNER, alice, _memo(1));
+        assertEq(txbtc.totalSupply(), 0);
+
+        vm.expectRevert(PraxisAdapter.BadCall.selector);
+        adapter.deposit(abi.encodeCall(MockPraxisPool.redeem, (K1, REDEEM_KEY)), INNER, alice, _memo(1));
+        vm.expectRevert(PraxisAdapter.BadCall.selector);
+        adapter.deposit(hex"00", INNER, alice, _memo(1));
+        bytes memory unlisted = _alicePays(keccak256("unlisted"), SIZE, 1, 1);
+        vm.expectRevert(bytes("NotListed"));
+        adapter.deposit(unlisted, INNER, alice, _memo(1));
+
+        bytes memory once = _alicePays(K1, SIZE, 1, 1);
+        adapter.deposit(once, INNER, alice, _memo(1));
+        vm.expectRevert(bytes("AlreadyShown")); // the same payment cannot be shown twice
+        adapter.deposit(once, INNER, alice, _memo(1));
+    }
+
+    function test_withdrawGuards() public {
+        bytes32 id = _payDirect(K1, SIZE, 1, 1);
+        bytes32 memoHash = keccak256(_memo(1));
         vm.prank(keeper);
         vm.expectRevert(PraxisAdapter.NotRefund.selector);
-        adapter.withdraw(K1);
+        adapter.withdraw(id, INNER, memoHash, alice);
+        vm.prank(alice);
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.withdraw(id, INNER + 1, memoHash, alice);
+        vm.prank(alice);
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.withdraw(id, INNER, keccak256(_memo(2)), alice);
+        // a refund address that is not the intent's: the hash differs
+        vm.prank(keeper);
+        vm.expectRevert(PraxisAdapter.BadIntent.selector);
+        adapter.withdraw(id, INNER, memoHash, keeper);
 
         vm.expectEmit(address(adapter));
-        emit PraxisAdapter.Withdrawn(K1, alice);
+        emit PraxisAdapter.Withdrawn(id, alice);
         vm.prank(alice);
-        adapter.withdraw(K1);
+        adapter.withdraw(id, INNER, memoHash, alice);
         assertEq(txbtc.balanceOf(alice), AMOUNT);
         assertEq(txbtc.balanceOf(address(adapter)), 0);
 
         vm.expectRevert(PraxisAdapter.Done.selector);
-        adapter.settle(K1, _memo(1));
+        adapter.settle(id, INNER, alice, _memo(1));
         vm.prank(alice);
         vm.expectRevert(PraxisAdapter.Done.selector);
-        adapter.withdraw(K1);
+        adapter.withdraw(id, INNER, memoHash, alice);
 
         // and a settled one cannot be withdrawn
-        assertTrue(_bookAndDeposit(K2));
+        bytes32 id2 = _payAndDeposit(K2, 2);
         vm.prank(alice);
         vm.expectRevert(PraxisAdapter.Done.selector);
-        adapter.withdraw(K2);
+        adapter.withdraw(id2, INNER, memoHash, alice);
     }
 
     // ─────────── redeem ───────────
 
     function test_redeemSpendsANoteAndBurnsIt() public {
-        assertTrue(_bookAndDeposit(K1));
-        assertTrue(_bookAndDeposit(K2));
+        _payAndDeposit(K1, 1);
+        _payAndDeposit(K2, 2);
         uint256 supply = txbtc.totalSupply();
         ShieldedPoolV2.Transaction memory t = _redeemTx(K1, 77, 500);
 
@@ -310,26 +442,53 @@ contract PraxisAdapterTest is Test {
     }
 
     function test_redeemLeavesPendingTokensAlone() public {
-        assertTrue(_bookAndDeposit(K1));
-        assertTrue(_bookAndDeposit(K2));
-        _book(K3, 1);
-        assertFalse(adapter.deposit(_depositCall(K3, SIZE), _memo(1))); // cap full: pending
+        _payAndDeposit(K1, 1);
+        _payAndDeposit(K2, 2);
+        // a payment shown straight at PraxisPool: pending here
+        bytes32 id = _payDirect(K3, SIZE, 1, 3);
         assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
 
-        // exits never read the cap, and the redeem burns only what the pool paid
+        // the redeem burns only what the pool paid
         adapter.redeem(_redeemTx(K1, 77, 0));
         assertEq(txbtc.balanceOf(address(adapter)), AMOUNT);
         assertEq(pool.held(TXBTC), SIZE);
 
-        // the pending one now fits
-        adapter.settle(K3, _memo(1));
+        // the pending one settles
+        adapter.settle(id, INNER, alice, _memo(1));
         assertEq(txbtc.balanceOf(address(adapter)), 0);
         assertEq(pool.held(TXBTC), 2 * SIZE);
     }
 
+    /// PraxisPool takes one payment of exactly `size` per lock, so what it burns on a redeem is one lockful. If a pool ever broke that
+    /// rule (`forceMint` stands in for one), PraxisPool would burn everything the lock minted: the adapter's own balance check then
+    /// refuses the whole redeem, and the note stays unspent.
+    function test_aLockWithMoreMintedThanOneLockRefusesToRedeem() public {
+        _payAndDeposit(K1, 1);
+        _payAndDeposit(K2, 2);
+        // txBTC held here for another payment, which a burn of more than one lockful would eat into
+        _payDirect(K3, SIZE, 1, 3);
+        praxis.forceMint(K1, address(adapter), AMOUNT);
+        assertEq(praxis.mintedOn(K1), 2 * AMOUNT);
+        ShieldedPoolV2.Transaction memory t = _redeemTx(K1, 77, 0);
+        vm.expectRevert(PraxisAdapter.WrongBurn.selector);
+        adapter.redeem(t);
+        assertFalse(pool.spent(77));
+        assertEq(txbtc.balanceOf(address(adapter)), 2 * AMOUNT, "the pending payments' txBTC is untouched");
+    }
+
+    /// A lock nobody paid cannot be redeemed (PraxisPool: NotPaid), whatever the adapter holds.
+    function test_aLockNobodyPaidCannotBeRedeemed() public {
+        _payAndDeposit(K1, 1);
+        _payDirect(K3, SIZE, 1, 3);
+        ShieldedPoolV2.Transaction memory t = _redeemTx(K4, 77, 0);
+        vm.expectRevert(bytes("NotPaid"));
+        adapter.redeem(t);
+        assertFalse(pool.spent(77));
+    }
+
     function test_redeemRefusals() public {
-        assertTrue(_bookAndDeposit(K1));
-        assertTrue(_bookAndDeposit(K2));
+        _payAndDeposit(K1, 1);
+        _payAndDeposit(K2, 2);
         ShieldedPoolV2.Transaction memory t;
 
         t = _redeemTx(K1, 77, 0);
@@ -376,21 +535,20 @@ contract PraxisAdapterTest is Test {
         // a lock already redeemed
         adapter.redeem(_redeemTx(K1, 78, 0));
         t = _redeemTx(K1, 79, 0);
-        vm.expectRevert(bytes("NotHolder"));
+        vm.expectRevert(bytes("NotPaid"));
         adapter.redeem(t);
         assertFalse(pool.spent(79));
     }
 
     function test_gas() public {
         uint256 g = gasleft();
-        _book(K1, 1);
-        emit log_named_uint("book (PraxisPool.book + intent, 1,152-byte memo in the event)", g - gasleft());
-        assertTrue(_bookAndDeposit(K2)); // the first insert, out of the way
-        praxis.deposit(K1, "", "", SIZE, "", new bytes32[](0), 0, 0);
+        bytes32 first = _payAndDeposit(K2, 1); // the first insert, out of the way
+        assertTrue(adapter.done(first));
+        bytes32 id = _payDirect(K1, SIZE, 1, 2);
         bytes memory memo = _memo(1);
         vm.prank(keeper);
         g = gasleft();
-        adapter.settle(K1, memo);
+        adapter.settle(id, INNER, alice, memo);
         emit log_named_uint("settle (approve + shield txBTC + intent)", g - gasleft());
     }
 

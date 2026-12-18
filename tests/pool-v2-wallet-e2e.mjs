@@ -1,7 +1,14 @@
 // Pool v2 wallet end to end on a real node, with real DEV-key proofs: anvil --hardfork prague, the contracts from forge's artifacts, and the
 // wallet modules the card uses (dapp/pool-v2/). Alice shields twice from her Ethereum account, sends Bob a private note through a relayer,
 // Bob withdraws part to an Ethereum address, Alice locks a note in SwapEscrow to Bob's adaptor point and Bob claims it (the claim note is
-// found by Bob's deposit numbers), and both wallets are then rebuilt from their roots alone and find the same balances.
+// found by Bob's deposit numbers), Alice crosses out 1,000,000 units to a BridgeGate through the relayer and 500,000 from her own account
+// (the destination is bound by the proof, so a swapped one reverts), a stranger mints 800,000 units back to her from a mock Bitcoin burn
+// (the SP1 verifier and the header relay are the test mocks: the Bitcoin side is NOT proved here), and both wallets are then rebuilt from
+// their roots alone and find the same balances.
+//
+// The development key and the verifier are a pair generated together. A checkout whose own key was not kept can run this with another
+// checkout's pair of the same circuit: POOL_V2_E2E_BUILD=<its dapp/circuits/pool-v2/build> POOL_V2_E2E_VERIFIER=<its
+// contracts/poolv2/out/TransactVerifierDEV.sol/TransactVerifierDEV.json>.
 //
 // The relayer is the production code (tests/pool-v2-anvil.mjs startRelay: the API on the Node harness and the sender's loop, sharing one
 // store); the page reaches the same API through the private route (here the wallet fetches it directly). tests/pool-v2-relay.test.mjs
@@ -10,17 +17,18 @@
 //   node tests/pool-v2-wallet-e2e.mjs
 import assert from 'node:assert/strict';
 import * as snarkjs from 'snarkjs';
-import { secp, keccak_256, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
+import { secp, keccak_256, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import { createPoolV2Wallet } from '../dapp/pool-v2/wallet.js';
 import { makeRelay } from '../dapp/pool-v2/relay.js';
 import { makeProver } from '../dapp/pool-v2/spend.js';
 import { escrowLockExit } from '../dapp/pool-v2/exits.js';
-import { selector, word, escrowTerms, topicOf } from '../dapp/pool-v2/abi.js';
+import { ASSET } from '../dapp/pool-v2/model.js';
+import { selector, word, escrowTerms, topicOf, exitData as exitDataOf, txCall, decodeTxCall } from '../dapp/pool-v2/abi.js';
 import { startPool, startRelay, missing, WASM, ZKEY, UNIT } from './pool-v2-anvil.mjs';
 
 if (missing().length) { console.log(`skip: ${missing().join(', ')} missing (see the header for the build steps)`); process.exit(0); }
-const ETH = 1n;
-const P = await startPool({ port: Number(process.env.PORT || 18547) });
+const ETH = ASSET.ETH;
+const P = await startPool({ port: Number(process.env.PORT || 18547), gate: true });
 const R = await startRelay(P);
 const { rpc, send, accounts, chainId, pool, escrow, deployBlock, balanceOf } = P;
 const relayer = R.relayer;
@@ -88,8 +96,8 @@ const s3 = await alice.exitTo({ router: escrow, fn: 'lock', asset: ETH, units: 2
 const r3 = await landed(s3);
 step('Alice locks 2,000,000 units in SwapEscrow to Bob\'s adaptor point', `proof + relay ${Date.now() - t0} ms, gas ${BigInt(r3.gasUsed)}`);
 const nf0 = s3.tx.nf[0];
-const claimData = '0x' + selector('claim(uint256,(uint256,uint64,address,uint64,uint256,bytes32,address,uint256,bytes32,address),uint256,bytes)')
-  + word(nf0) + escrowTerms(terms) + word(tSecret) + word(13 * 32) + word(0);
+const claimData = '0x' + selector('claim(uint256,(uint256,uint64,uint256,uint8,bytes32,uint64,uint256,bytes32,address,uint256,bytes32,address),uint256,bytes)')
+  + word(nf0) + escrowTerms(terms) + word(tSecret) + word(15 * 32) + word(0);
 const rc = await send(bobEoa, escrow, claimData);
 const claimed = rc.logs.find((l) => l.topics[0] === topicOf('Claimed(bytes32,uint256)'));
 assert.equal(BigInt(claimed.data), tSecret, 'the claim publishes t');
@@ -98,12 +106,89 @@ await alice.sync(); await bob.sync();
 assert.equal(alice.balance(ETH), 15_000_000n - 6_000_000n - s1.fee - 2_000_000n - s3.fee);
 assert.equal(bob.balance(ETH), 6_000_000n - 5_000_000n - s2.fee + 2_000_000n);
 
-// 5. Recovery from keys alone: new wallets from the same roots, no stored state
+// 5. Alice crosses out to the BridgeGate: an ordinary pool spend with the gate as recipient and caller, the Bitcoin destination bound by the proof
+const G = P.bridge.gate;
+const te = new TextEncoder();
+const keccakHex = (x) => '0x' + bytesToHex(keccak_256(typeof x === 'string' ? te.encode(x) : x));
+const view = (to, sig, ...args) => rpc('eth_call', [{ to, data: '0x' + selector(sig) + args.map(word).join('') }, 'latest']);
+const gateOwes = async (id) => BigInt(await view(G, 'escrowUnits(bytes32)', id));
+const crossOuts = async () => BigInt(await view(G, 'crossOutCount()'));
+const reverts = async (from, to, data) => { try { await send(from, to, data); } catch (e) { return /reverted/.test(e.message); } return false; };
+await send(aliceEoa, G, '0x' + selector('list(address)') + word(0));
+const bridgeId = await view(G, 'bridgeIdFor(address)', 0);
+assert.notEqual(BigInt(bridgeId), 0n);
+step('anyone lists ETH on the gate (open: no allowlist)', `bridge id ${bridgeId.slice(0, 12)}...`);
+const aliceBefore4 = alice.balance(ETH);
+const dest1 = keccakHex('e2e bitcoin destination 1');
+t0 = Date.now();
+const s4 = await alice.exitTo({ router: G, fn: 'crossOut', asset: ETH, units: 1_000_000n, exitData: exitDataOf.crossOut(dest1) });
+const r4 = await landed(s4);
+const rec = r4.logs.find((l) => l.address.toLowerCase() === G.toLowerCase() && l.topics[0] === topicOf('CrossOutRecorded(bytes32,bytes32,bytes32,uint64)'));
+assert.ok(rec, 'the gate recorded the cross-out');
+const claimId1 = keccakHex(hexToBytes('0001' + dest1.slice(2) + word(s4.tx.nf[0]) + bridgeId.slice(2)));
+assert.equal(rec.topics[1], claimId1, 'the claim id is keccak(chain 1, destination, the spend\'s first nullifier, bridge id)');
+assert.equal(rec.topics[2], bridgeId);
+assert.equal(BigInt(rec.data.slice(0, 66)), BigInt(dest1), 'the destination the proof bound');
+assert.equal(BigInt('0x' + rec.data.slice(66)), 1_000_000n);
+assert.equal(await balanceOf(G), 1_000_000n * UNIT, 'the exit is held by the gate');
+assert.equal(await gateOwes(bridgeId), 1_000_000n);
+assert.equal(await crossOuts(), 1n);
+assert.equal(BigInt(await view(G, 'crossOutCommitment(bytes32)', claimId1)), BigInt(dest1));
+await alice.sync();
+assert.equal(alice.balance(ETH), aliceBefore4 - 1_000_000n - s4.fee);
+step('Alice crosses 1,000,000 units out to the gate through the relayer', `proof + relay ${Date.now() - t0} ms, gas ${BigInt(r4.gasUsed)}, fee ${s4.fee} units`);
+
+// from her own account (no relayer): a swapped destination or the wrong contract reverts, the genuine call lands
+const dest2 = keccakHex('e2e bitcoin destination 2');
+const aliceBefore5 = alice.balance(ETH);
+const s5 = await alice.exitTo({ router: G, fn: 'crossOut', asset: ETH, units: 500_000n, exitData: exitDataOf.crossOut(dest2), self: { from: aliceEoa } });
+assert.equal(s5.call.to, G);
+const parsed = decodeTxCall(s5.call.data);
+assert.equal(parsed.fn, 'crossOut');
+assert.ok(await reverts(aliceEoa, G, txCall('crossOut', { ...parsed.tx, exitData: exitDataOf.crossOut(keccakHex('attacker destination')) })), 'a swapped destination fails the proof');
+assert.ok(await reverts(aliceEoa, P.pool, txCall('transact', parsed.tx)), 'the pool refuses a spend that names the gate as caller from anyone else');
+assert.equal(await crossOuts(), 1n, 'the refused calls recorded nothing');
+const r5 = await send(aliceEoa, s5.call.to, s5.call.data);
+assert.equal(await crossOuts(), 2n);
+assert.equal(await gateOwes(bridgeId), 1_500_000n);
+assert.equal(await balanceOf(G), 1_500_000n * UNIT);
+await alice.sync();
+assert.equal(alice.balance(ETH), aliceBefore5 - 500_000n, 'no fee when she sends it herself');
+step('Alice crosses 500,000 units out from her own account; a swapped destination and the wrong contract revert', `gas ${BigInt(r5.gasUsed)}`);
+
+// 5b. Bitcoin side (MOCK): attest a reflection that folded both cross-outs, then a stranger submits a burn's mint; Alice's wallet finds the note
+const chainBinding = keccakHex(hexToBytes(word(chainId) + G.slice(2).toLowerCase()));
+const tipHash = await view(P.bridge.headers, 'at(uint256)', 10);
+const poolRoot = keccakHex('e2e bitcoin pool root'), burnRoot = keccakHex('e2e burn root');
+const pad = (h) => h.padEnd(Math.ceil(h.length / 64) * 64, '0');
+const bytesArg = (h) => word(h.length / 2) + pad(h);
+const reflection = [chainBinding, P.bridge.digest, keccakHex('e2e digest 1'), P.bridge.anchor, tipHash, 800_010n, poolRoot, burnRoot, 2n].map((x) => word(x)).join('');
+const attest = '0x' + selector('attestReflection(bytes,bytes)') + word(64) + word(64 + 32 + reflection.length / 2) + bytesArg(reflection) + bytesArg('');
+await send(bobEoa, G, attest);
+assert.equal(await view(G, 'knownReflectionDigest()'), keccakHex('e2e digest 1'));
+const mintTo = alice.reserveInner();
+const burn1 = keccakHex('e2e bitcoin burn 1');
+const mintPV = (units, fee, burnId = burn1) => word(32) + [1n, chainBinding, burnRoot, poolRoot, 160n].map(word).join('')
+  + word(1) + [bridgeId, burnId, units, fee, mintTo.inner].map(word).join('');
+const mintCall = (pv) => '0x' + selector('bridgeMint(bytes,bytes,bytes[])') + word(96) + word(96 + 32 + pv.length / 2) + word(96 + 32 + pv.length / 2 + 32)
+  + bytesArg(pv) + bytesArg('') + word(1) + word(32) + word(0);
+assert.ok(await reverts(bobEoa, G, mintCall(mintPV(1_600_000n, 0n, keccakHex('e2e bitcoin burn 2')))), 'a mint past the 1,500,000 units the gate holds is refused');
+await alice.sync();
+const aliceBefore6 = alice.balance(ETH), bobWeiBefore = await balanceOf(bobEoa);
+const rm = await send(bobEoa, G, mintCall(mintPV(800_000n, 50_000n)));
+await alice.sync();
+assert.equal(alice.balance(ETH), aliceBefore6 + 800_000n, 'Alice\'s wallet finds the minted note by its deposit number');
+assert.equal(await balanceOf(bobEoa), bobWeiBefore + 50_000n * UNIT - BigInt(rm.gasUsed) * BigInt(rm.effectiveGasPrice), 'the submitter is paid the fee the burner fixed');
+assert.equal(await gateOwes(bridgeId), 1_500_000n - 850_000n);
+assert.ok(await reverts(bobEoa, G, mintCall(mintPV(800_000n, 50_000n))), 'a burn mints once');
+step('a stranger mints 800,000 units from a (mock) Bitcoin burn into Alice\'s private balance, once', `gas ${BigInt(rm.gasUsed)}`);
+
+// 6. Recovery from keys alone: new wallets from the same roots, no stored state
 const alice2 = make(rootA), bob2 = make(rootB);
 await alice2.sync(); await bob2.sync();
 assert.equal(alice2.balance(ETH), alice.balance(ETH));
 assert.equal(bob2.balance(ETH), bob.balance(ETH));
-assert.equal(alice2.nextDeposit(), 2, 'the scan finds every deposit number used on chain (her reserved refund number 2 never was)');
+assert.equal(alice2.nextDeposit(), 4, 'the scan finds every deposit number used on chain (her reserved refund number 2 never was; the mint took 3)');
 assert.equal(bob2.nextDeposit(), bob.nextDeposit(), 'the claim note took Bob\'s deposit number 0');
 assert.equal(bob2.notes(ETH).length, bob.notes(ETH).length);
 step('Alice and Bob rebuilt from their roots alone find the same notes', `Alice ${alice2.balance(ETH)} units, Bob ${bob2.balance(ETH)} units`);

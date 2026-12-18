@@ -1,0 +1,12 @@
+{
+  "status": "pass",
+  "vectors": 3767,
+  "zero_residue_vectors": 1009,
+  "mismatches": 0,
+  "compared": "28 value limbs, 3 canonical carries, 4 field residues, 1 integer-balance predicate",
+  "source": "contracts/starfish/fv/s1/balance.rs",
+  "source_sha256": "78811c1ec306ea339c32cb58684016c4aedb6d17630d78a77c0f971dc5be7d37",
+  "corpus_sha256": "11960b67a3237b126161fec1f230521239c8364ec47044e61817197103451b03",
+  "output_sha256": "62523d1382efb7b04e1796e238588ed8d58802ba2b8802c80a70b45cc8998893",
+  "scope": "Rust S1 transcription vs Lean model; not SpendAir::eval equivalence"
+}

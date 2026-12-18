@@ -1,0 +1,1016 @@
+{
+  "source_commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
+  "source_sha256": {
+    "crates/pcs/src/whir/zk.rs": "759cb61f4b61fc840fbdb82ffe87e9fb7ab32c7a137f54cd2db071e6dd8b776f",
+    "crates/pcs/src/zk_mask.rs": "eec3fb8b98796928a427adcaa296fa53400e44dc4aee8221e8e04f3b0c4d5023",
+    "crates/pcs/src/whir/sumcheck.rs": "f61cf8409dc8d80fde58eec06b689ae3302b4dda867f2ffbe4d56f2f15cb5ed9"
+  },
+  "source_fragments": 11,
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "harness_sha256": "68446eaf7d79afaeeeeb6bbac9829337dec0d3a9cceb5aa6816bfc3e24e88781",
+  "stages": [
+    [
+      0,
+      16,
+      48,
+      131072,
+      1034,
+      0,
+      23,
+      47,
+      132154
+    ],
+    [
+      1,
+      16,
+      30,
+      8192,
+      70,
+      1082,
+      22,
+      29,
+      8292
+    ],
+    [
+      2,
+      16,
+      24,
+      512,
+      9,
+      100,
+      20,
+      23,
+      545
+    ],
+    [
+      3,
+      16,
+      22,
+      32,
+      5,
+      33,
+      18,
+      21,
+      59
+    ]
+  ],
+  "actual_fold_lengths": [
+    [
+      0,
+      1,
+      1057232
+    ],
+    [
+      0,
+      2,
+      528616
+    ],
+    [
+      0,
+      3,
+      264308
+    ],
+    [
+      0,
+      4,
+      132154
+    ],
+    [
+      1,
+      1,
+      66336
+    ],
+    [
+      1,
+      2,
+      33168
+    ],
+    [
+      1,
+      3,
+      16584
+    ],
+    [
+      1,
+      4,
+      8292
+    ],
+    [
+      2,
+      1,
+      4360
+    ],
+    [
+      2,
+      2,
+      2180
+    ],
+    [
+      2,
+      3,
+      1090
+    ],
+    [
+      2,
+      4,
+      545
+    ],
+    [
+      3,
+      1,
+      472
+    ],
+    [
+      3,
+      2,
+      236
+    ],
+    [
+      3,
+      3,
+      118
+    ],
+    [
+      3,
+      4,
+      59
+    ]
+  ],
+  "main_folder_alignment": {
+    "path": "crates/pcs/src/whir/sumcheck.rs",
+    "function_sha256": "a5e8e3d23b7ba541e506723b1dc004f6da5dda0ea03e0961ce3f9bd41354dd78",
+    "checked_snippets": [
+      "let half = self.f_vec.len() / 2;",
+      "self.f_vec[i] = self.f_vec[2 * i] + r * (self.f_vec[2 * i + 1] - self.f_vec[2 * i]);",
+      "self.f_vec.truncate(half);"
+    ],
+    "scope": "Locked source review of the actual folder; this generic field/challenger function is not executed by the adapter."
+  },
+  "rows": [
+    {
+      "stage": 0,
+      "K": 132154,
+      "n": 8388608,
+      "D": 132153,
+      "radius": 1,
+      "m": 3,
+      "A": 1579337,
+      "B": 27,
+      "H": 259,
+      "list_bound": 8,
+      "error_numerator": 30278000725327211,
+      "error_denominator": 1447184,
+      "raw_bits": "120.6591209047185648077861457110742962470493486319894831596262584302291292891728188263285091121731928"
+    },
+    {
+      "stage": 1,
+      "K": 8292,
+      "n": 4194304,
+      "D": 8291,
+      "radius": 1,
+      "m": 3,
+      "A": 279721,
+      "B": 78,
+      "H": 2065,
+      "list_bound": 26,
+      "error_numerator": 11152287954164802,
+      "error_denominator": 135715,
+      "raw_bits": "118.6854548605269287769547952542603009326354883937180913711986193575533243857526274408612450769156042"
+    },
+    {
+      "stage": 2,
+      "K": 545,
+      "n": 1048576,
+      "D": 544,
+      "radius": 1,
+      "m": 3,
+      "A": 35826,
+      "B": 153,
+      "H": 7870,
+      "list_bound": 51,
+      "error_numerator": 1370127566316254,
+      "error_denominator": 17641,
+      "raw_bits": "118.7668365153143669973210883298957910243697215357422251129578679178083541348926110322829831675014157"
+    },
+    {
+      "stage": 3,
+      "K": 59,
+      "n": 262144,
+      "D": 58,
+      "radius": 1,
+      "m": 3,
+      "A": 5849,
+      "B": 235,
+      "H": 18455,
+      "list_bound": 79,
+      "error_numerator": 262425828026707,
+      "error_denominator": 5791,
+      "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
+    }
+  ],
+  "folds": [
+    {
+      "stage": 0,
+      "step": 1,
+      "remaining_width": 8,
+      "source": {
+        "K": 1057232,
+        "n": 67108864,
+        "D": 1057231,
+        "radius": 1,
+        "m": 3,
+        "A": 12634736,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 1937809695956956664,
+        "error_denominator": 11577505,
+        "raw_bits": "117.6591118768170987795159486372551034125220223907936898779434977331956102292914987514742727549218471"
+      },
+      "row": {
+        "K": 132154,
+        "n": 8388608,
+        "D": 132153,
+        "radius": 1,
+        "m": 3,
+        "A": 1579337,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 30278000725327211,
+        "error_denominator": 1447184,
+        "raw_bits": "120.6591209047185648077861457110742962470493486319894831596262584302291292891728188263285091121731928"
+      },
+      "exact_dominance_left": 350543704787479411988555,
+      "exact_dominance_right": 2804367187033772372834176,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 0,
+      "step": 2,
+      "remaining_width": 4,
+      "source": {
+        "K": 528616,
+        "n": 33554432,
+        "D": 528615,
+        "radius": 1,
+        "m": 3,
+        "A": 6317365,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 44041072138312593,
+        "error_denominator": 526250,
+        "raw_bits": "118.6591131312861663149898310080138674030897023341033760641547335250568785542042785374731443585582927"
+      },
+      "row": {
+        "K": 132154,
+        "n": 8388608,
+        "D": 132153,
+        "radius": 1,
+        "m": 3,
+        "A": 1579337,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 30278000725327211,
+        "error_denominator": 1447184,
+        "raw_bits": "120.6591209047185648077861457110742962470493486319894831596262584302291292891728188263285091121731928"
+      },
+      "exact_dominance_left": 15933797881703444788750,
+      "exact_dominance_right": 63735534941411771588112,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 0,
+      "step": 3,
+      "remaining_width": 2,
+      "source": {
+        "K": 264308,
+        "n": 16777216,
+        "D": 264307,
+        "radius": 1,
+        "m": 3,
+        "A": 3158680,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 13456959263261036,
+        "error_denominator": 321597,
+        "raw_bits": "119.6591158867998825982313221378946105094515907647899169170002547877045728722015258267971660966103563"
+      },
+      "row": {
+        "K": 132154,
+        "n": 8388608,
+        "D": 132153,
+        "radius": 1,
+        "m": 3,
+        "A": 1579337,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 30278000725327211,
+        "error_denominator": 1447184,
+        "raw_bits": "120.6591209047185648077861457110742962470493486319894831596262584302291292891728188263285091121731928"
+      },
+      "exact_dominance_left": 9737314199263055075967,
+      "exact_dominance_right": 19474696134443159122624,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 0,
+      "step": 4,
+      "remaining_width": 1,
+      "source": {
+        "K": 132154,
+        "n": 8388608,
+        "D": 132153,
+        "radius": 1,
+        "m": 3,
+        "A": 1579337,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 30278000725327211,
+        "error_denominator": 1447184,
+        "raw_bits": "120.6591209047185648077861457110742962470493486319894831596262584302291292891728188263285091121731928"
+      },
+      "row": {
+        "K": 132154,
+        "n": 8388608,
+        "D": 132153,
+        "radius": 1,
+        "m": 3,
+        "A": 1579337,
+        "B": 27,
+        "H": 259,
+        "list_bound": 8,
+        "error_numerator": 30278000725327211,
+        "error_denominator": 1447184,
+        "raw_bits": "120.6591209047185648077861457110742962470493486319894831596262584302291292891728188263285091121731928"
+      },
+      "exact_dominance_left": 43817838201681934523824,
+      "exact_dominance_right": 43817838201681934523824,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 1,
+      "step": 1,
+      "remaining_width": 8,
+      "source": {
+        "K": 66336,
+        "n": 33554432,
+        "D": 66335,
+        "radius": 1,
+        "m": 3,
+        "A": 2237885,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 237952095390722066,
+        "error_denominator": 361925,
+        "raw_bits": "115.6853059051990956690592871016548653624621086742281025009444246854418460596803156237271446448624247"
+      },
+      "row": {
+        "K": 8292,
+        "n": 4194304,
+        "D": 8291,
+        "radius": 1,
+        "m": 3,
+        "A": 279721,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 11152287954164802,
+        "error_denominator": 135715,
+        "raw_bits": "118.6854548605269287769547952542603009326354883937180913711986193575533243857526274408612450769156042"
+      },
+      "exact_dominance_left": 4036291817811095963850,
+      "exact_dominance_right": 32293668625951845187190,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 1,
+      "step": 2,
+      "remaining_width": 4,
+      "source": {
+        "K": 33168,
+        "n": 16777216,
+        "D": 33167,
+        "radius": 1,
+        "m": 3,
+        "A": 1118934,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 356920295972328781,
+        "error_denominator": 1085767,
+        "raw_bits": "116.6853269935651434830528205821868412272408943286447054159371226452554298181227218511071029940978444"
+      },
+      "row": {
+        "K": 8292,
+        "n": 4194304,
+        "D": 8291,
+        "radius": 1,
+        "m": 3,
+        "A": 279721,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 11152287954164802,
+        "error_denominator": 135715,
+        "raw_bits": "118.6854548605269287769547952542603009326354883937180913711986193575533243857526274408612450769156042"
+      },
+      "exact_dominance_left": 12108786235129654573134,
+      "exact_dominance_right": 48439437967884600513415,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 1,
+      "step": 3,
+      "remaining_width": 2,
+      "source": {
+        "K": 16584,
+        "n": 8388608,
+        "D": 16583,
+        "radius": 1,
+        "m": 3,
+        "A": 559459,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 44613075380296925,
+        "error_denominator": 271438,
+        "raw_bits": "117.6853704956618454058756316670817415414086121453248321044932855739787518543752630122375714788770802"
+      },
+      "row": {
+        "K": 8292,
+        "n": 4194304,
+        "D": 8291,
+        "radius": 1,
+        "m": 3,
+        "A": 279721,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 11152287954164802,
+        "error_denominator": 135715,
+        "raw_bits": "118.6854548605269287769547952542603009326354883937180913711986193575533243857526274408612450769156042"
+      },
+      "exact_dominance_left": 3027154737702585525276,
+      "exact_dominance_right": 6054663525236997176375,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 1,
+      "step": 4,
+      "remaining_width": 1,
+      "source": {
+        "K": 8292,
+        "n": 4194304,
+        "D": 8291,
+        "radius": 1,
+        "m": 3,
+        "A": 279721,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 11152287954164802,
+        "error_denominator": 135715,
+        "raw_bits": "118.6854548605269287769547952542603009326354883937180913711986193575533243857526274408612450769156042"
+      },
+      "row": {
+        "K": 8292,
+        "n": 4194304,
+        "D": 8291,
+        "radius": 1,
+        "m": 3,
+        "A": 279721,
+        "B": 78,
+        "H": 2065,
+        "list_bound": 26,
+        "error_numerator": 11152287954164802,
+        "error_denominator": 135715,
+        "raw_bits": "118.6854548605269287769547952542603009326354883937180913711986193575533243857526274408612450769156042"
+      },
+      "exact_dominance_left": 1513532759699476103430,
+      "exact_dominance_right": 1513532759699476103430,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 2,
+      "step": 1,
+      "remaining_width": 8,
+      "source": {
+        "K": 4360,
+        "n": 8388608,
+        "D": 4359,
+        "radius": 1,
+        "m": 3,
+        "A": 286834,
+        "B": 153,
+        "H": 7858,
+        "list_bound": 51,
+        "error_numerator": 175526383782932334,
+        "error_denominator": 282475,
+        "raw_bits": "115.7667215866398297362399761241081327100717443992050292538552451711521337793221473298564612867841527"
+      },
+      "row": {
+        "K": 545,
+        "n": 1048576,
+        "D": 544,
+        "radius": 1,
+        "m": 3,
+        "A": 35826,
+        "B": 153,
+        "H": 7870,
+        "list_bound": 51,
+        "error_numerator": 1370127566316254,
+        "error_denominator": 17641,
+        "raw_bits": "118.7668365153143669973210883298957910243697215357422251129578679178083541348926110322829831675014157"
+      },
+      "exact_dominance_left": 387026784295183848650,
+      "exact_dominance_right": 3096460936314709304094,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 2,
+      "step": 2,
+      "remaining_width": 4,
+      "source": {
+        "K": 2180,
+        "n": 4194304,
+        "D": 2179,
+        "radius": 1,
+        "m": 3,
+        "A": 143401,
+        "B": 153,
+        "H": 7859,
+        "list_bound": 51,
+        "error_numerator": 14624092435586005,
+        "error_denominator": 47074,
+        "raw_bits": "116.7668696518901348766140350297338465508113788957541897587230650431090079642121985405049004746319894"
+      },
+      "row": {
+        "K": 545,
+        "n": 1048576,
+        "D": 544,
+        "radius": 1,
+        "m": 3,
+        "A": 35826,
+        "B": 153,
+        "H": 7870,
+        "list_bound": 51,
+        "error_numerator": 1370127566316254,
+        "error_denominator": 17641,
+        "raw_bits": "118.7668365153143669973210883298957910243697215357422251129578679178083541348926110322829831675014157"
+      },
+      "exact_dominance_left": 64497385056771340796,
+      "exact_dominance_right": 257983614656172714205,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 2,
+      "step": 3,
+      "remaining_width": 2,
+      "source": {
+        "K": 1090,
+        "n": 2097152,
+        "D": 1089,
+        "radius": 1,
+        "m": 3,
+        "A": 71684,
+        "B": 153,
+        "H": 7863,
+        "list_bound": 51,
+        "error_numerator": 10966190530719603,
+        "error_denominator": 70595,
+        "raw_bits": "117.7667898597149788275476810486250937517332133127871333538167921444177776291014853166472241544091954"
+      },
+      "row": {
+        "K": 545,
+        "n": 1048576,
+        "D": 544,
+        "radius": 1,
+        "m": 3,
+        "A": 35826,
+        "B": 153,
+        "H": 7870,
+        "list_bound": 51,
+        "error_numerator": 1370127566316254,
+        "error_denominator": 17641,
+        "raw_bits": "118.7668365153143669973210883298957910243697215357422251129578679178083541348926110322829831675014157"
+      },
+      "exact_dominance_left": 96724155544095951130,
+      "exact_dominance_right": 193454567152424516523,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 2,
+      "step": 4,
+      "remaining_width": 1,
+      "source": {
+        "K": 545,
+        "n": 1048576,
+        "D": 544,
+        "radius": 1,
+        "m": 3,
+        "A": 35826,
+        "B": 153,
+        "H": 7870,
+        "list_bound": 51,
+        "error_numerator": 1370127566316254,
+        "error_denominator": 17641,
+        "raw_bits": "118.7668365153143669973210883298957910243697215357422251129578679178083541348926110322829831675014157"
+      },
+      "row": {
+        "K": 545,
+        "n": 1048576,
+        "D": 544,
+        "radius": 1,
+        "m": 3,
+        "A": 35826,
+        "B": 153,
+        "H": 7870,
+        "list_bound": 51,
+        "error_numerator": 1370127566316254,
+        "error_denominator": 17641,
+        "raw_bits": "118.7668365153143669973210883298957910243697215357422251129578679178083541348926110322829831675014157"
+      },
+      "exact_dominance_left": 24170420397385036814,
+      "exact_dominance_right": 24170420397385036814,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 3,
+      "step": 1,
+      "remaining_width": 8,
+      "source": {
+        "K": 472,
+        "n": 2097152,
+        "D": 471,
+        "radius": 1,
+        "m": 3,
+        "A": 47143,
+        "B": 233,
+        "H": 18181,
+        "list_bound": 79,
+        "error_numerator": 16703105284051223,
+        "error_denominator": 46672,
+        "raw_bits": "116.5627272500355234332285524543611288168013245137896949853767555003271459041487982416935346227822672"
+      },
+      "row": {
+        "K": 59,
+        "n": 262144,
+        "D": 58,
+        "radius": 1,
+        "m": 3,
+        "A": 5849,
+        "B": 235,
+        "H": 18455,
+        "list_bound": 79,
+        "error_numerator": 262425828026707,
+        "error_denominator": 5791,
+        "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
+      },
+      "exact_dominance_left": 12247938245662469104,
+      "exact_dominance_right": 96727682699940632393,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 3,
+      "step": 2,
+      "remaining_width": 4,
+      "source": {
+        "K": 236,
+        "n": 1048576,
+        "D": 235,
+        "radius": 1,
+        "m": 3,
+        "A": 23547,
+        "B": 233,
+        "H": 18219,
+        "list_bound": 79,
+        "error_numerator": 4171274565734951,
+        "error_denominator": 23312,
+        "raw_bits": "117.5627988981565660135207897653030595098936235436164586079587167753139281672622117315524719331369435"
+      },
+      "row": {
+        "K": 59,
+        "n": 262144,
+        "D": 58,
+        "radius": 1,
+        "m": 3,
+        "A": 5849,
+        "B": 235,
+        "H": 18455,
+        "list_bound": 79,
+        "error_numerator": 262425828026707,
+        "error_denominator": 5791,
+        "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
+      },
+      "exact_dominance_left": 6117670902958593584,
+      "exact_dominance_right": 24155851010171101241,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 3,
+      "step": 3,
+      "remaining_width": 2,
+      "source": {
+        "K": 118,
+        "n": 524288,
+        "D": 117,
+        "radius": 1,
+        "m": 3,
+        "A": 11749,
+        "B": 234,
+        "H": 18297,
+        "list_bound": 79,
+        "error_numerator": 522557838445785,
+        "error_denominator": 5816,
+        "raw_bits": "118.5566509344089361592373152622512482450022877811458471384295796573442351894350710118169778624959357"
+      },
+      "row": {
+        "K": 59,
+        "n": 262144,
+        "D": 58,
+        "radius": 1,
+        "m": 3,
+        "A": 5849,
+        "B": 235,
+        "H": 18455,
+        "list_bound": 79,
+        "error_numerator": 262425828026707,
+        "error_denominator": 5791,
+        "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
+      },
+      "exact_dominance_left": 1526268615803327912,
+      "exact_dominance_right": 3026132442439540935,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    },
+    {
+      "stage": 3,
+      "step": 4,
+      "remaining_width": 1,
+      "source": {
+        "K": 59,
+        "n": 262144,
+        "D": 58,
+        "radius": 1,
+        "m": 3,
+        "A": 5849,
+        "B": 235,
+        "H": 18455,
+        "list_bound": 79,
+        "error_numerator": 262425828026707,
+        "error_denominator": 5791,
+        "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
+      },
+      "row": {
+        "K": 59,
+        "n": 262144,
+        "D": 58,
+        "radius": 1,
+        "m": 3,
+        "A": 5849,
+        "B": 235,
+        "H": 18455,
+        "list_bound": 79,
+        "error_numerator": 262425828026707,
+        "error_denominator": 5791,
+        "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
+      },
+      "exact_dominance_left": 1519707970102660237,
+      "exact_dominance_right": 1519707970102660237,
+      "source_dominates_direct_row": true,
+      "source_exceptional_dominates_row": true,
+      "list_bounds_equal": true,
+      "thresholds_compatible": true
+    }
+  ],
+  "final_mix": {
+    "source": {
+      "K": 58,
+      "n": 262144,
+      "D": 57,
+      "radius": 1,
+      "m": 3,
+      "A": 5799,
+      "B": 237,
+      "H": 18779,
+      "list_bound": 80,
+      "error_numerator": 88225064406373,
+      "error_denominator": 1914,
+      "raw_bits": "119.5195447399899184253398441352203091216315748085578620463002331199978860920764540979057459145591627"
+    },
+    "true_geometry": {
+      "K": 59,
+      "n": 262144,
+      "D": 58,
+      "radius": 1,
+      "m": 3,
+      "A": 5849,
+      "B": 235,
+      "H": 18455,
+      "list_bound": 79,
+      "error_numerator": 262425828026707,
+      "error_denominator": 5791,
+      "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
+    },
+    "dominance_left": 502283034843117198,
+    "dominance_right": 510911347977306043,
+    "source_is_conservative": true
+  },
+  "narrow_query": {
+    "K_numerator": 545,
+    "K_denominator": 1,
+    "n": 1048576,
+    "queries": 23,
+    "raw_bits": "112.0095696572740877035492826193345103321113272843053495517937733760275491497666824040096629284648388",
+    "integer_floor": 112,
+    "at_least_112": true,
+    "squared_probability_numerator": "7668267765901395604079571297751637687401520417907704775526289010473978519439697265625",
+    "squared_probability_denominator": "209496998905353079680844140596966345741865090946756146526930647558152562969899171512529285908857866057656747784163844544589904418936665155413025765720064"
+  },
+  "integer_power_bracket": {
+    "scale": 10000,
+    "lower_units": 1120095,
+    "upper_units": 1120096
+  },
+  "query_minimality": {
+    "fixed_geometry_counts_below_23_fail": true,
+    "seed_coupled_counts_below_23_fail": true,
+    "seed_coefficient_rule": "K(q)=q+522"
+  },
+  "actual_rust_query": {
+    "log_inv_rate": "10.90988758033571138",
+    "bits_per_query": "4.86998128944669961",
+    "raw_bits": "112.00956965727408488",
+    "recovered_K": "545.00000000000000000"
+  },
+  "sensitivities": {
+    "one_less_coefficient": {
+      "K_numerator": 544,
+      "K_denominator": 1,
+      "n": 1048576,
+      "queries": 23,
+      "raw_bits": "112.0400398090345046316422451648805702273946948761074976960616847051077309066848592765681028306816013",
+      "integer_floor": 112,
+      "at_least_112": true,
+      "squared_probability_numerator": "7351101345465473107970280745048614433534712192959535912733351544796405617932984385536",
+      "squared_probability_denominator": "209496998905353079680844140596966345741865090946756146526930647558152562969899171512529285908857866057656747784163844544589904418936665155413025765720064"
+    },
+    "one_extra_coefficient": {
+      "K_numerator": 546,
+      "K_denominator": 1,
+      "n": 1048576,
+      "queries": 23,
+      "raw_bits": "111.9791553628351046597000137616822867116875781154018546522953480443305867328996192965610920266352503",
+      "integer_floor": 111,
+      "at_least_112": false,
+      "squared_probability_numerator": "7998499082304240546145077788580826031325786573503142021792202516728166347953871519744",
+      "squared_probability_denominator": "209496998905353079680844140596966345741865090946756146526930647558152562969899171512529285908857866057656747784163844544589904418936665155413025765720064"
+    },
+    "one_less_query": {
+      "K_numerator": 545,
+      "K_denominator": 1,
+      "n": 1048576,
+      "queries": 22,
+      "raw_bits": "107.1395883678273882381775746793634446654977913154225082669331745335915687519507396907918514967924545",
+      "integer_floor": 107,
+      "at_least_112": false,
+      "squared_probability_numerator": "1563357342691416025296548684556908804770952174904730841085889706518650054931640625",
+      "squared_probability_denominator": "49947976805055875702105555676690660891977570282639538413746511354005947821116249921924897649015871538557230897942505966327167610868612564900642816"
+    },
+    "one_less_query_and_seed": {
+      "K_numerator": 544,
+      "K_denominator": 1,
+      "n": 1048576,
+      "queries": 22,
+      "raw_bits": "107.1687337303808305172230171142335889131601429249723891005807418918421773890029088732390548815215317",
+      "integer_floor": 107,
+      "at_least_112": false,
+      "squared_probability_numerator": "1501450438207817219765171720802413078744835006731931354724949253430638402355593216",
+      "squared_probability_denominator": "49947976805055875702105555676690660891977570282639538413746511354005947821116249921924897649015871538557230897942505966327167610868612564900642816"
+    },
+    "extra_query_and_seed": {
+      "K_numerator": 546,
+      "K_denominator": 1,
+      "n": 1048576,
+      "queries": 24,
+      "raw_bits": "116.8478142916540222536000143600162991774131249899845439850038414375623513734604723094550525495324351",
+      "integer_floor": 116,
+      "at_least_112": true,
+      "squared_probability_numerator": "39304624490443038043756912253086179117934915222194439895086883167202209433845324648022016",
+      "squared_probability_denominator": "878694100496718043517683302282418331810487718418343092402491322775749527474899974671687634004666183037093927858109549828751614463963730408009475621262727315456"
+    },
+    "one_less_domain_point": {
+      "K_numerator": 545,
+      "K_denominator": 1,
+      "n": 1048575,
+      "queries": 23,
+      "raw_bits": "112.0095538348626636102563938173693191816184206896300738300434485425763539980488168244693204153451319",
+      "integer_floor": 112,
+      "at_least_112": true,
+      "squared_probability_numerator": "7668267765901395604079571297751637687401520417907704775526289010473978519439697265625",
+      "squared_probability_denominator": "209492403739692404601030994725970095421088837171930803559322424293247413963743574039098076608036700478088070000000000000000000000000000000000000000000000"
+    },
+    "one_more_domain_point": {
+      "K_numerator": 545,
+      "K_denominator": 1,
+      "n": 1048577,
+      "queries": 23,
+      "raw_bits": "112.0095854796704223766385947711577694748310235538923602591613836304384220238505143288482335248037527",
+      "integer_floor": 112,
+      "at_least_112": true,
+      "squared_probability_numerator": "7668267765901395604079571297751637687401520417907704775526289010473978519439697265625",
+      "squared_probability_denominator": "209501594167425178497850557030052334914159890647131337287807095281073371677028887111651012213873268626572678565576856883230552972819253283992193898381312"
+    },
+    "quarter_coefficient_upper_rate": {
+      "K_numerator": 2181,
+      "K_denominator": 4,
+      "n": 1048576,
+      "queries": 23,
+      "raw_bits": "112.0019608550447766543782639342689272678628881106855189953794517080527934411022889957896991704315995",
+      "integer_floor": 112,
+      "at_least_112": true,
+      "squared_probability_numerator": "545328286540747906576167596807997983169091862539724214924426493694932971435553443483727992598902789",
+      "squared_probability_denominator": "14742040721959145907193572581985425355144223517251720423344555860334469384344331453461432520225229560708860839963921269139728846210643721220943102544658968920505450496"
+    }
+  },
+  "integer_agreement_sensitivity": [
+    {
+      "agreement": 35826,
+      "raw_bits": "112.0394548557678390422368204919456680745135825767138850287066397044592567838402981295514246132642446",
+      "at_least_112": true
+    },
+    {
+      "agreement": 35859,
+      "raw_bits": "112.0089043748196404148114872001983588638050666630187035782228426577190666914410570476620161280145539",
+      "at_least_112": true
+    },
+    {
+      "agreement": 35860,
+      "raw_bits": "112.0079790416180453974303406957381355882886926355018179804470942751636744580558456047361398991993173",
+      "at_least_112": true
+    },
+    {
+      "agreement": 35868,
+      "raw_bits": "112.0005773048172345253727645678755871751266911537322104156623964710582955323292632206597017927824534",
+      "at_least_112": true
+    },
+    {
+      "agreement": 35869,
+      "raw_bits": "111.9996522037970470225000741148406542253551043914023136448819867949889494142160015787801202166876959",
+      "at_least_112": false
+    }
+  ],
+  "critical_effective_K_numerical": "545.3144457747797348520759776289017122056870037902592278205693524009022720735714912231680298780739612",
+  "scope": "Source-directed dimension and exact arithmetic evidence; callback adapter is i128, not EF. Cor6.6/6.7, actual probability distribution and machine/IEEE semantics remain external. No source off-by-one defect inferred from sensitivity."
+}
