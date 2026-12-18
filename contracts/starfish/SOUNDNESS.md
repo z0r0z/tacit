@@ -30,8 +30,9 @@ degree-5 extension. See `docs/QUANTUM-STATUS.md`.
 
 - **Spends:** hash-based proofs. Owner keys and nullifiers are hashes of the wallet's secrets. The owner key is
   `compress(bind_hash, nk)`: the exodus's `bind` reveals the bind key and the nullifier key, never the spend key, so a revealed bind
-  spends nothing (`a_revealed_bind_key_spends_nothing` in `spend` and `wallet`). It does let anyone derive that seed's nullifiers on
-  every deployment, which links its spends; a wallet that used the exodus moves to a new seed.
+  spends nothing (`a_revealed_bind_key_spends_nothing` in `spend` and `wallet`). It does let anyone derive the nullifiers of that
+  wallet's notes on that deployment, which links its spends there. Keys are per deployment (`Keys::for_chain` in `wallet/src/keys.rs`), so a
+  `bind` reveals no key of any other deployment (`keys_revealed_on_one_deployment_bind_nothing_on_another` in `wallet`).
 - **Memos:** ML-KEM-768 together with a classical key; reading one takes breaking both.
 - **Blocks:** the Ziren leg is hash-based, with no known quantum attack and no proven quantum level; the SP1 leg is not post-quantum.
   With both required, a quantum computer alone cannot forge a block. The post-quantum statement covers the Ziren leg only and assumes
