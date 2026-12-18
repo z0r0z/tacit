@@ -6,6 +6,7 @@ import { formatUnits as fmtUnits } from './confidential-payout.js';
 import { makeConfidentialInvoice } from './confidential-invoice.js';
 import { makeConfidentialNames, makeMainnetCall, NameError } from './confidential-names.js';
 import { payoutPanelHtml, wirePayout } from './confidential-payout-panel.js';
+import { openedSendLink, dropOpenedSendLink, applySendLink } from './confidential-send-link.js';
 import { makeStealthSendStore } from './confidential-secret-store.js';
 import { scanHealthHtml, lockScanHealthHtml, inboundSummaryHtml, pendingWrapRowsHtml, notifyPendingWrapsOnce } from './confidential-scan-health.js';
 
@@ -931,6 +932,7 @@ export async function renderSendTab(wallet, helpers = {}) {
     }
     wireSend(wallet, ux, notes || [], helpers);
     wirePayout({ ux, wallet, scan: { notes: notes || [], poolStats, diag }, own: myTacit || id.pubHex, keccak256: keccak_256 });
+    if (openedSendLink()) applySendLink(document, openedSendLink(), { onTouched: dropOpenedSendLink });      // a payout link (the Starfish move's) fills the form until the payer changes anything
     wireResumeWraps(wallet, ux, diag, () => renderSendTab(wallet, helpers));
     wireResumeWrapSend(wallet, ux, wrapSendResume, () => renderSendTab(wallet, helpers));
   } catch (e) {
@@ -938,5 +940,6 @@ export async function renderSendTab(wallet, helpers = {}) {
     if (balEl) balEl.textContent = 'Could not scan existing notes. Fresh ETH wrap-and-send is still available.';
     wireSend(wallet, ux, [], helpers);
     wirePayout({ ux, wallet, scan: null, own: myTacit || id.pubHex, keccak256: keccak_256 });
+    if (openedSendLink()) applySendLink(document, openedSendLink(), { onTouched: dropOpenedSendLink });      // a payout link (the Starfish move's) fills the form until the payer changes anything
   }
 }
