@@ -24,12 +24,12 @@
 // It is one function of the story's clock, like every clip. Everything after the announcement runs
 // on a clock H seconds behind (the numbers below from DUST on are on that clock).
 
-import { clamp01, ease, easeOut, easeIn, span, lin, mix, rnd, TAU, project, CH, PAPER } from "/starfish/glyph/engine.js?cb=88650780";
-import { starView, STUMP } from "/starfish/glyph/starfish.js?cb=ecc096db";
-import { curve as curveClip } from "/starfish/glyph/curve.js?cb=712bdf80";
-import { locks as locksClip, LOCKS } from "/starfish/glyph/locks.js?cb=469a2087";
+import { clamp01, ease, easeOut, easeIn, span, lin, mix, rnd, TAU, project, CH, PAPER } from "/starfish/glyph/engine.js?cb=86470b7a";
+import { starView, STUMP } from "/starfish/glyph/starfish.js?cb=d9d78846";
+import { curve as curveClip } from "/starfish/glyph/curve.js?cb=29b62748";
+import { locks as locksClip, LOCKS } from "/starfish/glyph/locks.js?cb=000c7fa7";
 import { coinSprite, logoSprite, markRgb } from "/starfish/glyph/coins.js?cb=0e102ff4";
-import { water } from "/starfish/glyph/water.js?cb=3ac5d364";
+import { water } from "/starfish/glyph/water.js?cb=f26a95c0";
 
 const H = 3.8;                                      // how long the announcement holds everything after it back
 // 1. the curve

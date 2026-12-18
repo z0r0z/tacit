@@ -1324,6 +1324,32 @@ async function balances(wallet) {
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
+// What one spend of this wallet's notes of `asset` can send, in the value units `send` takes, at the pool's rate and the node's fee now. A spend takes up to two notes (the smallest
+// that covers it, else the two largest: Wallet::select), so a wallet in more than two notes moves less in one spend than it holds. `balances()` is what an EXIT of everything would pay,
+// 10 bps under its worth, and a send is not an exit: the most a send can move is the notes' worth less the fee, not the balance less the fee. Both are the wallet's own arithmetic
+// (`terms.bought` is what `send` calls), searched for the largest amount whose shares the notes cover, so nothing is proved or sent to find it.
+//   → { send: the most one spend can send (0 when the two largest notes do not cover the fee), gross: all the wallet's shares of the asset in units, partial: more than two notes }
+// Units are bounded at 1e16 (100 million ETH): the rate's arithmetic is checked, and under that bound it cannot overflow, so the search can trust it.
+async function sendable(wallet, asset) {
+  await scanWallet(wallet);
+  const { terms } = await poolTerms(wallet, Number(asset), 'spend');
+  try {
+    const fee = BigInt(feeEntry(await readV2Fee(), asset).fee ?? terms.leastFee());
+    const shares = json(wallet.notes()).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    // the largest amount whose shares `cover` holds: `bought` only grows with the amount
+    const unitsFor = (cover) => {
+      let lo = 0n, hi = cover * 4n + 1_000n;
+      if (hi > 10n ** 16n) hi = 10n ** 16n;
+      while (lo < hi) {
+        const mid = (lo + hi + 1n) >> 1n;
+        if (BigInt(terms.bought(mid, 0n)) <= cover) lo = mid; else hi = mid - 1n;
+      }
+      return lo;
+    };
+    const all = shares.reduce((a, b) => a + b, 0n), two = (shares[0] ?? 0n) + (shares[1] ?? 0n);
+    return { send: two > fee ? unitsFor(two - fee) : 0n, gross: unitsFor(all), partial: shares.length > 2 };
+  } finally { terms.free?.(); }
+}
 // What the card draws: the balances, what is on its way in or out, and what the holdings have earned, all from one scan. Everything that reads
 // the wallet's notes and the rows' standing is taken in one synchronous step after the last read, so an amount is never both in a balance and arriving.
 async function view(wallet) {
@@ -1708,6 +1734,7 @@ function adapter(root) {
       } catch { throw unavailable(); }
     },
     balances: async () => balances(await use()),
+    sendable: async (asset) => sendable(await use(), asset),
     notes: async () => json((await use()).notes()),
     view: async () => view(await use()),
     dismiss: async (id) => dropRow(activityStore(), (await use()).shortAddress(), id),

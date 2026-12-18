@@ -4,11 +4,11 @@ import Tacit.KoalaBear
 /-!
 # Spend AIR reference model
 
-Hand-written integer and hash-row models of `spend/src/lib.rs` at
-`d26310b301a38dbaf3d936671218566ec77bcf45`.  This file does not extract Rust,
+Hand-written integer and hash-row models of `spend/src/lib.rs` at the commit
+pinned in `source-lock.json`.  This file does not extract Rust,
 verify Plonky3's Poseidon2 AIR, or prove STARK soundness.  In particular,
 `ModEq` is the intended semantics of equality in KoalaBear. `SpendAir.lean`
-now proves the arithmetic/local-wiring bridge from a faithful source constraint
+proves the arithmetic/local-wiring bridge from a faithful source constraint
 transcription, while the Rust field backend and full witness reconstruction
 remain explicit implementation obligations.
 -/
@@ -227,7 +227,7 @@ theorem balance_equations_do_not_wrap (i0 i1 o0 o1 dep exit fee : Limbs)
   dsimp
   omega
 
-/-- Main A2 arithmetic theorem.  Arbitrary four-limb values, arbitrary signed
+/-- Main arithmetic theorem.  Arbitrary four-limb values, arbitrary signed
 carry choices in the AIR's range, and zero field residues imply the full
 integer equation, not merely equality modulo 2^64 or modulo KoalaBear.
 Source: lib.rs:420-427; the native check is lib.rs:540-544. -/

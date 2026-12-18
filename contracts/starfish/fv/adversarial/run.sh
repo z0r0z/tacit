@@ -5,5 +5,5 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 FOUNDRY_TEST=fv/adversarial FOUNDRY_INVARIANT_RUNS=${FV_RUNS:-256} FOUNDRY_INVARIANT_DEPTH=${FV_DEPTH:-100} \
-  forge test --skip test/ExodusAudit.t.sol --match-contract TacitBlocksV2AdversarialTest -vv
+  forge test --match-contract TacitBlocksV2AdversarialTest -vv
 [ "${FV_MUTANTS:-1}" = 1 ] && python3 fv/adversarial/mutate.py

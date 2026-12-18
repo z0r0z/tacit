@@ -17,7 +17,7 @@ degree H. Four finite H witnesses below check that premise explicitly.
 
 The coding-theory results of DKT26, the ALI/DEEP reduction, commitments,
 uniformity and grinding assumptions, and Rust-to-model correspondence
-remain external. The Round 4 30-query certificate is historical. See ROUND5_SPEND_SECURITY.md and the exact reproducer.
+remain external. The certificate is for the 32-query spend configuration; the spend-security script under `scripts/` reproduces its numbers.
 -/
 
 namespace Tacit.SpendSecurity
@@ -95,8 +95,8 @@ def scaleOverField (factor : Nat) (e : Fraction) : Fraction :=
 
 /-- Seven terms expose both parts of the source's folding maximum.
 The weighted term uses n+1, as upstream does, not the local test's n. -/
-def terms (m credit : Nat) (old : Bool := false) : List Fraction :=
-  let charge := if old then bciksCharge m else dktCharge m
+def terms (m credit : Nat) (bciks : Bool := false) : List Fraction :=
+  let charge := if bciks then bciksCharge m else dktCharge m
   [⟨constraints*listSize m,fieldLowerBound⟩,
    ⟨deepFactor*listSize m,fieldLowerBound⟩,
    queryError m credit,
@@ -105,11 +105,11 @@ def terms (m credit : Nat) (old : Bool := false) : List Fraction :=
    scaleOverField (batchedFunctions-1) charge,
    ⟨1,2^128⟩]
 
-def reportCertificate (m credit bits : Nat) (old : Bool := false) : Bool :=
-  (terms m credit old).all (fun e => withinBits e bits)
+def reportCertificate (m credit bits : Nat) (bciks : Bool := false) : Bool :=
+  (terms m credit bciks).all (fun e => withinBits e bits)
 
-def worstTerm (m credit : Nat) (old : Bool := false) : Fraction :=
-  (terms m credit old).foldl larger ⟨0,1⟩
+def worstTerm (m credit : Nat) (bciks : Bool := false) : Fraction :=
+  (terms m credit bciks).foldl larger ⟨0,1⟩
 
 def admissible (m : Nat) : Bool :=
   decide (3 ≤ m ∧ m ≤ 1000 ∧
