@@ -1,0 +1,308 @@
+// The Starfish gift link's logic (dapp/starfish/wallet/gift.js): the keys, the link, the index, the record, and the three flows (make, open, sweep) against
+// a stand-in wallet adapter. The invariant that matters most: the address the sender pays is the address the claimer's link opens.
+// Run: node tests/starfish-gift.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert';
+import {
+  b64u, findGifts, giftAt, giftContents, giftFragment, giftHash, giftIndexOf, giftPinAt, giftRoot, giftSecretAt, giftUrl, makeGift, normalizePin, openGift,
+  parseGiftHash, putGift, readGifts, sweepGift, sweepable, PIN_SYMBOLS,
+} from '../dapp/starfish/wallet/gift.js';
+
+const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+const ROOT_A = new Uint8Array(32).fill(7), ROOT_B = new Uint8Array(32).fill(9);
+const FAST = { iterations: 1000 };   // the real cost (600,000) is checked once below
+
+// ───────── a stand-in for the wallet adapter and its factory ─────────
+// One adapter per root, as `forRoot` gives them: its whole address is made from the root, so two sides that derive the same root meet at one wallet.
+function world() {
+  const wallets = new Map();
+  const make = (root) => {
+    const key = hex(root);
+    if (!wallets.has(key)) {
+      const w = {
+        key, notes: [], sent: [], held: {}, coming: [], failSends: [],
+        address: async () => `tacit2:${key}`,
+        shortAddress: async () => `tacit2:${key.slice(0, 16)}`,
+        balances: async () => Object.fromEntries(Object.entries(w.held).map(([a, v]) => [a, String(v)])),
+        pendingIncoming: async () => w.coming,
+        // a note of `value` shares; units count the same as shares here (rate 1)
+        send: async (asset, amount, to, options = {}) => {
+          options.onStage?.('sending', {});
+          if (w.failSends.length) { const e = w.failSends.shift(); throw e; }
+          w.sent.push({ asset, amount, to, options });
+          options.onStage?.('accepted', { id: `0x${w.sent.length}` });
+          return { id: `0x${w.sent.length}`, status: 'queued' };
+        },
+      };
+      w.notes = async () => w.noteList || [];
+      wallets.set(key, w);
+    }
+    return wallets.get(key);
+  };
+  return { wallets, factory: { forRoot: (root) => make(root instanceof Uint8Array ? root : Uint8Array.from(String(root).replace(/^0x/, '').match(/../g).map((h) => parseInt(h, 16)))) } };
+}
+const envFor = (w, root = ROOT_A) => ({ wallet: () => w.sender, root: () => root, factory: w.factory });
+function sender(w, noteList = []) {
+  const s = w.factory.forRoot(ROOT_A);
+  s.noteList = noteList; s.held = { 1: 5_000_000n };
+  w.sender = s;
+  return s;
+}
+// iterations are low in the tests that go through makeGift/openGift, so they take no PBKDF2 time: the real count is a constant of the module
+const realFactory = (w) => ({ forRoot: (root) => w.factory.forRoot(root) });
+
+test('the secret and the PIN of a sender\'s gift are fixed by the sender\'s root and the number, and differ by both', async () => {
+  const a0 = await giftSecretAt(ROOT_A, 0), a0again = await giftSecretAt(ROOT_A, 0);
+  assert.equal(a0.length, 32);
+  assert.deepEqual(a0, a0again);
+  assert.notDeepEqual(a0, await giftSecretAt(ROOT_A, 1));
+  assert.notDeepEqual(a0, await giftSecretAt(ROOT_B, 0));
+  // a hex root is the same root
+  assert.deepEqual(a0, await giftSecretAt('0x' + hex(ROOT_A), 0));
+  const p = await giftPinAt(ROOT_A, 3);
+  assert.match(p, /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.equal(p, await giftPinAt(ROOT_A, 3));
+  assert.notEqual(p, await giftPinAt(ROOT_A, 4));
+  assert.notEqual(p, await giftPinAt(ROOT_B, 3));
+  // the secret and the PIN of one gift are not one value
+  assert.notEqual(hex(await giftSecretAt(ROOT_A, 3)).slice(0, 10), p.replace('-', '').toLowerCase());
+});
+
+test('a typed PIN means what was meant: case, spaces, dashes, and the letters Crockford folds', () => {
+  assert.equal(normalizePin('7h2k-9qxm'), '7H2K9QXM');
+  assert.equal(normalizePin(' 7H2K 9QXM '), '7H2K9QXM');
+  assert.equal(normalizePin('0o0o-1il1'), '00001111');   // O is 0, I and L are 1
+  assert.equal(normalizePin('7H2K9QX'), null);             // seven symbols
+  assert.equal(normalizePin('7H2K9QXMM'), null);           // nine
+  assert.equal(normalizePin('7H2K9QX!'), null);
+  assert.equal(normalizePin('7H2K9QXU'), null);            // U is not in the alphabet
+  assert.equal(PIN_SYMBOLS, 8);
+});
+
+test('the one-time wallet\'s root depends on the secret, and on the PIN when there is one', async () => {
+  const s1 = await giftSecretAt(ROOT_A, 0), s2 = await giftSecretAt(ROOT_A, 1);
+  const none = await giftRoot(s1, '', FAST);
+  assert.equal(none.length, 32);
+  assert.deepEqual(none, await giftRoot(s1, '', FAST));
+  assert.notDeepEqual(none, await giftRoot(s2, '', FAST));
+  const withPin = await giftRoot(s1, '7H2K-9QXM', FAST);
+  assert.notDeepEqual(withPin, none, 'a PIN changes the wallet: the link alone opens an empty one');
+  assert.deepEqual(withPin, await giftRoot(s1, '7h2k 9qxm', FAST), 'the PIN is read the way it was meant');
+  assert.notDeepEqual(withPin, await giftRoot(s1, '7H2K-9QXN', FAST));
+  assert.notDeepEqual(withPin, await giftRoot(s2, '7H2K-9QXM', FAST));
+  await assert.rejects(() => giftRoot(s1, 'abc', FAST), /not a gift PIN/);
+  await assert.rejects(() => giftRoot(new Uint8Array(31), '', FAST), /32 bytes/);
+  // the module's own cost per PIN tried: V1's 600,000 rounds, run once
+  const t = Date.now();
+  const real = await giftRoot(s1, '7H2K-9QXM');
+  assert.equal(real.length, 32);
+  assert.notDeepEqual(real, withPin, 'the iteration count is part of the key');
+  assert.ok(Date.now() - t > 20, 'PBKDF2 at 600,000 rounds is not instant');
+});
+
+test('a link round-trips, and anything that is not a link is refused', async () => {
+  const secret = await giftSecretAt(ROOT_A, 5);
+  for (const pinned of [false, true]) {
+    const h = giftHash({ secret, pinned });
+    assert.match(h, /^#gift=g1\.[A-Za-z0-9_-]{43}\.[01]$/);
+    const got = parseGiftHash(h);
+    assert.deepEqual(got.secret, secret);
+    assert.equal(got.pinned, pinned);
+    assert.deepEqual(parseGiftHash(h.slice(1)).secret, secret, 'a fragment without the # is read too');
+    assert.deepEqual(parseGiftHash(`#tab=send&${h.slice(1)}`).secret, secret, 'and beside other parameters');
+  }
+  assert.equal(giftFragment({ secret, pinned: false }).split('.').length, 3);
+  assert.equal(giftUrl('https://tacit.finance/', { secret, pinned: true }), `https://tacit.finance/starfish/${giftHash({ secret, pinned: true })}`);
+  const good = giftHash({ secret, pinned: false });
+  for (const bad of ['', '#', '#gift=', '#gift=g1', '#gift=g2.' + b64u.enc(secret) + '.0', '#gift=g1.' + b64u.enc(secret).slice(1) + '.0', '#gift=g1.' + b64u.enc(secret) + '.2',
+    '#gift=g1.' + b64u.enc(secret) + '.0.x', '#gift=g1.' + b64u.enc(secret) + 'A.0', '#gift=g1.' + b64u.enc(secret).replace(/.$/, '+') + '.0', null, undefined, '#move=tac', good.replace('gift', 'gifts')]) {
+    assert.equal(parseGiftHash(bad), null, `refused: ${String(bad).slice(0, 40)}`);
+  }
+  // base64url: no padding, no + or /
+  assert.deepEqual(b64u.dec(b64u.enc(new Uint8Array([251, 255, 254]))), new Uint8Array([251, 255, 254]));
+  assert.equal(b64u.dec('a'), null);
+});
+
+test('the gift number comes from the notes the wallet has held and spent, and a spend always raises it', () => {
+  assert.equal(giftIndexOf([]), 0);
+  assert.equal(giftIndexOf(undefined), 0);
+  const n = (spent) => ({ asset: 1, value: '10', spent });
+  const a = giftIndexOf([n(null)]);                                   // one unspent note
+  const afterSpend = giftIndexOf([n(12), n(null)]);                    // it was spent, a change note came back
+  const afterAll = giftIndexOf([n(12), n(null), n(40), n(null)]);       // and again
+  assert.equal(a, 1); assert.equal(afterSpend, 3); assert.equal(afterAll, 6);
+  assert.ok(a < afterSpend && afterSpend < afterAll);
+  // a spend that leaves no change note still raises it (the spent note counts)
+  assert.ok(giftIndexOf([n(12)]) > giftIndexOf([n(null)]));
+});
+
+test('the local record keeps what a gift was for, one row per number, and a broken store reads as empty', () => {
+  const mem = new Map(), storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  assert.deepEqual(readGifts('tacit2:aa', storage), []);
+  assert.equal(putGift('tacit2:aa', { i: 2, asset: 1, amount: '5', state: 'sending' }, storage), true);
+  assert.equal(putGift('tacit2:aa', { i: 5, asset: 2, amount: '9', state: 'sending' }, storage), true);
+  putGift('tacit2:aa', { i: 2, asset: 1, amount: '5', state: 'sent' }, storage);
+  const rows = readGifts('tacit2:aa', storage);
+  assert.deepEqual(rows.map((r) => [r.i, r.state]), [[2, 'sent'], [5, 'sending']]);
+  assert.deepEqual(readGifts('tacit2:bb', storage), [], 'another wallet has its own rows');
+  mem.set('tacit-starfish-gifts-v1:tacit2:cc', '{not json');
+  assert.deepEqual(readGifts('tacit2:cc', storage), []);
+  mem.set('tacit-starfish-gifts-v1:tacit2:dd', JSON.stringify([{ i: -1 }, { i: 1.5 }, null, { i: 3 }]));
+  assert.deepEqual(readGifts('tacit2:dd', storage).map((r) => r.i), [3]);
+  assert.equal(putGift('tacit2:aa', { i: 9 }, { getItem: () => '[]', setItem: () => { throw new Error('full'); } }), false, 'a full store says so');
+});
+
+function memoryStorage() { const mem = new Map(); globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) }; return mem; }
+
+test('the address the sender pays is the address the claimer\'s link opens, with and without a PIN', async () => {
+  memoryStorage();
+  for (const pinned of [false, true]) {
+    const w = world(); sender(w);
+    // the PIN's PBKDF2 runs at the module's real cost, so one pinned round trip also checks it works through the whole path
+    const made = await makeGift(envFor(w), { asset: 1, amount: 1_000_000n, pinned });
+    const paid = w.sender.sent[0];
+    assert.equal(paid.to, made.address, 'the send went to the one-time wallet\'s whole address');
+    // the claimer, on another device, has only the link text (and the PIN when there is one)
+    const hash = giftHash(made.link), link = parseGiftHash(hash);
+    const opened = await openGift({ factory: w.factory }, link, pinned ? made.pin : '');
+    assert.equal(await opened.address(), paid.to, 'the link opens the wallet that was paid');
+    if (pinned) {
+      assert.match(made.pin, /^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+      assert.notEqual(await (await openGift({ factory: w.factory }, link, '')).address(), paid.to, 'no PIN: another wallet');
+      assert.notEqual(await (await openGift({ factory: w.factory }, link, '2222-2222')).address(), paid.to, 'a wrong PIN: another wallet');
+      assert.equal(await (await openGift({ factory: w.factory }, link, made.pin.toLowerCase().replace('-', ' '))).address(), paid.to, 'a PIN typed loosely');
+    } else {
+      assert.equal(made.pin, '');
+      assert.equal(await (await openGift({ factory: w.factory }, link, 'ignored')).address(), paid.to, 'a link with no PIN ignores one');
+    }
+    // the sender can make the same link again from the keys alone
+    const again = await giftAt(envFor(w), made.index, pinned);
+    assert.equal(again.address, made.address);
+    assert.equal(giftHash(again.link), hash);
+  }
+});
+
+test('making a gift writes its record before it sends, marks it sent once the node accepts it, and marks a refusal failed', async () => {
+  const mem = memoryStorage();
+  const w = world(); const s = sender(w);
+  let atSend = null;
+  const realSend = s.send;
+  s.send = async (...a) => { atSend = readGifts(await s.shortAddress()).map((r) => r.state); return realSend(...a); };
+  const stages = [];
+  const made = await makeGift(envFor(w), { asset: 1, amount: 777n }, { onStage: (st) => stages.push(st) });
+  assert.deepEqual(atSend, ['sending'], 'the record exists, as "sending", when the send starts');
+  assert.deepEqual(readGifts(await s.shortAddress()).map((r) => [r.i, r.asset, r.amount, r.pinned, r.state]), [[0, 1, '777', false, 'sent']]);
+  assert.ok(stages.includes('accepted'));
+  assert.equal(made.record.state, 'sent');
+  assert.equal(s.sent[0].amount, 777n);
+  assert.equal(s.sent[0].asset, 1);
+  // a refusal before the node accepted: nothing was sent, the record says so, and the same number is used again
+  s.noteList = []; s.sent.length = 0; s.send = realSend;
+  s.failSends.push(Object.assign(new Error('The node refused this.'), { said: true }));
+  await assert.rejects(() => makeGift(envFor(w), { asset: 1, amount: 5n }), /refused/);
+  assert.equal(readGifts(await s.shortAddress())[0].state, 'failed');
+  const retry = await makeGift(envFor(w), { asset: 1, amount: 5n });
+  assert.equal(retry.index, 0, 'the number was not used: it is made again');
+  assert.equal(readGifts(await s.shortAddress())[0].state, 'sent');
+  // the next gift, after a spend landed, is another number: the notes it held and spent moved the index
+  s.noteList = [{ asset: 1, value: '3', spent: 20 }, { asset: 1, value: '2', spent: null }];
+  const next = await makeGift(envFor(w), { asset: 1, amount: 4n });
+  assert.equal(next.index, 3);
+  assert.notEqual(next.address, made.address, 'a new gift is a new wallet: a link cannot claim another gift');
+  assert.notDeepEqual(next.link.secret, made.link.secret);
+  assert.equal(mem.size >= 1, true);
+  // refused before any of it: no wallet, no amount
+  await assert.rejects(() => makeGift({ ...envFor(w), wallet: () => null }, { asset: 1, amount: 5n }), /Connect your wallet/);
+  await assert.rejects(() => makeGift(envFor(w), { asset: 1, amount: 0n }), /Enter an amount/);
+});
+
+test('a wallet that stops after the node took the spend still has its record as sent', async () => {
+  memoryStorage();
+  const w = world(); const s = sender(w);
+  s.send = async (asset, amount, to, options) => { options.onStage('accepted', {}); throw new Error('timed out waiting for the block'); };
+  await assert.rejects(() => makeGift(envFor(w), { asset: 1, amount: 9n }), /timed out/);
+  assert.equal(readGifts(await s.shortAddress())[0].state, 'sent', 'accepted is accepted, whatever came after');
+});
+
+test('what the one-time wallet holds and what is on its way, by asset', async () => {
+  const w = world();
+  const g = w.factory.forRoot(ROOT_B);
+  assert.deepEqual(await giftContents(g), { have: {}, coming: {} });
+  g.held = { 1: 50_000n, 2: 0n, 3: 7n };
+  g.coming = [{ asset: 4, value: '12' }, { asset: 4, value: '8' }, { asset: 2, value: '0' }];
+  assert.deepEqual(await giftContents(g), { have: { 1: 50_000n, 3: 7n }, coming: { 4: 20n } });
+  g.pendingIncoming = async () => { throw new Error('node down'); };
+  assert.deepEqual((await giftContents(g)).coming, {}, 'a failed read of what is coming is not a failed read of what is held');
+});
+
+test('a sweep moves what the gift holds less the fee, trying a few units lower when the wallet counts shares otherwise', async () => {
+  const w = world();
+  const g = w.factory.forRoot(ROOT_B); g.held = { 1: 5_000_000n }; g.noteList = [{ asset: 1, value: '5000000', spent: null }];
+  const stages = [];
+  const r = await sweepGift(g, { asset: 1, to: 'tacit2:dest', feeUnits: 50_000n, hooks: { onStage: (s) => stages.push(s), confirm: () => true } });
+  assert.equal(r.status, 'queued');
+  assert.equal(g.sent[0].amount, 4_950_000n);
+  assert.equal(g.sent[0].to, 'tacit2:dest');
+  assert.equal(g.sent[0].options.maxTip, 75_010n, 'the node\'s fee is held to one and a half times what was shown');
+  assert.equal(typeof g.sent[0].options.confirm, 'function');
+  // rounding: the wallet refuses by a unit or two, then takes it
+  g.sent.length = 0;
+  const notEnough = () => Object.assign(new Error('not enough in two notes of the asset'), {});
+  g.failSends.push(notEnough(), notEnough(), notEnough());
+  await sweepGift(g, { asset: 1, to: '0x' + 'ab'.repeat(20), feeUnits: 50_000n });
+  assert.equal(g.sent.length, 1);
+  assert.equal(g.sent[0].amount, 4_950_000n - 3n);
+  assert.equal(g.sent[0].to, '0x' + 'ab'.repeat(20), 'an Ethereum address is an exit: the wallet\'s own send handles it');
+  // any other failure is the caller's, at once, with nothing tried again
+  g.sent.length = 0; let attempts = 0;
+  g.send = async () => { attempts++; throw Object.assign(new Error('The node refused this.'), { said: true }); };
+  await assert.rejects(() => sweepGift(g, { asset: 1, to: 'tacit2:dest', feeUnits: 50_000n }), /refused/);
+  assert.equal(attempts, 1);
+  // always short: it stops, and says nothing was sent
+  g.send = async () => { attempts++; throw notEnough(); };
+  attempts = 0;
+  await assert.rejects(() => sweepGift(g, { asset: 1, to: 'tacit2:dest', feeUnits: 50_000n }), /Nothing was sent/);
+  assert.equal(attempts, 24);
+});
+
+test('a sweep refuses a gift no larger than its fee, an unknown fee, and an empty wallet, before asking the wallet to prove anything', async () => {
+  const w = world();
+  const g = w.factory.forRoot(ROOT_B); g.noteList = [];
+  let asked = 0; g.send = async () => { asked++; };
+  g.held = { 1: 50_000n };
+  await assert.rejects(() => sweepGift(g, { asset: 1, to: 'tacit2:d', feeUnits: 50_000n }), /nothing to claim/);
+  g.held = { 1: 10_000n };
+  await assert.rejects(() => sweepGift(g, { asset: 1, to: 'tacit2:d', feeUnits: 50_000n }), /nothing to claim/);
+  g.held = {};
+  await assert.rejects(() => sweepGift(g, { asset: 1, to: 'tacit2:d', feeUnits: 1n }), /nothing to claim/);
+  g.held = { 1: 5_000_000n };
+  await assert.rejects(() => sweepGift(g, { asset: 1, to: 'tacit2:d', feeUnits: null }), /fee has not loaded/);
+  assert.equal(asked, 0);
+});
+
+test('held in more than two notes, one sweep moves what the two largest hold, in proportion', () => {
+  const note = (value, spent = null) => ({ asset: 1, value: String(value), spent });
+  assert.deepEqual(sweepable(100n, [note(60), note(40)], 1), { units: 100n, partial: false });
+  assert.deepEqual(sweepable(100n, [], 1), { units: 100n, partial: false });
+  assert.deepEqual(sweepable(1000n, [note(500), note(300), note(100), note(100)], 1), { units: 800n, partial: true });
+  // spent notes, other assets and empty notes are not held
+  assert.deepEqual(sweepable(1000n, [note(500), note(500), note(900, 7), { asset: 2, value: '900', spent: null }, note(0)], 1), { units: 1000n, partial: false });
+});
+
+test('rediscovery from the keys finds each gift that still holds something, with or without a PIN', async () => {
+  memoryStorage();
+  const w = world(); const s = sender(w, [{ asset: 1, value: '1', spent: 9 }, { asset: 1, value: '1', spent: null }]);   // index 3 now
+  // gifts 1 (no PIN) and 2 (PIN) were made and are unclaimed; gift 0 was claimed (empty)
+  const env = envFor(w);
+  const g1 = await giftAt(env, 1, false), g2 = await giftAt(env, 2, true);
+  g1.adapter.held = { 1: 4_000n };
+  g2.adapter.held = { 3: 9_000n };
+  const steps = [];
+  const found = await findGifts(env, { onStep: (i, of) => steps.push([i, of]) });
+  assert.deepEqual(steps.map((x) => x[0]), [0, 1, 2, 3]);
+  assert.deepEqual(found.map((f) => [f.index, f.pinned, Object.keys(f.have)]), [[1, false, ['1']], [2, true, ['3']]]);
+  // the link and PIN it gives open the same wallets again
+  assert.equal(await (await openGift({ factory: w.factory }, found[1].link, found[1].pin)).address(), await g2.adapter.address());
+  assert.equal(giftHash(found[0].link), giftHash(g1.link));
+  await assert.rejects(() => findGifts({ ...env, wallet: () => null }), /Connect your wallet/);
+});
