@@ -8,7 +8,7 @@
 // or the tracker; elsewhere it runs here. This file owns the canvases: it says how big they are,
 // which are near the screen, where the story is, and when the tab is hidden. Under reduced motion
 // the starfish is one still frame and the story shows one frame for each part.
-import { ageText } from '/starfish/tracker-core.js?cb=7dcaedcd';
+import { ageText } from '/starfish/tracker-core.js?cb=adc92202';
 import { CHAPTERS, STILLS } from '/starfish/glyph/story.js?cb=d533efdb';
 
 const WORKER = '/starfish/glyph/worker.js?cb=69fb1fc9', PLAYER = '/starfish/glyph/player.js?cb=9e6173f8';
