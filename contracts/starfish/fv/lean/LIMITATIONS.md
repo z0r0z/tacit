@@ -7,8 +7,8 @@ What the Lean development (`contracts/starfish/fv/lean`, 947 theorems, Lean 4.19
 An accounting and refinement specification of TacitBlocks v2, hand-transcribed from the Rust block guest (`block/src/lib.rs`), the Solidity contracts (`TacitBlocksV2.sol`, `TacitSeatsV2.sol`) at the beta commit `58afa1ea8fbb4da9a515ae516618a1e7aa56cac9`, and the spend program:
 
 - Deposits with the round-up pool cost (`Pool::cost`) and the refund credit: intake plus refund equals what was paid, each refund is credited once to its named address (`BlockRefinement`, `Conformance`, `Contract`).
-- Pricing, fee, tip, cover and pay arithmetic, with u64/u128 overflow guards (`Pricing`, `RecipientPayouts`, `Conformance`).
-- Caps, masks, queue order, the queue guard with its open day, conflict rejection, settlement and per-currency solvency, payouts pushed or credited, and the exodus: its clock (lag, `STUCK_AFTER`, the pass-over run), its starting balance and its scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`, `ContractRefinement`, `EntryPoints`).
+- Pricing, fee, tip, cover and pay arithmetic, with u64/u128 overflow guards (`Pricing`, `Conformance`).
+- Caps, masks, queue order, the queue guard with its open day, conflict rejection, settlement and per-currency solvency, payouts pushed or credited, and the exodus: its clock (lag, `STUCK_AFTER`, the pass-over run), its starting balance and its scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`, `ContractRefinement`, `EntryPoints`, `RecipientPayouts`).
 - The seats contract's stake claim and house transfer (`SeatsStakes`, `HouseTransfer`).
 - Byte codecs and the spend relation's arithmetic, and conditional security-parameter calculations (`ByteCodec`, `SpendAir`, `StripeBounds`, `DKT26`, ...).
 
