@@ -178,7 +178,8 @@ const CSS = `
 .sfm[hidden] { display: none; }
 .sfm p { margin: 0; color: var(--mute); text-wrap: pretty; line-height: 1.55; }
 .sfm .sfm-earn { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: var(--mute); cursor: pointer; }
-.sfm .sfm-earn input { margin-top: 3px; flex: none; }
+.sfm .sfm-earn input { margin: 3px 0 0; flex: none; width: auto; min-width: 0; padding: 0; }
+.sfm .sfm-earn span { min-width: 0; }
 .sfm .sfm-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 12px 14px; background: var(--field, color-mix(in srgb, var(--ink) 4%, transparent)); border: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 16px; }
 .sfm b { font-weight: 500; color: var(--ink); }
 .sfm label { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
