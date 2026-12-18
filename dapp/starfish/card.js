@@ -1,10 +1,10 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4113b150';
-import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
+import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=adc92202';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=f37a4e7b';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=f37a4e7b';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -216,36 +216,23 @@ function balanceRow(a) {
 async function fee() {
   if (Date.now() - S.feeAt < 30_000) return;
   S.feeAt = Date.now();
-  readV2State().then((s) => { if (Array.isArray(s?.pools)) { S.pools = s.pools; paint(); } depth(Number(s?.height)); }, () => {});
+  readV2State().then((s) => { if (Array.isArray(s?.pools)) { S.pools = s.pools; paint(); } }, () => {});
   try { S.fee = await readV2Fee(); } catch { S.feeAt = Date.now() - 25_000; }
   paint();
 }
-// How many deposits have landed, counted from the blocks themselves. Read again only when a new block has landed, from where the last count stopped.
-const D = { height: 0, count: 0, busy: false }, DEPTH_KEY = `tacit-v2-depth:${V2_CONTRACTS.chain}`;
-try {
-  const kept = JSON.parse(localStorage.getItem(DEPTH_KEY));
-  if (Number.isSafeInteger(kept?.height) && Number.isSafeInteger(kept?.count) && kept.height > 0 && kept.count >= 0) { D.height = kept.height; D.count = kept.count; }
-} catch { /* counted from the first block */ }
-async function depth(height) {
-  if (height < D.height) { D.height = 0; D.count = 0; }   // the node names fewer blocks than were counted here: count again
-  if (D.busy || !(height > 0)) return;
-  D.busy = true;
-  try {
-    while (D.height < height) {
-      const rows = (await readV2Blocks(D.height + 1))?.blocks;
-      if (!Array.isArray(rows) || !rows.length) break;
-      for (const b of rows) {
-        if (Number(b.height) !== D.height + 1) return;
-        D.count += (b.deposits || []).length; D.height += 1;
-      }
-    }
-    if (D.height >= height && D.count) {
-      try { localStorage.setItem(DEPTH_KEY, JSON.stringify({ height: D.height, count: D.count })); } catch {}
-      $('sfc-depth-n').textContent = D.count.toLocaleString('en-US');
-      $('sfc-depth').hidden = false;
-    }
-  } catch {} finally { D.busy = false; }
+// How many deposits have landed. The tracker above the card reads every landed block from Ethereum and checks it against the chain's own commitment; once it holds them all it puts
+// the count on its element (tracker.js, `data-deposits`) and this line shows that one. The card downloads no block lists from the node to count the same deposits again (about
+// 0.9 MB on a first visit, and more with every block).
+const tracker = $('sf-tracker');
+function depth() {
+  const t = depositsRead(tracker?.dataset);
+  if (!t || !t.count) return;
+  $('sfc-depth-n').textContent = t.count.toLocaleString('en-US');
+  $('sfc-depth').hidden = false;
 }
+try { localStorage.removeItem(`tacit-v2-depth:${V2_CONTRACTS.chain}`); } catch { /* the count an earlier version of this page kept */ }
+tracker?.addEventListener('sf-view', depth);
+depth();
 // wei that one wstETH costs now, from the zap
 async function rate() {
   const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
