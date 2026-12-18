@@ -146,7 +146,7 @@ async function chainInfo() {
   return { ...fallback, tac, switchedTac, dai, wsteth, boxHash };
 }
 async function initWallet() {
-  if (!wasmReady) wasmReady = initWasm().then((x) => { wasmOutput = x; return x; });
+  if (!wasmReady) wasmReady = initWasm().then((x) => { wasmOutput = x; return x; }, (e) => { wasmReady = null; throw e; });      // a failed load (a dropped connection) is tried again by the next ask, not kept
   const [, info] = await Promise.all([wasmReady, chainInfo()]);
   return info;
 }
@@ -1697,7 +1697,7 @@ export const __test = { reviewDeposit, reclaim, scanOf, view, announce, boxEpoch
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another
-  return { forRoot(root) { const k = `${Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1)}:${String(configuredContracts().chain || '').toLowerCase()}:${keyOf(root)}`; if (!instances.has(k)) instances.set(k, adapter(root)); return instances.get(k); } };
+  return { forRoot(root) { const k = `${Number(cfg.chainId || globalThis.__tacitV2?.chainId || 1)}:${String(configuredContracts().chain || '').toLowerCase()}:${keyOf(root)}`; if (!instances.has(k)) { const a = adapter(root); instances.set(k, a); a.ready.catch(() => { if (instances.get(k) === a) instances.delete(k); }); } return instances.get(k); } };      // a wallet that could not start is not kept: the next ask makes a fresh one, so one failed read does not leave it broken until the tab is reloaded
 }
 const factory = v2WalletFactory();
 globalThis.__tacitV2Wallet = factory;
