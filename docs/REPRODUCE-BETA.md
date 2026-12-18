@@ -170,6 +170,21 @@ These are the hashes of the build the beta's verifier was deployed from, and the
 
 The SP1 guest rebuilds the same way with `bash programs/pins.sh sp1` (SP1 6.10 via `sp1up`). See [`REPRODUCIBLE-BUILDS.md`](REPRODUCIBLE-BUILDS.md).
 
+## Backup copy on IPFS
+
+If GitHub is unreachable, or a tag ever moves, the sources and the sample proof are also pinned on IPFS. Each file below is a plain file; fetch it from any gateway (`https://ipfs.filebase.io/ipfs/<CID>`) and check its SHA-256 against the manifest.
+
+| File | CID |
+| --- | --- |
+| `MANIFEST.txt` (what each file is, its SHA-256 and the expected hashes) | `QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr` |
+| `ziren-starfish-beta-9dad0989.tar.gz` (Ziren fork, tag `starfish-beta`) | `QmdCvpXBYENtteSrTHHF94uBuW4eHTwfnYtY67vq7LetUJ` |
+| `opsuccinct-starfish-beta-1e2856b8.tar.gz` (prover generator, tag `starfish-beta`) | `QmaoDDKArbqQDrKubBSom6CtKZWZTnAngg5PdwuqwPVvZ8` |
+| `tacit-starfish-repro-50b2cf6a.tar.gz` (`contracts/starfish` and these guides) | `QmcRLJQ5sskrgFzpiA6fM6vrRc9gvxZTzN87pCpPm4tpii` |
+| `ziren-beta-proof.tar.gz` (the sample proof) | `QmTDcqEy1H9uW9ZwshR6ZXvyFQDc1x6pFb87py2mzxpb82` |
+| `logs/ziren-proof-run.log` | `QmUGa4geQ3osFoEYh5J1d1rL68Gp1CRcqk9wm1yVdBQ1ar` |
+| `logs/ziren-entry-rebuild.log` | `QmYG6gBkHBvz4NhJYsSokDM83Mv4pCFM6xtZAk86gJ2JMX` |
+| `logs/build-record.txt` | `QmWPbnvjXX1hEMBApn8Xfq8y4KoJF726hb15GsnuBifLUP` |
+
 ## If something does not match
 
 Tell us which step and paste the last 30 lines of its output. A mismatch is something we want to hear about, and we will fix the instructions or the pins.
