@@ -2390,47 +2390,47 @@
     {
       "name": "Tacit.ExodusConservation.one_note",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 361
+      "line": 367
     },
     {
       "name": "Tacit.ExodusConservation.exit_batch",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 396
+      "line": 407
     },
     {
       "name": "Tacit.ExodusConservation.exit_call",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 421
+      "line": 435
     },
     {
       "name": "Tacit.ExodusConservation.withdrawal_call",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 440
+      "line": 454
     },
     {
       "name": "Tacit.ExodusConservation.refund_call",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 462
+      "line": 476
     },
     {
       "name": "Tacit.ExodusConservation.reclaim_call",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 472
+      "line": 486
     },
     {
       "name": "Tacit.ExodusConservation.append_history",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 485
+      "line": 499
     },
     {
       "name": "Tacit.ExodusConservation.exit_conservation",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 493
+      "line": 507
     },
     {
       "name": "Tacit.ExodusConservation.canonical_shortfall",
       "file": "Tacit/ExodusConservation.lean",
-      "line": 509
+      "line": 523
     },
     {
       "name": "Tacit.ForcedQueue.rangeFees_append",

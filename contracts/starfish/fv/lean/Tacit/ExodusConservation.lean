@@ -356,13 +356,19 @@ theorem issue_matches (m : Matches p s x) (n : ExitNote) (a : Nat) :
   · intro k
     by_cases eq : k = n.nullifier <;> simp [issue, eq, seen]
 
+/-- The supplied destination gets all new credit. No transfer takes place
+inside an exit, including when the caller repeats a nullifier. -/
+def CreditsOnly (a : Nat) (s t : State) : Prop :=
+  (∀ b, b ≠ a → t.credit b = s.credit b) ∧ t.paid = s.paid ∧
+  s.total ≤ t.total ∧ t.credit a + s.total = s.credit a + t.total
+
 /-- A batch uses a single bound destination. basicOK abstracts the source's
 positive-value check, so we give that implication explicitly. -/
 theorem one_note {n : ExitNote} {paid : Bool} {a : Nat}
     (h : History p origin s) (m : Matches p s x) (inside : a ∈ p.roster)
     (value : n.basicOK = true → 0 < n.shares)
     (call : exitOne p.pool p.shares p.virtualUnits p.held x n = some (y, paid)) :
-    ∃ t, History p origin t ∧ Matches p t y := by
+    ∃ t, History p origin t ∧ Matches p t y ∧ CreditsOnly a s t := by
   unfold exitOne at call
   split at call
   · rename_i basic
@@ -370,7 +376,7 @@ theorem one_note {n : ExitNote} {paid : Bool} {a : Nat}
     · have eq := congrArg Prod.fst (Option.some.inj call)
       change x = y at eq
       subst y
-      exact ⟨s, h, m⟩
+      exact ⟨s, h, m, by simp [CreditsOnly]⟩
     · rename_i unseen
       dsimp only at call
       split at call
@@ -387,7 +393,12 @@ theorem one_note {n : ExitNote} {paid : Bool} {a : Nat}
         have eq := congrArg Prod.fst (Option.some.inj call)
         simp only at eq
         subst y
-        refine ⟨_, h.next (.fresh s n.nullifier a n.shares inside allowed), ?_⟩
+        refine ⟨_, h.next (.fresh s n.nullifier a n.shares inside allowed), ?_, ?_⟩
+        case refine_2 =>
+          refine ⟨?_, rfl, Nat.le_add_right _ _, ?_⟩
+          · intro b other
+            simp [issue, addCredit, put, other]
+          · simp [issue, addCredit, put, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm]
         rw [Nat.mul_comm _ ContractRefinement.unit]
         exact issue_matches m n a
       · contradiction
@@ -397,43 +408,46 @@ theorem exit_batch {a count : Nat} (ns : List ExitNote)
     (h : History p origin s) (m : Matches p s x) (inside : a ∈ p.roster)
     (positive : ∀ n ∈ ns, n.basicOK = true → 0 < n.shares)
     (call : exitNotes p.pool p.shares p.virtualUnits p.held x ns = some (y, count)) :
-    ∃ t, History p origin t ∧ Matches p t y := by
+    ∃ t, History p origin t ∧ Matches p t y ∧ CreditsOnly a s t := by
   induction ns generalizing s x count with
   | nil =>
     simp [exitNotes] at call
     obtain ⟨rfl, _⟩ := call
-    exact ⟨s, h, m⟩
+    exact ⟨s, h, m, by simp [CreditsOnly]⟩
   | cons n ns ih =>
     cases firstCall : exitOne p.pool p.shares p.virtualUnits p.held x n with
     | none => simp [exitNotes, firstCall] at call
     | some pair =>
       obtain ⟨z, paid⟩ := pair
-      obtain ⟨mid, hm, mm⟩ := one_note h m inside (positive n (by simp)) firstCall
+      obtain ⟨mid, hm, mm, others, paidFirst, le, delta⟩ := one_note h m inside (positive n (by simp)) firstCall
       cases rest : exitNotes p.pool p.shares p.virtualUnits p.held z ns with
       | none => simp [exitNotes, firstCall, rest] at call
       | some pair =>
         obtain ⟨last, k⟩ := pair
         simp [exitNotes, firstCall, rest] at call
         obtain ⟨rfl, _⟩ := call
-        exact ih hm mm (fun n hn => positive n (by simp [hn])) rest
+        obtain ⟨t, ht, mt, restOther, paidRest, leRest, deltaRest⟩ :=
+          ih hm mm (fun n hn => positive n (by simp [hn])) rest
+        exact ⟨t, ht, mt, fun b hb => (restOther b hb).trans (others b hb),
+          paidRest.trans paidFirst, Nat.le_trans le leRest, by omega⟩
 
 /-- Commit a complete canonical batch or discard every provisional update. -/
 theorem exit_call {a : Nat} (ns : List ExitNote) (binding : Bool)
     (h : History p origin s) (m : Matches p s x) (inside : a ∈ p.roster)
     (positive : ∀ n ∈ ns, n.basicOK = true → 0 < n.shares) :
     let result := exitCall p.pool p.shares p.virtualUnits p.held x ns binding
-    ∃ t, History p origin t ∧ Matches p t (atomicExit x result) := by
+    ∃ t, History p origin t ∧ Matches p t (atomicExit x result) ∧ CreditsOnly a s t := by
   unfold exitCall
   split
   · cases run : exitNotes p.pool p.shares p.virtualUnits p.held x ns with
-    | none => exact ⟨s, h, m⟩
+    | none => exact ⟨s, h, m, by simp [CreditsOnly]⟩
     | some pair =>
       obtain ⟨z, k⟩ := pair
       by_cases zero : k = 0
-      · subst k; exact ⟨s, h, m⟩
+      · subst k; exact ⟨s, h, m, by simp [CreditsOnly]⟩
       · simp only [Bind.bind, Option.bind, if_neg zero, atomicExit]
         exact exit_batch ns h m inside positive run
-  · exact ⟨s, h, m⟩
+  · exact ⟨s, h, m, by simp [CreditsOnly]⟩
 
 /-- Coverage of pending, escrow and credit suffices to pay a valid pull.
 The full face value of the chain need not be backed. -/
@@ -496,12 +510,12 @@ theorem exit_conservation {a extra : Nat} (ns : List ExitNote) (binding : Bool)
     (positive : ∀ n ∈ ns, n.basicOK = true → 0 < n.shares) :
     let result := exitCall p.pool p.shares p.virtualUnits p.held x ns binding
     ∃ t, History p s t ∧ History p origin t ∧ Matches p t (atomicExit x result) ∧
-      Ledger p t ∧ Balanced p t extra ∧ t.issued ≤ p.held ∧
+      CreditsOnly a s t ∧ Ledger p t ∧ Balanced p t extra ∧ t.issued ≤ p.held ∧
       t.cash = t.pending + t.escrow + t.total + (p.held - t.issued) + extra := by
-  obtain ⟨t, ext, mt⟩ := exit_call ns binding (.nil : History p s s) m inside positive
+  obtain ⟨t, ext, mt, attribution⟩ := exit_call ns binding (.nil : History p s s) m inside positive
   have ht := append_history h ext
   obtain ⟨lt, bt⟩ := conservation l b ht
-  exact ⟨t, ext, ht, mt, lt, bt, cap bt, coverage bt⟩
+  exact ⟨t, ext, ht, mt, attribution, lt, bt, cap bt, coverage bt⟩
 
 /-- Exercise the canonical calls at a shortfall with scaled pending units.
 One note is repeated. Replacing the last fresh note with an oversized one
@@ -518,5 +532,38 @@ theorem canonical_shortfall :
     (call 5).map (fun y => (y.ledger.chain, y.ledger.owed, y.exited)) = some (0, 80, [12,11]) ∧
     second.issued * fixture.pool + second.dust = 8 * fixture.held ∧
     failed.ledger.owed = 3 ∧ failed.exited = [] ∧ failed.ledger.chain = 8 * u := by decide
+
+-- Compose capture and exit on the same shortfall. Address 1 already has
+-- three units of credit. Address 2 receives both fresh notes, once each.
+example :
+    let u := ContractRefinement.unit
+    let l : CurrencySolvency.State := {
+      token := 0, books := fun _ => {cash := u + 100}, pending := u, owed := 3, chain := 8 * u }
+    let p := capture l 10 10 100000 8 1 [1, 2]
+    let s := initial p (u + 100) u 0 3 (fun a => if a = 1 then 3 else 0)
+    ∃ t, History p s t ∧ t.credit 1 = 3 ∧ t.credit 2 = 77 ∧ t.paid = s.paid := by
+  let u := ContractRefinement.unit
+  let l : CurrencySolvency.State := {
+    token := 0, books := fun _ => {cash := u + 100}, pending := u, owed := 3, chain := 8 * u }
+  let p := capture l 10 10 100000 8 1 [1, 2]
+  let credits := fun a : Nat => if a = 1 then 3 else 0
+  let n : ExitNote := ⟨11, 3, true, true⟩
+  let ns : List ExitNote := [n, n, ⟨12, 5, true, true⟩]
+  obtain ⟨_, m, ledger, bal⟩ := capture_start l 10 10 100000 8 1 [1, 2] credits
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+  have positive : ∀ note ∈ ns, note.basicOK = true → 0 < note.shares := by
+    intro note mem
+    simp [ns] at mem
+    rcases mem with rfl | rfl <;> decide
+  obtain ⟨t, hist, _, mt, attr, _⟩ := exit_conservation (a := 2) ns true ledger bal
+    .nil m (by decide) positive
+  have result : (atomicExit (frozenLedger p l)
+      (exitCall p.pool p.shares p.virtualUnits p.held (frozenLedger p l) ns true)).ledger.owed = 80 :=
+    by decide
+  have total : t.total = 80 := mt.2.2.2.1.symm.trans result
+  refine ⟨t, hist, attr.1 1 (by decide), ?_, attr.2.1⟩
+  have delta := attr.2.2.2
+  change t.credit 2 + 3 = 0 + t.total at delta
+  omega
 
 end Tacit.ExodusConservation
