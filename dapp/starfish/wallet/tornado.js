@@ -87,7 +87,7 @@ export function noteWei(text) {
   try { note = parseNoteString(String(text || '').trim()); } catch { throw said('That is not a Tornado Cash note. It looks like tornado-eth-1-1-0x…'); }
   if (note.chainId !== 1) throw said('That note is for another network. This takes Ethereum notes.');
   const pool = FIXED_POOLS[1].find((p) => formatValue(p.denomination / UNIT, 4) === formatValue(parseFloat(note.amount) * 1e8, 4));
-  if (!pool || !/^tornado-eth-/i.test(String(text).trim())) throw said('This takes notes from the 0.1, 1, 10 and 100 ETH pools.');
+  if (!pool || !/^tornado-eth-/i.test(String(text).trim())) throw said('This takes notes from the 0.01, 0.1, 1, 10 and 100 ETH pools.');
   return pool.denomination;
 }
 
