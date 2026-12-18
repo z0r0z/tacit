@@ -9,6 +9,9 @@ on:
     paths: &starfish
       - 'tests/starfish-*.test.mjs'
       - 'tests/lib/**'
+      - 'tests/_jsdom.mjs'
+      - 'tests/package.json'
+      - 'tests/package-lock.json'
       - 'starfish-leader/**'
       - 'tacit-leader/**'
       - 'contracts/starfish/**'
@@ -49,6 +52,8 @@ jobs:
           package-manager-cache: false
       # The Move relay imports @noble/hashes via worker/src/ip-bucket.js.
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      # The tracker DOM test uses the Node 20 compatible jsdom pinned in tests.
+      - run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
       # Explicit filenames bypass the runner's default worker/relay selection.
       # Browser and live fork scripts use separate names and stay manual.
       - run: node tools/run-js-suites.mjs --offline --jobs 2 --retries 0 tests/starfish-*.test.mjs
