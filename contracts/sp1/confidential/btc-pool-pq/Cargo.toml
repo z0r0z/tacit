@@ -1,0 +1,14 @@
+# Hash-only Bitcoin pool generation (DESIGN-btc-pool-pq.md): a note carries no curve point. Standalone
+# workspace: nothing here is linked into any pinned guest.
+[workspace]
+members = ["core", "program"]
+resolver = "2"
+
+[profile.release]
+overflow-checks = true
+
+# The same precompile patches the pinned confidential guests use. sha2 must resolve to exactly 0.10.8 or the
+# patch silently does not apply (core pins it).
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.8-sp1-6.2.0" }
+k256 = { git = "https://github.com/sp1-patches/elliptic-curves", package = "k256", tag = "patch-k256-13.4-sp1-6.2.0" }

@@ -24,6 +24,7 @@ sp1-core-executor = "=6.2.4"
 sp1-verifier = "=6.2.4"
 serde_json = "1"
 hex = "0.4"
+bincode = "1"
 
 [profile.release]
 overflow-checks = true
@@ -34,3 +35,7 @@ sha2 = "0.10"
 [[bin]]
 name = "bench-cycles"
 path = "src/bin/bench_cycles.rs"
+
+[[bin]]
+name = "btc-pool-pq-prove"
+path = "src/bin/btc_pool_pq_prove.rs"
