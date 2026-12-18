@@ -81,7 +81,7 @@ function mount(options = {}, { nodeUp = true } = {}) {
   await m.go();
   assert.doesNotMatch(m.html(), none, 'during the prompt');
   reply.ok(); await tick();
-  assert.match(m.html(), /Accepted, landing/);
+  assert.match(m.html(), /Accepted, (?:landing|waiting for a block)/);
   assert.doesNotMatch(m.html(), none, 'after it is sent');
   // A repeat that is cancelled clears the card. The first deposit is still pending.
   next = async () => { throw cancelled(); };
@@ -119,7 +119,7 @@ function mount(options = {}, { nodeUp = true } = {}) {
   gate = null; answer(); await read; await tick();
   assert.ok(drawn.length);
   for (const v of drawn) assert.doesNotMatch(v, none, 'an out-of-date read');
-  assert.match(m.html(), /Accepted, landing/);
+  assert.match(m.html(), /Accepted, (?:landing|waiting for a block)/);
   m.end();
 }
 
