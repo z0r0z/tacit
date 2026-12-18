@@ -461,6 +461,17 @@ test('the light over the name blinks by opacity alone, its glow a layer of its o
   assert.match(html, /\.signal \.blink, \.signal \.blink::after \{ animation: none !important; \}/);   // reduced motion: still, glow and all
 });
 
+test('the wallet reads the chain\'s block records through the private route, on a route of its own, and never straight from a public node', () => {
+  for (const f of ['card.js', 'wallet/page.js']) {
+    const src = readFileSync(new URL('../dapp/starfish/' + f, import.meta.url), 'utf8');
+    const m = src.match(/getLogs: async[\s\S]*?return \(await Promise\.all\(asks\)\)\.flat\(\);/);
+    assert.ok(m, `${f} has its getLogs`);
+    assert.match(src, /const logsRoute = walletRpcFetch\(1\);/, `${f} makes a route for the log reads`);   // its own, so a heavy read that fails the route does not send the other reads out in the open for a minute
+    assert.match(m[0], /jsonRpc\(\[[^\]]*\], logsRoute, /, `${f} reads its logs through that route`);
+    assert.ok(!/jsonRpc\(\[[^\]]*\],\s*undefined/.test(src), `${f} builds no reader that goes to a public node by itself`);
+  }
+});
+
 test('the median time between blocks follows the most recent landings, so one long wait ages out (and says so in its label)', () => {
   const at = (h, t) => ({ height: h, time: t, spends: 1, deposits: 0, exits: 0, forced: 0 });
   // gaps (minutes): 40, 40, 546, 35, 36, 34, 35 -> the last five are 546, 35, 36, 34, 35
