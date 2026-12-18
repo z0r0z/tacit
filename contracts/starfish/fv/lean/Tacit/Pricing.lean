@@ -3,7 +3,7 @@ import Tacit.Conformance
 /-!
 Arithmetic bridge from the executable Pool-pricing mirror to Block's rate
 invariant. Source: block/src/lib.rs:599-621,1109-1137,1275-1285,1317-1331
-at d26310b301a38dbaf3d936671218566ec77bcf45. This closes the numerical
+(the commit pinned in `source-lock.json`). This closes the numerical
 `Priced` implication for covers/pays/tips, but not the Rust parser, proof
 verification, hash binding, or extraction of effects from source execution.
 -/

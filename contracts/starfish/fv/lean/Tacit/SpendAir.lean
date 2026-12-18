@@ -5,8 +5,8 @@ import Tacit.ApplicationHash
 # Spend AIR implementation bridge
 
 Faithful hand transcription of the arithmetic constraints in
-`spend/src/lib.rs:311-433`, specialized to the fixed 128-row layout at
-`d26310b301a38dbaf3d936671218566ec77bcf45`. It is not Rust extraction.
+`spend/src/lib.rs:311-433`, specialized to the fixed 128-row layout (the commit pinned in
+`source-lock.json`). It is not Rust extraction.
 All field assertions use exact integer congruence. A `Canonical` premise
 expresses `as_canonical_u32`, not an extra circuit constraint.
 
@@ -398,7 +398,7 @@ theorem carry_from_bits {r n : Row} {q qn : Fixed} {p : Public} {first last : Pr
   dsimp [carryExpr, carry, carryTuple]
   omega
 
-/-- Every premise of the round-1 raw balance theorem follows from the
+/-- Every premise of the raw balance theorem follows from the
 transcribed eval, canonical field representation, and the bound fixed layout. -/
 def Trace.rawLast {p : Public} (t : Trace p) :
     RawLastRow (input0 t) (input1 t) (output0 t) (output1 t) p.dep p.exit p.fee where
@@ -644,7 +644,7 @@ theorem packed_input (r : Row) :
     simp only [Fin.val_mk]
     omega
 
-/-- The precise M11 interface implies round-1 RowCorrect for the actual
+/-- The precise M11 interface implies RowCorrect for the actual
 feed-forward function. In particular, raw permutation output alone is not
 used as the application digest. -/
 theorem chip_implies_rowCorrect (perm : Tacit.ApplicationHash.Permutation)

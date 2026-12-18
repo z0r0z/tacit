@@ -18,7 +18,7 @@ jobs:
   forge:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.5.1
@@ -43,7 +43,7 @@ jobs:
           forge test -vv 2>&1 | tee forge-test.log
           test "${PIPESTATUS[0]}" -eq 0
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: forge-test-log
@@ -51,10 +51,11 @@ jobs:
   js:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - run: npm ci --ignore-scripts
       - name: JavaScript tests (the ones that need the built circuit skip themselves)
         shell: bash

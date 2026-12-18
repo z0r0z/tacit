@@ -17,12 +17,11 @@ import re
 import subprocess
 import tempfile
 
-from differential import block, tool
+import lock as source_lock
+from differential import BLOCK_LIB, REVIEWED_SHA256, block, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT.parents[1] / "block/src/lib.rs"
-REVIEWED_COMMIT = "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45"
-REVIEWED_SHA256 = "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388"
 U64 = 2**64 - 1
 SEED = 0x52354445504F5349
 
@@ -165,7 +164,7 @@ fn main() {
 def main():
     source = SOURCE.read_text()
     if sha(source) != REVIEWED_SHA256:
-        raise SystemExit("block source changed; review the effects projection before changing its digest")
+        raise SystemExit("block source differs from the source lock; review the effects projection, then run scripts/repin.py")
     harness, chunks = rust_harness(source)
     cases, named = corpus()
     data = "".join(" ".join(map(str, row)) + "\n" for row in cases)
@@ -182,7 +181,7 @@ def main():
     assert len(rs) == len(ls) == len(cases)
     mismatches = [dict(case=i, input=cases[i], rust=r, lean=l)
                   for i, (r, l) in enumerate(zip(rs, ls)) if r != l]
-    report = dict(source_commit=REVIEWED_COMMIT, source="contracts/starfish/block/src/lib.rs",
+    report = dict(source_commit=source_lock.current_tacit(), source=BLOCK_LIB,
         source_sha256=sha(source), effects_sha256=sha(block(source, "fn effects(")),
         extracted_chunks_sha256=sha("\n\n".join(chunks)), rust_adapter_sha256=sha(harness),
         lean_adapter_sha256=sha((ROOT/"scripts/DepositEffectsVectors.lean").read_bytes()),
@@ -196,8 +195,8 @@ def main():
         status="pass" if not mismatches else "fail")
     out = ROOT/"validation"
     out.mkdir(exist_ok=True)
-    (out/"round5-deposit-effects-source.rs").write_text(harness)
-    (out/"round5-deposit-effects-differential.json").write_text(json.dumps(report, indent=2)+"\n")
+    (out/"deposit-effects-source.rs").write_text(harness)
+    (out/"deposit-effects-differential.json").write_text(json.dumps(report, indent=2)+"\n")
     print(json.dumps(report, indent=2))
     if mismatches:
         raise SystemExit(1)

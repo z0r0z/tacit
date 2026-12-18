@@ -4,7 +4,7 @@ import Tacit.BlockRefinement
 # Source-controlled block selection and its financial projection
 
 Handwritten projection of block/src/lib.rs `posted`, `take`, `choose` and
-settlement, reviewed through `8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45`.
+settlement at the commit pinned in `source-lock.json`.
 
 Public/header decoding, body hash and proof/membership verification outcomes
 are explicit inputs. The selector transcribes own-before-queued order,
