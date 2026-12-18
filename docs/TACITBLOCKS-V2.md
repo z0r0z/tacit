@@ -512,7 +512,7 @@ The deployed set is two legs, `verifierAt(0)` and `verifierAt(1)`. `land` takes 
 accept the block's eighteen words; each leg pins one block program.
 
 - **The hash leg, Ziren (`ZirenBlockVerifier`).** It asks an entry contract, the Solidity verifier that ZKM's OPSuccinct generator
-  makes for one program (`contracts/ziren-shrink-verifier`, which fixes the program's key), whether the proof it holds is complete
+  makes for one program (the generator's own `contracts/ziren-shrink-verifier`, which fixes the program's key), whether the proof it holds is complete
   for SHA-256 of the eighteen words (the block program commits them as they are): `SHRINK.verify(proof, sha256(publicValues))`, and
   false, never a revert, when it is not. `ZirenBlockVerifier` records the entry's code hash (`SHRINK_CODEHASH`) and takes only an
   entry that is contract code, not an EIP-7702 delegation, and in which no DELEGATECALL, CALLCODE or SELFDESTRUCT can run. That the
