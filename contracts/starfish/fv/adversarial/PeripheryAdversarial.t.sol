@@ -32,12 +32,16 @@ function _chainFor(address tac, address dai, address wst) returns (TacitBlocksV2
     uint256 none = type(uint256).max;
     return new TacitBlocksV2(
         set, address(0x60F), bytes32(uint256(0x5bd)), ITurns(address(new FVTurns())), 600, 10 minutes, tac, dai, wst, bytes32(uint256(0xe0)),
-        [none, none, none, none], bytes32(0), ITacitV2Hasher(address(new FVHasher())), 0
-    );
+        [none, none, none, none], bytes32(0), ITacitV2Hasher(address(new FVHasher())), 0, 0);
 }
 
 // ──────────────────── C9: deposit boxes ────────────────────
 
+/// The boxes' owners sign `Complete` and `Reclaim` messages (each names the box's epoch); anyone sends them. The handler keeps a bank
+/// of signed messages, some sent at once, some later by anyone, after other completions or reclaims of the same box (which end
+/// them), a revoke, or their time, and holds the contract to a model of the rules: a message goes through only when its signer is the
+/// owner (low s, v 27 or 28), its epoch is the box's now, it is unexpired, its digest is not taken, and (a completion) its deposit
+/// was not completed from the owner's box before, whatever tip, tip address, time or refund its signature named.
 contract BoxHandler is Test, Broken {
     uint256 constant UNIT = 1e10;
     uint256 constant N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
@@ -50,12 +54,40 @@ contract BoxHandler is Test, Broken {
     address[4] public actors = [address(0xAC1), address(0xAC2), address(0xAC3), address(0xBAD)];
     /// What each box should hold of each token: box index (asset * 3 + owner) by token index.
     uint256[4][12] public held;
-    mapping(bytes32 => bool) public usedG;
     bytes public lastCall;
     uint256 public time;
     uint256 public completes;
     uint256 public reclaims;
     uint256 public collected;
+    uint256 public revokes;
+    uint256 public stale;
+    uint256 public bankedSends;
+    /// How many completions and reclaims each box (by asset index, owner index) has made: the epoch its next message must name.
+    uint256[3][4] public epochOf;
+    /// What the contract's `used` must say: the digests taken and the deposits completed, by owner address (a revoke marks a digest
+    /// under the caller's own address).
+    mapping(address => mapping(bytes32 => bool)) public usedM;
+
+    struct Msg {
+        bool isComplete;
+        uint256 asset; // 0-3
+        uint256 o; // 0-2
+        bytes32 digest;
+        bytes32 did;
+        uint256 epoch;
+        uint64 validUntil;
+        bool good; // the signature is the owner's, low s, v 27 or 28, 65 bytes
+        bytes data;
+        uint256 amount;
+        uint256 tip;
+        address tipTo;
+        address refund;
+        bytes32 body;
+        uint256 t;
+        address to;
+    }
+
+    Msg[] internal bank;
 
     constructor(TacitBlocksV2 c, TacitV2Boxes b, MockLiveChain l, uint256 t) {
         (chain, boxes, live, time) = (c, b, l, t);
@@ -72,6 +104,10 @@ contract BoxHandler is Test, Broken {
 
     function bal(uint256 t, address who) public view returns (uint256) {
         return t == 0 ? who.balance : FVToken(tokens[t]).balanceOf(who);
+    }
+
+    function bankLength() external view returns (uint256) {
+        return bank.length;
     }
 
     function pay(uint256 asset, uint256 o, uint256 t, uint256 amount) external {
@@ -129,46 +165,38 @@ contract BoxHandler is Test, Broken {
         uint256 refundKind;
         uint256 validDelta;
         uint256 caller;
+        uint256 bodySeed;
         Sig sig;
     }
 
-    function complete(C memory c) external {
+    function _deadEnd(address a) internal view returns (bool) {
+        return a == address(boxes) || a == address(chain) || a == tokens[1] || a == tokens[2] || a == tokens[3] || a == chain.tacToken() || a == chain.SWITCHED_TAC();
+    }
+
+    function _complete(C memory c) internal view returns (Msg memory m) {
         c.asset %= 4;
         c.o %= 3;
-        address box = boxAt(c.asset, c.o);
+        m.isComplete = true;
+        m.asset = c.asset;
+        m.o = c.o;
         uint256 have = held[c.asset * 3 + c.o][c.asset];
         uint256 amount = bound(c.amount, 1, 1e9);
         if (c.amount % 4 != 0 && have / UNIT > 0) amount = bound(c.amount, 1, have / UNIT < 1e9 ? have / UNIT : 1e9);
-        uint256 tip = c.tip % 3 == 0 ? 0 : bound(c.tip, 0, 1e18);
-        address caller = actors[c.caller % 4];
-        address tipTo = c.tipKind % 3 == 0 ? address(0) : actors[c.tipKind % 3];
-        address refund = actors[c.refundKind % 3];
-        uint64 validUntil = uint64(c.validDelta % 9 == 0 ? time - 1 : time + c.validDelta % 1 days);
-        bytes32 body = keccak256(abi.encode("box", c.amount, c.tip)) & ~bytes32(0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000);
-        bytes32 digest = boxes.completeDigest(bytes32(c.asset + 1), amount, amount, body, refund, tip, tipTo, validUntil);
-        bytes memory sig = _sign(c.sig, digest);
-        address to = tipTo == address(0) ? caller : tipTo;
-        uint256 toBefore = bal(c.asset, to);
-        uint256 credit = c.asset == 1 && !live.broke() ? live.owed(box) : 0;
-        bytes memory data = abi.encodeCall(
-            TacitV2Boxes.complete, (bytes32(c.asset + 1), owner(c.o), amount, amount, body, refund, tip, tipTo, validUntil, sig)
+        m.amount = amount;
+        m.tip = c.tip % 3 == 0 ? 0 : bound(c.tip, 0, 1e18);
+        m.tipTo = c.tipKind % 8 == 7 ? address(chain) : c.tipKind % 3 == 0 ? address(0) : actors[c.tipKind % 3];
+        m.refund = c.refundKind % 8 == 7 ? address(boxes) : actors[c.refundKind % 3];
+        m.validUntil = uint64(c.validDelta % 9 == 0 ? time - 1 : time + c.validDelta % 1 days);
+        // a few bodies, so the same deposit is signed again with another tip, tip address, refund, amount or time
+        m.body = keccak256(abi.encode("box", c.bodySeed % 3)) & ~bytes32(0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000);
+        m.epoch = epochOf[c.asset][c.o];
+        m.digest = boxes.completeDigest(owner(c.o), bytes32(c.asset + 1), amount, amount, m.body, m.refund, m.tip, m.tipTo, m.validUntil);
+        m.did = boxes.depositId(bytes32(c.asset + 1), m.body);
+        bytes memory sig = _sign(c.sig, m.digest);
+        m.good = _good(c.sig, c.o);
+        m.data = abi.encodeCall(
+            TacitV2Boxes.complete, (bytes32(c.asset + 1), owner(c.o), amount, amount, m.body, m.refund, m.tip, m.tipTo, m.validUntil, sig)
         );
-        vm.prank(caller);
-        (bool ok,) = address(boxes).call(data);
-        if (!ok) return;
-        ++completes;
-        bytes32 u = keccak256(abi.encode(owner(c.o), digest));
-        if (!_good(c.sig, c.o)) _break("C9", "completed without the owner's low-s signature");
-        if (usedG[u]) _break("C9", "a completion signature used twice");
-        if (validUntil < time) _break("C9", "completed after the signature expired");
-        usedG[u] = true;
-        lastCall = data;
-        (address r,,) = chain.pending(chain.depositKey(bytes32(c.asset + 1), amount, amount, body, refund));
-        if (r != refund) _break("C9", "the completion made a deposit other than the one signed");
-        if (bal(c.asset, to) - toBefore != tip && to != box) _break("C9", "the tip paid other than signed");
-        held[c.asset * 3 + c.o][c.asset] = held[c.asset * 3 + c.o][c.asset] + credit - amount * UNIT - tip;
-        collected += credit;
-        if (c.asset == 1 && !live.broke() && live.owed(box) != 0) _break("C9", "the TAC box left its live credit uncollected");
     }
 
     struct R {
@@ -181,32 +209,111 @@ contract BoxHandler is Test, Broken {
         Sig sig;
     }
 
-    function reclaim(R memory c) external {
+    function _reclaim(R memory c) internal view returns (Msg memory m) {
         c.asset %= 4;
         c.o %= 3;
         c.t %= 4;
-        address box = boxAt(c.asset, c.o);
-        address to = actors[c.toKind % 3];
-        uint64 validUntil = uint64(c.validDelta % 9 == 0 ? time - 1 : time + c.validDelta % 1 days);
-        bytes32 digest = boxes.reclaimDigest(bytes32(c.asset + 1), tokens[c.t], to, validUntil);
-        bytes memory sig = _sign(c.sig, digest);
-        uint256 toBefore = bal(c.t, to);
-        uint256 credit = c.t == 1 && !live.broke() ? live.owed(box) : 0;
-        bytes memory data = abi.encodeCall(TacitV2Boxes.reclaim, (bytes32(c.asset + 1), owner(c.o), tokens[c.t], to, validUntil, sig));
-        vm.prank(actors[c.caller % 4]);
-        (bool ok,) = address(boxes).call(data);
+        m.asset = c.asset;
+        m.o = c.o;
+        m.t = c.t;
+        m.to = c.toKind % 8 == 7 ? address(boxes) : actors[c.toKind % 3];
+        m.validUntil = uint64(c.validDelta % 9 == 0 ? time - 1 : time + c.validDelta % 1 days);
+        m.epoch = epochOf[c.asset][c.o];
+        m.digest = boxes.reclaimDigest(owner(c.o), bytes32(c.asset + 1), tokens[c.t], m.to, m.validUntil);
+        bytes memory sig = _sign(c.sig, m.digest);
+        m.good = _good(c.sig, c.o);
+        m.data = abi.encodeCall(TacitV2Boxes.reclaim, (bytes32(c.asset + 1), owner(c.o), tokens[c.t], m.to, m.validUntil, sig));
+    }
+
+    function complete(C memory c) external {
+        _send(_complete(c), actors[c.caller % 4]);
+    }
+
+    function reclaim(R memory c) external {
+        _send(_reclaim(c), actors[c.caller % 4]);
+    }
+
+    /// An owner signs a completion or a reclaim and it waits: sent later, or never.
+    function signComplete(C memory c) external {
+        _bank(_complete(c));
+    }
+
+    function signReclaim(R memory c) external {
+        _bank(_reclaim(c));
+    }
+
+    function _bank(Msg memory m) internal {
+        if (bank.length < 48) bank.push(m);
+        else bank[uint256(keccak256(abi.encode(m.digest))) % 48] = m;
+    }
+
+    /// Anyone sends a message from the bank: it goes through only if the model says every rule holds.
+    function sendBanked(uint256 k, uint256 caller) external {
+        if (bank.length == 0) return;
+        ++bankedSends;
+        _send(bank[k % bank.length], actors[caller % 4]);
+    }
+
+    /// A box's owner (or anyone, for a digest of their own) withdraws a signature: it marks the digest taken under the caller's address.
+    function revokeBanked(uint256 k, uint256 who) external {
+        if (bank.length == 0) return;
+        Msg storage m = bank[k % bank.length];
+        address caller = who % 4 == 3 ? actors[0] : owner(who % 3);
+        vm.prank(caller);
+        boxes.revoke(m.digest);
+        ++revokes;
+        usedM[caller][m.digest] = true;
+        if (!boxes.used(caller, m.digest)) _break("C9", "a revoked digest is not marked taken");
+    }
+
+    /// Whether the rules let the message through now (everything but the box holding the amount and the chain taking the deposit).
+    function _allowed(Msg memory m) internal view returns (bool) {
+        address o = owner(m.o);
+        return m.good && m.epoch == epochOf[m.asset][m.o] && time <= m.validUntil && !usedM[o][m.digest] && (!m.isComplete || !usedM[o][m.did]);
+    }
+
+    function _send(Msg memory m, address caller) internal {
+        bool allowed = _allowed(m);
+        uint256 asset = m.asset;
+        address box = boxAt(asset, m.o);
+        address to = m.isComplete ? (m.tipTo == address(0) ? caller : m.tipTo) : m.to;
+        uint256 tok = m.isComplete ? asset : m.t;
+        uint256 toBefore = bal(tok, to);
+        uint256 credit = tok == 1 && !live.broke() ? live.owed(box) : 0;
+        vm.prank(caller);
+        (bool ok,) = address(boxes).call(m.data);
         if (!ok) return;
-        ++reclaims;
-        bytes32 u = keccak256(abi.encode(owner(c.o), digest));
-        if (!_good(c.sig, c.o)) _break("C9", "reclaimed without the owner's low-s signature");
-        if (usedG[u]) _break("C9", "a reclaim signature used twice");
-        if (validUntil < time) _break("C9", "reclaimed after the signature expired");
-        usedG[u] = true;
-        lastCall = data;
-        uint256 want = held[c.asset * 3 + c.o][c.t] + credit;
-        if (bal(c.t, to) - toBefore != want) _break("C9", "the reclaim paid other than the whole box to the signed address");
-        held[c.asset * 3 + c.o][c.t] = 0;
+        if (!allowed) {
+            if (!m.good) _break("C9", "went through without the owner's low-s signature");
+            else if (m.epoch != epochOf[asset][m.o]) _break("C9", "a message signed before a completion or reclaim of the box went through");
+            else if (time > m.validUntil) _break("C9", "went through after the signature expired");
+            else if (usedM[owner(m.o)][m.digest]) _break("C9", "a signature taken or revoked went through");
+            else _break("C9", "a deposit completed twice from one owner's box");
+        }
+        lastCall = m.data;
+        usedM[owner(m.o)][m.digest] = true;
+        ++epochOf[asset][m.o];
+        if (boxes.epoch(owner(m.o), bytes32(asset + 1)) != epochOf[asset][m.o]) _break("C9", "the box's epoch is not its completions and reclaims");
+        if (!boxes.used(owner(m.o), m.digest)) _break("C9", "a signature taken is not marked taken");
+        if (m.isComplete) {
+            ++completes;
+            usedM[owner(m.o)][m.did] = true;
+            if (!boxes.used(owner(m.o), m.did)) _break("C9", "a completed deposit is not marked completed");
+            if (_deadEnd(m.refund) || _deadEnd(m.tipTo)) _break("C9", "a completion paid or refunded a dead end");
+            (address r,,) = chain.pending(chain.depositKey(bytes32(asset + 1), m.amount, m.amount, m.body, m.refund));
+            if (r != m.refund) _break("C9", "the completion made a deposit other than the one signed");
+            if (bal(asset, to) - toBefore != m.tip && to != box) _break("C9", "the tip paid other than signed");
+            held[asset * 3 + m.o][asset] = held[asset * 3 + m.o][asset] + credit - m.amount * UNIT - m.tip;
+        } else {
+            ++reclaims;
+            if (_deadEnd(m.to)) _break("C9", "a reclaim paid a dead end");
+            uint256 want = held[asset * 3 + m.o][m.t] + credit;
+            if (want == 0) _break("C9", "a reclaim of an empty box went through");
+            if (bal(m.t, to) - toBefore != want) _break("C9", "the reclaim paid other than the whole box to the signed address");
+            held[asset * 3 + m.o][m.t] = 0;
+        }
         collected += credit;
+        if (tok == 1 && !live.broke() && live.owed(box) != 0) _break("C9", "the TAC box left its live credit uncollected");
     }
 
     /// The last call that went through, sent again by anyone: always refused.
@@ -215,6 +322,17 @@ contract BoxHandler is Test, Broken {
         vm.prank(actors[caller % 4]);
         (bool ok,) = address(boxes).call(lastCall);
         if (ok) _break("C9", "a signed call went through twice");
+    }
+
+    /// A box releases only to the boxes contract that made it: an attacker calling it directly moves nothing.
+    function releaseDirect(uint256 asset, uint256 o, uint256 t, uint256 who) external {
+        address box = boxAt(asset, o);
+        if (box.code.length == 0) return;
+        t %= 4;
+        uint256 before = bal(t, box);
+        vm.prank(actors[who % 4]);
+        (bool ok,) = box.call(abi.encodeCall(TacitV2Box.release, (tokens[t], actors[who % 4], 1)));
+        if (ok || bal(t, box) != before) _break("C9", "a box released to a caller that is not the boxes contract");
     }
 }
 
@@ -234,8 +352,9 @@ contract BoxesAdversarialTest is Test {
         targetContract(address(h));
     }
 
-    /// C9: only the owner's signature moves a box, each signature once, payouts as signed; boxes hold what was paid less what
-    /// signed calls took; the boxes contract holds nothing; a box's address depends on (asset, owner) alone.
+    /// C9: only the owner's signature moves a box, each signature once and only at the box's epoch, a deposit completed once, payouts
+    /// as signed; boxes hold what was paid less what signed calls took; the boxes contract holds nothing; a box's address depends on
+    /// (asset, owner) alone.
     function invariant_C9_boxes() public view {
         assertEq(h.broken(), bytes32(0), h.why());
         bytes32 codeHash = keccak256(type(TacitV2Box).creationCode);
@@ -244,6 +363,7 @@ contract BoxesAdversarialTest is Test {
                 address box = h.boxAt(a, o);
                 bytes32 salt = keccak256(abi.encode(bytes32(a + 1), h.owner(o)));
                 assertEq(box, address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(boxes), salt, codeHash))))), "C9: box address");
+                assertEq(boxes.epoch(h.owner(o), bytes32(a + 1)), h.epochOf(a, o), "C9: a box's epoch is its completions and reclaims");
                 for (uint256 t; t < 4; ++t) {
                     assertEq(h.bal(t, box), h.held(a * 3 + o, t), "C9: a box holds what was paid less what signed calls took");
                 }
@@ -259,8 +379,16 @@ contract BoxesAdversarialTest is Test {
         BoxHandler.C memory c;
         c.amount = 1; // amount 1 unit
         c.validDelta = 1;
+        BoxHandler.C memory c2; // a second deposit from the same box, signed before the first goes through
+        c2.amount = 1;
+        c2.validDelta = 1;
+        c2.bodySeed = 1;
+        h.signComplete(c2);
         h.complete(c);
         assertEq(h.completes(), 1, "a completion");
+        assertEq(boxes.epoch(h.owner(0), bytes32(uint256(1))), 1, "the completion moved the box's epoch");
+        h.sendBanked(0, 0);
+        assertEq(h.completes(), 1, "a message signed before the box's epoch moved is refused");
         h.liveCredit(0, 7e18);
         BoxHandler.R memory r;
         r.asset = 1;
@@ -270,6 +398,14 @@ contract BoxesAdversarialTest is Test {
         assertEq(h.reclaims(), 1, "a reclaim");
         assertEq(h.collected(), 7e18, "the TAC box collected its live credit");
         h.replay(0);
+        // a fresh signature at the box's new epoch for the second deposit goes through; the first deposit's body is spent for the owner
+        h.complete(c2);
+        assertEq(h.completes(), 2, "the second deposit, signed afresh");
+        c2.amount = 2;
+        c2.tip = 4;
+        h.complete(c2); // the same deposit (asset, body) again, with another amount and a tip: completed once
+        assertEq(h.completes(), 2, "a deposit completes from an owner's box once");
+        h.releaseDirect(0, 0, 0, 3);
         assertEq(h.broken(), bytes32(0), h.why());
     }
 }

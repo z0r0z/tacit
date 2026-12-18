@@ -25,7 +25,7 @@ contract GenFixture is Script, HalmosAddrs {
         uint256[4] memory caps = [uint256(50 ether), type(uint256).max, 1e30, type(uint256).max];
         bytes memory args = abi.encode(
             set, GOV, bytes32(uint256(0x5bd)), ITurns(TURNS), uint256(600), uint256(10 minutes), TAC, DAI, WST, bytes32(uint256(0xe0)), caps,
-            bytes32(0), ITacitV2Hasher(HASHER), uint256(0)
+            bytes32(0), ITacitV2Hasher(HASHER), uint256(0), uint256(0)
         );
         address chain = fvDeploy(vm, args);
         console.log("CHAIN", chain);
