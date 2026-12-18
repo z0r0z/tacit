@@ -1,13 +1,11 @@
 # TacitBlocks v2: formal verification and hardening brief
 
-> **Historical working brief (2026-12-07), kept for the record.** Its "local only" instructions no longer apply. The results are
-> summarized in [`contracts/starfish/fv/OVERVIEW.md`](../contracts/starfish/fv/OVERVIEW.md); every V2 document is listed in
+> **Historical working brief (2026-12-07), kept for the record.** The results are summarized in
+> [`contracts/starfish/fv/OVERVIEW.md`](../contracts/starfish/fv/OVERVIEW.md); every V2 document is listed in
 > [`V2-START-HERE.md`](V2-START-HERE.md).
 
 For the agent team that formally verifies TacitBlocks v2 and hardens it before the external audit. Written 2026-12-07 by the v2 lead
 for z.
-
-**This brief and the work it asks for are local only.** Read "Branch and commits" (section 9) before the first commit.
 
 ## 1. The goal
 
@@ -25,7 +23,7 @@ contracts in Lean) and set it aside: it proves contracts written in Verity, so u
 
 ## 2. What to verify against
 
-- **A freeze commit the lead names** on `starfish-spec`. Three things came before it, all done:
+- **A freeze commit the lead names.** Three things came before it, all done:
   - the exodus mode is merged (`freeze`, `commit`, `bind`, `exit`, with `TacitV2Hasher`);
   - the private migration op to a successor is built (a spend's exit sent to a successor, `migrationsOf`, `migrated`);
   - the contracts compile with solc 0.8.39.
@@ -273,19 +271,3 @@ Pick the strongest method that fits each property. All the tools below are publi
 7. **Report** and the auditors' summary.
 
 Report to the lead at the end of each step: what was proved, what was found, what is next.
-
-## 9. Branch and commits
-
-- **Branch.** Work on a local branch `starfish-fv` made from the freeze commit, in a worktree of your own:
-  `git worktree add -b starfish-fv ../tacit-wt-fv <freeze commit>`. The lead merges your work into `starfish-spec`.
-- **Never push, open a PR, post or deploy.** Nothing from this work leaves the machine until z says so.
-- **Commit locally as soon as a piece runs.** Commit by explicit path, never `git add -A` or `git add .` (the tree has other people's
-  untracked files).
-- **Commit messages follow z's commit-message rule**, the netspek routine in the global `CLAUDE.md` every session loads. Read the rule
-  file it names before your first commit, and follow it for every commit. No Co-Authored-By or "Generated with" lines.
-- **The internal dossier and your report stay in `docs/internal/`** and are never committed. No committed file describes an open
-  weakness.
-- **This machine is small.**
-  - One heavy job at a time, with `nice`.
-  - Never kill processes by name pattern.
-  - A rented box comes from the lead, who keeps at least $3 of credit, and destroys only its own boxes with a watchdog.

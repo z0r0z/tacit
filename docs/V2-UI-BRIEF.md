@@ -1,12 +1,9 @@
 # tacit.finance on TacitBlocks v2: design and UI brief
 
-> **Historical working brief (2026-12-07), kept for the record.** Its "local only" instructions no longer apply; V2 is live at
+> **Historical working brief (2026-12-07), kept for the record.** V2 is live at
 > [tacit.finance/starfish](https://tacit.finance/starfish/). Every V2 document is listed in [`V2-START-HERE.md`](V2-START-HERE.md).
 
 For the design and UI team that reworks tacit.finance around the new pool (TacitBlocks v2). Written 2026-12-07 by the v2 lead for z.
-
-**This brief and the work it asks for are local only.** It lives on the local branch `starfish-spec`, which holds the whole v2 stack.
-Nothing from it is pushed, deployed, posted or shown outside this machine until z says so. Read "Branch and commits" before the first commit.
 
 ## 1. What we are doing
 
@@ -311,8 +308,7 @@ v2 should make this the normal way money enters and leaves privately.
 
 ## 7. Where things are today
 
-Paths are under `dapp/` on `origin/main`, with line numbers as of 2026-12-07; lines drift, so search for the name. Read files with
-`git show origin/main:<path>` until `origin/main` is merged into your branch.
+Paths are under `dapp/`, with line numbers as of 2026-12-07; lines drift, so search for the name.
 
 **Two earlier deposit targets.**
 - The landing tile's default Shield ("Swap, farm, borrow") puts ETH in the earlier confidential pool `0x000000000Ed1eabD231Be41d93b719056F7febFC`
@@ -452,9 +448,9 @@ Paths are under `dapp/` on `origin/main`, with line numbers as of 2026-12-07; li
 - **Never kill processes by name pattern.**
 - **No secrets** in code, commits or logs. Never ask a user or reporter for their address.
 
-## 9. Building against v2 before it is deployed
+## 9. Running v2 locally
 
-v2 is not on any public chain yet. Run it locally:
+Run it locally:
 - **The local stack:** `node tools/starfish-local-stack.mjs` serves a v2 chain until Ctrl-C:
   - anvil on `127.0.0.1:8545`, chain id 31337, one block a second;
   - v2's contracts with both proof legs stubbed, and ERC-20 stand-ins for TAC, DAI and wstETH (18 decimals);
@@ -474,13 +470,7 @@ v2 is not on any public chain yet. Run it locally:
   seconds.
 - `tests/starfish-leader-anvil.mjs` is the same setup run as a test (the two share `tests/starfish-stack-lib.mjs`).
 - The deploy script `contracts/starfish/script/DeployTacitBlocksV2.s.sol` also runs whole on a mainnet fork
-  (`DeployTacitBlocksV2Fork.t.sol`), with the real tokens, Permit2 and the earlier pools, which is where "Move to v2" from a real earlier
-  pool can be rehearsed.
-- The wallet's browser bindings compile for WebAssembly but have not run in a browser yet. Getting them loaded on a page is the first
-  integration task. Ask the lead if the package build needs changes on the Rust side.
-- How long a spend takes to prove on the device, and how much memory it needs, has not been measured in a browser, least of all on a
-  phone. Measure it first (a desktop browser and a mid-range phone) and report it: if it is slow, the flows need a progress state for
-  proving, and that shapes the design.
+  (`DeployTacitBlocksV2Fork.t.sol`, skipped without a fork URL), with the real TAC, DAI, wstETH and Permit2.
 
 ## 10. What the lead still owes this work
 
@@ -504,21 +494,7 @@ Done:
   - The leader estimates each registration before paying for it, so a bad signature is refused and costs nothing. It also fills the
     book from the registry.
 
-## 11. Branch and commits
-
-- **Branches.** Work on a local branch `starfish-ui` made from `starfish-spec`, in a worktree of your own:
-  `git worktree add -b starfish-ui ../tacit-wt-ui starfish-spec`. Bring in `origin/main`'s latest `dapp/` work by merging `origin/main`
-  into `starfish-ui` (`starfish-spec` touches no `dapp/` file, so the merge brings only `main`'s own work). The lead reviews and
-  merges `starfish-ui` into `starfish-spec`.
-- **Never push and never deploy.** No `git push`, no PR, no deploy, no live-site check that changes anything, until z says so. Ask
-  first, every time.
-- **Commit locally as soon as a piece builds and its checks pass.** Don't let work sit uncommitted for hours.
-- **Commit by explicit path**, never `git add -A` or `git add .`. The tree has other people's untracked files.
-- **Commit messages follow z's commit-message rule**, the netspek routine in the global `CLAUDE.md` every session loads. Read the rule
-  file it names before your first commit, and follow it for every commit. No Co-Authored-By or "Generated with" lines.
-- Keep commits small and about one thing, so the lead can review and merge them one by one.
-
-## 12. What to hand back
+## 11. What to hand back
 
 - The flows built, each proven by clicking through it in a browser against the local v2 stack, with screenshots at phone and desktop
   width.
