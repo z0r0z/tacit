@@ -4,7 +4,7 @@
 //
 // Units: a 512 box, centred, y up, z towards the viewer.
 
-import { clamp01, mix, TAU, rotX, rotY, rotZ, mul, grain, project } from "/starfish/glyph/engine.js?cb=88650780";
+import { clamp01, mix, TAU, rotX, rotY, rotZ, mul, grain, project } from "/starfish/glyph/engine.js?cb=86470b7a";
 
 export const ARMS = 5;
 export const REACH = 208;        // centre to the tip of a full arm
@@ -104,11 +104,13 @@ export function createStarfish(G, accent) {
   }
 
   function sdf(x, y, z, hit) {
-    const away = Math.hypot(x, y, z);
+    // plain square roots, not Math.hypot: this runs for every step of every ray, and hypot costs an order of magnitude more in V8 for the same distance (equal to 1e-13)
+    const away = Math.sqrt(x * x + y * y + z * z);
     hit.kind = 1;
     if (away > BOUND + 40) return away - BOUND;
     const zz = z * FLAT;
-    let d = Math.hypot(x, y, zz * 1.15) - 56 * pulse, best = 1e9, arm = -1;
+    const zs = zz * 1.15;
+    let d = Math.sqrt(x * x + y * y + zs * zs) - 56 * pulse, best = 1e9, arm = -1;
     for (let k = 0; k < ARMS; k++) {
       const A = arms[k];
       let dk = cone(A.a, x, y, zz);
@@ -162,13 +164,13 @@ export function createStarfish(G, accent) {
     const own = clamp01((along - 6) / 44) * clamp01(1 - hit.armDist / 14);
     const tone = A.tone * own;
     if (A.glow > 0) {
-      const d = Math.hypot(s.px - A.tipx, s.py - A.tipy);
+      const ex = s.px - A.tipx, ey = s.py - A.tipy, d = Math.sqrt(ex * ex + ey * ey);
       light += A.glow * 0.5 * Math.exp(-(d * d) / 2600);
     }
     s.ink = tones[Math.round(clamp01(tone) * 8)];
     if (gape > 0 && s.pz < 34) {
       // the mouth: a dark opening in the middle with a pale lip
-      const d = Math.hypot(s.px, s.py), r = 7 + 19 * gape;
+      const d = Math.sqrt(s.px * s.px + s.py * s.py), r = 7 + 19 * gape;
       light = light * (1 - 0.96 * gape * clamp01((r + 3 - d) / 5)) + 0.3 * gape * Math.exp(-Math.pow(d - r - 5, 2) / 14);
     }
     return light * (1 + 0.1 * tone);
