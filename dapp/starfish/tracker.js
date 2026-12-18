@@ -7,7 +7,7 @@ import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
   shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren,
-} from '/starfish/tracker-core.js?cb=adc92202';
+} from '/starfish/tracker-core.js?cb=5a513525';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 // preload-later:begin
@@ -53,7 +53,7 @@ function assetTable(d, wait) {
     const name = el('b', 'sft-aname', a.name); name.setAttribute('role', 'rowheader');
     const pct = wait ? 0 : capPct(a.inChain, a.cap), cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
     const pool = el('span', 'sft-apool'); pool.setAttribute('role', 'cell');
-    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${a.name} ${pct.toFixed(1)} percent of its cap`);
+    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', cap === 'no cap' ? `${a.name} has no cap` : `${a.name} ${pct.toFixed(1)} percent of its cap`);
     pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)), el('span', 'cap', 'of ' + cap), bar);
     row.append(name, pool);
     const f = flows[i], e = earn[i];
@@ -417,6 +417,6 @@ if (root) {
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
-    restore().then(fromKept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).finally(go);      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
   }
 }

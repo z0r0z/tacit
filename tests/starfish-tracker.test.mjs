@@ -3,7 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as C from '../dapp/starfish/tracker-core.js';
 import * as K from '../dapp/starfish/tracker-store.js';
 
@@ -82,6 +85,7 @@ test('pools, caps, money and share price', () => {
   const c = C.capsFrom(cw);
   assert.equal(C.fmtCap(c[0]), '10'); assert.equal(C.fmtCap(c[1]), '100,000'); assert.equal(C.fmtCap(c[2]), '25,000'); assert.equal(C.fmtCap(c[3]), '10');
   assert.equal(C.fmtCap((1n << 64n) - 1n), 'no cap');
+  assert.equal(C.fmtCap(5n * 10n ** 7n), '0.5'); assert.equal(C.fmtCap(25n * 10n ** 7n), '2.5'); assert.equal(C.fmtCap(1234567890n), '12.3456');      // a fraction is shown, never cut to a whole number
   assert.equal(C.fmtUnits(150000000n), '1.5');
   assert.equal(C.sharePrice(10n ** 8n, 10n ** 8n, 1), 1);
   assert.ok(C.sharePrice(102n * 10n ** 6n, 10n ** 8n, 1) > 1);
@@ -459,6 +463,106 @@ test('the light over the name blinks by opacity alone, its glow a layer of its o
   }
   assert.match(html, /\.signal\[data-state="ok"\] \.blink::after \{[^}]*box-shadow: 0 0 8px var\(--kem\)[^}]*animation: sf-glow /);
   assert.match(html, /\.signal \.blink, \.signal \.blink::after \{ animation: none !important; \}/);   // reduced motion: still, glow and all
+});
+
+// The page's own tracker.js, run in jsdom against a kept store, with the private route left where no node can find it: the first read fails, as it does for a visitor whose route and nodes are both down.
+async function bootTracker(kept) {
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const dir = new URL('../dapp/starfish/', import.meta.url);
+  let src = readFileSync(new URL('tracker.js', dir), 'utf8');
+  for (const f of ['tracker-config', 'tracker-core', 'tracker-store']) src = src.replace(new RegExp(`'/starfish/${f}\\.js\\?cb=[0-9a-f]+'`), `'${new URL(f + '.js', dir).href}'`);
+  src = src.replace(/'\/address-view\.js\?cb=[0-9a-f]+'/, `'${new URL('../address-view.js', dir).href}'`);
+  assert.ok(!/from '\/starfish\//.test(src), 'the three sibling imports point at the files');
+  const tmp = mkdtempSync(join(tmpdir(), 'sft-')), file = join(tmp, 'tracker.mjs');
+  writeFileSync(file, src);
+  const dom = new JSDOM('<!doctype html><html><head></head><body><section id="sf-tracker" class="sft sft-loading" aria-busy="true"></section></body></html>', { url: 'https://tacit.finance/starfish/' });
+  const mem = new Map(kept ? [['sft:v2:' + (await import('../dapp/starfish/tracker-config.js')).TRACKER.chain, kept]] : []);
+  const was = {}, set = (k, v) => { was[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
+  set('document', dom.window.document); set('location', dom.window.location); set('Event', dom.window.Event);
+  set('localStorage', { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) });
+  const realInterval = globalThis.setInterval, realTimeout = globalThis.setTimeout;
+  globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };      // the page's timers must not hold the test's process open
+  globalThis.setTimeout = (...a) => { const t = realTimeout(...a); t.unref?.(); return t; };
+  const root = dom.window.document.getElementById('sf-tracker'), views = [];
+  root.addEventListener('sf-view', () => views.push({ height: root.dataset.height, landed: root.dataset.landed, notes: root.dataset.notes }));      // the dataset is set before the event, the drawing after it
+  try {
+    await import(pathToFileURL(file).href);
+    for (let i = 0; i < 80 && views.length < 2; i++) await new Promise((r) => realTimeout(r, 50));
+    return { views, root };
+  } finally {
+    globalThis.setInterval = realInterval; globalThis.setTimeout = realTimeout;
+    for (const k of Object.keys(was)) { if (was[k]) Object.defineProperty(globalThis, k, was[k]); else delete globalThis[k]; }
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// What a browser that has seen the chain keeps: five landed blocks and the last picture (tracker-store.js's localStorage shape).
+async function keptPicture({ caps } = {}) {
+  const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
+  const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map() };
+  for (let h = 1; h <= 5; h++) {
+    const words = Array.from({ length: 18 }, () => 0n); words[12] = BigInt(1_765_000_000 + h * 3000);
+    const pv = words.map((x) => w(x)).join(''), tx = '0x' + w(h + 1000), block = TRACKER.startBlock + h * 300;
+    S.landed.set(h, { height: h, state: '0x' + w(1), noteRoot: '0x' + w(2), by: '0x' + w(0xabc).slice(24), words: '0x' + (await sha(pv)), tx, block });
+    S.published.set(h, { height: h, publicValues: pv, counts: { spends: 2, notes: 4, deposits: 1, exits: 0 }, volume: { in: [10n ** 8n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] }, outs: [], tx, block });
+    S.times.set(block, 1_765_000_000 + h * 3000); S.gas.set(tx, 20_500_000);
+  }
+  const state = { atBlock: TRACKER.startBlock + 2000, chainAddr: TRACKER.chain, height: 5, lastLanded: 1_765_015_000, window: 1200, queued: 0, queueDone: 0, disabled: 0, frozen: false, successor: '0x' + '0'.repeat(40), dropping: false,
+    legs: [{ index: 0, address: '0xaa', name: 'Ziren', enabled: true }, { index: 1, address: '0xbb', name: 'SP1', enabled: true }],
+    assets: C.ASSETS.map((name, i) => ({ name, inChain: 10n ** 8n, cap: caps ? caps[i] : 10n ** 9n, pool: 10n ** 8n, shares: 10n ** 8n, pending: 0n })), tacPot: null };
+  return { json: K.toJson(K.toLocal(S, TRACKER.startBlock, TRACKER.startBlock + 1500, state)), state };
+}
+
+test('a first read that fails leaves the picture the page drew from its store, and what the header light follows, with a note that it is reconnecting', async () => {
+  const { json, state } = await keptPicture();
+  const { views, root } = await bootTracker(json);
+  assert.ok(views.length >= 2, `the kept picture, then what the failed read draws (${views.length} views)`);
+  assert.equal(views[0].height, '5', 'the kept picture is drawn at once');
+  const after = views[1];
+  assert.equal(after.height, '5', 'the failed read leaves the height the header light and the strip follow');
+  assert.equal(after.landed, String(state.lastLanded));
+  assert.equal(after.notes, views[0].notes);
+  assert.match(root.textContent, /reconnecting to Ethereum/);      // what the page shows once that second view is drawn
+  assert.match(root.textContent, /latest block/);
+  assert.doesNotMatch(root.textContent, /PILOT OPENS SOON|RECONNECTING/);
+});
+
+test('the asset rows show a fractional cap whole and a pool with no cap says so, to the eye and to a screen reader', async () => {
+  const half = 5n * 10n ** 7n, none = (1n << 64n) - 1n;
+  const { json } = await keptPicture({ caps: [25n * 10n ** 7n, none, half, 10n ** 9n] });
+  const { root } = await bootTracker(json);
+  const rows = [...root.querySelectorAll('.sft-arow[data-asset]')].map((r) => ({ asset: r.dataset.asset, cap: r.querySelector('.cap').textContent, label: r.querySelector('.bar').getAttribute('aria-label') }));
+  assert.deepEqual(rows.map((r) => r.cap), ['of 2.5', 'of no cap', 'of 0.5', 'of 10']);
+  assert.equal(rows[1].label, `${rows[1].asset} has no cap`);
+  assert.match(rows[0].label, /^ETH 40\.0 percent of its cap$/);
+});
+
+test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip the label was 1.1 : 1 until the pill took the strip's --fg
+  assert.match(html, /\.sfd \.pill\.pill \{ color: var\(--fg\) !important; background: color-mix\(in srgb, var\(--fg\) 8%, transparent\) !important; box-shadow: inset 0 0 0 1px var\(--line\); \}/);
+  assert.match(html, /\.sfd \.pill:focus-visible \{ outline-color: var\(--fg\); \}/);
+  assert.equal((html.match(/class="[^"]*\bsfd\b/g) || []).length, 1, 'one dark panel, so one place the rule reaches');
+  assert.match(html, /@media \(max-width: 560px\) \{\s*\.top \{ flex-wrap: wrap;[^}]*\}\s*\.nets \{ flex-wrap: wrap;[^}]*\}\s*\.nets > \* \{ white-space: nowrap; \}\s*\}/);
+});
+
+test('the card quotes a withdrawal at what the contract pays out, the exit fee already out of it, and clears its read-trouble note when its wallet goes', () => {
+  const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  assert.match(src, /About \$\{v\(info\.exitProceeds\)\} lands on Ethereum, after the 0\.1% exit fee\./);      // the wallet's exitProceeds is terms.paidOut(shares): worth less EXIT_FEE_BPS (block/src/lib.rs paid_out)
+  assert.ok(!/exitProceeds\) \/ 1000n/.test(src), 'the exit fee is not taken off a second time');
+  assert.match(src, /const clearReadNote = \(\) => \{ readFails = 0; \$\('sfc-card-note-read'\)\?\.remove\(\); \};/);
+  assert.equal((src.match(/clearReadNote\(\);/g) || []).length, 2, 'disconnecting and switching account both clear it');
+});
+
+test('the wallet reads the chain\'s block records through the private route, on a route of its own, and never straight from a public node', () => {
+  for (const f of ['card.js', 'wallet/page.js']) {
+    const src = readFileSync(new URL('../dapp/starfish/' + f, import.meta.url), 'utf8');
+    const m = src.match(/getLogs: async[\s\S]*?return \(await Promise\.all\(asks\)\)\.flat\(\);/);
+    assert.ok(m, `${f} has its getLogs`);
+    assert.match(src, /const logsRoute = walletRpcFetch\(1\);/, `${f} makes a route for the log reads`);   // its own, so a heavy read that fails the route does not send the other reads out in the open for a minute
+    assert.match(m[0], /jsonRpc\(\[[^\]]*\], logsRoute, /, `${f} reads its logs through that route`);
+    assert.ok(!/jsonRpc\(\[[^\]]*\],\s*undefined/.test(src), `${f} builds no reader that goes to a public node by itself`);
+  }
 });
 
 test('the median time between blocks follows the most recent landings, so one long wait ages out (and says so in its label)', () => {
