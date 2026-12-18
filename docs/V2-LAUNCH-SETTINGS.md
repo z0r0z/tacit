@@ -15,7 +15,7 @@ to. Everything here is a leader setting on the Render service, changed without a
 | `PRICE_TAC` | **the market rate** (TAC per ETH), set at deploy and again after a move of about 20% | The price TAC tips are counted at |
 | `TAC_TIP_DISCOUNT_BPS` | `5000` | TAC tips are kept, never sold: a spend tipping in TAC is asked half the market amount (and its floor is half), so TAC is the cheapest way to use v2 and every TAC tip stays with the protocol. The leader still counts a TAC tip at the market price, so a block of discounted TAC tips is judged on half of what its ETH equivalent pays and the rest draws the daily subsidy budget: the discount is the leader's gift, and it is metered. (Earlier the discount was `PRICE_TAC` at half the market rate, which the block-pays check counted as full value: a hidden loss of about 1 USD a full all-TAC block at 0.1 gwei, 12 USD at 1.1 gwei)|
 | `FEE_BATCH` | `16` (default) | The tip assumes a full block; the leader carries the difference while blocks are emptier |
-| `FEE_BLOCK_GAS` | default (20.4M under `ZIREN_LAND`) | The measured cost of a block on the streaming Ziren path: 19,951,281 gas for the three settlement transactions (`begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041; Q6 with 30-round Poseidon2, `docs/V2-AUDIT-GUIDE.md` and `docs/V2-README.md`) plus 403,218 for `land` (`contracts/starfish/e2e/README.md`) = 20,354,499, on a local Osaka node that enforces the 16,777,216-gas transaction cap. The earlier 19.85M came from the older 19,441,127 settlement figure |
+| `FEE_BLOCK_GAS` | default (`starfish-leader/fees.mjs`: 20,400,000 under `ZIREN_LAND`, 32,500,000 with `ZIREN_PROOF=zk`) | The gas the leader counts for landing a block. Measured on mainnet (height 141, `contracts/starfish/e2e/README.md`): `begin` 12,798,521, `step` 5,134,250 and `land` 471,062 gas = 18,403,833; `land` took 449,123 to 1,057,380 gas over the 145 blocks at heights 1 to 145 |
 
 ## Batching
 
@@ -27,14 +27,14 @@ to. Everything here is a leader setting on the Render service, changed without a
 | `MAX_WAIT_SECS` | `900` | A lone spend waits at most 15 minutes for company, then gets its own block (within the budget below) |
 | `BATCH_WAIT_SECS` | `90` (default) | Applies to a block that has its `MIN_SPENDS`; a lone spend's wait is `MAX_WAIT_SECS` |
 
-At 1.1 gwei (the planning price here; the base fee on 2026-12-10 was about 0.09 gwei) a block below about 13 spends costs the leader more than its tips. Batching to four roughly halves that launch
+At 1.1 gwei (the planning price here) a block below about 13 spends costs the leader more than its tips. Batching to four roughly halves that launch
 subsidy without charging users more. With `MIN_SPENDS` at 4 the longest a user waits alone is 15 minutes, and the most blocks a
 single sender can make the leader build is one per 15 minutes (96 a day) instead of one per 90 seconds (960 a day).
 
 ## Gas drain: what the leader pays out of its own pocket
 
-A block costs the leader `FEE_BLOCK_GAS` (20.4M) at the base fee plus its tip, before proving: 0.0224 ETH at 1.1 gwei (0.0204 ETH for each gwei of base
-fee and tip). The tips of the spends in it are what pays that back. Three settings and a node limit keep
+The leader counts a block's cost as `FEE_BLOCK_GAS` (default 20.4M; the block at height 141 took 18.4M on mainnet) at the base fee plus its tip, before proving: 0.0224 ETH at 1.1 gwei (0.0204 ETH for each gwei of base
+fee and tip) at the default. The tips of the spends in it are what pays that back. Three settings and a node limit keep
 a stranger from making the leader pay for blocks that tip next to nothing; the launch values:
 
 | Setting | Launch value | What it does |
@@ -69,4 +69,4 @@ With `MIN_TIP_BPS` the floor is a function of the base fee, so it follows the ga
 ## Before launch
 
 - The first block must land within 30 days of deployment, or one junk entry lets anyone freeze the chain.
-- Pilot caps: 10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH.
+- Starting caps: 10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH.
