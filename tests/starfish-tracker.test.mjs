@@ -449,6 +449,18 @@ test('the hero copy is short and says only what the contracts do', () => {
   assert.ok(!/separate chains/.test(html));
 });
 
+test('the light over the name blinks by opacity alone, its glow a layer of its own, so a tab left open does not redraw 60 times a second', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  for (const name of ['sf-blink', 'sf-glow']) {
+    const m = html.match(new RegExp(`@keyframes ${name} \\{((?:[^{}]|\\{[^{}]*\\})*)\\}`));
+    assert.ok(m, `${name} keyframes are there`);
+    const props = [...new Set([...m[1].matchAll(/([a-z-]+)\s*:/g)].map((x) => x[1]))];
+    assert.deepEqual(props, ['opacity'], `${name} changes ${props.join(', ')}`);    // a box-shadow that changes is painted on the page's thread every frame
+  }
+  assert.match(html, /\.signal\[data-state="ok"\] \.blink::after \{[^}]*box-shadow: 0 0 8px var\(--kem\)[^}]*animation: sf-glow /);
+  assert.match(html, /\.signal \.blink, \.signal \.blink::after \{ animation: none !important; \}/);   // reduced motion: still, glow and all
+});
+
 test('the median time between blocks follows the most recent landings, so one long wait ages out (and says so in its label)', () => {
   const at = (h, t) => ({ height: h, time: t, spends: 1, deposits: 0, exits: 0, forced: 0 });
   // gaps (minutes): 40, 40, 546, 35, 36, 34, 35 -> the last five are 546, 35, 36, 34, 35

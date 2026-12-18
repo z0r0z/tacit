@@ -62,11 +62,14 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .hero-copy { max-width: 700px; }
 /* over the name: a light that blinks, and the word, while blocks are landing (glyphs.js says, from the chain) */
 .signal { display: inline-flex; align-items: center; gap: 9px; margin: 0 0 16px; font: 500 14px/1 var(--mono); letter-spacing: .04em; color: var(--mute); }
-.signal .blink { width: 8px; height: 8px; border-radius: 50%; background: var(--hair-2); }
+.signal .blink { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--hair-2); }
 .signal[data-state="ok"] { color: var(--kem); }
-.signal[data-state="ok"] .blink { background: var(--kem); box-shadow: 0 0 8px var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
-@keyframes sf-blink { 0%, 100% { opacity: 1; } 55% { opacity: .2; box-shadow: none; } }
-@media (prefers-reduced-motion: reduce) { .signal .blink { animation: none !important; } }
+/* the glow is a layer of its own, so the blink changes opacity and nothing else: the browser runs that off the page's thread (a box-shadow that changes redraws the whole page 60 times a second, for as long as the tab is open) */
+.signal[data-state="ok"] .blink { background: var(--kem); animation: sf-blink 1.6s ease-in-out infinite; }
+.signal[data-state="ok"] .blink::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 8px var(--kem); animation: sf-glow 1.6s ease-in-out infinite; }
+@keyframes sf-blink { 0%, 100% { opacity: 1; } 55% { opacity: .2; } }
+@keyframes sf-glow { 0%, 100% { opacity: 1; } 55% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .signal .blink, .signal .blink::after { animation: none !important; } }
 /* under the live strip, a way down: a ring with two arrowheads in it that fall in turn */
 .live { position: relative; }
 .down { position: absolute; left: 50%; top: 100%; z-index: 2; display: grid; place-items: center; width: 42px; height: 42px; margin: 22px 0 0 -21px; border: 1px solid var(--hair-2); border-radius: 50%; color: var(--kem); transition: border-color .2s ease; }
