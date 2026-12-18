@@ -19,6 +19,7 @@ function fixture(t) {
   function check(ziren, sp1) {
     assert.equal(events.length, 1);
     const event = events.shift();
+    assert.deepEqual(Object.keys(event.proverLegs), ['ziren', 'sp1']);
     const expected = {};
     for (const [leg, outcome] of Object.entries({ ziren, sp1 })) {
       const ms = event.proverLegs[leg].ms;
@@ -44,6 +45,15 @@ test('failure cancels only the running peer and a retry at the same height stand
   check('cancelled', 'failed');
   assert.deepEqual(await run(), ['0xaa', '0xbb']);
   check('success', 'success');
+});
+
+test('a peer stop request cannot hide an independent nonzero exit', async (t) => {
+  const { run, check } = fixture(t);
+  // Model a signal arriving too late to change the peer's exit status. Both shells exit on their own.
+  const kill = t.mock.method(process, 'kill', () => true);
+  await assert.rejects(run({ ziren: 'exit 2', sp1: 'sleep 0.1; exit 3' }), /exited [23]/);
+  assert.equal(kill.mock.callCount(), 1);
+  check('failed', 'failed');
 });
 
 test('a shared deadline reports the first timeout and the cancellation it triggered', async (t) => {
