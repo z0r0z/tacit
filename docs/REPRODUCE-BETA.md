@@ -38,9 +38,10 @@ zkmup install -v 20260917 && zkmup setup -v 20260917
 . ~/.zkm-toolchain/env
 
 # sources
+export WORK=$PWD
 git clone https://github.com/z0r0z/tacit
 git clone --branch starfish-beta https://github.com/z0r0z/Ziren ziren-fork
-export ZIREN_FORK_TREE=$PWD/ziren-fork
+export ZIREN_FORK_TREE=$WORK/ziren-fork
 
 # rebuild and check against pins.json (read-only: it never writes the pins)
 cd tacit/contracts/starfish
@@ -65,33 +66,107 @@ bash script/verify-pins.sh https://ethereum-rpc.publicnode.com
 
 It compiles the contracts with the pinned compiler, compares the 12 creation-code hashes, the hasher and the Ziren program key with `pins.json` and with the bytecode deployed on mainnet, and checks the Ziren entry contract's code hash and the kernel hash. It ends with `source and deployed contracts match the pins`. An archive node is not needed. Use any mainnet RPC.
 
-## What this does and does not cover
+## What the steps show
 
-Steps 1 and 2 show that the program you rebuild is the one the on-chain verifier holds, and that the deployed contracts are this source. They do not generate a Ziren proof; step 3 builds the prover but a full proof run is not part of this guide yet.
+| Step | Shows |
+| --- | --- |
+| 1 | the Ziren program you rebuild has the key the on-chain verifier holds |
+| 2 | the deployed contracts are this source |
+| 3 to 5 | the proof pipeline is public end to end: you build the prover, make a real proof, and rebuild the on-chain verifier entry from it, byte for byte |
 
-## 3. The Ziren prover
+## 3. Build the Ziren prover
 
-The beta's Ziren proofs come from three programs, all built from public sources at the tags below. Build them on the same machine as step 1 (Go, Rust and the Ziren toolchain installed):
+The beta's Ziren proofs come from three programs, all built from public sources at the tags below. Build them on the same machine as step 1:
 
 ```sh
-# the fork at tag starfish-beta is already in ./ziren-fork (step 1); the prover's generator is z0r0z/OPSuccinct, tag starfish-beta
-git clone --branch starfish-beta https://github.com/z0r0z/OPSuccinct op
+# the prover's generator is z0r0z/OPSuccinct, tag starfish-beta (its Ziren crates are the same fork commit, 9dad0989)
+git clone --branch starfish-beta https://github.com/z0r0z/OPSuccinct $WORK/op
 
-# the two Ziren-side programs, from the fork
-cd ziren-fork
+# the two Ziren-side programs, from the fork checkout of step 1
+cd $WORK/ziren-fork
 RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p zkm-prover --features zk-circuit --example zk_rec_leg
 RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p zkm-prover --features zk --example zk_p2_wrap
 
-# the generator's exporter, from OPSuccinct (its Ziren crates are the same fork commit, 9dad0989)
-cd ../op
+# the generator's exporter
+cd $WORK/op
 RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p ziren-shrink-export --features machine --example export_fixture
 ```
 
-`contracts/starfish/e2e/prove-ziren-rec-leg.sh` is the script the leader's prover runs with these three programs.
+The OPSuccinct tag is the source tree the beta prover machine runs, with its Ziren dependency pointed at the public fork instead of a local path. The first build adds a few `source = ` lines for the fork's own crates to its `Cargo.lock`; that is expected. `contracts/starfish/e2e/prove-ziren-rec-leg.sh` is the script the leader's prover runs with these three programs.
 
-Checked: all three build from a fresh clone of the two tags on a clean Linux machine. Not checked here: a full block proof made from these builds and settled against the verifier. The OPSuccinct tag is the exact source tree the beta prover machine runs, with its Ziren dependency pointed at the public fork instead of a local path.
+## 4. Make a Ziren proof
 
-## 4. The SP1 side
+A one-spend test block, proven with the pinned program. This needs a large machine: we used 64 cores and 252 GB of memory (the first stage peaks near 53 GB). Skip to step 5 and use the ready-made files in [`contracts/starfish/programs/ziren-beta-proof`](../contracts/starfish/programs/ziren-beta-proof) if you only want to check the verifier.
+
+```sh
+sudo apt-get install -y time
+. ~/.zkm-toolchain/env
+TC=$HOME/.zkm-toolchain/rust-toolchain-x86-64-unknown-linux-gnu-20260917
+export PATH=$PATH:$TC/bin ZIREN_ZKM_CC=mipsel-zkm-zkvm-elf-gcc RUST_MIN_STACK=67108864 RECURSION_SHARD_BATCH_SIZE=6
+
+# the host's prover, from the same staged tree step 1 built (so it embeds the same program)
+R=/tmp/tacit-v2-guests
+(cd $R/starfish/ziren-block/host && CARGO_HOME=$R/cargo CARGO_TARGET_DIR=$R/target-ziren cargo build --release --locked --bin prove_input)
+P=$R/target-ziren/release/prove_input
+F=$WORK/ziren-fork/target/release/examples
+
+mkdir -p $WORK/run && cd $WORK/run
+$P bench 1 b.in > b.pv                                                      # the test block and its public values
+$P prove b.in proof --expect "$(cat b.pv)" \
+  --vkey 0x00f874bec98d06bcadc18db0b98f7f82fc618cab7302705a6b830fe8fc903b28  # core + compress, about 14 minutes
+$F/zk_p2_wrap proof/proof.bin proof/program.elf proof/public_values.bin zk  # zero-knowledge wrap, about 12 minutes
+$F/zk_rec_leg zk shrink                                                     # steps 4 and 5, about 58 minutes
+```
+
+`prove` refuses to run unless the program's key is the pinned one. `shrink/` ends up holding `application_vk.bin`, `public_values.bin`, `shrink.bin` and `step4.bin`.
+
+## 5. Rebuild the on-chain verifier entry and compare
+
+The Ziren verifier on chain is a generated contract (an entry, a WHIR verifier and a closing module). `programs/ziren-entry.sh` regenerates it from a proof, twice from clean directories, and checks that both builds are byte-identical and that the entry's baked keys are the pinned program key and the fork's recursion root.
+
+```sh
+# Foundry 1.10.1 for this step (its anvil takes --enable-tx-gas-limit), a Python venv, and solc 0.8.30
+foundryup -i v1.10.1
+python3 -m venv $WORK/venv && $WORK/venv/bin/pip install pycryptodome
+sudo curl -sSL -o /usr/local/bin/solc-0.8.30 https://github.com/ethereum/solidity/releases/download/v0.8.30/solc-static-linux
+sudo chmod +x /usr/local/bin/solc-0.8.30
+sha256sum /usr/local/bin/solc-0.8.30      # f3e987dc6ecebd4bd350c48edcbc320b46cf9e3109bd3fc3d88f1acaf4c428f7
+
+cd $WORK/tacit/contracts/starfish
+ALLOW_FORGE_VERSION=1 bash programs/install-forge-deps.sh     # (this step only: the pinned forge is 1.5.1)
+OP=$WORK/op VENV=$WORK/venv EXP=$WORK/op/target/release/examples/export_fixture SOLC=/usr/local/bin/solc-0.8.30 \
+FORK_VK_ROOT=$WORK/ziren-fork/crates/verifier/bn254-vk/vk_root.bin \
+bash programs/ziren-entry.sh $WORK/run/shrink $WORK/entry-out        # no --write: it would rewrite the pins
+```
+
+Use `contracts/starfish/programs/ziren-beta-proof/shrink` in place of `$WORK/run/shrink` to skip step 4. The script prints `ziren-entry: matches`, then `build A = build B` for seven files. Compare them with the production build:
+
+```sh
+cd $WORK/entry-out/buildA && sha256sum entry-creation.bin whir-creation.bin closing-creation.bin native.json entry-artifact.json whir-artifact.json closing-artifact.json
+```
+
+```
+c936f35cfc9f9194bbd5d2fcd3920c699044ad01371fe42762dce67861f62aec  entry-creation.bin
+b9902710ce57ba6b5f717521a812cb6296073cf6a75309ae5168c3e9314d205f  whir-creation.bin
+00edcfa1bf83a781cebab5ca5485c70fc02cbe5ff27461331814e353addfe78d  closing-creation.bin
+ea539eb414fa659f2857ead9375c1b5d6da6db89f6159ce172c3cd6435bf3773  native.json
+96d715c83408956c4a2ac9afd34d1ad95509e9c31b33cc4a0974e8460f138ea3  entry-artifact.json
+acb8d60f17a554bf932ae51ff382352b98acdac307c68ed7a3c1b8035eb92640  whir-artifact.json
+09a841934efaff078c826fdc81985a94ae48675796158a95595366a2837b9d85  closing-artifact.json
+```
+
+The script then deploys the entry on a local chain, with CreateX at its real address, and prints the entry's runtime code hash and the kernels' hash. They are the pins (`ziren.entry_codehash`, `code.ziren_kernels_hash`) that step 2 finds on mainnet:
+
+```
+entry_codehash 0x1d831543c2e89f721e87e93e5c22a50377c7b40db86c7c1e19812c3abf1322de
+ziren_kernels_hash 0x5bf1d0649598b8587c1782e670b180e75567dbee05f93dc8c9ac1c3f03d00528
+```
+
+Next it settles the real proof through the streaming verifier on a second local chain (`entry at its place; gas per transaction: {'begin': 12812614, 'step1': 5115237} cap 16777216`) and checks both chains give the same runtime code hash. The last stage, a front-run test, prints `SKIPPED`: its harness (`fv/ziren/frontrun.py`) drives the first entry shape and has not been updated for the merged-begin entry that is deployed.
+
+These are the hashes of the build the beta's verifier was deployed from, and they come out the same from a proof you make yourself. The build record the script writes may call the generator tree "not clean": that is the `Cargo.lock` note of step 3.
+
+## 6. The SP1 side
 
 The SP1 guest rebuilds the same way with `bash programs/pins.sh sp1` (SP1 6.10 via `sp1up`). See [`REPRODUCIBLE-BUILDS.md`](REPRODUCIBLE-BUILDS.md).
 
