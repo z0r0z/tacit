@@ -122,7 +122,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
     const j = await r.json().catch(() => null);
     if (r.ok && j?.state) job = j;
     else if ([400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) {
-      throw said(r.status === 402 ? 'Gas moved while this was being prepared. Your TAC is in your box; press again.' : `The relay answered: ${j.error}. Your TAC is in your box; press again in a minute.`, { definite: true });
+      throw said(r.status === 402 ? 'Gas moved while this was being prepared. Your funds are in your box; press again.' : `The relay answered: ${j.error}. Your funds are in your box; press again in a minute.`, { definite: true });
     }
   } catch (e) {
     if (e?.definite) throw e;
@@ -132,7 +132,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
   for (;;) {
     if (job?.txHash && !told) { told = true; onSent(job.txHash); }
     if (job?.state === 'mined') return job.txHash;
-    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your TAC is in your box; press again.');
+    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your funds are in your box; press again.');
     if (Date.now() >= until) throw said('The completion has not confirmed yet. Come back in a few minutes: this picks up where it left off.', { ambiguous: true });
     await pause(pollMs);
     try {
@@ -178,7 +178,8 @@ const CSS = `
 .sfm[hidden] { display: none; }
 .sfm p { margin: 0; color: var(--mute); text-wrap: pretty; line-height: 1.55; }
 .sfm .sfm-earn { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: var(--mute); cursor: pointer; }
-.sfm .sfm-earn input { margin-top: 3px; flex: none; }
+.sfm .sfm-earn input { margin: 3px 0 0; flex: none; width: auto; min-width: 0; padding: 0; }
+.sfm .sfm-earn span { min-width: 0; }
 .sfm .sfm-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 12px 14px; background: var(--field, color-mix(in srgb, var(--ink) 4%, transparent)); border: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 16px; }
 .sfm b { font-weight: 500; color: var(--ink); }
 .sfm label { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
