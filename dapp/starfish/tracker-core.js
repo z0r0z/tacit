@@ -213,6 +213,21 @@ export function depositsRead(ds) {      // { height, count } from the tracker el
   return height > 0 && count != null ? { height, count } : null;
 }
 
+// Brings `root`'s children to those of `next` (an element holding the new picture, built apart) and touches only what differs: a child whose markup is already what is drawn stays,
+// the same element, so a focused link, a selected address, a tooltip or a scrolled strip inside it survives a read that found nothing new, an entrance animation plays only for what
+// is new, and nothing is laid out again; a child that changed is replaced whole, and extra children are dropped. It takes the two elements and uses no global. Returns how many
+// children it replaced, added or removed.
+export function patchChildren(root, next) {
+  const cur = Array.from(root.children), nxt = Array.from(next.children);
+  let n = 0;
+  nxt.forEach((c, i) => {
+    if (!cur[i]) { root.append(c); n++; }
+    else if (cur[i].outerHTML !== c.outerHTML) { cur[i].replaceWith(c); n++; }
+  });
+  for (const c of cur.slice(nxt.length)) { c.remove(); n++; }
+  return n;
+}
+
 // ---- block statistics: what the stats panel shows, all of it from the chain's own data
 const fin = (x) => { if (x == null || x === '') return null; const n = Number(x); return Number.isFinite(n) ? n : null; };   // a number, or null for anything missing or not one
 const big = (x) => { try { return BigInt(x); } catch { return 0n; } };

@@ -165,6 +165,41 @@ test('the deposit count under the card is the tracker\'s: announced only when ev
   assert.ok(!/readV2Blocks/.test(cardJs), 'the card must not read the node\'s block lists to count deposits');
 });
 
+test('a read that found nothing new leaves the drawn tracker as it is: the same elements stay, so focus, a selection and the newest block\'s entrance animation are not reset', async () => {
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const dom = new JSDOM('<!doctype html><section id="root"></section>'), doc = dom.window.document, root = doc.getElementById('root');
+  const build = (blocks, health = 'open in every block') => {
+    const next = doc.createElement('div');
+    next.innerHTML = `<div class="sft-hero"><b>#${blocks[0]}</b></div><div class="sft-sec"><div class="sft-strip">${blocks.map((h, i) => `<div class="sft-block${i === 0 ? ' latest' : ''}" tabindex="0"><b>#${h}</b></div>`).join('')}</div></div>` +
+      `<div class="sft-cols"><a class="tx" href="https://etherscan.io/tx/0x01">0x01</a><dl><dd>${health}</dd></dl></div><p class="sft-foot">contract <a class="tx" href="/a">0xabc</a></p>`;
+    return next;
+  };
+  assert.equal(C.patchChildren(root, build([5, 4, 3])), 4);                     // the first picture: every section is new
+  const first = Array.from(root.children), link = root.querySelector('.sft-cols a'), latest = root.querySelector('.latest');
+  link.focus(); assert.equal(doc.activeElement, link);
+  // the same picture again: nothing is replaced, the very same elements are still there, and the focused link keeps focus
+  assert.equal(C.patchChildren(root, build([5, 4, 3])), 0);
+  assert.deepEqual(Array.from(root.children), first);
+  assert.equal(root.querySelector('.latest'), latest);
+  assert.equal(doc.activeElement, link);
+  // one section changes (the health text): only it is replaced; the strip, the focused link's own section parent and the rest stay
+  assert.equal(C.patchChildren(root, build([5, 4, 3], 'exodus open')), 1);
+  assert.equal(root.children[0], first[0]); assert.equal(root.children[1], first[1]); assert.notEqual(root.children[2], first[2]); assert.equal(root.children[3], first[3]);
+  assert.equal(root.querySelector('dd').textContent, 'exodus open');
+  // a block lands: the hero and the strip are new, the others are not touched
+  assert.equal(C.patchChildren(root, build([6, 5, 4, 3], 'exodus open')), 2);
+  assert.equal(root.querySelectorAll('.sft-block').length, 4);
+  // fewer sections than before: the extra ones are dropped; the skeleton the page starts with is replaced by the first picture
+  const short = doc.createElement('div'); short.innerHTML = '<div class="sft-hero"><b>#6</b></div>';
+  assert.equal(C.patchChildren(root, short), 3); assert.equal(root.children.length, 1);
+  const skeleton = doc.createElement('section'); skeleton.innerHTML = '<div class="sft-head">LOADING</div><div class="sft-sec"><div class="sft-strip sft-loading-strip"></div></div><div class="sft-sec"></div><div class="sft-sec"></div><div class="sft-sec"></div>';
+  C.patchChildren(skeleton, build([2, 1])); assert.deepEqual(Array.from(skeleton.children).map((c) => c.className), ['sft-hero', 'sft-sec', 'sft-cols', 'sft-foot']);
+  // the page wiring: view() builds the picture apart and patches it in, the strip's age ticks like the others, and the region is named for what it is once drawn
+  const src = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8'), view = src.slice(src.indexOf('function view(d)'), src.indexOf('function contractsList()'));
+  assert.ok(!/root\.append/.test(view) && /if \(!drawn\) \{ root\.replaceChildren\(\)/.test(view) && /patchChildren\(root, next\)/.test(view) && /aria-label', 'Starfish tracker'/.test(view));
+  assert.ok(/ageSpan\(r\.time, d\.now\); a\.className = 'dim'/.test(src));
+});
+
 test('a decoded block carries its volume into the row, and a landing shares no gas when its transaction lands another block', async () => {
   const pv1 = pubWords({ 10: 0n, 12: 1000n }), pv2 = pubWords({ 10: 0n, 12: 2000n });
   const L1 = { ...lists(1, 2, 1), deposits: dep(1, 10) + dep(3, 4), exits: exitRec(1, 6) }, L2 = lists(1, 0, 0);
