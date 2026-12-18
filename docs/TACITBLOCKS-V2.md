@@ -713,6 +713,13 @@ book sit on a persistent disk at `/data`. The provers run on GPU machines:
 `PROVER_SP1` and `PROVER_ZIREN` are the commands the leader runs to reach them (`starfish-leader/provers.mjs`). Registrations are free for the address's owner and capped per hour
 (`REGISTER_PER_HOUR`, 30 by default); the leader logs each one.
 
+**Prover timings.** Once both prover results settle, the leader logs one `proverLegs` record per attempt, including failed attempts.
+Count each record separately, since retries can share a `height`. Each of `ziren` and `sp1` has an `outcome` and elapsed `ms` from
+command launch through local output checks, including remote round trips. A `success` means the command supplied a well-formed
+proof string and matching public values. Verification, settlement and landing happen later. A command or output error is `failed`,
+a deadline expiry is `timeout`, and the peer stopped because of either is `cancelled`. Exclude cancellations, `stub` and `disabled`
+from prover failure rates. The last two have zero duration. An interrupted leader may leave no record.
+
 ## The wallet (`contracts/starfish/wallet`)
 
 The wallet core, `tacit-wallet-v2`: keys, the address, memos, scanning, spends and deposit boxes, all from one 32-byte seed and what
