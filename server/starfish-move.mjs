@@ -1,4 +1,4 @@
-// The relay for completing a Starfish beta TAC or ETH deposit box (dapp/starfish/wallet/move.js, tornado.js). A box's owner signs `TacitV2Boxes.complete` naming
+// The relay for completing a Starfish beta ETH, TAC, DAI or wstETH deposit box (dapp/starfish/wallet/move.js, tornado.js). A box's owner signs `TacitV2Boxes.complete` naming
 // this relay as `tipTo`; the relay simulates the call, sends it, pays the gas, and is paid the signed tip in TAC by the same call. Served by
 // tacit-api under /starfish-move/, so a page reaches it through the private route (server/sealed-api.mjs). Off until STARFISH_MOVE_RELAY_KEY is set.
 //
@@ -36,10 +36,15 @@ async function readPrice(call) {
 export const BOXES = '0x0000000000004a589ba6e2eda4b4f4909bba600c';
 export const SEL_COMPLETE = '6cb392d2';
 export const MOVE_CARRIED = [
-  ['GET', /^\/starfish-move\/(quote|quote-eth|status\/[0-9a-f]{64})$/],
+  ['GET', /^\/starfish-move\/(quote|quote-eth|quote-dai|quote-wsteth|status\/[0-9a-f]{64})$/],
   ['POST', /^\/starfish-move\/complete$/],
 ];
 const UNIT = 10n ** 10n;
+// What prices DAI and wstETH in ETH, read from the chain at the moment of the quote: Chainlink's ETH/USD (8 decimals) for DAI at a dollar, and wstETH's own
+// stETH-per-token rate for wstETH at an ETH per stETH. A feed that is older than a few hours, zero or negative prices nothing.
+export const CHAINLINK_ETH_USD = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
+export const WSTETH = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0';
+const FEED_MAX_AGE_S = 3 * 3600;
 const QUOTE_GAS = 650_000n;          // a first completion (the box is created in it) with its padding
 const MAX_GAS = 1_200_000n;
 const MAX_OPEN = 12;
@@ -89,7 +94,7 @@ function bucket({ max, ms }, now) {
   };
 }
 
-export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null } = {}) {
+export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(), pollMs = 4000, log = (m) => console.log(`[starfish-move] ${m}`), price = null, send = null, assetPrice = null } = {}) {
   const key = String(env.STARFISH_MOVE_RELAY_KEY || '').trim().replace(/^0x/, '');
   if (!key) return null;
   if (!/^[0-9a-fA-F]{64}$/.test(key)) { log('STARFISH_MOVE_RELAY_KEY is not a 32-byte hex key: the relay stays off'); return null; }
@@ -147,8 +152,23 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     const prio = tip < 10_000_000n ? 10_000_000n : tip > 2_000_000_000n ? 2_000_000_000n : tip;
     return { base, prio, least: base * 9n / 8n + prio, most: 2n * base + prio };
   }
+  async function weiPerDai() {
+    if (assetPrice) { const v = await assetPrice(3n); if (v > 0n) return v; throw new Refusal(503, 'the relay cannot price DAI just now'); }
+    const r = String(await call('eth_call', [{ to: CHAINLINK_ETH_USD, data: '0xfeaf968c' }, 'latest']).catch(() => '0x')).replace(/^0x/, '');
+    if (r.length < 320) throw new Refusal(503, 'the relay cannot price DAI just now');
+    const answer = BigInt.asIntN(256, BigInt('0x' + r.slice(64, 128))), updated = BigInt('0x' + r.slice(192, 256));
+    if (answer <= 0n || BigInt(Math.floor(now() / 1000)) - updated > BigInt(FEED_MAX_AGE_S)) throw new Refusal(503, 'the relay cannot price DAI just now');
+    return 10n ** 26n / answer;           // wei per DAI at one dollar: 1e18 * 1e8 / (USD per ETH, 8 decimals)
+  }
+  async function weiPerWsteth() {
+    if (assetPrice) { const v = await assetPrice(4n); if (v > 0n) return v; throw new Refusal(503, 'the relay cannot price wstETH just now'); }
+    const r = String(await call('eth_call', [{ to: WSTETH, data: '0x035faf82' }, 'latest']).catch(() => '0x')).replace(/^0x/, '');
+    const v = r.length === 64 ? BigInt('0x' + r) : 0n;
+    if (v < 10n ** 18n || v > 3n * 10n ** 18n) throw new Refusal(503, 'the relay cannot price wstETH just now');
+    return v;                             // wei per wstETH, taking a stETH to be an ETH
+  }
   // wei one whole token of the box's asset is taken to be worth: ETH is itself
-  const weiPer = (asset) => (asset === 1n ? Promise.resolve(10n ** 18n) : weiPerTac());
+  const weiPer = (asset) => (asset === 1n ? Promise.resolve(10n ** 18n) : asset === 3n ? weiPerDai() : asset === 4n ? weiPerWsteth() : weiPerTac());
   const quotes = new Map();
   async function quote(asset = 2n) {
     today();
@@ -210,7 +230,7 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     const id = idOf(data);
     const had = jobs.get(id);
     if (had && had.state !== 'refused') return had;
-    if (c.asset !== 1n && c.asset !== 2n) throw new Refusal(400, 'this relay completes ETH and TAC boxes only');
+    if (c.asset < 1n || c.asset > 4n) throw new Refusal(400, 'this relay completes ETH, TAC, DAI and wstETH boxes only');
     if (c.tipTo !== relay) throw new Refusal(400, 'the completion does not pay this relay');
     if (c.refund === ZERO || c.owner === ZERO || c.amount === 0n || c.shares === 0n) throw new Refusal(400, 'not a box completion');
     const secs = BigInt(Math.floor(now() / 1000));
@@ -282,6 +302,8 @@ export function makeStarfishMove({ env = {}, rpc = null, now = () => Date.now(),
     try {
       if (path === '/starfish-move/quote') return json(nodeRes, 200, await quote());
       if (path === '/starfish-move/quote-eth') return json(nodeRes, 200, await quote(1n));
+      if (path === '/starfish-move/quote-dai') return json(nodeRes, 200, await quote(3n));
+      if (path === '/starfish-move/quote-wsteth') return json(nodeRes, 200, await quote(4n));
       if (method === 'GET') {
         const j = jobs.get(path.slice('/starfish-move/status/'.length));
         return j ? json(nodeRes, 200, shown(j)) : json(nodeRes, 404, { error: 'no such completion' });
