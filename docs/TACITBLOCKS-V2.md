@@ -181,27 +181,51 @@ is stuck (Forced spends, below).
 
 A fixed header the contract reads, ahead of the opaque proof: `anchor root (32) ‖ asset (32) ‖ flags (1: bit 0 deposit, bit 1 exit)
 ‖ [shares (8) ‖ amount (8) ‖ body (32)]`, then the spend's 10 public values, the proof (u32 length, bytes), a memo per output slot
-and the rest of its body. The block program takes a spend whose proof verifies and whose header matches it, and passes over anything
-else; an entry it cannot read at all (one that would stop the program, or that one leg's build refuses and the other's takes) a block
-passes over unread once the chain has been stuck on it for `skipWait()` (below), so no entry holds the chain for good. Only a
-deposit's refund address may queue the spend that takes it in. A spend proof
-measures 119 to 123 KB (no bound in the code fixes that; `MAX_FORCED_LEN` refuses a longer entry), so a forced spend is one ordinary transaction (`MAX_FORCED_LEN` = 124 KiB, which leaves room under the
-public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own fields). An entry must also be
-at least `MIN_FORCED_LEN` long, fixed at deployment (the deploy script sets 64 KiB and accepts 32 to 96 KiB): every entry a block
-can take carries a spend proof, so the floor costs a real spend nothing, while each junk entry pays for its bytes. Whoever proves
-blocks reads up to `MAX_FORCED` entries a block, so this is what bounds the work junk can push onto it.
+and the rest of its body. `force` refuses (`BadPayload`) an entry shorter than the header or `MIN_FORCED_LEN` or longer than
+`MAX_FORCED_LEN`, or with a flag other than the two; an anchor that is neither zero nor a root a landed block produced
+(`UnknownAnchor`); an asset that is not one of the four when the entry exits; and, when it takes a deposit in, one that is not
+pending for that record with the caller as its refund address (`NotDepositor`) or is already queued (`DepositQueued`). The block
+program takes a spend whose proof verifies and whose header matches it, and passes over anything else; an entry it cannot read at
+all (one that would stop the program, or that one leg's build refuses and the other's takes) a block passes over unread once the
+chain has been stuck on it for `skipWait()` (below), so no entry holds the chain for good. Only a deposit's refund address may
+queue the spend that takes it in.
+
+A spend proof measures 119 to 123 KB, so a forced spend is one ordinary transaction: `MAX_FORCED_LEN` is 126,976 bytes (124 KiB),
+which leaves room under the public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own
+fields. An entry must also be at least `MIN_FORCED_LEN` long, fixed at deployment (65,536 bytes; the deploy script accepts 32,768
+to 98,304): every entry a block can take carries a spend proof, so the floor costs a real spend nothing, while each junk entry pays
+for its bytes. Whoever proves blocks reads up to `MAX_FORCED` (4) entries a block, so this is what bounds the work junk can push
+onto it. `MAX_FORCED` is a floor, what the weakest landing the design counts on can prove: a stronger prover reads more per
+landing, and a deeper queue is read over several landings. A landing may have to take `MAX_FORCED` overdue entries of up to three
+nullifier keys each and a block publishes at most `MAX_SPENDS` (45) keys, so 3 × `MAX_FORCED` stays within it (a test holds it).
+
+**The escrow.** `force` is payable and escrows ETH with the entry. It takes at least `forceFeeNow()`: `FORCE_FEE_GAS` (4,500,000)
+gas at the block's base fee, rounded up to a whole value unit (1e10 wei), never less than `FORCE_FEE` (0.001 ether at deployment)
+or more than `FORCE_FEE_CAP` (0.01 ether). What it takes must be a whole number of value units, at most 2^31 − 1 of them (about
+21.47 ETH); any more than the least is escrowed whole. The price is a policy, about what posting an entry of the largest size costs,
+so that the emergency door costs what it costs to post and a junk entry pays for the work it makes a prover do; it follows the base
+fee and is never out of reach (the cap). The escrow is kept with the entry (`forcedFee(i)`, summed in `forcedEscrow`) beside who
+posted it (`forcedBy(i)`).
+
+- When a block takes the entry, the escrow is paid as the block lands (`ForcedPaid`) to the address the block names for its tips
+  (word 12), or to whoever lands the block when it names none; it is credited in `owed` if that address cannot take it in
+  `PUSH_GAS`.
+- The escrow of an entry a block passes over unread is paid to no one and stays in the contract (`forcedEscrow` keeps counting it).
+- After a freeze, anyone may call `refundForced(i)` for an entry no block reached: its escrow is credited in `owed` to whoever posted
+  it (`ForcedRefunded`). The freeze sets the escrow aside from what the exits share (Exodus).
 
 **When an entry must be reached.** A block names its own time (word 12), at most `TIME_WINDOW` (1 hour) before it lands and no
-earlier than the last block's. An entry is overdue once it has waited `FORCE_DELAY` by that time, or `FORCE_DELAY` + `OVERDUE_SLACK`
-(10 minutes) by the clock, and every block reaches each overdue entry or reads `MAX_FORCED` (16) of them (those it passes over
-unread, below, count nothing toward that). So an entry posted while a
-block is proven makes the block late only if proving and landing take longer than `FORCE_DELAY` + `OVERDUE_SLACK`, and the bound is
-that: any landing `FORCE_DELAY` + `OVERDUE_SLACK` or more after an entry was posted reaches it, or takes 16 entries ahead of it. In
-the leader's turn, while an entry has waited `FORCE_DELAY` + `WINDOW` (`backlogged`), anyone may land, and only a block that reaches
-past that entry.
+earlier than the last block's. An entry is overdue once it has waited `FORCE_DELAY` by that time, or `FORCE_DELAY` +
+`OVERDUE_SLACK` (10 minutes) by the clock, and every block reaches each overdue entry or reads `MAX_FORCED` of them (those it passes
+over unread, below, count nothing toward that). So an entry posted while a block is proven makes the block late only if proving and
+landing take longer than `FORCE_DELAY` + `OVERDUE_SLACK`, and the bound is that: any landing `FORCE_DELAY` + `OVERDUE_SLACK` or
+more after an entry was posted reaches it, or takes `MAX_FORCED` entries ahead of it. In the leader's turn, while an entry has
+waited `FORCE_DELAY` + `WINDOW` (`backlogged`), anyone may land, and only a block that reaches past that entry. Neither holds in the
+open day: for a day after a block that passed entries over landed (`openUntil()`), no queued entry is owed, a block need read none
+and nothing is `backlogged`, so notes can exit or move even with another entry no block can read already queued.
 
-**Escape from a poisoned queue.** The verifier's guards (`tacit_spend_v2::read`, below) make a queued proof that stops a guest
-very unlikely, but a stuck queue would freeze every note, so the chain has a way past one that no one has to govern:
+**Passing entries over.** A queued proof that stops a guest, or that one leg's guest accepts and the other's refuses, would stop
+every later block, so the chain has a way past one that no one has to govern:
 
 1. **The block program passes over entries unread.** `BlockIn` carries, after the leader's own spends and ahead of the posted
    entries it reads, the payload hashes (SHA-256 of each `force` payload) of the queue's next entries it does not read: a u32
@@ -216,158 +240,143 @@ very unlikely, but a stuck queue would freeze every note, so the chain has a way
    block had reached has waited overdue for all of it (`t >= queuedAt[queueDone] + FORCE_DELAY + skipWait()`); and the last entry
    passed over is overdue (`t >= queuedAt[queueDone + skip - 1] + FORCE_DELAY`, so every one is, `queuedAt` never falling). The
    entries after them are judged as ever: the block reaches every overdue one or reads `MAX_FORCED` of them, and those passed over
-   count nothing toward that. The second and third conditions are `stuck` without retirement: every landing must reach an overdue
-   entry, so they hold only when no block has landed for the whole wait while an entry was due.
-   `skipWait()` is `SKIP_AFTER` (7 days) doubled for each block of a run that passed entries over: a stall continues the run
-   when its first entry fell overdue within `EXODUS_AFTER` (30 days) of the last such landing (`lastSkipped`, `skipRun`, at most
-   3). So a run waits 7, 14 and 28 days, and its fourth stall would wait 56: the exodus (30 days of that stall, below) opens first.
-   Only a month in which no entry fell overdue ends a run.
-3. **What an entry passed over loses.** Nothing but its place: a forced spend is posted again; a forced deposit stays pending (its
-   `forced` mark is behind the queue, so its refund address may force it again, or reclaim it once `RECLAIM_AFTER` has passed). A
-   leader that wanted to drop an honest entry this way would have to stop every block for the wait, and anyone may land after the
-   window, reading it. Whoever posted it may post it again at once, and each time it is passed over again the next wait doubles,
-   so a censor holds one entry out at most three times in a row (7 + 14 + 28 days, the whole chain halted in public) before the
-   exodus answers it.
+   count nothing toward that. `skipWait()` is `SKIP_AFTER` (7 days) doubled for each block of a run that passed entries over: a
+   stall continues the run when its first entry fell overdue within `EXODUS_AFTER` (30 days) of the last such landing
+   (`lastSkipped`, `skipRun`, at most 3). So a run waits 7, 14 and 28 days, and its fourth stall would wait 56: the exodus (below)
+   opens first. Only a month in which no entry fell overdue ends a run.
+3. **What an entry passed over loses.** Nothing but its place and its escrow: a forced spend is posted again; a forced deposit stays
+   pending (its `forced` mark is behind the queue, so its refund address may force it again, or reclaim it once `RECLAIM_AFTER`
+   has passed). An entry can be passed over only after `skipWait()` (a week at least) in which no block landed, and anyone may land
+   after the window, reading it. Whoever posted it may post it again at once, and each time it is passed over again the next wait
+   doubles, so an entry is held out at most three times in a row (waits of 7, 14 and 28 days with the chain halted in public); in
+   the fourth stall the exodus opens before a pass-over could.
 4. **Both legs at once.** A proof that only one leg's guest refuses stops the chain the same way (the legs commit different words
    for every block that reads it); passing it over unread clears it in both.
 
-The first design asked each entry passed over to have been overdue for `SKIP_AFTER` itself. Two cases made that the wrong rule. An
-entry posted while the chain is stuck on another is overdue once that one may be passed over, so no block may leave it unreached,
-yet it has not waited `SKIP_AFTER`: passing over the first alone is refused as leaving an overdue entry, and passing over both as
-too soon, so whoever posted a fresh poison every few days would hold the chain for good. And under `MAX_FORCED` an entry may wait
-overdue for a week behind a flood while blocks land, reading 16 entries each; the per-entry rule would let a block pass it over with
-no stall at all. The rule as built asks for what the design's argument rested on (a week with no landing while the first entry
-waited overdue) and of each entry passed over only that it be overdue, so a run of poisons is passed over together and a flood is
-read.
-
 Tests: in the block program (`src/tests/escape.rs`), a block passing over the queue's next k entries moves the queue exactly where
-the contract chained them, says k in word 12, takes none of them (a sound deposit among them stays pending) and holds none of their
-bytes in its input; an entry that stops the program (a relation whose verifier panics on its proof) or that one leg refuses (two
-relations disagreeing on it) is passed over unread and both legs commit the block's words. On the contract (`TacitBlocksV2.t.sol`),
-each condition at its edge, by the block's time and not the clock; a count past what the block reached or the queue's end, or a
-queue hash not the contract's, refused; poisons posted one after another passed over together; neither an idle chain nor a flooded
-queue lets a block pass over anything; entries passed over count nothing toward `MAX_FORCED`; a deposit whose spend is passed over
-queued again or reclaimed. The fuzz suite checks the rule against a model of it, the invariant suite lands blocks that pass entries
-over after stalls, and the engine's runs stall and pass entries over (below).
-
-**Reviewed before an audit (12-07).** An outside-the-code review of the contracts found, among others, that one forced TAC deposit
-past u64 would have made every later block unprovable; that an entry posted while a block was proven could make it late; and that a
-drop of the first verifier once scheduled stayed armed. Fixed: the block program passes over an entry that would carry its asset's
-pool or shares past u64, and the contract keeps every asset within u64 value units; an entry is overdue by the block's own time (and
-by the clock once `OVERDUE_SLACK` more has passed); a landing cancels a scheduled drop of the first verifier; the block names who
-its tips are paid to; the proofs are checked after everything cheaper; a stale deposit is refused when made; a box completes only
-while its owner's signature of the completion is good. `switchTac` must be sent privately, after the TAC cap is set to zero and every TAC credit is paid in old TAC (the cap does not bound what it
-switches: see the TAC switch above).
+the contract chained them, says k in word 12, takes none of them and holds none of their bytes in its input; an entry that stops the
+program or that one leg refuses is passed over unread. On the contract (`TacitBlocksV2.t.sol`), each condition of the stuck rule at
+its edge, poisons posted one after another passed over together, neither an idle chain nor a flooded queue lets a block pass over
+anything, entries passed over count nothing toward `MAX_FORCED`, the escrow of entries passed over is paid to no one, and a deposit
+whose spend is passed over is queued again or reclaimed; `TacitBlocksV2OpenDay.t.sol` holds the open day, and the fuzz and
+invariant suites (`TacitBlocksV2Fuzz.t.sol`, `TacitBlocksV2Invariant.t.sol`) take blocks that pass entries over.
 
 ## Exodus: every note out with no proof system (`freeze`, `commit`, `bind`, `exit`)
 
-If blocks stop for good (both legs' provers gone, or a verifier that refuses every block), the notes would be stuck behind a proof
-system no one runs. The exodus lets every unspent note leave with only hashes checked on
-Ethereum, at the rate of the last block, with no proof, no admin and no fee.
+If blocks stop landing for good (no prover is left, or a verifier refuses every block), the notes would be stuck behind a proof
+system no one runs. The exodus lets every unspent note leave with only hashes checked on Ethereum, at the rate of the last block,
+with no proof, no admin and no fee.
 
-1. **Freeze.** Anyone may call `freeze(stateBytes)`, once, when the oldest queued entry no block has reached has been overdue
-   (`queuedAt[queueDone] + FORCE_DELAY`) for `EXODUS_AFTER` (30 days), whatever has landed since (`lastLanded` is not read: a prover that lands a block now and then,
-   each time reading only the junk entries ahead of the one that waits, cannot keep it out of the exodus). An idle chain
-   with an empty queue never freezes: whoever wants out queues a spend, and the chain freezes only if 30 days pass with that entry
-   unserved. No retirement is needed. The price: a flood of entries that the provers cannot read in 30 days (each entry costs its poster the gas of 64 KiB of calldata
-   or more; a landing may read as many overdue entries as its proof can carry, 16 being the least it must) freezes the chain, and the exodus is the way out for a chain that far behind. The rule reads `queueDone` as landings leave them, so a landing that passes
-   entries over unread (the escape's skip, above) counts like any other; but each block of a run that passes entries over waits
-   twice as long as the one before, and the fourth would wait 56 days, past `EXODUS_AFTER`. So the exodus answers a censoring prover
-   too: one that keeps passing an entry over (posted again each time) gets three passes in a row, then the chain freezes 30 days
-   into the fourth stall. The cost is that an entry no block can read (a bug in the block program, or one leg refusing what the
-   other takes), posted four times within a month of each pass, ends the chain in an exodus instead of a stall. `stateBytes` are the last landed state's 2,264 bytes (the
-   block program's `State::to_bytes`; the node's `GET /exodus` serves them), checked against `state`; from them the contract keeps
-   the note root and count, the nullifier tree's root and record count, and each asset's pool and shares. For each asset it sets
-   aside `exodusHeld = min(pool × UNIT, balance − pending deposits × UNIT − credits)`, what the exits share. From then on `land`,
-   `force` and `deposit` revert for good; `reclaim` (at once: no `RECLAIM_AFTER` wait and no queued-entry check) and `withdraw` keep
-   working. Every governance call stays callable and none reaches the exodus (the contract's top NatSpec says how each one reads
-   after a freeze); a TAC switch after it pays the rest of every TAC exit in the new TAC at the share the freeze fixed.
-2. **Commit, then bind.** A note names its owner key `owner_of(bind, spend)` = compress(compress(bind, [4, 0..]),
-   nullifier_key(spend)) (the spend relation's **Keys**); with no proof system, the owner shows the two halves' preimages it may
-   show, the bind key and the nullifier key, so a copier who reads them in the mempool must not win. Neither spends a note: the spend
-   key, whose hash the nullifier key is, never leaves the wallet. `commit(c)` may be sent at any time, before the freeze or after,
-   with `c = keccak256(abi.encode(chainid, lander, bind, nk, to))`: the chain id, the landing contract's address, the bind key and the nullifier key as the
-   32-byte words the relation uses (eight KoalaBear elements, 4 bytes each, big-endian) and the address the notes will pay; the
-   contract keeps the first time each `c` was sent. After the freeze, once `c` is `REVEAL_DELAY` (1 hour) old, `bind(bind, nk, to)`
-   works the owner key out on chain (`ownerOf`), keeps the nullifier key (`nullifierKeyOf`) and binds the owner to `to`, which must not be zero, the contract or a token it holds. A bind whose commitment is earlier replaces a
-   binding at any time, so the earliest commitment revealed holds it; a binding pays only once it is `BIND_SETTLE` (1 day) old. A
-   copier can commit only after seeing the keys, so the owner's commitment, made before the keys were out, is the earlier one:
-   the copier cannot bind over the owner, and a binding the copier made first is the owner's to take back whenever the owner binds.
-   No payout locks a binding: a copier knows the opening of any note it sent the owner, and could otherwise send that note's exit to
-   keep its own binding and hold the owner's other notes there for good.
-3. **Exit.** Anyone may send `exit(owner, notes)` for a bound owner. Each note carries its opening (asset, six-element rho, value in shares),
-   its position and its 32 siblings in the frozen note tree, and the frozen nullifier tree's record just below the note's nullifier
-   (its value, next value, index and 32-level path). The contract works out the leaf, and the nullifier with the owner's nullifier key,
-   checks the path reaches the frozen note root, and checks the record is in the frozen nullifier tree, below the nullifier and
-   pointing past it or at nothing: the note was never spent. It marks the nullifier out and pays `value × (pool + VIRTUAL) /
-   (shares + VIRTUAL)` units, rounded down, as `units × exodusHeld / pool` base units credited to the binding's address
-   (`withdraw(asset, to)` pays them out). A zero-value note and an empty list are refused. The unspent notes' values add up to the
-   pool's shares and the block program keeps the pool at or above its shares, so the exits add up to at most the pool; the contract
-   also refuses an exit that would take an asset's units past what is left of the frozen pool, so payouts never reach pending
-   deposits or credits. If the contract held less than the pool's worth at the freeze, which it never should, every exit of that
-   asset pays the same share of its worth. What stays behind once every note is out, for good: VIRTUAL's part of what the fees
-   added, `(pool − shares) × VIRTUAL / (shares + VIRTUAL)` units, and under a unit a note of rounding.
-4. **The hasher (`TacitV2Hasher`).** Pure code, no storage and no owner: Poseidon2 over KoalaBear (width 16, the spend crate's
-   constants: compress, `ownerOf(bind, nk)`, leaf, nullifier, a 32-level note path) and SHA-256's compression function (the nullifier tree
-   hashes 64 bytes with no padding, which the precompile cannot do), refusing any input that is not canonical. The chain takes its
-   address in its constructor; the deploy script checks its code hash against `programs/pins.json` (`exodus.hasher_codehash`).
-   `script/gen-hasher.mjs` writes it (`--check` confirms the checked-in source is what it writes); `test/fixtures/exodus-hashes.json`,
-   from the spend and block crates (`cargo run --example exodus_vectors` in `contracts/starfish/spend`), holds permutations,
-   compressions, owner keys, leaves, nullifiers, both trees' empty roots and paths in each, and `TacitV2HasherTest` matches every one.
-5. **Clients.** The wallet (`exodus.rs`) makes the commitment, the `commit` call for every deployment its seed holds notes on
-   (`exodus_commit_calls`: each deployment a chain id and a landing contract, this one's first, so one CREATE3 address on two
-   chains is two calls), the `bind` call, and the `exit` calls for every unspent note worth anything, five at most a call
-   (`EXITS_PER_CALL`: about 2.7 million gas a note, and a transaction takes at most 2^24). It makes the `bind` call
-   (`exodus_bind_call`) only from what each deployment's chain says at one block it has settled: `commits(c)` set and earlier than
-   that block's time on every one (so a copier, who commits only after the reveal, is later everywhere, never tied), this chain
-   `frozen()`, and its commitment `REVEAL_DELAY` old (a refused `bind` would still publish the keys). It makes exits once it has
-   scanned exactly to the frozen state, each witness shows its nullifier absent, and the chain's `bindings(owner)` names the
-   wallet's own address; with another bound it refuses, and only a commitment of the wallet's to its address that is earlier than
-   the bound one (`bindings(owner).committedAt`) takes the binding back. In the browser `exodusCommitCall`, `exodusCommitCalls`, `exodusBindCall`, `exodusNullifiers` and `exodusExitCalls`. The node's `GET /exodus` serves the frozen state's bytes and, asked,
-   a note's path and a nullifier's witness (asking names the note to the node; a wallet has its own paths and can build the
-   nullifier tree from `/nullifiers`, in Rust; the browser bindings do not offer that yet). The leader refuses to land on a frozen
-   chain.
+1. **Freeze.** Anyone may call `freeze(stateBytes, i)`, once. It is judged on queue entry `i`, by that entry's own posting time and
+   lag; an `i` already reached (so 0 always) reads as the oldest entry no block has reached (`queueDone`). A queue with no such entry
+   never freezes: an idle chain never does. It is never allowed before `FORCE_DELAY` + `EXODUS_AFTER` (30 days) after the entry was
+   posted, and then needs one of three things:
+   - the entry's lag has passed as well. An entry's lag is fixed when it is posted: the time a server reading one entry every
+     `SERVICE_TIME` (450 seconds, 192 a day) would still need for the entries ahead of it. It is the lesser of what the previous
+     entry's lag leaves (that entry's posting time and lag plus one `SERVICE_TIME`, less the time now; nothing once that has passed),
+     so entries posted slower than the rate earn none, and `SERVICE_TIME` times the entries ahead of it that no block has reached, so
+     a burst already read earns nothing for whoever posts after it; and at most `MAX_LAG` (335 days). A flood of entries therefore
+     does not freeze a chain whose provers read 192 a day until it outlasts `EXODUS_AFTER` + `MAX_LAG`, and an entry posted behind
+     older entries that carry a longer lag is judged at its own deadline;
+   - nothing has landed for `STUCK_AFTER` (8 days: a day past the first pass-over's wait, so a pass-over comes first); or
+   - a pass-over run is on (`skipWait`, Forced spends): a block has passed entries over, every entry queued before the run began has
+     been reached, and the entry fell overdue within `EXODUS_AFTER` of the last landing that passed entries over. A run waits 7, 14
+     and 28 days and its fourth stall would wait 56, so `EXODUS_AFTER` of that stall comes first: an entry no block reads, posted
+     again after each pass, is passed over three times in a row and the chain freezes 30 days into the fourth stall. Only a month in
+     which no entry fell overdue ends a run.
 
-**Cost** (forge): `commit` about 28,700 gas (36 bytes of calldata), `bind` about 150,000 (100), `freeze` 175,000 to 223,000 (2,340),
-`exit` about 2.8 million a note (2,532 bytes for one, 2,432 more for each note after it; five notes about 14.1 million gas in 12,260
-bytes). An exit is mostly its two paths: the note path's 32 Poseidon2 compressions and the leaf's two (about 1.6 million) and the nullifier record's
-33 SHA-256 compressions in EVM code (about 1.0 million). A batch saves about 0.7% a note and is there for fewer transactions. A
-freeze that also kept the roots of both trees' filled parts (the caller names them, the contract folds each up with the empty
-subtrees once) would let a young chain's exits carry and hash only those levels: about half the gas while both trees hold under
-65,536 records. It is not built.
+   `stateBytes` are the last landed state's 2,264 bytes (the block program's `State::to_bytes`; the node's `GET /exodus` serves
+   them), checked against `state`; from them the contract keeps the note root and count, the nullifier tree's root and record count,
+   and each asset's pool and shares. For each asset it sets aside `exodusHeld`: the pool's worth (`pool × UNIT`), or what the chain
+   holds of the asset beyond its pending deposits and credits (and, for ETH, the escrow of the queued entries) where that is less.
+   That is what the exits share. From then on `land`, `force` and `deposit` revert for good (`Frozen`); `reclaim` pays every pending
+   deposit back at once (no `RECLAIM_AFTER` wait and no queued-entry check), `withdraw` pays credits as ever, and `refundForced`
+   credits the escrow of each entry no block reached to whoever posted it. Every governance call stays callable and none reaches the
+   exodus: no block lands to need a verifier or caps, retiring stops only deposits that have stopped already, and `switchTac` is
+   refused.
+2. **Commit, then bind.** A note's owner key is `compress(compress(bind, [4, 0, …]), nk)` (`ownerOf`): the bind key and the
+   nullifier key, which is a hash of the spend key. With no proof system the owner shows the bind key and the nullifier key, and a
+   copier who reads them in the mempool must not win. Neither spends a note: the spend key never leaves the wallet. `commit(c)` may be
+   sent at any time, before the freeze or after, with `c = keccak256(abi.encode(chainid, lander, bind, nk, to))`: five 32-byte
+   words, the chain id, the landing contract's address, the bind key and the nullifier key (each a digest of eight KoalaBear
+   elements, four bytes each, big-endian) and the address the notes will pay. The contract keeps the first time each `c` was sent. After the freeze,
+   once `c` is `REVEAL_DELAY` (1 hour) old, `bind(bind, nk, to)` works the owner key out on chain, keeps the nullifier key and binds
+   the owner to `to`, which must not be zero, the contract or a token it holds. A bind whose commitment is earlier replaces a
+   binding at any time, so the earliest commitment revealed holds it; a binding pays only once it is `BIND_SETTLE` (1 day) old.
+   A copier can commit only after seeing the keys, so the owner's commitment, made before they were out, is the earlier one: the
+   copier cannot bind over the owner, and a binding the copier made first is the owner's to take back whenever the owner binds. What
+   paid to the copier's binding before then stays paid, and only a note whose opening the copier knows (one it sent) can have paid.
+3. **Exit.** Anyone may send `exit(owner, notes)` for an owner whose binding is `BIND_SETTLE` old. Each note carries its opening
+   (asset, six-element rho, value in shares), its position and its 32 siblings in the frozen note tree, and the frozen nullifier
+   tree's record just below the note's nullifier (its value, next value, index and 32-level path). The contract works out the leaf
+   and the nullifier (with the owner's nullifier key), checks that the path reaches the frozen note root, and that the record is in
+   the frozen nullifier tree, below the nullifier and pointing past it or at nothing: the note was never spent. It marks the
+   nullifier out and credits the binding's address with `units × exodusHeld / pool` base units, where `units = value × (pool +
+   VIRTUAL) / (shares + VIRTUAL)`, rounded down, at the frozen pool and shares (`withdraw(asset, to)` pays them out). An empty list, a zero-value
+   note and a position past the frozen note count are refused; a note that has exited already is skipped, so one sent ahead of a
+   batch does not undo the rest of it, and a call that pays nothing at all reverts (`AlreadyExited`). The block program keeps the
+   pool at or above its shares and the unspent notes' values add up to the shares, so the exits add up to at most the pool; the
+   contract also refuses an exit that would take an asset's units past what is left of the pool (`Insolvent`), so payouts never reach
+   pending deposits or credits. If the contract held less than the pool's worth at the freeze, every exit of that asset pays the
+   same share of its worth. What stays behind once every note is out is VIRTUAL's part of what the fees added, `(pool − shares) ×
+   VIRTUAL / (shares + VIRTUAL)` units, and each payout's rounding.
+4. **The hasher (`TacitV2Hasher`).** Pure code, no storage and no owner: KoalaBear Poseidon2 of width 16 (the spend crate's constants)
+   for the note tree and the owner key (`compress`, `ownerOf`, `leaf`, `nullifier`, `noteRoot`), and SHA-256's compression function
+   on one block with no padding (`h64`, `nfRoot`: the nullifier tree's hash, which the SHA-256 precompile cannot give), refusing any
+   input that is not canonical. The chain takes its address in its constructor; the deploy script checks its code hash against
+   `programs/pins.json` (`exodus.hasher_codehash`). `script/gen-hasher.mjs` writes it (`--check` confirms the checked-in source is
+   what it writes) from `test/fixtures/exodus-hashes.json`, which the spend and block crates produce
+   (`cargo run --example exodus_vectors` in `contracts/starfish/spend`): the permutation's constants and vectors, compressions, owner
+   keys, leaves, nullifiers, both trees' empty roots, note-tree paths, SHA-256 vectors and nullifier-tree witnesses. `TacitV2HasherTest`
+   matches every one.
+5. **Clients.** The wallet (`exodus.rs`) makes the commitment (`exodus_commit_call`), the `bind` call (`exodus_bind_call`) and the
+   `exit` calls for every unspent note worth anything (`exodus_exits`, `exodus_exit_calls`), `EXITS_PER_CALL` (5) notes at most a
+   call, so that a call fits the 2^24 gas a transaction may take. It makes the `bind` call only from what the chain says at one
+   block it has settled: `commits(c)` set and earlier than that block's time (a copier, who commits only after the reveal, is later,
+   never tied), the chain `frozen()`, and the commitment `REVEAL_DELAY` old. It makes exits once it has scanned exactly to the
+   frozen state and each witness shows its nullifier absent from the frozen tree, and only while the chain's `bindings(owner)` names
+   the wallet's own address: an exit pays whoever is bound. With another address bound, the wallet's `bind` takes the binding back
+   only if its commitment to its address is earlier than the bound one (`bindings(owner).committedAt`). In the browser the calls are
+   `exodusCommitCall`, `exodusCommitCalls`, `exodusBindCall`, `exodusNullifiers` and `exodusExitCalls`. The node's `GET /exodus`
+   serves the frozen state's bytes and, asked with a position and a nullifier, the note's path and the nullifier's witness (asking
+   names the note to the node; a wallet that keeps its own note tree and builds the nullifier tree from `GET /nullifiers` needs
+   neither). The leader lands nothing on a frozen chain.
 
-**What binding reveals.** The bind key and the nullifier key are one pair per seed, the same on every TacitBlocks v2 deployment, so
-one address serves them all and a wallet moves between them with no new address. Neither spends anything anywhere: a spend proves
-knowledge of the spend key, which no `bind` reveals and the nullifier key only hashes (a test in each of the spend and wallet crates,
-`a_revealed_bind_key_spends_nothing`, holds it). Once bound, anyone can work out the nullifier of every note of that seed on every
-deployment, since the exit must: here the exits publish them anyway, elsewhere it links the seed's spends, past and future, so a
-wallet that has used the exodus moves what it holds elsewhere to a new seed when it wants them unlinked. The bind key alone names no
-nullifier. Anyone could also commit with the keys on another deployment, so
-a wallet commits on every deployment its seed holds notes on before it binds on any; the earliest commitment always holds a binding,
-so a copier's commitment there comes too late, and the owner's bind there takes any binding the copier made first. A deployment the
-seed had not committed on before the reveal (one left out, or one its notes reach afterwards) is the first copier's for good. Until
-the owner binds there, a note whose opening the copier knows (one it sent the owner) could pay the copier's binding once that is a
-day old, so the wallet binds on each deployment once it freezes. The first address a seed commits to on a deployment is final
-there: an earlier commitment of its own to another address holds the binding for good, and anyone may reveal it once the keys are
-out. Anyone who knows a note's opening can send its exit, which pays whoever is bound; the wallet makes exits only while
-`bindings(owner)` names its own address (the openings an exit carries are public once sent).
+**Cost.** Calldata, from the contract's ABI: `commit` 36 bytes, `bind` 100, `freeze` 2,372 (the state's 2,264 bytes, padded to
+2,272, and the entry index), `exit` 2,532 bytes for one note and 2,432 more for each note after it (five notes: 12,260 bytes). An
+exit checks one 32-level note path and the leaf and nullifier hashes (35 Poseidon2 compressions) and a 33-compression SHA-256
+path; `test_gas` in `TacitBlocksV2Exodus.t.sol` and in `TacitV2Hasher.t.sol` prints each call's gas and each hash's (`forge test
+--match-test test_gas -vv`).
 
-**Tests.** `TacitV2HasherTest` (every vector, every non-canonical input refused); `TacitBlocksV2ExodusTest` on a world built with
-the hasher (12 notes of three owners in four assets, some spent and one of no value; a pending and a queued deposit, a credit):
-freeze timing to the second on both clocks, a landing resetting it (one that passes an entry over too), the state bytes checked,
-everything that must revert after it, reclaims and withdrawals, the set-aside with and without a shortfall, binding (early, late,
-replaced only by an earlier commitment, a copier's binding taken back after a payout to it, dead-end addresses), every refused exit (wrong opening, path, position, witness, a spent note, a
-note out, a zero-value note, an unbound or unsettled owner), anyone sending, governance after a freeze, and gas;
-`TacitBlocksV2ExodusInvariant` (exits, refused exits, reclaims, withdrawals, gifts and time in any order on a chain short of ETH:
-what is owed stays held, exits stay within the set-aside, every payout exact); and end to end, `TacitBlocksV2ExodusE2ETest` lands
-the four blocks the wallet crate's `exodus_fixture` makes with the block program over the real note tree (three wallets, every asset,
-deposits, sends, exits and tips, own and queued), freezes on the last state's bytes, runs each wallet's own commit, bind and exit
-calldata, matches every wallet's total to the frozen rate, refuses every spent note by both the frozen tree's record below its
-nullifier and a record from before it was spent, and withdraws every credit to the unit. The node's `GET /exodus` test replays the
-same blocks and its witnesses make the same exit calls. On anvil (`tests/starfish-leader-anvil.mjs`), after the leader's nine
-blocks, the prover stops, an entry waits 30 days, a third party freezes the chain on the node's state bytes, and both wallets commit,
-bind, exit every unspent note with the node's witnesses and withdraw, in real transactions (a five-note exit used 13.83 million
-gas, the transaction's own costs included); with its prover back, the leader refuses to land on the frozen chain.
+**What binding reveals.** The bind key and the nullifier key are the wallet's keys on one deployment (a chain id and a landing
+contract; The wallet, below, derives them from the seed and the deployment), so a `bind` reveals no key of any other deployment.
+Neither spends anything: a spend proves knowledge of the spend key, which no `bind` reveals and the nullifier key only hashes (a test
+in each of the spend and wallet crates, `a_revealed_bind_key_spends_nothing`, holds it). Once bound, anyone can work out the nullifier
+of every note of that wallet on the deployment, as every exit must, so the wallet's spends there are linked. The earliest commitment
+revealed holds a binding, so a copier's commitment, made after the keys are out, comes too late, and the owner's `bind` takes any
+binding the copier made first. A wallet that has committed to more than one address on a deployment is bound to the earliest of
+them, whoever reveals it: the first address a wallet commits to on a deployment is the one its notes pay. Anyone who knows a note's
+opening can send its exit, which pays whoever is bound; the wallet makes exits only while `bindings(owner)` names its own address
+(the openings an exit carries are public once sent).
+
+**Tests.** `TacitV2HasherTest` (`test/TacitV2Hasher.t.sol`) matches every vector and refuses every non-canonical input.
+`TacitBlocksV2ExodusTest` (`test/TacitBlocksV2Exodus.t.sol`) runs a world built with the hasher: an idle chain never freezes; the
+freeze waits for each clock to the second; a landing, or a block that passes an entry over, does not reset the clock; a censor that
+passes an entry over runs into the exodus, and a month with no stall ends a run; the state bytes are taken once and after the freeze
+nothing lands, comes in or queues while reclaims and withdrawals pay in full; the freeze sets aside no pending deposit or credit;
+binding needs the freeze and an old enough commitment, keeps a commitment's first time, refuses dead ends, never lets a copier
+overtake the owner, and an earlier commitment takes a binding back, even after a payout to the copier's; every unspent note exits
+and pays its share; a spent note, a note already out, a wrong opening, position or path and another owner's note are refused; a batch
+whose first note exited ahead of it pays the rest; anyone may send an exit; a shortfall scales every exit alike; governance after the
+freeze reaches no exit. `TacitBlocksV2Flood.t.sol` holds `freeze`'s three doors: the service clock (the lag, its cap, a queue read at
+the rate), the no-landing door and the pass-over door. `TacitBlocksV2ExodusInvariant` drives a frozen chain in any order (exits of
+unspent notes, tries at spent notes and at notes already out, reclaims, withdrawals, gifts to the chain and the clock) and keeps what
+each exit should pay. End to end, `TacitBlocksV2ExodusE2ETest` lands four blocks in all four assets that the wallet crate's
+`exodus_fixture` builds with the block program over the spend relation's real Poseidon2 note tree (the spend and block proofs are
+stand-ins), lets the chain stall until anyone may freeze it, freezes it on the last state's bytes, binds three wallets' notes with
+each wallet's own commit, bind and exit calldata, pays every unspent note out (each wallet's total exactly what the frozen rate
+gives, every exit call within 2^24 gas), refuses every spent note, and withdraws every credit in full. The node's `GET /exodus` test
+(`node/src/tests.rs`) replays the same blocks and its witnesses make the same exit calls.
 
 ## The block program (`contracts/starfish/block`)
 
