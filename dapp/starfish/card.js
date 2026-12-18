@@ -527,10 +527,10 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=c1889d36')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=8a32e1b5')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
-      wallet, address: () => S.address, amount: moveAmount,
+      wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
       connect: () => go(),
       read: (to, data) => load().then((l) => l.read(to, data)),
       rpc: (method, params) => load().then((l) => l.rpc(method, params)),
