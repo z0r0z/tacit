@@ -1,6 +1,6 @@
 # Reproduce the Starfish beta that runs on Ethereum
 
-This page is for outside reviewers. It lets you rebuild the proof program, check its key against the one the verifier contract holds on chain, and check that the deployed contracts are the ones in this repository. Nothing private is needed: every source below is public.
+Rebuild the Ziren guest, compare its program key with the release pin, and check the deployed contracts against the public source. These steps need no wallet or private keys.
 
 ## What you are checking
 
@@ -8,16 +8,15 @@ This page is for outside reviewers. It lets you rebuild the proof program, check
 |---|---|
 | Core contract (TacitBlocksV2) | `0x000000000000001a8f86d612db457d7c0252a282` |
 | Ziren guest ELF, SHA-256 | `cd3dcae9f47f90de19c5b32f79dcc369c0d8cbd98e51ed0120d743235f30204c` |
-| Ziren program key (also held by the on-chain verifier) | `0x00f874bec98d06bcadc18db0b98f7f82fc618cab7302705a6b830fe8fc903b28` |
+| Ziren program key | `0x00f874bec98d06bcadc18db0b98f7f82fc618cab7302705a6b830fe8fc903b28` |
 | Ziren recursion root (`vk_root`) | `0x0086542dd97950bad8088e3a64111074a855a2c7b2697f771204df7a46168052` |
 | Ziren fork commit | `9dad0989406fb25943e8ffd2945a7abc8e5b321f` |
 
-All of these are recorded in [`contracts/starfish/programs/pins.json`](../contracts/starfish/programs/pins.json).
+The core address comes from [the CREATE3 deployment plan](../contracts/starfish/script/create3.json). The other values come from [the release pins](../contracts/starfish/programs/pins.json).
 
 ## Sources
 
-- This repository, branch `main`: `git clone https://github.com/z0r0z/tacit`
-- Our Ziren fork at the exact commit the guest and the verifier were built from, **tag `starfish-beta`**: `git clone https://github.com/z0r0z/Ziren && git -C Ziren checkout starfish-beta` (it must print `9dad0989406fb25943e8ffd2945a7abc8e5b321f`). Use this fork, not upstream Ziren: the guest runtime, the proving key map and the recursion root come from it.
+Start in an empty directory and run the steps in order in the same Bash session. The commands use a fixed Tacit revision and check both public `starfish-beta` tags against their expected commits. Stop if any command fails. The Ziren fork supplies the guest runtime, proving key map and recursion root.
 
 ## 1. Rebuild the Ziren program and compare its key
 
@@ -34,22 +33,24 @@ export PATH=/usr/local/go/bin:$PATH
 # Rust, then Ziren's toolchain at the pinned release
 curl https://sh.rustup.rs -sSf | sh -s -- -y && . ~/.cargo/env
 curl -L https://raw.githubusercontent.com/ProjectZKM/toolchain/refs/heads/main/setup.sh | sh
-zkmup install -v 20260917 && zkmup setup -v 20260917
+~/.zkm-toolchain/bin/zkmup install -v 20260917
+~/.zkm-toolchain/bin/zkmup setup -v 20260917
 . ~/.zkm-toolchain/env
 
-# sources
+# Keep all three repositories side by side.
+work=$PWD
 git clone https://github.com/z0r0z/tacit
+git -C tacit checkout --detach a956fa4ee9c221f31c1aaa9e451611e6c346001e
 git clone --branch starfish-beta https://github.com/z0r0z/Ziren ziren-fork
-export ZIREN_FORK_TREE=$PWD/ziren-fork
+test "$(git -C ziren-fork rev-parse HEAD)" = 9dad0989406fb25943e8ffd2945a7abc8e5b321f || exit 1
+export ZIREN_FORK_TREE="$work/ziren-fork"
 
 # rebuild and check against pins.json (read-only: it never writes the pins)
-cd tacit/contracts/starfish
+cd "$work/tacit/contracts/starfish"
 bash programs/pins.sh ziren
 ```
 
 Expected last line: `ziren: matches pins.json:` followed by the ELF hash and program key above. The script stops with a message if anything differs.
-
-The rebuilt program key is the key the on-chain Ziren verifier checks, so a match shows the verifier contract belongs to this exact program.
 
 ## 2. Check the deployed contracts against the source
 
@@ -58,42 +59,49 @@ The rebuilt program key is the key the on-chain Ziren verifier checks, so a matc
 curl -L https://foundry.paradigm.xyz | bash && export PATH=$HOME/.foundry/bin:$PATH
 foundryup -i v1.5.1
 
-# from tacit/contracts/starfish (where step 1 ended)
+cd "$work/tacit/contracts/starfish"
 bash programs/install-forge-deps.sh        # forge-std and solady at the pinned commits
 bash script/verify-pins.sh https://ethereum-rpc.publicnode.com
 ```
 
-It compiles the contracts with the pinned compiler, compares the 12 creation-code hashes, the hasher and the Ziren program key with `pins.json` and with the bytecode deployed on mainnet, and checks the Ziren entry contract's code hash and the kernel hash. It ends with `source and deployed contracts match the pins`. An archive node is not needed. Use any mainnet RPC.
+The script checks 12 creation-code hashes, the hasher runtime, the deployment script's Ziren program key and the entry fixture against the release pins. With a mainnet RPC it also checks deployed code, including the Ziren entry and kernel hashes. Expect `source and deployed contracts match the pins`. An archive node is unnecessary.
 
 ## What this does and does not cover
 
-Steps 1 and 2 show that the program you rebuild is the one the on-chain verifier holds, and that the deployed contracts are this source. They do not generate a Ziren proof; step 3 builds the prover but a full proof run is not part of this guide yet.
+The Ziren entry exposes no getter for its program key. Step 1 checks the rebuilt guest against the pins. Step 2 checks the deployed entry's code hash and [compares the recorded application key and recursion root](../contracts/starfish/script/DeployTacitBlocksV2.s.sol#L1406-L1417) with the corresponding pins.
+
+Connecting that bytecode to those keys relies on the release's recorded binding. The separate [entry generation script](../contracts/starfish/programs/ziren-entry.sh) checks the compiled program's binding and rebuilds the entry from recursion artifacts. This guide does not run that script, generate a block proof or settle one.
 
 ## 3. The Ziren prover
 
-The beta's Ziren proofs come from three programs, all built from public sources at the tags below. Build them on the same machine as step 1 (Go, Rust and the Ziren toolchain installed):
+Build three tools used by the [leader's Ziren prover](../contracts/starfish/e2e/prove-ziren-rec-leg.sh) on the machine from step 1.
 
 ```sh
-# the fork at tag starfish-beta is already in ./ziren-fork (step 1); the prover's generator is z0r0z/OPSuccinct, tag starfish-beta
+cd "$work"
 git clone --branch starfish-beta https://github.com/z0r0z/OPSuccinct op
+test "$(git -C op rev-parse HEAD)" = 1e2856b8f7470f6d719f186c670dd1006ed6bbcf || exit 1
 
 # the two Ziren-side programs, from the fork
-cd ziren-fork
+cd "$ZIREN_FORK_TREE"
 RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p zkm-prover --features zk-circuit --example zk_rec_leg
 RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p zkm-prover --features zk --example zk_p2_wrap
 
 # the generator's exporter, from OPSuccinct (its Ziren crates are the same fork commit, 9dad0989)
-cd ../op
+cd "$work/op"
 RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p ziren-shrink-export --features machine --example export_fixture
 ```
-
-`contracts/starfish/e2e/prove-ziren-rec-leg.sh` is the script the leader's prover runs with these three programs.
 
 Checked: all three build from a fresh clone of the two tags on a clean Linux machine. Not checked here: a full block proof made from these builds and settled against the verifier. The OPSuccinct tag is the exact source tree the beta prover machine runs, with its Ziren dependency pointed at the public fork instead of a local path.
 
 ## 4. The SP1 side
 
-The SP1 guest rebuilds the same way with `bash programs/pins.sh sp1` (SP1 6.10 via `sp1up`). See [`REPRODUCIBLE-BUILDS.md`](REPRODUCIBLE-BUILDS.md).
+The Starfish SP1 guest needs SP1 6.10 (via `sp1up`), `protoc` from step 1 and the [host's pinned Rust nightly](../contracts/starfish/sp1-block/host/rust-toolchain.toml). With SP1 installed, run the following in the same shell.
+
+```sh
+cd "$work/tacit/contracts/starfish"
+rustup toolchain install nightly-2026-03-04
+bash programs/pins.sh sp1
+```
 
 ## If something does not match
 
