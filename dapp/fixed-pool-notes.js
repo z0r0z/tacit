@@ -29,6 +29,9 @@ export const FIXED_POOLS = Object.freeze({
     { denomination: ETHER, address: '0x47CE0C6eD5B0Ce3d3A51fdb1C52DC66a7c3c2936', deployBlock: 9117609 },
     { denomination: 10n * ETHER, address: '0x910Cbd523D972eb0a6f4cAe4618aD62622b39DbF', deployBlock: 9117720 },
     { denomination: 100n * ETHER, address: '0xA160cdAB225685dA1d56aa342Ad8841c3b53f291', deployBlock: 9161895 },
+    // The community 0.01 ETH pool: operator is the zero address, same verifier as the 0.1 pool. Nothing deposits here
+    // through Tacit (every split keeps a floor above it); it is listed so notes made in it can be found and moved.
+    { denomination: ETHER / 100n, address: '0x199112Eb461ea7eeC1D75B33343542e1d069B41c', deployBlock: 26198980 },
   ]),
   11155111: Object.freeze([
     { denomination: ETHER / 10n, address: '0x8C4A04d872a6C1BE37964A21ba3a138525dFF50b', deployBlock: 5594400 },
