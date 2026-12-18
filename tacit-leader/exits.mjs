@@ -8,6 +8,7 @@ import { bytesOf, hexOf } from './abi.mjs';
 const EXIT_LEN = 96;                                       // an exit in a block's list: asset ‖ amount ‖ address
 const ZERO_FIRST = 10_000, ZERO_MAX = 60_000;              // a zero read from a block just landed is read again after 10 s, doubling to a minute
 const FAIL_FIRST = 30_000, FAIL_MAX = 10 * 60_000;         // a payout that failed is tried again after 30 s, doubling to 10 minutes
+const NONCE_TAKEN_RETRY = 5_000;                           // a payout whose nonce another transaction took is tried again after 5 s
 const MAX_TRIES = 12;                                      // and let go after this many failures (a restart lists it again if it is still owed)
 
 /// The addresses a block's exit list credits, each once, as 0x + 40 hex.
@@ -33,7 +34,7 @@ export function makeExitLedger({ rest = 300_000 } = {}) {
       let n = 0;
       for (const to of tos) {
         const it = items.get(to);
-        if (!it) { items.set(to, { at: now, next: now, fresh, zeros: 0, tries: 0, attempted: false }); n++; } else { it.next = now; if (fresh) { it.at = now; it.fresh = true; it.zeros = 0; } }
+        if (!it) { items.set(to, { at: now, next: now, fresh, zeros: 0, tries: 0, taken: 0, attempted: false }); n++; } else { it.next = now; if (fresh) { it.at = now; it.fresh = true; it.zeros = 0; } }
       }
       return n;
     },
@@ -51,6 +52,17 @@ export function makeExitLedger({ rest = 300_000 } = {}) {
       return false;
     },
     paid(to) { items.delete(to); },
+    /// A payout whose nonce another transaction of the same key took (the V1 leader sends from it too): nothing was paid and nothing is wrong with the
+    /// address, so it is tried again after `ms` at the next nonce, without counting a failure or doubling its rest. After `max` in a row it counts as
+    /// one. → { tries, dropped } as `failed`.
+    taken(to, now = Date.now(), ms = NONCE_TAKEN_RETRY, max = 20) {
+      const it = items.get(to);
+      if (!it) return { tries: 0, dropped: true };
+      if (++it.taken > max) { it.taken = 0; return this.failed(to, now); }
+      it.attempted = true;
+      it.next = now + ms;
+      return { tries: it.tries, dropped: false };
+    },
     /// A payout begun and not yet settled: its address is not due again (and so not paid twice) while the call is still out, even after the pass gave up waiting for it.
     hold(to, promise) { busy.add(to); const free = () => busy.delete(to); Promise.resolve(promise).then(free, free); },
     /// A payout that failed. → { tries, dropped }.
@@ -93,8 +105,8 @@ export async function payExits({ ledger, owed, pay, now = () => Date.now(), log 
       paid++;
       log({ paidOut: to, tx });
     } catch (e) {
-      const r = ledger.failed(to, now());
-      log({ payOutFailed: to, tries: r.tries, ...(r.dropped ? { gaveUp: true } : {}), error: said(e) });
+      const r = e?.nonceTaken && ledger.taken ? ledger.taken(to, now()) : ledger.failed(to, now());
+      log({ payOutFailed: to, tries: r.tries, ...(e?.nonceTaken ? { nonceTaken: true } : {}), ...(r.dropped ? { gaveUp: true } : {}), error: said(e) });
     }
   }
   return { paid, left: ledger.size() };

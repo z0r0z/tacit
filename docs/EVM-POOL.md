@@ -329,6 +329,12 @@ which see your IP address. tacit.finance/pay/eth also sends its chain reads thro
   Candide. When the route does not carry it, or for any other bundler, the call goes to the bundler directly only after you
   agree (asked once a visit), and the bundler then sees your IP address. The registry's `forwarders` list names the forwarders
   the page uses beside its own.
+- **The Bitcoin pool's relayer** (`/sats`, `/pay`, TAC's pool) goes the same way through its own gateway (`worker-relay/src/lib/btc-pool-relay-sealed.js`): its
+  `info`, `quote`, `submit` and `status/<id>` are carried, so the relayer sees a forwarder and not the address that sends it an exit script and a spend.
+  The service mounts it when `BTC_POOL_RELAY_GATEWAY_KEY` is set (`BTC_POOL_RELAY_FORWARDERS`: the forwarders whose caller tokens it believes;
+  `BTC_POOL_RELAY_NOSTR_RELAYS`: optional Nostr relays); each forwarder lists it as gateway `b` and gives it a caller token (`FORWARDER_SENDER_IDS`).
+  The page's fetch is `btcPoolFetch` in `dapp/private-route.js`, with the same policy as the API's: a read the route cannot carry may go direct, a
+  write never does until you agree. With no gateway key named in `ROUTE.btcPool` the page asks the relayer directly.
 - **Who sees what is limited to the forwarders you choose.** The forwarders the page ships with are run by the project, so they
   hide you from the relay and its host but not from the people who run them; each independent forwarder added to the registry
   narrows that. Run one with `worker-relay/src/evm-pool-forwarder.js`, and check a setup from outside with

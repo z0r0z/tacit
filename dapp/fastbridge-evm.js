@@ -23,7 +23,9 @@ const UNREAD_SAY_MS = 30 * 60 * 1000;
 // `quorum` (makeNodeQuorum): the nodes that must agree before a read ends a swap (findClaim, spentAgreed, lockAbsent); with none, one node's answer is taken as before
 // `onUnread(o)`: told (with the lock and a transaction hash) when a spent lock's claim cannot be read because no node traced a transaction it may be in; a provider
 // alerts its operator with it. Default: the log.
-export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv, seed, asset, poolAddress, relayerAddress = MAINNET_RELAYER, policy = {}, adaptor = null, selfSettle = null, ownAccount = null, openGraceMs = 45000, selfRetryMs = 120000, clock = () => Date.now(), log = () => {}, trace = null, quorum = null, onUnread = null }) {
+// `ownRead(method, params)`: a JSON-RPC reader on the private route (a page passes the pool module's ux.ownRpc: the wallet-read gateway, never a node in the open). The
+// lock's spent flag, read on every look until the swap ends, is asked of it (see mappingFlag); with none, of `ux.rpc` as before.
+export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv, seed, asset, poolAddress, relayerAddress = MAINNET_RELAYER, policy = {}, adaptor = null, selfSettle = null, ownAccount = null, openGraceMs = 45000, selfRetryMs = 120000, clock = () => Date.now(), log = () => {}, trace = null, quorum = null, onUnread = null, ownRead = null }) {
   if (!onUnread) onUnread = (o) => log(o);
   const te = new TextEncoder();
   const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -99,8 +101,24 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   }
 
   const flagSlot = (slot, key) => '0x' + hex(keccak256(cat(bytes(key), bytes('0x' + slot.toString(16).padStart(64, '0')))));
+  // The lock's spent flag names this swap's lock, and a swap asks it on every look until the lock is spent: with `ownRead` it goes to the private route, so the
+  // nodes the page reads the chain from do not see one address ask after one lock again and again. It is read there at a block number a little under the shared
+  // reader's head, so a gateway whose node is behind answers an error and never an old "not spent". Any error (the route resting or down, a node that has not
+  // that block) reads it from the shared reader as before: the swap's deadlines do not wait on the route. (The nodes of `quorum` are still asked at the end.)
+  const FLAG_BEHIND = 2;
   async function mappingFlag(slot, key, tag = 'latest') {
-    return BigInt((await rpc('eth_getStorageAt', [poolAddress, flagSlot(slot, key), tag])) || '0x0') !== 0n;
+    const at = flagSlot(slot, key);
+    if (ownRead) {
+      try {
+        const block = tag === 'latest' ? parseInt(await rpc('eth_blockNumber', []), 16) - FLAG_BEHIND : null;
+        if (tag !== 'latest' || block > 0) {
+          const v = await ownRead('eth_getStorageAt', [poolAddress, at, tag === 'latest' ? '0x' + block.toString(16) : tag]);
+          // (only a word is an answer: a null or anything else is read again from the shared reader)
+          if (typeof v === 'string' && /^0x[0-9a-f]{1,64}$/i.test(v)) return BigInt(v) !== 0n;
+        }
+      } catch { /* read from the shared reader below */ }
+    }
+    return BigInt((await rpc('eth_getStorageAt', [poolAddress, at, tag])) || '0x0') !== 0n;
   }
   const blocks = new Map();
   async function blockTs(n) {

@@ -41,7 +41,8 @@ interface ILiveTacitChain {
 ///         Nothing about a deposit is fixed in advance: the owner signs it when the box completes, at the rate then (`Complete`,
 ///         EIP-712), with an optional tip for whoever completes it, and anyone may send the call. The same key signs a reclaim of the
 ///         box's whole balance of any token to an address it names (`Reclaim`), at any time. Each signature names the time it is good
-///         until and is taken once. A rate that moved, a retired chain or a switched TAC therefore strands nothing: the owner signs
+///         until and is taken once, and one deposit (asset, shares, amount, body and refund) completes from an owner's box once,
+///         whatever tip, tip address or time its signatures name. A rate that moved, a retired chain or a switched TAC therefore strands nothing: the owner signs
 ///         a new completion or a reclaim. A box no one signs for holds what it holds.
 ///
 ///         The live chain credits its exits to their address (`owed`), and anyone may send a credit on (`withdraw`), so a TAC box
@@ -53,9 +54,9 @@ contract TacitV2Boxes is EIP712 {
     ///         a completion into the deposit `deposit(asset, shares, amount, body, refund)`, paying `tip` base units of the asset's
     ///         token to `tipTo` (zero: whoever sends the call); and a reclaim of the box's whole balance of `token` (zero: ETH) to `to`.
     bytes32 public constant COMPLETE_TYPEHASH = keccak256(
-        "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil)"
+        "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil,uint256 epoch)"
     );
-    bytes32 public constant RECLAIM_TYPEHASH = keccak256("Reclaim(bytes32 asset,address token,address to,uint64 validUntil)");
+    bytes32 public constant RECLAIM_TYPEHASH = keccak256("Reclaim(bytes32 asset,address token,address to,uint64 validUntil,uint256 epoch)");
     /// @notice The hash of the code every box is created with, which its CREATE2 address depends on (`boxOf`).
     bytes32 public constant BOX_CODE_HASH = keccak256(type(TacitV2Box).creationCode);
     /// @dev Half the secp256k1 group order, rounded down: no signature with a larger s is taken, so none has a second form.
@@ -72,8 +73,12 @@ contract TacitV2Boxes is EIP712 {
     address internal immutable DAI;
     address internal immutable WSTETH;
 
-    /// @notice The signatures taken, by owner and digest: each is taken once.
+    /// @notice The signatures taken, by owner and digest: each is taken once. It also marks the deposits completed, by owner and
+    ///         `depositId`: each is completed once.
     mapping(address owner => mapping(bytes32 digest => bool)) public used;
+    /// @notice How many completions and reclaims the box of `asset` owned by `owner` has made. Every message the owner signs names it,
+    ///         so whatever leaves a box ends every signature given for that box before.
+    mapping(address owner => mapping(bytes32 asset => uint256)) public epoch;
 
     bool private transient locked;
     /// @dev The box releasing ETH to this contract for a deposit: the only sender `receive` takes ETH from.
@@ -92,6 +97,7 @@ contract TacitV2Boxes is EIP712 {
     error DeadEnd();
     error NotReleasing();
     error Reentered();
+    error Empty();
 
     modifier nonReentrant() {
         if (locked) revert Reentered();
@@ -136,6 +142,7 @@ contract TacitV2Boxes is EIP712 {
     /// @notice The digest a box's owner signs to complete it into the deposit `deposit(asset, shares, amount, body, refund)`, with a
     ///         tip of `tip` base units of the asset's token to `tipTo` (zero: whoever sends the call), good until `validUntil`.
     function completeDigest(
+        address owner,
         bytes32 asset,
         uint256 shares,
         uint256 amount,
@@ -145,12 +152,21 @@ contract TacitV2Boxes is EIP712 {
         address tipTo,
         uint64 validUntil
     ) public view returns (bytes32) {
-        return _hashTypedData(keccak256(abi.encode(COMPLETE_TYPEHASH, asset, shares, amount, body, refund, tip, tipTo, validUntil)));
+        return _hashTypedData(
+            keccak256(abi.encode(COMPLETE_TYPEHASH, asset, shares, amount, body, refund, tip, tipTo, validUntil, epoch[owner][asset]))
+        );
     }
 
     /// @notice The digest a box's owner signs to send the box's whole balance of `token` (zero: ETH) to `to`, good until `validUntil`.
-    function reclaimDigest(bytes32 asset, address token, address to, uint64 validUntil) public view returns (bytes32) {
-        return _hashTypedData(keccak256(abi.encode(RECLAIM_TYPEHASH, asset, token, to, validUntil)));
+    function reclaimDigest(address owner, bytes32 asset, address token, address to, uint64 validUntil) public view returns (bytes32) {
+        return _hashTypedData(keccak256(abi.encode(RECLAIM_TYPEHASH, asset, token, to, validUntil, epoch[owner][asset])));
+    }
+
+    /// @notice The key in `used` of a deposit of `asset` for the spend `body` names, which a completion marks for its owner. A spend
+    ///         is taken in once, so nothing else of the deposit is in it: every signature for that spend shares it, whatever refund,
+    ///         amount, tip or time it names.
+    function depositId(bytes32 asset, bytes32 body) public pure returns (bytes32) {
+        return keccak256(abi.encode("TacitV2Boxes.deposit", asset, body));
     }
 
     /// @notice Anyone may send it, with the owner's signature of the completion: makes the deposit `deposit(asset, shares, amount,
@@ -173,8 +189,10 @@ contract TacitV2Boxes is EIP712 {
         bytes calldata signature
     ) external nonReentrant {
         if (refund == address(0) || _deadEnd(refund) || (tipTo != address(0) && _deadEnd(tipTo))) revert DeadEnd();
-        bytes32 digest = completeDigest(asset, shares, amount, body, refund, tip, tipTo, validUntil);
+        bytes32 digest = completeDigest(owner, asset, shares, amount, body, refund, tip, tipTo, validUntil);
         _take(owner, digest, validUntil, signature);
+        ++epoch[owner][asset];
+        _takeDeposit(owner, depositId(asset, body));
         bytes32 salt = _salt(asset, owner);
         address box = _boxAt(salt);
         address token = CHAIN.tokenOf(asset);
@@ -198,19 +216,22 @@ contract TacitV2Boxes is EIP712 {
 
     /// @notice Anyone may send it, with the owner's signature of the reclaim: the whole balance of `token` (zero: ETH) of the box of
     ///         `asset` owned by `owner` goes to `to`, with what the live chain owes the box first when `token` is the live chain's
-    ///         TAC. Works for any token and at any time, so anything paid to the box by mistake comes back too.
+    ///         TAC. Works for any token and at any time, so anything paid to the box by mistake comes back too. Reverts when there
+    ///         is nothing of `token` to send, which takes no signature.
     function reclaim(bytes32 asset, address owner, address token, address to, uint64 validUntil, bytes calldata signature)
         external
         nonReentrant
     {
         if (to == address(0) || _deadEnd(to)) revert DeadEnd();
-        bytes32 digest = reclaimDigest(asset, token, to, validUntil);
+        bytes32 digest = reclaimDigest(owner, asset, token, to, validUntil);
         _take(owner, digest, validUntil, signature);
+        ++epoch[owner][asset];
         bytes32 salt = _salt(asset, owner);
         address box = _boxAt(salt);
         _collect(box, token);
         _create(salt, box);
         uint256 amount = token == address(0) ? box.balance : SafeTransferLib.balanceOf(token, box);
+        if (amount == 0) revert Empty();
         TacitV2Box(payable(box)).release(token, to, amount);
         emit BoxReclaimed(box, digest, token, to, amount);
     }
@@ -235,6 +256,12 @@ contract TacitV2Boxes is EIP712 {
         address signer = ecrecover(digest, v, r, s);
         if (signer == address(0) || signer != owner) revert WrongSigner();
         used[owner][digest] = true;
+    }
+
+    /// @dev Marks the deposit `id` completed from `owner`'s box, which it may be once.
+    function _takeDeposit(address owner, bytes32 id) internal {
+        if (used[owner][id]) revert Used();
+        used[owner][id] = true;
     }
 
     /// @dev Where nothing paid could be passed on: this contract, the chain, the live chain, and the tokens either chain holds (TAC

@@ -1,7 +1,17 @@
-"""Shared helpers for the Ziren shrink verifier checks: a local node, the streaming entry (begin-steps-v3) and Ziren's native verifier.
+"""Shared helpers for the Ziren shrink verifier checks: a local node, the streaming entry and Ziren's native verifier.
 
-Environment: GEN = OPSuccinct's contracts/ziren-shrink-verifier/native (two_step.py, transport.py); the build directory, the
-fixture directory (raw.bin, statement.json, compiled/program.json) and a measure.py output for the build come from the caller.
+The streaming entry comes in two shapes (the build's native.json `two_step.abi`), and `Stream` drives the ones its caller names in
+`abis`, refusing any other (a tool written for one shape never runs on another by accident; the default is the first shape only):
+  * `begin-steps-v3`: `begin(bytes,bytes32)` records state 0, steps are numbered from 0.
+  * `begin-steps-v5-merged-dfs` (the deployed beta entry, built with `--dfs-merkle --merge-first-step`): `begin(bytes,bytes32,bytes)`
+    takes the first WHIR step's chunk itself and records state 1, steps are numbered from 1, and every chunk ends with the
+    generator's depth-first Merkle payload (dfs_transport.py), which `Stream.chunk` computes from the packet with the generator's
+    reference run of the approved program (slow, so it is kept per packet).
+`Stream.first` is the index of the state `begin` records and of the first `step` a flow sends (0 or 1).
+
+Environment: GEN = OPSuccinct's contracts/ziren-shrink-verifier/native (two_step.py, transport.py, dfs_transport.py); the build
+directory, the fixture directory (raw.bin, statement.json, compiled/program.json) and a measure.py output for the build come from
+the caller.
 """
 import json, os, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -14,6 +24,8 @@ from Crypto.Hash import keccak  # noqa: E402
 
 P = 0x7f000001
 CAP = 16_777_216
+V3 = 'begin-steps-v3'
+MERGED_DFS = 'begin-steps-v5-merged-dfs'
 
 
 def kh(b): return keccak.new(digest_bits=256, data=b).digest()
@@ -23,7 +35,11 @@ def pad(b): return bytes(b) + bytes((-len(b)) % 32)
 
 
 ERRS = ('StateNotPending()', 'StepRejected()', 'InvalidPacket()', 'InvalidKernel(uint256)', 'InvalidFieldBuffer()',
-        'InvalidRegisterUpdate(uint256)', 'InvalidWhir(uint256)', 'InvalidTranscriptShape()', 'InvalidHashDictionary()')
+        'InvalidRegisterUpdate(uint256)', 'InvalidWhir(uint256)', 'InvalidTranscriptShape()', 'InvalidHashDictionary()',
+        # the other custom errors of the generated entry, kernels, WHIR tail and closing module, so a refusal reads by name
+        'AssertionFailed(uint256,uint256,uint256)', 'DivisionByZero()', 'IncompleteOutputBinding(uint256)', 'InvalidArithmeticShape()',
+        'InvalidClosingInput()', 'InvalidField()', 'InvalidGrinding()', 'InvalidNativeWhirMath()', 'InvalidProgram()',
+        'InvalidProofCache()', 'InvalidWhirShape()', 'InvalidWire()')
 ERR = {sel(s): s for s in ERRS}
 
 
@@ -67,11 +83,17 @@ class Node:
 class Stream:
     """One fresh streaming entry over the measured kernels, WHIR tail and closing module."""
 
-    def __init__(self, node, build, fixture, measured):
+    def __init__(self, node, build, fixture, measured, abis=(V3,)):
         self.node = node
         two = json.load(open(measured))
         manifest = json.load(open(Path(build) / 'native.json'))
-        self.layout = manifest['two_step']; assert self.layout['abi'] == 'begin-steps-v3'
+        self.layout = manifest['two_step']
+        assert self.layout['abi'] in abis, f"the entry is {self.layout['abi']}; this check drives {', '.join(abis)}"
+        # merged: begin takes the first WHIR step's chunk and records state 1, so the steps a flow sends are numbered from 1
+        self.merged = bool(self.layout.get('merge_first')); self.first = 1 if self.merged else 0
+        assert self.merged == self.layout['abi'].startswith('begin-steps-v5-merged'), ('merge_first and the ABI disagree', self.layout['abi'])
+        self.dfs = self.layout['abi'].endswith('dfs')   # every WHIR step's chunk ends with the depth-first Merkle payload
+        self.fixture = Path(fixture); self._dfs_ctx = None; self._payloads = {}
         self.steps = self.layout['steps']; self.n = len(self.steps)
         m = json.load(open(Path(fixture) / 'compiled/program.json'))
         self.program = m; self.meta = m['metadata']
@@ -80,28 +102,59 @@ class Stream:
         self.digest = bytes.fromhex(json.load(open(Path(fixture) / 'statement.json'))['output_digest'][2:])
         deployed = json.load(open(Path(build) / 'deployments.json')); modules = [x['address'] for x in deployed]
         artifact = json.load(open(Path(build) / 'entry-artifact.json'))
+        creation = bytes.fromhex(artifact['bytecode']['object'].removeprefix('0x'))
+        if manifest.get('entry_creation_hash'):   # the entry this deploys is the build's pinned one (measure.py asserts the same)
+            assert manifest['entry_creation_hash'] == '0x' + kh(creation).hex(), 'entry-artifact.json is not the build\'s pinned entry creation code'
+            assert (Path(build) / 'entry-creation.bin').read_bytes() == creation, 'entry-creation.bin differs from entry-artifact.json'
         ctor = word(96) + word(int(two['whir_address'], 16)) + word(int(two['closing_module_address'], 16)) + word(len(modules)) + \
             b''.join(word(int(a, 16)) for a in modules)
-        rec = node.send(None, bytes.fromhex(artifact['bytecode']['object'].removeprefix('0x')) + ctor, CAP)
+        rec = node.send(None, creation + ctor, CAP)
         assert int(rec['status'], 16) == 1
         self.entry = rec['contractAddress']
 
     # payloads
-    def begin_data(self, p, d, transport=True, blank=True):
+    def begin_data(self, p, d, transport=True, blank=True, chunk=None):
+        """begin's calldata for packet p. The merged shape also sends the first WHIR step's chunk (`chunk`, by default p's own)."""
         try:
-            return self._begin_data(p, d, transport, blank)
+            return self._begin_data(p, d, transport, blank, chunk)
         except ValueError:
             # The off-chain encoder refuses a packet whose shape is not the profile's; send it untransported and unblanked.
-            return self._begin_data(p, d, False, False)
+            return self._begin_data(p, d, False, False, chunk)
 
-    def _begin_data(self, p, d, transport, blank):
-        if blank: wire = begin_wire(bytes(p), self.layout, self.nf, self.nh, transport)
-        else: wire = encode_zero_runs(bytes(p), self.nf, self.nh, 8) if transport else bytes(p)
-        return sel('begin(bytes,bytes32)') + word(64) + d + word(len(wire)) + pad(wire)
+    def wire(self, p, transport=True, blank=True):
+        """The packet as begin's first argument: every WHIR-only value blank (`blank`), with the entry's transport (`transport`)."""
+        if blank: return begin_wire(bytes(p), self.layout, self.nf, self.nh, transport)
+        return encode_zero_runs(bytes(p), self.nf, self.nh, 8) if transport else bytes(p)
+
+    def _begin_data(self, p, d, transport, blank, chunk=None):
+        return self.begin_call(self.wire(p, transport, blank), d, self.chunk(p, 0) if chunk is None and self.merged else chunk)
+
+    def begin_call(self, wire, d, chunk=None):
+        """begin's calldata for a given wire (and, in the merged shape, a given first chunk)."""
+        if not self.merged:
+            assert chunk is None, 'begin(bytes,bytes32) takes no chunk'
+            return sel('begin(bytes,bytes32)') + word(64) + d + word(len(wire)) + pad(wire)
+        return sel('begin(bytes,bytes32,bytes)') + word(96) + d + word(96 + 32 + len(pad(wire))) + word(len(wire)) + pad(wire) + \
+            word(len(chunk)) + pad(chunk)
 
     def chunk(self, p, k):
-        try: return chunk_bytes(bytes(p), self.layout, k, self.nf)
+        payload = None
+        if self.dfs:
+            try: payload = self.payloads(p).get(k)
+            except (ValueError, IndexError, AssertionError): return b''   # a packet the generator's reference run refuses
+        try: return chunk_bytes(bytes(p), self.layout, k, self.nf, payload)
         except (ValueError, IndexError): return b''
+
+    def payloads(self, p):
+        """{step index: depth-first payload} for packet p (the generator's reference run of the approved program: slow, kept per packet)."""
+        p = bytes(p)
+        if p not in self._payloads:
+            import dfs_transport
+            if self._dfs_ctx is None: self._dfs_ctx = dfs_transport.load(self.fixture)
+            _, approved, compiler = self._dfs_ctx
+            if len(self._payloads) >= 4: self._payloads.pop(next(iter(self._payloads)))
+            self._payloads[p] = dfs_transport.segment_payloads(compiler, approved, p, self.digest, self.layout)[0]
+        return self._payloads[p]
 
     @staticmethod
     def step_data(k, state, chunk):
@@ -134,8 +187,8 @@ class Stream:
             ok, out = node.call(self.entry, data, sender=sender(-1))
             rec = node.send(self.entry, data, sender=sender(-1)); assert int(rec['status'], 16) == int(ok), ('begin call/tx disagree', out)
             if not ok: return 'begin', out
-            st = self.state_of(out, 0)
-            for k in range(self.n):
+            st = self.state_of(out, self.first)
+            for k in range(self.first, self.n):
                 data = self.step_data(k, st, self.chunk(p, k))
                 ok, out = node.call(self.entry, data, sender=sender(k))
                 rec = node.send(self.entry, data, sender=sender(k)); assert int(rec['status'], 16) == int(ok), ('step call/tx disagree', k, out)

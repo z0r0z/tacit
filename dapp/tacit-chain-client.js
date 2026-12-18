@@ -232,11 +232,13 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       return r.hash;
     },
   };
-  // The chain address a key's own record names, checked against the key, or null. A key's record is its latest chain address (its PQ ID's, once it
+  // The chain address a key's own record names, checked against the key, or null when the leader has none for it (or one that does not check out).
+  // A record that could not be read throws, so it is never taken for none. A key's record is its latest chain address (its PQ ID's, once it
   // has one), so a Tacit address stays the same while the keys behind it change. A dated record's date is checked too.
   async function keyRecord(k) {
-    const r = await api('GET', `/address/key/${strip(k)}`).catch(() => null);
-    if (!r?.ok || !r.address || !r.sig) return null;
+    const r = await api('GET', `/address/key/${strip(k)}`);
+    if (!r.ok && r.status !== 404) throw new Error(`The Tacit chain did not say which address this wallet is paid at (${r.status}). Try again in a moment.`);
+    if (!r.ok || !r.address || !r.sig) return null;
     let good = false;
     try {
       const kb = hexBytes(k), ab = hexBytes(r.address);
@@ -250,7 +252,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     await ready();
     const keys = [lanes?.evm?.ownerPub, lanes?.btc?.spendPub].filter(Boolean).map(hx);
     for (const k of [...new Set(keys)]) {
-      const a = await keyRecord(k);
+      const a = await keyRecord(k).catch(() => null);
       if (a) { try { return w.decodeAddress(a); } catch { } }
     }
     if (lanes?.chain?.hash) return w.resolve(lanes.chain.hash, leader);
@@ -258,8 +260,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   }
   let w = null, prover = null, assetHex = null, chainHex = null, rootNow = root;
   // me: the keys new notes go to. old: the keys from before the PQ ID (made from the Tacit key), still read and spent; null with no PQ ID.
-  // Each is { k, lane, st: { next, notes } }. elsewhere: the key's record names a PQ ID this device does not hold.
-  let me = null, old = null, elsewhere = false;
+  // Each is { k, lane, st: { next, notes } }. elsewhere: the key's record names a PQ ID this device does not hold. conflict: this device holds a
+  // PQ ID and the key's record names another one.
+  let me = null, old = null, elsewhere = false, conflict = false;
   const sets = () => (old ? [me, old] : [me]);
   const allNotes = () => sets().flatMap((K) => K.st.notes);
   const keyset = (k) => ({ k, lane: hx(w.chainAddressHash(w.address(k))).slice(2, 18), st: { next: 0, notes: [], spent: [], hist: false } });
@@ -338,12 +341,14 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     return balance();
   }
   const myKey = () => hx(secp.getPublicKey(priv, true));
-  // The key's record names the PQ ID's address once it has one; keys without it (a device that does not hold the root) must not replace it.
+  // The key's record names the PQ ID's address once it has one; keys without it (a device that does not hold the root) must not replace it, and a
+  // device holding another root does not replace it either. Published only once the record is read (a read that fails throws, to be tried again).
   async function publishMine() {
     await ready();
-    if (!old) {
-      const a = await keyRecord(myKey()).catch(() => null);
-      if (a && a !== w.encodeAddress(w.address(me.k))) { elsewhere = true; return null; }
+    const a = await keyRecord(myKey()), mine = w.encodeAddress(w.address(me.k));
+    if (a && a !== mine && !(old && a === w.encodeAddress(w.address(old.k)))) {
+      if (old) conflict = true; else elsewhere = true;
+      return null;
     }
     return w.publish(me.k, leader);
   }
@@ -533,9 +538,10 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     return made;
   }
   const AHEAD_MS = 8 * 60e3;
-  // Before a send the two largest notes cannot carry: merges them (the two largest into one, a payment to oneself that lands before the next
-  // starts) until they can, so a balance spends whole whatever notes it is in. `o.onCombine({ step, steps })` before each merge, then
-  // `o.onCombine({ done })`. Returns the merges made; a send that no merging would fit goes on to say so itself.
+  const MERGE_WIDE = 8;
+  // Before a send the two largest notes cannot carry: merges them in rounds (the largest notes in pairs that share nothing, each pair a payment to
+  // oneself, up to MERGE_WIDE handed to the leader together so one block can take them all; a round lands before the next starts) until they can,
+  // so a balance spends whole whatever notes it is in. `o.onCombine({ step, steps })` before each round, then `o.onCombine({ done })`. Returns the merges made; a send that no merging would fit goes on to say so itself.
   async function combine(kind, units, o = {}) {
     await ready();
     const u = BigInt(units || 0n);
@@ -547,14 +553,33 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       if (settling() > 0n || held().length) throw Object.assign(new Error('your last payment is settling: this one can go once it lands, in about a minute'), { settling: true });
       if (done >= 64) throw new Error('your notes are too many to merge in one go: send a little less');
       o.onCombine?.({ step: done + 1, steps: done + need });
-      const ns = owned().sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1)).slice(0, 2), pool = poolShare(r), out = feeOut(f, r);
-      const change = ns.reduce((t, n) => t + BigInt(n.value), 0n) - pool - feeSh;
-      const spent = await spend({ inputs: ns, outputs: out, exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress });
-      await submit(spent, {}, { kind: 'pay', units: worthOf(change, r), base: f.base, meta: { merge: true } });
-      // the merged note is read before the next step counts the notes
-      const mine = (spent.created || []).filter((c) => c.self && BigInt(c.value) > 0n).map((c) => leafKey('0x' + BigInt(c.leaf).toString(16).padStart(64, '0')));
-      for (let i = 0; i < 10 && mine.some((k) => !allNotes().some((n) => leafKey(n.leaf) === k)); i++) { await new Promise((ok) => setTimeout(ok, 1500)); await scan().catch(() => {}); }
-      done++;
+      const all = owned().sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1)), pool = poolShare(r), out = feeOut(f, r);
+      const wide = Math.max(1, Math.min(need, MERGE_WIDE, Math.floor(all.length / 2)));
+      const landing = [], mine = [];
+      let failed = null;
+      for (let i = 0; i < wide; i++) {
+        const ns = all.slice(2 * i, 2 * i + 2);
+        // past the first pair, a note worth no more than a merge costs is left where it is
+        if (i && BigInt(ns[1].value) <= pool + feeSh) break;
+        const change = ns.reduce((t, n) => t + BigInt(n.value), 0n) - pool - feeSh;
+        let queued;
+        const handed = new Promise((ok) => { queued = ok; });
+        try {
+          const spent = await spend({ inputs: ns, outputs: out, exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress });
+          const p = submit(spent, {}, { kind: 'pay', units: worthOf(change, r), base: f.base, meta: { merge: true }, onStatus: (x) => { if (x.status === 'queued') queued(); } });
+          p.catch(() => {});
+          landing.push(p);
+          mine.push(...(spent.created || []).filter((c) => c.self && BigInt(c.value) > 0n).map((c) => leafKey('0x' + BigInt(c.leaf).toString(16).padStart(64, '0'))));
+          await Promise.race([handed, p]);
+        } catch (e) { failed = e; break; }
+      }
+      // every merge handed over is waited for, so none is still in flight when the notes are counted again or an error is told
+      const ended = await Promise.allSettled(landing);
+      failed ||= ended.find((x) => x.status === 'rejected')?.reason;
+      if (failed) throw failed;
+      // the merged notes are read before the next round counts the notes
+      for (let i = 0; i < 10; i++) { await scan().catch(() => {}); if (!mine.some((k) => !allNotes().some((n) => leafKey(n.leaf) === k))) break; await new Promise((ok) => setTimeout(ok, 1500)); }
+      done += landing.length;
     }
   }
   async function preparePay(to, amount, o = {}) {
@@ -571,6 +596,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     const st = o.stealth ? await stealthExitFor(o.stealth) : null;
     if (st) to = st.to;
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('an Ethereum address');
+    // a withdrawal to a Starfish beta deposit box this browser drew must fit under the beta's TAC cap (starfish/wallet/move-guard.js)
+    if (storage?.getItem?.('tacit-starfish-boxes')) await (await import('./starfish/wallet/move-guard.js')).assertFitsBox(to, amount, (t, data) => rpcCall('eth_call', [{ to: t, data }, 'latest']), storage);
     await ready();
     const pqSt = !!st && (st.announce.scheme ?? 1) === 3;
     const [r, f] = await Promise.all([rate(), st ? feeNowStealth(pqSt) : feeNow()]);   // a stealth exit goes only to a leader that announces it
@@ -739,9 +766,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     // before it), olderUnits (what they are worth), credentialId }
     async pqState() {
       await ready();
-      if (!old && !elsewhere) { const a = await keyRecord(myKey()).catch(() => null); elsewhere = !!a && a !== w.encodeAddress(w.address(me.k)); }
+      if (!old && !elsewhere) { const a = await keyRecord(myKey()).catch(() => undefined); if (a !== undefined) elsewhere = !!a && a !== w.encodeAddress(w.address(me.k)); }
       const older = olderHeld();
-      return { on: !!old, elsewhere: !old && elsewhere, older, olderUnits: older > 0n ? worthOf(older, await rate()) : 0n, credentialId: old ? keptRoot(priv, storage)?.credentialId ?? null : null };
+      return { on: !!old, elsewhere: !old && elsewhere, conflict: !!old && conflict, older, olderUnits: older > 0n ? worthOf(older, await rate()) : 0n, credentialId: old ? keptRoot(priv, storage)?.credentialId ?? null : null };
     },
     // Takes a PQ ID's root: kept on this device (sealed under the Tacit key), its keys made the ones new notes go to, and its address named in the
     // key's record so payers of the same Tacit address reach it. A root that does not make the PQ ID the key's record names is refused.
@@ -753,7 +780,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
         if (next.lane === me.lane) return w.address(me.k);
         throw new Error('This wallet already has a PQ ID, made with another passkey.');
       }
-      const a = await keyRecord(myKey()).catch(() => null);
+      const a = await keyRecord(myKey());
       if (a && a !== w.encodeAddress(w.address(me.k)) && a !== w.encodeAddress(w.address(next.k))) throw new Error('That is not the passkey this wallet’s PQ ID was made with. Choose the other one.');
       keepRoot(priv, r, credentialId, storage);
       rootNow = Uint8Array.from(r); old = me; me = next; elsewhere = false;

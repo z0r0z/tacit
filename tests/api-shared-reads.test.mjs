@@ -31,6 +31,22 @@ const second = await batch([T1, T2]);
 ok(second.txs[T1].txid === T1 && asked.filter((u) => u.includes(T1)).length === before, 'a confirmed transaction asked again is not read from an explorer again');
 ok(asked.filter((u) => u.includes(T2)).length === beforeT2 + 1, 'an unconfirmed transaction is read again');
 
+// Outpoint aliases share a pending read, but a later request must check again.
+let readsStarted = 0;
+globalThis.fetch = async () => {
+  readsStarted++;
+  await new Promise((resolve) => setImmediate(resolve));
+  return Response.json({ spent: false });
+};
+const outspends = (network) => call('/chain/outspends/batch?network=' + network, {
+  method: 'POST', body: JSON.stringify({ outpoints: [T2 + ':1', T2 + ':01'] }),
+}, 'anon').then((r) => r.json());
+const answers = await Promise.all([outspends('mainnet'), outspends('mainnet'), outspends('signet')]);
+ok(readsStarted === 2, 'overlapping batches share one outpoint read per network');
+ok(answers.every(({ outspends: a }) => a[T2 + ':1'].spent === false && a[T2 + ':01'].spent === false), 'both requested keys are returned');
+await outspends('mainnet');
+ok(readsStarted === 3, 'an unspent output is checked again on a later request');
+
 // ---- the points proxy: identical reads in flight share one request, a silent service is a 502 ----
 let pointsCalls = 0;
 globalThis.fetch = async (url) => { pointsCalls++; await new Promise((r) => setTimeout(r, 30)); return new Response('{"rows":[]}', { status: 200 }); };
@@ -48,5 +64,15 @@ globalThis.fetch = async () => new Response('{}', { status: 404 });
 const statuses = await Promise.all(Array.from({ length: 8 }, (_, i) => call('/reflection/status?network=mainnet', {}, `198.51.100.${20 + i}`)));
 ok(statuses.every((r) => r.status === 200), 'status answers 200 to every reader');
 ok(kvReads['reflection:scan:mainnet'] === 1, `eight status readers at once read the record once (${kvReads['reflection:scan:mainnet']})`);
+
+let scans = 0;
+env.REGISTRY_KV.list = async () => {
+  scans++;
+  await new Promise((resolve) => setImmediate(resolve));
+  return { keys: [], list_complete: true };
+};
+const listing = () => call('/reflection/burndep-list', {}, 'anon');
+const lists = await Promise.all([listing(), listing()]);
+ok(scans === 1 && lists.every((r) => r.ok), 'concurrent public burn listings share one scan');
 console.log(`${n} ok`);
 process.exit(0);

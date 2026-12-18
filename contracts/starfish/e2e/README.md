@@ -113,18 +113,18 @@ Three Ziren pins sit in this folder. Only the last is the one V2 launched with (
 | Files | Ziren | What it is |
 | --- | --- | --- |
 | `ziren-main-cargo.diff`, `ziren-main-port.diff`, `zmain-setup.sh`, `zshrink-main.rs` with `zshrink-Cargo.toml`, `prove-ziren-leg.sh` | ProjectZKM main `d991994c` | the 2026-12-07 run on Ziren main, kept as the record of it (its Poseidon2 is the 30-round `RC_16_30`) |
-| `zk/build-zk-fork.sh`, `prove-ziren-zk-leg.sh` | `z0r0z/Ziren` at `programs/pins.json` `ziren_zk.commit` (`df22272f`) | the direct route, not used at launch |
+| `zk/build-zk-fork.sh`, `prove-ziren-zk-leg.sh` | `z0r0z/Ziren` at `programs/pins.json` `ziren_zk.commit` (`9dad0989`) | the direct route, not used at launch |
 | `prove-ziren-rec-leg.sh` | the same fork commit, for `ZK_P2_WRAP`, `ZK_REC_LEG` and `EXPORT_FIXTURE` | the recursion route; the leader's `PROVER_ZIREN` runs it |
 
 The fork's Poseidon2 has 38 rounds (`RC_16_38` in `zkm-primitives`); main has `RC_16_30` and no `RC_16_38`.
 
-**The generator for `prove-ziren-rec-leg.sh`** (`OPSUCCINCT`, and `EXPORT_FIXTURE` built from it) is `z0r0z/OPSuccinct`, branch
-`tune-first-fold`. Its first commit, `874ae63`, is by its own message `f7fcb14` plus the Ziren-main port diffs, so `ziren-main-cargo.diff` and
+**The generator for `prove-ziren-rec-leg.sh`** (`OPSUCCINCT`, and `EXPORT_FIXTURE` built from it) is `z0r0z/OPSuccinct`, tag
+`starfish-beta` (the tree the beta prover runs; the older branch `tune-first-fold` is its ancestor). Its first commit, `874ae63`, is by its own message `f7fcb14` plus the Ziren-main port diffs, so `ziren-main-cargo.diff` and
 `ziren-main-port.diff` are not applied again. Its `Cargo.toml` still names the six `zkm-*` crates at ProjectZKM main `d991994c`, and since `b7cf99d`
 `crates/ziren-shrink-export/src/machine.rs` writes `zkm_primitives::RC_16_38`, which main does not have, so `export_fixture` does not
-compile as checked out. Point the six dependencies at the fork commit first (the pin is `programs/pins.json` `ziren_zk.commit`):
+compile as checked out on that old branch; the `starfish-beta` tag already points them at the fork commit. On the old branch, point the six dependencies at the fork commit first (the pin is `programs/pins.json` `ziren_zk.commit`):
 
-    sed -i 's#https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8"#https://github.com/z0r0z/Ziren.git", rev = "df22272f0501ff5e83c33a3bcafbd308f2cea8c8"#' Cargo.toml
+    sed -i 's#https://github.com/ProjectZKM/Ziren.git", rev = "d991994cb289fa335270f2b8f214132ddc1bc5f8"#https://github.com/z0r0z/Ziren.git", rev = "9dad0989406fb25943e8ffd2945a7abc8e5b321f"#' Cargo.toml
     cargo build --release -p ziren-shrink-export --features machine --example export_fixture    # toolchain nightly-2026-09-17
 
 Checked on 2026-12-12 from `tune-first-fold` at `49c8fdf9d`, the commit the deployed entry's build record names: with those six lines

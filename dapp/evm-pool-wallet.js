@@ -29,6 +29,9 @@ export const MEMO_LEN = 65;
 const REFUND_GAP = 20;
 // Refund boxes in a range of their own, from REFUND_BASE, as tacit.wei takes them (its escrows' refunds): watched here too, so a refund it took is found.
 export const REFUND_BASE = 1 << 20;
+// The one receive box a deposit box's refund goes to (intoRefundBox): a fixed index outside both sequential ranges, always watched, so a refund
+// paid to it is found from the key alone however many deposit boxes were made and never refunded.
+export const INTO_REFUND_INDEX = 1 << 21;
 const te = new TextEncoder();
 const TAG_AEAD = te.encode('tacit-evm-pool-aead-v1');
 const TAG_MAC = te.encode('tacit-evm-pool-aead-tag-v1');
@@ -557,6 +560,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     const at = (i) => { for (const q of keys.pq ? [false, true] : [false]) { const k = `${q ? 'q' : 'c'}${i}`; if (boxDone.has(k)) continue; boxDone.add(k); boxIndex.set(topicOf(q ? pqBoxOf(i) : boxOf(i)), { i, q }); } };
     for (let i = 0; i < saved.nextRefund + REFUND_GAP; i++) at(i);
     for (let j = 0; j < (saved.nextRefundR ?? 0) + REFUND_GAP; j++) at(REFUND_BASE + j);
+    at(INTO_REFUND_INDEX);
   };
   // This wallet's receipts among `all`, the Received events of one read (a feed page, or a chain-log read). A box found
   // used moves the next unused one past it, and with it the boxes watched, so they are matched again until that stops:
@@ -566,7 +570,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       boxTopics();
       const mine = all.filter((r) => boxIndex.has(r.box)), idx = mine.map((r) => boxIndex.get(r.box).i);
       const next = idx.filter((i) => i < REFUND_BASE).reduce((a, i) => Math.max(a, i + 1), saved.nextRefund);
-      const nextR = idx.filter((i) => i >= REFUND_BASE).reduce((a, i) => Math.max(a, i - REFUND_BASE + 1), saved.nextRefundR ?? 0);
+      const nextR = idx.filter((i) => i >= REFUND_BASE && i < INTO_REFUND_INDEX).reduce((a, i) => Math.max(a, i - REFUND_BASE + 1), saved.nextRefundR ?? 0);
       if (next === saved.nextRefund && nextR === (saved.nextRefundR ?? 0)) return mine;
       saved.nextRefund = next; saved.nextRefundR = nextR;
     }
@@ -980,6 +984,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // The relays this wallet may use: the chain's list and the one `keeper` it has always named (with the address pinned for that one). Each is pinned to
   // the address its quote must name. `current` is the first, which what is not a spend goes to (an intent, a receive box); a spend goes through the relay
   // its quote came from (`q.relay`), for its queue slot, its proof and its send.
+  const ownKeeper = typeof keeper === 'string' ? keeper.replace(/\/+$/, '').toLowerCase() : null;      // the relay this wallet was made with, not one from a list
   const relays = relaysOf({ keeper, keepers: chain.keepers, relayer: wantRelayer, pinned: realOrigin });
   if (!keeper && relays[0]) keeper = relays[0].url;
   let current = relays[0] || null;
@@ -1016,15 +1021,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     if (!r.ok) throw new Error(j.error || `relayer returned ${r.status}`);
     return path.startsWith('/quote') ? vetQuote(j, relay) : j;
   }
-  // History is read from any relay that answers, the one that did last first; it does not move the relay a spend goes through.
-  let feedAt = 0;
+  // History is read only from the relay this wallet was made with; listed relays serve quotes and sends. When that relay does not answer, or there is
+  // none, the read fails and the chain-log scan reads the same blocks.
   async function feedGet(path, tries) {
-    if (relays.length < 2) return keeperGet(path, tries);
-    let first = null;
-    for (const relay of [...relays.slice(feedAt), ...relays.slice(0, feedAt)]) {
-      try { const j = await keeperGet(path, tries, relay); feedAt = relays.indexOf(relay); return j; } catch (e) { first ||= e; }
-    }
-    throw first;
+    const own = ownKeeper && relays.find((e) => e.url.toLowerCase() === ownKeeper);
+    if (!own) throw new Error('no relay of this wallet\'s own serves its history');
+    return keeperGet(path, tries, own);
   }
   async function keeperPost(path, body, relay = current) {
     const r = await keeperFetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, 4, relay);
@@ -1630,6 +1632,12 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const npk = giveKeys(i).npk;
       if (keeper) await keeperPost('/receive', { chainId: chain.chainId, npk: npk.toString(), feeBps: RECEIVE_FEE_BPS }).catch(() => {});
       return giveBox(i);
+    },
+    // The receive box for a deposit box's refund (what the box holds above its floor, paid after the deadline): one fixed index, always
+    // watched, so a wallet restored from its key alone finds such a refund; asks the relayer to watch it. → the box address.
+    async intoRefundBox() {
+      if (keeper) await keeperPost('/receive', { chainId: chain.chainId, npk: giveKeys(INTO_REFUND_INDEX).npk.toString(), feeBps: RECEIVE_FEE_BPS }).catch(() => {});
+      return giveBox(INTO_REFUND_INDEX);
     },
 
     // Withdraws `amount` (wei, or the token pool's base units) into `intent`'s escrow (gateway callIntent) and runs it in the same

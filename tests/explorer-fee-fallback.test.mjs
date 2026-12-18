@@ -6,6 +6,7 @@
 // Mocked explorers; no network.
 //
 // Run (Node 22): node --no-experimental-global-navigator tests/explorer-fee-fallback.test.mjs
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import { JSDOM } from './_jsdom.mjs';
 
 const dom = new JSDOM('', { url: 'http://localhost/' });

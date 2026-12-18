@@ -122,6 +122,7 @@ export const PROOF_POOL = Object.freeze({
   minerIdleMs: 5 * 60_000,           // POOL_MINER_IDLE_MS: a house prover's wait for the miners holds only while one has asked this recently
   holdMs: 45_000,                    // POOL_HOLD_MS: how long a page's hold keeps Tacit's own provers off the pool (a typed amount's proof is asked within seconds)
   holdMaxMs: 10 * 60_000,            // POOL_HOLD_MAX_MS: holds that run on longer than this unbroken are ignored until they lapse, so the pool is never starved
+  idleMs: 1000,                      // POOL_IDLE_MS: how long a miner's ask is answered from "nothing is waiting" without reading the queue again (0: always read it)
   maxTries: 3,
   maxResultIds: 32,
   top: 20,
@@ -167,6 +168,7 @@ export function proofPoolConfig(env = {}) {
     turnMs: n(env.POOL_TURN_MS, PROOF_POOL.turnMs, 0, 600_000),
     ticketsPerAddress: n(env.POOL_TICKETS_PER_ADDRESS, PROOF_POOL.ticketsPerAddress, 1, 1000),
     houseTakeoverMs: n(env.POOL_HOUSE_TAKEOVER_MS, PROOF_POOL.houseTakeoverMs, 0, 86_400_000),
+    idleMs: n(env.POOL_IDLE_MS, PROOF_POOL.idleMs, 0, 10_000),
   });
 }
 
@@ -371,10 +373,14 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   const token = random || (() => bytesToHex(crypto.getRandomValues(new Uint8Array(16))));
   const K = { queue: 'pp:queue', leases: 'pp:leases', job: (id) => `pp:job:${id}`, day: (d) => `pp:day:${d}`, req: (d, c) => `pp:req:${d}:${c}`, newDay: (d) => `pp:new:${d}`, posts: (d) => `pp:posts:${d}`, urg: (d, c) => `pp:urg:${d}:${c}`, minerSeen: 'pp:miner-seen', hold: 'pp:hold', mined: (leaf) => `pp:mined:${leaf}`, paid: (dep) => `pp:paid:${dep}`, recent: 'pp:recent', pend: (dep) => `pp:pend:${dep}`, got: (dep) => `pp:got:${dep}`, chk: (slot) => `pp:chk:${slot}`, chkAt: 'pp:chkat', backpay: 'pp:backpay' };
   const read = async (key, dflt) => { const s = await kv.get(key); if (s == null) return dflt; try { return JSON.parse(s); } catch { return dflt; } };
-  const write = (key, v, ttlSecs) => kv.put(key, JSON.stringify(v), ttlSecs ? { expirationTtl: ttlSecs } : undefined);
+  const write = (key, v, ttlSecs) => {
+    if (key === K.queue || key === K.leases) reg.idle = null;          // a job posted, leased, handed back or run out: what was seen of an empty pool is gone
+    return kv.put(key, JSON.stringify(v), ttlSecs ? { expirationTtl: ttlSecs } : undefined);
+  };
   const dayRec = async (d) => { const r = await read(K.day(d), null); return { done: 0, points: 0, miners: {}, clients: {}, ...(r && typeof r === 'object' ? r : {}) }; };
   const minerIn = (rec, m) => rec.miners[m] || (rec.miners[m] = { proofs: 0, credited: 0, points: 0 });
-  const earns = (rec, m) => ((rec.miners[m]?.credited || 0) < cfg.proofsPerMinerDay ? cfg.pointsPerProof : 0);
+  const dailyCapReached = (rec, m) => (rec.miners[m]?.credited || 0) >= cfg.proofsPerMinerDay;
+  const earns = (rec, m) => dailyCapReached(rec, m) ? 0 : cfg.pointsPerProof;
   // Of a proof's `points`, the part paid when it is proved while its deposit is waited for: workPct of them, whole points, at least one. Never all of them (a proof that
   // would be paid in full at the proof is not waited for, see `waiting`), and none when there is no landing rule or no work share.
   const workOf = (points) => (landing && cfg.workPct > 0 && points > 0 ? Math.max(1, Math.round((points * cfg.workPct) / 100)) : 0);
@@ -431,7 +437,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   // `registry` is where they are kept: the route builds a pool afresh for every request, so a registry made inside one would hold only the asker of that request, who
   // would always be the one whose turn it is (that is how the turn rule went unused in production from 11-14 until it was found: the tests reuse one pool). buildProofPool
   // gives every pool on a KV the same registry.
-  const reg = registry || { askers: new Map(), holders: new Map(), sweptAt: 0, landAt: 0 }, askers = reg.askers, holders = reg.holders;
+  const reg = registry || { askers: new Map(), holders: new Map(), sweptAt: 0, landAt: 0, idle: null, minerSeenAt: 0 }, askers = reg.askers, holders = reg.holders;
   // `lapses`: leases this client has let run out or handed back today. Such a client's turn comes after every other asker's: a place that takes a lease and
   // sits on it (so the job waits out the whole lease for whoever asks first) must not win the next turn too, and can only pick up what nobody else is asking for.
   function noteAsker(m, client, t, lapses = 0) {
@@ -575,11 +581,13 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
     if (!house && (typeof miner !== 'string' || !ADDR.test(miner))) return reply(400, { ok: false, code: 'bad_miner', error: 'miner must be the 0x address the points go to' });
     const m = house ? `house:${house}` : miner.toLowerCase();
     let minAge = Number.isSafeInteger(minAgeMs) && minAgeMs > 0 ? minAgeMs : 0;
+    if (!house) { const idle = idleAnswer(m, client); if (idle) return idle; }
     return exclusive(async () => {
       const t = clock();
       // a miner asking (with work or without) keeps the house waiting; its time is written at most once a minute
       const seen = Number(await read(K.minerSeen, 0)) || 0;
       if (!house && t - seen > 60_000) await write(K.minerSeen, t, 86400);
+      reg.minerSeenAt = Math.max(reg.minerSeenAt || 0, !house && t - seen > 60_000 ? t : seen);
       if (house && minAge && t - seen > cfg.minerIdleMs) minAge = 0;
       // a page is about to ask for a proof that is not in the pool: Tacit's own provers stay free for it (a proof cannot be stopped once
       // it starts, so one begun now would hold the person up for its whole run); miners lease as ever
@@ -617,7 +625,10 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         L[e.id] = l;
         askers.delete(`${m}|${client}`);          // proving now: not asking again until it asks
         await save();
-        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs, points: house || unpriced(job) ? 0 : earns(rec, m) });
+        return reply(200, { ok: true, id: e.id, type: job.type, stdin: job.stdin, lease: l.lease, leaseMs: cfg.leaseMs,
+          points: house || unpriced(job) ? 0 : earns(rec, m),
+          ...(!house && dailyCapReached(rec, m) ? { dailyCapReached: true } : {}),
+          ...(!house && cfg.pointsPerProof === 0 ? { rewardsDisabled: true } : {}) });
       }
       // Nothing waiting: Tacit's own prover, free, takes over the lease that has been held the longest past `houseTakeoverMs` without a proof, so a page's wrap does
       // not wait out the whole lease for a miner that is not proving it (a lease taken and sat on). The miner's lease is gone (its late proof is not taken) and the
@@ -640,8 +651,29 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
         }
       }
       await save();
+      // Nothing waiting (leases may be out: a job being proved): for the next `idleMs` the asks of miners that are not turned away are answered from this (idleAnswer), not by reading the pool again.
+      // A place holding a lease is left to the full ask (it is told its lease is open), and the snapshot ends when the first lease runs out, which the full ask gives back to the queue.
+      if (cfg.idleMs > 0 && !q.length) {
+        const out = new Set(Object.entries(rec.clients).filter(([, n]) => n >= cfg.strikesPerDay).map(([c]) => c));
+        for (const [c, n] of Object.entries(rec.lapses || {})) if (n >= cfg.lapsesPerDay) out.add(c);
+        let until = Infinity;
+        for (const l of Object.values(L)) { out.add(l.client); until = Math.min(until, Number(l.until) || 0); }
+        reg.idle = { at: t, day: dayOf(t), until, out, lapses: new Map(Object.entries(rec.lapses || {})) };
+      }
       return reply(204, null);
     });
+  }
+
+  // A miner's ask while the pool was just seen empty, answered as the full ask would answer it (a 204) with what that ask also does: the asker is noted for its turn, and the
+  // miner's time is written (by the full ask) at most once a minute. Whatever could change the answer is left to the full ask: a place turned away today (a 403), a snapshot older
+  // than `idleMs`, the moment the first lease out runs out, a place holding a lease, another day, a queue or lease this process has written since, and Tacit's own provers, which also take over leases. A job another process posted is
+  // offered to a miner within `idleMs` of its being posted.
+  function idleAnswer(m, client) {
+    const s = reg.idle, t = clock();
+    if (!s || !(cfg.idleMs > 0) || t < s.at || t - s.at >= cfg.idleMs || t >= s.until || dayOf(t) !== s.day) return null;
+    if (t - (reg.minerSeenAt || 0) > 60_000 || s.out.has(client)) return null;
+    if (cfg.turnMs) noteAsker(m, client, t, s.lapses.get(client) || 0);
+    return reply(204, null);
   }
 
   // A page's word that a proof is about to be asked of Tacit's own provers (an amount typed that no kept proof covers): for `holdMs` they
@@ -1054,6 +1086,6 @@ export function buildProofPool(env, { verify, chain } = {}) {
   const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV;
   if (!kv) return null;
   if (!kvLocks.has(kv)) kvLocks.set(kv, makeLock());
-  if (!kvRegistries.has(kv)) kvRegistries.set(kv, { askers: new Map(), holders: new Map(), sweptAt: 0, landAt: 0 });
+  if (!kvRegistries.has(kv)) kvRegistries.set(kv, { askers: new Map(), holders: new Map(), sweptAt: 0, landAt: 0, idle: null, minerSeenAt: 0 });
   return makeProofPool({ kv, cfg: proofPoolConfig(env), verify, chain, lock: kvLocks.get(kv), registry: kvRegistries.get(kv) });
 }
