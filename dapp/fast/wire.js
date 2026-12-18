@@ -32,6 +32,7 @@ import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.j
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
+import { stuckScreenForSettings, stuckLineageBps } from '/fast/stuck-price.js';   // opt-in stuck-TAC pricing screen (docs/STUCK-TAC-PRICE.md)
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=c5f9d05e';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -607,16 +608,33 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
   const screen = lineageScreen(vet);
+  // Opt-in stuck-TAC pricing (docs/STUCK-TAC-PRICE.md): with `anyTac: false` and `stuck: { haircutBps: { long, poolExit }, maxStuck,
+  // maxStuckByClass? }` in the settings, the pricing screen takes `lineageScreen`'s place, its base fee the settings' `feeBps`. Off unless
+  // `stuck` is set: a screening provider without it keeps `lineageScreen`, and `anyTac` is untouched. The screen is kept across starts of
+  // this page (remade only when the stuck settings change) so its cap reservations are not reset by a stop/start; a page reload does reset
+  // them, so the caps should leave room for the stuck TAC already held (see stuck-price.js).
+  let stuckScreen = null, stuckKey = null;
+  const screenOf = (s) => {
+    if (s.anyTac !== false || !s.stuck) return screen;
+    const byClass = s.stuck.maxStuckByClass;
+    const key = JSON.stringify([s.feeBps ?? null, s.stuck.haircutBps ?? null, String(s.stuck.maxStuck ?? ''),
+      byClass && typeof byClass === 'object' ? [String(byClass.long ?? ''), String(byClass.poolExit ?? '')] : null]);
+    if (!stuckScreen || key !== stuckKey) { stuckScreen = stuckScreenForSettings(vet, s); stuckKey = key; }
+    return stuckScreen;
+  };
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    // with `stuck` set, the dearest haircut is advertised as `lineageBps` (stuckLineageBps): a holder is quoted up front, sealed,
+    // at base fee + that rate and passes the pricing screen; without it, a screening provider's own `lineageBps` stands as before
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(() => { const lin = s.anyTac === false && s.stuck ? stuckLineageBps(s) : (s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? s.lineageBps : null); return lin ? { lineageBps: lin } : {}; })() },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
-      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
+      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen: screenOf(s) } : {}),
     },
   });
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
-  // requests and posts the ad on every board. Settings: { feeBps, flatFee, minAmount, maxAmount } in base units, and `anyTac` (taken unless false: see `screen`).
+  // requests and posts the ad on every board. Settings: { feeBps, flatFee, minAmount, maxAmount } in base units, `anyTac` (taken unless false:
+  // see `screen`), and optionally `stuck: { haircutBps: { long, poolExit }, maxStuck, maxStuckByClass? }` to price stuck TAC instead of refusing it (above).
   async function start({ settings = {}, accept = true } = {}) {
     // a start is not running until it has read the holds it keeps and the Bitcoin lock of each; a second start in that time would step the
     // same swaps twice, so there is one at a time
@@ -625,8 +643,10 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     // what the service finds wrong is said in the panel (a lock it could not check, a request that failed), not kept from the one who provides
     const said = (o) => { if (o.level === 'error' || o.level === 'warn') lastError = `${o.msg}${o.error ? `: ${o.error}` : ''}`.slice(0, 200); };
     evmLog = said;
-    service = makeLpService({ seed, btc, evm, swaps, quoteStore, config: configOf({ ...PROVIDER_DEFAULTS, ...settings }), now, log: said });
-    try { await service.start(); } finally { starting = false; }
+    try {
+      service = makeLpService({ seed, btc, evm, swaps, quoteStore, config: configOf({ ...PROVIDER_DEFAULTS, ...settings }), now, log: said });
+      await service.start();
+    } finally { starting = false; }
     running = true; accepting = !!accept; lastError = null;
     const note = (o) => { lastError = o.error || o.msg || null; };
     // what is new is taken on only while the one who provides is at the page: a quote, a reservation, or an offer for a swap not stored yet
