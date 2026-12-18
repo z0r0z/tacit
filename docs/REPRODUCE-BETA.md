@@ -34,8 +34,8 @@ export PATH=/usr/local/go/bin:$PATH
 # Rust, then Ziren's toolchain at the pinned release
 curl https://sh.rustup.rs -sSf | sh -s -- -y && . ~/.cargo/env
 curl -L https://raw.githubusercontent.com/ProjectZKM/toolchain/refs/heads/main/setup.sh | sh
-zkmup install -v 20260917 && zkmup setup -v 20260917
 . ~/.zkm-toolchain/env
+zkmup install -v 20260917 && zkmup setup -v 20260917
 
 # sources
 export WORK=$PWD
@@ -162,7 +162,7 @@ entry_codehash 0x1d831543c2e89f721e87e93e5c22a50377c7b40db86c7c1e19812c3abf1322d
 ziren_kernels_hash 0x5bf1d0649598b8587c1782e670b180e75567dbee05f93dc8c9ac1c3f03d00528
 ```
 
-Next it settles the real proof through the streaming verifier on a second local chain (`entry at its place; gas per transaction: {'begin': 12812614, 'step1': 5115237} cap 16777216`) and checks both chains give the same runtime code hash. The last stage, a front-run test, prints `SKIPPED`: its harness (`fv/ziren/frontrun.py`) drives the first entry shape and has not been updated for the merged-begin entry that is deployed.
+Next it settles the real proof through the streaming verifier on a second local chain (it prints `entry at its place; gas per transaction: {...} cap 16777216`; for the sample proof the two figures are `'begin': 12812614` and `'step1': 5115237`, and another proof gives slightly different ones) and checks both chains give the same runtime code hash. The last stage is a front-run test (`fv/ziren/frontrun.py`). On a fresh copy of the entry, checked to have the deployed entry's runtime code, a front-runner sends calldata that decodes to the same proof but is encoded differently, ahead of the honest transaction. For `step` that kills the honest transaction (`StateNotPending()`) and the front-runner's transaction completes the statement. For `begin`, which consumes no recorded state, the honest `begin` still lands, and the honest prover finishes from the front-runner's `StateRecorded` log alone. The stage ends with a line starting `FRONTRUN-OK`. It stops the script, and is never skipped, if the entry has an ABI the harness does not drive.
 
 These are the hashes of the build the beta's verifier was deployed from, and they come out the same from a proof you make yourself. The build record the script writes may call the generator tree "not clean": that is the `Cargo.lock` note of step 3.
 
