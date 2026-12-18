@@ -36,8 +36,8 @@ mainnet) requires the entry's code hash and the kernel list's hash to be `ziren.
 
 `test/DeployTacitBlocksV2Fork.t.sol` runs the deploy script whole against a fork of Ethereum (`forge test --match-path
 test/DeployTacitBlocksV2Fork.t.sol --fork-url $RPC`; it is skipped without a fork), with the generated streaming Ziren entry
-(`test/fixtures/ziren-streaming-entry.hex`) as the hash leg's verifier. `e2e/e2e-v2.sh` lands a four-asset block with both real legs on a
-local node. The launch settings of the leader and node are in `docs/V2-LAUNCH-SETTINGS.md`.
+(`test/fixtures/ziren-streaming-entry.hex`) as the hash leg's verifier. `e2e/prove-ziren-rec-leg.sh` and `e2e/prove-sp1-leg.sh` prove a block on
+each leg (`e2e/README.md`). The launch settings of the leader and node are in `docs/V2-LAUNCH-SETTINGS.md`.
 
 ## 4. Deploy
 

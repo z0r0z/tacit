@@ -15,7 +15,7 @@ to. Everything here is a leader setting on the Render service, changed without a
 | `PRICE_TAC` | **the market rate** (TAC per ETH), set at deploy and again after a move of about 20% | The price TAC tips are counted at |
 | `TAC_TIP_DISCOUNT_BPS` | `5000` | TAC tips are kept, never sold: a spend tipping in TAC is asked half the market amount (and its floor is half), so TAC is the cheapest way to use v2 and every TAC tip stays with the protocol. The leader still counts a TAC tip at the market price, so a block of discounted TAC tips is judged on half of what its ETH equivalent pays and the rest draws the daily subsidy budget: the discount is the leader's gift, and it is metered. (Earlier the discount was `PRICE_TAC` at half the market rate, which the block-pays check counted as full value: a hidden loss of about 1 USD a full all-TAC block at 0.1 gwei, 12 USD at 1.1 gwei)|
 | `FEE_BATCH` | `16` (default) | The tip assumes a full block; the leader carries the difference while blocks are emptier |
-| `FEE_BLOCK_GAS` | default (`starfish-leader/fees.mjs`: 20.4M under `ZIREN_LAND`, 32.5M with `ZIREN_PROOF=zk`) | What a block costs to land. Measured on mainnet (height 141, `contracts/starfish/e2e/README.md`): `begin` 12,798,521, `step` 5,134,250 and `land` 471,062 gas = 18,403,833 |
+| `FEE_BLOCK_GAS` | default (`starfish-leader/fees.mjs`: 20,400,000 under `ZIREN_LAND`, 32,500,000 with `ZIREN_PROOF=zk`) | The gas the leader counts for landing a block. Measured on mainnet (height 141, `contracts/starfish/e2e/README.md`): `begin` 12,798,521, `step` 5,134,250 and `land` 471,062 gas = 18,403,833; `land` took 449,123 to 1,057,380 gas over the 145 blocks at heights 1 to 145 |
 
 ## Batching
 
@@ -33,8 +33,8 @@ single sender can make the leader build is one per 15 minutes (96 a day) instead
 
 ## Gas drain: what the leader pays out of its own pocket
 
-A block costs the leader `FEE_BLOCK_GAS` (20.4M) at the base fee plus its tip, before proving: 0.0224 ETH at 1.1 gwei (0.0204 ETH for each gwei of base
-fee and tip). The tips of the spends in it are what pays that back. Three settings and a node limit keep
+The leader counts a block's cost as `FEE_BLOCK_GAS` (default 20.4M; the block at height 141 took 18.4M on mainnet) at the base fee plus its tip, before proving: 0.0224 ETH at 1.1 gwei (0.0204 ETH for each gwei of base
+fee and tip) at the default. The tips of the spends in it are what pays that back. Three settings and a node limit keep
 a stranger from making the leader pay for blocks that tip next to nothing; the launch values:
 
 | Setting | Launch value | What it does |

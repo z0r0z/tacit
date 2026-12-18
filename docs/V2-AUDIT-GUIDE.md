@@ -411,8 +411,9 @@ larger impact, or a broken assumption.
   `land` checks the SP1 proof and moves the state. Measured on mainnet, the block at height 141 took 12,798,521 gas for `begin`
   (127,428 bytes of calldata), 5,134,250 for `step` (87,556 bytes) and 471,062 for `land`: 18,403,833 in all. Each streaming call is
   under the 16,777,216-gas transaction cap, and the larger calldata is under the public mempool's 128 KiB limit (131,072 bytes).
-  `land` took 461,204 to 950,774 gas over the ten blocks at heights 133 to 142, depending on the block's deposits and forced
-  entries.
+  `land` took 449,123 to 1,057,380 gas over the 145 blocks at heights 1 to 145 (the last in block 26,659,093), depending on the
+  block's deposits and forced entries; `begin` took 12.78 to 12.80 million gas and `step` 5.13 to 5.14 million at heights 141, 143,
+  144 and 145.
 - **`p3-poseidon2-air` is marked for removal upstream.** The relation pins its revision.
 
 ## 6. Build and test
@@ -491,10 +492,10 @@ node tests/starfish-leader-units.test.mjs
 node tests/starfish-leader-anvil.mjs
 ```
 
-[`contracts/starfish/e2e/README.md`](../contracts/starfish/e2e/README.md) records how a four-asset block was proven by both zkVMs
-and landed on `TacitBlocksV2`, with both real verifiers, on a local Osaka node that enforces the 16,777,216-gas transaction cap. The
-scripts (`e2e-v2.sh`, `land-both.sh` and related) were run on a rented machine with the paths given there. They need the zkVM
-toolchains, OPSuccinct and a large CPU or GPU prover.
+[`contracts/starfish/e2e/README.md`](../contracts/starfish/e2e/README.md) holds the scripts that prove a block on each leg
+(`prove-ziren-rec-leg.sh`, `prove-sp1-leg.sh`), the gas of a block on mainnet (height 141) and local-node landing scripts written for a
+rented machine's paths. They need the zkVM toolchains, OPSuccinct and a large CPU or GPU prover; [`REPRODUCE-BETA.md`](REPRODUCE-BETA.md)
+is the path an outside reviewer can follow.
 
 ## 7. Formal verification
 

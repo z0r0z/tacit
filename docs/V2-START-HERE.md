@@ -41,7 +41,7 @@ program and check the deployed contracts against those pins, follow [`REPRODUCE-
 | [`contracts/starfish/fv/lean/`](../contracts/starfish/fv/lean/) | the Lean proofs: [limitations](../contracts/starfish/fv/lean/LIMITATIONS.md), [premises](../contracts/starfish/fv/lean/AXIOMS.md), [theorem index](../contracts/starfish/fv/lean/README.md) |
 | [`QUANTUM-STATUS.md`](QUANTUM-STATUS.md) | which parts are post-quantum, and which are not yet |
 | [`REPRODUCE-BETA.md`](REPRODUCE-BETA.md) | rebuild the proof program and the Ziren verifier entry, and check the deployed contracts against `pins.json` |
-| [`contracts/starfish/e2e/README.md`](../contracts/starfish/e2e/README.md) | how real proofs from both legs were produced and landed |
+| [`contracts/starfish/e2e/README.md`](../contracts/starfish/e2e/README.md) | how real proofs of both legs are produced, and what a block cost on mainnet |
 
 ## Run or operate it
 

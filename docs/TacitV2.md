@@ -99,7 +99,7 @@ It stays this low because the heavy work happens off chain. A block of any size 
 one small classical proof, and the chain checks only those two.
 
 The 18.4M is spread over three transactions. Two settle the Ziren proof on its streaming verifier (`begin` and `step`, about 12.8M and
-5.1M gas), and `land` checks the SP1 proof and moves the state (461,204 to 950,774 gas over the ten blocks at heights 133 to 142). Each
+5.1M gas), and `land` checks the SP1 proof and moves the state (449,123 to 1,057,380 gas over the 145 blocks at heights 1 to 145). Each
 fits under Ethereum's 16,777,216-gas transaction cap, and the larger calldata, 127,428 bytes, is under the public mempool's 128 KiB
 limit. These are measured numbers, from mainnet: the block at height 141 took 12,798,521 + 5,134,250 + 471,062 gas.
 

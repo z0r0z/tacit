@@ -1,105 +1,18 @@
-# A block landed with both real proofs (local Osaka node)
+# Proving and landing a block with both real proofs
 
-The scripts here are the ones run on the rented box (layout under `/root/w3`) on 2026-12-07 to land one real block on
-`TacitBlocksV2` with its two verifiers both real: Ziren's compact shrink checked by the Solidity verifier OPSuccinct's generator made
-for the block program, and SP1's v6.1.0 Groth16 verifier. The keys in them are anvil's well-known test accounts (local only).
+The scripts here prove a `TacitBlocksV2` block with both of its legs and settle it with the real verifiers: Ziren's hash-based proof
+(the hash leg), settled on the streaming Ziren verifier that `ZirenStreamGate` calls, and SP1's Groth16 proof under the Tacit Praxis
+ceremony's key (`SP1VerifierPraxis`). The leader's `PROVER_ZIREN` and `PROVER_SP1` run them (section "The leader's provers").
 
-Prerequisites on the box: the Ziren toolchain (`zkmup`, release 20260917, linked into rustup as `zkm`), Ziren's nightly
-(`nightly-2026-09-17`), SP1 6.10 (`sp1up`), Go (gnark), Python 3.11, solc 0.8.30, Foundry, and ProjectZKM/OPSuccinct `f7fcb14` at
-`/root/opsuccinct` with its venv and `export_fixture` built (`--features machine`).
+To rebuild the proof program and the verifier entry, and to check the deployed contracts against `contracts/starfish/programs/pins.json`,
+follow [`docs/REPRODUCE-BETA.md`](../../../docs/REPRODUCE-BETA.md)
+([tacit.finance/starfish/docs/#researchers](https://tacit.finance/starfish/docs/#researchers)).
 
-What ran, in order:
+## A block on mainnet: height 141
 
-1. The Ziren proof of a one-deposit block built for the contract anvil account 1 deploys first (`0x8464135c…18bC`) at a fixed time:
-   `ziren-block/host 1 --prove /root/w3/e2e-probe --lander 0x8464135c8F25Da09e49BC8782676a84730C318bC --time 1796609937 --block deposits`
-   (compressed, CPU, 898 s).
-2. `sp1-groth16.sh`: the same block proven by SP1 for Ethereum (Groth16, CPU, 1,392 s). Its public values equal the Ziren run's
-   byte for byte: a block's words do not depend on the spend proofs' blinding.
-3. `e2e-rest.sh /root/w3/e2e-probe`: the compact shrink (`export_fixture shrink ... --derived`), the machine compiled and the
-   verifier built (`compile-machine.py`, `build-native.py`).
-4. `land-both.sh`: a fresh anvil (`--hardfork osaka --enable-tx-gas-limit`) set to the block's time, the generated verifier deployed
-   and checked (`measure.py`), then `script/LandBlock.s.sol` deploys the chain with `SP1_VKEY` set (SP1's verifier real) and lands the
-   block.
-
-Result: the land transaction succeeded with **14,334,295 gas** and 209,604 bytes of calldata (the raw packet; the zero-run transport
-saves about 125K gas and 25 KB), and the contract's state is the one the block program computes. With SP1's leg a stand-in the same
-block landed for 14,112,070 gas.
-
-Memory: Ziren's CPU prover sizes its shards from the machine's whole memory (94 GB here: 2^22 shards, four at a time), but the
-container allows 64 GiB, so blocks past one spend were killed for memory. With one shard batch at a time
-(`ziren-block/host ... --shard-batch 1`) a two-deposit block (22M cycles) proved in 1,449 s at about 33 GB. Production proves on
-Ziren's GPU prover. `ziren-host.sh` is the benchmark wrapper the hosts' cycle counts came from.
-
-## On Ziren main (hash-based), 2026-12-07
-
-The commit above (`d1932fd9`) still proves cross-shard memory with a septic-curve sum; Ziren main (`d991994c`, after PR #597)
-replaces it with a hash chain under a global challenge and moves the challenge field to the quintic extension (X^5 + X^2 - 1), and
-its zerocheck opens with a univariate skip. OPSuccinct's generator has no build for it, so `ziren-main-port.diff` ports it (against
-OPSuccinct `f7fcb14`; `ziren-main-cargo.diff`, applied first, pins its `Cargo.toml` and `Cargo.lock` to Ziren main): the field
-degree everywhere (Python, Yul, Solidity, the Rust
-exporter) and the verification procedure (the key absorb, the single-shard path, LogUp-GKR, the skip zerocheck, the jagged step).
-
-1. `zmain-setup.sh`: the guest and host on Ziren main; the same one-deposit block (identical words) proved compressed in 997 s.
-2. `zshrink-main.rs` (with `zshrink-Cargo.toml`): main's compact shrink, 529 s at 7.4 GB, accepted by main's own
-   `verify_shrink_with`, saved for `export_fixture replay`.
-3. With the port applied: `export_fixture replay` (native verification again), `compile-machine.py` (29,792 operations),
-   `build-native.py`.
-4. `zmain-measure2.sh`: the honest proof verifies on a local Osaka node, **22,963,622 gas** (19.0M execution, 256 KB of calldata;
-   22,776,097 with the zero-run transport). That is over Osaka's 16,777,216 per-transaction cap (`gas-profile.py`: kernels about
-   10.2M, the WHIR tail with its closing about 7.3M, the entry 4.56M with the calldata), so it is split over two transactions.
-5. `zmain-mutate.sh` with `mutate.py`: 601 of 602 single-field and single-bit mutants across every proof section are refused, as are
-   another statement digest, a truncated packet and one byte appended; Ziren's native verifier gives the same verdict on every one
-   sampled. The one accepted is a chip's opened local cumulative sum, which neither verifier reads (`probe-lcs.py`: all seven chips;
-   OPSuccinct's README says so of these sums).
-
-## Four assets, both legs real, on Ziren main, 2026-12-07
-
-The four-asset program (each asset a share pool) proven twice and landed on the four-asset `TacitBlocksV2` on a local Osaka node
-that enforces the 16,777,216-gas transaction cap:
-
-1. `zmain2-shrink.sh` (first box): the one-deposit block on Ziren main (compressed in 1,068 s, 12.0M cycles), main's compact shrink
-   (checked by main's own verifier), exported, compiled and built as a two-step verifier (`--two-step`; the generator with
-   `ziren-main-port.diff` applied, which includes the two-step build).
-2. `setup4.sh` then `sp1-praxis.sh` / `sp1-praxis2.sh` (second box, 64 cores, which reaches IPFS): SP1's v6.1.0 Groth16 files with
-   the proving and verifying keys swapped for the Tacit Praxis ceremony's sealed ones (`SP1_GROTH16_CIRCUIT_PATH`), the same block
-   proven in 229 s and checked against the Praxis verifying key (`SP1_GROTH16_VK`); the proof names the key's hash, `0x37a97008`.
-   Its public values equal the Ziren run's byte for byte. The swapped folder must hold the marker file `.complete` (`sp1-praxis.sh`
-   makes it): SP1 6.10 (`sp1-prover`'s `build.rs`, `circuit_artifacts_installed`) reads a circuit folder without it as an unfinished
-   download, fetches Succinct's files and deletes the folder to move them in, so the proof would come out under Succinct's key.
-   `setup4.sh` fetches both file sets by their pinned size and sha256, takes up a dropped transfer where the server allows it, and
-   falls back from `ipfs.filebase.io` to `gateway.pinata.cloud` (`IPFS_GATEWAYS`).
-3. `e2e-v2.sh` (first box): the two-step verifier deployed (37 kernels; 132.2M gas of deployment over many transactions),
-   `begin` then `finish` settle the proof, the chain deployed with `SP1_KEY=praxis`, and the block landed with `ZIREN_TWO_STEP=true`.
-
-| Transaction | Gas | Calldata | Under the cap by |
-| --- | --- | --- | --- |
-| `begin` (zero-run packet) | 15,529,649 | 222,596 bytes | 1,247,567 |
-| `finish` (the recorded context) | 11,854,200 | 280,388 bytes | 4,923,016 |
-| `land` (SP1 checked inside, no Ziren packet) | 403,218 | 2,884 bytes | |
-
-The contract's state after the landing is the program's (`0xfae3d6ad…`). Under EIP-7976's 64 gas/byte calldata floor `finish`
-would need 21,000 + 64 × 280,388 = 17.97M, over the cap: `finish` must carry less than the whole context before that fork.
-
-## Streaming settlement under the mempool limit, 2026-12-07
-
-`ziren-main-port.diff` now also holds (on top of the two-step build) a cheaper quintic multiply and a streaming settlement. The
-multiply splits each operand into even and odd coefficients in radix 2^64, so five MULs give whole convolution rows, and reduces by
-X^5 = 1 - X^2 on five sums before five MODs: about 580 gas a product in the kernels and 540 in the closing driver (from about 803
-and 2,514), which brings one verification from 22,776,097 to 17,928,841 gas. The streaming build (`native/steps.py`) cuts the
-generated WHIR tail at round boundaries so that every transaction carries at most about 115 KB of calldata (the public mempool
-takes 128 KB in all, so no block builder is needed): `begin(packet, digest)` runs every kernel on the packet with its WHIR-only
-values blank (transport mode 4 sends runs of zero hashes), and `step(k, state, chunk)` checks and clears the record for its state,
-runs segment k on the bytes it reads, and records the next state, the last one setting `verified[digest]`. Measured on a local Osaka
-node that enforces the cap:
-
-| Transaction | Calldata | Gas | Under the cap by | EIP-7976 floor |
-| --- | --- | --- | --- | --- |
-| `begin` (kernels) | 61,124 bytes | 10,883,102 | 5,894,114 | 3,932,936 |
-| `step(0)` (WHIR round 0) | 75,300 bytes | 2,999,190 | 13,778,026 | 4,840,200 |
-| `step(1)` (rounds 1-4 and the closing) | 92,388 bytes | 5,558,835 | 11,218,381 | 5,933,832 |
-| total | 228,812 bytes | 19,441,127 | | 21,657,134 under EIP-7976 |
-
-The deployed entry merges the first WHIR step into `begin` (`src/IZirenStream.sol`), so a block settles in `begin` plus the steps from index 1. Block 141, landed on mainnet by the house leader, cost:
+The block at height 141 was landed on mainnet by the house leader in `TacitBlocksV2` `0x000000000000001a8f86d612db457d7c0252a282`. The
+deployed Ziren entry (`0x000000000001a133bb85ca514d60ef5a62acbeea`) merges the first WHIR step into `begin` (`src/IZirenStream.sol`), so a
+block settles in `begin` plus the steps from index 1:
 
 | Transaction | Calldata | Gas | Block |
 | --- | --- | --- | --- |
@@ -107,51 +20,62 @@ The deployed entry merges the first WHIR step into `begin` (`src/IZirenStream.so
 | `step(1)`, `0x96b949751fcb28d9870072d1c0be82d2f56e81ec8d23cab9fa2e91771077372a` | 87,556 bytes | 5,134,250 | 26,658,431 |
 | `land`, `0x128696a6ad660bfe03f1d290d382606a348b136b8b45dce0973a61586d92a2fd` | 4,484 bytes | 471,062 | 26,658,447 |
 
-The 602-mutant suite gives the same verdict through the three transactions as through one (302 refused at `begin`, 84 at `step(0)`,
-216 at `step(1)`, the one unread field accepted by both and by Ziren's own verifier), and 34 attacks on the carried states and the
-step order (a tampered byte in every state region, a state at another index, reordered or altered chunks, a step skipped, replays,
-a step without `begin`, `begin` with another digest) are refused.
+That is 18,403,833 gas in all. Each streaming call is under the 16,777,216-gas transaction cap, and the larger calldata is under the
+public mempool's 128 KiB limit (131,072 bytes). Over the 145 blocks at heights 1 to 145, `land` took 449,123 to 1,057,380 gas; at heights
+141, 143, 144 and 145, `begin` took 12.78 to 12.80 million gas and `step` 5.13 to 5.14 million.
 
-## The launch legs, and the Ziren each one builds against
+## The hash leg: `prove-ziren-rec-leg.sh`
 
-Three Ziren pins sit in this folder. Only the last is the one V2 launched with (`docs/V2-README.md` section 5.4):
+    prove-ziren-rec-leg.sh <input> <out> <public values>
 
-| Files | Ziren | What it is |
-| --- | --- | --- |
-| `ziren-main-cargo.diff`, `ziren-main-port.diff`, `zmain-setup.sh`, `zshrink-main.rs` with `zshrink-Cargo.toml`, `prove-ziren-leg.sh` | ProjectZKM main `d991994c` | the 2026-12-07 run on Ziren main, kept as the record of it (its Poseidon2 is the 30-round `RC_16_30`) |
-| `zk/build-zk-fork.sh`, `prove-ziren-zk-leg.sh` | `z0r0z/Ziren` at `programs/pins.json` `ziren_zk.commit` (`9dad0989`) | the direct route, not used at launch |
-| `prove-ziren-rec-leg.sh` | the same fork commit, for `ZK_P2_WRAP`, `ZK_REC_LEG` and `EXPORT_FIXTURE` | the recursion route; the leader's `PROVER_ZIREN` runs it |
+The plain Keccak shrink that the chain checks is of a recursion program that verifies a zero-knowledge wrap of the block, never the
+block's compress proof itself. The script's steps (its header lists them):
 
-The fork's Poseidon2 has 38 rounds (`RC_16_38` in `zkm-primitives`); main has `RC_16_30` and no `RC_16_38`.
+1. core and compress proof (`ziren-block/host`'s `prove_input`, which refuses a block whose words are not the public values, or a program
+   whose key is not `ZIREN_VKEY`; or `ZIREN_COMPRESSED`, a saved proof directory);
+2. the zero-knowledge wrap over Poseidon2-KoalaBear (`ZK_P2_WRAP`, the fork's `zk_p2_wrap` example);
+3. the recursion program verifying that wrap, then the plain compact Keccak shrink over it (`ZK_REC_LEG`, the fork's `zk_rec_leg` example;
+   `ZK_REC_SERVE` is the spool of a running `$ZK_REC_LEG --serve`, which keeps the proving keys across blocks);
+4. the OPSuccinct export (`EXPORT_FIXTURE replay`), the machine compiled, and the check that it is the one the deployed verifier was built
+   from (`source_program_hash` in `$ZIREN_BUILD/native.json`);
+5. the settlement calls (`ziren-calls.py`): `begin`, then each `step`, every one a public-mempool transaction.
 
-**The generator for `prove-ziren-rec-leg.sh`** (`OPSUCCINCT`, and `EXPORT_FIXTURE` built from it) is `z0r0z/OPSuccinct`, tag
-`starfish-beta` (commit `1e2856b8`), the tree the beta prover runs. Its first commit, `874ae63`, is by its own message `f7fcb14` plus the
-Ziren-main port diffs, so `ziren-main-cargo.diff` and `ziren-main-port.diff` are not applied again, and its `Cargo.toml` names the six
-`zkm-*` crates at the fork commit (`programs/pins.json` `ziren_zk.commit`). Build the exporter with `nightly-2026-09-17`:
+`<out>` holds the packet (0x hex) on the first line and the public values the proof commits on the second, and `<out>.calls` the
+transactions that settle it, which the leader sends itself (`ZIREN_LAND=builtin`). Nothing is written to `<out>` or `<out>.calls` unless
+every step passed. A search for a grinding nonce in the plain shrink finds none for about one proof in 120; the script then proves the wrap
+again, up to `ZK_REC_ATTEMPTS` (default 4) times (`tests/starfish-rec-leg-retry.test.mjs`).
+
+**Where its tools come from.** `ZK_P2_WRAP` and `ZK_REC_LEG` are built from the Ziren fork at `programs/pins.json` `ziren_zk.commit`
+(`9dad0989`), with `nightly-2026-09-17`. `OPSUCCINCT` and `EXPORT_FIXTURE` are the generator, `z0r0z/OPSuccinct` at tag `starfish-beta`
+(commit `1e2856b8`), whose `Cargo.toml` names the six `zkm-*` crates at that same fork commit. Build the exporter with:
 
     cargo build --release -p ziren-shrink-export --features machine --example export_fixture
 
-A rebuild from this tag produces entry build files byte-identical to the deployed entry's (`docs/REPRODUCE-BETA.md`, step 5). Step 6
-of `prove-ziren-rec-leg.sh` checks on every block that the machine it exports is the deployed verifier's.
+A rebuild from this tag produces entry build files byte-identical to the deployed entry's (`docs/REPRODUCE-BETA.md`, step 5). `ZIREN_BUILD`
+is that build, `ZIREN_VKEY` the pinned program key (`programs/pins.json` `ziren.program_vkey`).
+
+## The SP1 leg: `prove-sp1-leg.sh`
+
+    prove-sp1-leg.sh <input> <out> <public values>
+
+`sp1-block/host`'s `prove_input` proves the block for Ethereum (Groth16) under the Tacit Praxis ceremony's key, checks the proof against
+that key (`SP1_GROTH16_VK`) and writes it as the chain's SP1 verifier takes it. SP1's own Groth16 files hold Succinct's keys, so
+`SP1_GROTH16_CIRCUIT_PATH` is a folder whose `v6.1.0/` holds those files with the Praxis ceremony's proving and verifying keys in their place:
+`setup4.sh` fetches both sets by their pinned size and sha256 (it takes up a dropped transfer where the server allows it, and falls back from
+`ipfs.filebase.io` to `gateway.pinata.cloud`, `IPFS_GATEWAYS`) and `sp1-praxis.sh` builds the folder. The folder must hold the marker file
+`.complete`: SP1 6.10 (`sp1-prover`'s `build.rs`, `circuit_artifacts_installed`) reads a circuit folder without it as an unfinished download,
+fetches Succinct's files and deletes the folder to move them in, so the proof would come out under Succinct's key.
 
 ## The leader's provers
-
-At launch `PROVER_ZIREN` runs `prove-ziren-rec-leg.sh` (the section above); the Ziren command shown below is the 2026-12-07 plain leg.
 
 The v2 leader (`starfish-leader/`) proves each block with two commands, one a leg, which it runs with `sh -c` and fills in with the
 block's input file (`{input}`, the block program's `BlockIn` bytes), where to answer (`{out}`) and the block's public values
 (`{publicValues}`, 0x hex). Each answers with the proof (0x hex) on the first line of `{out}` and the public values it commits on the
-second; the hash leg also writes `{out}.calls`, the transactions that settle its proof on the streaming verifier, which the leader
-sends itself before `land` (`ZIREN_LAND=builtin`). On the proving machine:
+second; the hash leg also writes `{out}.calls`, the transactions that settle its proof on the streaming verifier, which the leader sends
+itself before `land` (`ZIREN_LAND=builtin`). On the proving machine:
 
-- `prove-ziren-leg.sh {input} {out} {publicValues}`: `ziren-block/host`'s `prove_input` proves the block compressed (refusing a block
-  whose words are not the block's), `ZSHRINK` (`zshrink-main.rs`) shrinks it, OPSuccinct's `export_fixture replay` exports it,
-  `compile-machine.py` compiles its machine, which must be the one the deployed verifier was built from (`source_program_hash` in the
-  build's `native.json`), and `ziren-calls.py` writes the calls: `begin(packet, digest)` and then each `step`, every one of them one
-  public-mempool transaction. Its settings (`ZSHRINK`, `EXPORT_FIXTURE`, `OPSUCCINCT`, `ZIREN_BUILD`, `PYTHON`) are in its header.
-- `prove-sp1-leg.sh {input} {out} {publicValues}`: `sp1-block/host`'s `prove_input` proves the block for Ethereum (Groth16) under the
-  Tacit Praxis ceremony's key (`SP1_GROTH16_CIRCUIT_PATH`: `setup4.sh` fetches the files and `sp1-praxis.sh` builds the folder, with its `.complete` marker), checks the proof against that key (`SP1_GROTH16_VK`)
-  and writes it as the chain's SP1 verifier takes it.
+- `prove-ziren-rec-leg.sh {input} {out} {publicValues}` (above).
+- `prove-sp1-leg.sh {input} {out} {publicValues}` (above).
 - `remote-leg.sh <ssh destination> <leg script> {input} {out} {publicValues}` runs either from the leader's machine on a prover over
   SSH (`SSH_PORT`, `SSH_KEY`, and `REMOTE_ENV` for a settings file there to source first), copying the input there and the answer back.
 
@@ -159,12 +83,12 @@ Both hosts' `prove_input` also take `bench <n> <file>`, which writes the input o
 values, to try a leg without a leader:
 
     prove_input bench 1 /tmp/b.in > /tmp/b.pv
-    prove-ziren-leg.sh /tmp/b.in /tmp/b.in.ziren "$(cat /tmp/b.pv)"
+    prove-ziren-rec-leg.sh /tmp/b.in /tmp/b.in.ziren "$(cat /tmp/b.pv)"
 
 The leader runs the two legs at once, so each wants a machine of its own (the Ziren CPU prover and SP1's Groth16 wrap each take
 tens of GB):
 
-    PROVER_ZIREN='contracts/starfish/e2e/remote-leg.sh root@prover-a /root/starfish/e2e/prove-ziren-leg.sh {input} {out} {publicValues}'
+    PROVER_ZIREN='contracts/starfish/e2e/remote-leg.sh root@prover-a /root/starfish/e2e/prove-ziren-rec-leg.sh {input} {out} {publicValues}'
     PROVER_SP1='contracts/starfish/e2e/remote-leg.sh root@prover-b /root/starfish/e2e/prove-sp1-leg.sh {input} {out} {publicValues}'
     ZIREN_LAND=builtin REMOTE_ENV=/root/legs.env node starfish-leader/leader.mjs
 
@@ -179,3 +103,19 @@ How a seat holder's leader fits beside the house leader, from reading the code (
 - **Forced entries are shared.** Before an entry is `FORCE_DELAY + WINDOW` (4,800 s) old, only the slot's leader may land a block that reaches it. After that (and past `openUntil()`, a day after the last block that passed entries over), anyone may, and a leader that sees a due entry builds at once, so two leaders can prove the same block: the first to land wins and the other's proof and settlement gas are lost. Leaders cannot see each other's work in progress, so a short delay does not prevent it.
 - **`FORCED_YIELD_SECS` (leader setting, default 0 = off).** A second leader that sets it (an hour is reasonable) leaves due entries to the house: with no spend of its own waiting and not leading, it builds only after nothing has landed for `WINDOW` plus that many seconds. The chain never waits on it, because after that time it builds as before.
 - `SUBSIDY_BUDGET_WEI=0` does not stop a leader building a block for a due forced entry (the budget limits blocks that do not pay for themselves, but a forced one is built regardless, unless the leader is paused or below `MIN_BALANCE_WEI`).
+
+## Other scripts in this folder
+
+- **The direct zero-knowledge route.** `prove-ziren-zk-leg.sh`, `zk/` and `ziren-zk-calls.py` settle the zero-knowledge shrink of the block
+  itself (the leader's `ZIREN_PROOF=zk`), in more transactions than the recursion route. `zk/build-zk-fork.sh` builds its shrink binary
+  from the fork at `programs/pins.json` `ziren_zk.commit`, and `programs/pins.sh ziren-zk` checks that build.
+- **The plain Ziren leg.** `prove-ziren-leg.sh`, with `zshrink-main.rs`, `zshrink-Cargo.toml`, `ziren-main-cargo.diff` and
+  `ziren-main-port.diff`, shrinks the block's compress proof with the compact shrink of Ziren main `d991994c` and exports it with
+  OPSuccinct's generator ported to that Ziren; its settings are in its header.
+- **Local-node landings.** `e2e-rest.sh`, `land-both.sh`, `e2e-v2.sh`, `sp1-groth16.sh`, `sp1-praxis2.sh`, `zmain-setup.sh`,
+  `zmain2-shrink.sh`, `zmain-measure2.sh`, `zmain-mutate.sh` and `ziren-host.sh` (with `mutate.py`, `probe-lcs.py` and `gas-profile.py`)
+  were written for one rented box's layout (`/root/w3`); their headers say what each does and which paths and tools it expects, and their
+  Ziren steps shrink with Ziren main's compact shrink, as the plain leg does. They land a block on a fresh local Osaka node (`anvil --hardfork osaka --enable-tx-gas-limit`), where
+  the keys are anvil's well-known test accounts. `assert-landing.sh` is what the landing wrappers end with, so a landing that failed
+  cannot exit 0 (`tests/e2e-landing-gate.test.mjs`); `assert-deployment.sh RPC CHAIN [PINS_JSON]` checks that a chain's two verifiers are
+  the ones `programs/pins.json` names (`ziren.entry_codehash` and `sp1.vkey`).
