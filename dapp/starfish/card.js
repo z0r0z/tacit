@@ -543,9 +543,9 @@ let moveAmount = '';
 // A private gift link (/starfish/wallet/gift-ui.js): the claimer's panel when the address bar holds a link, the sender's from the Send tab. The panel takes the
 // card's place (the form is hidden; for a claimer the tabs too), and everything it needs from the card comes through giftEnv.
 let giftLoad = null;
-// Making a gift link is open to everyone only when this is true. Until then a browser with localStorage['tacit-starfish-gift'] = '1' sees the Send tab's option,
-// for trying it first. Opening a link is never held back by it: a link works for whoever holds it.
-const GIFT_LINKS_OPEN = false;
+// Making a gift link is open to everyone while this is true. Set it false to hold the Send tab's option back: a browser with localStorage['tacit-starfish-gift'] = '1'
+// still sees it, for trying a change first. Opening a link is never held back by it: a link works for whoever holds it.
+const GIFT_LINKS_OPEN = true;
 const giftOpen = () => { if (GIFT_LINKS_OPEN) return true; try { return localStorage.getItem('tacit-starfish-gift') === '1'; } catch { return false; } };
 const gifting = () => S.gift === 'claim' || (S.gift === 'make' && S.tab === 'send' && giftOpen());
 const giftEnv = () => ({
