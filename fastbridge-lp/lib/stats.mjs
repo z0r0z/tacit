@@ -102,7 +102,7 @@ export function sampleCapacity(st, c, now) {
 async function confirmedFee(txFee, ids) {
   for (const id of new Set(ids.filter(Boolean))) {
     const fee = await txFee(id);
-    if (fee != null) return { id, sats: BigInt(fee) };
+    if (Number.isSafeInteger(fee) && fee >= 0) return { id, sats: BigInt(fee) };
   }
   throw new Error('Bitcoin fee unavailable');
 }

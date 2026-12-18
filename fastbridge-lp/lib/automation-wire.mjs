@@ -88,7 +88,7 @@ export async function wireAutomation({ C, key, prims, btc, tacit, ux, evm, servi
     cfg, kv, rate: () => rateFeed.rate(), fwd: swapStore, rev: rside ? rside.swaps : null,
     fwdQuote: (id) => quoteStore.get(id), revQuote: (id) => (rside ? rside.quotes.get(id) : null),
     ethFree: () => service.free(), ethNotes, btcSats: rside ? async () => (await rside.btc.satsUtxos()).reduce((s, c) => s + BigInt(c.value), 0n) : async () => null,
-    txFee: async (txid) => { const t = await btc.fetchTx(txid).catch(() => null); return t && t.status && t.status.confirmed && Number.isFinite(t.fee) ? t.fee : null; },
+    txFee: async (txid) => { const t = await btc.fetchTx(txid, { needFee: true }).catch(() => null); return t && t.status && t.status.confirmed && Number.isFinite(t.fee) ? t.fee : null; },
     relayFee: () => evm.cutReserve(10n ** 10n), quiet, gate: poolTurn, merge, sendBuyback, readBought, balanceAt, recycler,
     feeAtMin: { fwd: feeAtMinBps(C.quote.minAmount, C.quote.feeBps, C.quote.flatFee), rev: R.enabled ? feeAtMinBps(R.minAmount, R.feeBps, R.flatFee) : Infinity },
     log, alert,

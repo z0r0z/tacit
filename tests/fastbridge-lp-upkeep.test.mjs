@@ -243,6 +243,9 @@ test('a refund pays for the confirmed spend, even if a later replacement never l
 
 test('a competing spend is not our refund, and a distinct return of the take has its own cost', async () => {
   const rec = { id: 'r', lock: { txid: T('a') }, refund: { txid: T('c') }, takenBy: T('b') };
+  for (const fee of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(reverseEntry({ ...rec, phase: 'counter-took' }, null, { txFee: async () => fee }), /fee unavailable/);
+  }
   const io = { txFee: async id => ({ [T('a')]: 700, [T('b')]: 300, [T('d')]: 100 })[id] ?? null };
   assert.equal((await reverseEntry({ ...rec, phase: 'counter-took' }, null, io)).costSats, 700n);
   const refunded = { ...rec, phase: 'refunded', takeRefund: { txid: T('d') } };
@@ -330,8 +333,8 @@ test('the TAC bought: the provider\'s share of each buy, pro rata to its part of
 // ── the whole look ──
 const kvMem = () => { const m = new Map(); return { get: async (id) => (m.has(id) ? JSON.parse(m.get(id)) : null), put: async (r) => { m.set(r.id, JSON.stringify(r)); }, m }; };
 const autoCfg = (env = {}) => ({ recycle: recycleConfig({}, env), skew: skewConfig({}, env), notes: notesConfig({}, env), buyback: buybackConfig({}, env), target: targetConfig({}, env) });
-test('a late quote or miner fee leaves the net pending across a restart, in either direction', async () => {
-  for (const forward of [true, false]) for (const gap of ['quote', 'amount', 'reference', 'cost']) {
+test('late quotes and fees use the rate and liquidity at booking, even after a restart', async () => {
+  for (const forward of [true, false]) for (const gap of ['quote', 'amount', 'reference', 'cost']) for (const atTarget of [true, false]) {
     const kv = kvMem(), rows = [];
     let ready = false;
     const rate = { num: 32n, den: 1n };
@@ -343,7 +346,7 @@ test('a late quote or miner fee leaves the net pending across a restart, in eith
     const start = () => makeAutomation({
       kv, cfg: autoCfg({ FB_LP_BUYBACK: 'on' }), fwd: store(forward ? rows : []), rev: store(forward ? [] : rows),
       fwdQuote: quote, revQuote: quote, rate: () => ready ? { num: 31n, den: 1n } : rate,
-      ethFree: async () => ready ? 0n : 1200000000n, btcSats: async () => 40000000n, feeAtMin: { fwd: 80, rev: 80 },
+      ethFree: async () => ready === atTarget ? 1200000000n : 0n, btcSats: async () => 40000000n, feeAtMin: { fwd: 80, rev: 80 },
       txFee: async (id) => id === T('x') || (id === T('t') && !ready && gap === 'cost') ? null : id === T('c') ? 0 : 700,
     });
     let a = start();
@@ -354,6 +357,7 @@ test('a late quote or miner fee leaves the net pending across a restart, in eith
     if (gap === 'reference') rows[0] = { ...original, takes: [], lock: null };
     await a.tick();
     assert.equal(a.info().stats.swaps, 0);
+    assert.equal(a.info().stats.netEth, '0');
     assert.equal(a.info().stats.volumeSwaps, gap === 'cost' || gap === 'reference' ? 1 : 0);
     assert.equal(a.info().buyback.owedEth, '0');
     rows[0] = original;
@@ -364,8 +368,11 @@ test('a late quote or miner fee leaves the net pending across a restart, in eith
     assert.equal(s.swaps, 1); assert.equal(s.volumeSwaps, 1);
     assert.equal(s.volumeSats, '1000000'); assert.equal(s.volumeEth, forward ? '31968000' : '32032000');
     assert.equal(s.networkCostSats, '700');
-    // 1,000 sats of spread, less 700 sats of cost, at the original 32 units per sat.
-    assert.equal(s.netEth, '9600'); assert.equal(s.owedEth, '9600');
+    // The quote fixes the spread. At booking, 31 units per sat gives (1,000 - 700) * 31 or 32,000 - 700 * 31.
+    const net = forward ? '9300' : '10300';
+    assert.equal(s.netEth, net);
+    assert.equal(s.owedEth, atTarget ? net : '0');
+    assert.equal(s.reinvestedEth, atTarget ? '0' : net);
   }
 });
 
