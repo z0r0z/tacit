@@ -1,7 +1,11 @@
 {
-  "source_commit": "6a9a8f27af5573394a4ee6965e16056d7e473a7d",
-  "accounting_introduced": "16fd2fe734f8d172569ebe6baaa8df52258b671a",
-  "status": "confirmed accounting source; deployment keys and source-geometry alignment not certified",
+  "source_commit": "9dad0989406fb25943e8ffd2945a7abc8e5b321f",
+  "calculator_revision": "b73a6c0c3d83cc3514f36de4a3c3536454eb64cf",
+  "scope": "accounting source at the locked commit, stacking height 21; release keys are not bound",
+  "production_height": {
+    "log_stacking_height": 21,
+    "rejecting_entries": 3
+  },
   "heights_tested": [
     21
   ],
@@ -39,6 +43,13 @@
       5,
       27,
       27
+    ],
+    [
+      "wrap",
+      21,
+      7,
+      24,
+      24
     ]
   ],
   "queries": [
@@ -1077,19 +1088,6 @@
       "floor": 129
     },
     {
-      "label": "batch/core/21",
-      "coefficients": 262144,
-      "domain": 524288,
-      "radiusM": 0,
-      "m": 9,
-      "agreement": 393216,
-      "jet": 13,
-      "zDegree": 60,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 123
-    },
-    {
       "label": "compress/21/0/1",
       "coefficients": 1048576,
       "domain": 33554432,
@@ -1270,19 +1268,6 @@
       "curve": 1,
       "listCharge": 3,
       "floor": 118
-    },
-    {
-      "label": "batch/compress/21",
-      "coefficients": 524288,
-      "domain": 16777216,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 4448727,
-      "jet": 19,
-      "zDegree": 130,
-      "curve": 63,
-      "listCharge": 0,
-      "floor": 119
     },
     {
       "label": "q6/21/0/1",
@@ -1506,19 +1491,6 @@
       "floor": 123
     },
     {
-      "label": "batch/q6/21",
-      "coefficients": 262144,
-      "domain": 16777216,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 3145722,
-      "jet": 28,
-      "zDegree": 261,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 116
-    },
-    {
       "label": "private/21/0/1",
       "coefficients": 1057232,
       "domain": 67108864,
@@ -1725,19 +1697,6 @@
       "curve": 1,
       "listCharge": 3,
       "floor": 119
-    },
-    {
-      "label": "batch/private/21",
-      "coefficients": 132154,
-      "domain": 8388608,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 1579337,
-      "jet": 27,
-      "zDegree": 259,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 117
     },
     {
       "label": "mix/private/21",
@@ -1981,25 +1940,6 @@
       "exceptional_denominator": 776,
       "list_bound": 33,
       "raw_bits": "129.2622646947952959264619246989064179719122512836863418957777849746835716016804440269033087493752383"
-    },
-    {
-      "label": "batch/core/21",
-      "coefficients": 262144,
-      "domain": 524288,
-      "radiusM": 0,
-      "m": 9,
-      "agreement": 393216,
-      "jet": 13,
-      "zDegree": 60,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 123,
-      "error_numerator": 149569114473821,
-      "error_denominator": 43691,
-      "exceptional_numerator": 448707343421463,
-      "exceptional_denominator": 131073,
-      "list_bound": 3,
-      "raw_bits": "123.2706663207116198284816717545821566214123700161653208596098709965933275722143137877323195564414743"
     },
     {
       "label": "compress/21/0/1",
@@ -2266,25 +2206,6 @@
       "exceptional_denominator": 12113,
       "list_bound": 76,
       "raw_bits": "118.6776603695161931793754947965631563044286371988332853693921654136608988535968358015500552588623699"
-    },
-    {
-      "label": "batch/compress/21",
-      "coefficients": 524288,
-      "domain": 16777216,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 4448727,
-      "jet": 19,
-      "zDegree": 130,
-      "curve": 63,
-      "listCharge": 0,
-      "floor": 119,
-      "error_numerator": 158322918357020993,
-      "error_denominator": 3924440,
-      "exceptional_numerator": 158322918357020993,
-      "exceptional_denominator": 3924440,
-      "list_bound": 5,
-      "raw_bits": "119.7118310852038113563911176705530842509755852919886106554194678847495333358484406606209570607699355"
     },
     {
       "label": "q6/21/0/1",
@@ -2610,25 +2531,6 @@
       "raw_bits": "123.5928257467410977380126073595560849163004062138678296925954256468347102295825440368579387035485483"
     },
     {
-      "label": "batch/q6/21",
-      "coefficients": 262144,
-      "domain": 16777216,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 3145722,
-      "jet": 28,
-      "zDegree": 261,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 116,
-      "error_numerator": 282782429106896539,
-      "error_denominator": 961193,
-      "exceptional_numerator": 848347287320689617,
-      "exceptional_denominator": 2883579,
-      "list_bound": 8,
-      "raw_bits": "116.8454199604888621819738141787613344454585710681003348237836864423398773991633483155312665369190243"
-    },
-    {
       "label": "private/21/0/1",
       "coefficients": 1057232,
       "domain": 67108864,
@@ -2933,25 +2835,6 @@
       "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
     },
     {
-      "label": "batch/private/21",
-      "coefficients": 132154,
-      "domain": 8388608,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 1579337,
-      "jet": 27,
-      "zDegree": 259,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 117,
-      "error_numerator": 205134052824651089,
-      "error_denominator": 1447184,
-      "exceptional_numerator": 205134052824651089,
-      "exceptional_denominator": 1447184,
-      "list_bound": 8,
-      "raw_bits": "117.8988957531781346417196457901895136052584795814248111875965804942609103223846119615738094092667854"
-    },
-    {
       "label": "mix/private/21",
       "coefficients": 58,
       "domain": 262144,
@@ -2969,92 +2852,6 @@
       "exceptional_denominator": 5742,
       "list_bound": 80,
       "raw_bits": "119.5195447399899184253398441352203091216315748085578620463002331199978860920764540979057459145591627"
-    }
-  ],
-  "batching": [
-    {
-      "label": "batch/core/21",
-      "coefficients": 262144,
-      "domain": 524288,
-      "radiusM": 0,
-      "m": 9,
-      "agreement": 393216,
-      "jet": 13,
-      "zDegree": 60,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 123,
-      "error_numerator": 149569114473821,
-      "error_denominator": 43691,
-      "exceptional_numerator": 448707343421463,
-      "exceptional_denominator": 131073,
-      "list_bound": 3,
-      "raw_bits": "123.2706663207116198284816717545821566214123700161653208596098709965933275722143137877323195564414743",
-      "stripes": 544,
-      "rust_raw_bits": "123.270666320711612"
-    },
-    {
-      "label": "batch/compress/21",
-      "coefficients": 524288,
-      "domain": 16777216,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 4448727,
-      "jet": 19,
-      "zDegree": 130,
-      "curve": 63,
-      "listCharge": 0,
-      "floor": 119,
-      "error_numerator": 158322918357020993,
-      "error_denominator": 3924440,
-      "exceptional_numerator": 158322918357020993,
-      "exceptional_denominator": 3924440,
-      "list_bound": 5,
-      "raw_bits": "119.7118310852038113563911176705530842509755852919886106554194678847495333358484406606209570607699355",
-      "stripes": 64,
-      "rust_raw_bits": "119.711831085203812"
-    },
-    {
-      "label": "batch/q6/21",
-      "coefficients": 262144,
-      "domain": 16777216,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 3145722,
-      "jet": 28,
-      "zDegree": 261,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 116,
-      "error_numerator": 282782429106896539,
-      "error_denominator": 961193,
-      "exceptional_numerator": 848347287320689617,
-      "exceptional_denominator": 2883579,
-      "list_bound": 8,
-      "raw_bits": "116.8454199604888621819738141787613344454585710681003348237836864423398773991633483155312665369190243",
-      "stripes": 544,
-      "rust_raw_bits": "116.845419960488854"
-    },
-    {
-      "label": "batch/private/21",
-      "coefficients": 132154,
-      "domain": 8388608,
-      "radiusM": 1,
-      "m": 3,
-      "agreement": 1579337,
-      "jet": 27,
-      "zDegree": 259,
-      "curve": 543,
-      "listCharge": 0,
-      "floor": 117,
-      "error_numerator": 205134052824651089,
-      "error_denominator": 1447184,
-      "exceptional_numerator": 205134052824651089,
-      "exceptional_denominator": 1447184,
-      "list_bound": 8,
-      "raw_bits": "117.8988957531781346417196457901895136052584795814248111875965804942609103223846119615738094092667854",
-      "stripes": 544,
-      "rust_raw_bits": "117.898895753178124"
     }
   ],
   "final_mix": [
@@ -3626,148 +3423,195 @@
       "raw_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055"
     }
   ],
-  "curve_terms": [
+  "batching_statement": "For q6 and private, the charged batching floor is the finite interpolation certificate (114.21 and 115.21 raw bits); the Remark 6.1 curve bound alone gives 110.51 and 111.57 raw bits; the code charges the better of the two, and both are checked in `Tacit/CurveCertificates.lean`.",
+  "batching": [
     {
-      "base": {
-        "label": "batch/core/21",
+      "profile": "core",
+      "label": "core/21",
+      "stripes": 688,
+      "curve": 687,
+      "code": {
+        "label": "core/21",
         "coefficients": 262144,
         "domain": 524288,
         "radiusM": 0,
         "m": 9,
         "agreement": 393216,
-        "jet": 13,
-        "zDegree": 60,
-        "curve": 543,
-        "listCharge": 0,
-        "floor": 123
+        "curve": 687
       },
-      "challengeDegree": 11504,
-      "floor": 116
+      "first_fold": 3,
+      "log_inv_rate": 1.0,
+      "rust_raw_bits": "128.519246141580538",
+      "rust_floor": 128,
+      "charged_floor": 128,
+      "carrier": "plain",
+      "paper": {
+        "raw_bits": "114.9614242512273822888392827221416323884691513537311499881900895087139672181831890168677391826799712",
+        "floor": 114,
+        "error_numerator": 47443096488754799,
+        "error_denominator": 43691,
+        "jet": 13,
+        "challenge_degree": 41334
+      },
+      "finite": null,
+      "plain": {
+        "raw_bits": "128.5192461415805469172107349151630563284674895789962151921351803701937035987938643301193944647486898",
+        "floor": 128,
+        "error_numerator": 90047151,
+        "error_denominator": 1
+      }
     },
     {
-      "base": {
-        "label": "batch/compress/21",
+      "profile": "compress",
+      "label": "compress/21",
+      "stripes": 128,
+      "curve": 127,
+      "code": {
+        "label": "compress/21",
         "coefficients": 524288,
         "domain": 16777216,
         "radiusM": 1,
         "m": 3,
         "agreement": 4448727,
-        "jet": 19,
-        "zDegree": 130,
-        "curve": 63,
-        "listCharge": 0,
-        "floor": 119
+        "curve": 127
       },
-      "challengeDegree": 1102,
-      "floor": 117
+      "first_fold": 2,
+      "log_inv_rate": 5.0,
+      "rust_raw_bits": "116.936665060737454",
+      "rust_floor": 116,
+      "charged_floor": 116,
+      "carrier": "finite",
+      "paper": {
+        "raw_bits": "113.6443926662576322833630404899463772837587016656690105963522540165592299476457727445577002240904968",
+        "floor": 113,
+        "error_numerator": 10617560578653087009,
+        "error_denominator": 3924440,
+        "jet": 19,
+        "challenge_degree": 16594
+      },
+      "finite": {
+        "raw_bits": "116.9366650607374491178589508254452011605150473637554506164522592030807425145133848633702394007632541",
+        "floor": 116,
+        "error_numerator": 135475890983780157,
+        "error_denominator": 490555,
+        "jet": 12,
+        "challenge_degree": 2517
+      },
+      "plain": null
     },
     {
-      "base": {
-        "label": "batch/q6/21",
+      "profile": "wrap",
+      "label": "wrap/21",
+      "stripes": 24,
+      "curve": 23,
+      "code": {
+        "label": "wrap/21",
+        "coefficients": 524288,
+        "domain": 4194304,
+        "radiusM": 3,
+        "m": 3,
+        "agreement": 1730061,
+        "curve": 23
+      },
+      "first_fold": 2,
+      "log_inv_rate": 3.0,
+      "rust_raw_bits": "120.308902002682345",
+      "rust_floor": 120,
+      "charged_floor": 120,
+      "carrier": "finite",
+      "paper": {
+        "raw_bits": "119.6708173420460792522155310128067629445773366967591510305805297726604319457030262023209065412138049",
+        "floor": 119,
+        "error_numerator": 50047037506781779,
+        "error_denominator": 1205774,
+        "jet": 9,
+        "challenge_degree": 751
+      },
+      "finite": {
+        "raw_bits": "120.3089020026823491823242018510307697225344709813611352683386302181326400305403572922088558341149480",
+        "floor": 120,
+        "error_numerator": 16079248849130345,
+        "error_denominator": 602887,
+        "jet": 8,
+        "challenge_degree": 543
+      },
+      "plain": null
+    },
+    {
+      "profile": "q6",
+      "label": "q6/21",
+      "stripes": 544,
+      "curve": 543,
+      "code": {
+        "label": "q6/21",
         "coefficients": 262144,
         "domain": 16777216,
         "radiusM": 1,
         "m": 3,
         "agreement": 3145722,
-        "jet": 28,
-        "zDegree": 261,
-        "curve": 543,
-        "listCharge": 0,
-        "floor": 116
+        "curve": 543
       },
-      "challengeDegree": 14156,
-      "floor": 113
+      "first_fold": 3,
+      "log_inv_rate": 6.0,
+      "rust_raw_bits": "114.206064979195602",
+      "rust_floor": 114,
+      "charged_floor": 114,
+      "carrier": "finite",
+      "paper": {
+        "raw_bits": "110.5142895378008122078208826917776347418764022114934475312792074324344391695849695354009295047371304",
+        "floor": 110,
+        "error_numerator": 22767355267980496572,
+        "error_denominator": 961193,
+        "jet": 28,
+        "challenge_degree": 141904
+      },
+      "finite": {
+        "raw_bits": "114.2060649791956045246454960013052515055628211820093972431119544452749808090757049506222895515107564",
+        "floor": 114,
+        "error_numerator": 5285653553726886991,
+        "error_denominator": 2883579,
+        "jet": 17,
+        "challenge_degree": 16960
+      },
+      "plain": null
     },
     {
-      "base": {
-        "label": "batch/private/21",
+      "profile": "private",
+      "label": "private/21",
+      "stripes": 544,
+      "curve": 543,
+      "code": {
+        "label": "private/21",
         "coefficients": 132154,
         "domain": 8388608,
         "radiusM": 1,
         "m": 3,
         "agreement": 1579337,
-        "jet": 27,
-        "zDegree": 259,
-        "curve": 543,
-        "listCharge": 0,
-        "floor": 117
+        "curve": 543
       },
-      "challengeDegree": 14092,
-      "floor": 114
-    }
-  ],
-  "curve_evidence": [
-    {
-      "label": "batch/core/21",
-      "coefficients": 262144,
-      "domain": 524288,
-      "curve": 543,
-      "base_z_degree": 60,
-      "challenge_degree": 11504,
-      "specialization_cutoff": 3538944,
-      "variables": 237275394174,
-      "constraints": 237274398720,
-      "source_variables": 215875584,
-      "source_constraints": 287834112,
-      "source_H_passes_finite_interpolation": false,
-      "error_numerator": 13256652477158881,
-      "error_denominator": 43691,
-      "raw_bits": "116.8009059079680566498759289394211623947474671832456685358759335854715187969228666212605217437073893",
-      "floor": 116
-    },
-    {
-      "label": "batch/compress/21",
-      "coefficients": 524288,
-      "domain": 16777216,
-      "curve": 63,
-      "base_z_degree": 130,
-      "challenge_degree": 1102,
-      "specialization_cutoff": 13346181,
-      "variables": 106811783667,
-      "constraints": 106803757056,
-      "source_variables": 2681726538,
-      "source_constraints": 8959033344,
-      "source_H_passes_finite_interpolation": false,
-      "error_numerator": 771235320254108729,
-      "error_denominator": 3924440,
-      "raw_bits": "117.4275300718924085117940055637085006565843197717964529705943903765440030262245033666980086461122819",
-      "floor": 117
-    },
-    {
-      "label": "batch/q6/21",
-      "coefficients": 262144,
-      "domain": 16777216,
-      "curve": 543,
-      "base_z_degree": 261,
-      "challenge_degree": 14156,
-      "specialization_cutoff": 9437166,
-      "variables": 1388651466384,
-      "constraints": 1388650168320,
-      "source_variables": 2472537492,
-      "source_constraints": 13186891776,
-      "source_H_passes_finite_interpolation": false,
-      "error_numerator": 2488490721053188784,
-      "error_denominator": 961193,
-      "raw_bits": "113.7079133380385895361309860157313332309582100755008667993625870239763427316381997583004871282178140",
-      "floor": 113
-    },
-    {
-      "label": "batch/private/21",
-      "coefficients": 132154,
-      "domain": 8388608,
-      "curve": 543,
-      "base_z_degree": 259,
-      "challenge_degree": 14092,
-      "specialization_cutoff": 4738011,
-      "variables": 691130460423,
-      "constraints": 691103858688,
-      "source_variables": 1231882860,
-      "source_constraints": 6543114240,
-      "source_H_passes_finite_interpolation": false,
-      "error_numerator": 1805029353488247995,
-      "error_denominator": 1447184,
-      "raw_bits": "114.7615123628970429658935061770407979269729999059801995836213634925474821964761273424576907069598642",
-      "floor": 114
+      "first_fold": 4,
+      "log_inv_rate": 5.988139432836231,
+      "rust_raw_bits": "115.213964868908107",
+      "rust_floor": 115,
+      "charged_floor": 115,
+      "carrier": "finite",
+      "paper": {
+        "raw_bits": "111.5732371268368383652251178118877446919649251800394441776759050461858270153914138887713890551313520",
+        "floor": 111,
+        "error_numerator": 16453214109097675577,
+        "error_denominator": 1447184,
+        "jet": 27,
+        "challenge_degree": 140743
+      },
+      "finite": {
+        "raw_bits": "115.2139648689081177308966885846780799044071450303117425806304077028321717724325289430183752219826559",
+        "floor": 115,
+        "error_numerator": 1319114495961569093,
+        "error_denominator": 1447184,
+        "jet": 17,
+        "challenge_degree": 16786
+      },
+      "plain": null
     }
   ],
   "private_geometry_comparison": [
@@ -3914,103 +3758,6 @@
       "source_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055",
       "calculator_bits": "119.5441171729015143536067620540316056221993432971931039666874723782070782960079317729110509794335055",
       "same_geometry": true
-    }
-  ],
-  "stripe_sensitivity": [
-    {
-      "profile": "core",
-      "stripes": 6,
-      "raw_bits": "124.3771435304061577625582408425666006975910283485249273267910847004152194738613823852629455500701254"
-    },
-    {
-      "profile": "core",
-      "stripes": 24,
-      "raw_bits": "124.3225275089873069836254221377871367011170452344416356605688959522782065981618315401983607681907412"
-    },
-    {
-      "profile": "core",
-      "stripes": 32,
-      "raw_bits": "124.2989019500787850586795219554723108671797112223724275768211730799975960801436068784619794388415881"
-    },
-    {
-      "profile": "core",
-      "stripes": 64,
-      "raw_bits": "124.2080884443545376444069318290994861912801914944792476496416331359107828513278730052289105249779276"
-    },
-    {
-      "profile": "core",
-      "stripes": 544,
-      "raw_bits": "123.2706663207116198284816717545821566214123700161653208596098709965933275722143137877323195564414743"
-    },
-    {
-      "profile": "compress",
-      "stripes": 6,
-      "raw_bits": "120.5585794772965480256024225515087993753538581867685326837920342538621551273083334574062376373650019"
-    },
-    {
-      "profile": "compress",
-      "stripes": 24,
-      "raw_bits": "120.2392012741283603923309241580010286406661999870731820675991949003017114292570579507542902682558334"
-    },
-    {
-      "profile": "compress",
-      "stripes": 32,
-      "raw_bits": "120.1171781210666618986862514099200316740399828440358099964984832358677880772757710151552474004292781"
-    },
-    {
-      "profile": "compress",
-      "stripes": 64,
-      "raw_bits": "119.7118310852038113563911176705530842509755852919886106554194678847495333358484406606209570607699355"
-    },
-    {
-      "profile": "q6",
-      "stripes": 6,
-      "raw_bits": "119.5409324592921144013664913207688706263712465585962252588945860253918838932606415384669600219550465"
-    },
-    {
-      "profile": "q6",
-      "stripes": 24,
-      "raw_bits": "119.2981489984062483513722475850731885333864035799663873766250134176975613565545001932772363384034742"
-    },
-    {
-      "profile": "q6",
-      "stripes": 32,
-      "raw_bits": "119.2021050256203005892258914433791795957808837293164575393358377150803224279109644702970217031809809"
-    },
-    {
-      "profile": "q6",
-      "stripes": 64,
-      "raw_bits": "118.8714088714792838677851600141871501449851117102768431957960248321436024501398571515260666326859990"
-    },
-    {
-      "profile": "q6",
-      "stripes": 544,
-      "raw_bits": "116.8454199604888621819738141787613344454585710681003348237836864423398773991633483155312665369190243"
-    },
-    {
-      "profile": "private",
-      "stripes": 6,
-      "raw_bits": "120.5989073670253241327958719968464031598191568960478153572615030466692540990453462959310487796255976"
-    },
-    {
-      "profile": "private",
-      "stripes": 24,
-      "raw_bits": "120.3552987892034808316635927609773828488016137558930053244727752183269694576355728439422025929773098"
-    },
-    {
-      "profile": "private",
-      "stripes": 32,
-      "raw_bits": "120.2589649699920533814850055488573890401412990346964029986204629465606976523649459654202937780025646"
-    },
-    {
-      "profile": "private",
-      "stripes": 64,
-      "raw_bits": "119.9274066457458459388057245923041585035368587763002867795530675707683088065942681964243447593891702"
-    },
-    {
-      "profile": "private",
-      "stripes": 544,
-      "raw_bits": "117.8988957531781346417196457901895136052584795814248111875965804942609103223846119615738094092667854"
     }
   ],
   "minima": {

@@ -4,9 +4,9 @@ import Tacit.NullifierTree
 /-!
 # Source-directed block arithmetic refinement
 
-Handwritten projection of `block/src/lib.rs` reviewed through
-8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45: `effects`, the five u128
-flow accumulators, pool settlement, and sorted duplicate checking.
+Handwritten projection of `block/src/lib.rs` at the commit pinned in
+`source-lock.json`: `effects`, the five u128 flow accumulators, pool
+settlement, and sorted duplicate checking.
 
 `EffectArgs` retains the exact numerical and zero/nonzero guard decisions.
 The parser, `body_hash(body_bytes(...))`, proof verification, and output/list
@@ -14,7 +14,7 @@ construction are not extracted. Their outcomes enter as explicit arguments;
 no theorem below claims execution of the whole Rust `run` was verified.
 The fields lifted from Rust u64 values must be bounded by `u64Max`; the
 arithmetic implications themselves hold over unbounded naturals. This module
-closes numerical Effects -> Flow -> round-one Block.apply, rather than assuming
+closes numerical Effects -> Flow -> `Block.apply`, rather than assuming
 `Block.Priced` for the aggregate. See `NullifierTree` for authenticated key use.
 -/
 namespace Tacit.BlockRefinement
@@ -186,7 +186,7 @@ theorem depositCost_priced (p : Block.Pool) (a : EffectArgs) (c : Nat)
   · have hp := Conformance.cost_priced p a.asset a.deposit c h
     exact ⟨hp, by simp⟩
 
-/-- Source effects' actual guards imply the formerly assumed rate premises,
+/-- Source effects' actual guards imply the rate premises of the abstract model,
 including fee-share destruction, migration payments, and retained tips. The
 deposit leg is priced by the cost the pool actually takes in. -/
 theorem effectsArithmetic_priced (p : Block.Pool) (a : EffectArgs) (e : Effects)
@@ -207,7 +207,7 @@ theorem effectsArithmetic_priced (p : Block.Pool) (a : EffectArgs) (e : Effects)
       have h := Block.addFlow_priced hc (Block.addFlow_priced hp hf)
       simpa [effectFlow, returnedEffect, Block.addFlow] using h
 
-/-! ### Deposit cost and refund (lib.rs:1124-1127, TacitBlocksV2.sol:963-972) -/
+/-! ### Deposit cost and refund (lib.rs:1124-1127, TacitBlocksV2.sol:1104-1126) -/
 
 /-- The pool takes in `cost`; the depositor is refunded the rest, so nothing
 paid is lost or created: intake + refund = paidIn. -/

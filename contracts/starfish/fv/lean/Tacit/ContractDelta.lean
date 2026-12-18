@@ -2,11 +2,12 @@ import Tacit.EntryPoints
 import Tacit.Conformance
 
 /-!
-# Round-five current-source contract deltas
+# Contract projections: deposit cost, reclaim and caps, deposit landing, bind domain
 
-Handwritten projections of `contracts/starfish/src/TacitBlocksV2.sol` at
-`8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45`: cost (820-828), reclaim/caps
-(719-745), deposit landing (956-980), and bind domain (1120-1153).
+Handwritten projections of `contracts/starfish/src/TacitBlocksV2.sol` at the
+commit pinned in `source-lock.json`: cost (`_cost`, 919-923), reclaim and caps
+(`reclaim` 816-834, `_pastCaps` 839-842, `stale` 846-850), deposit landing
+(`land` 1104-1126), and the bind domain (`commit` 1416-1419, `bind` 1432-1443).
 
 These local bridges retain the boundary between authenticated storage keys,
 mathematical arithmetic, and EVM execution. `sourceCost` uses source VALUE
@@ -59,6 +60,20 @@ theorem u64_amount_to_base_uint256_safe (amount : Nat)
 theorem sourceCost_eq_ceilDiv (p : Block.Pool) (asset shares : Nat) :
     sourceCost p asset shares = Conformance.ceilDiv
       (shares * (Conformance.rate p asset).1) (Conformance.rate p asset).2 := rfl
+
+/-- A pool no block has touched (no units, no shares) prices `shares` at exactly
+`shares`: the virtual amount is on both sides of the rate, so the rounding up
+has nothing to round. -/
+theorem sourceCost_genesis_eq_shares (asset shares : Nat) :
+    sourceCost ⟨0, 0⟩ asset shares = shares := by
+  have hv : 0 < Conformance.virtual asset := by
+    unfold Conformance.virtual
+    split <;> decide
+  have hr : Conformance.rate ⟨0, 0⟩ asset =
+      (Conformance.virtual asset, Conformance.virtual asset) := by
+    simp [Conformance.rate]
+  rw [sourceCost_eq_ceilDiv, hr]
+  exact Conformance.ceilDiv_mul_eq shares _ hv
 
 /-- Every successful bounded Rust cost equals the Solidity arithmetic result.
 The reverse direction additionally needs Rust's u128/u64 bounds. -/

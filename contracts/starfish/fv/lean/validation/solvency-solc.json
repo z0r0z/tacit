@@ -1,0 +1,63 @@
+{
+  "status": "compiled",
+  "compiler": "solc, the solidity compiler commandline interface\nVersion: 0.8.39+commit.ce47f2c8.Darwin.appleclang",
+  "source_commit": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8",
+  "contract_commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+  "solady_tag": "v0.1.26",
+  "solady_commit": "acd959aa4bd04720d640bf4e6a5c71037510cc4b",
+  "solady_used_source_sha256": {
+    "tokens/ERC20.sol": "0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d",
+    "utils/SafeTransferLib.sol": "9d3f890f184b26b67f56097085e8a3286089a1c77e390f1a5bd4498cbeb0956e"
+  },
+  "harness_sha256": "b5a440d1c858a7ece1a2b190253a88a7e5884f04d8882d4f45496386b7763225",
+  "source_sha256": "5b31bf4c558990120d06c7d1ecae8038098113ce13130a8ef9b6de113980f857",
+  "contracts": {
+    "contracts/starfish/fv/lean/symbolic/BlocksSolvency.t.sol:BlocksSolvency": {
+      "creation_bytes": 74181,
+      "runtime_bytes": 74153,
+      "creation_sha256": "f4fa9e5d42a09c27a2ee6c3bbeec9d9d4527c67318e38aba6a14d783ae15fbe6",
+      "runtime_template_sha256": "07c04df4f1efda5f91c6729f40b889f6d9f498423696c761a6d42dcc624f3e5d"
+    },
+    "contracts/starfish/src/TacitBlocksV2.sol:TacitBlocksV2": {
+      "creation_bytes": 29320,
+      "runtime_bytes": 24323,
+      "creation_sha256": "2534bd1ee640925ab587f88b78632d71aa6b67116c825788f9d79dbc49563d9c",
+      "runtime_template_sha256": "1494cc3375bf9a38e22bb75095bcbd36a7cfb09e693ce1bce84c9eaea0117b42"
+    }
+  },
+  "symbolic_execution": "NOT RUN",
+  "scope": "Compiled actual production contract and direct-call harness; exact-transfer token, accepted-proof and owner-hasher stubs; no deployed runtime, test execution or formal EVM verification claim.",
+  "specifications": [
+    "check_bind_chain_id_domain",
+    "check_cost_fit_blocks_early_reclaim",
+    "check_entries_queued_before_the_run_keep_their_lag",
+    "check_failed_withdraw_rolls_back",
+    "check_land_and_payout_keep_backing",
+    "check_land_credits_a_refused_payout_and_keeps_backing",
+    "check_max_spends_255_is_refused",
+    "check_max_spends_45_lands",
+    "check_max_spends_45_reaches_the_verifier",
+    "check_max_spends_46_is_refused_by_the_cap_alone",
+    "check_max_spends_cap_precedes_the_words",
+    "check_max_spends_over_cap_is_refused_before_any_verifier",
+    "check_open_day_after_pass_over_owes_no_read",
+    "check_over_cap_land_rolls_back_refund",
+    "check_overfunded_land_refund",
+    "check_overfunded_land_refund_is_pushed",
+    "check_pass_over_run_freezes_at_age",
+    "check_passed_over_escrow_stays_in_the_chain_and_is_not_paid",
+    "check_previous_cap_reclaim_boundary",
+    "check_reach_rule_accepts_max_forced_read",
+    "check_reach_rule_rejects_short_read",
+    "check_recent_landing_can_remain_freezable",
+    "check_recent_landing_does_not_postpone_exodus",
+    "check_stuck_chain_freezes_at_age",
+    "check_stuck_clause_opens_stuck_after_the_last_landing",
+    "check_switch_currency_backing",
+    "check_switch_refuses_pending",
+    "check_switch_tac_refused_after_freeze",
+    "check_switch_tac_refuses_a_token_that_is_not_switched_tac",
+    "check_switch_tac_succeeds_untampered_before_freeze",
+    "check_young_queue_after_skip_delays_freeze"
+  ]
+}
