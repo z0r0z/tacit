@@ -126,6 +126,7 @@ let flow = 0;   // a press owns the status line until the next one
 
 let reading = false, again = false, readAt = 0;
 let readFails = 0;
+const clearReadNote = () => { readFails = 0; $('sfc-card-note-read')?.remove(); };      // the note is about the wallet that failed to read: it goes when that wallet does
 const READ_TROUBLE = 'Having trouble reading your balance right now. Your funds are safe, and this keeps retrying.';
 async function balances() {
   const w = wallet();
@@ -645,7 +646,7 @@ function confirmSpend(info) {
     if (shown != null && BigInt(info.fee) <= shown + shown / 10n + 1n) return true;
   }
   const lines = [info.kind === 'deposit' ? `Deposit ${v(info.amount)}` : info.exit ? `Withdraw ${v(info.amount)} to Ethereum` : `Send ${v(info.amount)} privately`];
-  if (info.exit && info.exitProceeds != null) lines.push(`About ${v(BigInt(info.exitProceeds) - BigInt(info.exitProceeds) / 1000n)} lands on Ethereum, after the 0.1% exit fee.`);
+  if (info.exit && info.exitProceeds != null) lines.push(`About ${v(info.exitProceeds)} lands on Ethereum, after the 0.1% exit fee.`);      // exitProceeds is what the contract pays out, already net of that fee
   lines.push(`Fee: ${v(info.fee)}`);
   if (info.kind === 'send') lines.push(`From your private balance: about ${v(BigInt(info.amount) + BigInt(info.fee))}`);
   if (info.recipient) lines.push(`To: ${info.recipient}`);
@@ -741,7 +742,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
     if (pay) { S.payEth = pay.dataset.pay === 'eth'; paint(); }
     const gone = e.target.closest('[data-dismiss]');
-    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint(); }
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint(); }
     const pct = e.target.closest('[data-pct]');
     if (pct) usePct(Number(pct.dataset.pct));
     if (e.target.closest('#sfc-name-go')) publishName();
@@ -766,7 +767,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
     if (S.address || e.detail?.accounts) forget();
-    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint();
+    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
