@@ -9,7 +9,7 @@
 
 | Input | Revision |
 |---|---|
-| Tacit sources | [`source-lock.json`](source-lock.json) pins each file at the last public commit of `z0r0z/tacit` that changed it; the newest is [`4fbab07f3c888ea704e40b52a5b50f1b138a0cb8`](https://github.com/z0r0z/tacit/tree/4fbab07f3c888ea704e40b52a5b50f1b138a0cb8) |
+| Tacit sources | [`source-lock.json`](source-lock.json) pins each file at the last public commit of `z0r0z/tacit` that changed it; the newest is [`85d54a8471b9f87436c54aa496acd5401fc4e946`](https://github.com/z0r0z/tacit/tree/85d54a8471b9f87436c54aa496acd5401fc4e946) |
 | Ziren accounting, geometry and caps | [`9dad0989406fb25943e8ffd2945a7abc8e5b321f`](https://github.com/z0r0z/Ziren/tree/9dad0989406fb25943e8ffd2945a7abc8e5b321f) (tag `starfish-beta`) |
 | Spend dependency | Plonky3 `0d803737b681774186cd283b1fd2d8e493655c82`, locked Postcard 1.2.0 |
 | Calculator input | [Supplied gist](https://gist.github.com/z0r0z/9ae6837ddb12852e2aab9971c67fae0a), revision `b73a6c0c3d83cc3514f36de4a3c3536454eb64cf` |

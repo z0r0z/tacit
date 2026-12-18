@@ -1,7 +1,7 @@
 {
   "map_validation": "pass",
   "specification_count": 41,
-  "source_commit": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8",
+  "source_commit": "85d54a8471b9f87436c54aa496acd5401fc4e946",
   "map_sha256": "723ea2035a259a6e1b88e84f2913461aaaf2aea6a44c6a91887a61206a786185",
   "harness_sha256": {
     "symbolic/BlocksSolvency.t.sol": "b5a440d1c858a7ece1a2b190253a88a7e5884f04d8882d4f45496386b7763225",
@@ -10,13 +10,13 @@
   "compiler_evidence": [
     {
       "file": "validation/settlement-specs.json",
-      "sha256": "b903745a6d12b7175a6f100ca5a89e98c7fa90c5d3e945154e4ba5d0a20a0fab",
-      "source_commit": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8"
+      "sha256": "d263a6abec7b0f9ca5786c6a30575f5bf7aa54e084750e1ce2c532f778b7448d",
+      "source_commit": "85d54a8471b9f87436c54aa496acd5401fc4e946"
     },
     {
       "file": "validation/solvency-solc.json",
-      "sha256": "c9904e03f6dc6af79440653e5f17ab8f9119ef519db766b6c473f380f32e49d2",
-      "source_commit": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8"
+      "sha256": "30db0bbddf44d973ae78d1bc5a1cfd62120a2353822f981d60144606f8178ab2",
+      "source_commit": "85d54a8471b9f87436c54aa496acd5401fc4e946"
     }
   ],
   "no_lean_counterpart": [
