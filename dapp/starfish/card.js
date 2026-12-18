@@ -13,7 +13,7 @@ const WSTETH_COST = '20a67ade';
 const WAIT = 'blocks usually land 5 to 20 minutes apart';
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
-const S = { move: false, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false };
+const S = { move: false, gift: null, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false };
 const TOKEN_OF = 'bae667bc', BALANCE_OF = '70a08231';
 let lib = null;
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
@@ -114,10 +114,10 @@ async function resume() {
 }
 
 // The front page's TAC coins (reward-pop.js), without its points figure.
-function cheer() {
+function cheer(anchor = $('sfc-go')) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   import('/reward-pop.js?cb=88973dac').then(({ rewardPop }) => {
-    rewardPop($('sfc-go'), { pts: 1 });
+    rewardPop(anchor, { pts: 1 });
     const label = document.querySelector('body > .rpop:last-child b');
     if (label) label.style.display = 'none';
   }, () => {});
@@ -539,6 +539,40 @@ function paintMoving() {
   }, () => { moveLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
 }
 let moveAmount = '';
+
+// A private gift link (/starfish/wallet/gift-ui.js): the claimer's panel when the address bar holds a link, the sender's from the Send tab. The panel takes the
+// card's place (the form is hidden; for a claimer the tabs too), and everything it needs from the card comes through giftEnv.
+let giftLoad = null;
+// Making a gift link is open to everyone only when this is true. Until then a browser with localStorage['tacit-starfish-gift'] = '1' sees the Send tab's option,
+// for trying it first. Opening a link is never held back by it: a link works for whoever holds it.
+const GIFT_LINKS_OPEN = false;
+const giftOpen = () => { if (GIFT_LINKS_OPEN) return true; try { return localStorage.getItem('tacit-starfish-gift') === '1'; } catch { return false; } };
+const gifting = () => S.gift === 'claim' || (S.gift === 'make' && S.tab === 'send' && giftOpen());
+const giftEnv = () => ({
+  wallet, root: () => S.root, factory: { forRoot: (r) => globalThis.__tacitV2Wallet.forRoot(r) },
+  ready: async () => { warmWasm(); await load(); },
+  connect: () => go(),
+  fee: (id) => feeShown(S.fee?.assets?.find((x) => Number(x.asset) === id), 'send'),
+  balances: () => S.balances,
+  refresh: () => { fee(); balances(); },
+  lock: (on) => { S.lock = on; },
+  cheer, plain, origin: location.origin,
+  asset: S.asset.id, amount: $('sfc-amt').value.trim(),
+  leave: () => { S.gift = null; paint(); },
+  // a spent link has no business staying in the address bar
+  done: () => { try { history.replaceState(null, '', location.pathname + location.search); } catch { /* an address bar that cannot be changed keeps it */ } },
+});
+function paintGift() {
+  const on = gifting(), panel = $('sfc-gift');
+  panel.hidden = !on;
+  if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
+  $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
+  if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=04ef58b3')).then((m) => {
+    if (!gifting()) return;
+    if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
+  }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
+}
 function paint() {
   const t = S.tab;
   card.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
@@ -591,6 +625,7 @@ function paint() {
   paintCaps();
   paintPct();
   paintMoving();
+  paintGift();
 }
 // How much each pool holds against its cap, from the same public state read as the yield rows.
 function paintCaps() {
@@ -751,7 +786,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
     if (e.target.closest('#sfc-box-self') && box()?.units && !S.busy) { S.self = true; go().finally(() => { S.self = false; }); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
-    if (tab) { S.tab = tab.dataset.tab; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
+    if (tab) { S.tab = tab.dataset.tab; if (S.gift === 'make') S.gift = null; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
+    if (e.target.closest('#sfc-giftlink') && !S.lock) { S.gift = 'make'; say(''); paint(); }
     if (chip) { S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
     if (e.target.closest('#sfc-v1')) { e.preventDefault(); if (S.lock) return; S.tab = 'deposit'; S.move = true; S.asset = assetOf('tac'); say(''); paint(); }
   });
@@ -778,6 +814,15 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     moveAmount = /^\d{1,12}(\.\d{1,8})?$/.test(asked.get('amt') || '') ? asked.get('amt') : '';
   }
   if (tornadoOpen() && asked.get('move') === 'tornado') { S.move = 'tornado'; S.asset = assetOf('eth'); }
+  // a gift link: its secret is in the fragment, which a browser keeps to itself
+  const opened = () => /^#gift=/.test(location.hash);
+  if (opened()) S.gift = 'claim';
+  window.addEventListener('hashchange', () => {
+    if (!opened()) return;
+    S.gift = 'claim';
+    giftLoad?.then((m) => m.leaveGift($('sfc-gift')), () => {});   // a second link pasted into this tab opens afresh
+    paint();
+  });
   card.hidden = false;
   paint();
   if (S.move) requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));
