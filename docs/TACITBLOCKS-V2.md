@@ -524,8 +524,8 @@ accept the block's eighteen words; each leg pins one block program.
     checks, never the block's compress proof itself. Ziren's compact shrink is not zero-knowledge by itself, which is why what the
     chain checks is the shrink of a program that verified a zero-knowledge proof of the block. The recursion code is in our Ziren fork
     at the commit `pins.json` names (`ziren_zk.commit`, the tag `starfish-beta` of `github.com/z0r0z/Ziren`).
-  - **How it settles.** The entry is a streaming build (`programs/ziren-entry.sh`, `ENTRY_FLAGS`: `--two-step --dfs-merkle
-    --merge-first-step`), whose calls `IZirenStream` fixes. `begin(wire, digest, chunk)` takes the proof's packet with its WHIR-only
+  - **How it settles.** The entry is a streaming build (the generator's `--two-step --dfs-merkle --merge-first-step`, as
+    `programs/ziren-entry.sh` runs it), whose calls `IZirenStream` fixes. `begin(wire, digest, chunk)` takes the proof's packet with its WHIR-only
     values blank, runs every kernel on it and takes the first WHIR step's chunk; `step(index, state, chunk)` takes each later segment
     of the WHIR tail with the state the call before it returned (the first one sent has index 1); `verify(proofPacket, digest)` reads
     only what they recorded. A one-transaction verifier for the pinned Ziren is past the 16,777,216-gas transaction cap, so each call
