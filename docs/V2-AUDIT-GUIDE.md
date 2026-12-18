@@ -439,7 +439,8 @@ forge test --match-path '*Fork*' --fork-url https://ethereum-rpc.publicnode.com
 ```
 
 These are `DeployTacitBlocksV2Fork.t.sol` (the deploy script, run whole on a fork), `TacitV2PeripheryFork.t.sol`,
-`TacitV2CallsFork.t.sol` and `TacitV2CallsNewCoreFork.t.sol`.
+`TacitV2CallsNewCoreFork.t.sol` (the calls router against this source's `TacitBlocksV2`) and `TacitV2CallsFork.t.sol` (the same router
+against the core at the `CORE` address in that file, which is not the core of section 8).
 
 ### Rust crates
 
@@ -527,8 +528,8 @@ deployed entry (`0x1d831543...22de`). The recursion circuit's tests are in the Z
   exactly):
   - `WINDOW` 1,200 s;
   - `FORCE_DELAY` 1 h;
-  - `MIN_FORCED_LEN` 65,536 (the script accepts 32,768 to 98,304);
-  - `FORCE_FEE` 0.001 ETH (the script accepts up to 0.01 ETH);
+  - `MIN_FORCED_LEN` 65,536;
+  - `FORCE_FEE` 0.001 ETH;
   - initial-launch caps of 10 ETH, 100,000 TAC, 25,000 DAI and 10 wstETH (the ops multisig can change them, at most once an hour);
   - `TacitSeatsV2` with the house (default leader seats): 10 house seats, and the live `TacitSeats`' seat stake and slot length;
   - the ops multisig and TAC read from `contracts/deployments/1.json`.

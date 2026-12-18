@@ -185,8 +185,8 @@ The SP1 leg's code scan reads bytes and can fail closed on a verifier whose meta
   everyone at once.
 - **The page's wallet wasm (FR-8).** `dapp/starfish/wallet/tacit_wallet_v2_bg.wasm` and its glue `dapp/starfish/wallet/tacit_wallet_v2.js` are built from
   `contracts/starfish/wallet`. A wasm built on another host or path differs in bytes, so check a rebuild by its exports and by the same calls through both
-  builds, not by hash. The page calls only `exodusCommitCalls` and `exodusBindCall`; nothing in `dapp/starfish/wallet/*.js` calls `exodusExitCalls` or
-  `exodusNullifiers`, so the page's exodus stops at `bind`.
+  builds, not by hash. The page calls only `exodusCommitCalls` and `exodusBindCall`; apart from the glue that defines them, nothing under `dapp/` calls
+  `exodusExitCalls` or `exodusNullifiers`, so the page's exodus stops at `bind`.
 - **Client identity (L-3): set the proxy secret on both ends, or every page user is one client.** The node counts its per-client limits by the
   address it reads for a caller. The leader image sets `TACIT_NODE_TRUST_PROXY=1` (the node takes the entry the proxy appended to `X-Forwarded-For`),
   and every page user reaches the node through the API server (`server/v2-node.mjs`), so the node sees one address for all of them: it then allows
