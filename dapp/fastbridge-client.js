@@ -3,6 +3,7 @@ import { makeBitcoinLocker } from './fastbridge-bl.js';
 import { makeHttpCounter } from './fastbridge-http.js';
 import * as X from './adaptor-xswap.js';
 import { feeOf, noWorse, offersLineage } from './fastbridge-price.js';
+import { canonicalQuoteOutpoints } from './stuck-tac-verify.js';
 
 export { noWorse };
 import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
@@ -56,6 +57,7 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
       claimPub: strip(i.claimPub), btcAsset: strip(i.btcAsset), evmAsset: strip(i.evmAsset), minAmount: big(i.minAmount, 'minimum'), maxAmount: big(i.maxAmount, 'maximum'),
       feeBps: Number(i.feeBps) || 0, flatFee: big(i.flatFee ?? 0, 'flat fee'), csvBlocks: Number(i.csvBlocks), evmWindowSecs: Number(i.evmWindowSecs),
       available: i.available == null ? null : big(i.available, 'capacity'),
+      ...(i.stuckPolicy === true ? { stuckPolicy: true } : {}),
     };
     for (const k of ['claimPub', 'btcAsset', 'evmAsset']) if (pinned(k) && pinned(k) !== t[k]) throw new Error(`the provider's ${k === 'claimPub' ? 'key' : 'asset'} is not the one this page expects`);
     return t;
@@ -68,6 +70,15 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
     const btcValue = big(q.btcValue, 'amount'), evmAmount = big(q.evmAmount, 'payout');
     if (btcValue !== BigInt(amount)) throw new Error('the quote is for a different amount');
     if (evmAmount <= 0n || evmAmount > btcValue) throw new Error('the quote\'s payout is out of range');
+    if (opts.outpoints || /^03[0-9a-f]{64}$/.test(q.id)) {
+      if (!opts.outpoints || !/^03[0-9a-f]{64}$/.test(q.id) || !['clean', 'long', 'poolExit'].includes(q.classification)) throw new Error('the protected quote is not readable');
+      let requested, returned;
+      try { requested = canonicalQuoteOutpoints(opts.outpoints); returned = canonicalQuoteOutpoints(q.outpoints); } catch { throw new Error('the protected quote has invalid inputs'); }
+      if (JSON.stringify(requested) !== JSON.stringify(returned)) throw new Error('the protected quote names different inputs');
+      const quotedFee = big(q.fee, 'fee');
+      if (quotedFee >= btcValue || (strip(q.btcAsset) === strip(q.evmAsset) && quotedFee !== btcValue - evmAmount)) throw new Error('the protected quote fee does not match the payout');
+      q.outpoints = returned;
+    }
     const csvBlocks = Number(q.csvBlocks);
     if (!Number.isInteger(csvBlocks) || csvBlocks < policy.minCsv || csvBlocks > policy.maxCsv) throw new Error('the quote\'s timelock is out of range');
     const fee = btcValue - evmAmount;
@@ -91,6 +102,15 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
   }
 
   const outpointsOf = (ns) => new Set(ns.map((n) => `${n.txid}:${n.vout}`));
+  function pickForQuote(notes, q) {
+    if (!/^03[0-9a-f]{64}$/.test(String(q.id))) return pickNotes(notes, q.btcValue);
+    const wanted = canonicalQuoteOutpoints(q.outpoints);
+    const byId = new Map(notes.map(n => [`${strip(n.txid)}:${n.vout}`, n]));
+    const chosen = wanted.map(i => byId.get(`${i.txid}:${i.vout}`));
+    if (chosen.some(n => !n)) return null;
+    const total = chosen.reduce((s, n) => s + BigInt(n.amount), 0n);
+    return total >= BigInt(q.btcValue) ? { notes: chosen, change: total - BigInt(q.btcValue) } : null;
+  }
 
   async function freeNotes(notes) {
     const held = new Set();
@@ -103,7 +123,7 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
   // `avoid` (a Set of "txid:vout") are coins this lock must not fund itself from: by default the notes given, which carry TAC. A part of a split
   // bridge names more: every note of the key, and the fee coins the parts before it spent.
   async function cost({ quote: q, notes, avoid = null }) {
-    const pick = pickNotes(await freeNotes(notes), q.btcValue);
+    const pick = pickForQuote(await freeNotes(notes), q);
     if (!pick) return { short: false, noNotes: true };
     const take = Number(q.takeSats ?? 0);
     policy.csvBlocks = q.csvBlocks;
@@ -130,13 +150,14 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
   async function start({ quote: q, notes: all, avoid = null, reserved = false, meta = null }) {
     if (!(Number(q.validUntil) > now() + policy.quoteMarginSecs)) throw new Error('the quote expired');
     const notes = await freeNotes(all);
-    const pick = pickNotes(notes, q.btcValue);
+    const pick = pickForQuote(notes, q);
     if (!pick) throw new Error(notes.length < all.length ? 'fastbridge: this note is already part of a swap' : 'these notes do not cover the amount');
     const swapId = bytesToHex(X.swapIdOf(pick.notes[0].txid, pick.notes[0].vout));
     // One start of a note at a time across this browser's tabs: a second tab that presses the same note waits here, then finds the first one's record.
     return locked(`tacit-fast-start:${swapId}`, async () => {
       const had = await store.get(swapId);
       if (had && had.phase !== 'aborted') throw new Error('fastbridge: this note is already part of a swap');
+      if (/^03[0-9a-f]{64}$/.test(String(q.id)) && !pickForQuote(await freeNotes(all), q)) throw new Error('fastbridge: a quoted note is already part of a swap');
       if (!reserved) await reserve(q);
       policy.csvBlocks = q.csvBlocks;
       const rec = await bl.start({
@@ -230,20 +251,37 @@ export function makeFastBridgeMarket({ btc, evm, store, seed, pins = {}, policy,
     if (!clients.has(k)) clients.set(k, makeClient({ lp: counterFor(ref), btc, evm, store, seed, pins: { ...pins, claimPub: ref && ref.claimPub ? ref.claimPub : undefined }, policy, provider: ref, ...(now ? { now } : {}) }));
     return clients.get(k);
   }
-  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('the provider did not answer in time')), ms))]);
+  const withTimeout = (p, ms) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the provider did not answer in time')), ms);
+    Promise.resolve(p).then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 
   // Each quote is also checked against the provider's own terms (`aboveTerms`: it keeps more than its ad says) and against the most the holder said
   // it will pay (`maxFeeBps`, a kept want's price: `aboveWant`). Quotes are ranked by what they cost the holder: one with a take above fair or a fee
   // above its word comes after every one without, then the most paid out first.
   // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow (its `lineageBps`): only such providers are asked
-  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false } = {}) {
-    if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
+  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false, notes = null } = {}) {
+    if (lineage) providers = providers.filter((p) => p.terms?.stuckPolicy === true || offersLineage(p.terms));
     const got = await Promise.all(providers.map(async (provider) => {
       try {
-        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true } : {}), timeoutMs);
+        const client = clientFor(provider.ref);
+        let opts = lineage ? { lineage: true } : {};
+        let protectedMode = provider.terms?.stuckPolicy === true;
+        // Older board ads cannot carry the capability; ask that provider's
+        // existing info endpoint without changing the signed ad format.
+        if (!protectedMode && provider.ref?.kind === 'mailbox' && typeof client.terms === 'function') {
+          try { protectedMode = (await withTimeout(client.terms(), timeoutMs)).stuckPolicy === true; } catch { /* legacy providers keep their existing path */ }
+        }
+        if (protectedMode) {
+          if (!Array.isArray(notes)) throw new Error('protected quotes require selected notes');
+          const pick = client.pickNotes(await client.freeNotes(notes), amount);
+          if (!pick) throw new Error('these notes do not cover the amount');
+          opts = { outpoints: pick.notes.map(n => ({ txid: n.txid, vout: n.vout })) };
+        }
+        const q = await withTimeout(client.quote(amount, opts), protectedMode && timeoutMs === QUOTE_WAIT_MS ? 75000 : timeoutMs);
         let aboveTerms = false;
         // (for one asset on both sides the fee is what is not paid out; a provider that lists no terms is judged as before)
-        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
+        try { aboveTerms = !!provider.terms && !protectedMode && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
         const aboveWant = Number.isInteger(maxFeeBps) && maxFeeBps >= 0 && q.fee * 10000n > q.btcValue * BigInt(maxFeeBps);
         return { provider, quote: { ...q, aboveTerms, aboveWant } };
       } catch (error) { return { provider, error }; }
@@ -417,6 +455,7 @@ export const termsOf = (i) => ({
   feeBps: Number(i.feeBps) || 0, flatFee: BigInt(i.flatFee ?? 0), minAmount: BigInt(i.minAmount), maxAmount: BigInt(i.maxAmount),
   available: i.available == null ? null : BigInt(i.available),
   anyTac: i.anyTac === true,
+  ...(i.stuckPolicy === true ? { stuckPolicy: true } : {}),
   lineageBps: i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 && i.lineageBps <= 10000 ? i.lineageBps : null,
 });
 

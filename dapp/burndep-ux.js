@@ -363,27 +363,30 @@ export function makeBurnDepositUx(deps) {
   }
 
   const lineageKept = new Map();
-  async function lineage(notes, { onProgress = null } = {}) {
+  async function lineage(notes, { onProgress = null, forceTrace = false } = {}) {
     const out = new Map();
     let r = null;
     try { r = await reflected(); } catch { }
     for (const n of notes || []) {
-      const id = `${n.txid}:${n.vout}`, kept = lineageKept.get(recordId(n.txid, n.vout));
+      const id = `${n.txid}:${n.vout}`, kept = forceTrace ? null : lineageKept.get(recordId(n.txid, n.vout));
       if (kept) { out.set(id, kept); continue; }
       const key = outpointOf(n.txid, n.vout);
       let v;
-      if (r && r.live.has(key) && !r.liveBound.get(key)) v = { state: 'tracked' };
+      if (!forceTrace && r && r.live.has(key) && !r.liveBound.get(key)) v = { state: 'tracked' };
       else {
         try { const t = await traceNote({ txid: n.txid, vout: n.vout, assetId: tacAssetId, onProgress }); v = t.hops <= MAX_HOPS_SOURCE ? { state: 'traced', hops: t.hops } : { state: 'long', hops: t.hops, max: MAX_HOPS_SOURCE }; }
         catch (e) {
           const m = String((e && e.message) || e), through = unprovableThrough(m), at = /burndep-live-tracer: (?:input )?([0-9a-f]{64})/i.exec(m), long = /provenance exceeded (?:maxDepth \((\d+)\)|\d+ outpoints)/.exec(m);
+          // Preserve the old `through: shielded` contract; expose the actual opcode
+          // separately for consumers that need to distinguish a shield from a spend.
+          const op = through === 'shielded' && /burndep-live-tracer: [0-9a-f]{64}:\d+ carries an envelope this module does not recognize as a resolvable leaf \(opcode 0x(6[cd])\)/i.exec(m);
           v = e && e.code === 'trace_reading' ? { state: 'unread', reading: true, read: e.read, error: m }
-            : through ? { state: 'unprovable', through, ...(at ? { at: at[1].toLowerCase() } : {}) }
-            : long ? { state: 'long', hops: Number(long[1]) || null, max: MAX_HOPS_SOURCE }
+            : through ? { state: 'unprovable', through, ...(at ? { at: at[1].toLowerCase() } : {}), ...(op ? { opcode: parseInt(op[1], 16) } : {}) }
+            : long ? { state: 'long', hops: Number(long[1]) || null, max: MAX_HOPS_SOURCE, limit: long[1] ? 'depth' : 'outpoints' }
             : { state: 'unread', error: m };
         }
       }
-      if (v.state !== 'unread') lineageKept.set(recordId(n.txid, n.vout), v);
+      if (!forceTrace && v.state !== 'unread') lineageKept.set(recordId(n.txid, n.vout), v);
       out.set(id, v);
     }
     return out;

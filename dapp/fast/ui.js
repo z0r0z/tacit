@@ -159,7 +159,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
   }
 
   const byAmount = (units) => others().filter((p) => units >= p.terms.minAmount && units <= capOf(p));
-  const takersOf = (units) => (S.anyOnly === units ? byAmount(units).filter((p) => p.terms.anyTac) : byAmount(units));
+  const takersOf = (units) => (S.anyOnly === units ? byAmount(units).filter((p) => p.terms.anyTac || p.terms.stuckPolicy) : byAmount(units));
   // no one provider takes this amount whole, and the providers that take any TAC hold it between them: it can be split (and waiting is not the way)
   const splittable = (units) => { const sm = summary(); return !!(S.sess && typeof S.sess.sweepOffer === 'function' && sm && units != null && !byAmount(units).length && units <= sm.together); };
   const LEAST = 10n * ONE;
@@ -568,7 +568,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, se
       let ps = byAmount(S.want.amount).filter((p) => meetsPrice(p.terms, S.want));
       if (ps.length && S.sess && S.sess.reach) {
         const kind = await S.sess.reach(S.want.amount).catch(() => 'all');
-        if (kind === 'any') ps = ps.filter((p) => p.terms.anyTac);
+        if (kind === 'any') ps = ps.filter((p) => p.terms.anyTac || (p.terms.stuckPolicy && S.want.maxFeeBps == null));
       }
       if (!S.want || S.told || !ps.length) return;
       S.told = true;

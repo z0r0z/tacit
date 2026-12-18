@@ -12,6 +12,8 @@ import * as secp from '../node_modules/@noble/secp256k1/index.js';
 import { makeConfidentialPool } from '../dapp/confidential-pool.js';
 import { makeLiveBurnDepositTracer, traceBurnDepositProvenance, rebuiltRawTx } from '../worker/src/burndep-live-tracer.js';
 import { makeBurnDepositTracer } from '../dapp/burn-deposit-tracer.js';
+import { classifyStuckTac } from '../dapp/stuck-tac-classify.js';
+import { makeProviderLineage } from '../fastbridge-lp/lib/lineage.mjs';
 
 const FIX = JSON.parse(readFileSync(new URL('./fixtures/burndep-listing-purchase-2026-10-16.json', import.meta.url), 'utf8'));
 // fbcd761a… is a real mainnet T_BTC_SPEND (0x6d): the exit of a TAC note from the Bitcoin shielded pool at block 972,152.
@@ -90,6 +92,32 @@ test('a transfer that spends a shielded-pool exit is refused as the pool, not as
   });
 });
 
+test('provider classification consumes the actual pool-exit tracer error', async () => {
+  const EXIT = id('fbcd761a');
+  const x = tracer({ patch: { [SPLIT]: [vin(SPLIT_FUNDING, 0), vin(EXIT, 0)] } });
+  let error;
+  try { await hopOf(x, SPLIT, 3); } catch (e) { error = e; }
+  assert.ok(error);
+  const vet = makeProviderLineage({ base: 'https://worker.test', network: 'mainnet', assetId: 'aa'.repeat(32), fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({ error: 'trace failed: ' + error.message }) }) });
+  const note = { txid: SPLIT, vout: 3 };
+  const verdict = (await vet([note])).get(`${note.txid}:${note.vout}`);
+  assert.equal(verdict.opcode, 0x6d);
+  assert.equal(classifyStuckTac([verdict]), 'poolExit');
+});
+
+test('a shield opcode from the live tracer is not classified as a pool exit', async () => {
+  const EXIT = id('fbcd761a');
+  const kv = { get: async k => k === `burndepshallow:mainnet:${EXIT}` ? { v: 2, kind: 'unrecognized-envelope', opcode: '6c' } : null, put: async () => {} };
+  const x = tracer({ kv, patch: { [SPLIT]: [vin(SPLIT_FUNDING, 0), vin(EXIT, 0)] } });
+  let error;
+  try { await hopOf(x, SPLIT, 3); } catch (e) { error = e; }
+  assert.match(error.message, /opcode 0x6c/);
+  const vet = makeProviderLineage({ base: 'https://worker.test', network: 'mainnet', assetId: 'aa'.repeat(32), fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({ error: 'trace failed: ' + error.message }) }) });
+  const verdict = (await vet([{ txid: SPLIT, vout: 3 }])).get(`${SPLIT}:3`);
+  assert.equal(verdict.opcode, 0x6c);
+  assert.equal(classifyStuckTac([verdict]), 'unknown');
+});
+
 test('a hop cached before the settlement shape was tracked reads the same as a fresh one', async () => {
   // The shallow record a deployed worker holds for the purchase has no assetInputCount.
   const fresh = tracer();
@@ -121,6 +149,7 @@ const FIXTURE_API = async (path) => {
 test('a lineage of two hops traces under a limit of two, and is refused under a limit of one', async () => {
   const res = await walk(2);
   assert.equal(res.cxfers.length, 2);
+  assert.equal(classifyStuckTac([{ state: 'traced', hops: res.cxfers.length }]), 'clean');
   assert.deepEqual(res.cxfers.map((c) => c.inputSkip), [1, 1]);
   await assert.rejects(walk(1), /exceeded maxDepth \(1\)/);
 });
