@@ -461,6 +461,15 @@ test('the light over the name blinks by opacity alone, its glow a layer of its o
   assert.match(html, /\.signal \.blink, \.signal \.blink::after \{ animation: none !important; \}/);   // reduced motion: still, glow and all
 });
 
+test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  // --ink is the page's own ink, dark in the light scheme: on the always-dark strip the label was 1.1 : 1 until the pill took the strip's --fg
+  assert.match(html, /\.sfd \.pill\.pill \{ color: var\(--fg\) !important; background: color-mix\(in srgb, var\(--fg\) 8%, transparent\) !important; box-shadow: inset 0 0 0 1px var\(--line\); \}/);
+  assert.match(html, /\.sfd \.pill:focus-visible \{ outline-color: var\(--fg\); \}/);
+  assert.equal((html.match(/class="[^"]*\bsfd\b/g) || []).length, 1, 'one dark panel, so one place the rule reaches');
+  assert.match(html, /@media \(max-width: 560px\) \{\s*\.top \{ flex-wrap: wrap;[^}]*\}\s*\.nets \{ flex-wrap: wrap;[^}]*\}\s*\.nets > \* \{ white-space: nowrap; \}\s*\}/);
+});
+
 test('the wallet reads the chain\'s block records through the private route, on a route of its own, and never straight from a public node', () => {
   for (const f of ['card.js', 'wallet/page.js']) {
     const src = readFileSync(new URL('../dapp/starfish/' + f, import.meta.url), 'utf8');
