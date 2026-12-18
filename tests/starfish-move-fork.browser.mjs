@@ -2,7 +2,10 @@
 // TAC from Tacit V1 into Starfish beta, end to end on an anvil fork of mainnet: the real pages and wasm wallet in headless Chrome, the real relay
 // (server/starfish-move.mjs), and the live TacitV2Boxes, TacitBlocksV2, TAC and Tacit chain contracts. The V1 payout itself is played by the Tacit
 // chain's address (a transfer to the box, and a credit in `owed`); the Starfish node is answered here and nothing is posted to it.
+// Section 6 moves TAC from the V1 DeFi pool instead: the pool is TAC's mint authority (its TAC asset is pool-minted), so its payout to a plain
+// address is `TAC.mint(box, amount)` sent by the pool, which is what is played.
 //   FORK_RPC=https://eth.drpc.org SHOTS=/some/dir node tests/starfish-move-fork.browser.mjs
+//   ONLY=pool node tests/starfish-move-fork.browser.mjs        (just section 6: a shorter run)
 // Needs anvil and cast (Foundry), Google Chrome and playwright-core (PLAYWRIGHT=path, default /Users/z/zFi/node_modules/playwright-core).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -11,12 +14,15 @@ import http from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
+import { parseSendLink } from '../dapp/confidential-send-link.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const PORT = 31000 + Math.floor(Math.random() * 900), ANVIL = PORT + 1000, SHOTS = process.env.SHOTS || null;
 const CHAIN = '0x000000000000001a8f86d612db457d7c0252a282', BOXES = '0x0000000000004a589ba6e2eda4b4f4909bba600c';
 const TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', LIVE = '0x00000000000a9147ffd8d41d152d730ca5f84e6c';
+const POOL = '0x000000000ed1eabd231be41d93b719056f7febfc';   // the V1 DeFi pool: TAC's mint authority
+const ONLY = process.env.ONLY || '';
 // anvil's published development keys
 const USER_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', USER = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const RELAY_KEY = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
@@ -54,6 +60,18 @@ async function v1Credits(box, tac) {
     await rpc('anvil_setStorageAt', [LIVE, key, was]);
   }
   throw new Error('owed(address) slot not found');
+}
+
+// A V1 pool payout of cTAC to a plain address: the pool mints the TAC to it (ReflectionLib.payout, for a pool-minted asset). Played as that
+// mint, sent by the pool. Only the pool may mint TAC, which is checked first: a stranger's mint reverts, the pool's goes through.
+async function poolPays(box, tac) {
+  const mint = '0x40c10f19' + word(box) + word(tac);
+  await assert.rejects(rpc('eth_call', [{ from: '0x' + '11'.repeat(20), to: TAC, data: mint }, 'latest']), (e) => e.revert === true, 'only the pool can mint TAC');
+  await rpc('eth_call', [{ from: POOL, to: TAC, data: mint }, 'latest']);
+  await rpc('anvil_setBalance', [POOL, '0xde0b6b3a7640000']);
+  const was = await tacOf(box);
+  await send(POOL, TAC, mint);
+  assert.equal(await tacOf(box), was + tac);
 }
 
 let relay = null;
@@ -135,12 +153,13 @@ async function open(ctx, path) {
 }
 const shot = async (page, sel, name) => { if (SHOTS) await page.locator(sel).screenshot({ path: join(SHOTS, `${name}.png`) }); };
 const noOverflow = async (page, what) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), `${what}: horizontal overflow`);
-const boxOfLink = async (page) => {
+const boxOfLink = async (page, src = 'chain') => {
   const a = page.locator('.sfm a.sfm-btn[href]');
   await a.waitFor({ timeout: 90_000 });
-  const m = /^\/tac\/#to=(0x[0-9a-f]{40})&amt=([0-9.]+)$/.exec(await a.getAttribute('href'));
-  assert.ok(m, 'the link opens the V1 send with the box and the amount');
-  return { box: m[1], amount: m[2] };
+  const href = await a.getAttribute('href');
+  const m = (src === 'pool' ? /^\/#tab=csend&to=(0x[0-9a-f]{40})&asset=cTAC&amt=([0-9.]+)$/ : /^\/tac\/#to=(0x[0-9a-f]{40})&amt=([0-9.]+)$/).exec(href);
+  assert.ok(m, `the link opens the ${src === 'pool' ? 'V1 DeFi pool Send tab' : 'V1 send'} with the box and the amount: ${href}`);
+  return { box: m[1], amount: m[2], href };
 };
 async function completed(box, after, timeout = 240_000) {
   const until = Date.now() + timeout;
@@ -165,136 +184,198 @@ try {
   const userNonce = BigInt(await rpc('eth_getTransactionCount', [USER, 'latest']));
   browser = await chromium.launch({ channel: 'chrome' });
 
-  // 0. without the flag nothing is offered
-  let ctx = await context({ flag: false });
-  let page = await open(ctx, '/starfish/?move=tac');
-  await page.waitForSelector('#sf-card:not([hidden])');
-  await pause(1500);
-  assert.equal(await page.locator('#sfc-move').isVisible(), false);
-  assert.equal(await page.locator('[data-asset="tac-v1"]').evaluate((e) => e.hidden), true);
-  ok('without the flag the option and the deep link show nothing');
-  await ctx.close();
+  let ctx, page;
+  if (!ONLY) {
+    // 0. without the flag nothing is offered
+    ctx = await context({ flag: false });
+    page = await open(ctx, '/starfish/?move=tac');
+    await page.waitForSelector('#sf-card:not([hidden])');
+    await pause(1500);
+    assert.equal(await page.locator('#sfc-move').isVisible(), false);
+    assert.equal(await page.locator('[data-asset="tac-v1"]').evaluate((e) => e.hidden), true);
+    ok('without the flag the option and the deep link show nothing');
+    await ctx.close();
 
-  // 1. the /starfish/ card: pick the option, confirm an amount, V1 pays the box, the relay completes it
-  ctx = await context();
-  page = await open(ctx, '/starfish/');
-  await page.waitForSelector('#sf-card:not([hidden])');
-  await page.click('#sfc-coin');
-  await page.click('[data-asset="tac-v1"]');
-  await page.click('.sfm button.sfm-go');   // connect and sign
-  await page.fill('.sfm input[name="amount"]', '500', { timeout: 120_000 });
-  await shot(page, '#sf-card', 'desktop-1-amount');
-  await noOverflow(page, 'desktop amount');
-  await page.click('.sfm button.sfm-go');
-  const one = await boxOfLink(page);
-  assert.match(page.lastDialog, /Move 500 TAC to Starfish[\s\S]*Relay: about[\s\S]*No ETH needed/);
-  assert.equal(one.amount, '500');
-  assert.equal(await tacOf(one.box), 0n);
-  await shot(page, '#sf-card', 'desktop-2-waiting');
-  ok(`a move is confirmed and waits for TAC at ${one.box}`);
-  let from = await head();
-  const relayTac = await tacOf(relay.relay);
-  await v1Pays(one.box, 500n * E18);
-  let done = await completed(one.box, from);
-  assert.equal(done.tx.from.toLowerCase(), relay.relay);
-  assert.equal(done.tx.to.toLowerCase(), BOXES);
-  assert.ok(!done.tx.input.toLowerCase().includes(USER.slice(2)), 'the connected address is nowhere in the call');
-  const tip = await tacOf(relay.relay) - relayTac;
-  assert.ok(tip > 0n);
-  assert.equal(done.amount * 10n ** 10n + tip + await tacOf(one.box), 500n * E18);
-  assert.ok(await tacOf(one.box) < 10n ** 10n);
-  assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce);
-  const rc = await rpc('eth_getTransactionReceipt', [done.tx.hash]);
-  ok(`the relay completed it on the live contracts: ${Number(done.amount) / 1e8} TAC deposited, ${Number(tip / 10n ** 14n) / 1e4} TAC tip, ${BigInt(rc.gasUsed)} gas, refund is the box`);
-  assert.equal(nodePosts.filter((p) => p === '/spend').length, 1);
-  await page.locator('.sfm', { hasText: 'A Starfish block takes it in' }).waitFor({ timeout: 90_000 }).catch(async (e) => { console.log('card says:', await page.locator('#sfc-move').innerText()); throw e; });
-  await shot(page, '#sf-card', 'desktop-3-taken');
-  ok('the page shows the deposit waiting for its block, and the user sent no transaction');
-  assert.deepEqual(page.errors, []);
+    // 1. the /starfish/ card: pick the option, confirm an amount, V1 pays the box, the relay completes it
+    ctx = await context();
+    page = await open(ctx, '/starfish/');
+    await page.waitForSelector('#sf-card:not([hidden])');
+    await page.click('#sfc-coin');
+    await page.click('[data-asset="tac-v1"]');
+    await page.click('.sfm button.sfm-go');   // connect and sign
+    await page.fill('.sfm input[name="amount"]', '500', { timeout: 120_000 });
+    await shot(page, '#sf-card', 'desktop-1-amount');
+    await noOverflow(page, 'desktop amount');
+    await page.click('.sfm button.sfm-go');
+    const one = await boxOfLink(page);
+    assert.match(page.lastDialog, /Move 500 TAC to Starfish[\s\S]*Relay: about[\s\S]*No ETH needed/);
+    assert.equal(one.amount, '500');
+    assert.equal(await tacOf(one.box), 0n);
+    await shot(page, '#sf-card', 'desktop-2-waiting');
+    ok(`a move is confirmed and waits for TAC at ${one.box}`);
+    let from = await head();
+    const relayTac = await tacOf(relay.relay);
+    await v1Pays(one.box, 500n * E18);
+    let done = await completed(one.box, from);
+    assert.equal(done.tx.from.toLowerCase(), relay.relay);
+    assert.equal(done.tx.to.toLowerCase(), BOXES);
+    assert.ok(!done.tx.input.toLowerCase().includes(USER.slice(2)), 'the connected address is nowhere in the call');
+    const tip = await tacOf(relay.relay) - relayTac;
+    assert.ok(tip > 0n);
+    assert.equal(done.amount * 10n ** 10n + tip + await tacOf(one.box), 500n * E18);
+    assert.ok(await tacOf(one.box) < 10n ** 10n);
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), userNonce);
+    const rc = await rpc('eth_getTransactionReceipt', [done.tx.hash]);
+    ok(`the relay completed it on the live contracts: ${Number(done.amount) / 1e8} TAC deposited, ${Number(tip / 10n ** 14n) / 1e4} TAC tip, ${BigInt(rc.gasUsed)} gas, refund is the box`);
+    assert.equal(nodePosts.filter((p) => p === '/spend').length, 1);
+    await page.locator('.sfm', { hasText: 'A Starfish block takes it in' }).waitFor({ timeout: 90_000 }).catch(async (e) => { console.log('card says:', await page.locator('#sfc-move').innerText()); throw e; });
+    await shot(page, '#sf-card', 'desktop-3-taken');
+    ok('the page shows the deposit waiting for its block, and the user sent no transaction');
+    assert.deepEqual(page.errors, []);
 
-  // 2. a closed tab: confirm, close, V1 pays while it is closed, reopen
-  await page.fill('.sfm input[name="amount"]', '320');
-  await page.click('.sfm button.sfm-go');
-  const two = await boxOfLink(page);
-  assert.notEqual(two.box, one.box);
-  await page.close();
-  from = await head();
-  await v1Credits(two.box, 320n * E18);   // this one as a credit the Tacit chain owes the box
-  await pause(2500);
-  assert.equal(await tacOf(two.box), 0n);
-  page = await open(ctx, '/starfish/?move=tac');
-  done = await completed(two.box, from);
-  assert.equal(done.tx.from.toLowerCase(), relay.relay);
-  ok('after a closed tab the move resumes by itself, on a fresh box, collecting what V1 owed it');
+    // 2. a closed tab: confirm, close, V1 pays while it is closed, reopen
+    await page.fill('.sfm input[name="amount"]', '320');
+    await page.click('.sfm button.sfm-go');
+    const two = await boxOfLink(page);
+    assert.notEqual(two.box, one.box);
+    await page.close();
+    from = await head();
+    await v1Credits(two.box, 320n * E18);   // this one as a credit the Tacit chain owes the box
+    await pause(2500);
+    assert.equal(await tacOf(two.box), 0n);
+    page = await open(ctx, '/starfish/?move=tac');
+    done = await completed(two.box, from);
+    assert.equal(done.tx.from.toLowerCase(), relay.relay);
+    ok('after a closed tab the move resumes by itself, on a fresh box, collecting what V1 owed it');
 
-  // 3. the V1 balance's link lands on the move
-  assert.equal(await page.locator('#sfc-move').isVisible(), true);
-  ok('the deep link opens the move in the card');
-  await ctx.close();
+    // 3. the V1 balance's link lands on the move
+    assert.equal(await page.locator('#sfc-move').isVisible(), true);
+    ok('the deep link opens the move in the card');
+    await ctx.close();
 
-  // 4. storage cleared: the keys alone find a funded box that was never completed, and its owner takes the TAC out
-  ctx = await context({ phone: true });
-  page = await open(ctx, '/starfish/?move=tac');
-  await page.click('.sfm button.sfm-go');
-  await page.fill('.sfm input[name="amount"]', '41', { timeout: 120_000 });
-  await noOverflow(page, 'mobile amount');
-  await shot(page, '#sf-card', 'mobile-1-amount');
-  await page.click('.sfm button.sfm-go');
-  const three = await boxOfLink(page);
-  assert.ok(![one.box, two.box].includes(three.box), 'a box already used is not handed out again after storage is gone');
-  await noOverflow(page, 'mobile waiting');
-  await shot(page, '#sf-card', 'mobile-2-waiting');
-  ok('with storage cleared a new move still takes a box never used');
-  await ctx.close();
-  await v1Pays(three.box, 41n * E18);
-  ctx = await context({ phone: true });
-  page = await open(ctx, '/starfish/wallet/');
-  await page.click('#move-flow button.sfm-go');
-  await page.locator('.sfm', { hasText: '41 TAC arrived' }).waitFor({ timeout: 120_000 });
-  assert.equal(relayPosts.length, 2, 'a box found by keys alone is not completed without a press');
-  await noOverflow(page, 'mobile arrived');
-  await shot(page, '#move', 'mobile-3-arrived');
-  ok('/starfish/wallet/ on a fresh browser finds the funded box from the keys alone');
-  await page.click('.sfm details summary');
-  await page.fill('.sfm details input', OUT);
-  await page.click('.sfm details button');
-  for (let i = 0; i < 60 && await tacOf(OUT) === 0n; i++) await pause(1000);
-  assert.equal(await tacOf(OUT), 41n * E18);
-  ok('a box with TAC and no completion is reclaimed to a typed address, all of it');
-  await ctx.close();
+    // 4. storage cleared: the keys alone find a funded box that was never completed, and its owner takes the TAC out
+    ctx = await context({ phone: true });
+    page = await open(ctx, '/starfish/?move=tac');
+    await page.click('.sfm button.sfm-go');
+    await page.fill('.sfm input[name="amount"]', '41', { timeout: 120_000 });
+    await noOverflow(page, 'mobile amount');
+    await shot(page, '#sf-card', 'mobile-1-amount');
+    await page.click('.sfm button.sfm-go');
+    const three = await boxOfLink(page);
+    assert.ok(![one.box, two.box].includes(three.box), 'a box already used is not handed out again after storage is gone');
+    await noOverflow(page, 'mobile waiting');
+    await shot(page, '#sf-card', 'mobile-2-waiting');
+    ok('with storage cleared a new move still takes a box never used');
+    await ctx.close();
+    await v1Pays(three.box, 41n * E18);
+    ctx = await context({ phone: true });
+    page = await open(ctx, '/starfish/wallet/');
+    await page.click('#move-flow button.sfm-go');
+    await page.locator('.sfm', { hasText: '41 TAC arrived' }).waitFor({ timeout: 120_000 });
+    assert.equal(relayPosts.length, 2, 'a box found by keys alone is not completed without a press');
+    await noOverflow(page, 'mobile arrived');
+    await shot(page, '#move', 'mobile-3-arrived');
+    ok('/starfish/wallet/ on a fresh browser finds the funded box from the keys alone');
+    await page.click('.sfm details summary');
+    await page.fill('.sfm details input', OUT);
+    await page.click('.sfm details button');
+    for (let i = 0; i < 60 && await tacOf(OUT) === 0n; i++) await pause(1000);
+    assert.equal(await tacOf(OUT), 41n * E18);
+    ok('a box with TAC and no completion is reclaimed to a typed address, all of it');
+    await ctx.close();
 
-  // 5. a deposit no block takes in: after seven days it comes back to its box, and from there out
-  await rpc('evm_increaseTime', [7 * 86400 + 60]);
-  await rpc('evm_mine');
-  ctx = await context();
-  // the page's clock goes with the fork's: what it signs is good for half an hour from now
-  await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, (7 * 86400 + 60) * 1000);
-  page = await open(ctx, '/starfish/wallet/');
-  await page.click('#move-flow button.sfm-go');
-  const back = page.locator('.sfm button', { hasText: 'Bring it back to my box' });
-  await back.first().waitFor({ timeout: 120_000 });
-  assert.equal(await back.count(), 2);
-  await shot(page, '#move', 'desktop-4-bring-back');
-  ok('both deposits no block took in are found from the keys alone and offered back');
-  const before = [await tacOf(one.box), await tacOf(two.box)];
-  await back.first().click();
-  let got = null;
-  for (let i = 0; i < 90 && !got; i++) {
-    const now = [await tacOf(one.box), await tacOf(two.box)];
-    if (now[0] > before[0] + 100n * E18) got = one.box; else if (now[1] > before[1] + 100n * E18) got = two.box; else await pause(1000);
+    // 5. a deposit no block takes in: after seven days it comes back to its box, and from there out
+    await rpc('evm_increaseTime', [7 * 86400 + 60]);
+    await rpc('evm_mine');
+    ctx = await context();
+    // the page's clock goes with the fork's: what it signs is good for half an hour from now
+    await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, (7 * 86400 + 60) * 1000);
+    page = await open(ctx, '/starfish/wallet/');
+    await page.click('#move-flow button.sfm-go');
+    const back = page.locator('.sfm button', { hasText: 'Bring it back to my box' });
+    await back.first().waitFor({ timeout: 120_000 });
+    assert.equal(await back.count(), 2);
+    await shot(page, '#move', 'desktop-4-bring-back');
+    ok('both deposits no block took in are found from the keys alone and offered back');
+    const before = [await tacOf(one.box), await tacOf(two.box)];
+    await back.first().click();
+    let got = null;
+    for (let i = 0; i < 90 && !got; i++) {
+      const now = [await tacOf(one.box), await tacOf(two.box)];
+      if (now[0] > before[0] + 100n * E18) got = one.box; else if (now[1] > before[1] + 100n * E18) got = two.box; else await pause(1000);
+    }
+    assert.ok(got, 'the refund arrived in the box it was made from');
+    ok(`the deposit came back to its own box ${got}`);
+    await page.locator('.sfm', { hasText: 'TAC arrived' }).waitFor({ timeout: 120_000 });
+    const had = await tacOf(OUT), held = await tacOf(got);
+    await page.click('.sfm details summary');
+    await page.fill('.sfm details input', OUT);
+    await page.click('.sfm details button');
+    for (let i = 0; i < 60 && await tacOf(OUT) === had; i++) await pause(1000);
+    assert.equal(await tacOf(OUT), had + held);
+    ok('and from the box it goes out to a typed address');
+    assert.deepEqual(page.errors, []);
+    await ctx.close();
+
   }
-  assert.ok(got, 'the refund arrived in the box it was made from');
-  ok(`the deposit came back to its own box ${got}`);
-  await page.locator('.sfm', { hasText: 'TAC arrived' }).waitFor({ timeout: 120_000 });
-  const had = await tacOf(OUT), held = await tacOf(got);
-  await page.click('.sfm details summary');
-  await page.fill('.sfm details input', OUT);
-  await page.click('.sfm details button');
-  for (let i = 0; i < 60 && await tacOf(OUT) === had; i++) await pause(1000);
-  assert.equal(await tacOf(OUT), had + held);
-  ok('and from the box it goes out to a typed address');
-  assert.deepEqual(page.errors, []);
-  await ctx.close();
+
+  // 6. the same move paid from the V1 DeFi pool instead of the Tacit wallet. The pool's TAC asset is pool-minted (read from the live pool), so
+  // its payout to the box is TAC.mint(box, amount) sent by the pool: nothing leaves the pool's balance, and the box sees plain TAC arrive.
+  {
+    const nonce = BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), spends = nodePosts.filter((p) => p === '/spend').length;
+    ctx = await context();
+    // the fork's clock went on in section 5, and what the page signs must be good for the fork's now
+    if (!ONLY) await ctx.addInitScript((ms) => { const real = Date.now.bind(Date); Date.now = () => real() + ms; }, (7 * 86400 + 60) * 1000);
+    page = await open(ctx, '/starfish/');
+    await page.waitForSelector('#sf-card:not([hidden])');
+    await page.click('#sfc-coin');
+    await page.click('[data-asset="tac-v1"]');
+    await page.click('.sfm button.sfm-go');   // connect and sign
+    await page.fill('.sfm input[name="amount"]', '200', { timeout: 120_000 });
+    // two places to move from, the Tacit wallet the default; choosing the pool changes what is asked and what is said, not the amount typed
+    assert.deepEqual(await page.locator('.sfm-src button[role="radio"]').allInnerTexts(), ['Tacit wallet', 'V1 DeFi pool']);
+    assert.equal(await page.locator('.sfm-src button[aria-checked="true"]').innerText(), 'Tacit wallet');
+    assert.doesNotMatch(await page.locator('.sfm-costs').innerText(), /V1 pool takes its own/);
+    await page.locator('.sfm-src button', { hasText: 'V1 DeFi pool' }).click();
+    assert.equal(await page.locator('.sfm-src button[aria-checked="true"]').innerText(), 'V1 DeFi pool');
+    assert.match(await page.locator('.sfm-costs').innerText(), /The V1 pool takes its own small relay fee on top, from your pool balance/);
+    assert.equal(await page.locator('.sfm input[name="amount"]').inputValue(), '200');
+    await shot(page, '#sf-card', 'desktop-5-pool-amount');
+    await noOverflow(page, 'pool amount');
+    await page.click('.sfm button.sfm-go');
+    const pool = await boxOfLink(page, 'pool');
+    if (page.lastDialog) assert.match(page.lastDialog, /Move 200 TAC to Starfish[\s\S]*Next, pay it from the V1 DeFi pool\. No ETH needed/);
+    assert.equal(pool.amount, '200');
+    assert.deepEqual(parseSendLink(new URL(pool.href, BASE).hash), { to: pool.box, asset: 'cTAC', amt: '200' }, 'the pool\'s Send tab reads what the move built');
+    assert.equal(await tacOf(pool.box), 0n);
+    const tile = await page.locator('.sfm').innerText();
+    assert.match(tile, /Pay from the V1 DeFi pool/);
+    assert.match(tile, /Ethereum shows this box and the amount, not who paid/);
+    assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('tacit-starfish-move-v1:')).map(([, v]) => JSON.parse(v).src)), ['pool']);
+    await shot(page, '#sf-card', 'desktop-6-pool-waiting');
+    ok(`a pool move is confirmed and waits for TAC at ${pool.box}; its link opens the pool's Send tab with the box and 200 filled in`);
+    // the page closed and opened again finds the same move, still a pool one
+    await page.close();
+    page = await open(ctx, '/starfish/?move=tac');
+    assert.deepEqual(await boxOfLink(page, 'pool'), pool);
+    ok('reopened, the move is still the pool one, with the same box');
+    const from = await head(), relayTac = await tacOf(relay.relay);
+    await poolPays(pool.box, 200n * E18);
+    const done = await completed(pool.box, from).catch(async (e) => { console.log('not completed. relay posts:', relayPosts, '| box TAC:', await tacOf(pool.box), '| card says:', await page.locator('#sfc-move').innerText().catch(() => '(none)')); throw e; });
+    assert.equal(done.tx.from.toLowerCase(), relay.relay);
+    assert.equal(done.tx.to.toLowerCase(), BOXES);
+    assert.ok(!done.tx.input.toLowerCase().includes(USER.slice(2)), 'the connected address is nowhere in the call');
+    const tip = await tacOf(relay.relay) - relayTac;
+    assert.ok(tip > 0n);
+    assert.equal(done.amount * 10n ** 10n + tip + await tacOf(pool.box), 200n * E18);
+    assert.equal(BigInt(await rpc('eth_getTransactionCount', [USER, 'latest'])), nonce, 'the user sent no transaction');
+    assert.equal(nodePosts.filter((p) => p === '/spend').length, spends + 1);
+    await page.locator('.sfm', { hasText: 'A Starfish block takes it in' }).waitFor({ timeout: 90_000 }).catch(async (e) => { console.log('card says:', await page.locator('#sfc-move').innerText()); throw e; });
+    await shot(page, '#sf-card', 'desktop-7-pool-taken');
+    ok(`TAC the pool minted to the box was completed by the relay on the live contracts: ${Number(done.amount) / 1e8} TAC deposited, ${Number(tip / 10n ** 14n) / 1e4} TAC tip, and the user sent no transaction`);
+    assert.deepEqual(page.errors, []);
+    await ctx.close();
+  }
 
   console.log(`all passed. Starfish node POSTs answered locally: ${nodePosts.length}; none left this machine.`);
 } finally {
