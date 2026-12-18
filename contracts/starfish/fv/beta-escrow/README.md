@@ -34,9 +34,11 @@ It is constant only when isolating these fee effects.
 | 1166–1185, 1215–1229 | Split the queue into skipped, taken and remaining entries. The taken sum leaves escrow exactly once. A successful push reduces cash. Otherwise the same amount becomes credit. |
 | 1373–1379 | The ETH exodus allocation is capped by both pool worth and cash after reserves. Even skipped fees stay outside it. |
 | 1016–1026 | After freeze a positive fee at a waiting index becomes credit. Clearing its slot leaves the other offsets intact. |
-| 1309–1317 | A successful withdrawal decreases cash and credit equally. |
+| 1310–1318 | A successful withdrawal decreases cash and credit equally. |
 
-`refund_guard` shows that a reimbursement requires a positive slot.
+The reimbursement step assumes the chain is frozen and the selected waiting
+slot has a positive fee, matching the Solidity guards. Under those assumptions,
+`refund_guard` identifies the refundable offset in the waiting list.
 `no_second_refund` proves that the same offset cannot qualify again, even
 after intervening refunds and withdrawals. Once frozen the head stays fixed.
 `exodus_reserve` evaluates the allocation formula on a snapshot. It does
