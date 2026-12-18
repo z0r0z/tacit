@@ -15,7 +15,7 @@ to. Everything here is a leader setting on the Render service, changed without a
 | `PRICE_TAC` | **the market rate** (TAC per ETH), set at deploy and again after a move of about 20% | The price TAC tips are counted at |
 | `TAC_TIP_DISCOUNT_BPS` | `5000` | TAC tips are kept, never sold: a spend tipping in TAC is asked half the market amount (and its floor is half), so TAC is the cheapest way to use v2 and every TAC tip stays with the protocol. The leader still counts a TAC tip at the market price, so a block of discounted TAC tips is judged on half of what its ETH equivalent pays and the rest draws the daily subsidy budget: the discount is the leader's gift, and it is metered. (Earlier the discount was `PRICE_TAC` at half the market rate, which the block-pays check counted as full value: a hidden loss of about 1 USD a full all-TAC block at 0.1 gwei, 12 USD at 1.1 gwei)|
 | `FEE_BATCH` | `16` (default) | The tip assumes a full block; the leader carries the difference while blocks are emptier |
-| `FEE_BLOCK_GAS` | default (20.4M under `ZIREN_LAND`) | The measured cost of a block on the streaming Ziren path: 19,951,281 gas for the three settlement transactions (`begin` 11,641,140, `step0` 2,960,100, `step1` 5,350,041; Q6 with 30-round Poseidon2, `docs/V2-AUDIT-GUIDE.md` and `docs/V2-README.md`) plus 403,218 for `land` (`contracts/starfish/e2e/README.md`) = 20,354,499, on a local Osaka node that enforces the 16,777,216-gas transaction cap. The earlier 19.85M came from the older 19,441,127 settlement figure |
+| `FEE_BLOCK_GAS` | default (`starfish-leader/fees.mjs`: 20.4M under `ZIREN_LAND`, 32.5M with `ZIREN_PROOF=zk`) | What a block costs to land. Measured on mainnet (height 141, `contracts/starfish/e2e/README.md`): `begin` 12,798,521, `step` 5,134,250 and `land` 471,062 gas = 18,403,833 |
 
 ## Batching
 
@@ -69,4 +69,4 @@ With `MIN_TIP_BPS` the floor is a function of the base fee, so it follows the ga
 ## Before launch
 
 - The first block must land within 30 days of deployment, or one junk entry lets anyone freeze the chain.
-- Pilot caps: 10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH.
+- Starting caps: 10 ETH, 100,000 TAC, 25,000 DAI, 10 wstETH.
