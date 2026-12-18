@@ -82,6 +82,17 @@ await check('auto never asks about a high tip either, and the relay road marks i
   assert.deepEqual(stages, [true]);
 });
 
+await check('a token box is completed under its own asset id, with its own name in what it says', async () => {
+  const r = rig();
+  await completeEthBox(base(r, { asset: 3, sym: 'DAI', quote: up(E18 / 100n) }));
+  assert.equal(r.sent[0].asset, 3);
+  assert.equal(r.sent[0].o.refund, box);
+  await assert.rejects(completeEthBox(base(r, { asset: 4, sym: 'wstETH', quote: up(2n * E18) })), /wstETH/);
+  const d = rig();
+  await assert.rejects(completeEthBox(base(d, { asset: 3, sym: 'DAI', quote: down })), /DAI/);
+  assert.match(d.asked[0], /address shows/);
+});
+
 await check('no room in Starfish: nothing is signed, on either road', async () => {
   const r = rig();
   await assert.rejects(completeEthBox(base(r, { quote: up(E18 / 100n), room: E18 / 2n })), /room/);
