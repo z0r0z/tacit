@@ -299,6 +299,10 @@ contract BoxHandler is Test, Broken {
             ++completes;
             usedM[owner(m.o)][m.did] = true;
             if (!boxes.used(owner(m.o), m.did)) _break("C9", "a completed deposit is not marked completed");
+            // the id is of this asset's deposit of this spend: no other asset's deposit of the same spend has it
+            for (uint256 k = 1; k < 4; ++k) {
+                if (boxes.depositId(bytes32((asset + k) % 4 + 1), m.body) == m.did) _break("C9", "two assets' deposits of one spend share a deposit id");
+            }
             if (_deadEnd(m.refund) || _deadEnd(m.tipTo)) _break("C9", "a completion paid or refunded a dead end");
             (address r,,) = chain.pending(chain.depositKey(bytes32(asset + 1), m.amount, m.amount, m.body, m.refund));
             if (r != m.refund) _break("C9", "the completion made a deposit other than the one signed");
@@ -615,7 +619,7 @@ contract ZapHandler is Test, Signatures, Broken {
         _books();
     }
 
-    function time() internal view returns (uint256) {
+    function time() internal pure returns (uint256) {
         return 1_800_000_000;
     }
 }

@@ -130,6 +130,8 @@ contract AdvHandler is Test {
     uint256 public escapes;
     uint256 public capChecks;
     uint256 public livenessChecks;
+    uint256 public openDayChecks;
+    uint256 public backlogChecks;
     mapping(bytes4 => uint256) public landFails;
     bytes4[] public failKinds;
 
@@ -303,12 +305,23 @@ contract AdvHandler is Test {
         address actor = actors[who % 4];
         address refund = refundKind % 7 == 0 ? address(re) : refundKind % 7 == 1 ? deadEnds()[(refundKind / 7) % 6] : actors[refundKind % 4];
         amount = bound(amount, 1, 1e9);
+        // one time in nine, a deposit still pending is made again (its record and refund address): refused, whoever pays and at any rate
+        Dep memory again;
+        if (refundKind % 9 == 4 && deps.length > 0) again = deps[(refundKind / 9) % deps.length];
+        bool repeat = again.live;
+        if (repeat) {
+            a = uint256(again.asset) - 1;
+            amount = again.amount;
+            refund = again.refund;
+            if (a == 1 && switched) return;
+        }
         (uint64 p, uint64 s) = chain.pools(bytes32(a + 1));
         uint256 most = amount * (uint256(s) + _virtual(a)) / (uint256(p) + _virtual(a));
         uint256 shares = most - (most > 0 ? shareSlack % (most > 3 ? 3 : most) : 0);
         if (shareSlack % 13 == 0) shares = most + 1; // stale
         if (shares == 0) shares = 1;
         bytes32 body = keccak256(abi.encode("d", counter++)) & ~BODY_TOP_BITS;
+        if (repeat) (shares, body) = (again.shares, again.body);
         uint256 base = amount * UNIT;
         // the token's address is read from the chain (an external call that would take a prank meant for the approval)
         address tk = token(a);
@@ -318,9 +331,10 @@ contract AdvHandler is Test {
             vm.prank(actor);
             FVToken(tk).approve(address(chain), base);
         }
-        // a deposit goes through unless the chain is frozen or retired, the refund address is a dead end, the shares are stale at the
-        // rate the last block left (or past u64), or the pool (with the deposits pending) would pass u64 or the cap
-        bool expectOk = !everFrozen && gSuccessor == address(0) && !_isDead(refund) && shares <= U64
+        // a deposit goes through unless the chain is frozen or retired, a deposit of the same record and refund address is pending, the
+        // refund address is a dead end, the shares are stale at the rate the last block left (or past u64), or the pool (with the
+        // deposits pending) would pass u64 or the cap
+        bool expectOk = !everFrozen && gSuccessor == address(0) && !repeat && !_isDead(refund) && shares <= U64
             && amount * (uint256(s) + _virtual(a)) >= shares * (uint256(p) + _virtual(a))
             && chain.inChain(bytes32(a + 1)) + mPendingIn(a) + amount <= U64 && chain.inChain(bytes32(a + 1)) + amount <= _capIn(chain.caps(), a);
         vm.prank(actor);
@@ -646,7 +660,7 @@ contract AdvHandler is Test {
         b.taken = new uint256[](deps.length < 8 ? deps.length : 8);
         uint256 n;
         for (uint256 k; k < b.taken.length; ++k) {
-            uint256 j = (x.takes + k) % deps.length;
+            uint256 j = (x.takes % deps.length + k) % deps.length;
             if ((x.takes >> (8 + k)) & 1 == 0) continue;
             if (!deps[j].live && x.takes % 5 != 0) continue;
             b.taken[n++] = j;
@@ -747,6 +761,8 @@ contract AdvHandler is Test {
     function _afterLand(Pre memory pre, Blk memory b, bool ok0, bool ok1, address payee, uint256 payeeBefore) internal {
         // C3: a landing needs every verifier not dropped to accept these public values
         if ((pre.disabled & 1 == 0 && !ok0) || (pre.disabled & 2 == 0 && !ok1)) _break("C3", "landed without every verifier's yes");
+        // C12: the tips never go to this contract or a token it holds
+        if (b.feeTo != address(0) && _isDead(b.feeTo)) _break("C12", "a block that tips a dead end landed");
         // the books the block left: where the queue stands, the clock, its time and its height
         if (chain.queueDone() != b.done || chain.lastLanded() != time || chain.lastTime() != b.t || chain.height() != pre.height + 1) {
             _break("C5", "a landing left the queue, the clock or the height other than as the block named");
@@ -894,6 +910,24 @@ contract AdvHandler is Test {
             vm.revertToState(snap);
             if (!ok) _break("C5", "a stuck chain's block passing its overdue entries over was refused");
             ++escapes;
+        }
+        // no entry is owed in the open day after a pass-over, so a block that reads none lands (notes exit or move though an entry no
+        // block can read is queued); and in the leader's turn, a block that reads none is refused while an entry has waited past
+        // FORCE_DELAY + WINDOW
+        if (qd < qn) {
+            (b, x) = _plainBlock(0, 0);
+            b.done = qd;
+            if (time < chain.openUntil()) {
+                ok = _tryLand(b, x);
+                vm.revertToState(snap);
+                if (!ok) _break("C5", "a block that read no entry was refused in the open day after a pass-over");
+                ++openDayChecks;
+            } else if (mBacklogged() && time < gLastLanded + WINDOW) {
+                ok = _tryLand(b, x);
+                vm.revertToState(snap);
+                if (ok) _break("C5", "a block that read no entry landed while an entry waited past FORCE_DELAY + WINDOW");
+                ++backlogChecks;
+            }
         }
         ++livenessChecks;
     }
@@ -1199,10 +1233,10 @@ contract AdvHandler is Test {
         }
     }
 
-    function _checkPools(bytes32 prop, string memory why) internal {
+    function _checkPools(bytes32 prop, string memory note) internal {
         for (uint256 a; a < 4; ++a) {
             (uint64 p, uint64 sh) = chain.pools(bytes32(a + 1));
-            if (p != mPool[a] || sh != mShares[a]) _break(prop, why);
+            if (p != mPool[a] || sh != mShares[a]) _break(prop, note);
         }
         (uint64 zp, uint64 zs) = chain.pools(bytes32(uint256(5)));
         if (zp != 0 || zs != 0) _break(prop, "pools of a non-asset");
@@ -1228,8 +1262,8 @@ contract AdvHandler is Test {
         } catch {
             if (should) _break("C13", "an earlier commitment refused its binding");
         }
-        (, uint40 at,) = chain.bindings(owner);
-        if (minRevealed[owner] != 0 && at != minRevealed[owner]) _break("C13", "the binding is not the earliest commitment revealed");
+        (, uint40 boundAt,) = chain.bindings(owner);
+        if (minRevealed[owner] != 0 && boundAt != minRevealed[owner]) _break("C13", "the binding is not the earliest commitment revealed");
     }
 
     function exit(uint256 bk, uint256 nk, uint256 seed) external {
@@ -1290,8 +1324,9 @@ contract TacitBlocksV2AdversarialTest is Test {
     FVToken tac;
 
     /// The chain under test, with the launch parameters (FORCE_DELAY an hour, WINDOW 1200 s, forced entries at least 65,536 bytes, an
-    /// escrow of at least 0.001 ether) when `FV_LAUNCH` is set, and otherwise with a short FORCE_DELAY and WINDOW (the least and a
-    /// middle value the contract takes) and entries of 100 bytes at least, which reaches every rule sooner and posts faster.
+    /// escrow of at least 0.001 ether) when `FV_LAUNCH` is set, and otherwise with the least FORCE_DELAY (10 minutes), a WINDOW under
+    /// OVERDUE_SLACK (the contract bounds it from above only), which keeps the backlog rule apart from the overdue rule, and entries of
+    /// 100 bytes at least, which reaches every rule sooner and posts faster.
     function setUp() public {
         vm.warp(T0);
         v0 = new FVVerifier();
@@ -1305,7 +1340,7 @@ contract TacitBlocksV2AdversarialTest is Test {
         (set[0], set[1]) = (address(v0), address(v1));
         uint256[4] memory caps = [uint256(50 ether), type(uint256).max, 1e30, type(uint256).max];
         bool launch = vm.envOr("FV_LAUNCH", false);
-        (uint256 forceDelay, uint256 window, uint256 minLen) = launch ? (uint256(1 hours), uint256(1200), uint256(65_536)) : (uint256(10 minutes), uint256(600), uint256(100));
+        (uint256 forceDelay, uint256 window, uint256 minLen) = launch ? (uint256(1 hours), uint256(1200), uint256(65_536)) : (uint256(10 minutes), uint256(300), uint256(100));
         bytes memory args = abi.encode(
             set, address(0x60F), bytes32(uint256(0x5bd)), ITurns(address(new FVTurns())), window, forceDelay, address(tac), address(dai),
             address(wst), bytes32(uint256(0xe0)), caps, bytes32(0), ITacitV2Hasher(address(hasher)), minLen, uint256(0.001 ether)
@@ -1352,6 +1387,9 @@ contract TacitBlocksV2AdversarialTest is Test {
         assertEq(chain.stuck(), h.mStuck(), "stuck is the model's");
         assertEq(uint256(chain.lastLanded()), h.gLastLanded(), "lastLanded is the last landing's time");
         assertEq(chain.openUntil(), h.gLastSkipped() + 1 days, "openUntil is a day past the last pass-over");
+        // the pass-over run, internal in the chain (slot 3 byte 21, slot 27): its length and where it began
+        assertEq(uint8(uint256(vm.load(address(chain), bytes32(uint256(3)))) >> 168), h.gSkipRun(), "skipRun is the model's");
+        assertEq(uint64(uint256(vm.load(address(chain), bytes32(uint256(27))))), h.gRunFrom(), "runFrom is where the model's run began");
         assertEq(chain.backlogged(), h.mBacklogged(), "backlogged is the model's");
         assertEq(chain.successor(), h.gSuccessor(), "the successor is the one a retire named");
         assertEq(chain.frozen(), h.everFrozen(), "frozen is the freeze that went through");
@@ -1417,6 +1455,10 @@ contract TacitBlocksV2AdversarialTest is Test {
         x.back = 0;
         h.land(x);
         assertEq(h.lands(), 2, "a second landing, with a state to freeze");
+        assertEq(h.skipLands(), 1, "which passed an entry over");
+        assertEq(uint8(uint256(vm.load(address(chain), bytes32(uint256(3)))) >> 168), 1, "skipRun is slot 3, byte 21");
+        assertGt(h.gRunFrom(), 0, "the run began at the queue's length");
+        assertEq(uint64(uint256(vm.load(address(chain), bytes32(uint256(27))))), h.gRunFrom(), "runFrom is slot 27");
         h.force(0, 0, 0, 100);
         h.commit(0, 0, 0);
         h.warp(35 days);
@@ -1492,10 +1534,12 @@ contract TacitBlocksV2AdversarialTest is Test {
         address[] memory set = new address[](1);
         set[0] = address(v0);
         uint256 none = type(uint256).max;
-        TacitBlocksV2 c = new TacitBlocksV2(
+        // deployed like the chain under test (the contract in src/, or the mutant a run names), so that the size rule is checked on it
+        bytes memory args = abi.encode(
             set, address(0x60F), bytes32(uint256(0x5bd)), ITurns(address(new FVTurns())), 1200, 1 hours, address(tac), address(new FVToken()),
             address(new FVToken()), bytes32(uint256(0xe0)), [none, none, none, none], bytes32(0), ITacitV2Hasher(address(new FVHasher())), 65_536, 0.001 ether
         );
+        TacitBlocksV2 c = TacitBlocksV2(payable(fvDeploy(vm, args)));
         uint256[8] memory edges = [uint256(0), 64, 65, 65_535, 65_536, 126_976, 126_977, 200_000];
         uint256 len = seed % 2 == 0 ? edges[(seed >> 1) % 8] : bound(seed >> 1, 0, 140_000);
         bool ok = len >= 65_536 && len <= 126_976;
@@ -1504,6 +1548,107 @@ contract TacitBlocksV2AdversarialTest is Test {
         if (!ok) vm.expectRevert(TacitBlocksV2.BadPayload.selector);
         c.force{value: fee}(new bytes(len));
         if (ok) assertEq(c.queued(), 1, "an entry of this size is queued");
+    }
+
+    /// The lag an entry carries is at most MAX_LAG however deep the queue is: it is packed in the 25 bits just under the poster, so a
+    /// longer one would run into the poster's address. Posts onto a queue 80,000 entries deep (the queue's word and its last entry
+    /// written into storage: the handler's runs reach a few hundred) whose last entry carries the largest lag the field holds.
+    function test_lag_is_capped_at_MAX_LAG() public {
+        uint256 deep = 80_000;
+        uint256 len = chain.MIN_FORCED_LEN() < 65 ? 65 : chain.MIN_FORCED_LEN();
+        uint256 fee = chain.forceFeeNow();
+        uint256 maxLag = h.MAX_LAG();
+        uint256 queue = uint256(vm.load(address(chain), bytes32(uint256(2))));
+        vm.store(address(chain), bytes32(uint256(2)), bytes32((queue & ~(uint256(type(uint64).max) << 128)) | (deep << 128)));
+        vm.store(
+            address(chain), keccak256(abi.encode(deep - 1, uint256(7))),
+            bytes32(block.timestamp | (uint256(0x1ffffff) << 71) | (uint256(uint160(address(0xBEEF))) << 96))
+        );
+        vm.deal(address(this), fee);
+        chain.force{value: fee}(new bytes(len));
+        uint256 word = uint256(vm.load(address(chain), keccak256(abi.encode(deep, uint256(7)))));
+        assertEq((word >> 71) & 0x1ffffff, maxLag, "the lag is capped");
+        assertEq(address(uint160(word >> 96)), address(this), "the poster is intact");
+    }
+
+    /// Writes `v` over `size` bytes from byte `from` of the chain's storage word `slot`, the rest of the word as it was.
+    function _put(uint256 slot, uint256 from, uint256 size, uint256 v) internal {
+        uint256 mask = ((uint256(1) << (size * 8)) - 1) << (from * 8);
+        uint256 w = uint256(vm.load(address(chain), bytes32(slot)));
+        vm.store(address(chain), bytes32(slot), bytes32((w & ~mask) | (v << (from * 8))));
+    }
+
+    /// C13: `freeze(s, i)` goes through exactly when the rule in its comment says: the entry named (or the oldest unread one when it
+    /// is behind it) has waited FORCE_DELAY + EXODUS_AFTER, and its lag besides, or nothing has landed for STUCK_AFTER, or a pass-over
+    /// run is on, was begun before the entry was posted (every entry queued before it read) and the entry fell overdue within
+    /// EXODUS_AFTER of the last pass-over. The queue, the entry, the last landing and the run are written into storage, each clause
+    /// of the rule met or (one time in four) missed, by a second or by more: the handler's runs reach the pass-over clause rarely.
+    function testFuzz_freeze_rule(uint256 a, uint256 b, uint256 c) public {
+        uint256 t = T0 + 200 days;
+        vm.warp(t);
+        uint256 exodusAfter = h.EXODUS_AFTER();
+        uint256 stuckAfter = h.STUCK_AFTER();
+        uint256 forceDelay = chain.FORCE_DELAY();
+        // the queue: entries done..queued are unread; the entry named is mostly one of them, sometimes any (behind them or past them)
+        uint256 done = a % 4;
+        uint256 queued = done + 1 + (a >> 8) % 4;
+        uint256 i = c & 1 == 0 ? done + (a >> 16) % (queued - done) : (a >> 16) % (queued + 3);
+        uint256 j = i < done ? done : i;
+        // FORCE_DELAY + EXODUS_AFTER has passed by `w` seconds, or is `w + 1` seconds off
+        uint256 w = b % 1 days;
+        uint256 late = (c >> 1) & 3 != 0 ? t - exodusAfter - w : t - exodusAfter + 1 + w; // posted + FORCE_DELAY
+        // the lag, passed (at the edge, or under it) or not (by a second, or more)
+        uint256 x = (b >> 64) % 1 days;
+        uint256 lag = (c >> 4) & 3 == 0 ? (x % 2 == 0 ? w : w - (x >> 1) % (w + 1)) : (x % 2 == 0 ? w + 1 : w + 1 + (x >> 1));
+        // the last landing, STUCK_AFTER ago or more, or less
+        uint256 y = (b >> 128) % 4 days;
+        uint256 landed = (c >> 6) & 3 == 0 ? t - stuckAfter - (y % 2 == 0 ? 0 : y >> 1) : t - stuckAfter + 1 + (y % 2 == 0 ? 0 : y >> 1);
+        // the run: on, begun at or before the first unread entry, the entry overdue within EXODUS_AFTER of the last pass-over
+        uint256 runVal = (c >> 8) & 3 != 0 ? 1 + (c >> 10) % 3 : 0;
+        uint256 from = (c >> 12) & 3 != 0 ? done - (c >> 14) % (done + 1) : done + 1 + (c >> 14) % 3;
+        uint256 z = (b >> 192) % 3 days;
+        uint256 skipped = (c >> 16) & 3 != 0 ? late - exodusAfter + 1 + (z % 2 == 0 ? 0 : z >> 1) : late - exodusAfter - (z % 2 == 0 ? 0 : z >> 1);
+        _put(2, 8, 8, landed);
+        _put(2, 16, 8, queued);
+        _put(2, 24, 8, done);
+        _put(3, 13, 8, skipped);
+        _put(3, 21, 1, runVal);
+        _put(27, 0, 8, from);
+        vm.store(address(chain), keccak256(abi.encode(j, uint256(7))), bytes32((late - forceDelay) | (lag << 71) | (uint256(uint160(address(0xBEEF))) << 96)));
+        bytes memory st = new bytes(2264);
+        vm.store(address(chain), bytes32(0), sha256(abi.encodePacked("tacit-v2-state", st)));
+        // the rule, as its comment states it
+        bool due = j < queued && t >= late + exodusAfter
+            && (t >= late + exodusAfter + lag || t >= landed + stuckAfter || (runVal != 0 && done >= from && late < skipped + exodusAfter));
+        try chain.freeze(st, i) {
+            assertTrue(due, "froze outside the rule");
+        } catch (bytes memory err) {
+            assertFalse(due, "refused inside the rule");
+            assertEq(bytes4(err), TacitBlocksV2.NotStuck.selector, "refused for another reason");
+        }
+    }
+
+    /// C5: in the leader's turn, while an entry has waited FORCE_DELAY + WINDOW, a block that reads none is refused, though the
+    /// overdue rule alone would let it through: a block timed more than OVERDUE_SLACK before the clock (here an hour) judges entries
+    /// by the clock less OVERDUE_SLACK, so an entry that has waited FORCE_DELAY + WINDOW (a WINDOW under OVERDUE_SLACK) is not yet
+    /// overdue in its eyes. A burst of twelve entries, a block that reads MAX_FORCED of them as they fall overdue, then the second
+    /// block just past the backlog's start. (With a WINDOW of OVERDUE_SLACK or more the overdue rule refuses that block too.)
+    function test_backlog_refuses_a_block_that_reads_nothing() public {
+        if (h.WINDOW() >= h.OVERDUE_SLACK()) return;
+        h.forceMany(7);
+        assertEq(h.qLen(), 12, "a burst of twelve entries");
+        AdvHandler.LandArgs memory x;
+        x.reach = 30; // reads 4 of the 12 (a multiple of 3, and 4 modulo 13)
+        h.warp(h.FORCE_DELAY() + 11);
+        h.land(x);
+        assertEq(h.lands(), 1, "the first block, reading MAX_FORCED entries");
+        assertEq(chain.queueDone(), 4, "four entries read");
+        h.warp(h.WINDOW() - 6); // WINDOW + 5 seconds past the entries' FORCE_DELAY, 294 seconds after the landing
+        assertTrue(chain.backlogged(), "the oldest unread entry has waited FORCE_DELAY + WINDOW");
+        x.reach = 0; // reads none
+        h.land(x);
+        assertEq(h.lands(), 1, "a block that read none was refused");
+        assertEq(h.broken(), bytes32(0), h.why());
     }
 
     /// `forceFeeNow` is the stated formula at any base fee: min(cap, max(floor, base fee x FEE_GAS rounded up to a value unit)),
@@ -1661,6 +1806,8 @@ contract TacitBlocksV2AdversarialTest is Test {
         emit log_named_uint("reclaims", h.reclaims());
         emit log_named_uint("drops", h.drops());
         emit log_named_uint("escapes", h.escapes());
+        emit log_named_uint("openDayChecks", h.openDayChecks());
+        emit log_named_uint("backlogChecks", h.backlogChecks());
         emit log_named_uint("forces", h.forces());
         emit log_named_uint("refunds", h.refunds());
         for (uint256 i; i < h.failKindCount(); ++i) {
