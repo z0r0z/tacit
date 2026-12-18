@@ -31,8 +31,7 @@ case "$have" in *"$want"*) ;; *) echo "note: programs/toolchain.json pins foundr
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 echo "== compiling from nothing"
 rm -rf out cache
-# the tests are not what is pinned: `--skip test` builds src and script, so a test harness that has fallen behind the contract cannot stop the check
-if ! forge build --skip test > "$tmp/build.log" 2>&1; then tail -40 "$tmp/build.log"; echo "FAIL: forge build"; exit 1; fi
+if ! forge build > "$tmp/build.log" 2>&1; then tail -40 "$tmp/build.log"; echo "FAIL: forge build"; exit 1; fi
 forge script script/DeployTacitBlocksV2.s.sol:DeployTacitBlocksV2 --sig 'codePins()' > "$tmp/codepins.txt"
 hasher=$(python3 -I -c 'import json; print(json.load(open("out/TacitV2Hasher.sol/TacitV2Hasher.json"))["deployedBytecode"]["object"])')
 hasher=$(cast keccak "$hasher")
