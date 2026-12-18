@@ -17,9 +17,8 @@
 # running `$ZK_REC_LEG --serve <spool>`, which keeps the step-4/5 proving keys across blocks (each costs about a minute to set up);
 # steps 4-5 run there when that server is alive and is $ZK_REC_LEG, and in a fresh process otherwise.
 #
-# EXPORT_FIXTURE and OPSUCCINCT are z0r0z/OPSuccinct (tag starfish-beta) built against the SAME Ziren fork commit as ZK_P2_WRAP and
-# ZK_REC_LEG (programs/pins.json ziren_zk.commit), not against Ziren main: the tag's Cargo.toml names its six zkm-* dependencies at that
-# fork commit (e2e/README.md, "The launch legs").
+# Use z0r0z/OPSuccinct at tag starfish-beta for OPSUCCINCT and EXPORT_FIXTURE. Its six zkm-* dependencies already
+# point to the same fork commit as ZK_P2_WRAP and ZK_REC_LEG (programs/pins.json ziren_zk.commit). See docs/REPRODUCE-BETA.md.
 set -euo pipefail
 # rayon's default 2 MiB worker stack overflows in the prover
 export RUST_MIN_STACK="${RUST_MIN_STACK:-67108864}"
