@@ -266,6 +266,20 @@ contract BoxHandler is Test, Broken {
         if (!boxes.used(caller, m.digest)) _break("C9", "a revoked digest is not marked taken");
     }
 
+    /// A box's owner withdraws a banked signature and anyone sends it at once: refused, though it is the owner's, unexpired and at the
+    /// box's epoch (a revoke is the one thing that ends it before the box moves).
+    function revokeAndSend(uint256 k, uint256 caller) external {
+        if (bank.length == 0) return;
+        Msg memory m = bank[k % bank.length];
+        address who = owner(m.o);
+        vm.prank(who);
+        boxes.revoke(m.digest);
+        ++revokes;
+        usedM[who][m.digest] = true;
+        if (!boxes.used(who, m.digest)) _break("C9", "a revoked digest is not marked taken");
+        _send(m, actors[caller % 4]);
+    }
+
     /// Whether the rules let the message through now (everything but the box holding the amount and the chain taking the deposit).
     function _allowed(Msg memory m) internal view returns (bool) {
         address o = owner(m.o);
