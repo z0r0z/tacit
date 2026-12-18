@@ -521,3 +521,58 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   }
 }
 console.log('starfish v2 deposit flow: ok');
+
+// Exercise the card's actual submit and balance refresh paths, without a browser.
+{
+  const { runInNewContext } = await import('node:vm');
+  const { minedTxStatus } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+  const hash = '0x' + ID, other = '0x' + '11'.repeat(32);
+  const tx = { transactionHash: hash, status: '0x0', blockHash: other };
+  assert.equal(minedTxStatus(hash, tx), 'reverted');
+  assert.equal(minedTxStatus(hash, { ...tx, status: '0x1' }), 'mined');
+  for (const value of [null, {}, { ...tx, transactionHash: other }, { ...tx, blockHash: null }, { ...tx, status: undefined }]) {
+    assert.equal(minedTxStatus(hash, value), null);
+  }
+  const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const part = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const el = {
+    value: '', set textContent(v) { this.text = v; this.link = null; },
+    toggleAttribute(_, v) { this.bad = v; }, append(_, link) { this.link = link; },
+  };
+  let rows = [], status = 'waiting';
+  const w = {
+    view: async () => ({ rows }),
+    deposit: async (_, __, { onStage }) => {
+      onStage('accepted', { txHash: hash });
+      return { txHash: hash, receipt: { status } };
+    },
+  };
+  const noop = () => {};
+  const card = runInNewContext(part('const RECOVERY =', '// The wallet and its host') +
+    part('let flow =', 'const waiting =') + part('async function go()', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
+    S: { root: {}, tab: 'deposit', asset: { id: 1 } }, $: () => el, document: { createElement: () => ({}) },
+    wallet: () => w, typed: () => 1n, zapping: noop, swapping: noop, paint: noop, cheer: noop,
+    setTimeout: f => f(), confirmSpend: noop, plain: e => { throw e; },
+  });
+  await card.go();
+  assert.match(el.text, /Deposit sent/);
+  rows = [{ kind: 'deposit', state: 'failed', txHash: other }];
+  await card.balances();
+  assert.match(el.text, /Deposit sent/);
+  rows[0].txHash = hash;
+  await card.balances();
+  assert.match(el.text, /Ethereum transaction reverted/);
+  assert.equal(el.bad, true);
+  assert.equal(el.link.href, '/starfish/wallet/#deposit-recovery');
+  card.say('Newer action');
+  await card.balances();
+  assert.equal(el.text, 'Newer action');
+  rows = [];
+  status = 'reverted';
+  await card.go();
+  assert.match(el.text, /Ethereum transaction reverted/);
+  assert.equal(el.link.href, '/starfish/wallet/#deposit-recovery');
+  status = 'landed';
+  await card.go();
+  assert.equal(el.text, '');
+}

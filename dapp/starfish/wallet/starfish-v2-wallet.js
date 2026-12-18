@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=06467756';
+} from '/starfish/wallet/starfish-v2.js?cb=e5bfaeb8';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -588,6 +588,12 @@ function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refu
 function pendingInfo(record, receipt = null) {
   return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || undefined };
 }
+export function minedTxStatus(hash, tx) {
+  if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash) ||
+      typeof tx?.transactionHash !== 'string' || tx.transactionHash.toLowerCase() !== hash.toLowerCase() ||
+      typeof tx.blockHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(tx.blockHash)) return null;
+  return tx.status === '0x0' ? 'reverted' : tx.status === '0x1' ? 'mined' : null;
+}
 // A queued proof does not establish that its Ethereum transaction succeeded.
 // Older deposits stored the hash only in activity. Never match by amount or age.
 async function revertedDeposit(short, record) {
@@ -603,9 +609,7 @@ async function revertedDeposit(short, record) {
   if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash)) return null;
   let tx;
   try { tx = await cfg.depositReceipt(hash); } catch { return null; }
-  if (tx?.status !== '0x0' || typeof tx.transactionHash !== 'string' ||
-      tx.transactionHash.toLowerCase() !== hash.toLowerCase() ||
-      typeof tx.blockHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(tx.blockHash)) return null;
+  if (minedTxStatus(hash, tx) !== 'reverted') return null;
   // A concurrent refresh may already have landed or replaced this attempt.
   const current = pendingRead(short).find(r => r.id === record.id);
   if (!current || current.payload !== record.payload || current.uncertain ||

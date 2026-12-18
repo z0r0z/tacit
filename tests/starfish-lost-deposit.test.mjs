@@ -329,7 +329,15 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   await m.ui.refresh();
   assert.match(m.html(), /1197 min so far/);
   rows = [{ ...old, revertedTx: '0x' + 'ab'.repeat(32) }];
-  m.ui.state.readAt = 0; await m.ui.refresh();
+  let scrolls = 0;
+  m.root.querySelector = sel => sel === '#deposit-recovery' ? { scrollIntoView() { scrolls++; } } : null;
+  globalThis.location = { hash: '#deposit-recovery' };
+  try {
+    m.ui.state.readAt = 0; await m.ui.refresh();
+    m.ui.render();
+    assert.equal(scrolls, 1);
+    assert.match(m.html(), /id="deposit-recovery"/);
+  } finally { delete globalThis.location; }
   assert.doesNotMatch(m.html(), /1197 min|Send it yourself|in the queue and safe/);
   assert.match(m.html(), /Ethereum transaction reverted/);
   assert.match(m.html(), /data-v2-review-deposit="old"/);
