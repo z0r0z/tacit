@@ -51,11 +51,11 @@ All paths are under `contracts/starfish/` unless they say otherwise.
 
 | Part | Files | Why it matters |
 |---|---|---|
-| The chain | `src/TacitBlocksV2.sol` | Holds every asset. External functions: `land`, `deposit`, `reclaim`, `force`, `withdraw`, `switchTac`, `scheduleDrop`/`cancelDrop`/`drop`, `retire`, the views (`stuck`, `backlogged`, `stale`, `depositKey`, `tokenOf`, `verifierAt`, `turn`). `SwitchedTac` in the same file |
+| The chain | `src/TacitBlocksV2.sol` | Holds every asset. External functions: `land`, `deposit`, `reclaim`, `force`, `refundForced`, `withdraw`, `switchTac`, `scheduleDrop`/`cancelDrop`/`drop`, `retire`, the views (`stuck`, `backlogged`, `forceFeeNow`, `stale`, `depositKey`, `tokenOf`, `verifierAt`, `turn`). `SwitchedTac` in the same file |
 | Deposit boxes | `src/TacitV2Boxes.sol` | Moving in from the earlier pools and private receive: CREATE2 boxes, owner-signed (EIP-712) `complete` and `reclaim` |
 | Deposit zap | `src/TacitV2Zap.sol` | One-transaction deposits: EIP-2612, DAI's permit, Permit2, ETH to wstETH |
 | Verifier legs | `src/SP1BlockVerifier.sol`, `src/ZirenBlockVerifier.sol`, `src/sp1-praxis/` | A block lands only if every leg says yes |
-| Leader turns | `src/FixedTurns.sol` | Who may land when |
+| Leader turns | `src/TacitSeatsV2.sol` (mainnet), `src/FixedTurns.sol` (tests) | Who may land when |
 | Exodus | `src/TacitBlocksV2.sol` (`freeze`, `commit`, `bind`, `exit`), `src/TacitV2Hasher.sol` (KoalaBear Poseidon2, SHA-256's compression) | The proof-free way out of a dead chain |
 | Deploy | `script/DeployTacitBlocksV2.s.sol`, `script/create3.json` | Pins, CREATE3 places, mainnet checks |
 | Block program | `block/src/lib.rs` (`run`, `plan`, `apply`, `effects`, `forced_parts`, `time_word`, `pools_word`, `deposit_record`), `block/src/nf_tree.rs` | The state transition both proofs attest to. The contract accepts whatever it allows, so funds are only as safe as this code is correct |
@@ -76,7 +76,8 @@ this list and the code disagree, the code is what you verify; report the disagre
 
 **Contracts**
 - **C1 Solvency.** For each asset, what the chain holds covers what it owes: the token balance (ETH: the contract's balance) is at
-  least `(inChain + pendingIn) × UNIT + totalOwed`, after every external call, from any sequence of calls.
+  least `(inChain + pendingIn) × UNIT + totalOwed` (for ETH also `forcedEscrow × UNIT`, the escrow `force` takes), after every
+  external call, from any sequence of calls.
 - **C2 Caps.** A landing takes deposits in only within the caps in force at its block's time (`capsAt`, which `setCaps` moves for
   blocks timed from the change on), and no cap ever stops an exit, a move or a reclaim. A pending deposit that no longer fits the
   current caps can be reclaimed at once.
@@ -84,7 +85,7 @@ this list and the code disagree, the code is what you verify; report the disagre
   set returns true for exactly these public values.
 - **C4 Governance cannot move funds.** No sequence of governance calls (`switchTac`, `scheduleDrop`, `cancelDrop`, `drop`,
   `retire`) moves any asset to an address governance chooses. The verifier set never grows. One verifier always stays. The hash leg
-  drops only from a retired chain that is stuck. A drop takes `DROP_DELAY`.
+  drops only from a retired chain that is stuck. A drop takes `DROP_DELAY` and lapses unless it is made within `DROP_GRACE`.
 - **C5 Forced inclusion.** Once an entry is overdue (by `FORCE_DELAY`, or `FORCE_DELAY + OVERDUE_SLACK` by the clock), no landing
   leaves it unreached, except a landing that skips it under the escape rule. The escape rule holds exactly:
   - the chain stuck for `skipWait()`: `SKIP_AFTER` doubled for each block of the run that passed entries over (a stall
@@ -96,7 +97,8 @@ this list and the code disagree, the code is what you verify; report the disagre
   - A deposit is keyed by (record, refund).
   - Only its refund address reclaims it, and only after `RECLAIM_AFTER` or once it is stale.
   - A deposit is taken in at most once, or reclaimed at most once, never both.
-- **C7 Withdrawals.** `withdraw` pays exactly what is owed, once, to the address credited, never to a dead end.
+- **C7 Withdrawals.** `withdraw` pays exactly what is owed, once, to the address credited, never to a dead end. `land` pays each
+  payout as the block lands, with at most `PUSH_GAS` (10,000) of gas in an ETH receiver, and credits `owed` only when that push fails.
 - **C8 The TAC switch.**
   - It happens once.
   - The new supply equals what the chain owes in TAC.
@@ -122,8 +124,9 @@ this list and the code disagree, the code is what you verify; report the disagre
 - **C12 Reentrancy and dead ends.** No external call re-enters a state-changing function. No payout, refund or tip goes to the
   chain, the boxes, the tokens or `SWITCHED_TAC`.
 - **C13 Exodus:**
-  - The freeze happens only under its rule, and is irreversible. Any landing, one that passes entries over included, resets its
-    clock.
+  - The freeze happens only when `_exodusDue` allows it, and is irreversible: the oldest unreached entry (or the later one `freeze`
+    names) has been overdue for `EXODUS_AFTER`, whatever has landed since, and has then waited its lag besides, or nothing has
+    landed for `STUCK_AFTER`, or a pass-over run is on.
   - The earliest commitment revealed holds an owner's binding: a bind from a later one never replaces it, and a bind from an earlier
     one always does, whatever has paid.
   - Each note pays out at most once, to the bound address, at the final rate.

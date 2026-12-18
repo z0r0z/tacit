@@ -5,8 +5,7 @@ is a summary of the reports in this folder; each section names the file that car
 wherever this page and they differ.
 
 State as of 12 December 2026: Lean round five (833 theorems, reviewed source `8e8dfab21`), and the tool checks in
-[`RESULTS.md`](RESULTS.md). V2 itself is live on Ethereum mainnet since 10 December 2026 (TacitBlocksV2
-`0x0000000000000c9e1d42cbd694a1dd3715e22d83`).
+[`RESULTS.md`](RESULTS.md).
 
 ## The short version
 
@@ -60,7 +59,7 @@ From [`lean/LIMITATIONS.md`](lean/LIMITATIONS.md) and [`lean/REMAINING.md`](lean
 - Networking, censorship resistance, gas and liveness beyond the conditional settlement theorems.
 - Token behaviour beyond exact transfers, price or incentive models, and the honesty of the governance multisig.
 - Deployment identity: the Lean checks that one observed entry-code pin equals a file; it does not tie the theorems to the
-  deployed build. (The deployed Ziren entry's code hash, `0xebdaade5...864c`, equals the pin in `programs/pins.json`.)
+  deployed build. (The deployed Ziren entry's code hash, `0x1d831543...22de`, equals the pin in `programs/pins.json`.)
 - Symbolic results from Kontrol, and from Halmos on the generated Ziren verifier: the harnesses compile, no solver results are recorded.
 
 ## Check it yourself

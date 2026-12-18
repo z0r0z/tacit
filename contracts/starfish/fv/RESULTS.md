@@ -234,8 +234,8 @@ move the code), and now refuses any other PINS_ROOT.
 
 Build: the streaming (begin + 2 steps) verifier regenerated for the 30-round Poseidon2 and the Q6 schedule (folds [3,4,4,3,3], rates
 [6,7,9,10,11], queries [49,41,30,27,24], grind 28, Johnson m=1, final polynomial 2^4). Entry runtime code hash
-`0xcb04bb9a489b4ab750707177b9fee0a3a388514927cf98f80e08da4e7d6fee06` (13,338 bytes), recorded in `programs/pins.json`; one build, a
-second rebuild to confirm it reproduces was not run. Program key `0x00c2ea52...fa1e7` (fork commit `c7e7058`).
+`0xcb04bb9a489b4ab750707177b9fee0a3a388514927cf98f80e08da4e7d6fee06` (13,338 bytes); one build, a second rebuild to confirm it
+reproduces was not run.
 
 | Check | Kind | Result |
 | --- | --- | --- |
