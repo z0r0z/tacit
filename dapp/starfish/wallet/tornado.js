@@ -87,7 +87,7 @@ export function noteWei(text) {
   try { note = parseNoteString(String(text || '').trim()); } catch { throw said('That is not a Tornado Cash note. It looks like tornado-eth-1-1-0x…'); }
   if (note.chainId !== 1) throw said('That note is for another network. This takes Ethereum notes.');
   const pool = FIXED_POOLS[1].find((p) => formatValue(p.denomination / UNIT, 4) === formatValue(parseFloat(note.amount) * 1e8, 4));
-  if (!pool || !/^tornado-eth-/i.test(String(text).trim())) throw said('This takes notes from the 0.1, 1, 10 and 100 ETH pools.');
+  if (!pool || !/^tornado-eth-/i.test(String(text).trim())) throw said('This takes notes from the 0.01, 0.1, 1, 10 and 100 ETH pools.');
   return pool.denomination;
 }
 
@@ -279,6 +279,7 @@ export function mountTornado(root, env) {
   }
   function paint() {
     const w = m.env.wallet();
+    const sayEl = el('p', { class: 'sfm-say', role: 'status' }, S.msg);   // sits above the Move button while one runs, so a phone shows the step it is on
     const key = JSON.stringify([!!w, m.env.address(), S.short, S.rec, S.scanned, S.busy, S.done, String(S.quote?.tip), S.used.map((b) => [b.n, String(b.held)]), S.deposits.length, S.found.length, S.inbox, !!S.note && S.found.includes(S.note)]);
     if (key === S.painted && root.childElementCount) { say(S.msg); return; }
     S.painted = key;
@@ -313,6 +314,7 @@ export function mountTornado(root, env) {
           el('p', { class: 'sfm-costs' }, costs()),
           earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }),
           el('p', {}, 'Your note stays on this device. Keep this page open until it says withdrawn.')),
+        sayEl,
         el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: start }, S.busy ? 'Working…' : 'Move to Starfish'));
         const file = el('input', { type: 'file', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
         out.push(el('button', { type: 'button', disabled: S.busy, onclick: find }, 'Find my notes with my wallet'),
@@ -326,7 +328,7 @@ export function mountTornado(root, env) {
       }
     }
     if (w && !holding0) out.push(claimControl(el, say));
-    out.push(el('p', { class: 'sfm-say', role: 'status' }, S.msg));
+    if (!out.includes(sayEl)) out.push(sayEl);
     root.replaceChildren(...out);
   }
   m = { env, paint, look, state: S };
