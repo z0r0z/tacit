@@ -67,6 +67,11 @@ const WAIT = 'blocks usually land 5 to 20 minutes apart';
 const fmt = (units, asset) => `${formatValue(BigInt(units), 8)} ${asset.symbol}`;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const said = (e) => (typeof e === 'string' ? e : String(e?.message || e));
+// An Ethereum node that would not answer (a refusal of old records, a rate limit, a slow or dropped connection) is no fault of the gift or of the person, so the node's own notice is never put on the
+// screen: a claimer is told the page reads again by itself, and a read the person started is told to try again in a minute.
+export const readTrouble = (e) => !!e && (!!e.rpc || Array.isArray(e.all) || /archive requests|personal token|rate.?limit|too many requests|\bhttp (4\d\d|5\d\d)\b|did not answer|no rpc url|too few ethereum endpoints|timed? ?out|failed to fetch|load failed|networkerror/i.test(said(e)));
+const SLOW = 'Reading the chain is taking longer than usual. This page tries again by itself.';
+const AGAIN = 'Ethereum did not answer just now. Try again in a minute.';
 const mounted = new WeakMap();
 // Text a reader may want to copy: the clipboard where the browser allows it, otherwise the field selected for a copy by hand.
 async function copy(text, button, field) {
@@ -270,7 +275,7 @@ export function mountMakeGift(root, env) {
       const a = assetOf(r.asset), g = await giftAt(genv(), r.i, r.pinned), c = await giftContents(g.adapter);
       const have = c.have[a.id] ?? 0n, coming = c.coming[a.id] ?? 0n;   // `coming` is in balance terms (10 bps under the gift's worth), so no figure is given for it
       setDetail(r.i, have > 0n ? { have, text: `Waiting to be claimed: ${fmt(have, a)}.` } : coming > 0n ? { have: null, text: `On its way. It lands in a block (${WAIT}).` } : { have: null, text: r.state === 'failed' ? 'Nothing was sent.' : 'Nothing is left here: it was claimed, or it never went out.' });
-    } catch (e) { setDetail(r.i, { text: m.env.plain ? m.env.plain(e) : said(e) }); }
+    } catch (e) { setDetail(r.i, { text: readTrouble(e) ? AGAIN : m.env.plain ? m.env.plain(e) : said(e) }); }
     S.looking = false;
   }
   async function takeBack(r, have) {
@@ -301,7 +306,7 @@ export function mountMakeGift(root, env) {
       }
       refreshRows();
       say(found.length ? `Found ${found.length} gift${found.length === 1 ? '' : 's'} still unclaimed${added ? `, ${added} of them new to this device` : ''}.` : 'No unclaimed gifts found.');
-    } catch (e) { say(m.env.plain ? m.env.plain(e) : said(e), true); }
+    } catch (e) { say(readTrouble(e) ? AGAIN : m.env.plain ? m.env.plain(e) : said(e), !readTrouble(e)); }
     S.finding = false; findBtn.disabled = false; sync();
   }
 
@@ -405,7 +410,7 @@ export function mountClaimGift(root, env, hash) {
       S.phase = 'open';
       await look(true);
     } catch (e) {
-      S.phase = S.link.pinned ? 'pin' : 'open'; lookP.textContent = ''; say(m.env.plain ? m.env.plain(e) : said(e), true); sync();
+      S.phase = S.link.pinned ? 'pin' : 'open'; lookP.textContent = ''; say(readTrouble(e) ? AGAIN : m.env.plain ? m.env.plain(e) : said(e), !readTrouble(e)); sync();
     }
   }
   async function look(force = false) {
@@ -414,6 +419,7 @@ export function mountClaimGift(root, env, hash) {
     S.checking = true; lookP.textContent = 'Reading the chain… the first time this takes a few seconds.'; sync();
     try {
       const c = await giftContents(S.adapter);
+      S.slow = 0;
       S.have = c.have; S.send = c.send; S.partial = c.partial; S.coming = c.coming;
       const ids = Object.keys(c.have).map(Number);
       S.asset = ids.length ? ids.sort((x, y) => (c.have[y] > c.have[x] ? 1 : -1))[0] : Object.keys(c.coming).length ? Number(Object.keys(c.coming)[0]) : null;
@@ -423,7 +429,11 @@ export function mountClaimGift(root, env, hash) {
       else if (Object.keys(c.coming).length) lookP.textContent = `A gift is on its way to this link. It can be claimed once its block lands (${WAIT}). This page checks again by itself.`;
       else lookP.textContent = S.link.pinned ? 'Nothing is here. If the PIN is right, the gift was already claimed, or has not been sent yet. A wrong PIN also shows nothing.' : 'Nothing is here yet: the gift was already claimed, or has not been sent yet.';
       schedule();
-    } catch (e) { lookP.textContent = ''; say(m.env.plain ? m.env.plain(e) : said(e), true); schedule(60_000); }
+    } catch (e) {
+      // nothing in red for a node that did not answer: the next read is the answer, sooner at first
+      if (readTrouble(e)) { S.slow = (S.slow || 0) + 1; lookP.textContent = SLOW; schedule(S.slow > 3 ? 60_000 : 20_000); }
+      else { lookP.textContent = ''; say(m.env.plain ? m.env.plain(e) : said(e), true); schedule(60_000); }
+    }
     S.checking = false; sync();
   }
   // While the gift is on its way, or not yet seen, look again now and then (not in a hidden tab, and never while a claim is going out).
