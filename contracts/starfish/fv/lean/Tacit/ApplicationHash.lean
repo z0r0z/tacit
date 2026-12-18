@@ -3,8 +3,8 @@ import Std
 /-!
 # Application feed-forward hash
 
-The concrete lane construction at Tacit d26310b301a38dbaf3d936671218566ec77bcf45,
-`spend/src/lib.rs:98-104` and `src/TacitV2Hasher.sol`. The supplied permutation is
+The concrete lane construction in `spend/src/lib.rs:98-104` and `src/TacitV2Hasher.sol`
+(the commits pinned in `source-lock.json`). The supplied permutation is
 one common function. Its identity with the Poseidon2 chip/runtime is a separate
 implementation obligation; no ideal-permutation security is asserted here.
 -/

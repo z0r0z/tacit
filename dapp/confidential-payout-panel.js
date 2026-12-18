@@ -18,6 +18,7 @@ export function payoutPanelHtml() {
           <div style="font-weight:600;">Pay this address publicly from your shielded balance</div>
           <div class="muted" style="font-size:11px;margin-top:4px;">Sends from your private balance to an ordinary Ethereum address, gasless through the relay. It hides who sent it; the address and the amount are public.</div>
           <div id="cpay-addr-note" class="muted" style="margin-top:6px;"></div>
+          <div id="cpay-link-note" class="muted" style="display:none;margin-top:6px;">Filled in from a link. Check that this is the address you mean to pay before you press Review.</div>
           <div id="cpay-body">
             <label class="field-label" for="cpay-asset" style="margin-top:10px;">Asset</label>
             <select id="cpay-asset"></select>

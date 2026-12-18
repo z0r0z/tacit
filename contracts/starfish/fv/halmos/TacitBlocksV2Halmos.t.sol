@@ -41,14 +41,21 @@ contract TacitBlocksV2Halmos is TacitBlocksV2Base {
     function check_dead_end_refunds_are_rejected() public {
         address[5] memory dead = [address(chain), chain.TAC(), chain.tacToken(), chain.DAI(), chain.WSTETH()];
         for (uint256 i; i < dead.length; ++i) {
-            vm.expectRevert(TacitBlocksV2.BadAddress.selector);
-            chain.deposit{value: UNIT}(ETH, 1, 1, bytes32(i + 1), dead[i]);
+            // (Halmos 0.3.3 has no `vm.expectRevert(bytes4)`)
+            try chain.deposit{value: UNIT}(ETH, 1, 1, bytes32(i + 1), dead[i]) {
+                assert(false);
+            } catch (bytes memory err) {
+                assertEq(bytes4(err), TacitBlocksV2.BadAddress.selector);
+            }
         }
     }
 
     function check_oversized_forced_payload_is_rejected() public {
         bytes memory payload = new bytes(chain.MAX_FORCED_LEN() + 1);
-        vm.expectRevert(TacitBlocksV2.BadPayload.selector);
-        chain.force(payload);
+        try chain.force(payload) {
+            assert(false);
+        } catch (bytes memory err) {
+            assertEq(bytes4(err), TacitBlocksV2.BadPayload.selector);
+        }
     }
 }

@@ -2,8 +2,8 @@
 // the arm sags, bends up and over and puts the coin in its mouth; two swallows, and it opens again.
 // One loop: the sway and the grain come back to where they began.
 
-import { ease, span, lin, mix, rnd, TAU, project } from "/starfish/glyph/engine.js?cb=88650780";
-import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=ecc096db";
+import { ease, span, lin, mix, rnd, TAU, project } from "/starfish/glyph/engine.js?cb=86470b7a";
+import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=d9d78846";
 import { coinSprite, markRgb } from "/starfish/glyph/coins.js?cb=0e102ff4";
 
 const T = 10.5, HOME = [480, 224], FOOD_R = 27;

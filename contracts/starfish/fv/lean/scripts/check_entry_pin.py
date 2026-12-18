@@ -56,7 +56,7 @@ def main():
       'pins_sh_sha256':hashlib.sha256((STARFISH/'programs/pins.sh').read_bytes()).hexdigest(),
       'release_finality_checked':False,'deployment_identity_verified':False,
       'scope':'Current supplied fixture-to-observed-pin equality and fail-closed input checks only; final release commit/runtime remain separately identified.'}
-    (ROOT/'validation/round5-entry-pin.json').write_text(json.dumps(report,indent=2)+'\n')
+    (ROOT/'validation/entry-pin.json').write_text(json.dumps(report,indent=2)+'\n')
     print(f'PASS: {len(records)} entry-codehash checks; {positive["runtime_bytes"]} runtime bytes match observed pin.')
     print('NOT CLAIMED: final release or deployed artifact identity.')
 

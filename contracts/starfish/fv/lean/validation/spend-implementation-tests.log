@@ -1,5 +1,4 @@
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
-   Compiling tacit-spend-v2 v0.1.0 (/workspace/scratch/2162f1931c11/tacit-round5/contracts/starfish/spend)
+RUN: ~/.cargo/bin/cargo test --locked --release --lib tests::the_air_permutation_is_the_native_one -- --exact --nocapture
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -81,8 +80,8 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 5.89s
-     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/759c9306db3f4a8d/out/tacit_spend_v2-759c9306db3f4a8d)
+    Finished `release` profile [optimized] target(s) in 0.44s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/44de8106a515a9e4/out/tacit_spend_v2-44de8106a515a9e4)
 
 running 1 test
 test tests::the_air_permutation_is_the_native_one ... ok
@@ -90,7 +89,7 @@ test tests::the_air_permutation_is_the_native_one ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
 
 EXIT: 0
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::honest_spends_hold -- --exact --nocapture
+RUN: ~/.cargo/bin/cargo test --locked --release --lib tests::honest_spends_hold -- --exact --nocapture
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -172,16 +171,16 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 0.03s
-     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/759c9306db3f4a8d/out/tacit_spend_v2-759c9306db3f4a8d)
+    Finished `release` profile [optimized] target(s) in 0.30s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/44de8106a515a9e4/out/tacit_spend_v2-44de8106a515a9e4)
 
 running 1 test
 test tests::honest_spends_hold ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.01s
 
 EXIT: 0
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_written_key_is_the_fixed_columns -- --exact --nocapture
+RUN: ~/.cargo/bin/cargo test --locked --release --lib tests::the_written_key_is_the_fixed_columns -- --exact --nocapture
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -263,16 +262,16 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 0.03s
-     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/759c9306db3f4a8d/out/tacit_spend_v2-759c9306db3f4a8d)
+    Finished `release` profile [optimized] target(s) in 0.27s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/44de8106a515a9e4/out/tacit_spend_v2-44de8106a515a9e4)
 
 running 1 test
 test tests::the_written_key_is_the_fixed_columns ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.09s
 
 EXIT: 0
-RUN: /home/agent/.cargo/bin/cargo test --locked --release --lib tests::the_shape_is_the_airs_and_the_parameters -- --exact --nocapture
+RUN: ~/.cargo/bin/cargo test --locked --release --lib tests::the_shape_is_the_airs_and_the_parameters -- --exact --nocapture
 warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
   --> src/lib.rs:52:24
    |
@@ -354,12 +353,12 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib test) generated 13 warnings
-    Finished `release` profile [optimized] target(s) in 0.03s
-     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/759c9306db3f4a8d/out/tacit_spend_v2-759c9306db3f4a8d)
+    Finished `release` profile [optimized] target(s) in 0.27s
+     Running unittests src/lib.rs (target/release/build/tacit-spend-v2/44de8106a515a9e4/out/tacit_spend_v2-44de8106a515a9e4)
 
 running 1 test
 test tests::the_shape_is_the_airs_and_the_parameters ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.02s
 
 EXIT: 0
