@@ -252,6 +252,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <li><a href="#checked">How it is checked</a></li>
           <li><a href="#status">What is live</a></li>
           <li><a href="#source">Read the source</a></li>
+          <li><a href="#researchers">For researchers</a></li>
         </ol>
       </nav>
 
@@ -467,6 +468,22 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
               <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md">Tool results</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/LIMITATIONS.md">What the Lean proofs do not cover</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/README.md">Theorem index</a></li>
+            </ul></div>
+          </div>
+        </section>
+        <section id="researchers" aria-labelledby="h-researchers">
+          <p class="label">12 / Researchers</p>
+          <h2 id="h-researchers">Rebuild what runs on chain.</h2>
+          <p class="intro">Everything the beta runs on Ethereum can be rebuilt from public sources. Rebuild the Ziren proof program, compare its key with the one the verifier contract holds, check the deployed contracts against the source, then make a real proof and rebuild the on-chain verifier from it.</p>
+          <div class="shelf">
+            <div class="shelfgroup"><h3>Reproduce the beta</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md">Step-by-step guide</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/programs/pins.json">Pinned hashes and keys</a></li>
+              <li><a href="https://github.com/z0r0z/Ziren/tree/starfish-beta">Ziren fork, tag <code>starfish-beta</code> (commit <code>9dad0989</code>)</a></li>
+              <li><a href="https://github.com/z0r0z/OPSuccinct/tree/starfish-beta">Ziren prover generator, tag <code>starfish-beta</code></a></li>
+              <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/programs/ziren-beta-proof">A real Ziren proof to rebuild the verifier from</a></li>
+              <li><a href="https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr">IPFS backup of the sources and sample proof (manifest)</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCIBLE-BUILDS.md">SP1 reproducible build</a></li>
             </ul></div>
           </div>
         </section>

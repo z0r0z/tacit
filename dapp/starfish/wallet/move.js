@@ -8,8 +8,9 @@
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { apiFetch, walletRpcFetch } from '/private-route.js?cb=4113b150';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
+import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=a5ad1b24';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
+import { earnControl } from '/starfish/wallet/points-link.js';
 
 export const MOVE_BASE = 0x4d560000;
 export const TAC = 2, UNIT = 10n ** 10n;
@@ -121,7 +122,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
     const j = await r.json().catch(() => null);
     if (r.ok && j?.state) job = j;
     else if ([400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) {
-      throw said(r.status === 402 ? 'Gas moved while this was being prepared. Your TAC is in your box; press again.' : `The relay answered: ${j.error}. Your TAC is in your box; press again in a minute.`, { definite: true });
+      throw said(r.status === 402 ? 'Gas moved while this was being prepared. Your funds are in your box; press again.' : `The relay answered: ${j.error}. Your funds are in your box; press again in a minute.`, { definite: true });
     }
   } catch (e) {
     if (e?.definite) throw e;
@@ -131,7 +132,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
   for (;;) {
     if (job?.txHash && !told) { told = true; onSent(job.txHash); }
     if (job?.state === 'mined') return job.txHash;
-    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your TAC is in your box; press again.');
+    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your funds are in your box; press again.');
     if (Date.now() >= until) throw said('The completion has not confirmed yet. Come back in a few minutes: this picks up where it left off.', { ambiguous: true });
     await pause(pollMs);
     try {
@@ -176,6 +177,9 @@ const CSS = `
 .sfm { display: grid; gap: 10px; margin: 10px 0 0; font-size: 12.5px; text-align: left; min-width: 0; }
 .sfm[hidden] { display: none; }
 .sfm p { margin: 0; color: var(--mute); text-wrap: pretty; line-height: 1.55; }
+.sfm .sfm-earn { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: var(--mute); cursor: pointer; }
+.sfm .sfm-earn input { margin: 3px 0 0; flex: none; width: auto; min-width: 0; padding: 0; }
+.sfm .sfm-earn span { min-width: 0; }
 .sfm .sfm-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 12px 14px; background: var(--field, color-mix(in srgb, var(--ink) 4%, transparent)); border: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 16px; }
 .sfm b { font-weight: 500; color: var(--ink); }
 .sfm label { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
@@ -351,14 +355,15 @@ export function mountMove(root, env) {
       }
       if (waiting) {
         const units = BigInt(waiting.units);
-        const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, 'Send from my Tacit wallet'), code = el('code', {}, '…');
-        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0), link, code,
+        const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, 'Send from my Tacit wallet'), code = el('code', {}, '…'), earn = el('div', {});
+        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0), link, code, earn,
           el('p', {}, 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually in 5 to 20 minutes.'),
           el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: () => { writeRec(S.short, null); S.rec = null; paint(); } }, 'Change the amount')));
         w.boxAt(MOVE_BASE + waiting.n, TAC).then((a) => {
           rememberQuiet(a);
           link.href = `/tac/#to=${a}&amt=${amountText(units)}`;
           code.textContent = a;
+          earn.replaceChildren(earnControl(m.env, el, { box: a, say }));
         }, () => {});
       }
       if (S.done && !S.deposits.length && !holding.length && !waiting) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));

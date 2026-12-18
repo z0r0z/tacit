@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.tacit.finance https://tacit-points.onrender.com https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Tacit Starfish: private, yield-bearing DeFi on Ethereum</title>
 <meta name="description" content="Tacit Starfish is private, yield-bearing DeFi on Ethereum: quantum-resistant hash-based STARKs, batched to be affordable on mainnet today, regenerative by design.">
@@ -412,7 +412,7 @@ footer a:hover { color: var(--ink); }
     <div class="sfc-how" id="sfc-pay" role="group" aria-label="What to pay with" hidden><button type="button" data-pay="token" aria-pressed="true"><b id="sfc-pay-token">Pay with DAI</b><small>from your wallet</small></button><button type="button" data-pay="eth" aria-pressed="false"><b>Pay with ETH</b><small id="sfc-pay-eth">swapped in the same transaction</small></button></div>
     <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
-    <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div></div>
+    <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div><div class="sfc-box-note"><button type="button" id="sfc-box-self" hidden>Complete with my wallet instead</button></div></div>
     <div id="sfc-move" hidden></div>
     <div id="sfc-tornado" hidden></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
@@ -534,7 +534,7 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=3a28bfb8"></script>
-<script type="module" src="/starfish/card.js?cb=8838699a"></script>
+<script type="module" src="/starfish/card.js?cb=deca331e"></script>
 <script type="module" src="/starfish/glyphs.js?cb=a244155a"></script>
 </body>
 </html>

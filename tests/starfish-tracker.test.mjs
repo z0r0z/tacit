@@ -354,15 +354,29 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
+// Only the two beta source tags and the backup manifest from docs/REPRODUCE-BETA.md.
+const betaSources = new Set([
+  'https://github.com/z0r0z/Ziren/tree/starfish-beta',
+  'https://github.com/z0r0z/OPSuccinct/tree/starfish-beta',
+  'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr',
+]);
+
 function allowedDocsLink(href) {
-  return href === 'https://github.com/z0r0z/Ziren/tree/starfish-beta' ||
+  return betaSources.has(href) ||
     /^(\/(?!\/)|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(href);
 }
 
-test('the docs allow only the beta tag in the Ziren repository', () => {
-  const tag = 'https://github.com/z0r0z/Ziren/tree/starfish-beta';
-  assert.ok(allowedDocsLink(tag));
-  for (const href of [tag + '-other', tag + '/extra', tag.replace('z0r0z', 'other'), 'https://example.org/', '//example.org/']) {
+test('the docs allow only the exact beta source tags and IPFS manifest', () => {
+  for (const url of betaSources) {
+    assert.ok(allowedDocsLink(url));
+    for (const suffix of ['-other', '/extra', '?other']) assert.ok(!allowedDocsLink(url + suffix), url + suffix);
+  }
+  for (const href of [
+    'https://github.com/other/Ziren/tree/starfish-beta',
+    'https://github.com/z0r0z/OPSuccinct/tree/main',
+    'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkx',
+    'https://example.org/', '//example.org/',
+  ]) {
     assert.ok(!allowedDocsLink(href), href);
   }
 });
