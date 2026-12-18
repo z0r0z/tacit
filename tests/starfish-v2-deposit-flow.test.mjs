@@ -379,12 +379,83 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     [row] = T.pendingRead(SHORT);
   } finally { Date.now = clock; }
   assert.equal(row.uncertain, false);
+  assert.equal(row.depositTx, '0x' + 'ee'.repeat(32));
   assert.ok(row.sentAt - row.acceptedAt >= 360_000, 'the time in the wallet prompt is not time waiting to land');
   assert.equal(told[0].sentAt, row.sentAt);
   assert.equal(row.reclaim.amount, '300000');
   receipts = [{ status: 'missing' }];
   await T.reconcilePending(wallet);
   assert.equal(calls.filter(c => c === 'POST /spend').length, 2);
+}
+
+// Older wallets stored the transaction hash only in activity. Two deposits of
+// the same amount must not inherit each other's Ethereum or Starfish outcome.
+{
+  reset();
+  const hash = '0x' + '11'.repeat(32), body = 'ab'.repeat(32);
+  const old = { id: ID, kind: 'deposit', asset: 1, amount: '300000', acceptedAt: Date.now() - 1197 * 60000,
+    payload: '0xaa', reclaim: { body: '0x' + body, amount: '300000' } };
+  const later = { ...old, id: 'ef'.repeat(32), acceptedAt: Date.now() - 72 * 60000, payload: '0xbb' };
+  const activity = { id: ID, kind: 'deposit', units: '300000', marks: { body }, txHash: hash };
+  const failed = { status: '0x0', transactionHash: hash, blockHash: '0x' + '33'.repeat(32) };
+  const journal = entries => store.set('tacit-v2-activity:' + SHORT, JSON.stringify(entries));
+  T.pendingPut(SHORT, old);
+  receipts = [{ status: 'queued' }];
+  T.configure({ depositReceipt: async () => failed });
+  for (const entries of [[], [{ ...activity, id: later.id }], [{ ...activity, marks: { body: 'cc'.repeat(32) } }], [activity, activity]]) {
+    journal(entries);
+    await T.reconcilePending(wallet);
+    assert.deepEqual(T.pendingRead(SHORT), [old]);
+  }
+  journal([activity]);
+  for (const receipt of [null, {}, { ...failed, status: '0x1' }, { ...failed, blockHash: null }, { ...failed, transactionHash: '0x' + later.id }]) {
+    T.configure({ depositReceipt: async () => receipt });
+    await T.reconcilePending(wallet);
+    assert.deepEqual(T.pendingRead(SHORT), [old]);
+  }
+  T.configure({ depositReceipt: async () => { throw new Error('offline'); } });
+  await T.reconcilePending(wallet);
+  assert.deepEqual(T.pendingRead(SHORT), [old]);
+
+  const queries = [], landed = [];
+  T.configure({ depositReceipt: async h => { queries.push(h); return failed; } });
+  T.pendingPut(SHORT, later);
+  receipts = [{ status: 'queued' }, { status: 'landed', id: later.id }];
+  const rows = await T.reconcilePending(wallet, { onStage: (_, r) => landed.push(r.id) });
+  assert.deepEqual(queries, [hash]);
+  assert.deepEqual(landed, [later.id]);
+  assert.deepEqual(rows, [{ ...old, revertedTx: hash }]);
+  T.reviewDeposit(wallet, ID);
+  for (const r of [{ status: 'missing' }, { status: 'landed', id: later.id }, { status: 'landed', id: ID, matched: 'effects' }]) {
+    receipts = [r];
+    assert.deepEqual(await T.reconcilePending(wallet), [{ ...old, revertedTx: hash, reviewed: true }]);
+  }
+  receipts = [{ status: 'landed', id: ID }];
+  assert.deepEqual(await T.reconcilePending(wallet), []);
+  assert.deepEqual(T.pendingRead(SHORT), []);
+
+  journal([]);
+  const direct = { ...old, depositTx: hash };
+  for (const poll of [false, true]) {
+    T.pendingPut(SHORT, direct);
+    receipts = [{ status: 'missing' }];
+    T.configure({ depositReceipt: async () => {
+      receipts = [{ status: 'landed', id: ID }];
+      await T.reconcilePending(wallet);
+      return failed;
+    } });
+    if (poll) await T.waitReceipt(direct, { short: SHORT, timeoutMs: 1 });
+    else await T.reconcilePending(wallet);
+    assert.deepEqual(T.pendingRead(SHORT), []);
+  }
+  T.configure({ depositReceipt: async () => failed });
+  T.pendingPut(SHORT, direct);
+  receipts = [{ status: 'missing' }];
+  assert.equal((await T.waitReceipt(direct, { short: SHORT, timeoutMs: 1 })).status, 'reverted');
+  assert.equal(T.pendingRead(SHORT)[0].revertedTx, hash);
+  assert.equal(calls.filter(c => c === 'POST /spend').length, 0);
+  assert.equal(sent.length, 0);
+  T.configure({ depositReceipt: undefined });
 }
 
 // Exercise both pages' real host functions with a fake injected provider.

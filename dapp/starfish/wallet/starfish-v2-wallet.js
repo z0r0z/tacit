@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=4c2c160a';
+} from '/starfish/wallet/starfish-v2.js?cb=06467756';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -588,6 +588,32 @@ function needsRepost(r) { return r?.status === 'missing' || (r?.status === 'refu
 function pendingInfo(record, receipt = null) {
   return { ...record, status: receipt?.status || record.status || 'queued', forceReady: Date.now() >= Number(record.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000, receipt: receipt || undefined };
 }
+// A queued proof does not establish that its Ethereum transaction succeeded.
+// Older deposits stored the hash only in activity. Never match by amount or age.
+async function revertedDeposit(short, record) {
+  if (!short || record.kind !== 'deposit' || record.uncertain) return null;
+  if (record.revertedTx) return record;
+  if (!cfg.depositReceipt) return null;
+  let hash = record.depositTx;
+  if (!hash && /^[0-9a-f]{64}$/i.test(strip(record.reclaim?.body))) {
+    const activity = readRows(activityStore(), short).filter(r => r.kind === 'deposit' &&
+      r.id === record.id && r.marks.body === strip(record.reclaim.body));
+    if (activity.length === 1) hash = activity[0].txHash;
+  }
+  if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash)) return null;
+  let tx;
+  try { tx = await cfg.depositReceipt(hash); } catch { return null; }
+  if (tx?.status !== '0x0' || typeof tx.transactionHash !== 'string' ||
+      tx.transactionHash.toLowerCase() !== hash.toLowerCase() ||
+      typeof tx.blockHash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(tx.blockHash)) return null;
+  // A concurrent refresh may already have landed or replaced this attempt.
+  const current = pendingRead(short).find(r => r.id === record.id);
+  if (!current || current.payload !== record.payload || current.uncertain ||
+      (current.depositTx && current.depositTx !== hash)) return null;
+  const failed = { ...current, revertedTx: hash };
+  pendingPut(short, failed);
+  return failed;
+}
 async function waitReceipt(recordOrId, options = {}) {
   const record = typeof recordOrId === 'object' ? recordOrId : { id: recordOrId };
   let id = statusId(record.id);
@@ -600,7 +626,18 @@ async function waitReceipt(recordOrId, options = {}) {
   const tell = (stage, info) => { if (told === stage) return; told = stage; options.onStage?.(stage, info); };
   for (;;) {
     const r = await readReceipt(id);
-    if (needsRepost(r) && record.payload && Date.now() - lastRetry >= 2_000) {
+    const retry = needsRepost(r) && record.payload && Date.now() - lastRetry >= 2_000;
+    if (short && record.kind === 'deposit') {
+      const exact = r?.status === 'landed' && r.id === id && r.matched !== 'effects';
+      if (!exact) {
+        const failed = retry && await revertedDeposit(short, record);
+        const saved = pendingRead(short).find(row => row.id === id);
+        if (failed || saved?.revertedTx) return { status: 'reverted', id };
+        // A refresh can settle this attempt while Ethereum is responding.
+        if (retry && (!saved || saved.payload !== record.payload || saved.uncertain)) return { status: 'waiting', id };
+      }
+    }
+    if (retry) {
       lastRetry = Date.now();
       tell('retrying', { ...record, receipt: r });
       try {
@@ -638,9 +675,19 @@ async function reconcilePending(wallet, options = {}) {
     if (options.startup && row.uncertain) { out.push(row); continue; }
     const record = { ...row, short };
     const receipt = await readReceipt(record.id);
+    const exact = receipt?.status === 'landed' && receipt.id === record.id && receipt.matched !== 'effects';
+    if (!exact) {
+      const failed = await revertedDeposit(short, row);
+      if (failed) { out.push(failed); continue; }
+      if (record.kind === 'deposit' && !record.uncertain) {
+        const current = pendingRead(short).find(x => x.id === record.id);
+        if (!current) continue;
+        if (current.payload !== record.payload || current.uncertain || current.revertedTx) { out.push(current); continue; }
+      }
+    }
     // A proof can already be queued without an Ethereum transaction. Until an exact
     // landing, keep the original reclaim bytes and never repost on refresh.
-    if (record.uncertain && (receipt?.status !== 'landed' || receipt.id !== record.id || receipt.matched === 'effects')) {
+    if (record.uncertain && !exact) {
       const current = pendingRead(short).find(x => x.id === record.id);
       if (current) out.push(current);
       continue;
@@ -1037,6 +1084,7 @@ async function submitDeposit(short, posted, asset, tx, submit = null) {
     throw said(message, { dropped: true, droppedId: posted.pending.id, cause: e });
   }
   posted.pending.uncertain = false;
+  posted.pending.depositTx = txHash;
   posted.pending.sentAt = Date.now();
   if (pendingRead(short).some(row => row.id === posted.pending.id)) pendingPut(short, posted.pending);
   return txHash;
@@ -1194,7 +1242,7 @@ const spent_shares = (spent) => spent.depositShares();
 function reviewDeposit(wallet, id) {
   const short = wallet.shortAddress();
   const rows = pendingRows(short);
-  const row = rows.find(x => x.id === id && x.uncertain);
+  const row = rows.find(x => x.id === id && (x.uncertain || x.revertedTx));
   if (!row) throw new Error('Refresh to check this deposit again.');
   row.reviewed = true;
   if (!pendingWrite(short, rows)) throw new Error('Could not save this review. Check browser storage.');
