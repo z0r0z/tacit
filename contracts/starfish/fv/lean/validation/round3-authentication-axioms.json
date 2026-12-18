@@ -1,0 +1,20 @@
+{
+  "theorem_count": 9,
+  "custom_axioms": 0,
+  "logical_axioms_used": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "theorems": [
+    "Tacit.AuthenticatedOpening.inputPair_injective",
+    "Tacit.AuthenticatedOpening.rootOf_cons_input",
+    "Tacit.AuthenticatedOpening.calls_length",
+    "Tacit.AuthenticatedOpening.equal_root_openings_or_collision",
+    "Tacit.AuthenticatedOpening.accepted_opening_or_collision",
+    "Tacit.AuthenticatedOpening.false_opening_exposes_collision",
+    "Tacit.AuthenticatedOpening.indexed_record_or_collision",
+    "Tacit.AuthenticatedOpening.nfInsert_predecessor_or_collision",
+    "Tacit.AuthenticatedOpening.nfInsert_fresh_or_collision"
+  ]
+}

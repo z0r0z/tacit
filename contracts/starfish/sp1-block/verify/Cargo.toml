@@ -1,0 +1,16 @@
+[package]
+name = "tacit-spend-v2-verify-sp1"
+version = "0.1.0"
+edition = "2021"
+description = "The spend relation's verifier alone as an SP1 guest: the malformed-proof corpus runs through it in SP1's executor"
+publish = false
+
+[dependencies]
+sp1-zkvm = "6.10.0"
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+tacit-block-v2 = { path = "../../block" }
+tacit-spend-v2 = { path = "../../spend", default-features = false }
+
+# The block program's SHA-256 (precompile), so the verifier runs here as it does there.
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.10.0" }

@@ -41,10 +41,16 @@ const cerToolFile = (cer, plat) => `${cer.tool}-${plat}${plat.startsWith('window
 // window (the same proxy code, one Render service a chain) and key; empty until that chain is set up, and then the card lists it. They
 // open on the sealed phase 1: the lock-proof keys (SP1's wrap circuit on BLS12-381, 2^24: about 1.6 GB down and back, a streamed
 // contribution under 1 GB of memory) and pool v2's (transact.circom, 2^15: a snarkjs zkey of a few MB, seconds of work).
-export const P2_RELEASE = '';   // https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0 once released (ceremony-bls-phase2/release.sh)
-export const P2_TOOL_SHA256 = {};   // the release's SHA256SUMS, as for phase 1 (device-prover ceremony.rs P2_TOOLS pins the same)
-export const WRAP_API = '', WRAP_COORD = '', WRAP_KEY = '';
-export const POOL_API = '', POOL_COORD = '', POOL_KEY = '';
+export const P2_RELEASE = 'https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0';   // https://github.com/z0r0z/tacit/releases/download/ceremony2-v1.0.0 once released (ceremony-bls-phase2/release.sh)
+export const P2_TOOL_SHA256 = {
+  'darwin-arm64': '8d3ecdd7ebb6ff03a2f91025fe8bfa64b249efb9c3035e780e7c72dfe28bd492',
+  'darwin-amd64': '41a8eb1ef252ccbfae2f2b891ca621ccc6c11eefcf2c50a61b57a76f9ccc3da0',
+  'linux-amd64': '0bdec670bd89a87a12a866a7221483367cdc13d426891df47e84e457827c37cb',
+  'linux-arm64': 'e19bec4d8f11d673925f6c042030251f253f7e6ba6adae715e7ccaec7348a5f5',
+  'windows-amd64': 'ffdc7ec0e1986d7695b35154c3a8a3621b9a9b4cd9f9340287f60721726b8e04',
+};   // the release's SHA256SUMS, as for phase 1 (device-prover ceremony.rs P2_TOOLS pins the same)
+export const WRAP_API = 'https://tacit-p2-wrap.onrender.com', WRAP_COORD = 'http://62.182.199.113:40229', WRAP_KEY = 'b98378934e80ff2a2d1c724d27927646fa7ec3c2bccbf404d3dddaf5b0ecc363';
+export const POOL_API = 'https://tacit-p2-pool.onrender.com', POOL_COORD = 'http://62.182.199.113:40491', POOL_KEY = '01d49af0ade5734108aa290ae437619553f343ac4d4b9d648b140374b06ba64c';
 const PHASE1 = { id: 'phase1', name: 'Phase 1', file: 'phase1', tool: 'tacit-p1ceremony', src: 'ceremony-phase1', release: RELEASE, sha: TOOL_SHA256, disk: 22, api: PHASE1_API, coord: PHASE1_COORD, key: PHASE1_KEY,
   kind: 'Setup ceremony · BLS12-381', title: 'Add your randomness to the setup',
   what: "A public setup on BLS12-381, a stronger curve than the BN254 behind today's proofs. The Praxis lock keys and the private pool's keys are built on it. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.",
@@ -52,13 +58,13 @@ const PHASE1 = { id: 'phase1', name: 'Phase 1', file: 'phase1', tool: 'tacit-p1c
 export const CEREMONIES = [
   PHASE1,
   { id: 'wrap', name: 'Lock keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 4, api: WRAP_API, coord: WRAP_COORD, key: WRAP_KEY,
-    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Add your randomness to the lock keys',
-    what: 'The proving key for Praxis locks: SP1\'s wrap circuit on BLS12-381, built on the finished phase 1. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.',
-    about: 'Your computer streams about 1.6 GB down, works on it for under an hour, and sends about 1.6 GB back.' },
+    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Help unlock txBTC',
+    what: 'Lock keys unlock txBTC: lock real bitcoin on Bitcoin, prove it, mint txBTC on Ethereum, and use it across DeFi. No custodian holding your coins, just a proof anyone can check. These are the keys that check it, and one honest contribution is enough to keep them safe. Add yours.',
+    about: 'Takes about an hour on most computers (1.6 GB down and back). Copy the line, paste it in a terminal, and leave it open: it waits in line and takes your turn by itself. In a hurry? Pool keys takes a few minutes.' },
   { id: 'pool', name: 'Pool keys', file: 'phase2', tool: 'tacit-bls-p2ceremony', src: 'ceremony-bls-phase2', release: P2_RELEASE, sha: P2_TOOL_SHA256, disk: 1, api: POOL_API, coord: POOL_COORD, key: POOL_KEY,
-    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Add your randomness to the pool keys',
-    what: 'The proving key for the private pool on BLS12-381, built on the finished phase 1. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.',
-    about: 'A few MB down and back, a few seconds of work.' },
+    kind: 'Setup ceremony · phase 2 · BLS12-381', title: 'Help unlock private Ethereum',
+    what: 'Pool keys unlock Tacit\'s new private pool: shield ETH and tokens, send them without showing who paid whom or how much, and swap straight into a private balance. Immutable, on BLS12-381, with no admin keys. One honest contribution is enough to keep these keys safe. Add yours.',
+    about: 'Takes a few minutes. Copy the line, paste it in a terminal, done. If someone is ahead of you, leave it open and it takes your turn by itself.' },
 ];
 
 // The visitor's computer, from the browser: arch is navigator.userAgentData's 'architecture' where the browser gives it ('arm' or 'x86');

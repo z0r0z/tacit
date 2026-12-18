@@ -1,0 +1,13 @@
+[package]
+name = "spend-verify-guest"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sp1-zkvm = "6.10.0"
+tacit-spend-v2 = { path = "../../../spend", default-features = false }
+tacit-block-v2 = { path = "../../../block" }
+
+# The zkVM's own Keccak and SHA-256 (precompiles) in place of software rounds.
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.10.0" }

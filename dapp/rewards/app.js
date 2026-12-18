@@ -8,7 +8,7 @@ import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
 import { rememberOwed } from '/trade/rewards-dot.js?cb=31450ff3';
-import { readTasks, readBtcHold, readBtcPool } from '/rewards/earn.js?cb=fb1332dd';
+import { readTasks, readBtcHold, readBtcPool, readStarfish } from '/rewards/earn.js?cb=85eb2477';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
@@ -505,6 +505,28 @@ function noteLiquidity(c, tacUsd = 0) {
 const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
 const noteBtcPool = (h) => { if (!h) return; $('#tbl-row').hidden = false; $('#tbl-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); $('#tbl-what').textContent = `Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH${h.lastDay ? ` until ${new Date(h.lastDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''}, while it stays in`; };
+// Starfish V2 deposit points: a row of their own, hidden while the points service does not answer for them. The account shown is the one looked up, else the wallet's.
+let sfNow = null;
+const sfN = (x) => (x > 0 && x < 10 ? x.toLocaleString('en-US', { maximumFractionDigits: 2 }) : Math.round(x).toLocaleString('en-US'));
+function paintStarfishMine() {
+  const el = $('#sf-b');
+  if (!el || !sfNow) return;
+  const who = $('#out').dataset.address || (W.account ? W.account.toLowerCase() : null), list = sfNow.accounts;
+  const i = list.findIndex((a) => a.address === who), m = list[i];
+  const row = (a, k) => `<li${a.address === who ? ' class="me"' : ''}><button type="button" data-q="${esc(a.address)}"><span class="k">#${k}</span><span class="a">${addrFlat(a.address, 4, 6)}</span><b class="num">${sfN(a.points + a.unlocking)}</b></button></li>`;
+  const mine = !who ? '' : `<p class="st sf-me">${addrView(who, 4, 6)} · ${m ? `<b class="num">${sfN(m.points)}</b> points${m.unlocking > 0 ? ` · ${sfN(m.unlocking)} more unlocking` : ''} · #${i + 1}` : 'no Starfish points yet'}</p>`;
+  const h = `<p class="st mute">Deposits into Starfish earn points, unlocking daily over ${sfNow.unlockDays} days.</p>${mine}`
+    + (list.length ? `<ol class="board">${list.slice(0, 10).map((a, k) => row(a, k + 1)).join('')}${i >= 10 ? `<li class="gap" aria-hidden="true">⋯</li>${row(m, i + 1)}` : ''}</ol>` : '')
+    + '<p class="more"><a href="/starfish/">Open Starfish →</a></p>';
+  if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+}
+function noteStarfish(s) {
+  sfNow = s;
+  $('#sf-row').hidden = !s;
+  if (!s) return;
+  $('#sf-f').textContent = sfN(s.points + s.unlocking);
+  paintStarfishMine();
+}
 function farmChanged() {
   kept.delete('farm');
   farmFacts().then(noteFarm, () => {});
@@ -528,6 +550,7 @@ function readEarn() {
   readTasks(json).then(noteTasks, () => noteTasks(null));
   readBtcHold(json).then(noteBtcHold, () => {});
   readBtcPool(json).then(noteBtcPool, () => {});
+  readStarfish(json).then(noteStarfish, () => noteStarfish(null));
 }
 
 const ETH_USD = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
@@ -653,6 +676,7 @@ function wsay(html, bad = false) {
   if (html) wmsgTimer = setTimeout(() => { el.innerHTML = ''; }, 9000);
 }
 function paintWallet() {
+  paintStarfishMine();
   const el = $('#wl'); if (!el) return;
   const mine = W.account ? W.account.toLowerCase() : null, asked = out.dataset.address;
   el.innerHTML = !mine || !asked ? '' : mine === asked ? '<span class="ok">Your wallet is on this account</span>'
@@ -702,6 +726,7 @@ const unreserve = () => { delete document.documentElement.dataset.lookup; };
 function clear() {
   unreserve(); seq++; ctl?.abort(); last = ''; out.innerHTML = ''; delete out.dataset.address; hints.innerHTML = ''; go.disabled = false;
   input.setAttribute('aria-invalid', 'false');
+  paintStarfishMine();
   react('idle');
   try { history.replaceState(null, '', location.pathname); } catch { }
   showRecent();
