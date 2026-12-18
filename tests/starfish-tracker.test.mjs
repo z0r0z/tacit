@@ -354,6 +354,19 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
+function allowedDocsLink(href) {
+  return href === 'https://github.com/z0r0z/Ziren/tree/starfish-beta' ||
+    /^(\/(?!\/)|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(href);
+}
+
+test('the docs allow only the beta tag in the Ziren repository', () => {
+  const tag = 'https://github.com/z0r0z/Ziren/tree/starfish-beta';
+  assert.ok(allowedDocsLink(tag));
+  for (const href of [tag + '-other', tag + '/extra', tag.replace('z0r0z', 'other'), 'https://example.org/', '//example.org/']) {
+    assert.ok(!allowedDocsLink(href), href);
+  }
+});
+
 test('the docs page names the deployed chain and keeps to what the contracts do', async () => {
   const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
   const docs = readFileSync(new URL('../dapp/starfish/docs/index.html', import.meta.url), 'utf8');
@@ -362,8 +375,7 @@ test('the docs page names the deployed chain and keeps to what the contracts do'
   // every page of the product speaks as the live chain it is: no waiting words, no pre-launch tag
   const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   for (const [name, text] of [['tracker page', page], ['docs page', docs]]) assert.ok(!/stalled|\bslow\b|pre-launch|not finished|Do not treat/i.test(text), name);
-  // the links the docs page offers point at the public repository, back into the app, or at a deployed contract on Etherscan or Sourcify
-  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(m[1]), m[1]);
+  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(allowedDocsLink(m[1]), m[1]);
   // every deployed contract in the docs is the one the tracker names, with both links
   for (const c of TRACKER.contracts) { assert.ok(docs.includes(`https://etherscan.io/address/${c.addr}#code`), c.name); assert.ok(docs.includes(`https://repo.sourcify.dev/1/${c.addr}`), c.name); }
 });
