@@ -1,10 +1,10 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4113b150';
-import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
+import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=a5ad1b24';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=a5ad1b24';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -27,9 +27,10 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=74105721'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=59a5e331'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
+    const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
     const rpc = jr.jsonRpc(URLS, routed);
     const each = URLS.map((u) => jr.jsonRpc([u], routed));
     const callData = (to, data) => [{ to, data }, 'latest'];
@@ -45,10 +46,10 @@ function load() {
       readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
       getLogs: async (filter) => {
-        // public events since the deployment, in windows: the route's node and most public ones take only a few blocks a call
+        // public events since the deployment, in windows of 9,500 blocks (the nodes differ in the range they take; the route's gateway takes 20,000), read through the route like every other read
         const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
         const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-        const node = jr.jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], undefined, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+        const node = jr.jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
         for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
         return (await Promise.all(asks)).flat();
       },
@@ -125,6 +126,7 @@ let flow = 0;   // a press owns the status line until the next one
 
 let reading = false, again = false, readAt = 0;
 let readFails = 0;
+const clearReadNote = () => { readFails = 0; $('sfc-card-note-read')?.remove(); };      // the note is about the wallet that failed to read: it goes when that wallet does
 const READ_TROUBLE = 'Having trouble reading your balance right now. Your funds are safe, and this keeps retrying.';
 async function balances() {
   const w = wallet();
@@ -213,36 +215,23 @@ function balanceRow(a) {
 async function fee() {
   if (Date.now() - S.feeAt < 30_000) return;
   S.feeAt = Date.now();
-  readV2State().then((s) => { if (Array.isArray(s?.pools)) { S.pools = s.pools; paint(); } depth(Number(s?.height)); }, () => {});
+  readV2State().then((s) => { if (Array.isArray(s?.pools)) { S.pools = s.pools; paint(); } }, () => {});
   try { S.fee = await readV2Fee(); } catch { S.feeAt = Date.now() - 25_000; }
   paint();
 }
-// How many deposits have landed, counted from the blocks themselves. Read again only when a new block has landed, from where the last count stopped.
-const D = { height: 0, count: 0, busy: false }, DEPTH_KEY = `tacit-v2-depth:${V2_CONTRACTS.chain}`;
-try {
-  const kept = JSON.parse(localStorage.getItem(DEPTH_KEY));
-  if (Number.isSafeInteger(kept?.height) && Number.isSafeInteger(kept?.count) && kept.height > 0 && kept.count >= 0) { D.height = kept.height; D.count = kept.count; }
-} catch { /* counted from the first block */ }
-async function depth(height) {
-  if (height < D.height) { D.height = 0; D.count = 0; }   // the node names fewer blocks than were counted here: count again
-  if (D.busy || !(height > 0)) return;
-  D.busy = true;
-  try {
-    while (D.height < height) {
-      const rows = (await readV2Blocks(D.height + 1))?.blocks;
-      if (!Array.isArray(rows) || !rows.length) break;
-      for (const b of rows) {
-        if (Number(b.height) !== D.height + 1) return;
-        D.count += (b.deposits || []).length; D.height += 1;
-      }
-    }
-    if (D.height >= height && D.count) {
-      try { localStorage.setItem(DEPTH_KEY, JSON.stringify({ height: D.height, count: D.count })); } catch {}
-      $('sfc-depth-n').textContent = D.count.toLocaleString('en-US');
-      $('sfc-depth').hidden = false;
-    }
-  } catch {} finally { D.busy = false; }
+// How many deposits have landed. The tracker above the card reads every landed block from Ethereum and checks it against the chain's own commitment; once it holds them all it puts
+// the count on its element (tracker.js, `data-deposits`) and this line shows that one. The card downloads no block lists from the node to count the same deposits again (about
+// 0.9 MB on a first visit, and more with every block).
+const tracker = $('sf-tracker');
+function depth() {
+  const t = depositsRead(tracker?.dataset);
+  if (!t || !t.count) return;
+  $('sfc-depth-n').textContent = t.count.toLocaleString('en-US');
+  $('sfc-depth').hidden = false;
 }
+try { localStorage.removeItem(`tacit-v2-depth:${V2_CONTRACTS.chain}`); } catch { /* the count an earlier version of this page kept */ }
+tracker?.addEventListener('sf-view', depth);
+depth();
 // wei that one wstETH costs now, from the zap
 async function rate() {
   const { jsonRpc } = await import('/json-rpc.js?cb=03f17406');
@@ -305,6 +294,7 @@ async function publishName() {
   } finally { S.busy = false; paint(); }
 }
 
+const QUOTE_PATH = { 1: '/starfish-move/quote-eth', 2: '/starfish-move/quote', 3: '/starfish-move/quote-dai', 4: '/starfish-move/quote-wsteth' };
 async function goReceive() {
   const b = box(), id = S.asset.id;
   if (!b) return showBox();
@@ -320,10 +310,20 @@ async function goReceive() {
   const onStage = (stage, info = {}) => {
     if (mine !== flow) return;
     if (stage === 'warning') say(info.message, { bad: true });
-    else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Confirm in your wallet.');
+    else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : info.relay ? 'Proved. Sending it through the relay…' : 'Proved. Confirm in your wallet.');
     else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
   };
-  const r = await wallet().completeBox(b.index, id, b.units, { onStage, confirm: confirmSpend });
+  const self = S.self === true;
+  // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
+  const r = await (async () => {
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js'), import('/starfish/wallet/box-complete.js')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null) : null;
+    return completeEthBox({
+      room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
+      confirm: (text) => globalThis.confirm(text), say,
+      quote: () => relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1]), submit: (data, o) => relaySubmit(data, o),
+    });
+  })();
   if (mine !== flow) return;
   if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
   else if (r?.receipt?.status === 'landed') say('');
@@ -527,7 +527,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=48edf3aa')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=09c9e91d')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -553,6 +553,7 @@ function paint() {
   $('sfc-amt-row').hidden = t === 'receive';
   const b = box();
   $('sfc-box').hidden = !(t === 'receive' && S.root && b);
+  $('sfc-box-self').hidden = !(b && b.units);
   if (b) {
     $('sfc-box-addr').textContent = b.address;
     $('sfc-box-has').textContent = b.units ? `${fmt(b.units)} ${S.asset.symbol} arrived` : `Send ${S.asset.symbol} here from any wallet or exchange`;
@@ -644,7 +645,7 @@ function confirmSpend(info) {
     if (shown != null && BigInt(info.fee) <= shown + shown / 10n + 1n) return true;
   }
   const lines = [info.kind === 'deposit' ? `Deposit ${v(info.amount)}` : info.exit ? `Withdraw ${v(info.amount)} to Ethereum` : `Send ${v(info.amount)} privately`];
-  if (info.exit && info.exitProceeds != null) lines.push(`About ${v(BigInt(info.exitProceeds) - BigInt(info.exitProceeds) / 1000n)} lands on Ethereum, after the 0.1% exit fee.`);
+  if (info.exit && info.exitProceeds != null) lines.push(`About ${v(info.exitProceeds)} lands on Ethereum, after the 0.1% exit fee.`);      // exitProceeds is what the contract pays out, already net of that fee
   lines.push(`Fee: ${v(info.fee)}`);
   if (info.kind === 'send') lines.push(`From your private balance: about ${v(BigInt(info.amount) + BigInt(info.fee))}`);
   if (info.recipient) lines.push(`To: ${info.recipient}`);
@@ -740,7 +741,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
     if (pay) { S.payEth = pay.dataset.pay === 'eth'; paint(); }
     const gone = e.target.closest('[data-dismiss]');
-    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint(); }
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint(); }
     const pct = e.target.closest('[data-pct]');
     if (pct) usePct(Number(pct.dataset.pct));
     if (e.target.closest('#sfc-name-go')) publishName();
@@ -748,6 +749,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (S.lock && (tab || chip || how)) return;
     if (e.target.closest('#sfc-mine') && S.address && !S.lock) { $('sfc-to').value = S.address; say(''); }
     if (how) { S.yield = how.dataset.how === 'wsteth'; paint(); if (!S.rate) rate().then(paint, () => {}); }
+    if (e.target.closest('#sfc-box-self') && box()?.units && !S.busy) { S.self = true; go().finally(() => { S.self = false; }); }
     if (e.target.closest('#sfc-box-copy') && box()) navigator.clipboard?.writeText(box().address).then(() => { $('sfc-box-copy').textContent = 'Copied'; setTimeout(() => { $('sfc-box-copy').textContent = 'Copy'; }, 1500); });
     if (tab) { S.tab = tab.dataset.tab; if (!S.busy) say(''); $('sfc-to').value = ''; paint(); }
     if (chip) { S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
@@ -764,7 +766,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
     if (S.address || e.detail?.accounts) forget();
-    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; say(''); paint();
+    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });

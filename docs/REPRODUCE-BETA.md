@@ -25,7 +25,7 @@ Needs Linux x86-64 (the pinned build path is fixed at `/tmp/tacit-v2-guests`, an
 ```sh
 # system packages
 sudo apt-get update
-sudo apt-get install -y build-essential git curl pkg-config libssl-dev cmake clang protobuf-compiler python3 python3-venv unzip xz-utils ca-certificates
+sudo apt-get install -y build-essential git curl pkg-config libssl-dev cmake clang protobuf-compiler python3 python3-venv xz-utils ca-certificates
 
 # Go 1.25 or newer (the recursion library builds a Go archive; apt's older Go fails with "invalid go version '1.25.0'")
 curl -sSL https://go.dev/dl/go1.25.0.linux-amd64.tar.gz | sudo tar -C /usr/local -xzf -
@@ -33,11 +33,10 @@ export PATH=/usr/local/go/bin:$PATH
 
 # Rust, then Ziren's toolchain at the pinned release
 curl https://sh.rustup.rs -sSf | sh -s -- -y && . ~/.cargo/env
-curl -L https://raw.githubusercontent.com/ProjectZKM/toolchain/refs/heads/main/setup.sh | sh
 rustup toolchain install nightly-2026-09-17
-~/.zkm-toolchain/bin/zkmup install -v 20260917
-~/.zkm-toolchain/bin/zkmup setup -v 20260917
+curl -L https://raw.githubusercontent.com/ProjectZKM/toolchain/refs/heads/main/setup.sh | sh
 . ~/.zkm-toolchain/env
+zkmup install -v 20260917 && zkmup setup -v 20260917
 
 # sources
 export WORK=$PWD
@@ -62,7 +61,7 @@ Expected last line: `ziren: matches pins.json:` followed by the ELF hash and pro
 curl -L https://foundry.paradigm.xyz | bash && export PATH=$HOME/.foundry/bin:$PATH
 foundryup -i v1.5.1
 
-cd "$WORK/tacit/contracts/starfish"
+# from tacit/contracts/starfish (where step 1 ended)
 bash programs/install-forge-deps.sh        # forge-std and solady at the pinned commits
 bash script/verify-pins.sh https://ethereum-rpc.publicnode.com
 ```
@@ -177,13 +176,13 @@ entry_codehash 0x1d831543c2e89f721e87e93e5c22a50377c7b40db86c7c1e19812c3abf1322d
 ziren_kernels_hash 0x5bf1d0649598b8587c1782e670b180e75567dbee05f93dc8c9ac1c3f03d00528
 ```
 
-Next it settles the real proof through the streaming verifier on a second local chain (`entry at its place; gas per transaction: {'begin': 12812614, 'step1': 5115237} cap 16777216`) and checks both chains give the same runtime code hash. The last stage, a front-run test, prints `SKIPPED`: its harness (`fv/ziren/frontrun.py`) drives the first entry shape and has not been updated for the merged-begin entry that is deployed.
+Next it settles the real proof through the streaming verifier on a second local chain (it prints `entry at its place; gas per transaction: {...} cap 16777216`; for the sample proof the two figures are `'begin': 12812614` and `'step1': 5115237`, and another proof gives slightly different ones) and checks both chains give the same runtime code hash. The last stage is a front-run test (`fv/ziren/frontrun.py`). On a fresh copy of the entry, checked to have the deployed entry's runtime code, a front-runner sends calldata that decodes to the same proof but is encoded differently, ahead of the honest transaction. For `step` that kills the honest transaction (`StateNotPending()`) and the front-runner's transaction completes the statement. For `begin`, which consumes no recorded state, the honest `begin` still lands, and the honest prover finishes from the front-runner's `StateRecorded` log alone. The stage ends with a line starting `FRONTRUN-OK`. It stops the script, and is never skipped, if the entry has an ABI the harness does not drive.
 
 These are the hashes of the build the beta's verifier was deployed from, and they come out the same from a proof you make yourself. The build record the script writes may call the generator tree "not clean": that is the `Cargo.lock` note of step 3.
 
 ## 6. The SP1 side
 
-The Starfish SP1 guest needs SP1 6.10 (via `sp1up`), `protoc` from step 1 and the [host's pinned Rust nightly](../contracts/starfish/sp1-block/host/rust-toolchain.toml). With SP1 installed, run the following in the same shell.
+The Starfish SP1 guest needs SP1 6.10 (via `sp1up`), `protoc` from step 1 and the [host's pinned Rust nightly](../contracts/starfish/sp1-block/host/rust-toolchain.toml). Select SP1 6.10 explicitly since a bare `sp1up` installs the current release. With SP1 installed, run the following in the same shell.
 
 ```sh
 cd "$WORK/tacit/contracts/starfish"

@@ -401,7 +401,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="checked" aria-labelledby="h-checked">
           <p class="label">09 / Verification</p>
           <h2 id="h-checked">How it is checked.</h2>
-          <p class="intro">We wrote machine-checked Lean proofs about models of the block program and the contract. We also ran symbolic checks and fuzzing on the compiled contract, and planted bugs to make sure the tests catch them. Each report states its scope.</p>
+          <p class="intro">We wrote machine-checked Lean proofs about models of the block program and the contract. We also ran symbolic checks and fuzzing on the compiled contract, and planted bugs to make sure the tests catch them. Each report states its scope. The results below are for the contract as of 8 to 10 December (the Lean proofs: commit <code>8e8dfab21</code>); the beta contract of 16 December changed after them and is not covered by them.</p>
           <dl class="tally">
             <div><dt>Lean theorems</dt><dd>833<small>kernel-checked, no <code>sorry</code></small></dd></div>
             <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
@@ -411,7 +411,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           </dl>
           <div class="tablewrap">
             <table class="stack">
-              <caption>What the 833 Lean theorems cover</caption>
+              <caption>What the 833 Lean theorems cover (the contract as of 10 December)</caption>
               <thead><tr><th scope="col">Area</th><th scope="col">Theorems</th><th scope="col">What is shown</th></tr></thead>
               <tbody>
                 <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">191</td><td>Deposit cost, refunds, fees, tips and exits add up; every asset stays solvent over any sequence of contract calls; exodus payouts stay within what is held.</td></tr>
@@ -426,7 +426,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           </div>
           <div class="split">
             <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed from the Rust block program or the Solidity contract, and differential tests run the real code against it: 156,751 pricing comparisons with no mismatch, plus statements, nullifiers, codecs and spend layout.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
-            <div class="panel"><h3>Scope</h3><ul><li>Differential tests tie the models to the code.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Privacy and quantum security are covered in the design documents.</li></ul></div>
+            <div class="panel"><h3>Scope</h3><ul><li>The proofs and test suites are for the contract as of 8 to 10 December. The beta contract of 16 December changed after them and is not covered by them.</li><li>Differential tests tie the models to the code.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Privacy and quantum security are covered in the design documents.</li></ul></div>
           </div>
           <p class="more"><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/starfish-spec/contracts/starfish/fv/lean/README.md">Index of all 833 theorems</a></p>
         </section>

@@ -6,7 +6,7 @@
 // again. A box is its own deposit's refund address: a deposit no block takes in comes back to it. Nothing here uses the Tacit chain's migrate
 // operation or a move between Starfish deployments.
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { apiFetch, walletRpcFetch } from '/private-route.js?cb=4113b150';
+import { apiFetch, walletRpcFetch } from '/private-route.js?cb=bb913964';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=a5ad1b24';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
@@ -122,7 +122,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
     const j = await r.json().catch(() => null);
     if (r.ok && j?.state) job = j;
     else if ([400, 402, 409, 413, 429, 503].includes(r.status) && j?.error) {
-      throw said(r.status === 402 ? 'Gas moved while this was being prepared. Your TAC is in your box; press again.' : `The relay answered: ${j.error}. Your TAC is in your box; press again in a minute.`, { definite: true });
+      throw said(r.status === 402 ? 'Gas moved while this was being prepared. Your funds are in your box; press again.' : `The relay answered: ${j.error}. Your funds are in your box; press again in a minute.`, { definite: true });
     }
   } catch (e) {
     if (e?.definite) throw e;
@@ -132,7 +132,7 @@ export async function relaySubmit(data, { onSent = () => {}, pollMs = 4000, wait
   for (;;) {
     if (job?.txHash && !told) { told = true; onSent(job.txHash); }
     if (job?.state === 'mined') return job.txHash;
-    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your TAC is in your box; press again.');
+    if (job && ['reverted', 'refused', 'dropped'].includes(job.state)) throw said('Ethereum did not take that completion. Your funds are in your box; press again.');
     if (Date.now() >= until) throw said('The completion has not confirmed yet. Come back in a few minutes: this picks up where it left off.', { ambiguous: true });
     await pause(pollMs);
     try {
