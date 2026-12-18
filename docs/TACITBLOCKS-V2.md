@@ -41,9 +41,9 @@ it is.
 
 ## Why blocks
 
-A hash-based proof check costs more gas on Ethereum than one transaction may spend: the Ziren leg is settled over several
-transactions, about 20 million gas in all (The block verifiers). One block proof covers every spend in the block, so the check is
-shared, and the leader pays it; spends pay the holders their least fee and the leader whatever they add above it.
+A hash-based proof check costs more gas on Ethereum than one transaction may spend (16,777,216): the Ziren leg is settled over
+several transactions (The block verifiers). One block proof covers every spend in the block, so the check is shared, and the leader
+pays it; spends pay the holders their least fee and the leader whatever they add above it.
 
 ## Kept from the live chain, unchanged in behaviour
 
@@ -190,9 +190,9 @@ all (one that would stop the program, or that one leg's build refuses and the ot
 chain has been stuck on it for `skipWait()` (below), so no entry holds the chain for good. Only a deposit's refund address may
 queue the spend that takes it in.
 
-A spend proof measures 119 to 123 KB, so a forced spend is one ordinary transaction: `MAX_FORCED_LEN` is 126,976 bytes (124 KiB),
-which leaves room under the public mempool's 128 KB limit on a whole transaction for the call's framing and the transaction's own
-fields. An entry must also be at least `MIN_FORCED_LEN` long, fixed at deployment (65,536 bytes; the deploy script accepts 32,768
+A spend proof is about 120.5 KB (122.6 KB the largest measured), so a forced spend is one ordinary transaction: `MAX_FORCED_LEN` is
+126,976 bytes (124 KiB), which leaves room under the public mempool's 128 KB limit on a whole transaction for the call's framing
+and the transaction's own fields. An entry must also be at least `MIN_FORCED_LEN` long, fixed at deployment (65,536 bytes; the deploy script accepts 32,768
 to 98,304): every entry a block can take carries a spend proof, so the floor costs a real spend nothing, while each junk entry pays
 for its bytes. Whoever proves blocks reads up to `MAX_FORCED` (4) entries a block, so this is what bounds the work junk can push
 onto it. `MAX_FORCED` is a floor, what the weakest landing the design counts on can prove: a stronger prover reads more per
@@ -385,74 +385,95 @@ digest is, the note tree's node hash and empty roots). A spend's 10 public value
 two nullifiers, two output leaves, and the deposit, exit and fee values, all counting shares of the asset's pool. The program checks
 the body, the anchor, the fee (for a spend of notes at least the asset's least, at the rate before the block), the deposit and exit
 amounts (at that rate, less 10 bps on exit), that no key is spent twice (nor by one spend: a note whose key is its own deposit's is
-refused, and a queued one passed over), and moves the trees, the queue and each asset's pool by its own spends alone. A deposit is
-taken in only while its pool, counting what comes in to it in the block, stays within the asset's cap, which the state carries from
-genesis. The pricing is checked u128 arithmetic: a fee whose worth overflows refuses its spend, and a queued spend that would carry
-its asset's pool past its cap, or its pool or shares past u64, is passed over. It is public on `Pool`, with the asset's index: the
-checks the program makes (`covers`, `pays`, `tip`) and the most or least each takes (`bought`, `paid_out`, `least_fee`), which the
-wallet builds with.
+refused, and a queued one not taken), and moves the trees, the queue and each asset's pool by its own spends alone. Each asset's
+pool may be capped: a block names the caps it takes deposits in under (`BlockIn::caps`, public word 17), which the contract holds to
+those in force at the block's time, and a deposit is taken in only while its pool, counting what comes in to it in the block, stays
+within the asset's cap (a block's own deposit past it refuses the block; a queued spend that would carry its asset's pool past its
+cap is read and not taken, and its deposit stays pending). The pricing is checked u128 arithmetic: a fee whose worth overflows
+refuses its spend, and a queued spend that would carry its pool or shares past u64 is read and not taken. It is public on `Pool`,
+with the asset's index: the checks the program makes (`covers`, `pays`, `tip`) and the most or least each takes (`bought`,
+`paid_out`, `least_fee`), which the wallet builds with.
 
-A deposit's record names what was paid; the pool takes in only `Pool::cost` of its shares at the rate before the block, and the landing contract credits the difference to the deposit's refund address (see Deposits name their spend). Both guests build with `overflow-checks = true` (`[profile.release]` in each guest manifest), so an arithmetic wrap panics and makes the block unprovable, never a block that proves a wrapped value; the block crate's corpus, the random engine and the mutation suite run the same checks.
+A deposit's record names what was paid; the pool takes in only `Pool::cost` of its shares at the rate before the block, and the
+landing contract credits the difference to the deposit's refund address (see Deposits name their spend). Both guests build with
+`overflow-checks = true` (`[profile.release]` in each guest manifest), so an arithmetic wrap panics and the block is unprovable,
+never a block that proves a wrapped value; the block crate's tests build in debug, which checks the same.
 
-The body binds the chain, the asset, the output leaves, the three values, each output's memo hash, the exit address, the amounts
+The body binds the chain, the asset, the output leaves, the three values, each output's memo hash, where the exit goes, the amounts
 that cross the edge and the spender's salt. A deposit names the body hash, so it names its whole spend; its nullifier is
 SHA-256("tacit-v2-deposit-nf" ‖ body). The body hash is SHA-256 with the top two bits of each 4-byte word cleared, so it is eight
-values of a 31-bit field.
+values of a 31-bit field (240 bits in all).
 
-**Checked against the contract.** The crate's test `fixture` builds three blocks on a chain whose DAI and wstETH pools are capped
-(deposits in all four assets, the ETH and wstETH ones forced through the queue, junk in the queue, a DAI deposit forced past DAI's
-cap and passed over; then exits and transfers in ETH, TAC and DAI, some paying the least fee and some tipping the leader the block
-names, a wstETH exit forced through the queue, a queued double spend passed over; then, a week and ten minutes after the second,
-a block passing over unread junk and the spend of an ETH deposit, and reading a DAI send after them) and writes
-`contracts/starfish/test/fixtures/tacit-blocks-v2.json`; `TacitBlocksV2Fixture.t.sol` lands all three on the contract and checks the
-state, every asset's pool, what the contract holds of each, the tips and every payout, that the third block's words naming a second
-earlier are refused, and that the deposit it passed over may be queued again or reclaimed. Either side drifting breaks one of the
-two. A seeded run of a few hundred random blocks (deposits, sends and exits in every asset, some queued, tips paid or kept, stalls
-of a week or more with entries waiting, after which a block may pass the next overdue entries over, then every note that can pay its
-way out exiting) checks after each block, in each asset, that the pool is at least the shares, the rate never falls, the shares are
-the notes' and the pool is what came in less what went out (`src/tests/engine.rs`). Its runs, smaller, are the replay fixture
-(`tacit-blocks-v2-random.dat`, version 3) that `TacitBlocksV2Replay.t.sol` lands block by block; each block that passes entries
-over comes with its words naming the moment before it could, which the contract must refuse.
+**Checked against the contract.** The crate's test `fixture` builds four blocks on a chain whose DAI and wstETH pools are capped
+and writes `contracts/starfish/test/fixtures/tacit-blocks-v2.json`:
+1. deposits in all four assets (an ETH and a wstETH deposit forced through the queue by their depositors, junk in the queue, and a
+   second DAI deposit, forced, that would carry DAI's pool past its cap and is not taken);
+2. exits and transfers in ETH, TAC and DAI, some paying the least fee and some tipping the leader the block names, a wstETH exit
+   forced through the queue, and a queued spend of a note the block's own spends first, not taken;
+3. after a week in which no block landed, a block that passes over unread the queue's first two entries (junk, and the spend of an
+   ETH deposit) and takes the third, a DAI send;
+4. four moves to two other chains (two in TAC, one in ETH forced through the queue, one in DAI), under caps governance has set anew.
+
+`TacitBlocksV2Fixture.t.sol` lands all four on the contract and checks each block's words (the caps in word 17, the count of entries
+passed over in word 12, the same words naming a second earlier refused as `BadSkip`), the state, the note root, every asset's pool
+and what the contract holds of it, the tips and every payout, the three totals the fourth block publishes (a destination's total in
+an asset), and that the
+deposit the third block passed over may be queued again or reclaimed; and that the contract prices a deposit as the program does
+(the most shares a million units buy at the last rate, and one share more is stale). Either side drifting breaks one of the two.
+
+The scenario engine (`src/tests/engine.rs`) builds random blocks as a leader would (deposits, sends and exits in all four assets,
+some forced through the queue, some kept for the next block, junk and second spends of a note in the queue, tips paid or kept,
+deposits that wait, go stale or are reclaimed, caps set anew in some runs, stalls after which a block passes entries over, and last
+blocks that exit every note that can pay its way out) and checks each against a model of the chain written apart from the program: its lists,
+words and state, and, in every asset after every block, that the pool is at least the shares, the rate never falls, the shares are
+the notes' and the pool is what came in less what went out. By default it runs 12 seeds of 150 random blocks (`TACIT_V2_SEEDS`,
+`TACIT_V2_BLOCKS`, and `TACIT_V2_SEED` for one seed). A smaller set of the same runs (8 seeds of 18 random blocks) is the replay
+fixture (`tacit-blocks-v2-random.dat`) that `TacitBlocksV2Replay.t.sol` lands block by block; each block that passes entries over
+comes with its words naming the moment before it could, which the contract must refuse. `src/tests/escape.rs` holds the passed-over
+entries that stop the program or split the legs (Forced spends), and `src/tests/liveness.rs` the rest of what anyone may post:
+whatever it is, a block that reaches it builds and applies, passes it over unless it is a spend the block may take, and the queue
+moves past it.
 
 ## The spend relation (`contracts/starfish/spend`)
 
 One Plonky3 AIR over KoalaBear, proven with a hiding FRI commitment (zero-knowledge). Every row is one Poseidon2 permutation
 (Plonky3's own Poseidon2 AIR); fixed columns pin each row's role: per input, the nullifier key from the spend key, the owner key,
-the salted owner, the leaf, 32 Merkle steps, the nullifier (37 rows); per output, its leaf. The nullifier key is `compress(spend, [3,
-0..])`, the owner key `compress(bind_hash, nk)` with `bind_hash = compress(bind, [4, 0..])` a witness (so the bind key spends
-nothing), a leaf `compress(compress(owner, [rho3, rho4, rho5, 5, 0..]), [rho0, rho1, rho2, asset, value as four 16-bit limbs])`
-(rho six elements, about 186 bits) and a nullifier `compress(nk, [2, position])`, the spend key's alone. The relation id
-(`ID_DESCRIPTION`, "relation 2 split keys rho 6") changed with them. Value balances over the integers: each limb decomposed into bits, sums carried limb by limb.
+the salted owner, the leaf, 32 Merkle steps, the nullifier (37 rows); per output, its leaf. `compress(a, b)` is the first half of the
+permutation of a ‖ b with the input's first half added back (prefix8(P(x) + x)). The nullifier key is `compress(spend, [3, 0..])`,
+the owner key `compress(bind_hash, nk)` with `bind_hash = compress(bind, [4, 0..])` a witness (so the bind key spends nothing), a
+leaf `compress(compress(owner, [rho3, rho4, rho5, 5, 0..]), [rho0, rho1, rho2, asset, value as four 16-bit limbs])` (rho six
+elements, about 186 bits) and a nullifier `compress(nk, [2, position])`, the spend key's alone. Value balances over the integers:
+each limb decomposed into bits, sums carried limb by limb. The relation's id (public word 9, which `SPEND_VK` pins) is SHA-256 of
+`ID_DESCRIPTION`, a string that names the relation, the Plonky3 revision and the proof parameters; a test checks it.
 
 The commitments and the transcript hash with SHA-256: leaves and transcript through the `sha2` crate, Merkle nodes with SHA-256's
 compression function (the nullifier tree's `h64`). It is the one hash both block zkVMs run as a precompile (SP1 and Ziren both patch
-`sha2`), so a block program checks a spend at about the cost of its arithmetic. The verifier key (the fixed columns' Merkle root) and
-the quotient sizing are written down as constants that tests check (`FIXED_COLUMNS_ROOT`, `SIZING`): upstream works both out on every
-verify, about 78M zkVM instructions for the sizing alone. Plonky3's `uni-stark` is vendored at `0d80373` with that one addition
-(`contracts/starfish/vendor/p3-uni-stark`).
+`sha2`). The verifier key (the fixed columns' Merkle root) and the quotient sizing are written down as constants that tests check
+(`FIXED_COLUMNS_ROOT`, `SIZING`), so a guest does not work them out. Plonky3's `uni-stark` is vendored at `0d80373` with one
+addition to its verifier, which takes a sizing worked out beforehand (`contracts/starfish/vendor/p3-uni-stark`).
 
-The challenge field is KoalaBear's quintic extension (X^5 + X^2 - 1) and FRI runs at blowup 64 with 32 queries and 20 bits of query
-grinding. Plonky3's own calculator (`p3-security`) counts **113 bits proven and 128 conjectured** (classical: a quantum attacker's
-search counts for less) for this AIR (the `security_bits`
-test prints the sweep). The proven figure is the list-decoding regime's, and it rests on the 2026 Johnson-regime proximity-gap bound
-(Dao, Kominers and Thaler, DKT26, Theorem 5.12) for FRI's folding rounds and the opening batch. With the 2020 bound those two terms
-used before (Ben-Sasson et al., BCIKS20, Theorem 1.5, which ethSTARK's analysis also uses), the same composite gives **96.6 bits**;
-the test computes both and checks that its composite with the 2026 bound is the calculator's own. The unique-decoding regime, which
-neither bound touches, gives 51. The calculator is fed the height every committed matrix has (2^8 rows with the zero-knowledge
-ones, which the shape tests check); fed twice that, it would give 113 and 94.6. The quartic extension caps near 90 proven bits
-whatever the other parameters, and the previous setting (quartic, blowup 8, 28 queries, 16 bits) gave 57 proven. More queries would
-buy more, but a spend proof must stay under about 124 KB so that a forced spend fits one ordinary transaction.
+The challenge field is KoalaBear's quintic extension (X^5 + X^2 - 1) and FRI runs at blowup 64 (`LOG_BLOWUP` 6), folding by up to 8
+a round (`MAX_LOG_ARITY` 3) down to a constant, with 32 queries (`NUM_QUERIES`) and 20 bits of query grinding (`QUERY_POW_BITS`), on
+a trace of 128 rows (`ROWS`) with five random codewords (`RANDOM_CODEWORDS`). Plonky3's own calculator (`p3-security`) counts
+**113 bits proven and 128 conjectured** for this AIR (the `security_bits` test prints the figures: `cargo test --release -- --ignored
+security_bits --nocapture`). The proven figure is the list-decoding regime's, and it rests on the 2026 Johnson-regime proximity-gap
+bound (Dao, Kominers and Thaler, DKT26, Theorem 5.12) for FRI's folding rounds and the opening batch; it counts the 20 grinding bits
+as work credit. With the 2020 bound those two terms used before (Ben-Sasson et al., BCIKS20, Theorem 1.5, which ethSTARK's analysis
+also uses), the same composite gives **96.6 bits**; the test computes both and checks that its composite with the 2026 bound is the
+calculator's own. The calculator is fed the height every committed matrix has (2^8 rows with the zero-knowledge ones, which the
+shape tests check). A spend proof is about 120.5 KB (122.6 KB the largest measured), so a forced spend fits one ordinary
+transaction (`MAX_FORCED_LEN`, 124 KiB); `a_proof_verifies_and_binds_its_statement` prints a proof's size and its proving and
+verifying times.
 
-Measured on a rented box (2016 Xeon, no SHA extensions): a spend proof is **119-123 KB** (mean 120.5 KB over twelve), proves in **0.5-1.0 s** and verifies in
-about **1 ms**.
-
-Tests: the AIR's permutation is the native one; honest spends hold (ETH transfer with exit, TAC deposit with fee, values that
+Tests: the AIR's permutation is the native one; honest spends hold (an ETH transfer with exit, a TAC deposit with fee, values that
 carry across every limb); the constraints refuse more out than in, an exit beyond the inputs, someone else's note, a spent note
-hidden behind a zero nullifier, the wrong position, ETH passed off as TAC, and a value limb past 16 bits; a proof fails against a
-changed body, exit or outputs (all public values are absorbed into the transcript), and two proofs of one spend differ (the
-blinding comes from the operating system; only the public fixed columns use a fixed seed); a proof is read whole (no bytes after it)
-and in its one encoding (a varint written long is refused); the shape's constants follow from the AIR and the parameters, an honest
-proof has exactly that shape, and every list one item longer or shorter, emptied or left out is refused.
+hidden behind a zero nullifier, the wrong position, ETH passed off as TAC, and a value limb past 16 bits; what an exodus reveals, the
+bind key and the nullifier key, spends nothing (`a_revealed_bind_key_spends_nothing`); a proof fails against a changed body, exit or
+outputs, and two proofs of one spend differ (the blinding comes from the operating system; only the public fixed columns use a fixed
+seed); a proof is read whole (no bytes after it) and in its one encoding (a varint written long is refused); the written key and
+sizing are the AIR's own; the shape's constants follow from the AIR and the parameters, an honest proof has exactly that shape, and
+every list one item longer or shorter, emptied or left out is refused; and the block program takes real spend proofs (a deposit, then
+a spend of that note with an exit and a fee; a proof with one byte changed is refused).
 
 **A queued proof cannot stop the chain.** A zkVM guest cannot catch a panic, so a forced spend whose proof made the verifier panic
 would make every later block unprovable, and so would a proof that one leg's guest accepts and the other's refuses. Plonky3's own
@@ -462,76 +483,105 @@ prover makes (`tacit_spend_v2::read`):
 - **One shape.** The AIR and the parameters fix the length of every list in a proof (the commitments, the opened values of each
   matrix at each point, the random codewords' values, FRI's rounds, the queries, each round's openings and salts, the final
   polynomial) and `degree_bits`; only a Merkle multiproof's length depends on where the queries land, and it is at most the queries
-  times its tree's height. `shape::holds` checks all of them, reading lengths (and that each grinding witness is zero, where the parameters grind
-  nothing), before Plonky3 reads anything. The tests work
-  each constant out from the AIR and the parameters and check an honest proof against them.
+  times its tree's height. `shape::holds` checks all of them, reading lengths (and that each grinding witness is zero, where the
+  parameters grind nothing), before Plonky3 reads anything. The tests work each constant out from the AIR and the parameters and
+  check an honest proof against them.
 - **One encoding.** postcard reads a varint written longer than it needs, so one proof had many byte strings. A proof is read only
   when its bytes are exactly as long as its one encoding, which `shape::encoded_len` works out from the shape and the multiproofs'
   lengths: that holds only with every varint as short as it can be, so the bytes are what writing the proof gives. (Writing the
   proof out to compare would cost a quarter of a verify in a zkVM.)
-- **Both guests run the malformed proofs.** `write_the_malformed_corpus` writes 3,004 entries (the honest proof, the same proof
-  against another statement, no bytes, the honest proof with a long varint, and 3,000 mutants: structural ones through JSON, so
-  every list and option can change and the result still decodes, and byte-level ones); a verifier-only guest for each zkVM
+- **Both guests run the malformed proofs.** `write_the_malformed_corpus` writes an honest proof, the same proof against another
+  statement, no bytes, the honest proof with a long varint, and `CORPUS_LEN` (3,000 by default) mutants: structural ones through
+  JSON, so every list and option can change and the result still decodes, and byte-level ones, each with the verdict of the block
+  program's check and the verdict of Plonky3's verifier alone on what decodes. A verifier-only guest for each zkVM
   (`sp1-block/verify`, `ziren-block/verify`, run by each host's `corpus`) checks every entry as the block program does and,
-  separately, hands every proof that decodes to Plonky3's verifier with nothing checked before it. The corpus (422 of its entries of the one
-  shape and encoding) is the same on both machines, built from one honest proof (`CORPUS_HONEST`). In SP1 6.10 and in Ziren
-  `d991994c`, in both modes: 3,004 entries, every verdict the native one, no execution failed; the block program's check accepts
-  one entry (the honest proof), Plonky3 alone two (it and its long-varint copy). The native fuzz
-  (`malformed_proofs_are_refused_without_panicking`) runs the same kinds of mutants through both checks on every core: 183,000 in
-  one run on 61 threads (58,248 structural ones that decode, 63,752 that do not, 61,000 byte-level), 26,085 of them of the one
-  shape and encoding, none accepted and no panic.
+  separately, hands every proof that decodes to Plonky3's verifier with nothing checked before it; every verdict must be the native
+  one and no execution may fail (a panic ends the execution, which the host reports). The corpus is the same on both machines,
+  built from one honest proof (`CORPUS_HONEST`); the test asserts that no mutant verifies. The native fuzz
+  (`malformed_proofs_are_refused_without_panicking`, `FUZZ_ITERS` mutants per thread, 300 by default) runs the same kinds of mutants
+  through both checks on every core and fails on a panic or on any changed proof accepted.
 
-What junk in the queue costs a block, measured in each guest past its reading of the entry (SP1 instructions, Ziren cycles): no
-proof bytes, 4K and 21K; an entry refused by its shape or its encoding, its decoding and no more, which is less when the bytes stop
-decoding partway (a proof's worth that decodes: 2.3M and 1.3M for the corpus's first mutant refused by its shape, 2.5M and 1.4M for
-the long varint); one of the one shape whose values are wrong, until the first check it fails (the honest proof against another
-statement: 3.8M and 3.4M); one whose author made its openings agree with its own commitments, up to a whole verify (the honest
-proof: 10.2M and 10.0M). A block takes at most `MAX_FORCED` (16) queued entries, so junk adds at most about 165M SP1 instructions or
-160M Ziren cycles, what 16 real spends cost: a cost to the prover, never a reason the block cannot be proven.
-
-**Open:** Plonky3 marks `p3-poseidon2-air` for removal in a future release; the relation pins the revision and would carry its own
+Junk in the queue costs a block what the checks cost before they refuse it: the shape and the encoding are checked first and
+Plonky3's verifier is reached only by a proof of the one shape, so an entry costs at most the work of decoding it and one verify, and
+the host's `corpus` prints what single entries cost in the executor. A block need read no more than `MAX_FORCED` (4) overdue entries,
+so junk adds at most the work of that many verifies to what a landing must do: a cost to the prover, never a reason the block cannot
+be proven.
 
 ## The block verifiers
 
-The deployed set is two legs, every one of which must accept each block (`verifierAt(0)`, `verifierAt(1)`):
+The deployed set is two legs, `verifierAt(0)` and `verifierAt(1)`. `land` takes one proof for each, and every leg not dropped must
+accept the block's eighteen words; each leg pins one block program.
 
-- **The hash leg, Ziren (`ZirenBlockVerifier`).** It calls the Solidity verifier that ZKM's OPSuccinct generator makes for one
-  program (`contracts/ziren-shrink-verifier`), against SHA-256 of the eighteen words. `ZirenBlockVerifier` records the entry's code
-  hash and takes only an entry that runs no code but its own (no DELEGATECALL, CALLCODE or SELFDESTRUCT that can run, no EIP-7702
-  delegation); the deploy script requires the code hash committed in `contracts/starfish/programs/pins.json`. The deployed entry,
-  `0x00000000000142412d89f92d9bb215f96cf8741d`, has that hash (`0xebdaade5...864c`).
-  - **What is proven.** The recursion route (`e2e/prove-ziren-rec-leg.sh`; `V2-README.md` section 5.4): Ziren core and compress
-    prove the block program; a zero-knowledge wrap of that proof (hiding WHIR over Poseidon2-KoalaBear), never posted; a recursion
-    proof of a program that verifies the whole wrap; and a plain compact Keccak shrink of that, the only Ziren proof on chain. Its
-    trace data comes from the wrap, so a block's privacy rests on the wrap's hiding. The recursion code is in our Ziren fork at the
-    commit `pins.json` names (`ziren_zk.commit`). Ziren's compact shrink posted directly would not be zero-knowledge: it would open
-    values of the block program's trace, which holds what the sorted lists hide.
-  - **How it settles.** The streaming build settles a proof over three transactions (`begin`, then two `step` calls), each under
-    the 16,777,216-gas transaction cap and the public mempool's size limit; `land` then reads what they recorded. On mainnet, blocks
-    1, 14 and 15 took 19,956,664 to 20,006,428 gas for the three, and `land` 466,521 to 673,257 over blocks 1 to 15.
-- **The SP1 leg (`SP1BlockVerifier`).** The live chain's path: SP1's on-chain verifier against the block program it pins
-  (`contracts/starfish/sp1-block`), whose key the deploy script takes from `programs/pins.json`. Its Groth16 wrapper is keyed by the
-  Praxis ceremony. It keeps v2 no weaker than the live chain while the hash leg is new.
+- **The hash leg, Ziren (`ZirenBlockVerifier`).** It asks an entry contract, the Solidity verifier that ZKM's OPSuccinct generator
+  makes for one program (`contracts/ziren-shrink-verifier`, which fixes the program's key), whether the proof it holds is complete
+  for SHA-256 of the eighteen words (the block program commits them as they are): `SHRINK.verify(proof, sha256(publicValues))`, and
+  false, never a revert, when it is not. `ZirenBlockVerifier` records the entry's code hash (`SHRINK_CODEHASH`) and takes only an
+  entry that is contract code, not an EIP-7702 delegation, and in which no DELEGATECALL, CALLCODE or SELFDESTRUCT can run. That the
+  entry has no owner or setter, and that every module it calls is fixed, are properties of the code that hash names. The deploy
+  script requires the code hash committed in `contracts/starfish/programs/pins.json` (`ziren.entry_codehash`).
+  - **What is proven.** The recursion route (`e2e/prove-ziren-rec-leg.sh`, "zero knowledge inside, plain outside"): Ziren's core and
+    compress proofs of the block program; a zero-knowledge wrap of that proof over Poseidon2-KoalaBear, never posted; a recursion
+    program that verifies the whole wrap; and a plain compact Keccak shrink of that recursion program, the only Ziren proof the chain
+    checks, never the block's compress proof itself. Ziren's compact shrink is not zero-knowledge by itself, which is why what the
+    chain checks is the shrink of a program that verified a zero-knowledge proof of the block. The recursion code is in our Ziren fork
+    at the commit `pins.json` names (`ziren_zk.commit`, the tag `starfish-beta` of `github.com/z0r0z/Ziren`).
+  - **How it settles.** The entry is a streaming build (`programs/ziren-entry.sh`, `ENTRY_FLAGS`: `--two-step --dfs-merkle
+    --merge-first-step`), whose calls `IZirenStream` fixes. `begin(wire, digest, chunk)` takes the proof's packet with its WHIR-only
+    values blank, runs every kernel on it and takes the first WHIR step's chunk; `step(index, state, chunk)` takes each later segment
+    of the WHIR tail with the state the call before it returned (the first one sent has index 1); `verify(proofPacket, digest)` reads
+    only what they recorded. A one-transaction verifier for the pinned Ziren is past the 16,777,216-gas transaction cap, so each call
+    is built to fit that cap and the public mempool's limit of 131,072 bytes. `land` then asks `verify` about the block's digest.
+  - **Before the stream.** `ZirenStreamGate` (stateless, no owner) forwards `begin` and `step` to the entry after
+    `TacitV2Lens.check(lander, publicValues)`, which restates from the chain's public getters what `land` checks of the block's words
+    before any proof (frozen, whose turn it is, the state and note root it is on top of, its time, the tips address, the relation id,
+    the queue position and hash, the entries passed over, the caps and the overdue queue) and reverts with the error `land` would
+    give. A leader whose block can no longer land then pays one cheap reverted call, not the rest of the stream. The gate judges the
+    `lander` it is told of, not `msg.sender`, and `begin` reverts `AlreadyVerified` when the entry already holds the digest. The entry
+    takes the same calls from anyone, and nothing in `TacitBlocksV2` reads the gate or the lens.
+- **The SP1 leg (`SP1BlockVerifier`).** The live chain's path: SP1's on-chain verifier (an SP1 STARK wrapped in Groth16 over BN254)
+  against the one block program it pins (`contracts/starfish/sp1-block`; its key `PROGRAM_VKEY` is `sp1.vkey` of `pins.json`). The
+  verifier is one SP1 version's own, never SP1's gateway, whose owner could route proofs to verifiers added later: it must be contract
+  code that runs only itself and name itself by a `VERIFIER_HASH`, whose first four bytes every proof it takes begins with. It is
+  `SP1VerifierPraxis`, SP1 v6.1.0's Groth16 verifier over the key the Tacit Praxis ceremony sealed. `verify` is true when the
+  verifier accepts and false, never a revert, otherwise. A forged block needs both a BN254 break and a flaw in the hash-based
+  verifier.
 
-**Landed end to end before deployment** (`contracts/starfish/e2e`): on a local Osaka node with the transaction cap, blocks proven
-by both zkVMs landed on `TacitBlocksV2` with both verifiers real and moved the contract to the state the block program computes.
+The Ziren leg's contracts, at the places of `contracts/starfish/script/create3.json`:
+
+| Contract | Address |
+|---|---|
+| `ZirenShrinkVerifier` (the entry) | `0x000000000001a133bb85ca514d60ef5a62acbeea` |
+| `ZirenWhirTail` | `0x957bd8bba24a7deaccdfeed898a5eef299e909e4` |
+| `ZirenClosing` (the closing module) | `0xb94e9fa560a219b0d607c5dcd8eb6927c879fc99` |
+| `ZirenKernel00` to `ZirenKernel35` (36 kernels, the entry's `kernels(i)` in order) | `create3.json` |
+
+The entry's code hash fixes the addresses of the tail and the closing module, which its code holds as immutables, and
+`code.ziren_kernels_hash` of `pins.json` fixes the kernels' addresses and code hashes. The deploy script checks that the tail, the
+closing module, each kernel, the proof cache module the entry made and the closing driver the closing module made are contract
+code, not an EIP-7702 delegation, in which no DELEGATECALL, CALLCODE or SELFDESTRUCT can run, and that the entry's kernel table is
+exactly a STOP and the kernels' addresses in order.
 
 **The pinned programs** (`contracts/starfish/programs/pins.json`): each leg's block program as its ELF's SHA-256 and its key (SP1's
-vkey; Ziren's program vkey, and the code hash of the shrink verifier's entry contract), so anyone can rebuild the programs and check
-what each verifier pins. `programs/pins.sh sp1|ziren` rebuilds a leg's guests from nothing and compares; `--write` records them. The
-build is the same on any Linux x86-64 machine with the toolchains (SP1 6.10 with rustup's nightly-2026-03-04; Ziren's guest
-toolchain at `d991994c` with nightly-2026-09-17, the host SDK at our fork's pinned commit) and needs no Docker: the sources are
-staged at one fixed path and the cargo home is reached through a link at another, the dependencies are locked and the toolchains
-pinned. Before the deployment both legs were rebuilt and matched every pin. The deploy script checks the SP1 leg's key and the
-Ziren entry's and the hasher's code hashes against the file; nothing on chain ties the Ziren entry to `ziren.program_vkey` (the
-entry exposes no key), so the entry's baked key words were recomputed from it and the code hash of every contract is pinned. Any
-change to `block`, `spend`, `vendor` or a leg's directory moves the pins.
+`vkey`; Ziren's `program_vkey`), the code hash of the Ziren entry, the relation id both legs print (`relation_id`), the empty note
+tree's root and the hasher's code hash (`exodus`), the creation-code hashes of the contracts and the hash over the kernels
+(`code`), and the recursion code's commit, tree and keys (`ziren_zk`). Anyone can rebuild the programs and check what each
+verifier pins: `programs/pins.sh sp1|ziren` rebuilds a leg's guest from nothing and compares it with the pins (`--write` records
+them), and `script/verify-pins.sh [RPC URL]` compiles the contracts and compares them with the pins and, given an RPC URL, with what
+is deployed at the places of `create3.json` ([`REPRODUCE-BETA.md`](REPRODUCE-BETA.md) walks through both). The build is the same on any
+Linux x86-64 machine with the toolchains (SP1 6.10 with rustup's nightly-2026-03-04; Ziren's guest toolchain, `zkmup` release 20260917
+with rustup's nightly-2026-09-17, with the guest's runtime and the host's SDK from our Ziren fork at `ziren.guest_runtime_commit`) and
+needs no Docker: the sources are staged at one fixed path, `/tmp/tacit-v2-guests`, which the program carries, so no other root
+reproduces the pins, and the cargo home is reached through a link at another; the dependencies are locked and the toolchains pinned.
+Any change to `block`, `spend`, `vendor` or a leg's directory moves the pins.
 
-Rollout:
-
-1. **Pocket change (live since 2026-12-10):** a deployment with a cap, so a broken verifier reaches little.
-2. **Full:** a deployment with {Ziren, SP1} and no cap, once the hash leg's verifier is checked; users move by
-   exiting into it. Later, drop SP1 (7 days' notice) for a hash-only chain.
+The deploy script reads the pins from this file, never from the environment. On mainnet it requires the deployment's pins and code
+pins to be this file's, whole, and `RELATION_ID` and `EMPTY_ROOT` to be the ones it records; `check()` reruns the post-deploy checks,
+sending nothing, against the places of `create3.json` (each contract is the pinned creation code run with its arguments at its place,
+and the immutables the chain, the legs, the boxes and the zap hold are the inputs). Nothing on chain ties the entry to
+`ziren.program_vkey` (the entry exposes no key), so `programs/pins.sh ziren-entry` compares the application key and the recursion root
+its generator baked into the entry with the pinned program key and `ziren_zk.vk_root` and records them (`ziren.entry_application`,
+`ziren.entry_recursion_root`), and the deploy script refuses a file that does not say they match. The deployed `ZirenBlockVerifier`
+records `ziren.entry_codehash` and the deployed `SP1BlockVerifier` pins `sp1.vkey`.
 
 ## Moving in: deposit boxes (`TacitV2Boxes`)
 
