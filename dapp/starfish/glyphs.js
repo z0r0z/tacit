@@ -9,9 +9,9 @@
 // which are near the screen, where the story is, and when the tab is hidden. Under reduced motion
 // the starfish is one still frame and the story shows one frame for each part.
 import { ageText } from '/starfish/tracker-core.js?cb=5a513525';
-import { CHAPTERS, STILLS } from '/starfish/glyph/story.js?cb=d533efdb';
+import { CHAPTERS, STILLS } from '/starfish/glyph/story.js?cb=63fdd017';
 
-const WORKER = '/starfish/glyph/worker.js?cb=69fb1fc9', PLAYER = '/starfish/glyph/player.js?cb=9e6173f8';
+const WORKER = '/starfish/glyph/worker.js?cb=2c2c7bc9', PLAYER = '/starfish/glyph/player.js?cb=4909308f';
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tracker = document.getElementById('sf-tracker');
 const offPage = typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype;

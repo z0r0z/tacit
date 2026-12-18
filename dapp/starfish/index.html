@@ -231,6 +231,9 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-menu button[hidden] { display: none; }
 .sfc[data-move] :is(#sfc-amt-row, #sfc-pct, #sfc-how, #sfc-pay, #sfc-go, #sfc-line, #sfc-v1, .sfc-boost) { display: none !important; }
 .sfc[data-move] .sfc-fm { justify-content: flex-end; min-height: 48px; }
+/* a gift link's panel takes the form's place (and, for the one who opens a link, the tabs' too) */
+.sfc[data-gift] :is(#sfc-form, #sfc-line, #sfc-giftlink, #sfc-v1, #sfc-wei, .sfc-boost) { display: none !important; }
+.sfc[data-gift="claim"] :is(.sfc-tabs, #sfc-earn, #sfc-caps, #sfc-depth) { display: none !important; }
 .sfc-earn { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); font-size: 12px; }
 .sfc-earn h3 { margin: 0 0 6px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
 .sfc-earn ul { margin: 0; padding: 0; list-style: none; }
@@ -311,6 +314,7 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 footer { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 28px; margin-top: 8px; padding: 24px 0 4px; border-top: 1px solid var(--hair); color: var(--mute); }
 footer a { color: var(--mute); }
 footer a:hover { color: var(--ink); }
+footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
 @media (max-width: 1100px) {
 }
 @media (max-width: 899px) {
@@ -410,6 +414,7 @@ footer a:hover { color: var(--ink); }
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
+  <div id="sfc-gift" hidden></div>
   <form id="sfc-form" novalidate>
     <div class="sfc-tile" id="sfc-tile">
       <label class="sfc-fh" for="sfc-amt" id="sfc-amt-label">You deposit</label>
@@ -417,7 +422,7 @@ footer a:hover { color: var(--ink); }
         <span class="sfc-amtbox" id="sfc-amt-row"><input class="amt" id="sfc-amt" inputmode="decimal" autocomplete="off" placeholder="0"></span>
         <span class="sfc-recv" id="sfc-recv" hidden>Privately</span>
         <div class="sfc-pick" id="sfc-pick"><button type="button" class="sfc-coin" id="sfc-coin" aria-haspopup="listbox" aria-expanded="false" aria-controls="sfc-menu"><svg aria-hidden="true"><use id="sfc-coin-use" href="#tk-eth"/></svg><span class="vh">Token: </span><b id="sfc-unit">ETH</b><i aria-hidden="true"></i></button>
-          <div class="sfc-menu" id="sfc-menu" role="listbox" aria-label="Token" hidden><button type="button" role="option" tabindex="-1" data-asset="eth" aria-selected="true"><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH</b><small>Ether</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac" aria-selected="false"><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC</b><small>Tacit</small></span></button><button type="button" role="option" tabindex="-1" data-asset="dai" aria-selected="false"><svg aria-hidden="true"><use href="#tk-dai"/></svg><span><b>DAI</b><small>Dai</small></span></button><button type="button" role="option" tabindex="-1" data-asset="wsteth" aria-selected="false"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg><span><b>wstETH</b><small>Lido staked ETH</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac-v1" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC (from v1)</b><small>Your Tacit V1 balance</small></span></button><button type="button" role="option" tabindex="-1" data-asset="eth-tornado" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH (from Tornado)</b><small>Paste a note</small></span></button></div></div>
+          <div class="sfc-menu" id="sfc-menu" role="listbox" aria-label="Token" hidden><button type="button" role="option" tabindex="-1" data-asset="eth" aria-selected="true"><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH</b><small>Ether</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac" aria-selected="false"><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC</b><small>Tacit</small></span></button><button type="button" role="option" tabindex="-1" data-asset="dai" aria-selected="false"><svg aria-hidden="true"><use href="#tk-dai"/></svg><span><b>DAI</b><small>Dai</small></span></button><button type="button" role="option" tabindex="-1" data-asset="wsteth" aria-selected="false"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg><span><b>wstETH</b><small>Lido staked ETH</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac-v1" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC (from v1)</b><small>Your Tacit V1 balance or DeFi pool</small></span></button><button type="button" role="option" tabindex="-1" data-asset="eth-tornado" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH (from Tornado)</b><small>Paste a note</small></span></button></div></div>
       </div>
       <div class="sfc-pct" id="sfc-pct" hidden><span id="sfc-avail"></span><span class="sfc-pcts"><button type="button" data-pct="25">25%</button><button type="button" data-pct="50">50%</button><button type="button" data-pct="75">75%</button><button type="button" data-pct="100">Max</button></span></div>
     </div>
@@ -430,6 +435,7 @@ footer a:hover { color: var(--ink); }
     <div id="sfc-tornado" hidden></div>
     <button class="sfc-go" id="sfc-go" type="submit">Connect wallet</button>
   </form>
+  <button type="button" class="sfc-v1" id="sfc-giftlink" hidden>Send a gift link to someone with no wallet</button>
   <p class="sfc-say" id="sfc-say" role="status"></p>
   <p class="sfc-line" id="sfc-line" aria-live="polite"></p>
   <div class="sfc-wei" id="sfc-wei" hidden><h3>Get paid at your .wei name</h3><div><input id="sfc-name" placeholder="you.wei" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Your .wei name"><button type="button" id="sfc-name-go">Add</button></div><small>One transaction. It publicly puts your tacit2 address on your name; payments to it stay private.</small></div>
@@ -471,8 +477,8 @@ footer a:hover { color: var(--ink); }
 <section class="more" aria-labelledby="more-h">
 <p class="built-label" id="more-h">Checks, visibility and status</p>
 <div class="facts">
-  <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs. These results are for the contract as of 8 to 10 December and do not cover the 16 December beta contract.</p>
-    <dl><div><dt>Lean theorems</dt><dd>833, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>11 of 11, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>4,000,000</dd></div><div><dt>Planted bugs</dt><dd>44 of 44 caught</dd></div><div><dt>Source</dt><dd>All code is public and the contracts are source-verified.</dd></div></dl>
+  <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs. These results are for the beta contract deployed on 16 December.</p>
+    <dl><div><dt>Lean theorems</dt><dd>922, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>28 of 28, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>12,000,000 on the chain contract, 4,000,000 on the boxes and the zap</dd></div><div><dt>Planted bugs</dt><dd>129 of 129 caught</dd></div><div><dt>Source</dt><dd>All code is public and the contracts are source-verified.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#checked">How it is checked</a></p></article>
   <article><h2>What Ethereum sees</h2><p>Inside Starfish, balances and payments are private. What crosses the edge is public, like any deposit or withdrawal on Ethereum.</p>
     <dl><div><dt>Private</dt><dd>Note values, owners, and the link between a spend's inputs and outputs.</dd></div><div><dt>Public</dt><dd>Commitments, nullifiers, deposits, exits and pool totals.</dd></div><div><dt>Forced entries</dt><dd>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it.</dd></div></dl>
@@ -545,9 +551,10 @@ footer a:hover { color: var(--ink); }
   <a href="/starfish/docs/">Docs</a>
   <a href="/starfish/?alpha#sf-tracker">Alpha stats</a>
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
+  <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=e3dcb68d"></script>
-<script type="module" src="/starfish/card.js?cb=3250bd52"></script>
-<script type="module" src="/starfish/glyphs.js?cb=f4a17596"></script>
+<script type="module" src="/starfish/card.js?cb=f94a114c"></script>
+<script type="module" src="/starfish/glyphs.js?cb=a7e0fa4a"></script>
 </body>
 </html>

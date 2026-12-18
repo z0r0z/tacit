@@ -263,7 +263,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
           if (!near) continue;
         }
         const u = (gx - cx) / sc;
-        const inv = 1 / Math.hypot(u, v, CAM);
+        const inv = 1 / Math.sqrt(u * u + v * v + CAM * CAM);
         const wx = u * inv, wy = v * inv, wz = -CAM * inv;
         const dx = m[0] * wx + m[3] * wy + m[6] * wz;
         const dy = m[1] * wx + m[4] * wy + m[7] * wz;
@@ -293,7 +293,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         const a = sdf(px + e, py - e, pz - e, probe), b = sdf(px - e, py - e, pz + e, probe);
         const cc = sdf(px - e, py + e, pz - e, probe), dd = sdf(px + e, py + e, pz + e, probe);
         let nx = a - b - cc + dd, ny = -a - b + cc + dd, nz = -a + b - cc + dd;
-        const n = 1 / (Math.hypot(nx, ny, nz) || 1);
+        const n = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
         s.nx = nx *= n; s.ny = ny *= n; s.nz = nz *= n;
         s.facing = Math.max(0, nx * s.lx + ny * s.ly + nz * s.lz);
         s.edge = Math.pow(1 - Math.max(0, -(nx * dx + ny * dy + nz * dz)), 2.4);
@@ -425,7 +425,7 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
           for (const [hx, hy, t0, speed, strength] of frame.hits) {
             const age = t - t0;
             if (age < 0 || age > 2.4) continue;
-            const d = Math.hypot(x - hx, y - hy) - age * speed;
+            const ex = x - hx, ey = y - hy, d = Math.sqrt(ex * ex + ey * ey) - age * speed;
             push += strength * Math.exp(-(d * d) / 420) * Math.max(0, 1 - age / 2.4);
           }
           a = (a + push * 0.24) * frame.fieldLevel * (1 - clamp01(cover[r * FCOLS + c] * 2.2));

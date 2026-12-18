@@ -3,8 +3,8 @@ import Tacit.ContractRefinement
 /-!
 # Currency-aware successful and reverting contract histories
 
-Source-directed financial projection of TacitBlocksV2.sol at
-`8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45`. All amounts here are base token
+Source-directed financial projection of TacitBlocksV2.sol at the commit
+pinned in `source-lock.json`. All amounts here are base token
 units. Apply one instance per asset; only TAC has a currency-replacement step.
 Every physical balance, funding receipt, donation and payout is indexed by
 actual token identity. Replacing TAC mints liability backing in a fresh token
@@ -31,6 +31,10 @@ structure State where
   chain : Nat := 0
   pending : Nat := 0
   owed : Nat := 0
+  /-- Outstanding `force` escrow (TacitBlocksV2.sol:261, `forcedEscrow`), in base
+      units. Real only for the ETH instance; every other asset's history simply
+      never emits `.force`/`.escrowPay`/`.refundForced`, so this stays 0 there. -/
+  escrow : Nat := 0
   frozen : Bool := false
 
 /-- Cash conservation for a single physical currency. -/
@@ -39,13 +43,13 @@ def Balanced (b : CashBook) : Prop :=
 
 def AllBalanced (s : State) : Prop := ∀ currency, Balanced (s.books currency)
 
-def liabilities (s : State) : Nat := s.chain + s.pending + s.owed
+def liabilities (s : State) : Nat := s.chain + s.pending + s.owed + s.escrow
 
 def activeCash (s : State) : Nat := (s.books s.token).cash
 
 def Solvent (s : State) : Prop := liabilities s ≤ activeCash s
 
-def genesis (original : Nat) : State := ⟨original, fun _ => {}, 0, 0, 0, false⟩
+def genesis (original : Nat) : State := ⟨original, fun _ => {}, 0, 0, 0, 0, false⟩
 
 def put (s : State) (currency : Nat) (b : CashBook) : State :=
   {s with books := fun k => if k = currency then b else s.books k}
@@ -86,6 +90,24 @@ def donate (s : State) (n : Nat) : State :=
   put s s.token {s.books s.token with
     cash := activeCash s + n, donated := (s.books s.token).donated + n}
 
+/-- `force`'s own escrow payment (TacitBlocksV2.sol:942-971): `fee` whole value
+units arrive as real `msg.value`, counted as `received` in the active token's
+cash book exactly like a deposit, and held in `escrow` until land or freeze. -/
+def force (s : State) (fee : Nat) : State :=
+  {put s s.token {s.books s.token with
+    cash := activeCash s + fee, received := (s.books s.token).received + fee}
+    with escrow := s.escrow + fee}
+
+/-- land's lump escrow payout (TacitBlocksV2.sol:1166-1185): a credit into
+`owed`, drawn from `escrow`, exactly as `escrowPay` does in `Contract.lean`. -/
+def escrowPay (s : State) (fee : Nat) : State :=
+  {s with escrow := s.escrow - fee, owed := s.owed + fee}
+
+/-- `refundForced` (TacitBlocksV2.sol:1016-1027): the same credit-into-owed shape
+as `escrowPay`, available only after the freeze. -/
+def refundForced (s : State) (fee : Nat) : State :=
+  {s with escrow := s.escrow - fee, owed := s.owed + fee}
+
 /-- Current source supply excludes pending deposits; its guard requires zero.
 The new token is created with exactly this minted balance. -/
 def switch (s : State) (replacement : Nat) : State :=
@@ -102,7 +124,9 @@ inductive Event where
   | reclaim (n : Nat)
   | donate (n : Nat)
   | freeze
-  | force
+  | force (fee : Nat)
+  | escrowPay (fee : Nat)
+  | refundForced (fee : Nat)
   | switchTac
   | reverted
   | other
@@ -131,9 +155,21 @@ inductive Step (original replacement : Nat) : State → Event → State → Prop
   | donate (s : State) (n : Nat) : Step original replacement s (.donate n) (donate s n)
   | freeze (s : State) (live : s.frozen = false) :
       Step original replacement s .freeze {s with frozen := true}
-  | force (s : State) (live : s.frozen = false) : Step original replacement s .force s
-  | switchTac (s : State) (initial : s.token = original) (pending : s.pending = 0)
-      (different : replacement ≠ original) (fresh : s.books replacement = {}) :
+  | force (s : State) (fee : Nat) (live : s.frozen = false) :
+      Step original replacement s (.force fee) (force s fee)
+  | escrowPay (s : State) (fee : Nat) (live : s.frozen = false) (funded : fee ≤ s.escrow) :
+      Step original replacement s (.escrowPay fee) (escrowPay s fee)
+  | refundForced (s : State) (fee : Nat) (frozen : s.frozen = true) (funded : fee ≤ s.escrow) :
+      Step original replacement s (.refundForced fee) (refundForced s fee)
+  /-- `live` is `switchTac`'s `if (frozen) revert Frozen()` (TacitBlocksV2.sol:749): never after the
+      freeze, since an exodus is paid in the token the chain held when it froze.
+      `different` is the constructor's `switched == tac` check (`BadToken`) and `initial`
+      is `tacToken != SWITCHED_TAC` (`Switched`): the token is always one of the two.
+      `escrow : s.escrow = 0` is not a Solidity guard: TAC's own `force` escrow
+      is structurally always 0 (escrow is ETH-only), same role as `pending`. -/
+  | switchTac (s : State) (live : s.frozen = false) (initial : s.token = original)
+      (pending : s.pending = 0) (escrow : s.escrow = 0) (different : replacement ≠ original)
+      (fresh : s.books replacement = {}) :
       Step original replacement s .switchTac (switch s replacement)
   | reverted (s : State) : Step original replacement s .reverted s
   | other (s : State) : Step original replacement s .other s
@@ -172,6 +208,15 @@ theorem switch_balanced (s : State) (replacement : Nat) (h : AllBalanced s) :
     AllBalanced (switch s replacement) := by
   exact put_balanced s replacement _ h (by simp [Balanced])
 
+/-- `force`'s own `msg.value` lands in the active token's cash book exactly
+like a deposit: it is `received`, never `minted` or `donated`. -/
+theorem force_balanced (s : State) (fee : Nat) (h : AllBalanced s) :
+    AllBalanced (force s fee) := by
+  have hb := h s.token
+  exact put_balanced s s.token
+    {s.books s.token with cash := activeCash s + fee, received := (s.books s.token).received + fee}
+    h (by simp only [Balanced, activeCash] at *; omega)
+
 theorem step_preserves_currency_accounting {original replacement : Nat}
     {s t : State} {event : Event} (h : Step original replacement s event t)
     (balanced : AllBalanced s) : AllBalanced t := by
@@ -185,8 +230,10 @@ theorem step_preserves_currency_accounting {original replacement : Nat}
   | reclaim n _ hc => exact reclaim_balanced _ n hc balanced
   | donate n => exact donate_balanced _ n balanced
   | freeze => exact balanced
-  | force => exact balanced
-  | switchTac _ _ _ _ => exact switch_balanced _ replacement balanced
+  | force fee _ => exact force_balanced _ fee balanced
+  | escrowPay => exact balanced
+  | refundForced => exact balanced
+  | switchTac _ _ _ _ _ => exact switch_balanced _ replacement balanced
   | reverted => exact balanced
   | other => exact balanced
 
@@ -194,7 +241,7 @@ theorem step_preserves_solvency {original replacement : Nat}
     {s t : State} {event : Event} (h : Step original replacement s event t)
     (solvent : Solvent s) : Solvent t := by
   cases h <;> simp_all [Solvent, liabilities, activeCash, deposit, land, landRefund, credit,
-    exodus, withdraw, reclaim, donate, switch, put] <;> omega
+    exodus, withdraw, reclaim, donate, switch, put, force, escrowPay, refundForced] <;> omega
 
 /-- A withdrawal's cash sufficiency follows from backing and its credit bound.
 It need not be assumed independently when applying the successful model. -/
@@ -213,10 +260,14 @@ theorem switch_preserves_old_book (s : State) (replacement : Nat)
     (switch s replacement).books s.token = s.books s.token := by
   simp [switch, put, Ne.symm different]
 
+/-- `switchTac` never checks TAC's own escrow because TAC structurally never
+carries one: `force`'s escrow (TacitBlocksV2.sol:942-971) is ETH-only, so this
+instance's `escrow` is always 0 by construction, not by an explicit source
+guard. The premise records that structural fact, matching `pending`'s role. -/
 theorem switch_exact_active_backing (s : State) (replacement : Nat)
-    (pending : s.pending = 0) :
+    (pending : s.pending = 0) (escrow : s.escrow = 0) :
     activeCash (switch s replacement) = liabilities (switch s replacement) := by
-  simp [activeCash, liabilities, switch, put, pending]
+  simp [activeCash, liabilities, switch, put, pending, escrow]
 
 theorem switch_keeps_liabilities (s : State) (replacement : Nat) :
     liabilities (switch s replacement) = liabilities s := rfl
@@ -231,27 +282,53 @@ theorem switch_cannot_repeat {original replacement : Nat} {s t u : State}
     (h : Step original replacement s .switchTac t) :
     ¬ Step original replacement t .switchTac u := by
   cases h with
-  | switchTac initial pending different fresh =>
+  | switchTac live initial pending escrow different fresh =>
     intro h2
     cases h2 with
-    | switchTac initial2 _ _ _ =>
+    | switchTac _ initial2 _ _ _ _ =>
       exact different initial2
+
+/-- `switchTac` is refused once the chain has frozen (TacitBlocksV2.sol:749, `Frozen`). -/
+theorem no_switchTac_after_freeze {original replacement : Nat} {s t : State}
+    (frozen : s.frozen = true) : ¬ Step original replacement s .switchTac t := by
+  intro h
+  cases h with
+  | switchTac live => simp [frozen] at live
+
+/-- Once frozen a chain stays frozen, whatever step follows. -/
+theorem frozen_step_stays_frozen {original replacement : Nat} {s t : State} {e : Event}
+    (frozen : s.frozen = true) (h : Step original replacement s e t) : t.frozen = true := by
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate,
+    switch, put, force, escrowPay, refundForced]
+
+/-- After the freeze the active token never changes: an exodus is paid in the token the
+chain held when it froze (`switchTac`'s `Frozen` guard is what rules the switch out). -/
+theorem frozen_step_keeps_token {original replacement : Nat} {s t : State} {e : Event}
+    (frozen : s.frozen = true) (h : Step original replacement s e t) : t.token = s.token := by
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate,
+    switch, put, force, escrowPay, refundForced]
 
 /-- All non-switch steps preserve token identity; a switch changes it once to
 replacement. This also covers reverted transactions. -/
 theorem replacement_stays_active {original replacement : Nat} {s t : State} {e : Event}
     (active : s.token = replacement)
     (h : Step original replacement s e t) : t.token = replacement := by
-  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate, switch, put]
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate,
+    switch, put, force, escrowPay, refundForced]
 
 theorem retired_book_unchanged {original replacement : Nat} {s t : State} {e : Event}
     (different : replacement ≠ original) (active : s.token = replacement)
     (h : Step original replacement s e t) : t.books original = s.books original := by
   have reverse := Ne.symm different
-  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate, switch, put]
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate,
+    switch, put, force, escrowPay, refundForced]
 
-/-- Physical payouts occur only at withdraw/reclaim. Deposit refunds and exodus create
-credits, while force changes queue metadata only. -/
+/-- Physical payouts occur only at withdraw/reclaim. Deposit refunds, exodus and
+escrow payouts (`escrowPay`/`refundForced`) create credits into `owed`, pulled
+by a later `withdraw`; `force` itself only receives, it never pays. A payout the
+contract pushes as a block lands (`_payOrCredit`) is that credit followed at once by
+its `withdraw` (`EntryPoints.landPushedCall_refines`); one its receiver refuses
+stays a credit. -/
 def paidBy : Event → Nat
   | .withdraw n | .reclaim n => n
   | _ => 0
@@ -274,7 +351,7 @@ theorem step_paid_counter_exact {original replacement : Nat}
     (t.books currency).paid = (s.books currency).paid +
       (if currency = s.token then paidBy event else 0) := by
   cases h <;> simp_all [paidBy, deposit, land, landRefund, credit, exodus, withdraw,
-    reclaim, donate, switch, put]
+    reclaim, donate, switch, put, force, escrowPay, refundForced]
   all_goals split <;> simp_all
 
 theorem step_paid_counter_monotone {original replacement : Nat}
@@ -295,6 +372,16 @@ theorem execution_preserves_currency_accounting {original replacement : Nat}
   induction h with
   | nil => exact balanced
   | cons head tail ih => exact ih (step_preserves_currency_accounting head balanced)
+
+/-- Across any finite continuation from a frozen chain the active token is unchanged: the exodus
+is paid in the token the chain held when it froze. -/
+theorem frozen_execution_keeps_token {original replacement : Nat} {s t : State}
+    {events : List Event} (frozen : s.frozen = true)
+    (h : Execution original replacement s events t) : t.token = s.token := by
+  induction h with
+  | nil => rfl
+  | cons step tail ih =>
+    rw [ih (frozen_step_stays_frozen frozen step), frozen_step_keeps_token frozen step]
 
 theorem execution_preserves_solvency {original replacement : Nat}
     {s t : State} {events : List Event} (h : Execution original replacement s events t)
@@ -339,12 +426,13 @@ theorem all_history_liabilities_backed {original replacement : Nat} {t : State}
 
 theorem freeze_is_permanent {original replacement : Nat} {s t : State} {e : Event}
     (h : Step original replacement s e t) (frozen : s.frozen = true) : t.frozen = true := by
-  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate, switch, put]
+  cases h <;> simp_all [deposit, land, landRefund, credit, exodus, withdraw, reclaim, donate,
+    switch, put, force, escrowPay, refundForced]
 
-/-- Regression for the round-two projection finding: the old donation survives
-in the old currency; the new active balance is exactly 100 liabilities. -/
+/-- Regression: the old donation survives in the old currency; the new active
+balance is exactly 100 liabilities. -/
 theorem donation_switch_example :
-    let s : State := ⟨1, fun k => if k = 1 then ⟨110,100,0,10,0⟩ else {},100,0,0,false⟩
+    let s : State := ⟨1, fun k => if k = 1 then ⟨110,100,0,10,0⟩ else {},100,0,0,0,false⟩
     activeCash (switch s 2) = 100 ∧
     (switch s 2).books 1 = s.books 1 ∧
     liabilities (switch s 2) = 100 := by decide
