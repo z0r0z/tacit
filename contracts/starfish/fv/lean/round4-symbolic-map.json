@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "user_reported_runs": true,
+  "result_artifacts_received": false,
+  "specifications": [
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_unrecorded_rejected",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.empty_invariant",
+        "Tacit.Settlement.step_unrecorded",
+        "Tacit.Settlement.step_past_last"
+      ],
+      "specified_property": "An arbitrary step/index against a fresh two-step instance rejects and creates no record or verified flag.",
+      "discharge_limit": "Fresh-store rejection for the fixture; not the all-history prefix invariant.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_begin_only_records_zero",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.begin_records_zero",
+        "Tacit.Settlement.begin_does_not_verify"
+      ],
+      "specified_property": "A successful fixture begin records its returned state at index zero, not one, and leaves verified false.",
+      "discharge_limit": "The concrete fixture begins; not arbitrary runtime plan or actual proof acceptance.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_cannot_skip_index",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.accepted_step_has_prior_prefix",
+        "Tacit.Settlement.verified_checks_every_index"
+      ],
+      "specified_property": "After begin, calling fixture index one with the begin state rejects and preserves the zero record.",
+      "discharge_limit": "This one skip attempt; not the universal no-skip theorem over every history or key collision.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_consumed_record_rejects_replay",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.step_consumes_record",
+        "Tacit.Settlement.step_no_immediate_replay",
+        "Tacit.Settlement.no_replay_of_binding"
+      ],
+      "specified_property": "The first fixture step consumes index zero, records one, and immediately repeating the same call rejects.",
+      "discharge_limit": "One record incarnation, with no intervening begin; not lifetime uniqueness.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_failed_calls_restore_record",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.failed_transaction_unchanged",
+        "Tacit.Settlement.failed_stage_rollback"
+      ],
+      "specified_property": "Bad-length and stage-rejected chunks revert while the recorded state and unverified flag remain.",
+      "discharge_limit": "The selected failure paths and inspected slots; not equivalence of all EVM state or every failure path.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_verifies_only_after_last",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.final_step_consumes_and_verifies",
+        "Tacit.Settlement.finish_verified_only_last",
+        "Tacit.Settlement.intermediate_step_does_not_verify"
+      ],
+      "specified_property": "The two-step fixture verifies only on its accepting final step and consumes both records.",
+      "discharge_limit": "Fixture plan and stage output; not acceptance of a real cryptographic proof.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_wrong_accept_reverts_final",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.failed_transaction_unchanged",
+        "Tacit.Settlement.final_step_consumes_and_verifies"
+      ],
+      "specified_property": "A fixture returning the wrong final word rejects and preserves the last record and false verified flag.",
+      "discharge_limit": "The concrete wrong-word branch; no universal production-stage correctness claim.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_stranger_can_advance",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.caller_neutral",
+        "Tacit.Settlement.stranger_preserves_verified"
+      ],
+      "specified_property": "A second contract calls both successful steps and the fixture reaches verified.",
+      "discharge_limit": "Caller permission and one successful continuation; does not instantiate SettlementLiveness.Policy or fairness.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_restart_can_recreate_consumed_key",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.begin_rerecords"
+      ],
+      "specified_property": "Repeating the same begin after consumption recreates the same key and permits another first step.",
+      "discharge_limit": "Positive evidence of per-attempt replay scope; not a never-replay property.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "SettlementHalmos",
+      "spec": "check_verified_stays_true",
+      "harness": "symbolic/SettlementHalmos.t.sol",
+      "lean_statements": [
+        "Tacit.Settlement.transaction_verified_monotone",
+        "Tacit.Settlement.stranger_preserves_verified"
+      ],
+      "specified_property": "Verified stays true after a failed replay and a new fixture begin.",
+      "discharge_limit": "These concrete continuations; not the arbitrary-history induction or all final runtime paths.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_switch_currency_backing",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.CurrencySolvency.switch_exact_active_backing",
+        "Tacit.CurrencySolvency.switch_preserves_old_book",
+        "Tacit.CurrencySolvency.switch_keeps_liabilities",
+        "Tacit.CurrencySolvency.switch_cannot_repeat"
+      ],
+      "specified_property": "An actual deposit/land/credit prefix plus old-token donation is followed by one switch with exact replacement backing, preserved old cash and liabilities, and second-switch refusal.",
+      "discharge_limit": "The reachable harness prefix, token model and assumed input ranges; not all contract histories or arbitrary token behavior.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_switch_refuses_pending",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.CurrencySolvency.switch_never_mints_for_pending"
+      ],
+      "specified_property": "A switch with positive pending TAC rejects and preserves the active token, pending units and balance.",
+      "discharge_limit": "This pending-deposit state and inspected storage/balances; not all unsuccessful creation/external-call cases.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_failed_withdraw_rolls_back",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.failed_transfer_rolls_back",
+        "Tacit.EntryPoints.withdrawCall_refines",
+        "Tacit.CurrencySolvency.step_payout_has_cash_backing"
+      ],
+      "specified_property": "A false-return transfer preserves owed/cash; a successful retry pays exactly once and preserves backing.",
+      "discharge_limit": "The exact-transfer mock and constructed owed state; not arbitrary ERC20 behavior, reentrancy or every rollback slot.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_land_and_payout_keep_backing",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.landCall_keeps_solvency",
+        "Tacit.CurrencySolvency.step_payout_has_cash_backing",
+        "Tacit.CurrencySolvency.per_currency_payouts_bounded"
+      ],
+      "specified_property": "Actual deposit, donation, landing, credit and payout retain liability backing and pay the specified units.",
+      "discharge_limit": "This bounded composition with accepted-proof stubs; not proof authenticity or universal currency-aware histories.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_skip_only_landing_shuts_exodus",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.skip_only_landing_shuts_exodus",
+        "Tacit.EntryPoints.landing_clock_exact"
+      ],
+      "specified_property": "A skip-only landing updates lastLanded while a queue item remains; freeze rejects for the selected later-time range.",
+      "discharge_limit": "The constructed clock/queue scenario and assumption elapsed <30 days; not eventual settlement or arbitrary time behavior.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    }
+  ]
+}

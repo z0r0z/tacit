@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import * as C from '../dapp/starfish/tracker-core.js';
+import * as K from '../dapp/starfish/tracker-store.js';
 
 const w = (n) => BigInt(n).toString(16).padStart(64, '0');
 const sha = async (h) => createHash('sha256').update(Buffer.from(h, 'hex')).digest('hex');
@@ -129,6 +130,74 @@ test('volumeOf reads deposit and exit amounts per asset and leaves out a record 
   assert.deepEqual(v.out, [0n, 3n, 0n, 12n]);
   assert.deepEqual(C.volumeOf({ deposits: '', exits: '' }), { in: [0n, 0n, 0n, 0n], out: [0n, 0n, 0n, 0n] });
   assert.deepEqual(C.volumeOf({}).in, [0n, 0n, 0n, 0n]);
+});
+
+test('the deposit count under the card is the tracker\'s: announced only when every landed block is read and checked, and the same number as its deposits tile', async () => {
+  // three real folded blocks (2, 0 and 3 deposits), then what the tracker would put on its element and the card read back
+  const pvs = [pubWords({ 10: 0n, 12: 1000n }), pubWords({ 10: 0n, 12: 2000n }), pubWords({ 10: 0n, 12: 3000n })], L = [lists(1, 2, 0), lists(1, 0, 0), lists(1, 3, 0)];
+  const landed = pvs.map((pv, i) => C.decodeLanded(landLog(i + 1, pv))), pub = new Map(pvs.map((pv, i) => [i + 1, C.compact(C.decodePublished(pubLog(i + 1, pv, L[i])))]));
+  const rows = await C.foldBlocks(landed, pub, new Map(), sha), whole = { height: 3, totals: C.totals(rows), rows };
+  assert.equal(C.depositsAnnounced(whole), '5');
+  assert.equal(C.statTiles(C.statsOf(rows), {}).find((t) => t.key === 'deposits').value, '5');
+  assert.deepEqual(C.depositsRead({ height: '3', deposits: C.depositsAnnounced(whole) }), { height: 3, count: 5 });
+  // a block still unread (the chain says 4 landed, three are read), or flagged: nothing is announced, and the card keeps what it shows
+  const missing = await C.foldBlocks([...landed, C.decodeLanded(landLog(4, pubWords({ 10: 0n, 12: 4000n })))], pub, new Map(), sha);
+  assert.equal(missing.at(-1).missing, true);
+  assert.equal(C.depositsAnnounced({ height: 4, totals: C.totals(missing.filter((r) => !r.missing)) }), '');
+  const flagged = await C.foldBlocks(landed, new Map([...pub, [2, { ...pub.get(2), publicValues: pubWords({ 10: 0n, 12: 9n }) }]]), new Map(), sha);
+  assert.equal(C.totals(flagged).unread, 1);
+  assert.equal(C.depositsAnnounced({ height: 3, totals: C.totals(flagged) }), '');
+  // not announced either: waiting for the chain, demo data, the kept picture of an earlier visit, history still coming in, a count that is not a whole number
+  const full = { height: 138, totals: { blocks: 138, unread: 0, deposits: 275 } };
+  assert.equal(C.depositsAnnounced(full), '275');
+  assert.equal(C.depositsAnnounced({ ...full, totals: { ...full.totals, deposits: 0 } }), '0');
+  for (const bad of [null, {}, { ...full, notLive: 'x' }, { ...full, demo: true }, { ...full, syncing: true }, { ...full, indexing: '15 of 138 blocks read' }, { ...full, height: 0 }, { ...full, height: 139 },
+    { ...full, totals: undefined }, { ...full, totals: { ...full.totals, unread: 1 } }, { ...full, totals: { ...full.totals, deposits: -1 } }, { ...full, totals: { ...full.totals, deposits: 1.5 } }]) assert.equal(C.depositsAnnounced(bad), '', JSON.stringify(bad));
+  // the card takes only whole numbers from the element's dataset
+  assert.deepEqual(C.depositsRead({ height: '138', deposits: '275' }), { height: 138, count: 275 });
+  assert.deepEqual(C.depositsRead({ height: '1', deposits: '0' }), { height: 1, count: 0 });
+  for (const bad of [null, undefined, {}, { height: '138' }, { height: '138', deposits: '' }, { height: '', deposits: '5' }, { height: '0', deposits: '5' }, { height: '138', deposits: '-1' },
+    { height: '138', deposits: '1.5' }, { height: '138', deposits: '1e3' }, { height: '138', deposits: '0x10' }, { height: '138', deposits: ' 7' }, { height: '138', deposits: '9'.repeat(16) }]) assert.equal(C.depositsRead(bad), null, JSON.stringify(bad));
+  // the page wiring: the tracker writes it beside the headline figures, and the card reads it from there and no longer downloads the node's block lists to count deposits
+  const trackerJs = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8'), cardJs = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  assert.ok(/notes: wait \|\| !d\.totals \? '' : d\.totals\.notes, deposits: depositsAnnounced\(d\)/.test(trackerJs));
+  assert.ok(/depositsRead\(tracker\?\.dataset\)/.test(cardJs) && /tracker\?\.addEventListener\('sf-view', depth\)/.test(cardJs));
+  assert.ok(!/readV2Blocks/.test(cardJs), 'the card must not read the node\'s block lists to count deposits');
+});
+
+test('a read that found nothing new leaves the drawn tracker as it is: the same elements stay, so focus, a selection and the newest block\'s entrance animation are not reset', async () => {
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const dom = new JSDOM('<!doctype html><section id="root"></section>'), doc = dom.window.document, root = doc.getElementById('root');
+  const build = (blocks, health = 'open in every block') => {
+    const next = doc.createElement('div');
+    next.innerHTML = `<div class="sft-hero"><b>#${blocks[0]}</b></div><div class="sft-sec"><div class="sft-strip">${blocks.map((h, i) => `<div class="sft-block${i === 0 ? ' latest' : ''}" tabindex="0"><b>#${h}</b></div>`).join('')}</div></div>` +
+      `<div class="sft-cols"><a class="tx" href="https://etherscan.io/tx/0x01">0x01</a><dl><dd>${health}</dd></dl></div><p class="sft-foot">contract <a class="tx" href="/a">0xabc</a></p>`;
+    return next;
+  };
+  assert.equal(C.patchChildren(root, build([5, 4, 3])), 4);                     // the first picture: every section is new
+  const first = Array.from(root.children), link = root.querySelector('.sft-cols a'), latest = root.querySelector('.latest');
+  link.focus(); assert.equal(doc.activeElement, link);
+  // the same picture again: nothing is replaced, the very same elements are still there, and the focused link keeps focus
+  assert.equal(C.patchChildren(root, build([5, 4, 3])), 0);
+  assert.deepEqual(Array.from(root.children), first);
+  assert.equal(root.querySelector('.latest'), latest);
+  assert.equal(doc.activeElement, link);
+  // one section changes (the health text): only it is replaced; the strip, the focused link's own section parent and the rest stay
+  assert.equal(C.patchChildren(root, build([5, 4, 3], 'exodus open')), 1);
+  assert.equal(root.children[0], first[0]); assert.equal(root.children[1], first[1]); assert.notEqual(root.children[2], first[2]); assert.equal(root.children[3], first[3]);
+  assert.equal(root.querySelector('dd').textContent, 'exodus open');
+  // a block lands: the hero and the strip are new, the others are not touched
+  assert.equal(C.patchChildren(root, build([6, 5, 4, 3], 'exodus open')), 2);
+  assert.equal(root.querySelectorAll('.sft-block').length, 4);
+  // fewer sections than before: the extra ones are dropped; the skeleton the page starts with is replaced by the first picture
+  const short = doc.createElement('div'); short.innerHTML = '<div class="sft-hero"><b>#6</b></div>';
+  assert.equal(C.patchChildren(root, short), 3); assert.equal(root.children.length, 1);
+  const skeleton = doc.createElement('section'); skeleton.innerHTML = '<div class="sft-head">LOADING</div><div class="sft-sec"><div class="sft-strip sft-loading-strip"></div></div><div class="sft-sec"></div><div class="sft-sec"></div><div class="sft-sec"></div>';
+  C.patchChildren(skeleton, build([2, 1])); assert.deepEqual(Array.from(skeleton.children).map((c) => c.className), ['sft-hero', 'sft-sec', 'sft-cols', 'sft-foot']);
+  // the page wiring: view() builds the picture apart and patches it in, the strip's age ticks like the others, and the region is named for what it is once drawn
+  const src = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8'), view = src.slice(src.indexOf('function view(d)'), src.indexOf('function contractsList()'));
+  assert.ok(!/root\.append/.test(view) && /if \(!drawn\) \{ root\.replaceChildren\(\)/.test(view) && /patchChildren\(root, next\)/.test(view) && /aria-label', 'Starfish tracker'/.test(view));
+  assert.ok(/ageSpan\(r\.time, d\.now\); a\.className = 'dim'/.test(src));
 });
 
 test('a decoded block carries its volume into the row, and a landing shares no gas when its transaction lands another block', async () => {
@@ -339,7 +408,7 @@ test('deposit yield: how far a share has risen from 1, from the pool and share c
 
 test('the proof notes keep each claim to its own proof: hash-based core, SP1 as the second, both required, notes that can move on', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
-  const pillars = html.match(/<section class="pillars"[\s\S]*?<\/section>/)[0];
+  const pillars = html.match(/<section class="how"[\s\S]*?<\/section>/)[0];      // the cards: one claim each, beside its glyph clip
   assert.ok(/Every block is proved with hash-based STARKs: no elliptic curves and no known quantum attack/.test(pillars));
   assert.ok(/Memos pair ML-KEM-768 with secp256k1, so recording one today to decrypt later takes breaking both/.test(pillars));
   assert.ok(/SP1 proves every block a second time, on a different zkVM, and both proofs must verify on Ethereum before it lands/.test(pillars));
@@ -350,7 +419,7 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/exit in and walk out/.test(html));
   assert.ok(!/hash functions alone/.test(html));
   // the notes are static markup, drawn with the first paint, not by the tracker script
-  assert.equal((pillars.match(/<article>/g) || []).length, 4);
+  assert.equal((pillars.match(/<article /g) || []).length, 7);
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
@@ -362,21 +431,34 @@ test('the docs page names the deployed chain and keeps to what the contracts do'
   // every page of the product speaks as the live chain it is: no waiting words, no pre-launch tag
   const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   for (const [name, text] of [['tracker page', page], ['docs page', docs]]) assert.ok(!/stalled|\bslow\b|pre-launch|not finished|Do not treat/i.test(text), name);
-  // the links the docs page offers point at the public repository, back into the app, or at a deployed contract on Etherscan or Sourcify
-  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(m[1]), m[1]);
+  // the links the docs page offers point at the public repositories (this one, and the Ziren fork and prover generator the beta's proving guest is built from), the IPFS copy of the beta's source (one CID on the Filebase gateway), back into the app, or at a deployed contract on Etherscan or Sourcify
+  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/(tacit|Ziren|OPSuccinct)|tacit\.finance)\/|https:\/\/ipfs\.filebase\.io\/ipfs\/Qm[1-9A-HJ-NP-Za-km-z]{44}$|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(m[1]), m[1]);
   // every deployed contract in the docs is the one the tracker names, with both links
   for (const c of TRACKER.contracts) { assert.ok(docs.includes(`https://etherscan.io/address/${c.addr}#code`), c.name); assert.ok(docs.includes(`https://repo.sourcify.dev/1/${c.addr}`), c.name); }
 });
 
 test('the hero copy is short and says only what the contracts do', () => {
   const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
-  const h1 = html.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]+>/g, ''), root = html.match(/<p class="root">(.*?)<\/p>/)[1];
-  assert.equal(h1, 'Tacit Starfish is private, yield-bearing DeFi on Ethereum.');
-  assert.equal(root, 'Hash-based STARK proofs, batched to be affordable on mainnet. Deposit ETH, TAC, DAI or wstETH and earn on every spend.');
+  const h1 = html.match(/<h1[^>]*aria-label="([^"]*)"/)[1], root = html.match(/<p class="root">(.*?)<\/p>/)[1];
+  assert.equal(h1, 'Tacit v2, Starfish');
+  assert.equal(html.match(/<p class="tag">(.*?)<\/p>/)[1].replace(/<[^>]+>/g, ''), 'Your money, private. And never idle.');
+  assert.equal(root, 'Deposit ETH, TAC, DAI or wstETH. Send privately, withdraw to any address, and earn from every spend on the chain.');
   const desc = html.match(/<meta name="description" content="([^"]*)"/)[1], og = html.match(/<meta property="og:description" content="([^"]*)"/)[1];
   assert.equal(desc, og);
   assert.ok(desc.startsWith('Tacit Starfish is private, yield-bearing DeFi on Ethereum'));
   assert.ok(!/separate chains/.test(html));
+});
+
+test('the light over the name blinks by opacity alone, its glow a layer of its own, so a tab left open does not redraw 60 times a second', () => {
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  for (const name of ['sf-blink', 'sf-glow']) {
+    const m = html.match(new RegExp(`@keyframes ${name} \\{((?:[^{}]|\\{[^{}]*\\})*)\\}`));
+    assert.ok(m, `${name} keyframes are there`);
+    const props = [...new Set([...m[1].matchAll(/([a-z-]+)\s*:/g)].map((x) => x[1]))];
+    assert.deepEqual(props, ['opacity'], `${name} changes ${props.join(', ')}`);    // a box-shadow that changes is painted on the page's thread every frame
+  }
+  assert.match(html, /\.signal\[data-state="ok"\] \.blink::after \{[^}]*box-shadow: 0 0 8px var\(--kem\)[^}]*animation: sf-glow /);
+  assert.match(html, /\.signal \.blink, \.signal \.blink::after \{ animation: none !important; \}/);   // reduced motion: still, glow and all
 });
 
 test('the median time between blocks follows the most recent landings, so one long wait ages out (and says so in its label)', () => {
@@ -392,3 +474,119 @@ test('the median time between blocks follows the most recent landings, so one lo
   assert.equal(few.label, 'median time between blocks');
 });
 
+
+test('a block read from its landing receipt gives the same row as its Published log, with the gas and the log time', async () => {
+  const chain = '0x0000000000000C9e1d42cBD694a1dd3715e22D83', pv = pubWords({ 10: 2n, 12: 3000n }), L = lists(4, 1, 2);
+  const land = landLog(7, pv, '0x1962436'), pub = { ...pubLog(7, pv, L, '0x1962436'), address: chain.toLowerCase(), blockTimestamp: '0x6774a1b0' };
+  const other = { ...pubLog(8, pv, L), address: chain.toLowerCase() };          // a second block landed by the same transaction
+  const stranger = { ...pubLog(7, pv, L), address: '0x' + '11'.repeat(20) };   // the same event from another contract is not this chain's
+  const receipt = { gasUsed: '0x72085', logs: [stranger, { ...land, address: chain.toLowerCase() }, other, pub] };
+  const got = C.fromReceipt(receipt, chain, 7);
+  assert.equal(got.gas, 0x72085);
+  assert.equal(got.time, 0x6774a1b0);
+  assert.deepEqual(got.published, C.compact(C.decodePublished(pub)));
+  const fromLog = await C.foldBlocks([C.decodeLanded(land)], new Map([[7, C.compact(C.decodePublished(pub))]]), new Map(), sha);
+  const fromRc = await C.foldBlocks([C.decodeLanded(land)], new Map([[7, got.published]]), new Map(), sha);
+  assert.deepEqual(fromRc, fromLog);
+  assert.equal(fromRc[0].spends, 4); assert.ok(fromRc[0].checked);
+  // the other block of the same transaction is found by its height; a height the receipt does not carry, or no receipt, is null
+  assert.equal(C.fromReceipt(receipt, chain, 8).published.height, 8);
+  assert.equal(C.fromReceipt(receipt, chain, 9), null);
+  assert.equal(C.fromReceipt({ gasUsed: '0x1', logs: [stranger] }, chain, 7), null);
+  assert.equal(C.fromReceipt(null, chain, 7), null);
+  // a node that does not put the block time on its logs: no time, and the page asks the block for it
+  const { blockTimestamp, ...bare } = pub;
+  assert.equal(C.fromReceipt({ gasUsed: '0x1', logs: [bare] }, chain, 7).time, null);
+  assert.equal(C.logTime({ blockTimestamp: '0x10' }), 16);
+  assert.equal(C.logTime({}), null);
+});
+
+test('aggregate3 calls encode as Multicall3 reads them and answers decode back, failures marked', () => {
+  const chain = '0x0000000000000c9e1d42cbd694a1dd3715e22d83';
+  const calls = [{ to: chain, data: C.callData(C.SIG.height) }, { to: chain, data: C.callData(C.SIG.pools, 2) }, { to: chain.toUpperCase().replace('0X', '0x'), data: C.callData(C.SIG.verifierAt, 1) }];
+  const enc = C.encodeAggregate3(calls);
+  assert.ok(enc.startsWith('0x82ad56cb'));
+  const s = enc.slice(10), at = (i) => BigInt('0x' + s.slice(i * 64, i * 64 + 64));
+  assert.equal(at(0), 0x20n); assert.equal(at(1), 3n);
+  // each tuple: target, allowFailure = true, bytes at 0x60, then the call data
+  const t0 = 2 + Number(at(2)) / 32;
+  assert.equal('0x' + s.slice(t0 * 64 + 24, t0 * 64 + 64), chain);
+  assert.equal(at(t0 + 1), 1n); assert.equal(at(t0 + 2), 0x60n); assert.equal(at(t0 + 3), 4n);
+  assert.equal(s.slice((t0 + 4) * 64, (t0 + 4) * 64 + 8), C.SIG.height.slice(2));
+  const t2 = 2 + Number(at(4)) / 32;
+  assert.equal('0x' + s.slice(t2 * 64 + 24, t2 * 64 + 64), chain);
+  assert.equal(at(t2 + 3), 36n);
+  // an answer as Multicall3 returns it: (bool, bytes)[]
+  const answers = [[true, w(64)], [true, w(5) + w(6)], [false, '08c379a0' + w(0x20)]];
+  const tuples = answers.map(([ok, d]) => w(ok ? 1 : 0) + w(0x40) + bytesEnc(d));
+  let off = answers.length * 32; const heads = tuples.map((x) => { const o = w(off); off += x.length / 2; return o; });
+  const out = '0x' + w(0x20) + w(answers.length) + heads.join('') + tuples.join('');
+  const dec = C.decodeAggregate3(out, 3);
+  assert.deepEqual(dec.map((x) => x.ok), [true, true, false]);
+  assert.equal(dec[0].data, '0x' + w(64));
+  assert.equal(dec[1].data, '0x' + w(5) + w(6));
+  assert.throws(() => C.decodeAggregate3(out, 2), /count/);
+  assert.throws(() => C.decodeAggregate3(out.slice(0, out.length - 64), 3));
+});
+
+
+// ---- what the page keeps between visits (tracker-store.js)
+const keptBlocks = (n, { pubEvery = 1, deep = 1000 } = {}) => {
+  const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map() };
+  for (let h = 1; h <= n; h++) {
+    const block = deep + h, tx = '0x' + w(h + 1000);
+    S.landed.set(h, { height: h, block, tx, by: '0x' + w(0xabc).slice(24), commitment: w(h) });
+    if (h % pubEvery === 0) S.published.set(h, { height: h, publicValues: w(h), counts: { spends: 1, notes: 2, deposits: 0, exits: 0 }, volume: { in: [1n, 0n, 0n, 0n], out: [0n, 0n, 0n, 2n ** 70n] }, outs: [], tx, block });
+    S.times.set(block, 1_765_000_000 + h * 12);
+    S.gas.set(tx, 300_000 + h);
+  }
+  return S;
+};
+
+test('a round writes only the deep records that hold something new, and nothing once they are written', () => {
+  const S = keptBlocks(5, { pubEvery: 2 }), saved = new Map();
+  const first = K.changedRows(S, 1003, saved);
+  assert.deepEqual(first.map((r) => r.h), [1, 2, 3]);                 // blocks 1004 and 1005 are not deep yet
+  assert.deepEqual(first.map((r) => r.sig), ['011', '111', '011']);    // heights 1 and 3 have no lists read yet
+  for (const r of first) saved.set(r.h, r.sig);
+  assert.deepEqual(K.changedRows(S, 1003, saved), []);
+  S.published.set(3, { height: 3, publicValues: w(3) });                // its lists come in a later round: written again, with them
+  assert.deepEqual(K.changedRows(S, 1003, saved).map((r) => [r.h, r.sig]), [[3, '111']]);
+  assert.deepEqual(K.changedRows(S, 1005, saved).map((r) => r.h), [3, 4, 5]);
+});
+
+test('records keep bigints and round-trip through the old localStorage shape', () => {
+  const S = keptBlocks(4);
+  const rec = K.changedRows(S, 2000, new Map())[3].rec;
+  assert.deepEqual(K.fromJson(K.toJson(rec)), rec);
+  assert.equal(K.fromJson(K.toJson(rec)).p.volume.out[3], 2n ** 70n);
+  const local = K.toLocal(S, 900, 2000, { height: 4 });
+  const back = K.fromLocal(K.fromJson(K.toJson(local)));
+  assert.equal(back.start, 900); assert.equal(back.safe, 2000); assert.deepEqual(back.state, { height: 4 });
+  assert.deepEqual(back.recs.map((r) => r.l.height), [1, 2, 3, 4]);
+  assert.deepEqual(back.recs[1], { l: S.landed.get(2), p: S.published.get(2), t: S.times.get(1002), g: S.gas.get('0x' + w(1002)) });
+  assert.equal(K.fromLocal(null), null);
+});
+
+test('without IndexedDB the page keeps the localStorage store, newest blocks only, as before', async () => {
+  const mem = new Map(), ls = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const S = keptBlocks(K.LS_KEEP + 50);
+  const a = K.openStore('0xchain', 900, { idb: null, ls });
+  assert.equal(a.mode, 'ls');
+  assert.equal(await a.load(), null);
+  await a.save(S, 999_999, { height: 650 });
+  const b = K.openStore('0xchain', 900, { idb: null, ls }), k = await b.load();
+  assert.equal(k.recs.length, K.LS_KEEP + 50);                          // every landing is kept
+  assert.equal(k.recs.filter((r) => r.p).length, K.LS_KEEP);            // lists for the newest LS_KEEP only
+  assert.equal(k.recs.find((r) => r.p).l.height, 51);
+  assert.equal(k.safe, 999_999); assert.deepEqual(k.state, { height: 650 });
+  assert.ok(mem.has('sft:v2:0xchain'));
+});
+
+test('the tracker keeps its history through tracker-store.js and no longer caps it in localStorage', () => {
+  const src = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8');
+  assert.match(src, /import \{ openStore \} from '\/starfish\/tracker-store\.js\?cb=[0-9a-f]{8}'/);
+  assert.ok(!/localStorage|KEEP = 600/.test(src));
+  const html = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
+  assert.match(html, /modulepreload" href="\/starfish\/tracker-store\.js\?cb=[0-9a-f]{8}"/);
+});

@@ -28,7 +28,7 @@ export const available = () => !!(ROUTE.gateway && ROUTE.forwarders.length);
 export const enabled = available;
 
 let made = null;
-const sealedModule = () => import('/sealed-request.js?cb=98552ea1');
+const sealedModule = () => import('/sealed-request.js?cb=9e380991');
 // The sealed fetch, with Nostr behind the forwarders when the page names relays and this browser has a WebSocket. The Nostr carrier loads only here, so a
 // page that never needs it never fetches it.
 const sealed = () => (made ||= Promise.all([
@@ -210,7 +210,15 @@ export function poolHistory(chainId, { now = () => Date.now() } = {}) {
 // safe to send again.
 const API_PATHS = [['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/], ['POST', /^\/confidential\/(submit|landed|arm|cancel)$/], ['POST', /^\/prover\/pool\/hold$/], ['POST', /^\/shop\/order$/], ['GET', /^\/prover\/board$/], ['POST', /^\/take-presig$/],
   ['POST', /^\/governance\/(proposal\/[0-9a-f]{64}\/vote|proposals)$/], ['POST', /^\/prover\/pool\/request$/], ['GET', /^\/prover\/pool\/result$/],
-  ['GET', /^\/crossout\/(relay|minted)$/], ['POST', /^\/crossout\/relay$/], ['GET', /^\/reflection\/eth-state\/covers$/]];
+  ['GET', /^\/crossout\/(relay|minted)$/], ['POST', /^\/crossout\/relay$/], ['GET', /^\/reflection\/eth-state\/covers$/],
+  // pool v2's relayer (dapp/pool-v2/relay.js): its terms, a spend's state (asked by the job's id, a hash of the spend) and a quote (the asset about to be spent) are reads that
+  // name what the person does, so when the road fails they are asked about like a write ('named'); a submission (the proven spend) is a write
+  ['GET', /^\/pool-v2\/relay\/(info|status)$/, 'named'], ['POST', /^\/pool-v2\/relay\/quote$/, 'named'], ['POST', /^\/pool-v2\/relay\/submit$/],
+  // the v2 node (server/v2-node.mjs): what a wallet reads of it (fee, state, blocks, deposits, a spend's receipt, the address book) and the posting of a spend, a forced spend, an address or a registration
+  ['GET', /^\/v2\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2\/(spend|forced|address|register)$/],
+  ['GET', /^\/v2-beta\/(fee|state|blocks|deposits|pending-notes|exodus)$/], ['GET', /^\/v2-beta\/(receipt|address|register)\/\w[\w:.-]{0,159}$/], ['POST', /^\/v2-beta\/(spend|forced|address|register)$/],
+  // the relay that completes a Starfish deposit box (server/starfish-move.mjs)
+  ['GET', /^\/starfish-move\/(quote|quote-eth|status\/[0-9a-f]{64})$/], ['POST', /^\/starfish-move\/complete$/]];
 export const API_DIRECT_ASK = 'The private route to the relay is not answering. Send this request to the relay directly? The relay will see your IP address.';
 export const API_DIRECT_NO = 'The private route to the relay is not answering, so nothing was sent. Try again in a minute.';
 // the gateway's answer for a path it does not carry (worker-relay/src/lib/evm-pool-keeper-sealed.js): the request did not reach the API
@@ -235,15 +243,20 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
     const u = String(url), base = ROUTE[name]?.url;
     if (!base || !ROUTE[name].gateway || !enabled() || !u.startsWith(`${base}/`)) return direct();
     const method = String(init.method || 'GET').toUpperCase(), path = u.slice(base.length).split('?')[0];
-    if (!paths.some(([m, re]) => m === method && re.test(path))) return direct();
-    const read = method === 'GET';
+    const hit = paths.find(([m, re]) => m === method && re.test(path));
+    if (!hit) return direct();
+    // a POST that only reads (an entry marked 'read') is a read: it is waited on, and when the road fails it fails, not asks (its optional fourth member is how long it is waited on).
+    // A read marked 'named' names what the person does: it is waited on like a read, but when the road fails the person is asked, as for a write.
+    const named = hit[2] === 'named';
+    const read = method === 'GET' || hit[2] === 'read' || named;
+    const wait = hit[3] || readWait;
     if (!read || now() >= skipUntil) {
       try {
         let timer;
         const go = routedSealed(name).then((f) => f(u, init));
         // a read is not waited on for long; a write is, by the caller's own deadline
         const r = read
-          ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('the route did not answer a read of the relay'), { slow: true })), readWait); })]).finally(() => clearTimeout(timer))
+          ? await Promise.race([go, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('the route did not answer a read of the relay'), { slow: true })), wait); })]).finally(() => clearTimeout(timer))
           : await go;
         if (await notCarried(r)) throw new Error('the route does not carry this request');
         return r;
@@ -252,8 +265,8 @@ function routedFetch(name, paths, { fetchImpl = (u, i) => fetch(u, i), now = () 
         if (!(e?.slow && !restOnSlow)) skipUntil = now() + RPC_PAUSE_MS;
       }
     }
-    if (read) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
-    if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw new Error(API_DIRECT_NO); }
+    if (read && !named) { if (!readDirect) throw new Error(ESPLORA_DOWN); return direct(); }
+    if (!agreed && (now() < declinedUntil || !(agreed = !!(await ask(API_DIRECT_ASK))))) { declinedUntil = skipUntil; throw Object.assign(new Error(API_DIRECT_NO), { routeDown: true }); }
     return direct();
   };
 }
@@ -269,9 +282,18 @@ export const apiFetch = (opts) => {
 export const ESPLORA_DOWN = 'Bitcoin history is not available right now. Try again in a minute.';
 // Kept out of API_PATHS, so a plain apiFetch can never fall back direct for these (the same pattern as server/sealed-api.mjs API_CARRIED; tests/route-api.test.mjs checks the two lists together).
 const ESPLORA_PATHS = [
-  ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/]];
+  ['GET', /^\/chain\/main\/(?:scripthash\/[0-9a-f]{64}\/txs(?:\/chain\/[0-9a-f]{64})?|tx\/[0-9a-f]{64}(?:\/(?:status|hex|outspends|outspend\/\d{1,6}))?|address\/[a-zA-Z0-9]{14,90}(?:\/(?:utxo|txs|txs\/mempool|txs\/chain(?:\/[0-9a-f]{64})?))?)$/],
+  // a transaction as two different explorers show it (the API asks both and answers 200 only when they agree): what a page reads before it locks funds on another chain against a Bitcoin lock
+  ['GET', /^\/chain\/main\/lock\/[0-9a-f]{64}$/],
+  // many of those reads in one POST (dapp/esplora-batch.js): a read, so it fails rather than asks when the road does, and waited on for as long as the API gives a batch
+  ['POST', /^\/chain\/main\/batch$/, 'read', 50_000],
+  // a signed transaction to broadcast (the API sends it to the explorers): a write, so when the road fails the person is asked before it goes straight to the API, and a "no" sends nothing
+  ['POST', /^\/chain\/main\/broadcast$/],
+  // what the wallet reads of the API's own index of Tacit transactions for its coins (the same road, so the API sees a forwarder): a note's history in one answer, and the notes an address holds
+  ['POST', /^\/chain\/tac\/ancestry$/, 'read', 40_000],
+  ['GET', /^\/chain\/tac\/notes$/]];
 // whether an esplora path (/tx/<txid>, /address/<addr>/utxo, /scripthash/<hash>/txs ...) is one the road carries: a path that names the person's own script, address or transaction
-export const esploraCarries = (path) => ESPLORA_PATHS.some(([, re]) => re.test(`/chain/main${String(path).split('?')[0]}`));
+export const esploraCarries = (path) => ESPLORA_PATHS.some(([m, re]) => m === 'GET' && re.test(`/chain/main${String(path).split('?')[0]}`));
 // An explorer read may be slow (the relay asks several): it is waited on past the page's own 20 s read limit (dapp/esplora-route.js), and a read that runs long does not leave the road alone, so one slow
 // explorer does not switch off every other read.
 const ESPLORA_WAIT_MS = 25_000;

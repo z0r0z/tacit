@@ -2,18 +2,23 @@
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
-import { TRACKER } from '/starfish/tracker-config.js?cb=b5fb8233';
+import { TRACKER } from '/starfish/tracker-config.js?cb=6e1f25e9';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
-  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt,
-} from '/starfish/tracker-core.js?cb=06a3e37b';
+  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren,
+} from '/starfish/tracker-core.js?cb=adc92202';
+import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 // preload-later:begin
-for (const u of ["/private-route.js?cb=d03048d8","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=4113b150","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const root = document.getElementById('sf-tracker');
+if (new URLSearchParams(location.search).has('alpha')) {
+  document.getElementById('sf-alpha')?.setAttribute('aria-current', 'page'); document.getElementById('sf-beta')?.removeAttribute('aria-current');
+  document.getElementById('sf-alpha-exit')?.removeAttribute('hidden');
+}
 const qs = new URLSearchParams(location.search);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 // an address or hash, short, with every character still in the page (find, copy); flat inside a link
@@ -79,7 +84,7 @@ function stripOf(d, rows, ghost) {
       for (const p of pipsOf(d.legs)) { const x = el('i', 'pip' + (p.lit ? ' lit' : '')); x.title = p.name; pips.append(x, el('em', null, p.name === 'Ziren' ? 'hash' : p.name)); }
       b.append(pips);
     }
-    b.append(el('span', 'dim', r.time ? ageText(d.now - r.time) + ' ago' : ''));
+    if (r.time) { const a = ageSpan(r.time, d.now); a.className = 'dim'; b.append(a); } else b.append(el('span', 'dim', ''));
     b.append(r.demo ? el('span', 'dim', 'tx') : txLink(r.tx));
     strip.append(b);
   });
@@ -189,28 +194,36 @@ function status(d, wait) {
 
 const wrap = (cls, ...kids) => { const w = el('div', cls); w.append(...kids); return w; };
 
+let drawn = false;
 function view(d) {            // d: the whole picture; pure drawing, textContent only
-  root.replaceChildren();
   root.setAttribute('aria-busy', 'false');
+  root.setAttribute('aria-label', 'Starfish tracker');
   const wait = !!d.notLive;
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
   status(d, wait);
-  root.append(hero(d, wait));
-  if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
-  if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
-  if (wait && !d.reconnect) root.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
+  // the page's live strip and its block clip (glyphs.js) read the headline figures from here, and the card its deposit count (card.js, once every block is read)
+  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes, deposits: depositsAnnounced(d) });
+  root.dispatchEvent(new Event('sf-view'));
+  const next = el('div');      // the new picture, built apart and laid over what is drawn: a section that did not change stays as it is (patchChildren)
+  next.append(hero(d, wait));
+  if (d.reconnect || d.error) next.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
+  if (d.indexing) next.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
+  if (wait && !d.reconnect) next.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
-  root.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
+  next.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
   const assetsSec = wrap('sft-sec', el('h3', null, 'assets'), assetTable(d, wait));
   assetsSec.append(el('p', 'sft-yieldnote', 'Every spend\'s base fee and every exit fee stay in the pool, so each share is worth more after every block. Leader tips are paid to the leader that landed each block.'));
-  root.append(assetsSec);
-  root.append(statsPanel(d, wait));
-  root.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));
-  if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
-  root.append(wrap('sft-sec', ...[bountyBox(d)].filter(Boolean)));
+  next.append(assetsSec);
+  next.append(statsPanel(d, wait));
+  next.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));
+  if (TRACKER.contracts && TRACKER.contracts.length) next.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
+  next.append(wrap('sft-sec', ...[bountyBox(d)].filter(Boolean)));
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
   if (!wait) ad.append(d.demo ? ' / demo data' : ` / read at block ${d.atBlock}, each landing checked against its committed hash`);
-  root.append(ad);
+  next.append(ad);
+  if (!drawn) { root.replaceChildren(); drawn = true; }      // the first picture replaces the loading placeholder whole
+  ages(root); ages(next);       // both at the same moment, so an age that only moved on does not make a section look changed
+  patchChildren(root, next);
 }
 
 function contractsList() {
@@ -240,37 +253,32 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=d03048d8'), import('/json-rpc.js?cb=03f17406')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=4113b150'), import('/json-rpc.js?cb=03f17406')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
 
-// ---- what this browser has read before. A landed block deeper than SAFE Ethereum blocks cannot change, so its landing, its checked lists, its time and its
-// gas are kept here and not asked for again; the next visit reads only what landed since, and draws the last picture at once while it does. Every kept block is
-// checked again against its committed hash when the rows are folded, so a kept entry can never show a block the chain did not land.
-const SAFE = 64, KEEP = 600, STORE = 'sft:v2:' + TRACKER.chain;
-const toJson = (x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? { $b: v.toString() } : v));
-const fromJson = (t) => JSON.parse(t, (_, v) => (v && typeof v === 'object' && typeof v.$b === 'string' && Object.keys(v).length === 1 ? BigInt(v.$b) : v));
-function restore() {
+// ---- what this browser has read before (tracker-store.js: IndexedDB, one record per block). A landed block deeper than SAFE Ethereum blocks cannot change, so its
+// landing, its checked lists, its time and its gas are kept and not asked for again, however long the history; the next visit reads only what landed since,
+// and draws the last picture at once while it does. Every kept block is checked again against its committed hash when the rows are folded, so a kept entry can
+// never show a block the chain did not land.
+const SAFE = 64;
+const store = openStore(TRACKER.chain, TRACKER.startBlock);
+async function restore() {
   try {
-    const k = fromJson(localStorage.getItem(STORE) || 'null');
+    const k = await store.load();
     if (!k || k.start !== TRACKER.startBlock || !Number.isInteger(k.safe)) return null;
-    for (const l of k.landed) S.landed.set(l.height, l);
-    for (const p of k.published) if (S.landed.has(p.height)) S.published.set(p.height, p);
-    for (const [b, t] of k.times) S.times.set(b, t);
-    for (const [tx, g] of k.gas) S.gas.set(tx, g);
+    for (const { l, p, t, g } of k.recs) {
+      S.landed.set(l.height, l);
+      if (p) S.published.set(l.height, p);
+      if (t != null) S.times.set(l.block, t);
+      if (g != null) S.gas.set(l.tx, g);
+    }
     S.scanned = Math.max(S.scanned, k.safe);
     return k.state || null;
   } catch { return null; }
 }
-function keep(B, state) {
-  try {
-    const safe = B - SAFE, landed = [...S.landed.values()].filter((l) => l.block <= safe), ok = new Set(landed.map((l) => l.height));
-    const published = [...S.published.values()].filter((p) => ok.has(p.height)).sort((a, b) => b.height - a.height).slice(0, KEEP);
-    const blocks = new Set(landed.map((l) => l.block)), txs = new Set(landed.map((l) => l.tx));
-    localStorage.setItem(STORE, toJson({ start: TRACKER.startBlock, safe: Math.max(TRACKER.startBlock - 1, safe), landed, published, times: [...S.times].filter(([b]) => blocks.has(b)), gas: [...S.gas].filter(([tx]) => txs.has(tx)), state }));
-  } catch {}
-}
+function keep(B, state) { store.save(S, B - SAFE, state).catch(() => {}); }
 
 async function logs(r, topics, from, to) {     // the ranges side by side, so a long history is one wait and not one per range
   const parts = [];
@@ -278,20 +286,40 @@ async function logs(r, topics, from, to) {     // the ranges side by side, so a 
   return (await Promise.all(parts)).flat();
 }
 
-// landings since the last scan, then the lists of the newest blocks, then history a chunk a round; resolves to the rows read so far
+// landings since the last scan, then the newest blocks not read yet, each from its landing receipt (its lists, its gas and, on our node, its time in one answer),
+// then history a chunk a round; resolves to the rows read so far. A block whose receipt does not come in three tries, or holds no Published log, is read from
+// its Published log, and a time a log did not carry from its block, as before.
+const FIRST = TRACKER.strip + 1, CHUNK = 32;
 async function history(r, B) {
-  for (const l of await logs(r, [TOPIC.Landed], Math.max(S.scanned + 1, TRACKER.startBlock || B - 50000), B)) { const d = decodeLanded(l); S.landed.set(d.height, d); }
+  for (const l of await logs(r, [TOPIC.Landed], Math.max(S.scanned + 1, TRACKER.startBlock || B - 50000), B)) { const d = decodeLanded(l); S.landed.set(d.height, d); const t = logTime(l); if (t != null) S.times.set(d.block, t); }
   S.scanned = B;
   const want = [...S.landed.keys()].sort((a, b) => b - a).filter((h) => !S.published.has(h));
-  const take = S.backfill == null ? want.slice(0, TRACKER.strip + 1) : want.slice(0, 12);
+  const take = want.slice(0, S.backfill == null ? FIRST : CHUNK);
   S.backfill = true;
-  if (take.length) {
-    const blocks = take.map((h) => S.landed.get(h).block);
-    const pl = await r('eth_getLogs', [{ address: TRACKER.chain, topics: [TOPIC.Published, take.map((h) => '0x' + word(h))], fromBlock: hex(Math.min(...blocks)), toBlock: hex(Math.max(...blocks)) }]);
-    for (const l of pl) { const p = decodePublished(l); S.published.set(p.height, compact(p)); }
+  const receipts = new Map(), viaLogs = [], had = S.published.size;      // one receipt per transaction, however many blocks it landed
+  await Promise.all(take.map(async (h) => {
+    const l = S.landed.get(h);
+    if (!receipts.has(l.tx)) {
+      const tries = S.gasTries.get(l.tx) || 0;
+      if (tries >= 3) receipts.set(l.tx, Promise.resolve(null));
+      else { S.gasTries.set(l.tx, tries + 1); receipts.set(l.tx, r('eth_getTransactionReceipt', [l.tx], { found: true }).catch(() => undefined)); }
+    }
+    const rc = await receipts.get(l.tx);
+    if (rc === undefined) return;            // not this round: asked again at the next
+    const got = rc && fromReceipt(rc, TRACKER.chain, h);
+    if (rc && rc.gasUsed) S.gas.set(l.tx, asNumber(BigInt(rc.gasUsed)));
+    if (!got) { viaLogs.push(h); return; }
+    S.published.set(h, got.published);
+    if (got.time != null) S.times.set(l.block, got.time);
+  }));
+  if (viaLogs.length) {
+    const blocks = viaLogs.map((h) => S.landed.get(h).block);
+    const pl = await r('eth_getLogs', [{ address: TRACKER.chain, topics: [TOPIC.Published, viaLogs.map((h) => '0x' + word(h))], fromBlock: hex(Math.min(...blocks)), toBlock: hex(Math.max(...blocks)) }]);
+    for (const l of pl) { const p = decodePublished(l); S.published.set(p.height, compact(p)); const t = logTime(l); if (t != null) S.times.set(p.block, t); }
   }
-  // each read block's time (its Ethereum block) and gas (its landing transaction's receipt), all asked at once so the route carries them in a few envelopes;
-  // a receipt that cannot be had is tried three times, then left
+  S.gained = S.published.size - had;
+  // a time no log carried (a node without `blockTimestamp`) from its block; the gas of a block whose lists came from its Published log from its receipt,
+  // tried three times, then left
   const asks = [];
   for (const l of S.landed.values()) {
     if (!S.published.has(l.height)) continue;
@@ -305,41 +333,58 @@ async function history(r, B) {
   return foldBlocks([...S.landed.values()], S.published, S.times, sha256hex, S.gas);
 }
 
+// What cannot change once read: an address that has code keeps it (no self-destruct after Cancun), and WINDOW and the verifier set are immutables of the
+// chain contract. Read in the first round that gets them and not asked for again.
+const FIXED = { code: false, window: null, legs: null };
+// [{ ok, data }] for `calls` at `tag`: one aggregate3 eth_call through Multicall3, or, if that is refused, each call by itself as before
+async function readAll(r, calls, tag) {
+  try { return decodeAggregate3(await r('eth_call', [{ to: MULTICALL3, data: encodeAggregate3(calls) }, tag]), calls.length); }
+  catch { return Promise.all(calls.map(({ to, data }) => r('eth_call', [{ to, data }, tag]).then((x) => ({ ok: true, data: x }), () => ({ ok: false, data: '0x' })))); }
+}
+
 async function round() {
   const r = await reader(), now = Math.floor(Date.now() / 1000);
   const B = asNumber(BigInt(await r('eth_blockNumber'))), tag = hex(B);
-  const call = (to, data) => r('eth_call', [{ to, data }, tag]);
-  const ctx = TRACKER.chain, w = (sig, ...a) => call(ctx, callData(sig, ...a));
-  const n = (x) => asNumber(BigInt(x));
-  // the pinned block is all a read needs, so the chain's code, state, pools and history are read side by side: a round trip, not one after another
-  const codeP = r('eth_getCode', [ctx, tag]);
-  const stateP = Promise.all([w(SIG.height), w(SIG.lastLanded), w(SIG.queued), w(SIG.queueDone), w(SIG.disabled), w(SIG.frozen), w(SIG.successor), w(SIG.caps), w(SIG.WINDOW), w(SIG.VERIFIER_COUNT), w(SIG.tacToken)]);
-  // the verifier set is asked for beside the count (the legs the config names), and only a count that differs costs a second round trip
-  const guess = Object.keys(TRACKER.legs || {}).length, legAt = (i) => w(SIG.verifierAt, i).then((x) => '0x' + x.slice(26));
-  const early = Array.from({ length: guess }, (_, i) => legAt(i));
-  for (const p of early) p.catch(() => {});
-  const addrsP = stateP.then((st) => { const c = n(st[9]); return Promise.all(Array.from({ length: c }, (_, i) => (i < guess ? early[i] : legAt(i)))); });
-  const poolsP = Promise.all(ASSETS.map(async (name, i) => {
-    const [held, pw, pend] = await Promise.all([w(SIG.inChain, i + 1), w(SIG.pools, i + 1), w(SIG.pendingIn, i + 1).catch(() => null)]);   // pendingIn: deposits not yet taken into a block (a read that fails leaves it unknown)
-    return { name, held, pw, pend };
-  }));
+  const ctx = TRACKER.chain, n = (x) => asNumber(BigInt(x));
+  // the pinned block is all a read needs, so the chain's code, state, pools and history are read side by side: a round trip, not one after another; the state
+  // is one eth_call (Multicall3), and the code and the immutables only until they are read
+  const codeP = FIXED.code ? Promise.resolve('0x1') : r('eth_getCode', [ctx, tag]);
+  const STATE = [SIG.height, SIG.lastLanded, SIG.queued, SIG.queueDone, SIG.disabled, SIG.frozen, SIG.successor, SIG.caps, SIG.tacToken];
+  const calls = STATE.map((sig) => ({ to: ctx, data: callData(sig) }));
+  for (let i = 0; i < ASSETS.length; i++) calls.push({ to: ctx, data: callData(SIG.inChain, i + 1) }, { to: ctx, data: callData(SIG.pools, i + 1) }, { to: ctx, data: callData(SIG.pendingIn, i + 1) });
+  // the verifier set is asked for beside its count (the legs the config names), and only a count that differs costs a second round trip
+  const guess = Object.keys(TRACKER.legs || {}).length, fixedAt = calls.length;
+  if (!FIXED.legs) { calls.push({ to: ctx, data: callData(SIG.WINDOW) }, { to: ctx, data: callData(SIG.VERIFIER_COUNT) }); for (let i = 0; i < guess; i++) calls.push({ to: ctx, data: callData(SIG.verifierAt, i) }); }
+  const stateP = readAll(r, calls, tag);
   const historyP = history(r, B);
-  for (const p of [codeP, stateP, addrsP, poolsP, historyP]) p.catch(() => {});      // each is looked at below, once the chain's code is known to be there
+  for (const p of [codeP, stateP, historyP]) p.catch(() => {});      // each is looked at below, once the chain's code is known to be there
   const code = await codeP;
   if (!code || code === '0x') return { notLive: 'x', now };
-  const [[height, lastLanded, queued, queueDone, disabled, frozen, successor, capsW, win, , tacTok], addrs, pools, rows] = await Promise.all([stateP, addrsP, poolsP, historyP]);
+  FIXED.code = true;
+  const res = await stateP;
+  const got = (i) => { if (!res[i].ok) throw new Error('a chain read failed'); return res[i].data; };
+  const [height, lastLanded, queued, queueDone, disabled, frozen, successor, capsW, tacTok] = STATE.map((_, i) => got(i));
+  if (!FIXED.legs) {
+    const count = n(got(fixedAt + 1)), addrs = [];
+    for (let i = 0; i < count; i++) addrs.push(i < guess ? '0x' + got(fixedAt + 2 + i).slice(26) : '0x' + (await r('eth_call', [{ to: ctx, data: callData(SIG.verifierAt, i) }, tag])).slice(26));
+    Object.assign(FIXED, { window: n(got(fixedAt)), legs: addrs });
+  }
+  const rows = await historyP;
   const caps = capsFrom(capsW);
-  const assets = pools.map(({ name, held, pw, pend }, i) => ({ name, inChain: BigInt(held), cap: caps[i], pool: BigInt('0x' + pw.slice(2, 66)), shares: BigInt('0x' + pw.slice(66, 130)), pending: pend == null ? null : BigInt(pend) }));
+  const assets = ASSETS.map((name, i) => {
+    const held = got(STATE.length + 3 * i), pw = got(STATE.length + 3 * i + 1), pend = res[STATE.length + 3 * i + 2];      // pendingIn: deposits not yet taken into a block (a read that fails leaves it unknown)
+    return { name, inChain: BigInt(held), cap: caps[i], pool: BigInt('0x' + pw.slice(2, 66)), shares: BigInt('0x' + pw.slice(66, 130)), pending: pend.ok ? BigInt(pend.data) : null };
+  });
   const tok = TRACKER.bounty.token || '0x' + tacTok.slice(26), pot = TRACKER.bounty.pot;      // an explicit address only: the chain's own TAC balance is depositors' money, never a bounty
-  const tacPot = pot ? balanceFrom(await call(tok, callData(SIG.balanceOf, pot))) : null;
+  const tacPot = pot ? balanceFrom(await r('eth_call', [{ to: tok, data: callData(SIG.balanceOf, pot) }, tag])) : null;
   const H = n(height);
   // rows older than the lists read so far are not yet known: totals say so
   const known = rows.filter((x) => !x.missing);
   const t = totals(known), missingOlder = S.landed.size - known.length;
-  const state = { atBlock: B, chainAddr: TRACKER.chain, height: H, lastLanded: n(lastLanded), window: n(win), queued: n(queued), queueDone: n(queueDone), disabled: n(disabled), frozen: BigInt(frozen) !== 0n,
-    successor: '0x' + successor.slice(26), dropping: false, legs: legsStatus(n(disabled), addrs, TRACKER.legs), assets, tacPot };
+  const state = { atBlock: B, chainAddr: TRACKER.chain, height: H, lastLanded: n(lastLanded), window: FIXED.window, queued: n(queued), queueDone: n(queueDone), disabled: n(disabled), frozen: BigInt(frozen) !== 0n,
+    successor: '0x' + successor.slice(26), dropping: false, legs: legsStatus(n(disabled), FIXED.legs, TRACKER.legs), assets, tacPot };
   keep(B, state);
-  return { ...state, now, rows: known, totals: t, indexing: missingOlder > 0 || S.landed.size < H ? `${known.length} of ${H} blocks read` : '', live: liveness({ now, lastLanded: n(lastLanded), window: n(win), height: H }) };
+  return { ...state, now, rows: known, totals: t, indexing: missingOlder > 0 || S.landed.size < H ? `${known.length} of ${H} blocks read` : '', live: liveness({ now, lastLanded: n(lastLanded), window: FIXED.window, height: H }) };
 }
 
 // The last picture this browser drew, at once, from what it kept (the rows are folded and checked again here); the first read replaces it within seconds.
@@ -351,9 +396,11 @@ async function fromKept(state) {
 }
 
 let timer = null, last = null;
+const CATCH_UP_MS = 2000;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(go, document.hidden ? Math.max(ms * 5, 60000) : ms); }
 async function go() {
-  try { last = await round(); if (last.notLive) { last = { notLive: last.notLive, now: last.now, live: null }; } view(last); schedule(TRACKER.pollMs); }
+  // while history comes in, the next chunk is read in a moment rather than at the next poll; a round that read nothing new waits for the poll
+  try { last = await round(); if (last.notLive) { last = { notLive: last.notLive, now: last.now, live: null }; } view(last); schedule(last.indexing && S.gained > 0 ? CATCH_UP_MS : TRACKER.pollMs); }
   catch {
     if (last && !last.notLive) { last.error = true; view(last); } else view({ notLive: 'x', reconnect: true, now: Math.floor(Date.now() / 1000), live: null });
     schedule(TRACKER.pollMs * 2);
@@ -361,11 +408,8 @@ async function go() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(500); });
 // ages ("12m ago") count on between reads: every element carrying the time it counts from (`data-since`, unix seconds) is redrawn each second
-function tick() {
-  if (document.hidden || !root) return;
-  const now = Math.floor(Date.now() / 1000);
-  for (const e of root.querySelectorAll('[data-since]')) e.textContent = ageText(now - Number(e.dataset.since)) + ' ago';
-}
+function ages(scope) { const now = Math.floor(Date.now() / 1000); for (const e of scope.querySelectorAll('[data-since]')) e.textContent = ageText(now - Number(e.dataset.since)) + ' ago'; }
+function tick() { if (!document.hidden && root) ages(root); }
 setInterval(tick, 1000);
 
 if (root) {
@@ -373,7 +417,6 @@ if (root) {
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
-    const kept = restore();
-    fromKept(kept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+    restore().then(fromKept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
   }
 }

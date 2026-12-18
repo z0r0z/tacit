@@ -5,8 +5,8 @@
 // Run: node tests/esplora-route.test.mjs
 import assert from 'node:assert/strict';
 import { makeBtcHistoryProvider, routedHistoryOptions, ESPLORA_BASES } from '../dapp/confidential-recovery-btc.js';
-import { esploraRoute, esploraRead, esploraGet, esploraRouted } from '../dapp/esplora-route.js';
-import { ROUTE, ESPLORA_DOWN, esploraCarries } from '../dapp/private-route.js';
+import { esploraRoute, esploraRead, esploraGet, esploraRouted, esploraBroadcaster, esploraBroadcast, esploraBtcRoute, BROADCAST_BIG_NO, BROADCAST_ROAD_MAX_HEX } from '../dapp/esplora-route.js';
+import { ROUTE, ESPLORA_DOWN, esploraCarries, API_DIRECT_NO } from '../dapp/private-route.js';
 import { sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import { readFileSync } from 'node:fs';
 import { API_CARRIED } from '../server/sealed-api.mjs';
@@ -70,13 +70,79 @@ await check('with no API gateway named the page reads as it did', async () => {
   } finally { ROUTE.api = saved; }
 });
 
+await check('a broadcast: with the road down (here the sealed module cannot load) the person is asked once, a "no" sends nothing and says so, a "yes" sends it to the API and never to an explorer', async () => {
+  const hex = 'ab'.repeat(70);
+  opened.length = 0; let asked = 0;
+  const no = esploraBroadcaster({ ask: () => { asked++; return false; } });
+  await assert.rejects(no(hex), (e) => e.message === API_DIRECT_NO);
+  await assert.rejects(no(hex), (e) => e.message === API_DIRECT_NO);
+  assert.equal(asked, 1, 'asked once');
+  assert.deepEqual(opened, [], 'a "no" sent nothing to anyone');
+  const yes = esploraBroadcaster({ ask: () => true });
+  await yes(hex);
+  assert.deepEqual(opened, [`${ROUTE.api.url}/chain/main/broadcast`], 'a "yes" goes to the API, and the explorers are not asked');
+  // with nobody to ask (no confirm in this process) the answer is no
+  opened.length = 0;
+  await assert.rejects(esploraBroadcast(hex), (e) => e.message === API_DIRECT_NO);
+  assert.deepEqual(opened, []);
+  // the drivers' pair: reads and broadcast, both null where the page does not reach the route
+  const saved = ROUTE.api; ROUTE.api = null;
+  try { assert.equal(esploraBtcRoute.broadcast(hex), null); assert.equal(esploraBtcRoute.read(`/tx/${'cd'.repeat(32)}`), null); } finally { ROUTE.api = saved; }
+  assert.equal(esploraBtcRoute.read('/blocks/tip/height'), null, 'what names no one is not the route\'s');
+});
+
+await check('a broadcast whose call to the API fails too (no answer, a 429, a 5xx) asks a second time; a "yes" gives null (the caller sends it to the explorers), a "no" throws and sends nothing', async () => {
+  const hex = 'ab'.repeat(70), api = `${ROUTE.api.url}/chain/main/broadcast`;
+  for (const [name, bad] of [['no answer', async () => { throw new TypeError('Failed to fetch'); }], ['429', async () => new Response('slow down', { status: 429 })], ['502', async () => new Response('no explorer answered', { status: 502 })], ['503', async () => new Response('', { status: 503 })]]) {
+    // yes, yes
+    opened.length = 0; const prompts = [];
+    const both = esploraBroadcaster({ ask: (t) => { prompts.push(t); return true; }, fetchImpl: async (u) => { opened.push(String(u)); return bad(); } });
+    assert.equal(await both(hex), null, `${name}: the person agreed to the explorers, so the caller sends it`);
+    assert.equal(prompts.length, 2, `${name}: asked twice`);
+    assert.match(prompts[0], /relay/); assert.match(prompts[1], /public Bitcoin explorers/); assert.match(prompts[1], /IP address/);
+    assert.deepEqual(opened, [api], `${name}: only the API was called here, and once; no explorer`);
+    // yes, no
+    opened.length = 0; let k = 0;
+    const second = esploraBroadcaster({ ask: () => ++k === 1, fetchImpl: async (u) => { opened.push(String(u)); return bad(); } });
+    await assert.rejects(second(hex), (e) => e.message === API_DIRECT_NO, `${name}: a second "no" sends nothing`);
+    assert.deepEqual(opened, [api]);
+    await assert.rejects(second(hex), (e) => e.message === API_DIRECT_NO, `${name}: and is not asked again at once`);
+    assert.equal(k, 2, 'asked twice in all (the second "no" is remembered)');
+  }
+  // an answer of the API's own (a refusal of the transaction, a 200) is an answer: no second question
+  for (const [code, text] of [[200, 'f'.repeat(64)], [400, 'bad-txns-inputs-missingorspent'], [400, 'txn-already-known']]) {
+    let asked = 0; opened.length = 0;
+    const b = esploraBroadcaster({ ask: () => { asked++; return true; }, fetchImpl: async (u) => { opened.push(String(u)); return new Response(text, { status: code }); } });
+    const r = await b(hex);
+    assert.equal(r.status, code); assert.equal(await r.text(), text);
+    assert.equal(asked, 1, 'only the first question (the road was down)');
+  }
+});
+
+await check('a transaction too large for the road skips it and asks with that said: a "yes" gives null, a "no" throws and nothing was sent (not the "route is not answering" message)', async () => {
+  const big = 'ab'.repeat(BROADCAST_ROAD_MAX_HEX / 2 + 1), edge = 'ab'.repeat(BROADCAST_ROAD_MAX_HEX / 2);
+  opened.length = 0; const prompts = [];
+  const no = esploraBroadcaster({ ask: (t) => { prompts.push(t); return false; }, fetchImpl: async (u) => { opened.push(String(u)); return new Response('x'); } });
+  await assert.rejects(no(big), (e) => e.message === BROADCAST_BIG_NO);
+  assert.equal(prompts.length, 1); assert.match(prompts[0], /too large for the private route/); assert.doesNotMatch(prompts[0], /not answering/);
+  assert.deepEqual(opened, [], 'neither the road nor the API was tried');
+  const yes = esploraBroadcaster({ ask: () => true, fetchImpl: async (u) => { opened.push(String(u)); return new Response('x'); } });
+  assert.equal(await yes(big), null);
+  assert.deepEqual(opened, []);
+  // one that fits is tried on the road (here it is down, so it is the ordinary question about the API)
+  const fits = []; 
+  const small = esploraBroadcaster({ ask: (t) => { fits.push(t); return false; }, fetchImpl: async () => new Response('x') });
+  await assert.rejects(small(edge), (e) => e.message === API_DIRECT_NO);
+  assert.match(fits[0], /not answering/);
+});
+
 await check('the Bitcoin reads are a list of their own, the one the API carries, and not in the list a plain apiFetch uses', () => {
   const src = readFileSync(new URL('../dapp/private-route.js', import.meta.url), 'utf8');
   const list = (name) => (0, eval)(`(${src.match(new RegExp(`const ${name} = (\\[[\\s\\S]*?\\]\\]);`))[1]})`);
   assert.ok(!list('API_PATHS').some(([, re]) => re.source.includes('chain')));
-  const gate = API_CARRIED.filter(([, re]) => re.source.startsWith('^\\/chain\\/main\\/')).map(([m, re]) => `${m} ${re.source}`);
+  const gate = API_CARRIED.filter(([, re]) => /^\^\\\/chain\\\/(main|tac)\\\//.test(re.source)).map(([m, re]) => `${m} ${re.source}`);
   assert.deepEqual(list('ESPLORA_PATHS').map(([m, re]) => `${m} ${re.source}`), gate);
-  assert.equal(gate.length, 1);
+  assert.equal(gate.length, 6, 'the single reads, the lock read, the batch, the broadcast, and the two reads of the Tacit index');
 });
 
 globalThis.fetch = realFetch;

@@ -16,5 +16,11 @@ ok(await post('203.0.113.10', 50, bundle(500_000)) === 200, 'another client has 
 ok(!store.has(`reflection:burndep:mainnet:${txid(4)}`), 'a refused registration is not stored');
 ok(await post('203.0.113.9', 60, bundle(10)) === 200, 'a small bundle that fits what is left of the day is taken');
 ok(await post('203.0.113.9', 61, bundle(100_000)) === 429, 'one that does not fit is refused');
+const unicode = { ...bundle(10), note: 'é漢' };
+const bytes = Buffer.byteLength(JSON.stringify(unicode));
+env.BURNDEP_DAILY_BYTES = String(bytes - 1);
+ok(await post('203.0.113.11', 62, unicode) === 429, 'the limit counts serialized UTF-8 bytes');
+env.BURNDEP_DAILY_BYTES = String(bytes);
+ok(await post('203.0.113.11', 62, unicode) === 200, 'a bundle at the exact limit fits after a refusal');
 console.log(`${n} ok`);
 process.exit(0);

@@ -1,7 +1,7 @@
 
 import { addrView, addrFlat } from '../address-view.js';
 
-const SECRET_URL = '/sats/secret.js?cb=1d275a69';
+const SECRET_URL = '/sats/secret.js?cb=caaa893d';
 const SATS_URL = '/tac/sats.js?cb=93f63035';
 const CLAIM_URL = '/tac/claim.js?cb=3191f575';
 const WORKER = 'https://api.tacit.finance';

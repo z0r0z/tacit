@@ -1,0 +1,73 @@
+{
+  "status": "PASS_SYNTHETIC_CHECKER_TESTS",
+  "production_shape_registry_used": false,
+  "actual_shapes_certified": 0,
+  "synthetic_at_cap_certificate_compiles": true,
+  "rejection_cases": [
+    {
+      "case": "empty_registry",
+      "outcome": "rejected",
+      "reason": "empty or missing shape registry"
+    },
+    {
+      "case": "wrong_tacit_pin",
+      "outcome": "rejected",
+      "reason": "Tacit revision mismatch"
+    },
+    {
+      "case": "wrong_ziren_pin",
+      "outcome": "rejected",
+      "reason": "Ziren revision mismatch"
+    },
+    {
+      "case": "missing_profile",
+      "outcome": "rejected",
+      "reason": "enumeration must cover all five named profiles"
+    },
+    {
+      "case": "duplicate_shape_id",
+      "outcome": "rejected",
+      "reason": "duplicate shape id: synthetic/core"
+    },
+    {
+      "case": "incorrect_height",
+      "outcome": "rejected",
+      "reason": "synthetic/core: stacking height must be 21"
+    },
+    {
+      "case": "main_not_last",
+      "outcome": "rejected",
+      "reason": "synthetic/core: main round must be last, after preceding_rounds"
+    },
+    {
+      "case": "verifier_area_mismatch",
+      "outcome": "rejected",
+      "reason": "synthetic/core/round/0: committed/verifier area mismatch"
+    },
+    {
+      "case": "raw_floor_instead_of_ceiling",
+      "outcome": "rejected",
+      "reason": "synthetic/core/round/0: area is not the per-round next_multiple_of(2^21)"
+    },
+    {
+      "case": "partial_stripe",
+      "outcome": "rejected",
+      "reason": "synthetic/core/round/0: area is not the per-round next_multiple_of(2^21)"
+    },
+    {
+      "case": "cap_exceeded",
+      "outcome": "rejected",
+      "reason": "synthetic/core: 545 stripes exceeds core cap 544"
+    },
+    {
+      "case": "boolean_cell_count",
+      "outcome": "rejected",
+      "reason": "synthetic/core/round/0/packed_cells: expected positive integer"
+    },
+    {
+      "case": "boolean_schema",
+      "outcome": "rejected",
+      "reason": "schema_version must be integer 1"
+    }
+  ]
+}

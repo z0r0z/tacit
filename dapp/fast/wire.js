@@ -14,9 +14,10 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=a2ae8bc3';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
+import { esploraBtcRoute, esploraRead } from '/esplora-route.js';   // (a transaction, an output or the address is read, and a transaction sent, through the private route: never to an explorer in the open)
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
-import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=f4571cf4';
+import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=d59ad786';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
 import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
 import { makeLpService } from '/fastbridge-provider.js?cb=12f88c9e';
@@ -158,12 +159,12 @@ function sides({ T, ux, priv, hrp, bases, fetchImpl, asset, seedTag, forNotes, w
   const builder = builderOf(prims);
   const btc = makeEsploraBtcChain({
     // the lock a bridge waits on goes out for the next block or two and not under 2 sat/vB (see fastbridge-btc.js minFeeRate)
-    bases, prims, builder, fetchImpl, feeTarget: '1', minFeeRate: 2,
+    bases, prims, builder, fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null, feeTarget: '1', minFeeRate: 2,
     // a provider reads the notes it is locked to and whether they are spent on Ethereum
     ...(forNotes ? { tacit: T, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]), poolAddress: ux.cfg.pool, binding: ux.chainBindingHex(), keccak256: keccak_256, secp } : {}),
   });
   const seed = hmac(sha256, priv, enc.encode(seedTag));
-  const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: priv, seed, asset: asset.evmAsset, poolAddress: ux.cfg.pool, selfSettle: wallet ? walletSettle({ ux, wallet, ask }) : null, log, trace: makeTxTracer({ fetchImpl, nodes: TRACE_NODES.filter((u) => !/tatum/.test(u)), pool: ux.cfg.pool }), quorum: makeNodeQuorum({ fetchImpl, nodes: EN.browserAgreeNodes?.() }) });
+  const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: priv, seed, asset: asset.evmAsset, poolAddress: ux.cfg.pool, selfSettle: wallet ? walletSettle({ ux, wallet, ask }) : null, log, trace: makeTxTracer({ fetchImpl, nodes: TRACE_NODES.filter((u) => !/tatum/.test(u)), pool: ux.cfg.pool }), quorum: makeNodeQuorum({ fetchImpl, nodes: EN.browserAgreeNodes?.() }), ownRead: hrp === 'bc' && typeof ux.ownRpc === 'function' ? ux.ownRpc : null });
   return { prims, btc, seed, evm };
 }
 
@@ -450,7 +451,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   if (prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
   const binding = ux.chainBindingHex();
-  const btc = makeEsploraBtcChain({ bases, prims, builder: null, fetchImpl });
+  const btc = makeEsploraBtcChain({ bases, prims, builder: null, fetchImpl, route: hrp === 'bc' ? esploraBtcRoute : null });
   const binder = makeBtcBind({ prims, kit: tacitKit(T), target: binding });
   const getStorageAt = (to, slot) => ux.rpc('eth_getStorageAt', [to, slot, 'latest']);
   const roots = makePoolRoots({ pool: ux.cfg.pool, getStorageAt, keccak256: keccak_256 });
@@ -466,6 +467,12 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     return BigInt(await getStorageAt(ux.cfg.pool, slot)) !== 0n;
   };
   const utxosAt = async (address) => {
+    const routed = hrp === 'bc' ? esploraRead(`/address/${address}/utxo`, { signal: AbortSignal.timeout(20000) }) : null;
+    if (routed) {   // (through the private route; it is not asked of the explorers in the open when the road fails)
+      const r = await routed;
+      if (!r.ok) throw new Error(`the Taproot address could not be read (${r.status})`);
+      return r.json();
+    }
     for (const b of bases) {
       try { const r = await fetchImpl(`${b}/address/${address}/utxo`, { signal: AbortSignal.timeout(20000) }); if (r.ok) return r.json(); } catch { /* the next explorer */ }
     }

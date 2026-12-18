@@ -8,14 +8,28 @@ import http from 'node:http';
 import https from 'node:https';
 import { Transform } from 'node:stream';
 import { s3 } from './s3.mjs';
-import { verifyReceipt, brokenLink, BASE_INDEX, BASE_SHA256, COORDINATOR_KEY } from '../../dapp/praxis/receipt.js';
+import { verifyReceipt, BASE_INDEX, BASE_SHA256, COORDINATOR_KEY } from '../../dapp/praxis/receipt.js';
+
+// The index of the first receipt that does not continue the chain from `base` (the first from the base file, each next from the file before,
+// and the last file the head), or -1 when every one does. The same rule as the Praxis page's brokenLink, but from the base it is given: that
+// one is pinned to the Praxis ceremony's start, so another ceremony's chain (phase 1, from phase1-0) would credit nobody.
+export function firstBadLink(t, base) {
+  if (t.base_index !== base.index || t.base_sha256 !== base.sha256) return 0;
+  let prevSha = base.sha256, prevIdx = base.index;
+  const rs = t.receipts || [];
+  for (let i = 0; i < rs.length; i++) {
+    if (rs[i].prev_file_sha256 !== prevSha || rs[i].index !== prevIdx + 1) return i;
+    prevSha = rs[i].file_sha256; prevIdx = rs[i].index;
+  }
+  return prevSha === t.head_sha256 && prevIdx === t.head_index ? -1 : rs.length;
+}
 
 // The receipts that may be copied: from the pinned base, each linked to the one before and signed by the pinned key.
 // The link to the coordinator is plain HTTP, so nothing it says is believed without these checks.
 export async function trustedFiles(t, key = COORDINATOR_KEY, base = { index: BASE_INDEX, sha256: BASE_SHA256 }) {
   if (t.base_index !== base.index || t.base_sha256 !== base.sha256 || t.coordinator_pubkey !== key) return { files: [], why: 'the transcript is not the pinned chain' };
   const rs = t.receipts || [];
-  const bad = brokenLink(t);
+  const bad = firstBadLink(t, base);
   const upto = bad === -1 ? rs.length : bad;
   const files = [{ index: t.base_index, file_sha256: t.base_sha256 }];
   for (const r of rs.slice(0, upto)) {

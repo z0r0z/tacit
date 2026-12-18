@@ -399,7 +399,7 @@ async function openBatchPopup(p, choice) {
           setStatus('ceth', `<span class="gov-ok">✓ Voted (cTAC).</span>`); anyOk = true;
         } else if (key === 'erc20') {
           setStatus('erc20', 'Requesting wallet signature…');
-          const res = await _gov.votePublic(p.id, choice, p.choices[choice]);
+          const res = await _gov.votePublic(p.id, choice, p.choices[choice], { onWait: (n) => setStatus('erc20', `Counting the TAC delegated to you… ${n} holders checked so far.`) });
           setStatus('erc20', `<span class="gov-ok">✓ Voted with ${fmtTac(res.weight)} TAC${res.revote ? ' (updated)' : ''}.</span>`); anyOk = true;
         }
       } catch (e) { setStatus(key, `<span class="gov-err">✗ ${esc(e.message)}</span>`); }

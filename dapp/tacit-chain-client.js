@@ -538,9 +538,10 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     return made;
   }
   const AHEAD_MS = 8 * 60e3;
-  // Before a send the two largest notes cannot carry: merges them (the two largest into one, a payment to oneself that lands before the next
-  // starts) until they can, so a balance spends whole whatever notes it is in. `o.onCombine({ step, steps })` before each merge, then
-  // `o.onCombine({ done })`. Returns the merges made; a send that no merging would fit goes on to say so itself.
+  const MERGE_WIDE = 8;
+  // Before a send the two largest notes cannot carry: merges them in rounds (the largest notes in pairs that share nothing, each pair a payment to
+  // oneself, up to MERGE_WIDE handed to the leader together so one block can take them all; a round lands before the next starts) until they can,
+  // so a balance spends whole whatever notes it is in. `o.onCombine({ step, steps })` before each round, then `o.onCombine({ done })`. Returns the merges made; a send that no merging would fit goes on to say so itself.
   async function combine(kind, units, o = {}) {
     await ready();
     const u = BigInt(units || 0n);
@@ -552,14 +553,33 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       if (settling() > 0n || held().length) throw Object.assign(new Error('your last payment is settling: this one can go once it lands, in about a minute'), { settling: true });
       if (done >= 64) throw new Error('your notes are too many to merge in one go: send a little less');
       o.onCombine?.({ step: done + 1, steps: done + need });
-      const ns = owned().sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1)).slice(0, 2), pool = poolShare(r), out = feeOut(f, r);
-      const change = ns.reduce((t, n) => t + BigInt(n.value), 0n) - pool - feeSh;
-      const spent = await spend({ inputs: ns, outputs: out, exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress });
-      await submit(spent, {}, { kind: 'pay', units: worthOf(change, r), base: f.base, meta: { merge: true } });
-      // the merged note is read before the next step counts the notes
-      const mine = (spent.created || []).filter((c) => c.self && BigInt(c.value) > 0n).map((c) => leafKey('0x' + BigInt(c.leaf).toString(16).padStart(64, '0')));
-      for (let i = 0; i < 10 && mine.some((k) => !allNotes().some((n) => leafKey(n.leaf) === k)); i++) { await new Promise((ok) => setTimeout(ok, 1500)); await scan().catch(() => {}); }
-      done++;
+      const all = owned().sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1)), pool = poolShare(r), out = feeOut(f, r);
+      const wide = Math.max(1, Math.min(need, MERGE_WIDE, Math.floor(all.length / 2)));
+      const landing = [], mine = [];
+      let failed = null;
+      for (let i = 0; i < wide; i++) {
+        const ns = all.slice(2 * i, 2 * i + 2);
+        // past the first pair, a note worth no more than a merge costs is left where it is
+        if (i && BigInt(ns[1].value) <= pool + feeSh) break;
+        const change = ns.reduce((t, n) => t + BigInt(n.value), 0n) - pool - feeSh;
+        let queued;
+        const handed = new Promise((ok) => { queued = ok; });
+        try {
+          const spent = await spend({ inputs: ns, outputs: out, exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress });
+          const p = submit(spent, {}, { kind: 'pay', units: worthOf(change, r), base: f.base, meta: { merge: true }, onStatus: (x) => { if (x.status === 'queued') queued(); } });
+          p.catch(() => {});
+          landing.push(p);
+          mine.push(...(spent.created || []).filter((c) => c.self && BigInt(c.value) > 0n).map((c) => leafKey('0x' + BigInt(c.leaf).toString(16).padStart(64, '0'))));
+          await Promise.race([handed, p]);
+        } catch (e) { failed = e; break; }
+      }
+      // every merge handed over is waited for, so none is still in flight when the notes are counted again or an error is told
+      const ended = await Promise.allSettled(landing);
+      failed ||= ended.find((x) => x.status === 'rejected')?.reason;
+      if (failed) throw failed;
+      // the merged notes are read before the next round counts the notes
+      for (let i = 0; i < 10; i++) { await scan().catch(() => {}); if (!mine.some((k) => !allNotes().some((n) => leafKey(n.leaf) === k))) break; await new Promise((ok) => setTimeout(ok, 1500)); }
+      done += landing.length;
     }
   }
   async function preparePay(to, amount, o = {}) {
@@ -576,6 +596,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     const st = o.stealth ? await stealthExitFor(o.stealth) : null;
     if (st) to = st.to;
     if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('an Ethereum address');
+    // a withdrawal to a Starfish beta deposit box this browser drew must fit under the beta's TAC cap (starfish/wallet/move-guard.js)
+    if (storage?.getItem?.('tacit-starfish-boxes')) await (await import('./starfish/wallet/move-guard.js')).assertFitsBox(to, amount, (t, data) => rpcCall('eth_call', [{ to: t, data }, 'latest']), storage);
     await ready();
     const pqSt = !!st && (st.announce.scheme ?? 1) === 3;
     const [r, f] = await Promise.all([rate(), st ? feeNowStealth(pqSt) : feeNow()]);   // a stealth exit goes only to a leader that announces it

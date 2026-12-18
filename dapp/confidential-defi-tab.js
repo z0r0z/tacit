@@ -549,6 +549,7 @@ function wireCbtc(wallet, ux, helpers = {}) {
         }
         const lm = makeCbtcLockMint({
           priv: wallet.priv, pool: ux.pool, cbtcAsset: ux.pool.CBTC_ZK_ASSET_ID, hrp,
+          route: hrp === 'bc' ? (await import('./esplora-route.js')).esploraBtcRoute : null,   // (its reads of the wallet's address and transactions, and its broadcast, go through the private route)
           excludeOutpoints: listProtectedOutpoints(),
         });
         const res = await lm.lock({ amountSats });

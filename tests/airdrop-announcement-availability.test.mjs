@@ -36,6 +36,8 @@ function harness() {
   let rateCalls = 0, rateAllowed = true;
   const context = vm.createContext({ Response, Date: class extends Date { static now() { return NOW * 1000; } },
     _airdropRateLimit: async () => { rateCalls++; return { ok: rateAllowed, reason: 'test limit' }; },
+    // what is checked about the claim itself (leaf under the root, signature by its address) is tests/airdrop-claim-verify.test.mjs; this file is about the queue
+    _airdropCheckClaim: async () => ({ ok: true }),
   });
   vm.runInContext(constants + '\n' + names.map(sourceFunction).join('\n'), context);
   const kv = {

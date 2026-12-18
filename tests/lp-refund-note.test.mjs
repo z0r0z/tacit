@@ -3,6 +3,7 @@
 //
 // Run: node tests/lp-refund-note.test.mjs
 
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 import { readFileSync } from 'node:fs';
 
 const store = new Map();
