@@ -181,7 +181,9 @@ const WELD_CB_FILES = ['activity-preview.js', 'sheet.js', 'wallet-avatar.js', 'b
 const STARFISH_CB_FILES = ['starfish/tracker-config.js', 'starfish/tracker-core.js', 'starfish/tracker-store.js', 'starfish/tracker.js',
   'starfish/glyph/engine.js', 'starfish/glyph/starfish.js', 'starfish/glyph/coins.js', 'starfish/glyph/water.js',
   'starfish/glyph/feed.js', 'starfish/glyph/curve.js', 'starfish/glyph/locks.js', 'starfish/glyph/story.js',
-  'starfish/glyph/player.js', 'starfish/glyph/worker.js', 'starfish/glyphs.js', 'starfish/index.html'];
+  'starfish/glyph/player.js', 'starfish/glyph/worker.js', 'starfish/glyphs.js',
+  'starfish/wallet/remember.js', 'starfish/wallet/config.js', 'starfish/wallet/move-guard.js', 'starfish/wallet/move.js', 'starfish/wallet/starfish-v2.js', 'starfish/wallet/activity.js', 'starfish/wallet/scan-cache.js', 'starfish/wallet/starfish-v2-wallet.js', 'starfish/wallet/page.js', 'starfish/wallet/index.html',
+  'starfish/card.js', 'starfish/index.html'];
 const PAY_CB_FILES = ['private-route.js', 'relay-route.js', 'sign-wait.js', 'pay-with.js', 'pay/index.html', 'pay/eth/index.html'];
 // dapp/tac/ holds TAC's Bitcoin pool, which TAC's page draws: pool.js lazy-imports sats.js and claim.js, so those are hashed first, then pool.js
 // (and the front page, in the weld walk above). /tac/ itself is the front page made for its address (tacPage below).

@@ -84,11 +84,31 @@ export async function suggestedTip(rpc) {
   return t < 10_000_000n ? 10_000_000n : t > 2_000_000_000n ? 2_000_000_000n : t;
 }
 
+/// Osaka's limit on one transaction's gas (EIP-7825): a transaction whose gas limit is over it is refused.
+export const TX_GAS_CAP = 16_777_216;
+
+/// The gas limit of a call the node estimates at `est`: the estimate times `pad`, but no padding past TX_GAS_CAP (an estimate itself over it is
+/// left as it is: no lower limit can carry the call).
+export function paddedGas(est, pad = 1.25) {
+  const e = BigInt(est), padded = BigInt(Math.ceil(Number(e) * pad)), cap = BigInt(TX_GAS_CAP);
+  return padded <= cap ? padded : e > cap ? e : cap;
+}
+
 /// Signs and sends a call to `to` with `data` from `priv`, waits for its receipt: → the receipt. Its gas limit is the node's estimate times
-/// `gasPad`, or `gas` as given: for a call whose cost at the block it is estimated on is not its cost at the block it is mined in.
+/// `gasPad` (no padding past TX_GAS_CAP, `paddedGas`), or `gas` as given: for a call whose cost at the block it is estimated on is not its cost
+/// at the block it is mined in.
 /// `everywhere`: the transaction goes to every endpoint at once, not to the first that answers (a call that must be mined within a few blocks).
 /// `nonce` and `baseFee`, when given, were read beforehand (seed.mjs readyTurnCall): the call is then signed and sent with no read first.
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null } = {}) {
+/// `giveUpWhenNonceTaken`: for a key another process also sends from (the V1 leader's): when the chain's count for the key passes this call's nonce
+/// and none of its hashes has a receipt, another transaction took the nonce and none of these can be mined, so it throws `nonceTaken` at once
+/// instead of waiting out the loop below; the caller signs again at the next nonce.
+/// `keepPolling`: a read of the receipt that fails (every endpoint, after its retries) is not the end of the wait: the call was sent and may be mined,
+/// so the loop looks again, and ends only with a receipt, a revert, `nonceTaken`, or `timedOut` with the hashes (a caller that signed the same call
+/// again on a failed read would pay for it twice).
+/// `feeCapMultiple`: the fee cap is this many times the base fee, plus the tip (2): a call that must not be stranded by a rise in the base fee asks
+/// for more; only the base fee itself is ever paid.
+/// `onStall({ nonce, hashes, secs, readError })`: called each `stallEvery` seconds of waiting, so a call that is not mined is not silent.
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null, everywhere = false, nonce: atNonce = null, baseFee = null, bumpEvery = 60, maxBumps = 4, giveUpWhenNonceTaken = false, keepPolling = false, feeCapMultiple = 2, onStall = null, stallEvery = 90, tend = false, pollMs = 5000 } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     atNonce ?? rpc.call('eth_getTransactionCount', [from, 'pending']),
@@ -98,15 +118,67 @@ export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = 
   ]);
   tip ??= suggested;
   const base = BigInt(block.baseFeePerGas || 0);
-  const maxFee = base * 2n + tip;
-  const { raw, txHash: signed } = evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tip, maxFeePerGas: maxFee, gasLimit: gas == null ? BigInt(Math.ceil(num(est) * gasPad)) : BigInt(gas), to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
+  const maxFee = base * BigInt(Math.max(2, Math.floor(feeCapMultiple))) + tip;
+  const gasLimit = gas == null ? paddedGas(est, gasPad) : BigInt(gas);
+  const sign = (tipNow, maxNow) => evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tipNow, maxFeePerGas: maxNow, gasLimit, to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
+  const { raw, txHash: signed } = sign(tip, maxFee);
   const txHash = everywhere && rpc.ask && rpc.urls.length > 1 ? await sendEverywhere(rpc, raw, signed) : await rpc.call('eth_sendRawTransaction', [raw]);
-  if (!wait) return { hash: txHash };
-  // looked for each second: a block lands (and its payouts follow) as soon as Ethereum includes it
-  for (let i = 0; i < 360; i++) {
-    const r = await rpc.call('eth_getTransactionReceipt', [txHash]);
-    if (r) { if (r.status !== '0x1') throw new Error(`tx ${txHash} reverted`); return r; }
-    await new Promise((r2) => setTimeout(r2, 1000));
+  // `tend`: a call sent without waiting is still looked after, in the background. While the chain's count for the key has not passed its nonce it is sent
+  // again at the SAME nonce with a fee 12.5% higher each `bumpEvery` seconds (at most `maxBumps` times), so a call that a rise of the base fee strands is
+  // replaced instead of holding up every call sent from the same key after it. It stops when the nonce is used (mined, or taken by another transaction),
+  // never throws, and does not keep the process alive. Off by default: the V1 leader tracks its unsent calls by hash and sends them its own way.
+  if (!wait && tend) {
+    let tipNow = tip, maxNow = maxFee, bumps = 0, sentAt = Date.now();
+    (async () => {
+      for (;;) {
+        await new Promise((r) => { const t = setTimeout(r, pollMs); t.unref?.(); });
+        let used = null;
+        try { used = BigInt(await rpc.call('eth_getTransactionCount', [from, 'latest'])); } catch { /* looked at again */ }
+        if (used != null && used > BigInt(nonce)) return;
+        if (bumps >= maxBumps) return;
+        if (Date.now() - sentAt < bumpEvery * 1000) continue;
+        bumps++; sentAt = Date.now();
+        tipNow = tipNow * 1125n / 1000n + 1n;
+        maxNow = maxNow * 1125n / 1000n + 1n;
+        // (a refusal as already known, or a nonce too low, means an earlier one was mined: the count shows it next)
+        try { await rpc.call('eth_sendRawTransaction', [sign(tipNow, maxNow).raw]); } catch { /* looked at again */ }
+      }
+    })().catch(() => {});
   }
-  throw new Error(`tx ${txHash} not mined in time`);
+  if (!wait) return { hash: txHash };
+  // looked for each second: a block lands (and its payouts follow) as soon as Ethereum includes it. A call not mined within `bumpEvery` seconds is sent
+  // again at the SAME nonce with a fee 12.5% higher (the least a node takes as a replacement is 10%), at most `maxBumps` times: only one of them
+  // can be mined, so a slow call is never paid twice, and its price follows the market instead of staying where it was set
+  const hashes = [txHash];
+  let tipNow = tip, maxNow = maxFee, bumps = 0, readError = null;
+  const receiptOf = keepPolling ? async (h) => { try { return await rpc.call('eth_getTransactionReceipt', [h]); } catch (e) { readError = e; return null; } } : (h) => rpc.call('eth_getTransactionReceipt', [h]);
+  for (let i = 0; i < 360; i++) {
+    for (const h of hashes) {
+      const r = await receiptOf(h);
+      if (r) { if (r.status !== '0x1') throw new Error(`tx ${h} reverted`); return r; }
+    }
+    await new Promise((r2) => setTimeout(r2, 1000));
+    if (onStall && i > 0 && i % stallEvery === 0) { try { onStall({ nonce, hashes: [...hashes], secs: i, readError: readError ? String(readError.message || readError).slice(0, 120) : null }); } catch { /* a log must not end the wait */ } }
+    if (giveUpWhenNonceTaken && i > 0 && i % 5 === 0) {
+      const used = await rpc.call('eth_getTransactionCount', [from, 'latest']).then((x) => BigInt(x), () => null);
+      if (used != null && used > BigInt(nonce)) {
+        let mined = null, unknown = false;
+        for (const h of hashes) {
+          // (a receipt that could not be read leaves it open whether this call was the one mined: no verdict until it can be)
+          try { const r = await rpc.call('eth_getTransactionReceipt', [h]); if (r) { mined = r; break; } } catch (e) { if (!keepPolling) throw e; unknown = true; readError = e; }
+        }
+        if (mined) { if (mined.status !== '0x1') throw new Error(`tx ${mined.transactionHash} reverted`); return mined; }
+        if (!unknown) throw Object.assign(new Error(`nonce ${nonce} of ${from} was taken by another transaction`), { nonceTaken: true, hashes });
+      }
+    }
+    if (i > 0 && i % bumpEvery === 0 && bumps < maxBumps) {
+      bumps++;
+      tipNow = tipNow * 1125n / 1000n + 1n;
+      maxNow = maxNow * 1125n / 1000n + 1n;
+      const again = sign(tipNow, maxNow);
+      // (a refusal as already known, or a nonce too low, means an earlier one was mined: the receipt shows it next)
+      try { await rpc.call('eth_sendRawTransaction', [again.raw]); hashes.push(again.txHash); } catch { /* looked for above */ }
+    }
+  }
+  throw Object.assign(new Error(`tx ${txHash} not mined in time`), { timedOut: true, hashes });
 }

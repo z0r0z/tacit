@@ -94,9 +94,12 @@ try {
   const events = [], statuses = [];
   const sent = alice.pay(to, want, { onCombine: (x) => events.push(x), onStatus: (x) => statuses.push(x.status) });
   sent.catch((e) => { err = e; });
-  for (let i = 0; i < 3; i++) await landBlock(15 * 60e3, () => err);
+  // both merges are with the leader before a block is built: one block takes the two, a second takes the payment
+  const t0 = Date.now();
+  while ((await api('GET', '/mempool')).spends.length < 2) { if (err) throw err; assert.ok(Date.now() - t0 < 15 * 60e3, 'both merges reach the leader together'); await sleep(500); }
+  for (let i = 0; i < 2; i++) await landBlock(15 * 60e3, () => err);
   await sent;
-  assert.deepEqual(events, [{ step: 1, steps: 2 }, { step: 2, steps: 2 }, { done: 2 }], 'a step reported before each merge, and one when they are done');
+  assert.deepEqual(events, [{ step: 1, steps: 2 }, { done: 2 }], 'the two merges go as one round');
   assert.ok(statuses.includes('queued') && statuses.at(-1) === 'landed', 'the caller hears of the payment, not of the merges');
 
   await bob.scan(); await alice.scan();

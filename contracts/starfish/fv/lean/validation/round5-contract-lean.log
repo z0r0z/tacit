@@ -1,0 +1,19 @@
+$ /home/agent/.elan/bin/lake env lean Tacit/Contract.lean
+
+EXIT=0
+
+$ /home/agent/.elan/bin/lake env lean Tacit/ContractRefinement.lean
+
+EXIT=0
+
+$ /home/agent/.elan/bin/lake env lean Tacit/CurrencySolvency.lean
+
+EXIT=0
+
+$ /home/agent/.elan/bin/lake env lean Tacit/EntryPoints.lean
+
+EXIT=0
+
+$ /home/agent/.elan/bin/lake env lean Tacit/ContractDelta.lean
+
+EXIT=0
