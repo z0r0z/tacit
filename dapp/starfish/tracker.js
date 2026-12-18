@@ -6,8 +6,8 @@ import { TRACKER } from '/starfish/tracker-config.js?cb=6e1f25e9';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
-  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3,
-} from '/starfish/tracker-core.js?cb=7dcaedcd';
+  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced,
+} from '/starfish/tracker-core.js?cb=7d678c5d';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
 for (const u of ["/private-route.js?cb=4113b150","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
@@ -198,8 +198,8 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   const wait = !!d.notLive;
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
   status(d, wait);
-  // the page's live strip and its block clip (glyphs.js) read the headline figures from here
-  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes });
+  // the page's live strip and its block clip (glyphs.js) read the headline figures from here, and the card its deposit count (card.js, once every block is read)
+  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes, deposits: depositsAnnounced(d) });
   root.dispatchEvent(new Event('sf-view'));
   root.append(hero(d, wait));
   if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));

@@ -199,6 +199,20 @@ export function totals(rows) {
   return t;
 }
 
+// The deposit count the card beside the tracker shows ("Anonymity set N deposits"), from the blocks this page has read from Ethereum and checked against the chain's own
+// commitments. The tracker writes it on its element as `data-deposits` only when its picture holds every landed block, none flagged: '' while a block is still unread or
+// flagged, for the picture kept from an earlier visit (not yet checked against the chain) and for demo data. The card reads it back with `depositsRead` and so downloads no block
+// lists from the node to count the same deposits again (about 0.9 MB on a first visit, and more with every block).
+export function depositsAnnounced(d) {
+  if (!d || d.notLive || d.demo || d.syncing || d.indexing || !d.totals) return '';
+  const h = d.height, t = d.totals;
+  return Number.isSafeInteger(h) && h > 0 && t.unread === 0 && t.blocks >= h && Number.isSafeInteger(t.deposits) && t.deposits >= 0 ? String(t.deposits) : '';
+}
+export function depositsRead(ds) {      // { height, count } from the tracker element's dataset, or null when it holds no count
+  const w = (x) => (/^\d{1,15}$/.test(String(x ?? '')) ? Number(x) : null), height = w(ds && ds.height), count = w(ds && ds.deposits);
+  return height > 0 && count != null ? { height, count } : null;
+}
+
 // ---- block statistics: what the stats panel shows, all of it from the chain's own data
 const fin = (x) => { if (x == null || x === '') return null; const n = Number(x); return Number.isFinite(n) ? n : null; };   // a number, or null for anything missing or not one
 const big = (x) => { try { return BigInt(x); } catch { return 0n; } };

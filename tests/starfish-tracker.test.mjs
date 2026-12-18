@@ -132,6 +132,39 @@ test('volumeOf reads deposit and exit amounts per asset and leaves out a record 
   assert.deepEqual(C.volumeOf({}).in, [0n, 0n, 0n, 0n]);
 });
 
+test('the deposit count under the card is the tracker\'s: announced only when every landed block is read and checked, and the same number as its deposits tile', async () => {
+  // three real folded blocks (2, 0 and 3 deposits), then what the tracker would put on its element and the card read back
+  const pvs = [pubWords({ 10: 0n, 12: 1000n }), pubWords({ 10: 0n, 12: 2000n }), pubWords({ 10: 0n, 12: 3000n })], L = [lists(1, 2, 0), lists(1, 0, 0), lists(1, 3, 0)];
+  const landed = pvs.map((pv, i) => C.decodeLanded(landLog(i + 1, pv))), pub = new Map(pvs.map((pv, i) => [i + 1, C.compact(C.decodePublished(pubLog(i + 1, pv, L[i])))]));
+  const rows = await C.foldBlocks(landed, pub, new Map(), sha), whole = { height: 3, totals: C.totals(rows), rows };
+  assert.equal(C.depositsAnnounced(whole), '5');
+  assert.equal(C.statTiles(C.statsOf(rows), {}).find((t) => t.key === 'deposits').value, '5');
+  assert.deepEqual(C.depositsRead({ height: '3', deposits: C.depositsAnnounced(whole) }), { height: 3, count: 5 });
+  // a block still unread (the chain says 4 landed, three are read), or flagged: nothing is announced, and the card keeps what it shows
+  const missing = await C.foldBlocks([...landed, C.decodeLanded(landLog(4, pubWords({ 10: 0n, 12: 4000n })))], pub, new Map(), sha);
+  assert.equal(missing.at(-1).missing, true);
+  assert.equal(C.depositsAnnounced({ height: 4, totals: C.totals(missing.filter((r) => !r.missing)) }), '');
+  const flagged = await C.foldBlocks(landed, new Map([...pub, [2, { ...pub.get(2), publicValues: pubWords({ 10: 0n, 12: 9n }) }]]), new Map(), sha);
+  assert.equal(C.totals(flagged).unread, 1);
+  assert.equal(C.depositsAnnounced({ height: 3, totals: C.totals(flagged) }), '');
+  // not announced either: waiting for the chain, demo data, the kept picture of an earlier visit, history still coming in, a count that is not a whole number
+  const full = { height: 138, totals: { blocks: 138, unread: 0, deposits: 275 } };
+  assert.equal(C.depositsAnnounced(full), '275');
+  assert.equal(C.depositsAnnounced({ ...full, totals: { ...full.totals, deposits: 0 } }), '0');
+  for (const bad of [null, {}, { ...full, notLive: 'x' }, { ...full, demo: true }, { ...full, syncing: true }, { ...full, indexing: '15 of 138 blocks read' }, { ...full, height: 0 }, { ...full, height: 139 },
+    { ...full, totals: undefined }, { ...full, totals: { ...full.totals, unread: 1 } }, { ...full, totals: { ...full.totals, deposits: -1 } }, { ...full, totals: { ...full.totals, deposits: 1.5 } }]) assert.equal(C.depositsAnnounced(bad), '', JSON.stringify(bad));
+  // the card takes only whole numbers from the element's dataset
+  assert.deepEqual(C.depositsRead({ height: '138', deposits: '275' }), { height: 138, count: 275 });
+  assert.deepEqual(C.depositsRead({ height: '1', deposits: '0' }), { height: 1, count: 0 });
+  for (const bad of [null, undefined, {}, { height: '138' }, { height: '138', deposits: '' }, { height: '', deposits: '5' }, { height: '0', deposits: '5' }, { height: '138', deposits: '-1' },
+    { height: '138', deposits: '1.5' }, { height: '138', deposits: '1e3' }, { height: '138', deposits: '0x10' }, { height: '138', deposits: ' 7' }, { height: '138', deposits: '9'.repeat(16) }]) assert.equal(C.depositsRead(bad), null, JSON.stringify(bad));
+  // the page wiring: the tracker writes it beside the headline figures, and the card reads it from there and no longer downloads the node's block lists to count deposits
+  const trackerJs = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8'), cardJs = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  assert.ok(/notes: wait \|\| !d\.totals \? '' : d\.totals\.notes, deposits: depositsAnnounced\(d\)/.test(trackerJs));
+  assert.ok(/depositsRead\(tracker\?\.dataset\)/.test(cardJs) && /tracker\?\.addEventListener\('sf-view', depth\)/.test(cardJs));
+  assert.ok(!/readV2Blocks/.test(cardJs), 'the card must not read the node\'s block lists to count deposits');
+});
+
 test('a decoded block carries its volume into the row, and a landing shares no gas when its transaction lands another block', async () => {
   const pv1 = pubWords({ 10: 0n, 12: 1000n }), pv2 = pubWords({ 10: 0n, 12: 2000n });
   const L1 = { ...lists(1, 2, 1), deposits: dep(1, 10) + dep(3, 4), exits: exitRec(1, 6) }, L2 = lists(1, 0, 0);
