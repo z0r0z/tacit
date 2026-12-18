@@ -2,9 +2,9 @@
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=4113b150';
 import { sharePrice } from '/starfish/tracker-core.js?cb=7dcaedcd';
-import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=f83b3c21';
+import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=69db4ba6';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Blocks, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=a5ad1b24';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -27,7 +27,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2b782a4d'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=74105721'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const rpc = jr.jsonRpc(URLS, routed);
@@ -286,7 +286,7 @@ async function publishName() {
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=69db4ba6'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=a5ad1b24'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -527,10 +527,10 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=e1c583f9')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=8a32e1b5')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
-      wallet, address: () => S.address, amount: moveAmount,
+      wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
       connect: () => go(),
       read: (to, data) => load().then((l) => l.read(to, data)),
       rpc: (method, params) => load().then((l) => l.rpc(method, params)),

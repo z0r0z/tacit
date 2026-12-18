@@ -13,6 +13,7 @@ import { parseNoteString, FIXED_POOLS, commitmentBytes32 } from '/fixed-pool-not
 import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';
 import { MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js';
+import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js';
 
 export const TORNADO_BASE = 0x54430000;
 export const ETH = 1, UNIT = 10n ** 10n;
@@ -160,7 +161,7 @@ export function mountTornado(root, env) {
   let m = mounted.get(root);
   if (m) { m.env = env; if (!root.hidden && !m.state.busy) m.look(); return m; }
   injectCss();
-  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, quote: null, note: '', busy: false, looking: false, msg: '', scanned: false, autoAt: 0, done: false, painted: null, found: [], inbox: null };
+  const S = { short: null, rec: null, used: [], next: null, deposits: [], fee: null, quote: null, note: '', busy: false, looking: false, msg: '', scanned: false, autoAt: 0, done: false, painted: null, found: [], inbox: null, earn: false };
   root.classList.add('sfm');
   const say = (t) => { S.msg = t || ''; const p = root.querySelector('.sfm-say'); if (p) p.textContent = S.msg; };
   const act = async (f) => {
@@ -226,6 +227,8 @@ export function mountTornado(root, env) {
     // checked before the note is spent
     if (den > room) throw said(`Starfish has room for ${show(room)} ETH right now, and this note is ${show(den)}. Your note is untouched.`);
     const box = r.next.address, rec = { n: r.next.n, at: Date.now() };
+    // linked before the box is funded, and before the note is spent: a refusal here costs nothing
+    if (S.earn) await linkBox({ provider: m.env.provider?.(), address: m.env.address(), box });
     writeRec(S.short, rec);
     Object.assign(S, { rec, used: r.used, next: r.next, scanned: true, done: false, inbox: null });
     try { await withdrawToBox(text, box, say); } catch (e) {
@@ -281,7 +284,7 @@ export function mountTornado(root, env) {
     S.painted = key;
     const kept = {}; for (const i of root.querySelectorAll('input[name]')) kept[i.name] = i.value;
     const open = new Set([...root.querySelectorAll('details[open]')].map((d) => d.dataset.k));
-    const out = [];
+    const out = [], holding0 = (S.used || []).some((b) => b.held >= DUST);
     if (!w) {
       out.push(el('p', {}, 'Move a Tornado Cash note into Starfish: private ETH that earns. No ETH needed for gas.'),
         el('button', { type: 'button', class: 'sfm-go', onclick: () => m.env.connect() }, m.env.address() ? 'Sign to open' : 'Connect wallet'));
@@ -308,6 +311,7 @@ export function mountTornado(root, env) {
         out.push(el('div', { class: 'sfm-tile' },
           el('label', {}, 'Your Tornado Cash note', el('input', { name: 'note', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'tornado-eth-…', disabled: S.busy, value: S.note, 'data-lpignore': 'true', 'data-1p-ignore': true, oninput: (e) => { S.note = e.target.value.trim(); root.querySelector('.sfm-costs').textContent = costs(); } })),
           el('p', { class: 'sfm-costs' }, costs()),
+          earnControl(m.env, el, { checked: S.earn, onChange: (v) => { S.earn = v; }, say }),
           el('p', {}, 'Your note stays on this device. Keep this page open until it says withdrawn.')),
         el('button', { type: 'button', class: 'sfm-go', disabled: S.busy, onclick: start }, S.busy ? 'Working…' : 'Move to Starfish'));
         const file = el('input', { type: 'file', accept: '.txt,.json,.csv,text/*,application/json', hidden: true, onchange: (e) => { upload(e.target.files[0]); e.target.value = ''; } });
@@ -316,10 +320,12 @@ export function mountTornado(root, env) {
           S.inbox
             ? el('div', { class: 'sfm-tile' }, el('b', {}, 'Withdraw to this address on Tornado Cash'), el('code', {}, S.inbox),
               el('button', { type: 'button', onclick: (e) => { const b = e.currentTarget; navigator.clipboard?.writeText(S.inbox).then(() => { b.textContent = 'Copied'; }); } }, 'Copy address'),
+              earnControl(m.env, el, { box: S.inbox, say }),
               el('p', {}, 'Ethereum only, ETH only. Only your Starfish keys control it. We watch for it and move it in by itself; you can close this page and come back.'))
             : el('button', { type: 'button', disabled: S.busy, onclick: inbox }, 'Withdraw from Tornado’s site instead'));
       }
     }
+    if (w && !holding0) out.push(claimControl(el, say));
     out.push(el('p', { class: 'sfm-say', role: 'status' }, S.msg));
     root.replaceChildren(...out);
   }
