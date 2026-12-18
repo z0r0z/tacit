@@ -1651,6 +1651,34 @@ contract TacitBlocksV2AdversarialTest is Test {
         assertEq(h.broken(), bytes32(0), h.why());
     }
 
+    /// C2: a block takes deposits in only within the caps at its time (M16). Three ETH deposits of 1,000 units are pending; governance
+    /// sets the ETH cap one unit under what they make together, and the block that takes them all, timed at the clock (so under the new
+    /// caps), is refused; with the cap at exactly their sum the same block lands. (The campaigns' random caps meet a block that takes
+    /// deposits past one only rarely.)
+    function test_land_refuses_deposits_past_the_caps() public {
+        for (uint256 k; k < 3; ++k) {
+            h.deposit(k, 0, 1000, 3, 2);
+        }
+        assertEq(chain.pendingIn(bytes32(uint256(1))), 3000, "three deposits pending");
+        uint256[4] memory caps = [uint256(2999 * UNIT), type(uint256).max, 1e30, type(uint256).max];
+        vm.prank(address(0x60F));
+        chain.setCaps(caps);
+        AdvHandler.LandArgs memory x;
+        x.back = 1 hours; // the block's time is the clock's, which is not before the caps' change
+        x.takes = 7 << 8; // all three pending deposits
+        h.land(x);
+        assertEq(h.lands(), 0, "a block that takes deposits past the cap was refused");
+        assertEq(h.broken(), bytes32(0), h.why());
+        h.warp(1 hours + 1);
+        caps[0] = 3000 * UNIT;
+        vm.prank(address(0x60F));
+        chain.setCaps(caps);
+        h.land(x);
+        assertEq(h.lands(), 1, "the same block lands with the cap at their sum");
+        assertEq(chain.inChain(bytes32(uint256(1))), 3000, "the three deposits are in");
+        assertEq(h.broken(), bytes32(0), h.why());
+    }
+
     /// `forceFeeNow` is the stated formula at any base fee: min(cap, max(floor, base fee x FEE_GAS rounded up to a value unit)),
     /// so never below the floor, never above the cap, always a whole value unit.
     function testFuzz_force_fee_formula(uint256 basefee) public {

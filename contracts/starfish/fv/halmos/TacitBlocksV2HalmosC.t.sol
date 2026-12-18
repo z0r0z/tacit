@@ -587,13 +587,20 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
         } catch {}
     }
 
+    /// An all-zero forced entry of the least size `force` takes (a header with no anchor, no deposit, no move; MIN_FORCED_LEN bytes at
+    /// the deployed value). Made before a prank: it calls the chain.
+    function _entry() internal view returns (bytes memory) {
+        uint256 n = chain.MIN_FORCED_LEN();
+        return new bytes(n > 65 ? n : 65);
+    }
+
     /// C5, C1: `force` takes an escrow exactly when it is at least the day's floor, a whole number of value units and at most FEE_MASK
     /// of them; then it books the escrow beside the entry (units, poster, time), counts it in the escrow book and holds it. A first
     /// entry with a plain payload (zero anchor, no deposit, no exit) and any value from any caller.
     function check_force_escrow_rules(address caller, uint256 value) public {
         vm.assume(caller != address(0) && value <= type(uint128).max);
         vm.deal(caller, value);
-        bytes memory payload = new bytes(65);
+        bytes memory payload = _entry();
         uint256 floor = chain.forceFeeNow();
         vm.prank(caller);
         try chain.force{value: value}(payload) {
@@ -629,9 +636,10 @@ contract TacitBlocksV2HalmosC is Test, HalmosAddrs, TacitBlocksV2Fixture {
             }
         }
         uint256 fee = chain.forceFeeNow();
+        bytes memory payload = _entry();
         vm.deal(caller, fee);
         vm.prank(caller);
-        try chain.force{value: fee}(new bytes(65)) {} catch {
+        try chain.force{value: fee}(payload) {} catch {
             assert(false);
         }
         uint256 w = uint256(vm.load(CHAIN, _entrySlot(queued)));
