@@ -162,7 +162,8 @@ def front_run_step():
         if evil_next is not None: assert evil_next != honest_next, 'same state: not a re-encoding'
         print(f'step {T0}: re-encoded chunk accepted ({how})' + ('; another running hash' if evil_next is not None else '; the last step records no state'))
         rec = node.send(S.entry, evil, sender=1); assert int(rec['status'], 16) == 1       # the front-runner
-        ok, why = node.call(S.entry, honest); assert not ok and why == 'StateNotPending()', why   # the honest tx is dead
+        ok, why = node.call(S.entry, honest)   # the honest tx is dead
+        assert not ok and why == 'StateNotPending()', ('the honest step is not dead after the front-run', 'it still succeeds' if ok else why)
         print(f'step {T0}: the front-runner landed first; the honest step reverts {why}')
         if evil_next is not None:
             check_recorded(rec, T0 + 1, evil_next)
@@ -190,7 +191,7 @@ def front_run_begin():
         rec = node.send(S.entry, evil, sender=1); assert int(rec['status'], 16) == 1       # the front-runner's begin lands first
         check_recorded(rec, T0, evil_state)
         # begin consumes no recorded state: the honest begin still lands, under its own key
-        honest_rec = node.send(S.entry, data); assert int(honest_rec['status'], 16) == 1
+        honest_rec = node.send(S.entry, data); assert int(honest_rec['status'], 16) == 1, 'the front-run begin killed the honest begin'
         check_recorded(honest_rec, T0, st)
         assert S.key_of(T0, st) != S.key_of(T0, evil_state)
         print('begin: the honest begin still lands (it consumes no state); both records are pending, under different keys')
