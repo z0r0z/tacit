@@ -18,7 +18,7 @@ async function post(path, body) {
 export async function linkBox({ provider, address, box }) {
   if (!provider || !address) throw new Error('Connect an Ethereum wallet to earn points.');
   let signature;
-  try { signature = await provider.request({ method: 'personal_sign', params: [bindMessage(box, address), address] }); } catch (e) { throw new Error(e?.code === 4001 ? 'Cancelled. Nothing was linked.' : (e?.message || 'The wallet could not sign.')); }
+  try { signature = await provider.request({ method: 'personal_sign', params: ['0x' + [...new TextEncoder().encode(bindMessage(box, address))].map((b) => b.toString(16).padStart(2, '0')).join(''), address] }); } catch (e) { throw new Error(e?.code === 4001 ? 'Cancelled. Nothing was linked.' : (e?.message || 'The wallet could not sign.')); }
   await post('/starfish/box-bind', { box, address, signature });
   try { localStorage.setItem(keyOf(box), lc(address)); } catch { /* the service has it */ }
 }
