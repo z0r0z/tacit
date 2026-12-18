@@ -20,9 +20,9 @@ export async function completeEthBox({ w, index, address, held, quote, submit, r
     const units = (held - q.tip) / UNIT;
     if (held <= q.tip || units <= 0n) throw said(`The box holds ${show(held)} ETH and the relay takes ${show(q.tip)}. It waits here until gas comes down.`);
     if (room != null && units * UNIT > room) throw said(`Starfish has room for ${show(room)} ETH right now. Your ETH waits in your box until there is room.`);
-    if (q.tip * 20n > held && !confirm(`Gas is high: the relay takes ${show(q.tip)} of the ${show(held)} ETH in your box. Continue?`)) throw said('Your ETH stays in your box. Press again whenever you like.');
+    if (q.tip * 20n > held && (auto || !confirm(`Gas is high: the relay takes ${show(q.tip)} of the ${show(held)} ETH in your box. Continue?`))) throw said('Your ETH stays in your box. Press again whenever you like.');
     say('Proving on this device…');
-    return w.completeBox(index, 1, units, { ...extra, tip: q.tip, tipTo: q.relay, submit: (data) => submit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) });
+    return w.completeBox(index, 1, units, { ...extra, onStage: (stage, info = {}) => onStage(stage, { ...info, relay: true }), tip: q.tip, tipTo: q.relay, submit: (data) => submit(data, { onSent: () => say('Sent. Waiting for Ethereum to confirm…') }) });
   }
   if (auto) throw said(down || 'The relay is not answering right now.');
   const units = held / UNIT;

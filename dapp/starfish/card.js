@@ -320,7 +320,7 @@ async function goReceive() {
   const onStage = (stage, info = {}) => {
     if (mine !== flow) return;
     if (stage === 'warning') say(info.message, { bad: true });
-    else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : 'Proved. Confirm in your wallet.');
+    else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : info.relay ? 'Proved. Sending it through the relay…' : 'Proved. Confirm in your wallet.');
     else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
   };
   const self = S.self === true;
@@ -328,8 +328,9 @@ async function goReceive() {
   const r = id === 1
     ? await (async () => {
       const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js'), import('/starfish/wallet/box-complete.js')]);
+      const room = await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null);
       return completeEthBox({
-        w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, self, onStage, spend: confirmSpend,
+        room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, self, onStage, spend: confirmSpend,
         confirm: (text) => globalThis.confirm(text), say,
         quote: () => relayQuote('/starfish-move/quote-eth'), submit: (data, o) => relaySubmit(data, o),
       });
@@ -538,7 +539,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=48edf3aa')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=81ba0f0c')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,

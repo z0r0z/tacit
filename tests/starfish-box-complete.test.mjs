@@ -72,6 +72,16 @@ await check('a tip bigger than the box is refused, and a tip over 5% is asked ab
   assert.equal(r.sent.length, 0);
 });
 
+await check('auto never asks about a high tip either, and the relay road marks its stages', async () => {
+  const r = rig();
+  await assert.rejects(completeEthBox(base(r, { quote: up(E18 / 10n), auto: true, confirm: () => { throw new Error('asked'); } })), /stays in your box/);
+  assert.equal(r.sent.length, 0);
+  const stages = [];
+  const w = { completeBox: async (i, a, u, o) => { o.onStage('proof', {}); return {}; } };
+  await completeEthBox(base(r, { w, quote: up(E18 / 100n), onStage: (s, i) => stages.push(i.relay === true) }));
+  assert.deepEqual(stages, [true]);
+});
+
 await check('no room in Starfish: nothing is signed, on either road', async () => {
   const r = rig();
   await assert.rejects(completeEthBox(base(r, { quote: up(E18 / 100n), room: E18 / 2n })), /room/);
