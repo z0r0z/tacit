@@ -28,10 +28,14 @@ addresses of the modules its constructor creates (the kernel table and the proof
 usage: frontrun.py BUILD FIXTURE MEASURED.json RPC   (run through run.sh-style environment: GEN set; the entry is deployed by Stream)
 """
 import json, sys
+from pathlib import Path
 from stream import Node, Stream, V3, MERGED_DFS, kh, sel, word
 
 B, W, MEAS, RPC = sys.argv[1:5]
-node = Node(RPC); S = Stream(node, B, W, MEAS, abis=(V3, MERGED_DFS))
+KNOWN = (V3, MERGED_DFS)
+abi = json.load(open(Path(B) / 'native.json'))['two_step']['abi']
+if abi not in KNOWN: sys.exit(f'!! the front-run harness does not drive this entry ABI: {abi} (it drives {", ".join(KNOWN)})')   # never a silent skip
+node = Node(RPC); S = Stream(node, B, W, MEAS, abis=KNOWN)
 T_REC = kh(b'StateRecorded(bytes32,uint256,bytes32,bytes)'); T_VER = kh(b'StatementVerified(bytes32)')
 T0, N = S.first, S.n      # the index of the state begin records (and of the first step), and the number of steps the build lists
 

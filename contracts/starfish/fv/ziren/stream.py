@@ -35,7 +35,11 @@ def pad(b): return bytes(b) + bytes((-len(b)) % 32)
 
 
 ERRS = ('StateNotPending()', 'StepRejected()', 'InvalidPacket()', 'InvalidKernel(uint256)', 'InvalidFieldBuffer()',
-        'InvalidRegisterUpdate(uint256)', 'InvalidWhir(uint256)', 'InvalidTranscriptShape()', 'InvalidHashDictionary()')
+        'InvalidRegisterUpdate(uint256)', 'InvalidWhir(uint256)', 'InvalidTranscriptShape()', 'InvalidHashDictionary()',
+        # the other custom errors of the generated entry, kernels, WHIR tail and closing module, so a refusal reads by name
+        'AssertionFailed(uint256,uint256,uint256)', 'DivisionByZero()', 'IncompleteOutputBinding(uint256)', 'InvalidArithmeticShape()',
+        'InvalidClosingInput()', 'InvalidField()', 'InvalidGrinding()', 'InvalidNativeWhirMath()', 'InvalidProgram()',
+        'InvalidProofCache()', 'InvalidWhirShape()', 'InvalidWire()')
 ERR = {sel(s): s for s in ERRS}
 
 
@@ -126,7 +130,7 @@ class Stream:
         return self.begin_call(self.wire(p, transport, blank), d, self.chunk(p, 0) if chunk is None and self.merged else chunk)
 
     def begin_call(self, wire, d, chunk=None):
-        """begin's calldata for a given wire (the merged shape: and a given first chunk)."""
+        """begin's calldata for a given wire (and, in the merged shape, a given first chunk)."""
         if not self.merged:
             assert chunk is None, 'begin(bytes,bytes32) takes no chunk'
             return sel('begin(bytes,bytes32)') + word(64) + d + word(len(wire)) + pad(wire)
