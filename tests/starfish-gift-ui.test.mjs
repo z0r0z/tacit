@@ -34,11 +34,14 @@ function world() {
     const key = hex(root);
     if (!wallets.has(key)) {
       const w = {
-        key, held: {}, coming: [], sends: [], noteList: [], scanned: 0, refuse: false, failWith: null, onlyTwo: 0,
+        key, held: {}, coming: [], sends: [], noteList: [], scanned: 0, refuse: false, failWith: null, onlyTwo: 0, readFails: 0,
         address: async () => `tacit2:${key}`,
         shortAddress: async () => `tacit2:${key.slice(0, 16)}`,
         // a balance is what an EXIT would pay: 10 bps under the notes' worth, which is what `held` is here
-        balances: async () => { w.scanned++; return Object.fromEntries(Object.entries(w.held).map(([a, v]) => [a, String(v - (v + 999n) / 1000n)])); },
+        balances: async () => {
+          // an Ethereum node refusing the read, in the words a public node uses for old records (the claimer's first read of a new wallet)
+          if (w.readFails > 0) { w.readFails--; throw Object.assign(new Error('Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode'), { rpc: { code: -32602, message: 'Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode' } }); }
+          w.scanned++; return Object.fromEntries(Object.entries(w.held).map(([a, v]) => [a, String(v - (v + 999n) / 1000n)])); },
         sendable: async (asset) => {
           const notes = w.noteList.filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
           const gross = BigInt(w.held[asset] ?? 0), two = notes.length ? notes[0] + (notes[1] ?? 0n) : gross;
@@ -433,6 +436,54 @@ await check('claimer: a gift still on its way says so, and shows the gift once i
   gift.adapter.held = { 1: 2n * E8 };
   await m.look(true);
   await until(() => root.querySelector('.sfg-big')?.textContent === '2 ETH', 'the gift once landed');
+});
+
+await check('claimer: a node that will not answer is not shown as an error: a neutral line, then the answer on the next read', async () => {
+  const { w, env, root } = setup({ connected: false });
+  const { gift, hash } = await giftLink(w, { land: false });
+  gift.adapter.readFails = 2;
+  const m = UI.mountClaimGift(root, env, hash);
+  await until(() => /taking longer than usual/.test(text(root)), 'the neutral line');
+  assert.doesNotMatch(text(root), /Archive requests|personal token|allnodes/, "the node's own notice is not shown");
+  assert.equal(root.querySelector('.sfg-say').textContent, '', 'nothing in the message box');
+  assert.equal(root.querySelector('.sfg-say').hasAttribute('data-bad'), false, 'and nothing in red');
+  await m.look(true);   // the page reads again by itself (here at once): the node still refuses once more
+  assert.match(text(root), /taking longer than usual/);
+  assert.doesNotMatch(text(root), /Archive requests|personal token/);
+  await m.look(true);   // and then it answers
+  await until(() => /A gift is on its way to this link/.test(text(root)), 'on its way once the node answers');
+  assert.doesNotMatch(text(root), /taking longer than usual|Archive requests/, 'no stale line left');
+  assert.equal(root.querySelector('.sfg-say').textContent, '');
+  assert.equal(root.querySelector('.sfg-say').hasAttribute('data-bad'), false);
+});
+
+await check('claimer: a read trouble of a PIN link keeps the PIN box and says the same', async () => {
+  const { w, env, root } = setup({ connected: false });
+  const { gift, hash } = await giftLink(w, { pinned: true, land: false });
+  gift.adapter.readFails = 1;
+  const m = UI.mountClaimGift(root, env, hash);
+  type(root.querySelector('input[aria-label="Gift PIN"]'), gift.pin);
+  click(btn(root, 'Open the gift'));
+  await until(() => /taking longer than usual/.test(text(root)), 'the neutral line for a PIN link');
+  assert.doesNotMatch(text(root), /Archive requests|personal token|allnodes/);
+  await m.look(true);
+  await until(() => /A gift is on its way to this link/.test(text(root)), 'on its way with the right PIN');
+  assert.doesNotMatch(text(root), /taking longer than usual|Archive requests/);
+});
+
+await check('sender: Find my gift links says a node did not answer in one plain sentence, and can be pressed again', async () => {
+  const { w, env, root } = setup();
+  w.sender.noteList = [{ spent: null }];
+  UI.mountMakeGift(root, env);
+  await until(() => !root.querySelector('.sfg-tile[hidden]') && root.textContent.includes('Find my gift links'), 'the list');
+  w.sender.readFails = 1;
+  click(btn(root, 'Find my gift links'));
+  await until(() => /Ethereum did not answer just now/.test(text(root)), 'the plain sentence');
+  assert.doesNotMatch(text(root), /Archive requests|personal token|allnodes/);
+  assert.equal(root.querySelector('.sfg-say').hasAttribute('data-bad'), false);
+  await until(() => !btn(root, 'Find my gift links').disabled, 'the button free again');
+  click(btn(root, 'Find my gift links'));
+  await until(() => /No unclaimed gifts found/.test(text(root)), 'the second press finds nothing, with no error', 20000);
 });
 
 await check('claimer: a gift no larger than the fee has nothing to claim', async () => {
