@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "source_commit": "8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45",
+  "compiler_evidence": "validation/round5-solvency-solc.json",
+  "current_source_symbolic_execution": "NOT RUN",
+  "result_artifacts_received": false,
+  "specifications": [
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_switch_currency_backing",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.CurrencySolvency.switch_exact_active_backing",
+        "Tacit.CurrencySolvency.switch_preserves_old_book",
+        "Tacit.CurrencySolvency.switch_keeps_liabilities",
+        "Tacit.CurrencySolvency.switch_cannot_repeat"
+      ],
+      "specified_property": "An actual deposit/land/credit prefix plus old-token donation is followed by one switch with exact replacement backing, preserved old cash and liabilities, and second-switch refusal.",
+      "discharge_limit": "The reachable harness prefix, token model and assumed input ranges; not all contract histories or arbitrary token behavior.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false,
+      "current_source_execution": "not_run",
+      "compiler_evidence": "validation/round5-solvency-solc.json"
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_switch_refuses_pending",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.CurrencySolvency.switch_never_mints_for_pending"
+      ],
+      "specified_property": "A switch with positive pending TAC rejects and preserves the active token, pending units and balance.",
+      "discharge_limit": "This pending-deposit state and inspected storage/balances; not all unsuccessful creation/external-call cases.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false,
+      "current_source_execution": "not_run",
+      "compiler_evidence": "validation/round5-solvency-solc.json"
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_failed_withdraw_rolls_back",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.failed_transfer_rolls_back",
+        "Tacit.EntryPoints.withdrawCall_refines",
+        "Tacit.CurrencySolvency.step_payout_has_cash_backing"
+      ],
+      "specified_property": "A false-return transfer preserves owed/cash; a successful retry pays exactly once and preserves backing.",
+      "discharge_limit": "The exact-transfer mock and constructed owed state; not arbitrary ERC20 behavior, reentrancy or every rollback slot.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false,
+      "current_source_execution": "not_run",
+      "compiler_evidence": "validation/round5-solvency-solc.json"
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_land_and_payout_keep_backing",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.landCall_keeps_solvency",
+        "Tacit.CurrencySolvency.step_payout_has_cash_backing",
+        "Tacit.CurrencySolvency.per_currency_payouts_bounded"
+      ],
+      "specified_property": "Actual deposit, donation, landing, credit and payout retain liability backing and pay the specified units.",
+      "discharge_limit": "This bounded composition with accepted-proof stubs; not proof authenticity or universal currency-aware histories.",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false,
+      "current_source_execution": "not_run",
+      "compiler_evidence": "validation/round5-solvency-solc.json"
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_young_queue_after_skip_delays_freeze",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.unserved_queue_age_necessary",
+        "Tacit.EntryPoints.landing_clock_exact"
+      ],
+      "specified_property": "A skip-only landing leaves a newly posted second queue item; within the selected young-head interval freeze rejects with NotStuck even with a correctly serialized state.",
+      "discharge_limit": "Only the new head's insufficient age is established by this specification. It does not retain the removed claim that lastLanded itself postpones freeze; no current-source symbolic execution artifact exists.",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "current_source_execution": "not_run",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_recent_landing_does_not_postpone_exodus",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.EntryPoints.freeze_ignores_last_landed",
+        "Tacit.EntryPoints.unserved_queue_deadline_suffices",
+        "Tacit.EntryPoints.recent_landing_can_remain_freezable"
+      ],
+      "specified_property": "Seventeen same-time queue items age to FORCE_DELAY plus EXODUS_AFTER. A current-timestamp landing reads sixteen; freeze then succeeds against its serialized state immediately, leaving lastLanded current.",
+      "discharge_limit": "The accepted-proof fixture and one exact age/work-cap scenario; not production proof authenticity, universal queue dynamics, transaction availability, or an eventual-exit liveness proof. Compiled only.",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "current_source_execution": "not_run",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_overfunded_land_refund",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.Contract.landRefund_no_external_payment",
+        "Tacit.CurrencySolvency.landRefund_liabilities_exact",
+        "Tacit.CurrencySolvency.landRefund_excess_credit_exact",
+        "Tacit.ContractDelta.landOne_refund_exact"
+      ],
+      "specified_property": "At the initial one-to-one pool rate, an overfunded deposit lands at its shares' cost, credits funded excess to the refund address, keeps cash unchanged at land, and pays the credit exactly once on withdrawal.",
+      "discharge_limit": "Initial one-to-one pricing, u64 funded bound, accepted-proof fixture, exact-transfer token and this finite sequence; no universal EVM accounting or nonintegral-price symbolic run. Compiled only.",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "current_source_execution": "not_run",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_over_cap_land_rolls_back_refund",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.ContractDelta.over_cap_land_rejects",
+        "Tacit.ContractDelta.cap_failure_rolls_back_refund_and_pending"
+      ],
+      "specified_property": "A lowered cap rejects landing after the source's provisional pending deletion/refund credit. Pending record, total pending, owed, inChain, cash, state and height stay unchanged; raising the cap permits one successful retry.",
+      "discharge_limit": "This cap-failure branch with exact-transfer and accepted-proof stubs and the explicitly inspected fields; not all EVM storage or every failure path. Compiled only.",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "current_source_execution": "not_run",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_cost_fit_blocks_early_reclaim",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.ContractDelta.current_cap_fit_blocks_early_nonstale_reclaim",
+        "Tacit.ContractDelta.overfunding_does_not_trigger_cost_cap_reclaim",
+        "Tacit.ContractDelta.cost_fit_reclaim_rolls_back"
+      ],
+      "specified_property": "After a cap reduction and the full previous-cap window, a deposit whose cost fits but funding exceeds the new cap still rejects early reclaim with TooSoon and can land with the excess owed.",
+      "discharge_limit": "Initial one-to-one rate and one cap-reduction scenario without forced queuing; not every changing rate or queue state. Compiled only.",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "current_source_execution": "not_run",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_previous_cap_reclaim_boundary",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.ContractDelta.previous_cap_protects_during_window",
+        "Tacit.ContractDelta.previous_cap_expires_at_window",
+        "Tacit.ContractDelta.reclaimAtCall_refines"
+      ],
+      "specified_property": "A deposit fitting the previous cap cannot reclaim immediately after a reduction; at exactly TIME_WINDOW after the change it can reclaim because its cost exceeds the current cap.",
+      "discharge_limit": "One cap change, exact boundary, unforced deposit and initial one-to-one rate with exact-transfer token. No current-source symbolic execution artifact exists.",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "current_source_execution": "not_run",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    },
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_bind_chain_id_domain",
+      "harness": "symbolic/TacitRound3Solvency.t.sol",
+      "lean_statements": [
+        "Tacit.ContractDelta.different_chain_ids_have_distinct_bind_inputs",
+        "Tacit.ContractDelta.domainBindCall_requires_current_domain_commitment",
+        "Tacit.ContractDelta.domainBindCall_success_uses_chain_commitment",
+        "Tacit.ContractDelta.different_chain_commitments_under_noncollision"
+      ],
+      "specified_property": "A foreign-chain-id ABI/Keccak commitment does not satisfy bind's current-chain lookup; the matching current-domain commitment succeeds after the actual one-hour reveal delay.",
+      "discharge_limit": "The harness explicitly assumes foreign and current Keccak outputs differ; owner hashing is a stub. It tests the specified ABI domain/control-flow behavior, not Keccak injectivity, real owner authentication, note exit security, or universal cross-chain safety. Compiled only.",
+      "compiler_evidence": "validation/round5-solvency-solc.json",
+      "current_source_execution": "not_run",
+      "halmos_evidence_status": "not_provided",
+      "kontrol_evidence_status": "not_provided",
+      "reviewed_contract_discharge": false
+    }
+  ],
+  "retired_specifications": [
+    {
+      "contract": "TacitRound3Solvency",
+      "spec": "check_skip_only_landing_shuts_exodus",
+      "reason": "The universal landing-inactivity interpretation is false for current freeze. Its concrete young-queue test is renamed; a complementary recent-landing/old-queue positive test is added.",
+      "replacements": [
+        "check_young_queue_after_skip_delays_freeze",
+        "check_recent_landing_does_not_postpone_exodus"
+      ]
+    }
+  ]
+}

@@ -24,7 +24,7 @@ export function queueTake({ done, queued, queuedAt, now, forceDelay, maxForced =
   return { take: Math.min(avail, Math.max(overdue, Math.min(ready, per))), overdue, ready, avail };
 }
 
-/// Whether anyone may land now whatever the turn: an entry has waited FORCE_DELAY + WINDOW (the contract's `backlogged`).
-export function backlogged({ done, queued, queuedAt, now, forceDelay, window }) {
-  return done < queued && now >= queuedAt(done) + forceDelay + window;
+/// Whether anyone may land now whatever the turn: an entry has waited FORCE_DELAY + WINDOW and `openUntil` is past (the contract's `backlogged`).
+export function backlogged({ done, queued, queuedAt, now, forceDelay, window, openUntil = 0 }) {
+  return done < queued && now >= openUntil && now >= queuedAt(done) + forceDelay + window;
 }

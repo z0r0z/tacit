@@ -2,18 +2,22 @@
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
-import { TRACKER } from '/starfish/tracker-config.js?cb=b5fb8233';
+import { TRACKER } from '/starfish/tracker-config.js?cb=6e1f25e9';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
-  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3,
-} from '/starfish/tracker-core.js?cb=7dcaedcd';
+  shownState, BADGE_TEXT, PILL_TEXT, pillState, yieldTiles, fmtAmt, logTime, fromReceipt, MULTICALL3, encodeAggregate3, decodeAggregate3, depositsAnnounced, patchChildren,
+} from '/starfish/tracker-core.js?cb=5a513525';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
-for (const u of ["/private-route.js?cb=f47bc154","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=98552ea1","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/private-route.js?cb=bb913964","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const root = document.getElementById('sf-tracker');
+if (new URLSearchParams(location.search).has('alpha')) {
+  document.getElementById('sf-alpha')?.setAttribute('aria-current', 'page'); document.getElementById('sf-beta')?.removeAttribute('aria-current');
+  document.getElementById('sf-alpha-exit')?.removeAttribute('hidden');
+}
 const qs = new URLSearchParams(location.search);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const short = (h) => (h ? h.slice(0, 6) + '..' + h.slice(-4) : '');
@@ -47,7 +51,7 @@ function assetTable(d, wait) {
     const name = el('b', 'sft-aname', a.name); name.setAttribute('role', 'rowheader');
     const pct = wait ? 0 : capPct(a.inChain, a.cap), cap = a.cap == null ? TRACKER.caps[a.name] : fmtCap(a.cap);
     const pool = el('span', 'sft-apool'); pool.setAttribute('role', 'cell');
-    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${a.name} ${pct.toFixed(1)} percent of its cap`);
+    const bar = el('span', 'bar'); bar.style.setProperty('--w', Math.max(pct, wait || !(a.inChain > 0n) ? 0 : 1) + '%'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', cap === 'no cap' ? `${a.name} has no cap` : `${a.name} ${pct.toFixed(1)} percent of its cap`);
     pool.append(el('span', 'amt', wait ? '0' : fmtAmt(a.inChain)), el('span', 'cap', 'of ' + cap), bar);
     row.append(name, pool);
     const f = flows[i], e = earn[i];
@@ -78,7 +82,7 @@ function stripOf(d, rows, ghost) {
       for (const p of pipsOf(d.legs)) { const x = el('i', 'pip' + (p.lit ? ' lit' : '')); x.title = p.name; pips.append(x, el('em', null, p.name === 'Ziren' ? 'hash' : p.name)); }
       b.append(pips);
     }
-    b.append(el('span', 'dim', r.time ? ageText(d.now - r.time) + ' ago' : ''));
+    if (r.time) { const a = ageSpan(r.time, d.now); a.className = 'dim'; b.append(a); } else b.append(el('span', 'dim', ''));
     b.append(r.demo ? el('span', 'dim', 'tx') : txLink(r.tx));
     strip.append(b);
   });
@@ -188,31 +192,36 @@ function status(d, wait) {
 
 const wrap = (cls, ...kids) => { const w = el('div', cls); w.append(...kids); return w; };
 
+let drawn = false;
 function view(d) {            // d: the whole picture; pure drawing, textContent only
-  root.replaceChildren();
   root.setAttribute('aria-busy', 'false');
+  root.setAttribute('aria-label', 'Starfish tracker');
   const wait = !!d.notLive;
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
   status(d, wait);
-  // the page's live strip and its block clip (glyphs.js) read the headline figures from here
-  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes });
+  // the page's live strip and its block clip (glyphs.js) read the headline figures from here, and the card its deposit count (card.js, once every block is read)
+  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes, deposits: depositsAnnounced(d) });
   root.dispatchEvent(new Event('sf-view'));
-  root.append(hero(d, wait));
-  if (d.reconnect || d.error) root.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
-  if (d.indexing) root.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
-  if (wait && !d.reconnect) root.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
+  const next = el('div');      // the new picture, built apart and laid over what is drawn: a section that did not change stays as it is (patchChildren)
+  next.append(hero(d, wait));
+  if (d.reconnect || d.error) next.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
+  if (d.indexing) next.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
+  if (wait && !d.reconnect) next.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
-  root.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
+  next.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
   const assetsSec = wrap('sft-sec', el('h3', null, 'assets'), assetTable(d, wait));
   assetsSec.append(el('p', 'sft-yieldnote', 'Every spend\'s base fee and every exit fee stay in the pool, so each share is worth more after every block. Leader tips are paid to the leader that landed each block.'));
-  root.append(assetsSec);
-  root.append(statsPanel(d, wait));
-  root.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));
-  if (TRACKER.contracts && TRACKER.contracts.length) root.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
-  root.append(wrap('sft-sec', ...[bountyBox(d)].filter(Boolean)));
+  next.append(assetsSec);
+  next.append(statsPanel(d, wait));
+  next.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));
+  if (TRACKER.contracts && TRACKER.contracts.length) next.append(wrap('sft-sec', el('h3', null, 'contracts'), contractsList()));
+  next.append(wrap('sft-sec', ...[bountyBox(d)].filter(Boolean)));
   const ad = el('p', 'sft-foot', ''); ad.append('contract ', addrLink(d.chainAddr || TRACKER.chain));
   if (!wait) ad.append(d.demo ? ' / demo data' : ` / read at block ${d.atBlock}, each landing checked against its committed hash`);
-  root.append(ad);
+  next.append(ad);
+  if (!drawn) { root.replaceChildren(); drawn = true; }      // the first picture replaces the loading placeholder whole
+  ages(root); ages(next);       // both at the same moment, so an age that only moved on does not make a section look changed
+  patchChildren(root, next);
 }
 
 function contractsList() {
@@ -242,7 +251,7 @@ function bountyBox(d) {
 let rpc = null;
 async function reader() {
   if (rpc) return rpc;
-  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=f47bc154'), import('/json-rpc.js?cb=03f17406')]);
+  const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=bb913964'), import('/json-rpc.js?cb=03f17406')]);
   return (rpc = jsonRpc(TRACKER.rpc, walletRpcFetch(TRACKER.chainId)));
 }
 const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map(), gasTries: new Map(), scanned: TRACKER.startBlock - 1, backfill: null };
@@ -397,11 +406,8 @@ async function go() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(500); });
 // ages ("12m ago") count on between reads: every element carrying the time it counts from (`data-since`, unix seconds) is redrawn each second
-function tick() {
-  if (document.hidden || !root) return;
-  const now = Math.floor(Date.now() / 1000);
-  for (const e of root.querySelectorAll('[data-since]')) e.textContent = ageText(now - Number(e.dataset.since)) + ' ago';
-}
+function ages(scope) { const now = Math.floor(Date.now() / 1000); for (const e of scope.querySelectorAll('[data-since]')) e.textContent = ageText(now - Number(e.dataset.since)) + ' ago'; }
+function tick() { if (!document.hidden && root) ages(root); }
 setInterval(tick, 1000);
 
 if (root) {
@@ -409,6 +415,6 @@ if (root) {
   else if (!TRACKER.live) view({ notLive: 'x', now: Math.floor(Date.now() / 1000), live: null });
   else {
     reader().catch(() => {});      // the route's modules load while the kept picture is drawn
-    restore().then(fromKept).then((d) => { if (d && !last) view(d); }, () => {}).finally(go);
+    restore().then(fromKept).then((d) => { if (d && !last) { last = d; view(d); } }, () => {}).finally(go);      // kept as the last picture, so a first read that fails redraws it with a note, not an empty page
   }
 }

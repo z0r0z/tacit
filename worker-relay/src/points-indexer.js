@@ -8,7 +8,7 @@
 import { createServer } from 'node:http';
 import { rateLimiter } from './lib/rate-limit.js';
 import { readFileSync } from 'node:fs';
-import { createWalletClient, http, decodeEventLog, keccak256, toBytes, formatEther } from 'viem';
+import { createPublicClient, createWalletClient, http, decodeEventLog, keccak256, toBytes, formatEther } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { CFG, ADDR } from './lib/config.js';
 import { publicClient, clientForChain } from './lib/chain.js';
@@ -49,6 +49,7 @@ import { parseCategoryWeights, parseAddressDayCaps, parseCategoryShareCaps, pars
 import { dayPot, dayBoard, dayHistory, dayShares, splitDayBudget } from './lib/points-day-board.js';
 import { makeTtlMemo } from './lib/ttl-memo.js';
 import { parseBudgets, budgetsForDay, nextBudgets, allocateDay, groupResult, settledBudgets, checkSettledBudgets } from './lib/points-budgets.js';
+import { startStarfishPoints } from './lib/points-starfish-service.js';
 import Database from 'better-sqlite3';
 import { openStore } from './lib/points-store.js';
 import { parseBoostTiers, openTacBoost, scanTacTransfers } from './lib/tac-holder-boost.js';
@@ -198,6 +199,8 @@ const rootSetterWallet = CFG.pointsRootSetterKey
 const ROOT_SETTER_MIN_TIP_WEI = 50_000_000n; // 0.05 gwei — same floor as header-relay's MIN_TIP_WEI
 const ROOT_SETTER_RECEIPT_TIMEOUT_MS = 300_000;
 
+// Starfish deposit points: a ledger of their own (lib/points-starfish-service.js), only mounted here for its read routes. Null unless POINTS_STARFISH=1.
+let starfishPoints = null;
 const rateCapSchedule = parseRateCapSchedule(CFG.pointsRateCapSchedule, log);
 const ledgerAdjustments = parseAdjustments(CFG.pointsLedgerAdjustments, log);
 const categoryWeights = parseCategoryWeights(CFG.pointsCategoryWeights, log);
@@ -1852,6 +1855,7 @@ function startHttp(store, evmState) {
         }));
         return;
       }
+      if (starfishPoints?.handle(url, res, req)) return;
       if (url.pathname === '/supply') {
         const r = await circulating();
         res.statusCode = r.status; res.setHeader('Cache-Control', r.status === 200 ? 'public, max-age=60' : 'no-store'); res.end(JSON.stringify(r.body));
@@ -2391,6 +2395,10 @@ async function main() {
   try { ceremony = setupMine(store, 'ceremony'); } catch (err) { log('ceremony points not started:', err?.message || err); ceremony = null; }
   try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; btcholdBack = b?.back ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = btcholdBack = null; }
   try { const b = setupBtcPool(store); btcpool = b?.service ?? null; btcpoolPay = b?.campaign ?? null; } catch (err) { log('tETH in the Bitcoin pool campaign not started:', err?.message || err); btcpool = btcpoolPay = null; }
+  starfishPoints = startStarfishPoints({
+    client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
+    pointsDbPath: CFG.pointsDbPath, also: CFG.evmPoolPointsExclude, log,
+  });
   startHttp(store, evmState);
 
   // One loop runs every scanner, the daily settlement and every campaign's payout in turn, so a call that never answers would hold all of them back

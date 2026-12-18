@@ -18814,6 +18814,7 @@ async function handlePoolV2RelaySubmit(req, env, cors) {
     const kv = env.REGISTRY_KV, key = poolV2Relay.jobKey(chainId, job.id);
     const had = await kv.get(key, 'json');
     if (had && had.state !== 'refused') return jsonResponse(poolV2Relay.publicStatus(had), 200, { ...cors, 'Cache-Control': 'no-store' });
+    for (const a of job.plain) if (await kv.get(poolV2Relay.heldAddrKey(chainId, a))) throw new poolV2Relay.RelayError(409, 'a payout to this account failed on chain: this relayer does not pay it again');
     for (const nf of job.nfs) {
       if (await kv.get(poolV2Relay.heldKey(chainId, nf))) throw new poolV2Relay.RelayError(409, 'a spend of this note failed on chain: this relayer does not send it again');
       const holder = await kv.get(poolV2Relay.nfKey(chainId, nf));
@@ -18837,7 +18838,7 @@ async function handlePoolV2RelaySubmit(req, env, cors) {
       if (e.revert) { await poolV2Failed(req, env); throw new poolV2Relay.RelayError(400, `the spend would fail: ${poolV2Relay.revertReason(e)}`); }
       throw new poolV2Relay.RelayError(503, 'the chain cannot be read just now');
     }
-    const rec = { id: job.id, chainId, kind: job.kind, to: job.to, data: job.data, nfs: job.nfs, fee: job.fee, asset: job.asset, state: 'queued', at: Date.now() };
+    const rec = { id: job.id, chainId, kind: job.kind, to: job.to, data: job.data, nfs: job.nfs, plain: job.plain, fee: job.fee, asset: job.asset, state: 'queued', at: Date.now() };
     await kv.put(key, JSON.stringify(rec), poolV2Relay.jobPutOpts(rec));
     for (const nf of job.nfs) await kv.put(poolV2Relay.nfKey(chainId, nf), job.id, { expirationTtl: poolV2Relay.JOB_TTL_S });
     return jsonResponse(poolV2Relay.publicStatus(rec), 200, { ...cors, 'Cache-Control': 'no-store' });

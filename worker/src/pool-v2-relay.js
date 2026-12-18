@@ -36,6 +36,9 @@ export const nonceKey = (chainId) => `pool-v2-relay-nonce:${chainId}`;
 // a note whose spend this relayer sent and the chain reverted: the relayer sends no other spend of it for HELD_S (each such spend costs the
 // relayer its gas and pays no fee, so a note may cost it that once)
 export const heldKey = (chainId, nf) => `pool-v2-relay-held:${chainId}:${BigInt(nf).toString(16)}`;
+// the same for an ETH payout's recipient: an account that gained code (an EIP-7702 delegation) after the relayer's check, and refused the payment,
+// is not paid by this relayer again, so one such account cannot cost it a second spend with a fresh note
+export const heldAddrKey = (chainId, a) => `pool-v2-relay-held-addr:${chainId}:${String(a).toLowerCase()}`;
 
 // A job's states. `queued`: checked by the API; `signed`: signed and kept, being sent (a restart sends the same bytes, never another
 // transaction); `sent`: the chain has it; `landed`: mined and succeeded; `failed`: mined and reverted (`reverted: true`), or given up;
@@ -170,6 +173,10 @@ export function checkSubmit(info, body, { gasLimit = null } = {}) {
     const venue = venueOf(tx.exitData);
     if (!venue) throw new RelayError(400, 'a swap names its venue in the canonical encoding');
     if (!(info.venues || []).some((v) => lower(v) === venue)) throw new RelayError(400, 'this relayer sends swaps only to the venues it lists');
+    // and only into an asset it lists (by default the assets it takes fees in: ETH and txBTC). `register` is open, so any other output may be a
+    // token whose author can make its transfer revert or short-change after the simulation: the router would revert on chain, with the gas paid and no fee
+    const out = assetOutOf(tx.exitData);
+    if (out === null || !(info.swapOut ?? Object.keys(info.assets || {})).some((a) => String(a) === String(out))) throw new RelayError(400, 'this relayer swaps only into the assets it lists');
   }
   const outs = tx.out.filter((x) => x !== 0n).length;
   const limit = BigInt(gasLimit ?? limitOf(gasOf(info, kind, outs)));
@@ -195,6 +202,13 @@ export function venueOf(exitData) {
   if (word(1) !== 64n) return null;
   const v = word(2);
   return v >> 160n ? null : '0x' + v.toString(16).padStart(40, '0');
+}
+
+/** A swap's output asset id (SwapShieldRouter exitData, the word after the venue's and the venueCall's offset), as a decimal string, or null. */
+export function assetOutOf(exitData) {
+  const b = exitData instanceof Uint8Array ? exitData : new Uint8Array();
+  if (b.length < 160 || venueOf(b) === null) return null;
+  return BigInt('0x' + bytesToHex(b.subarray(128, 160))).toString();
 }
 
 const q = (n) => '0x' + BigInt(n).toString(16);

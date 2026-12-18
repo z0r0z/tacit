@@ -1,0 +1,170 @@
+{
+  "Tacit.Settlement.record_same": {
+    "statement": "Recording a key makes exactly that mapping entry true.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.clear_same": {
+    "statement": "Clearing a key makes that mapping entry false.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.record_other": {
+    "statement": "Recording one key preserves every different recorded entry.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.clear_other": {
+    "statement": "Clearing one key preserves every different recorded entry.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_success_iff": {
+    "statement": "A successful typed step has an in-range index and existing key and executes the next plan on the store with that key cleared.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L55-L63), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_unrecorded": {
+    "statement": "A typed step whose exact hashed record is absent is rejected.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L55-L63), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_past_last": {
+    "statement": "A typed step at or beyond the configured count is rejected.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L55-L63), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.malformed_state_rejected": {
+    "statement": "A supplied state shorter than the modeled 32-byte digest prefix is rejected.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L55-L63), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.failed_transaction_unchanged": {
+    "statement": "A failed modeled external call restores the entire initial store.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.caller_neutral": {
+    "statement": "For the same caller-neutral stage interface and environment, identical entry calls by any two callers have the same state transition.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.advance_success": {
+    "statement": "A successful advance consists of successful complete plan execution followed by its recording or finalization branch.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.failed_stage_rollback": {
+    "statement": "Failure of the selected plan restores the old record and every other state field, including a tentative early deletion.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.begin_records_zero": {
+    "statement": "With at least one later step, successful begin records the index-zero carried state and returns it.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L53), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.begin_rerecords": {
+    "statement": "A successful begin writes its index-zero key even if an earlier step consumed the same key; restart is allowed.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L53), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.finish_verified_monotone": {
+    "statement": "A successful finalization or intermediate recording preserves every already-true verified flag.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L66-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.finish_verified_only_last": {
+    "statement": "A newly true verified flag is for the executing digest and can arise only at the last plan index with the exact ACCEPT bytes.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L66-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.finish_record_origin": {
+    "statement": "Every record true after finalization was already true or is the intermediate branch’s newly produced key.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L66-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.finish_other_record": {
+    "statement": "Finalization preserves every recorded key different from its possible new output key.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L66-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_consumes_record": {
+    "statement": "A successful step clears the old record when its old and possible new hashed keys differ; no global hash injectivity is assumed.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_no_immediate_replay": {
+    "statement": "Under old/new key separation, a consumed record cannot immediately authorize another step, regardless of replay chunk.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.empty_invariant": {
+    "statement": "Fresh zero mappings satisfy the ordered-prefix and complete-acceptance provenance invariant.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.recorded_input_has_prefix": {
+    "statement": "An active key with invariant provenance and local key binding identifies an in-range supplied state with a successful prior prefix.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.clear_invariant": {
+    "statement": "Deleting any record preserves provenance of all remaining records and verified flags.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.finish_invariant": {
+    "statement": "Finishing an in-range checked prefix preserves recorded-prefix and verified-completion provenance.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L66-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.begin_invariant": {
+    "statement": "Successful begin preserves the provenance invariant by creating a checked first prefix or completing a zero-step configuration.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L53), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_invariant": {
+    "statement": "A successful step preserves provenance when its supplied record is locally bound to the authenticated prior state.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.transaction_invariant": {
+    "statement": "Every successful or reverted call preserves the provenance invariant under the local binding condition for its step input.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.history_invariant": {
+    "statement": "Any finite history of the modeled calls preserves provenance from an invariant initial state, with no unwind bound.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.verified_has_complete_prefix": {
+    "statement": "A verified digest reached from empty storage has a complete accepting prefix through the configured last plan, under the history’s local binding premises.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.accepted_step_has_prior_prefix": {
+    "statement": "An accepted step reached from empty storage has the complete prior context-linked prefix and an in-range index, under local key binding.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.advance_verified_monotone": {
+    "statement": "Successful plan execution and its finalization preserve every already-true verified flag.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.transaction_verified_monotone": {
+    "statement": "No modeled call, including rejection or restart, revokes an existing verified digest.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.stranger_preserves_verified": {
+    "statement": "A call by any modeled caller preserves every already-verified digest.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.finish_nonfinal_verified_unchanged": {
+    "statement": "An intermediate recording changes no verified flag.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L66-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.begin_does_not_verify": {
+    "statement": "When later steps exist, begin leaves all verified flags unchanged.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L53), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.intermediate_step_does_not_verify": {
+    "statement": "A step strictly before the final plan leaves every verified flag unchanged.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.final_step_consumes_and_verifies": {
+    "statement": "A successful last step clears its input record, marks its digest verified and returns no carried state; this needs no old/new key-separation premise.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L66-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_preserves_other_records": {
+    "statement": "A successful step preserves every record other than its consumed key and possible newly produced key.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.prefix_checks_every_index": {
+    "statement": "A checked prefix has a successful execution witness at every transaction-plan index from zero through its last index.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.verified_checks_every_index": {
+    "statement": "A verified digest reached from empty storage has successful execution at every required transaction-plan index, under the history’s local binding premises.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.step_consumes_of_binding": {
+    "statement": "Invariant provenance and local input binding suffice to prove that a successful step consumes its old record, including the final step.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  },
+  "Tacit.Settlement.no_replay_of_binding": {
+    "statement": "Under invariant provenance and local input binding, the consumed record cannot authorize an immediate replay; a later begin may record it anew.",
+    "source": "[ZkStreamBase.sol](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/ZkStreamBase.sol#L51-L85), [stage interface](https://github.com/z0r0z/tacit/blob/d26310b301a38dbaf3d936671218566ec77bcf45/contracts/starfish/src/zk/IZkStage.sol#L14-L20)"
+  }
+}

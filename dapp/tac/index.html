@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=73b24d96"></script>
+<script src="/front-route.js?cb=91868f29"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=2765a4b3">
+<link rel="modulepreload" href="/front/main.js?cb=ac1285b1">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -102,7 +102,7 @@
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/esplora-batch.js">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/front/tac.js?cb=e75461cd">
+<link rel="modulepreload" href="/front/tac.js?cb=53e94f69">
 <link rel="modulepreload" href="/chain/live.js?cb=a3a0ff7f">
 <!-- preload:end -->
 <style>
@@ -3022,6 +3022,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
             <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
+            <a href="/pq/#qday"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path fill-rule="evenodd" d="M6 3h2v2H6zM16 3h2v2h-2zM8 5h2v2H8zM14 5h2v2h-2zM6 7h12v2H6zM4 9h16v6H4zM8 11v2h2v-2zM14 11v2h2v-2zM2 11h2v6H2zM20 11h2v6h-2zM6 15h2v4H6zM16 15h2v4h-2zM8 19h3v2H8zM13 19h3v2h-3z"/></svg>Q-Day</a>
             </div>
           </details>
         </nav>
@@ -3058,6 +3059,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><a href="#tpg-rests" data-tpg-to="tpg-rests">Forced inclusion</a></li>
       </ul>
       <p class="tpg-yield" id="tpg-yield"><a href="#tpg-earn" data-tpg-to="tpg-earn">Holders earn a share of every fee<i aria-hidden="true">→</i></a></p>
+      <p class="tpg-yield" id="tpg-sfb"><a href="/starfish/">Starfish beta is live: private ETH, TAC, DAI and wstETH<i aria-hidden="true">→</i></a></p>
     </div>
     <div class="cl-top cl-hold" id="tpg-live" aria-label="The Tacit chain, live"><div class="cl-h"><span class="cl-v" data-s=""><span class="dot"></span><span>Reading…</span></span></div><ol class="cl-chain" aria-hidden="true"><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li><li class="sl"><span></span></li></ol></div>
     <div class="tac-claim" id="tac-claim" role="region" aria-label="A claim link" hidden></div>
@@ -3175,7 +3177,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="hero-h">Private <span class="hero-w2">DeFi</span><span class="sr"> on BTC and ETH</span><span class="hero-pair" aria-hidden="true"><svg class="tk"><use href="#tk-btc"/></svg><svg class="tk"><use href="#tk-eth"/></svg></span></h1>
       <p class="sub">One <b>tacit1</b>&nbsp;ID for both chains. Private inside the pool.</p>
     </div>
-    <div class="newsl qdn"><a class="news" id="qd-news" href="/pq/#qday"><b><span aria-hidden="true">👾</span> Play Q-Day</b><span>Create a quantum-safe key for your account</span><span class="go">→</span></a></div>
+    <div class="newsl qdn"><a class="news" id="sfb-news" href="/starfish/"><b><svg viewBox="0 0 24 24" aria-hidden="true" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" style="vertical-align:-2.5px;margin-right:6px;color:#8fc7ae"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg>Starfish beta</b><span>Private ETH, TAC, DAI and wstETH</span><span class="go">→</span></a></div>
     <section class="hx" id="hx" aria-label="Shield, swap, send, earn, withdraw, bridge or borrow"><div id="hx-body"><div class="hx-sk" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="f"></i><i class="p"></i><i class="g"></i></div></div></section>
     <p class="fback" id="hx-fback" hidden></p>
     <div class="starts">
@@ -3534,6 +3536,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=2765a4b3"></script>
+<script type="module" src="/front/main.js?cb=ac1285b1"></script>
 </body>
 </html>
