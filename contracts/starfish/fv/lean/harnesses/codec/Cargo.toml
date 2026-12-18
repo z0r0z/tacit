@@ -1,5 +1,5 @@
 [package]
-name = "tacit-round4-codec-check"
+name = "tacit-codec-check"
 version = "0.1.0"
 edition = "2021"
 publish = false

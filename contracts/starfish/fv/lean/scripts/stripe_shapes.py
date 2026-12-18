@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Check a supplied pinned shape enumeration, then emit its Lean certificate.
+"""Check a supplied shape enumeration against the stripe caps, then emit its Lean certificate.
 
-This intentionally does not include a fabricated registry. The input must
-record each round's packed-cell count immediately before its own
-next_multiple_of(2^21), the resulting committed area, and the verifier area.
-Checking their equality is an arithmetic consistency check, not a proof
-that a proof's areas are authenticated or that enumeration is complete.
+The caps are read from the Ziren sources pinned in source-lock.json. No registry
+is invented: the input, in the format of stripe-shapes.schema.json, must record
+each round's packed-cell count immediately before its own next_multiple_of(2^21),
+the resulting committed area, and the verifier area. Checking their equality is an
+arithmetic consistency check, not a proof that a proof's areas are authenticated
+or that the enumeration is complete.
 """
 from __future__ import annotations
 
@@ -17,11 +18,12 @@ import re
 import shutil
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
-CAPS = {"core": 544, "compress": 64, "wrap": 24, "compact": 544, "zk": 544}
+import lock
+
+ROOT = lock.ROOT
 UNIT = 2**21
-DEFAULT_TACIT = json.loads((ROOT/"source-lock.json").read_text())["current_tacit"]
-DEFAULT_ZIREN = "6a9a8f27af5573394a4ee6965e16056d7e473a7d"
+PROFILES = ("core", "compress", "wrap", "compact", "zk")
+PREFIX = "crates/pcs/src/"
 
 
 def require(condition, message):
@@ -34,7 +36,38 @@ def natural(value, label, positive=False):
     return value
 
 
-def checked_registry(data, tacit, ziren):
+def source_caps(source_dir=None):
+    """The stripe cap of each profile and the places the sources enforce it, from the locked text."""
+    jagged = lock.fetch_ziren(PREFIX+"whir/jagged.rs", source_dir).decode()
+    compact = lock.fetch_ziren(PREFIX+"whir/compact_params.rs", source_dir).decode()
+    zk = lock.fetch_ziren(PREFIX+"whir/zk.rs", source_dir).decode()
+    pcs = lock.fetch_ziren(PREFIX+"jagged_pcs.rs", source_dir).decode()
+
+    def constant(text, name):
+        found = re.search(r"pub const "+name+r": usize = (\d+);", text)
+        require(found is not None, f"{name} is not declared")
+        return int(found.group(1))
+
+    caps = {"core": constant(jagged, "CORE_MAX_STRIPES"), "compress": constant(jagged, "COMPRESS_MAX_STRIPES"),
+            "wrap": constant(jagged, "WRAP_MAX_STRIPES"), "compact": constant(compact, "COMPACT_MAX_STRIPES"),
+            "zk": constant(zk, "ZK_MAX_STRIPES")}
+    # Each profile reads its own constant, and the verifier rejects a proof past it.
+    for pattern in (r"Self::Core \| Self::Shrink => CORE_MAX_STRIPES",
+                    r"Self::Compress => COMPRESS_MAX_STRIPES",
+                    r"Self::Wrap => WRAP_MAX_STRIPES",
+                    r"Self::CompactShrink => super::compact_params::COMPACT_MAX_STRIPES",
+                    r"Self::ZkCompactShrink \| Self::ZkPoseidon2 => super::zk::ZK_MAX_STRIPES"):
+        require(re.search(pattern, jagged) is not None, f"max_stripes no longer reads: {pattern}")
+    require(re.search(r"pub fn check_stripe_cap\(", jagged) is not None and "if total > cap {" in jagged,
+            "check_stripe_cap no longer rejects a proof past the cap")
+    call = pcs.index("crate::whir::jagged::check_stripe_cap(")
+    require(pcs.rfind("fn ", 0, call) == pcs.rfind("fn verify_jagged_no_observe_with_profile", 0, call),
+            "check_stripe_cap is not called from verify_jagged_no_observe_with_profile")
+    require("if total > ZK_MAX_STRIPES {" in zk, "the zk opening no longer rejects a proof past the cap")
+    return caps, {profile: True for profile in PROFILES}
+
+
+def checked_registry(data, tacit, ziren, caps):
     require(type(data.get("schema_version")) is int and data["schema_version"] == 1,
             "schema_version must be integer 1")
     require(data.get("tacit_commit") == tacit, "Tacit revision mismatch")
@@ -47,14 +80,14 @@ def checked_registry(data, tacit, ziren):
             "enumeration.stdout_sha256 must identify the unedited enumerator output")
     shapes = data.get("shapes")
     require(isinstance(shapes, list) and shapes, "empty or missing shape registry")
-    seen, checked, maxima = set(), [], {p: None for p in CAPS}
+    seen, checked, maxima = set(), [], {p: None for p in caps}
     for shape in shapes:
         name, profile = shape.get("id"), shape.get("profile")
         require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_:/.-]+", name) is not None,
                 "shape id must use ASCII letters, digits, underscore, colon, slash, dot, or hyphen")
         require(name not in seen, f"duplicate shape id: {name}")
         seen.add(name)
-        require(profile in CAPS, f"{name}: unknown profile")
+        require(profile in caps, f"{name}: unknown profile")
         require(shape.get("log_stacking_height") == 21, f"{name}: stacking height must be 21")
         rounds = shape.get("rounds")
         require(isinstance(rounds, list) and rounds, f"{name}: empty round vector")
@@ -79,16 +112,16 @@ def checked_registry(data, tacit, ziren):
         require(sum(areas) <= 2**64-1, f"{name}: summed areas exceed 64-bit usize")
         total = sum(area >> 21 for area in areas)
         require(total == sum(areas) >> 21, f"{name}: unexpected alignment inconsistency")
-        require(total <= CAPS[profile], f"{name}: {total} stripes exceeds {profile} cap {CAPS[profile]}")
+        require(total <= caps[profile], f"{name}: {total} stripes exceeds {profile} cap {caps[profile]}")
         maxima[profile] = max(maxima[profile] or 0, total)
         checked.append({"id": name, "profile": profile, "round_areas": areas,
-                        "packed_cells": cells, "total_stripes": total, "cap": CAPS[profile]})
-    require(all(maxima[p] is not None for p in CAPS), "enumeration must cover all five named profiles")
+                        "packed_cells": cells, "total_stripes": total, "cap": caps[profile]})
+    require(all(maxima[p] is not None for p in caps), "enumeration must cover all five named profiles")
     return checked, maxima
 
 
 def lean_certificate(checked):
-    lines = ["import Tacit.StripeBounds", "", "namespace Tacit.Round4SuppliedStripeRegistry",
+    lines = ["import Tacit.StripeBounds", "", "namespace Tacit.SuppliedStripeRegistry",
              "open Tacit.StripeBounds", "", "def suppliedShapes : List Shape := ["]
     for i, shape in enumerate(checked):
         areas = ",".join(map(str, shape["round_areas"]))
@@ -97,34 +130,28 @@ def lean_certificate(checked):
     lines += ["", "theorem supplied_shapes_satisfy_cap_certificate :",
               "    registryCertificate suppliedShapes = true := by decide", "",
               "-- Completeness and area authentication remain external premises.",
-              "end Tacit.Round4SuppliedStripeRegistry", ""]
+              "end Tacit.SuppliedStripeRegistry", ""]
     return "\n".join(lines)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("registry", nargs="?", type=Path)
-    parser.add_argument("--tacit-commit", default=DEFAULT_TACIT)
-    parser.add_argument("--ziren-commit", default=DEFAULT_ZIREN)
+    parser.add_argument("--tacit-commit", default=lock.current_tacit())
+    parser.add_argument("--ziren-commit", default=lock.commit_of(lock.ZIREN))
+    parser.add_argument("--source-dir", type=Path, help="a Ziren checkout (or snapshot) laid out like the repository")
     parser.add_argument("--lean", action="store_true", help="compile the emitted registry certificate")
     args = parser.parse_args()
-    target = ROOT/"validation/round4-stripe-registry.json"
     if args.registry is None:
-        status = {"status": "PENDING_EXTERNAL_REGISTRY", "tacit_commit": args.tacit_commit,
-                  "ziren_commit": args.ziren_commit, "assumed_caps": CAPS,
-                  "observed_runtime_cap_at_6a9a8f2": {p: p == "zk" for p in CAPS},
-                  "actual_registry_supplied": False, "native_cap_patch_supplied": False,
-                  "certified_actual_shape_count": 0,
-                  "note": "Generic Lean cap lemmas and input checker are ready; no shape enumeration is invented."}
-        target.write_text(json.dumps(status, indent=2)+"\n")
-        print("PENDING: no pinned shape enumeration supplied; no actual shape-cap claim made.")
+        print("PENDING: no shape enumeration supplied; no actual shape-cap claim made.")
         raise SystemExit(2)
     for sha in (args.tacit_commit, args.ziren_commit):
         require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None, "full 40-hex source revisions required")
+    caps, runtime_cap_checks = source_caps(args.source_dir)
     raw = args.registry.read_bytes()
     data = json.loads(raw)
-    checked, maxima = checked_registry(data, args.tacit_commit, args.ziren_commit)
-    certificate = ROOT/"validation/round4-stripe-registry.lean"
+    checked, maxima = checked_registry(data, args.tacit_commit, args.ziren_commit, caps)
+    certificate = ROOT/"validation/stripe-registry.lean"
     certificate.write_text(lean_certificate(checked))
     if args.lean:
         lake = shutil.which("lake") or str(Path.home()/".elan/bin/lake")
@@ -133,16 +160,17 @@ def main():
         if result.returncode == 0:
             result = subprocess.run([lake, "env", "lean", str(certificate)], cwd=ROOT, capture_output=True, text=True)
             log += result.stdout+result.stderr
-        (ROOT/"validation/round4-stripe-registry-lean.log").write_text(log)
+        (ROOT/"validation/stripe-registry-lean.log").write_text(lock.scrub(log))
         require(result.returncode == 0, "Lean rejected supplied shape certificate; see validation log")
     status = {"status": "PASS_SUPPLIED_ARITHMETIC", "tacit_commit": args.tacit_commit,
               "ziren_commit": args.ziren_commit, "registry_sha256": hashlib.sha256(raw).hexdigest(),
-              "shape_count": len(checked), "per_profile_maxima": maxima, "assumed_caps": CAPS,
+              "shape_count": len(checked), "per_profile_maxima": maxima, "caps": caps,
+              "runtime_cap_checks_in_source": runtime_cap_checks,
               "shapes": checked, "lean_certificate_rechecked": args.lean,
               "registry_completeness_proved": False, "runtime_area_authentication_proved": False,
               "native_cap_enforcement_verified_by_this_checker": False,
               "scope": "Pinned supplied enumeration arithmetic and area consistency only; runtime coverage is a separate premise."}
-    target.write_text(json.dumps(status, indent=2)+"\n")
+    (ROOT/"validation/stripe-registry.json").write_text(json.dumps(status, indent=2)+"\n")
     print(f"PASS: {len(checked)} supplied shapes satisfy per-round padding, area consistency, and all five caps.")
 
 

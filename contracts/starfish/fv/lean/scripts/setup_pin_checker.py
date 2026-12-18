@@ -21,7 +21,7 @@ def main():
     out=ROOT/'.cache/tools';out.mkdir(parents=True,exist_ok=True)
     cast=out/'cast-v1.10.1'
     if not cast.exists():
-        request=urllib.request.Request(URL,headers={'User-Agent':'tacit-round4-pin-check/1'})
+        request=urllib.request.Request(URL,headers={'User-Agent':'tacit-pin-check/1'})
         with urllib.request.urlopen(request,timeout=60) as response:data=response.read()
         if hashlib.sha256(data).hexdigest()!=ARCHIVE_SHA256:
             raise SystemExit('Foundry archive hash differs from the reviewed release.')

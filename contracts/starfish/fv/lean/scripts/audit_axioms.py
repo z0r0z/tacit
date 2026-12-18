@@ -46,16 +46,17 @@ def strip_comments(text: str) -> str:
     return "".join(result)
 
 
-def declarations() -> list[dict]:
+def declarations(root: Path = ROOT) -> list[dict]:
+    """Every theorem of the package at `root` (this one unless another checkout is named)."""
     found = []
-    for path in sorted((ROOT/"Tacit").glob("*.lean")):
+    for path in sorted((root/"Tacit").glob("*.lean")):
         text = strip_comments(path.read_text())
         if re.search(r"\b(sorry|admit|axiom|native_decide|unsafe)\b", text):
-            raise SystemExit(f"forbidden proof shortcut in {path.relative_to(ROOT)}")
+            raise SystemExit(f"forbidden proof shortcut in {path.relative_to(root)}")
         namespace = re.search(r"^namespace\s+([A-Za-z0-9_.]+)", text, re.M).group(1)
         for match in re.finditer(r"^theorem\s+([A-Za-z0-9_'.]+)", text, re.M):
             found.append({"name": namespace+"."+match.group(1),
-                          "file": str(path.relative_to(ROOT)),
+                          "file": str(path.relative_to(root)),
                           "line": text[:match.start()].count("\n")+1})
     return found
 

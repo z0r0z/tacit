@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Round 5 exact fractions for the frozen 32-query spend report; optionally probe its real AIR.
+"""Exact fractions for the 32-query spend report; optionally probe its real AIR.
 
 This checks the source's round-by-round minimum convention. It does not
 turn that convention into a sum bound or prove the cryptographic reduction.
@@ -19,15 +19,16 @@ import shutil
 import subprocess
 import tempfile
 
-from round5_relation_binding import FROZEN_TACIT_COMMIT, run_check as relation_binding
+import lock as source_lock
+from relation_binding import run_check as relation_binding
 
 ROOT = Path(__file__).resolve().parents[1]
 STARFISH = ROOT.parents[1]
 REPO = STARFISH.parents[1]
 SPEND = STARFISH / "spend"
 VALIDATION = ROOT / "validation"
-P3_COMMIT = "0d803737b681774186cd283b1fd2d8e493655c82"
-TACIT_COMMIT = FROZEN_TACIT_COMMIT
+P3_COMMIT = source_lock.commit_of(source_lock.PLONKY3)
+TACIT_COMMIT = source_lock.current_tacit()
 EXPECTED = {
     "collision_resistance": 128, "commit_pow_bits": 0, "conjectured": 128,
     "degree_bits": 8, "log_blowup": 6, "log_final_poly_len": 0,
@@ -136,7 +137,7 @@ def curve_witness(m, ell):
 
 def rust_probe(offline=False):
     cargo = shutil.which("cargo") or str(Path.home()/".cargo/bin/cargo")
-    with tempfile.TemporaryDirectory(prefix="tacit-round5-spend-security-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="tacit-spend-security-") as tmp:
         dest = Path(tmp)/"spend"
         shutil.copytree(SPEND, dest, ignore=shutil.ignore_patterns("target", ".git"))
         manifest = dest/"Cargo.toml"
@@ -145,20 +146,20 @@ def rust_probe(offline=False):
         text = text.replace('path = "../vendor/p3-uni-stark"', f'path = "{STARFISH}/vendor/p3-uni-stark"')
         manifest.write_text(text)
         (dest/"examples").mkdir(exist_ok=True)
-        shutil.copyfile(ROOT/"scripts/round5_spend_security.rs", dest/"examples/round5_spend_security.rs")
-        command = [cargo, "run", "--locked", "--release", "--example", "round5_spend_security",
+        shutil.copyfile(ROOT/"scripts/spend_security.rs", dest/"examples/spend_security.rs")
+        command = [cargo, "run", "--locked", "--release", "--example", "spend_security",
                    "--target-dir", str(SPEND/"target")]
         if offline:
             command.insert(2, "--offline")
         result = subprocess.run(command, cwd=dest, text=True, capture_output=True)
-        (VALIDATION/"round5-spend-probe-rust.log").write_text(result.stderr)
+        (VALIDATION/"spend-security-probe-rust.log").write_text(source_lock.scrub(result.stderr))
         if result.returncode:
-            raise SystemExit(f"Rust probe failed ({result.returncode}); see validation/round5-spend-probe-rust.log")
+            raise SystemExit(f"Rust probe failed ({result.returncode}); see validation/spend-security-probe-rust.log")
         assert sha(dest/"Cargo.lock") == sha(SPEND/"Cargo.lock"), "probe changed the lockfile"
         for path in (SPEND/"src").rglob("*.rs"):
             assert sha(path) == sha(dest/path.relative_to(SPEND)), "probe changed production source"
         observed = json.loads(result.stdout)
-        (VALIDATION/"round5-spend-source-shape.json").write_text(json.dumps(observed, indent=2)+"\n")
+        (VALIDATION/"spend-source-shape.json").write_text(json.dumps(observed, indent=2)+"\n")
         return observed
 
 
@@ -169,7 +170,7 @@ def main():
     args = parser.parse_args()
     binding = relation_binding()
     observed = rust_probe(args.offline) if args.rust else json.loads(
-        (VALIDATION/"round5-spend-source-shape.json").read_text())
+        (VALIDATION/"spend-source-shape.json").read_text())
     runtime_binding = observed.pop("relation_binding")
     assert runtime_binding == {"description": binding["description"],
                                "id_hex": binding["relation_id_hex"],
@@ -186,7 +187,7 @@ def main():
     witnesses = [curve_witness(m, ell) for m in (9,128) for ell in (7,635)]
     paths = [SPEND/"src/lib.rs", SPEND/"src/tests.rs", SPEND/"src/shape.rs", SPEND/"src/relation.rs",
              SPEND/"Cargo.toml", SPEND/"Cargo.lock",
-             STARFISH/"vendor/p3-uni-stark/src/security.rs", REPO/"docs/QUANTUM-STATUS.md"]
+             STARFISH/"vendor/p3-uni-stark/src/security.rs"]
     data = {
         "tacit_base": TACIT_COMMIT, "plonky3_revision": P3_COMMIT,
         "status": "PASS_SOURCE_REPORT_ARITHMETIC",
@@ -196,10 +197,6 @@ def main():
         "source_probe_reexecuted": args.rust,
         "source_probe": observed,
         "relation_binding": runtime_binding,
-        "historical_round4": {"queries": 30, "credited_floor": 109, "credited_m": 25,
-                              "reoptimized_zero_credit_floor": 89, "zero_credit_m": 128,
-                              "artifact": "validation/round4-spend-security.json",
-                              "status": "HISTORICAL_UNCHANGED"},
         "source_hashes": [{"path": str(p.relative_to(REPO)), "sha256": sha(p)} for p in paths],
         "geometry": {"trace_rows": 128, "hiding_committed_coefficients": K,
                      "lde_domain": N, "nominal_rate": "1/64", "fri_degree": D,
@@ -221,7 +218,7 @@ def main():
                    "No cryptographic grinding reduction", "No claim that minimum equals summed error",
                    "Source 154-bit lower-bound convention retained", "Rounded decimals are display only; decisions use fractions"],
     }
-    (VALIDATION/"round5-spend-security.json").write_text(json.dumps(data, indent=2)+"\n")
+    (VALIDATION/"spend-security.json").write_text(json.dumps(data, indent=2)+"\n")
     print("PASS: 32-query source shape and relation ID; exact DKT26 floor113 at m9; fixed-m raw floor93; reoptimized raw floor95 at m128; BCIKS20 floor96 at m3; four curve-H witnesses.")
 
 
