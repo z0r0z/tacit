@@ -434,9 +434,8 @@ fn run_chain(seed: u64, blocks: usize, max_own: usize, max_queued: usize, capped
     Ok(())
 }
 
+// 256 random chains, or PROPTEST_CASES of them (proptest's own default reads that variable)
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
-
     #[test]
     fn b_blocks_match_the_specification(seed in any::<u64>(), blocks in 1usize..=6, own in 0usize..=8, queued in 0usize..=4, capped in any::<bool>()) {
         run_chain(seed, blocks, own, queued, capped, &mut Stats::default())?;
