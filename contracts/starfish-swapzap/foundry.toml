@@ -1,0 +1,18 @@
+# TacitV2SwapZap: self-contained (no libraries, no submodules). Fork tests need an RPC:
+#   forge test --fork-url https://ethereum-rpc.publicnode.com
+[profile.default]
+solc = "0.8.37"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+bytecode_hash = "none"
+cbor_metadata = false
+src = "src"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = []
+
+[profile.default.fuzz]
+runs = 96

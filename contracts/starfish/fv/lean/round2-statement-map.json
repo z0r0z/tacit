@@ -1,0 +1,266 @@
+{
+  "Tacit.Statement.timeWord_bound": {
+    "statement": "The skip/address/time pack fits exactly one unsigned 256-bit word.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.quadWord_bound": {
+    "statement": "Any four canonical u64 lanes fit one unsigned 256-bit word.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.timeWord_decode": {
+    "statement": "The Solidity shift/cast interpretation recovers all three word-12 fields.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.quadWord_decode": {
+    "statement": "The four shift/mask operations recover all pool or cap lanes in order.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.timeWord_injective": {
+    "statement": "Two packed word-12 values are equal only if skip, recipient, and time are all equal.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.quadWord_injective": {
+    "statement": "The packed word uniquely determines all four u64 lanes.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.words_length": {
+    "statement": "Every public statement has exactly 18 words.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.words_bound": {
+    "statement": "Each of the 18 statement words is a canonical unsigned 256-bit integer.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.words_injective": {
+    "statement": "The complete word vector uniquely determines every public-statement field.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.bytesLE_length": {
+    "statement": "The fixed-width low-byte-first encoder emits the requested number of bytes.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.bytesBE_length": {
+    "statement": "The big-endian encoder emits the requested number of bytes.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.readLE_bytesLE": {
+    "statement": "Decoding a bounded low-byte-first numeral recovers that numeral.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.readBE_bytesBE": {
+    "statement": "Decoding a bounded big-endian numeral recovers that numeral.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.bytesBE_injective": {
+    "statement": "Distinct bounded numerals have distinct fixed-width big-endian encodings.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.wordsBytes_length": {
+    "statement": "Serializing a word list emits exactly 32 bytes per word.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.wordsBytes_injective": {
+    "statement": "For equal-length lists of canonical words, equal serialized bytes imply equal words.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.encodeBytes_length": {
+    "statement": "Every full public statement occupies exactly 576 bytes.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.encodeBytes_injective": {
+    "statement": "Equal 576-byte public statements imply equality of every source field, including all seven digest fields.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.abiWords_concat": {
+    "statement": "The modeled bytes 32[18] ABI view concatenates to the Rust-style statement encoding.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.list_digest_slots": {
+    "statement": "The seven digest fields occupy words 4, 5, 6, 7, 8, 15, and 16 in tag order.",
+    "source": "[block/src/lib.rs:751–851](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L751-L851), [src/TacitBlocksV2.sol:863–954](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.readLE_injective": {
+    "statement": "Equal-length byte arrays with equal low-byte-first values are identical.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.readBE_injective": {
+    "statement": "Equal-length byte arrays with equal big-endian values are identical; leading-zero length is explicit.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.readLE_append": {
+    "statement": "Concatenating low-byte-first byte arrays has the exact base-256 positional value.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.readBE_append": {
+    "statement": "Concatenating big-endian byte arrays has the exact base-256 positional value.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.timeWord_bytes": {
+    "statement": "The numerical word-12 pack equals the exact 4+20+8-byte concatenation in Rust.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.quadWord_bytes": {
+    "statement": "The numerical pool/cap pack equals the exact four-u64 byte concatenation in Rust.",
+    "source": "[block/src/lib.rs:146–190](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190)"
+  },
+  "Tacit.Statement.list_widths": {
+    "statement": "The seven fixed record widths are 64, 32, 32, 128, 96, 52, and 96 bytes.",
+    "source": "[block/src/lib.rs:739–749](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L739-L749), [src/TacitBlocksV2.sol:1182–1185](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1182-L1185)"
+  },
+  "Tacit.Statement.flatten_fixed_injective": {
+    "statement": "Concatenation uniquely determines a known count of equally sized records.",
+    "source": "[block/src/lib.rs:739–749](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L739-L749), [src/TacitBlocksV2.sol:1182–1185](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1182-L1185)"
+  },
+  "Tacit.Statement.listPreimage_injective": {
+    "statement": "Canonical tag/count/fixed-record preimages are unambiguous before SHA-256; digest injectivity is not asserted.",
+    "source": "[block/src/lib.rs:739–749](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L739-L749), [src/TacitBlocksV2.sol:1182–1185](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1182-L1185)"
+  },
+  "Tacit.ContractRefinement.creditAt_sum": {
+    "statement": "Crediting a represented address increases the finite sum by exactly its credit.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.clearAt_sum": {
+    "statement": "Clearing one record removes exactly the amount recorded in that slot.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.amountAt_le_sum": {
+    "statement": "A selected nonnegative record cannot exceed the aggregate sum.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.depositRecord_coherent": {
+    "statement": "Adding a fresh pending record and incrementing pendingIn preserves aggregate correspondence.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.consumeRecord_coherent": {
+    "statement": "Erasing a pending record and subtracting its amount preserves aggregate correspondence.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.creditRecord_coherent": {
+    "statement": "Crediting an address and totalOwed by the same amount preserves aggregate correspondence.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.withdrawRecord_coherent": {
+    "statement": "Clearing an owed record and subtracting its amount preserves aggregate correspondence.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.clearAt_same": {
+    "statement": "The amount at a cleared record is zero.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.record_cannot_pay_twice": {
+    "statement": "The same consumed pending instance or cleared owed slot has no amount left for a second payment.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.deposit_record_refines": {
+    "statement": "A fresh record plus an exact incoming transfer implements Contract.Step.deposit under the explicit storage projection.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.land_record_refines": {
+    "statement": "Consuming the selected pending amount and adding it to chain balance implements Contract.Step.land.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.reclaim_record_refines": {
+    "statement": "Removing a selected pending record and making an exact transfer implements Contract.Step.reclaim.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.credit_record_refines": {
+    "statement": "A concrete owed-slot credit and chain subtraction implement Contract.Step.credit.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.withdraw_record_refines": {
+    "statement": "Clearing the paid address record and making an exact transfer implement Contract.Step.withdraw.",
+    "source": "[src/TacitBlocksV2.sol:661–709](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L661-L709), [src/TacitBlocksV2.sol:911–945](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L911-L945), [src/TacitBlocksV2.sol:980–1009](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L980-L1009)"
+  },
+  "Tacit.ContractRefinement.freezeHeld_bounds": {
+    "statement": "The frozen reserve is at most pool worth and at most observed funds beyond pending deposits and owed credits.",
+    "source": "[src/TacitBlocksV2.sol:1029–1053](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1029-L1053)"
+  },
+  "Tacit.ContractRefinement.freezeHeld_preserves_kept": {
+    "statement": "When observed cash already covers pending and owed liabilities, the frozen reserve leaves those liabilities covered.",
+    "source": "[src/TacitBlocksV2.sol:1029–1053](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1029-L1053)"
+  },
+  "Tacit.ContractRefinement.payout_le_reserved": {
+    "statement": "The source reserve cap derives the per-note paid-at-most-reserved premise, including the zero-pool branch.",
+    "source": "[src/TacitBlocksV2.sol:1029–1053](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1029-L1053), [src/TacitBlocksV2.sol:1121–1145](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1121-L1145)"
+  },
+  "Tacit.ContractRefinement.takeUnits_conservation": {
+    "statement": "All accepted checked inChain subtractions sum exactly to the initial balance minus the remainder.",
+    "source": "[src/TacitBlocksV2.sol:1121–1145](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1121-L1145)"
+  },
+  "Tacit.ContractRefinement.payouts_weighted_bound": {
+    "statement": "The sum of rounded exodus payouts, multiplied by pool units, is bounded by total exited units times the frozen reserve.",
+    "source": "[src/TacitBlocksV2.sol:1121–1145](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1121-L1145)"
+  },
+  "Tacit.ContractRefinement.aggregate_exodus_le_held": {
+    "statement": "Starting from inChain equal to the frozen pool, any accepted finite exodus history pays at most exodusHeld.",
+    "source": "[src/TacitBlocksV2.sol:1029–1053](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1029-L1053), [src/TacitBlocksV2.sol:1121–1145](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1121-L1145)"
+  },
+  "Tacit.ContractRefinement.scaled_exit_refines_exodus": {
+    "statement": "The source exodus scaling and funded subtraction imply Contract.Step.exodus, deriving the haircut rather than assuming its bound.",
+    "source": "[src/TacitBlocksV2.sol:1121–1145](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1121-L1145)"
+  },
+  "Tacit.ContractRefinement.commit_keeps_first_nonzero": {
+    "statement": "Commit does not replace an existing nonzero commitment timestamp.",
+    "source": "[src/TacitBlocksV2.sol:1069–1072](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1069-L1072)"
+  },
+  "Tacit.ContractRefinement.commit_new_then_repeat": {
+    "statement": "A first nonzero commitment time persists on subsequent commits.",
+    "source": "[src/TacitBlocksV2.sol:1069–1072](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1069-L1072)"
+  },
+  "Tacit.ContractRefinement.bindCall_success_guards": {
+    "statement": "A successful modeled bind implies frozen state, a valid destination, an existing commitment, and the reveal delay.",
+    "source": "[src/TacitBlocksV2.sol:1084–1097](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.ContractRefinement.bindCall_refines_earliest": {
+    "statement": "The checked bind control flow implements the existing earliest-binding transition under explicit authentication and timestamp boundaries.",
+    "source": "[src/TacitBlocksV2.sol:1084–1097](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.ContractRefinement.bindCall_replacement_is_earlier": {
+    "statement": "A successful replacement bind uses a strictly earlier commitment timestamp.",
+    "source": "[src/TacitBlocksV2.sol:1084–1097](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L1084-L1097)"
+  },
+  "Tacit.ContractRefinement.stuck_has_demand_and_skip_age": {
+    "statement": "The source stuck predicate implies a pending queue entry and both skip eligibility age bounds.",
+    "source": "[src/TacitBlocksV2.sol:572–595](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L572-L595)"
+  },
+  "Tacit.ContractRefinement.capped_skip_waits": {
+    "statement": "For a run capped at three, skipWait is exactly 7, 14, 28, or 56 days.",
+    "source": "[src/TacitBlocksV2.sol:584–595](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L584-L595), [src/TacitBlocksV2.sol:961–966](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L961-L966)"
+  },
+  "Tacit.ContractRefinement.fourth_wait_after_exodus": {
+    "statement": "The fourth consecutive stall would wait 56 days, longer than the 30-day exodus threshold.",
+    "source": "[src/TacitBlocksV2.sol:584–595](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L584-L595)"
+  },
+  "Tacit.ContractRefinement.switchTac_preserves_liabilities": {
+    "statement": "The successful token switch leaves chain units, pending units, total owed, and their computed liability supply unchanged.",
+    "source": "[src/TacitBlocksV2.sol:643–650](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L643-L650)"
+  },
+  "Tacit.ContractRefinement.switchTac_once": {
+    "statement": "With a genuinely fresh new-token address, the successful switch makes a second switch fail its old-token guard.",
+    "source": "[src/TacitBlocksV2.sol:643–650](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L643-L650)"
+  },
+  "Tacit.ContractRefinement.switched_supply_exact_backing": {
+    "statement": "The minted switchingSupply equals notes plus pending deposits plus owed credits in base token units.",
+    "source": "[src/TacitBlocksV2.sol:643–650](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L643-L650)"
+  },
+  "Tacit.Statement.readLE_bound": {
+    "statement": "Every low-byte-first byte array represents a numeral below the bound for its width.",
+    "source": "[Rust encoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190), [Solidity decoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.readBE_bound": {
+    "statement": "Every big-endian byte array represents a canonical numeral for its width.",
+    "source": "[Rust encoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190), [Solidity decoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.bytesBE_readBE": {
+    "statement": "Converting any source byte array to its numeral and back preserves every byte, including leading zeros.",
+    "source": "[Rust encoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190), [Solidity decoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.timeWord_bitOps": {
+    "statement": "Direct bit shifts and bit masks recover the three word-12 fields exactly.",
+    "source": "[Rust encoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190), [Solidity decoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  },
+  "Tacit.Statement.quadWord_bitOps": {
+    "statement": "Direct bit shifts and masks recover all four pool or cap lanes exactly.",
+    "source": "[Rust encoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/block/src/lib.rs#L146-L190), [Solidity decoding](https://github.com/z0r0z/tacit/blob/c04d14c19557d446b238364cfff8e128645e3aea/contracts/starfish/src/TacitBlocksV2.sol#L863-L954)"
+  }
+}

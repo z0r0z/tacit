@@ -25,7 +25,7 @@ import { makeEvmTx } from '../dapp/evm-tx.js';
 import { makeRateFeed, chainlinkEthBtc, coinbaseEthBtc, krakenEthBtc } from '../dapp/fastbridge-rate.js';
 import { hmac, sha256 } from '../dapp/vendor/tacit-deps.min.js';
 import {
-  jobKey, jobPrefix, infoKey, nfKey, nonceKey, heldKey, OPEN, HELD_S, DEFAULT_GAS, ETH_ASSET, checkSubmit, revertReason, RelayError, jobPutOpts, simCall, hasCode,
+  jobKey, jobPrefix, infoKey, nfKey, nonceKey, heldKey, heldAddrKey, OPEN, HELD_S, DEFAULT_GAS, ETH_ASSET, checkSubmit, revertReason, RelayError, jobPutOpts, simCall, hasCode,
   limitOf, pricesOf, simGas, signFees, bumpFees,
 } from '../worker/src/pool-v2-relay.js';
 
@@ -128,6 +128,13 @@ export function makePoolV2Relay({
     Object.assign(rec, { state, ...extra, settledAt: now() });
     // reverted on chain: its note is refused from now for HELD_S (kept before the record, so a restart between the two settles it again)
     if (rec.reverted) for (const nf of rec.nfs || []) await kv.put(heldKey(chainId, nf), rec.id, { expiration: Math.floor(now() / 1e3) + HELD_S });
+    // and an ETH recipient that holds code now, though the relayer saw none when it checked: it gained code (an EIP-7702 delegation) after, and the
+    // payout it refused is what reverted the spend. Only that account is held, not every recipient of a spend that reverted for another reason
+    if (rec.reverted) for (const a of rec.plain || []) {
+      let code = '0x';
+      try { code = await rpc('eth_getCode', [a, 'latest']); } catch { /* unread: not held */ }
+      if (hasCode(code)) await kv.put(heldAddrKey(chainId, a), rec.id, { expiration: Math.floor(now() / 1e3) + HELD_S });
+    }
     await put(rec);
     if (state !== 'landed') await release(rec); // a landed spend's nullifiers are spent on chain: holding them is harmless and they expire
     log(`pool-v2 relay: ${rec.id.slice(0, 12)} ${state}${extra.error ? `: ${extra.error}` : ''}`);
@@ -224,13 +231,16 @@ export function makePoolV2Relay({
     return rec;
   }
 
-  async function nextNonce() {
-    const chainNonce = big(await rpc('eth_getTransactionCount', [address, 'pending']));
-    const kept = BigInt((await kv.get(nonceKey(chainId))) || '0');
-    return chainNonce > kept ? chainNonce : kept;
+  // The chain's pending count, or one past the highest nonce of a spend that is still open here (signed or sent, not mined): a node may not count one
+  // yet. A nonce of a spend that has settled is not kept: if a landed spend's block is reorganised away and nothing mines it again, the count falls
+  // back, and a nonce kept past it would sign every later spend behind a gap nothing fills.
+  async function nextNonce(open) {
+    let next = big(await rpc('eth_getTransactionCount', [address, 'pending']));
+    for (const r of open) if (r.state !== 'queued' && OPEN.has(r.state) && r.nonce != null && BigInt(r.nonce) >= next) next = BigInt(r.nonce) + 1n;
+    return next;
   }
 
-  async function sendOne(rec, busyNfs) {
+  async function sendOne(rec, busyNfs, open) {
     if ((rec.nfs || []).some((nf) => busyNfs.has(nf))) return rec; // another open spend of the same note goes first
     for (const nf of rec.nfs || []) {
       if (await kv.get(heldKey(chainId, nf))) return settle(rec, 'refused', { error: 'a spend of this note failed on chain: this relayer does not send it again' });
@@ -249,7 +259,7 @@ export function makePoolV2Relay({
       if (e?.revert || /revert/i.test(String(e?.message))) return settle(rec, 'refused', { error: `it would fail now: ${revertReason(e)}` });
       throw e; // the chain could not be read: try again next tick
     }
-    const nonce = await nextNonce();
+    const nonce = await nextNonce(open);
     const { raw, txHash } = sign({ nonce, maxPriorityFeePerGas: fees.maxPriorityFeePerGas, maxFeePerGas: fees.maxFeePerGas, gasLimit, to: rec.to, data: rec.data });
     // kept before it is sent: a restart sends these same bytes
     Object.assign(rec, {
@@ -283,7 +293,7 @@ export function makePoolV2Relay({
     for (const rec of unsent ? [] : open.filter((r) => r.state === 'queued')) {
       if (sent >= maxPerTick) break;
       try {
-        const r = await sendOne(rec, busyNfs);
+        const r = await sendOne(rec, busyNfs, open);
         if (r.state !== 'queued') sent++;
         if (r.state === 'signed') break; // the node did not take it: the next round sends it again first
       } catch (e) { log(`pool-v2 relay: ${rec.id.slice(0, 12)}: ${String(e?.message || e).slice(0, 160)}`); }

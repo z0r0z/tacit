@@ -7,7 +7,7 @@ import {Poseidon2Hasher} from "../src/Poseidon2Hasher.sol";
 import {Poseidon2H2, Poseidon2H3, Poseidon2Climb} from "../src/Poseidon2Parts.sol";
 import {SwapEscrow} from "../src/SwapEscrow.sol";
 import {SwapShieldRouter} from "../src/SwapShieldRouter.sol";
-import {ShieldBoxes} from "../src/ShieldBox.sol";
+import {ShieldBox, ShieldBoxes} from "../src/ShieldBox.sol";
 import {PraxisAdapter, IPraxisPool} from "../src/PraxisAdapter.sol";
 import {V2DepositRouter, ITacitBlocksV2} from "../src/V2DepositRouter.sol";
 import {TransactVerifierDEV} from "../test/TransactVerifierDEV.sol";
@@ -274,6 +274,11 @@ contract DeployPoolV2 is Script {
         require(sameCode(s.swapRouter, "SwapShieldRouter.sol", "SwapShieldRouter"), "swap router code");
         require(sameCode(s.boxes, "ShieldBox.sol", "ShieldBoxes"), "boxes code");
         require(sameCode(ShieldBoxes(payable(s.boxes)).boxCode(), "ShieldBox.sol", "ShieldBox"), "box code");
+        // sameCode leaves immutables out, so what a landed ShieldBoxes was built with is read back here: the box code's factory is this
+        // ShieldBoxes (else its boxes could never be moved by it, or by whoever the factory is), and boxOf's hash is the hash of the init code
+        // boxes deploys with (else it names addresses boxes can never deploy to)
+        require(ShieldBox(payable(ShieldBoxes(payable(s.boxes)).boxCode())).factory() == s.boxes, "box factory");
+        require(ShieldBoxes(payable(s.boxes)).boxInitCodeHash() == keccak256(ShieldBoxes(payable(s.boxes)).boxInitCode()), "box init code hash");
         if (s.adapter != address(0)) require(sameCode(s.adapter, "PraxisAdapter.sol", "PraxisAdapter"), "adapter code");
         if (s.v2Router != address(0)) require(sameCode(s.v2Router, "V2DepositRouter.sol", "V2DepositRouter"), "v2 router code");
         ShieldedPoolV2 pool = ShieldedPoolV2(s.pool);
@@ -294,11 +299,14 @@ contract DeployPoolV2 is Script {
         if (s.adapter != address(0)) {
             PraxisAdapter a = PraxisAdapter(s.adapter);
             require(address(a.pool()) == s.pool && address(a.praxis()) == s.praxis && a.asset() == TXBTC, "adapter wiring");
+            IPraxisPool p = IPraxisPool(s.praxis);
+            require(a.token() == p.token() && a.size() == p.size() && a.amount() == uint256(p.size()) * p.UNIT_SCALE(), "adapter immutables");
         }
         if (s.v2Router != address(0)) {
             V2DepositRouter r = V2DepositRouter(payable(s.v2Router));
             require(address(r.pool()) == s.pool && address(r.v2()) == s.tacitBlocks, "v2 router wiring");
             require(r.POOL_ETH() == ETH, "v2 router eth");
+            require(r.unit() == ITacitBlocksV2(s.tacitBlocks).UNIT(), "v2 router unit");
         }
     }
 

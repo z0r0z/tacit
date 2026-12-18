@@ -1,0 +1,181 @@
+{
+  "status": "PASS_TARGETED_KERNEL_AXIOM_AUDIT",
+  "proof_baseline": "4d812ae553970b280fa16ea548ec973d99a28e9b",
+  "theorem_count": 103,
+  "baseline_theorem_count": 96,
+  "net_change": 7,
+  "custom_axioms": 0,
+  "logical_axioms_used": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "added_names": [
+    "Tacit.SpendSecurity.current_report_clears_113",
+    "Tacit.SpendSecurity.current_report_fails_114",
+    "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_clears_93",
+    "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_fails_94",
+    "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_query_binds",
+    "Tacit.SpendSecurity.no_candidate_clears_114",
+    "Tacit.SpendSecurity.no_zero_credit_candidate_clears_96",
+    "Tacit.SpendSecurity.query_count_matches_shape",
+    "Tacit.SpendSecurity.zero_credit_report_clears_95",
+    "Tacit.SpendSecurity.zero_credit_term_floors",
+    "Tacit.SpendShape.current_query_and_sibling_caps",
+    "Tacit.SpendShape.fixed_field_elements_32_queries"
+  ],
+  "deleted_names": [
+    "Tacit.SpendSecurity.current_report_clears_109",
+    "Tacit.SpendSecurity.current_report_fails_110",
+    "Tacit.SpendSecurity.no_candidate_clears_110",
+    "Tacit.SpendSecurity.no_zero_credit_candidate_clears_90",
+    "Tacit.SpendSecurity.zero_credit_report_clears_89"
+  ],
+  "modules": {
+    "SpendShape": {
+      "baseline": 7,
+      "current": 9,
+      "theorems": [
+        "Tacit.SpendShape.current_query_and_sibling_caps",
+        "Tacit.SpendShape.fixed_field_elements_32_queries",
+        "Tacit.SpendShape.fixed_round_counts",
+        "Tacit.SpendShape.opened_dimensions",
+        "Tacit.SpendShape.unground_witnesses_zero",
+        "Tacit.SpendShape.degree_bits_fixed",
+        "Tacit.SpendShape.read_guard",
+        "Tacit.SpendShape.sum_padding_zero",
+        "Tacit.SpendShape.read_unique_encoding"
+      ],
+      "sha256": "5e5fb9f51f0fbf26146342934c4328bc68a9462871dda7ebacad17fe5ded7419"
+    },
+    "SpendSecurity": {
+      "baseline": 29,
+      "current": 34,
+      "theorems": [
+        "Tacit.SpendSecurity.query_count_matches_shape",
+        "Tacit.SpendSecurity.pinned_opening_count",
+        "Tacit.SpendSecurity.hiding_height_and_rate",
+        "Tacit.SpendSecurity.conservative_field_cardinality",
+        "Tacit.SpendSecurity.chunked_deep_factor",
+        "Tacit.SpendSecurity.candidate_range_exact",
+        "Tacit.SpendSecurity.candidates_satisfy_geometry",
+        "Tacit.SpendSecurity.current_report_clears_113",
+        "Tacit.SpendSecurity.current_report_fails_114",
+        "Tacit.SpendSecurity.no_candidate_clears_114",
+        "Tacit.SpendSecurity.current_report_query_binds",
+        "Tacit.SpendSecurity.current_optimum_exact",
+        "Tacit.SpendSecurity.current_term_floors",
+        "Tacit.SpendSecurity.zero_credit_report_clears_95",
+        "Tacit.SpendSecurity.no_zero_credit_candidate_clears_96",
+        "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_clears_93",
+        "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_fails_94",
+        "Tacit.SpendSecurity.fixed_credited_optimum_without_credit_query_binds",
+        "Tacit.SpendSecurity.zero_credit_term_floors",
+        "Tacit.SpendSecurity.zero_credit_query_binds",
+        "Tacit.SpendSecurity.zero_credit_optimum_exact",
+        "Tacit.SpendSecurity.bciks_report_clears_96",
+        "Tacit.SpendSecurity.no_bciks_candidate_clears_97",
+        "Tacit.SpendSecurity.bciks_batch_binds",
+        "Tacit.SpendSecurity.bciks_optimum_exact",
+        "Tacit.SpendSecurity.credited_query_denominator",
+        "Tacit.SpendSecurity.list_geometry_valid",
+        "Tacit.SpendSecurity.source_list_size_conservative",
+        "Tacit.SpendSecurity.curve_interpolation_geometry",
+        "Tacit.SpendSecurity.curve_challenge_degree_ceilings",
+        "Tacit.SpendSecurity.curve_dimension_surpluses",
+        "Tacit.SpendSecurity.actual_agreement_covers_curve_threshold",
+        "Tacit.SpendSecurity.finite_curve_count_below_source_charge",
+        "Tacit.SpendSecurity.batch_line_H_has_no_surplus"
+      ],
+      "sha256": "6403cdaab7e5019427cde125251f9cb0b05debbd4b2fc29216928d643f18ec75"
+    },
+    "SpendEncoding": {
+      "baseline": 11,
+      "current": 11,
+      "theorems": [
+        "Tacit.SpendEncoding.digest_rejects_noncanonical",
+        "Tacit.SpendEncoding.digest_word_roundtrip",
+        "Tacit.SpendEncoding.word_digest_roundtrip",
+        "Tacit.SpendEncoding.wordOf_injective",
+        "Tacit.SpendEncoding.value_rejects_high_lane",
+        "Tacit.SpendEncoding.value_word_roundtrip",
+        "Tacit.SpendEncoding.decoded_value_limbs",
+        "Tacit.SpendEncoding.decoded_digest_canonical",
+        "Tacit.SpendEncoding.statement_publics_canonical",
+        "Tacit.SpendEncoding.public_values_length",
+        "Tacit.SpendEncoding.decoded_eval_conserves_value"
+      ],
+      "sha256": "2b6f3b38de843a37966d86418d5969d03ce0f90fd1ae3826ef3d3339f5df87e4"
+    },
+    "ByteCodec": {
+      "baseline": 24,
+      "current": 24,
+      "theorems": [
+        "Tacit.ByteCodec.varint_nonempty",
+        "Tacit.ByteCodec.encodeVar_length",
+        "Tacit.ByteCodec.encodeVar_decodes",
+        "Tacit.ByteCodec.varint_minimum_unique",
+        "Tacit.ByteCodec.varint_minimum",
+        "Tacit.ByteCodec.varint_canonical_of_length",
+        "Tacit.ByteCodec.scanVar_sound",
+        "Tacit.ByteCodec.scanVar_complete",
+        "Tacit.ByteCodec.scanVar_roundtrip",
+        "Tacit.ByteCodec.unterminated_rejected",
+        "Tacit.ByteCodec.readUnsigned_sound",
+        "Tacit.ByteCodec.scan_empty_rejected",
+        "Tacit.ByteCodec.scan_no_fuel_rejected",
+        "Tacit.ByteCodec.read_overflow_rejected",
+        "Tacit.ByteCodec.atom_minimum_unique",
+        "Tacit.ByteCodec.parsed_minimum",
+        "Tacit.ByteCodec.parsed_unique_of_length",
+        "Tacit.ByteCodec.canonical_parses",
+        "Tacit.ByteCodec.parsed_append",
+        "Tacit.ByteCodec.parsed_length_accounting",
+        "Tacit.ByteCodec.monty_roundtrip",
+        "Tacit.ByteCodec.accepted_monty_canonical",
+        "Tacit.ByteCodec.monty_rejects_alias",
+        "Tacit.ByteCodec.monty_rejects_wrong_width"
+      ],
+      "sha256": "5b38976d42e06ffc4214d318589d6975917db2ce62d2ca7b78096dc03918bc2c"
+    },
+    "SpendByteCodec": {
+      "baseline": 16,
+      "current": 16,
+      "theorems": [
+        "Tacit.SpendByteCodec.layoutLen_append",
+        "Tacit.SpendByteCodec.layoutLen_repeat",
+        "Tacit.SpendByteCodec.layoutLen_vector",
+        "Tacit.SpendByteCodec.layoutLen_rawVector",
+        "Tacit.SpendByteCodec.layoutLen_joined",
+        "Tacit.SpendByteCodec.fits_length",
+        "Tacit.SpendByteCodec.payload_length",
+        "Tacit.SpendByteCodec.multiproof_layout_length",
+        "Tacit.SpendByteCodec.spend_layout_length",
+        "Tacit.SpendByteCodec.canonical_size",
+        "Tacit.SpendByteCodec.accepted_wire_unique",
+        "Tacit.SpendByteCodec.canonical_wire_parses",
+        "Tacit.SpendByteCodec.canonical_wire_accepted",
+        "Tacit.SpendByteCodec.accepted_slice_unique",
+        "Tacit.SpendByteCodec.extra_bytes_rejected",
+        "Tacit.SpendByteCodec.accepted_wire_injective"
+      ],
+      "sha256": "11dad83c260a3e91c8493617e191010124e429ee0839c144d64b4bc3cd187518"
+    },
+    "SpendByteParser": {
+      "baseline": 9,
+      "current": 9,
+      "theorems": [
+        "Tacit.SpendByteParser.readItem_sound",
+        "Tacit.SpendByteParser.readLayout_sound",
+        "Tacit.SpendByteParser.readItem_roundtrip",
+        "Tacit.SpendByteParser.readLayout_roundtrip",
+        "Tacit.SpendByteParser.encode_injective_for_layout",
+        "Tacit.SpendByteParser.accepted_parser_canonical",
+        "Tacit.SpendByteParser.raw_truncation_rejected",
+        "Tacit.SpendByteParser.tag_mismatch_rejected",
+        "Tacit.SpendByteParser.count_mismatch_rejected"
+      ],
+      "sha256": "97e7a03e251a0c884216f208711d74302e24eda90919fb61152bd69f54efa236"
+    }
+  }
+}
