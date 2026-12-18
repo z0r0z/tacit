@@ -1,5 +1,5 @@
 {
-  "theorem_count": 922,
+  "theorem_count": 952,
   "custom_axioms": 0,
   "logical_axioms_used": [
     "Classical.choice",
@@ -2281,6 +2281,156 @@
       "name": "Tacit.EntryPoints.landPushedCall_failure_rolls_back",
       "file": "Tacit/EntryPoints.lean",
       "line": 1017
+    },
+    {
+      "name": "Tacit.ExodusConservation.allocation_safe",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 19
+    },
+    {
+      "name": "Tacit.ExodusConservation.share_rounding",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 32
+    },
+    {
+      "name": "Tacit.ExodusConservation.absent",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 58
+    },
+    {
+      "name": "Tacit.ExodusConservation.sum_change",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 67
+    },
+    {
+      "name": "Tacit.ExodusConservation.cap",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 125
+    },
+    {
+      "name": "Tacit.ExodusConservation.coverage",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 135
+    },
+    {
+      "name": "Tacit.ExodusConservation.ledger_step",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 144
+    },
+    {
+      "name": "Tacit.ExodusConservation.withdrawable",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 163
+    },
+    {
+      "name": "Tacit.ExodusConservation.advance",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 169
+    },
+    {
+      "name": "Tacit.ExodusConservation.conservation",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 201
+    },
+    {
+      "name": "Tacit.ExodusConservation.recipient",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 208
+    },
+    {
+      "name": "Tacit.ExodusConservation.seen_stays",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 217
+    },
+    {
+      "name": "Tacit.ExodusConservation.no_reissue",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 224
+    },
+    {
+      "name": "Tacit.ExodusConservation.full_withdrawal",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 229
+    },
+    {
+      "name": "Tacit.ExodusConservation.from_freeze",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 243
+    },
+    {
+      "name": "Tacit.ExodusConservation.full_rate",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 259
+    },
+    {
+      "name": "Tacit.ExodusConservation.shortfall_example",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 273
+    },
+    {
+      "name": "Tacit.ExodusConservation.freeze_allocation",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 299
+    },
+    {
+      "name": "Tacit.ExodusConservation.initial_matches",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 310
+    },
+    {
+      "name": "Tacit.ExodusConservation.capture_start",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 324
+    },
+    {
+      "name": "Tacit.ExodusConservation.issue_matches",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 345
+    },
+    {
+      "name": "Tacit.ExodusConservation.one_note",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 361
+    },
+    {
+      "name": "Tacit.ExodusConservation.exit_batch",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 396
+    },
+    {
+      "name": "Tacit.ExodusConservation.exit_call",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 421
+    },
+    {
+      "name": "Tacit.ExodusConservation.withdrawal_call",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 440
+    },
+    {
+      "name": "Tacit.ExodusConservation.refund_call",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 462
+    },
+    {
+      "name": "Tacit.ExodusConservation.reclaim_call",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 472
+    },
+    {
+      "name": "Tacit.ExodusConservation.append_history",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 485
+    },
+    {
+      "name": "Tacit.ExodusConservation.exit_conservation",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 493
+    },
+    {
+      "name": "Tacit.ExodusConservation.canonical_shortfall",
+      "file": "Tacit/ExodusConservation.lean",
+      "line": 509
     },
     {
       "name": "Tacit.ForcedQueue.rangeFees_append",
