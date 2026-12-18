@@ -322,7 +322,7 @@ export function fmtUnits(units, dp = 4) {              // value units -> "1,234.
   const base = BigInt(units) * UNIT, whole = base / 10n ** 18n, frac = (base % 10n ** 18n).toString().padStart(18, '0').slice(0, dp).replace(/0+$/, '');
   return whole.toLocaleString('en-US') + (frac ? '.' + frac : '');
 }
-export function fmtCap(units) { return BigInt(units) === U64_MAX ? 'no cap' : fmtUnits(units, 0); }
+export function fmtCap(units) { return BigInt(units) === U64_MAX ? 'no cap' : fmtUnits(units, 4); }      // a cap a governance vote sets can have a fraction: 2.5 is not "2"
 export function sharePrice(pool, shares, assetIndex) {   // (pool + V) / (shares + V), what one share is worth in units of the asset
   const v = VIRTUAL[assetIndex], num_ = BigInt(pool) + v, den = BigInt(shares) + v;
   return Number((num_ * 10n ** 9n) / den) / 1e9;

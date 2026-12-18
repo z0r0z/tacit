@@ -85,6 +85,7 @@ test('pools, caps, money and share price', () => {
   const c = C.capsFrom(cw);
   assert.equal(C.fmtCap(c[0]), '10'); assert.equal(C.fmtCap(c[1]), '100,000'); assert.equal(C.fmtCap(c[2]), '25,000'); assert.equal(C.fmtCap(c[3]), '10');
   assert.equal(C.fmtCap((1n << 64n) - 1n), 'no cap');
+  assert.equal(C.fmtCap(5n * 10n ** 7n), '0.5'); assert.equal(C.fmtCap(25n * 10n ** 7n), '2.5'); assert.equal(C.fmtCap(1234567890n), '12.3456');      // a fraction is shown, never cut to a whole number
   assert.equal(C.fmtUnits(150000000n), '1.5');
   assert.equal(C.sharePrice(10n ** 8n, 10n ** 8n, 1), 1);
   assert.ok(C.sharePrice(102n * 10n ** 6n, 10n ** 8n, 1) > 1);
@@ -494,7 +495,8 @@ async function bootTracker(kept) {
   }
 }
 
-test('a first read that fails leaves the picture the page drew from its store, and what the header light follows, with a note that it is reconnecting', async () => {
+// What a browser that has seen the chain keeps: five landed blocks and the last picture (tracker-store.js's localStorage shape).
+async function keptPicture({ caps } = {}) {
   const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
   const S = { landed: new Map(), published: new Map(), times: new Map(), gas: new Map() };
   for (let h = 1; h <= 5; h++) {
@@ -506,8 +508,13 @@ test('a first read that fails leaves the picture the page drew from its store, a
   }
   const state = { atBlock: TRACKER.startBlock + 2000, chainAddr: TRACKER.chain, height: 5, lastLanded: 1_765_015_000, window: 1200, queued: 0, queueDone: 0, disabled: 0, frozen: false, successor: '0x' + '0'.repeat(40), dropping: false,
     legs: [{ index: 0, address: '0xaa', name: 'Ziren', enabled: true }, { index: 1, address: '0xbb', name: 'SP1', enabled: true }],
-    assets: C.ASSETS.map((name) => ({ name, inChain: 10n ** 8n, cap: 10n ** 9n, pool: 10n ** 8n, shares: 10n ** 8n, pending: 0n })), tacPot: null };
-  const { views, root } = await bootTracker(K.toJson(K.toLocal(S, TRACKER.startBlock, TRACKER.startBlock + 1500, state)));
+    assets: C.ASSETS.map((name, i) => ({ name, inChain: 10n ** 8n, cap: caps ? caps[i] : 10n ** 9n, pool: 10n ** 8n, shares: 10n ** 8n, pending: 0n })), tacPot: null };
+  return { json: K.toJson(K.toLocal(S, TRACKER.startBlock, TRACKER.startBlock + 1500, state)), state };
+}
+
+test('a first read that fails leaves the picture the page drew from its store, and what the header light follows, with a note that it is reconnecting', async () => {
+  const { json, state } = await keptPicture();
+  const { views, root } = await bootTracker(json);
   assert.ok(views.length >= 2, `the kept picture, then what the failed read draws (${views.length} views)`);
   assert.equal(views[0].height, '5', 'the kept picture is drawn at once');
   const after = views[1];
@@ -517,6 +524,16 @@ test('a first read that fails leaves the picture the page drew from its store, a
   assert.match(root.textContent, /reconnecting to Ethereum/);      // what the page shows once that second view is drawn
   assert.match(root.textContent, /latest block/);
   assert.doesNotMatch(root.textContent, /PILOT OPENS SOON|RECONNECTING/);
+});
+
+test('the asset rows show a fractional cap whole and a pool with no cap says so, to the eye and to a screen reader', async () => {
+  const half = 5n * 10n ** 7n, none = (1n << 64n) - 1n;
+  const { json } = await keptPicture({ caps: [25n * 10n ** 7n, none, half, 10n ** 9n] });
+  const { root } = await bootTracker(json);
+  const rows = [...root.querySelectorAll('.sft-arow[data-asset]')].map((r) => ({ asset: r.dataset.asset, cap: r.querySelector('.cap').textContent, label: r.querySelector('.bar').getAttribute('aria-label') }));
+  assert.deepEqual(rows.map((r) => r.cap), ['of 2.5', 'of no cap', 'of 0.5', 'of 10']);
+  assert.equal(rows[1].label, `${rows[1].asset} has no cap`);
+  assert.match(rows[0].label, /^ETH 40\.0 percent of its cap$/);
 });
 
 test('the dark live strip\'s pill is light on dark in either colour scheme, and the header wraps on a phone instead of running past the edge', () => {
