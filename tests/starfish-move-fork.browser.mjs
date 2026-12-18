@@ -15,6 +15,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { makeStarfishMove } from '../server/starfish-move.mjs';
 import { parseSendLink } from '../dapp/confidential-send-link.js';
+import { MOVE_TO_BETA_OPEN } from '../dapp/starfish/wallet/config.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -186,14 +187,14 @@ try {
 
   let ctx, page;
   if (!ONLY) {
-    // 0. without the flag nothing is offered
+    // 0. the flag: while the move is not open to everyone (MOVE_TO_BETA_OPEN) nothing is offered without it; once it is open, anyone gets the option and the deep link
     ctx = await context({ flag: false });
     page = await open(ctx, '/starfish/?move=tac');
     await page.waitForSelector('#sf-card:not([hidden])');
     await pause(1500);
-    assert.equal(await page.locator('#sfc-move').isVisible(), false);
-    assert.equal(await page.locator('[data-asset="tac-v1"]').evaluate((e) => e.hidden), true);
-    ok('without the flag the option and the deep link show nothing');
+    assert.equal(await page.locator('#sfc-move').isVisible(), MOVE_TO_BETA_OPEN);
+    assert.equal(await page.locator('[data-asset="tac-v1"]').evaluate((e) => e.hidden), !MOVE_TO_BETA_OPEN);
+    ok(MOVE_TO_BETA_OPEN ? 'the move is open to everyone: with no flag set the option and the deep link show' : 'without the flag the option and the deep link show nothing');
     await ctx.close();
 
     // 1. the /starfish/ card: pick the option, confirm an amount, V1 pays the box, the relay completes it
