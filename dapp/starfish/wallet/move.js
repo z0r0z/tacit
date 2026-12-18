@@ -8,8 +8,9 @@
 import { keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { apiFetch, walletRpcFetch } from '/private-route.js?cb=4113b150';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=4a843240';
+import { V2_CONTRACTS, feeShown, formatValue, parseUnits, readV2Fee } from '/starfish/wallet/starfish-v2.js?cb=f37a4e7b';
 import { rememberBox, tacRoom } from '/starfish/wallet/move-guard.js?cb=933eedef';
+import { earnControl } from '/starfish/wallet/points-link.js';
 
 export const MOVE_BASE = 0x4d560000;
 export const TAC = 2, UNIT = 10n ** 10n;
@@ -176,6 +177,8 @@ const CSS = `
 .sfm { display: grid; gap: 10px; margin: 10px 0 0; font-size: 12.5px; text-align: left; min-width: 0; }
 .sfm[hidden] { display: none; }
 .sfm p { margin: 0; color: var(--mute); text-wrap: pretty; line-height: 1.55; }
+.sfm .sfm-earn { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: var(--mute); cursor: pointer; }
+.sfm .sfm-earn input { margin-top: 3px; flex: none; }
 .sfm .sfm-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 12px 14px; background: var(--field, color-mix(in srgb, var(--ink) 4%, transparent)); border: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 16px; }
 .sfm b { font-weight: 500; color: var(--ink); }
 .sfm label { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
@@ -351,14 +354,15 @@ export function mountMove(root, env) {
       }
       if (waiting) {
         const units = BigInt(waiting.units);
-        const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, 'Send from my Tacit wallet'), code = el('code', {}, '…');
-        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0), link, code,
+        const link = el('a', { class: 'sfm-btn sfm-go', target: '_blank', rel: 'noopener' }, 'Send from my Tacit wallet'), code = el('code', {}, '…'), earn = el('div', {});
+        out.push(el('div', { class: 'sfm-tile' }, el('b', {}, `Move ${show(units)} TAC`), steps(0), link, code, earn,
           el('p', {}, 'Your V1 wallet opens with the payment filled in. Press Pay there and come back: the rest happens by itself, usually in 5 to 20 minutes.'),
           el('button', { type: 'button', class: 'sfm-link', disabled: S.busy, onclick: () => { writeRec(S.short, null); S.rec = null; paint(); } }, 'Change the amount')));
         w.boxAt(MOVE_BASE + waiting.n, TAC).then((a) => {
           rememberQuiet(a);
           link.href = `/tac/#to=${a}&amt=${amountText(units)}`;
           code.textContent = a;
+          earn.replaceChildren(earnControl(m.env, el, { box: a, say }));
         }, () => {});
       }
       if (S.done && !S.deposits.length && !holding.length && !waiting) out.push(el('div', { class: 'sfm-tile' }, el('b', {}, 'Moved'), steps(3)));
