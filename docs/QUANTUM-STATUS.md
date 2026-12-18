@@ -17,7 +17,7 @@ V2 can and cannot claim about quantum computers. It does not certify anything.
 - that V2 has a NIST security category;
 - that V2 is "as secure as ML-KEM-768";
 - that the whole of V2, or every proof family, has at least 112 raw bits: the independently summed identified-event probabilities (round-2 review, no grinding credit) are 111.51 for a core shard, 111.51 for the native global proof, 111.51 for normalize/ordinary recursion, 111.35 for the root/step 4 and 110.87 for the private step 3, 113.59 for compact step 5 (conditional), and four interface terms are not yet charged; each single query, fold and mix term is at least 112 raw under DKT26, which is a different statement;
-- that every compact component has 145 bits (the corrected batching certificate gives about 142.2 at 544 stripes under the work-credit convention);
+- that every compact component has 145 bits (the corrected batching certificate gives 141.99 at 544 stripes with the exact grinding credit);
 - a number such as "128 quantum bits" or "2^45.6 quantum queries" for the proof system.
 - that every proof in V2 reaches the 112-bit raw floor of the block-proof schedules: the client spend proof (the forced-spend path) is 113 bits under DKT26 including 20 bits of query-grinding work credit (about 93 bits raw, without grinding; 112 under DKT26 with grinding counted only), 96.6 under BCIKS20, with 128 conjectured; the grind is classical work credit and this is not a quantum figure. A forced spend must fit one mempool transaction (a proof is about 120.5 KB, 122.6 KB the largest measured), which caps its query count (32), so it is stated as is.
 
@@ -54,18 +54,22 @@ were stated wrongly. The sections below say which, and what we checked in our ow
   oracle. The ledger's rule that recursion depth adds no growth is not supported by it. We have not read that theorem ourselves;
   this is the reviewers' account.
 - **Q6 batching, corrected.** For the final WHIR stage the earlier scripts printed 145.00 / 142.02 (weakest / union) and, with
-  grinding at half credit, 131.00 / 128.02. The corrected figures are **142.01 / 141.01** and **128.01 / 127.01**, and the earlier
-  ones are superseded. Under no grinding credit the batching row is 114.01 raw (8-column union), or 117.01 raw in the interleaved
-  form of Jo26, which is a lead we have not checked. "Half credit for grinding" is an accounting convention, not a theorem.
-- **Where we are with no grinding credit.** In the pinned build (`df22272f0`, see `contracts/starfish/programs/pins.json`) every
+  grinding at half credit, 131.00 / 128.02. The pinned scoring function (`batching_credit_bits` in `crates/pcs/src/whir/jagged.rs`:
+  the batching term's raw bits, floored, plus the exact grinding credit) puts the weakest component at 114.2 raw bits at 21
+  stacking-height bits and 544 stripes, so **141.99** with the 28-bit grind credited in full (27.989) and **127.99** with it at
+  half credit; the earlier figures are superseded. The union over all components was not recomputed. Under no grinding credit the
+  batching row is 114.01 raw (8-column union), or 117.01 raw in the interleaved form of Jo26, which is a lead we have not checked.
+  "Half credit for grinding" is an accounting convention, not a theorem.
+- **Where we are with no grinding credit.** In the pinned build (`9dad0989`, see `contracts/starfish/programs/pins.json`) every
   query phase and every folding step of the compact schedule is solved to at least **112 raw bits** with no grinding credit, which
   is b = 48 in the reviewers' `T = 2b + 16` convention. The batching term at the 544-stripe cap is also above 112 raw before any
   grind, and the final mix is 119.52 raw bits. Unit tests in `crates/pcs/src/whir/zk.rs` hold these in place
   (`the_zk_compact_schedule_is_at_the_zero_credit_floor`, `the_batching_term_is_sized_for_the_stripe_cap`,
-  `the_final_mix_meets_the_target`). The weakest component of about 101.5 raw bits (b = 43) belongs to the build the reviewers
-  first read. Summed over a whole proof family the figure is still just under 112 (the sums in the list above), and four
-  interface terms are not yet charged. A target of b = 64 cannot be reached at degree 5 whatever the query count, so it needs a
-  larger extension.
+  `the_final_mix_meets_the_target`). The sources these figures come from (`crates/pcs/src/whir/`, `crates/pcs/src/shrink/`,
+  `crates/primitives/`, `crates/prover/src/shrink/`, and `crates/pcs/src/params.rs`, `zk_budget.rs`, `zk_rng.rs`) are identical
+  at `9dad0989` and at `df22272f0`, the commit the round-2 review measured. The round-2 review's sums over a whole proof family
+  are still just under 112 (the list above), and four interface terms are not yet charged. A target of b = 64 cannot be reached
+  at degree 5 whatever the query count, so it needs a larger extension.
 - **Privacy.** Local masking lemmas are proved: seeded row openings, a full-rank sumcheck mask, and the out-of-domain pads. The
   pad-rank failure bound is about 2^-149 under independent ideal randomness. The real prover does not use ideal randomness: it
   expands 256-bit seeds (`random_cells` in `crates/pcs/src/whir/zk.rs` fills each block from `StdRng::from_seed`, seeds from
@@ -85,7 +89,7 @@ were stated wrongly. The sections below say which, and what we checked in our ow
 The statement is about the Ziren leg and the hash-based parts only. It excludes, and no document should imply otherwise:
 
 - **The SP1 leg** (Groth16 over BN254, Praxis ceremony). It is assumed dropped: governance calls `scheduleDrop(1)` and, after
-  `DROP_DELAY` (7 days), anyone calls `drop()` (`TacitBlocksV2.sol`; index 1 is the SP1 leg, checked in the deploy script). Until
+  `DROP_DELAY` (7 days), anyone calls `drop()` within `DROP_GRACE` (30 days) of that time, or the drop lapses (`TacitBlocksV2.sol`; index 1 is the SP1 leg, checked in the deploy script). Until
   then both legs are required, so a quantum computer alone does not forge a block, but that is not a post-quantum guarantee for the
   SP1 half. Governance is a classical multisig.
 - **Wallet-signature accounts.** A seed derived from an ECDSA signature is as strong as that key. Accounts must come from a
