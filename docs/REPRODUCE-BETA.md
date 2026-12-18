@@ -67,9 +67,31 @@ It compiles the contracts with the pinned compiler, compares the 12 creation-cod
 
 ## What this does and does not cover
 
-Steps 1 and 2 show that the program you rebuild is the one the on-chain verifier holds, and that the deployed contracts are this source. They do not generate a Ziren proof; the proving pipeline is not part of this guide yet.
+Steps 1 and 2 show that the program you rebuild is the one the on-chain verifier holds, and that the deployed contracts are this source. They do not generate a Ziren proof; step 3 builds the prover but a full proof run is not part of this guide yet.
 
-## 3. The SP1 side
+## 3. The Ziren prover
+
+The beta's Ziren proofs come from three programs, all built from public sources at the tags below. Build them on the same machine as step 1 (Go, Rust and the Ziren toolchain installed):
+
+```sh
+# the fork at tag starfish-beta is already in ./ziren-fork (step 1); the prover's generator is z0r0z/OPSuccinct, tag starfish-beta
+git clone --branch starfish-beta https://github.com/z0r0z/OPSuccinct op
+
+# the two Ziren-side programs, from the fork
+cd ziren-fork
+RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p zkm-prover --features zk-circuit --example zk_rec_leg
+RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p zkm-prover --features zk --example zk_p2_wrap
+
+# the generator's exporter, from OPSuccinct (its Ziren crates are the same fork commit, 9dad0989)
+cd ../op
+RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo build --release -p ziren-shrink-export --features machine --example export_fixture
+```
+
+`contracts/starfish/e2e/prove-ziren-rec-leg.sh` is the script the leader's prover runs with these three programs.
+
+Checked: all three build from a fresh clone of the two tags on a clean Linux machine. Not checked here: a full block proof made from these builds and settled against the verifier. The OPSuccinct tag is the exact source tree the beta prover machine runs, with its Ziren dependency pointed at the public fork instead of a local path.
+
+## 4. The SP1 side
 
 The SP1 guest rebuilds the same way with `bash programs/pins.sh sp1` (SP1 6.10 via `sp1up`). See [`REPRODUCIBLE-BUILDS.md`](REPRODUCIBLE-BUILDS.md).
 
