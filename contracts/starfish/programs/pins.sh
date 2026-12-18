@@ -5,7 +5,7 @@
 #   programs/pins.sh ziren [--write]   Ziren's guest toolchain (`zkmup`, release 20260917), nightly-2026-09-17; the guest's RUNTIME (zkm-zkvm: entrypoint,
 #                                      allocator, input reads) is OUR fork's, staged from the git commit pins.json `ziren.guest_runtime_commit` of the
 #                                      checkout ZIREN_FORK_TREE names (guest/Cargo.toml's [patch]); the host's SDK is our fork at the commit its Cargo.toml
-#                                      pins (df22272f)
+#                                      pins (the same commit, 9dad0989)
 #   programs/pins.sh ziren-entry <program.json> <fork vk_root.bin> [--write]
 #                                      the Ziren shrink entry's baked application key (`public_binding.application` of the generator's
 #                                      compiled program, Ziren's koalabears_to_bn254) is the block program's key (`ziren.program_vkey`)
@@ -22,8 +22,7 @@
 #
 # The Ziren guest's runtime: the guest depends on upstream's zkm-zkvm (d991994c) and `guest/Cargo.toml` redirects it by a path [patch] to
 # `../../../ziren-fork/crates/zkvm/entrypoint`, i.e. $ROOT/ziren-fork once staged. The `ziren` leg therefore
-# - needs pins.json `ziren.guest_runtime_commit` to be a 40-hex commit (it is a marked placeholder until the final guest is built against the
-#   final fork head: the run stops while it is), and ZIREN_FORK_TREE to be a git checkout of the fork whose HEAD is that commit and whose
+# - needs pins.json `ziren.guest_runtime_commit` to be a 40-hex commit (it is: 9dad0989, public as tag `starfish-beta` on z0r0z/Ziren), and ZIREN_FORK_TREE to be a git checkout of the fork whose HEAD is that commit and whose
 #   Cargo.toml, crates/zkvm and crates/primitives are clean (anything else stops the run);
 # - stages those paths from the commit (git archive, not the working tree) at $ROOT/ziren-fork, next to $ROOT/starfish;
 # - resolves the staged guest with `cargo metadata --locked` and refuses it, before any build, unless its zkm-zkvm, zkm-lib and zkm-primitives
