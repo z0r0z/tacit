@@ -303,7 +303,7 @@ words 12, 13, 14 and 17) are in [`docs/TACITBLOCKS-V2.md`](TACITBLOCKS-V2.md), s
 
 - **Ziren profile digest.** The fork's frozen schedule (profile digest) is `4b51e3de30af9d3b351d49215d3dff0f290deb2f2933804957f19e2516e84fa1`, pinned in `crates/pcs/src/profile.rs` and `crates/prover/vk_map_profile.txt` of the fork commit in `programs/pins.json` (`ziren_zk.commit`).
 - **Proof system security.** Ziren leg (the final shrink): 141.99 bits (weakest component) classical accounting and 127.99 (weakest component; the union was not recomputed) with grinding bits at half, for that final WHIR stage only (section 3). **No end-to-end quantum security level is claimed for the proof system.** The challenge field is a degree-5 extension (`X^5 + X^2 - 1`). The "about 2^45.6 queries" ledger figure is a reproduction under unproven assumptions, not a result. Open obligations: `docs/QUANTUM-STATUS.md`.
-  Spend proofs (32 queries, blowup 64, 20 grinding bits): about 113.5 bits proven under DKT26 with the 20 grinding bits credited (about 95.8 with no credit, by an independent port of the calculator's formulas; the repo's `security_bits` test prints its own figures), 96.6 under BCIKS20, 128 conjectured (section 5). Figures of 109.14 and 89.83 in other reports are the same calculator at 30 queries, the parameters before the change to 32.
+  Spend proofs (32 queries, blowup 64, 20 grinding bits): 113 bits proven under DKT26 with the 20 grinding bits counted as work credit, 96.6 under BCIKS20 and 128 conjectured, as Plonky3's calculator counts them for this AIR (the ignored test `security_bits` in `spend/src/tests.rs` prints them; section 5).
 - **Hash digests.** Ziren and the spend relation use KoalaBear Poseidon2 with 8-element (about 248-bit) digests: about 124 bits
   against classical collisions. Against quantum collision search the textbook count is lower (about 83 bits), and counting a
   realistic quantum machine's memory cost brings it back near the classical figure. These are benchmarks for an ideal 8-element
@@ -402,9 +402,11 @@ larger impact, or a broken assumption.
   `withdraw` (open to anyone; it pays the old TAC, honest credits included) and only then calls `switchTac`. The contract refuses the
   switch while a TAC deposit is pending (`PendingTac`), and a pending deposit that a queued entry names stays pending
   (`DepositQueued`) until a block reaches or passes over the entry, or the chain freezes.
-- **Spend-proof security level.** The spend proofs (32 queries, blowup 64, 20 grinding bits) reach about 113.5 bits under DKT26 (including 20 bits of query-grinding work credit, a classical credit and not a quantum figure; about 95.8 bits raw by an independent port of the calculator, which the `security_bits` test should confirm; the same calculator at 30 queries, the earlier setting, gives 109.14 and 89.83) and 96.6 bits under BCIKS20, with 128 bits
-  conjectured. Run the `security_bits` test to reproduce these figures. Proof size (about 120.5 KB, 119 to 123 KB) caps the query count, because a
-  forced spend must fit one mempool transaction.
+- **Spend-proof security level.** The spend proofs (32 queries, blowup 64, 20 grinding bits) reach 113 bits proven under DKT26
+  (including 20 bits of query-grinding work credit, a classical credit and not a quantum figure) and 96.6 bits under BCIKS20, with 128
+  bits conjectured, as the `security_bits` test prints them (`cargo test --release -- --ignored security_bits --nocapture` in `spend/`).
+  A proof is about 120 KB (120,308 and 121,396 bytes for the two one-input spends `examples/prove_timing.rs` proves). Its size caps the
+  query count, because a forced spend must fit one mempool transaction.
 - **Block gas.** A block lands in three transactions: two settle the Ziren proof on the streaming verifier (`begin` and `step`), and
   `land` checks the SP1 proof and moves the state. Measured on mainnet, the block at height 141 took 12,798,521 gas for `begin`
   (127,428 bytes of calldata), 5,134,250 for `step` (87,556 bytes) and 471,062 for `land`: 18,403,833 in all. Each streaming call is
