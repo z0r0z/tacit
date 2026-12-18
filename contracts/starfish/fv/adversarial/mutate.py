@@ -251,6 +251,14 @@ def one(root, mutant, runs, depth, halmos, fuzz):
         # a kill is a property failing, never setUp or the build
         killed = code != 0 and bool(fails) and not any("setUp()" in f or "deploy failed" in f for f in fails)
         line += f" fuzz {'KILLED' if killed else 'SURVIVED'} ({dt:.0f}s)"
+        # the failing tests' names, each at the end of its [FAIL ...] line
+        names = []
+        for f in fails:
+            n = re.findall(r"\]\s+((?:test|invariant)\w*)\(", f)
+            if n and n[-1] not in names:
+                names.append(n[-1])
+        if names:
+            line += " by " + ", ".join(names)
         if fails:
             line += " :: " + fails[0][:200]
         if code != 0 and not fails:

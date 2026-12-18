@@ -1,5 +1,6 @@
 #!/bin/sh
-# Halmos over an etched fixture (no constructor in setUp). Regenerate the fixture after any change to src/TacitBlocksV2.sol:
+# Halmos over an etched fixture (no constructor in setUp) for TacitBlocksV2HalmosC, and over the test base (its setUp runs the constructor,
+# which needs the patch below) for TacitBlocksV2Halmos. Regenerate the fixture after any change to src/TacitBlocksV2.sol:
 #   python3 fv/halmos/gen_fixture.py
 # Halmos builds the whole Foundry project itself (FOUNDRY_DYNAMIC_TEST_LINKING=false: it reads plain artifacts).
 # Halmos 0.3.3 declares the SHA-256 precompile's function over `arg_size` bits, not 8 x `arg_size` (the size is in bytes), so a path
@@ -13,4 +14,4 @@ if ! command -v halmos >/dev/null 2>&1; then
   [ "${FV_ALLOW_MISSING:-0}" = 1 ] && exit 0
   exit 127
 fi
-exec env FOUNDRY_DYNAMIC_TEST_LINKING=false halmos --root "$STARFISH" --contract TacitBlocksV2HalmosC --loop 4 --solver-timeout-assertion 0 "$@"
+exec env FOUNDRY_DYNAMIC_TEST_LINKING=false halmos --root "$STARFISH" --match-contract '^TacitBlocksV2Halmos(C)?$' --loop 4 --solver-timeout-assertion 0 "$@"
