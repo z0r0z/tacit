@@ -68,6 +68,7 @@ any source file (step 1 of the script strips comments and strings first).
 'TacitPrivacy.Wrap.seeds_cover_queries' depends on axioms: [propext, Quot.sound]
 'TacitPrivacy.Wrap.stage_masks_cover_fold_messages' does not depend on any axioms
 'TacitPrivacy.Wrap.column_rank_deficient_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.column_extra_opening_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.zero_challenge_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.layer_zero_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.too_few_seeds_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -77,7 +78,7 @@ any source file (step 1 of the script strips comments and strings first).
 ## All declarations of the package
 
 ```
-declarations checked: 266
+declarations checked: 267
 axioms used (union): [Classical.choice, Quot.sound, propext]
 declarations using any other axiom: 0
 ```
