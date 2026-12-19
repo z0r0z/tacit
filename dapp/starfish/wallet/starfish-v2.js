@@ -333,7 +333,7 @@ export function confirmV2Spend(i) {
 }
 
 export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
-  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0 };
+  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0 };
   let readPromise = null;
   let progressTimer = null;
   let retryTimer = null, retries = 0;
@@ -476,13 +476,16 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
     const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = classifyRecipient(ui.recipient);
-    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room for ${formatValue(room.room, 6)} ${a.symbol} right now` : `${a.symbol} is full right now`;
-    const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${formatValue(fv)} ${a.symbol}`;
+    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room for ${Number(formatValue(room.room, 6)).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${a.symbol} right now` : `${a.symbol} is full right now`;
+    // Three significant digits: the fee moves with gas, so more would only be noise.
+    const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${Number(formatValue(fv)).toLocaleString('en-US', { maximumSignificantDigits: 3 })} ${a.symbol}`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
-    const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
-    const wstEthChoice = ui.mode === 'deposit' && a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Pay with ETH, staked into this much wstETH</label>` : '';
+    const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" enterkeyhint="go" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
+    const wstEthChoice = ui.mode !== 'deposit' ? ''
+      : a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Pay with ETH: staked at Lido or swapped, whichever is cheaper, into this much wstETH in the same transaction</label>`
+      : a.id === 2 || a.id === 3 ? `<label class="v2-check"><input id="v2-eth-swap" type="checkbox"${ui.ethSwap ? ' checked' : ''}> Pay with ETH, swapped into this much ${a.symbol} in the same transaction</label>` : '';
     const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to Starfish</button></div>` : '';
     const bindLine = !signed ? '<p class="v2-note">Connect an Ethereum wallet to open your Starfish account.</p>'
       : ui.signing ? '<p class="v2-note">Sign the message in your wallet. <button type="button" class="v2-link" data-v2-cancel>Cancel</button></p>'
@@ -498,7 +501,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small></div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
@@ -602,8 +605,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       render();
     };
     try {
-      const amount = kind === 'move' ? null : parseUnits(ui.amount, VALUE_DECIMALS);
-      const options = { confirm: confirmSpend, kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-wsteth' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
+      const amount = kind === 'move' ? null : parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS);
+      const options = { confirm: confirmSpend, kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-swap' : (ui.asset.id === 2 || ui.asset.id === 3) && ui.ethSwap ? 'eth-swap' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
       const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the Starfish action yet.');
       if (!live()) return;
@@ -701,10 +704,18 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     }
   };
   const onInput = (e) => {
-    if (e.target.id === 'v2-amount') ui.amount = e.target.value;
+    if (e.target.id === 'v2-amount') {
+      // Digits and one decimal point: a comma becomes the point, anything else is dropped as it is typed.
+      const el = e.target, v = el.value;
+      let dot = false;
+      const next = [...v.replace(/,/g, '.')].filter((c) => (c === '.' ? !dot && (dot = true) : /\d/.test(c))).join('');
+      if (next !== v) { const at = Math.max(0, (el.selectionStart ?? v.length) - (v.length - next.length)); el.value = next; el.setSelectionRange(at, at); }
+      ui.amount = next;
+    }
     if (e.target.id === 'v2-freeze-entry') ui.freezeEntry = e.target.value;
     if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } const b = !V2_ALPHA && ui.mode === 'send' && signedIn() && ui.root?.querySelector('[data-v2-go]'); if (b) b.textContent = r.kind === 'ethereum' ? 'Withdraw' : 'Send privately'; }
     if (e.target.id === 'v2-eth-wsteth') ui.wstEthFromEth = e.target.checked;
+    if (e.target.id === 'v2-eth-swap') ui.ethSwap = e.target.checked;
   };
   const render = ({ root = ui.root, accountRoot = ui.accountRoot } = {}) => {
     ui.root = root || ui.root; ui.accountRoot = accountRoot || ui.accountRoot;

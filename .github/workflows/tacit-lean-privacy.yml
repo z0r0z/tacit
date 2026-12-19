@@ -1,0 +1,79 @@
+name: Tacit privacy Lean check
+
+# The Lean package in contracts/starfish/fv/privacy (hiding lemmas for the spend proof and the block wrap, in a stated model).
+# The gate is the package's own scripts/check_clean.sh (package README, section 8): no forbidden constructs in the sources,
+# the constants in the Lean files equal the ones in the Rust sources, a clean `lake build`, and only Lean's three standard
+# axioms. The spend constants are read from this repository and from Plonky3 at the revision the spend crate pins; the wrap
+# constants from the public Ziren fork at the pinned revision. Both are fetched below by full commit hash, never by tag.
+
+on:
+  push:
+    paths:
+      - 'contracts/starfish/fv/privacy/**'
+      - 'contracts/starfish/spend/src/lib.rs'
+      - 'contracts/starfish/spend/src/shape.rs'
+      - 'contracts/starfish/spend/Cargo.toml'
+      - 'contracts/starfish/vendor/p3-uni-stark/src/prover.rs'
+      - '.github/workflows/tacit-lean-privacy.yml'
+  pull_request:
+    paths:
+      - 'contracts/starfish/fv/privacy/**'
+      - 'contracts/starfish/spend/src/lib.rs'
+      - 'contracts/starfish/spend/src/shape.rs'
+      - 'contracts/starfish/spend/Cargo.toml'
+      - 'contracts/starfish/vendor/p3-uni-stark/src/prover.rs'
+      - '.github/workflows/tacit-lean-privacy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tacit-lean-privacy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ZIREN_DIR: ${{ github.workspace }}/.pins/ziren
+      PLONKY3_DIR: ${{ github.workspace }}/.pins/plonky3
+    defaults:
+      run:
+        working-directory: contracts/starfish/fv/privacy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the public Ziren fork at the pinned revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: z0r0z/Ziren
+          ref: 9dad0989406fb25943e8ffd2945a7abc8e5b321f
+          path: .pins/ziren
+          persist-credentials: false
+      - name: Fetch Plonky3 at the revision the spend crate pins
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Plonky3/Plonky3
+          ref: 0d803737b681774186cd283b1fd2d8e493655c82
+          path: .pins/plonky3
+          persist-credentials: false
+      - name: Install pinned Lean launcher
+        run: |
+          mkdir -p "$RUNNER_TEMP/tacit-elan"
+          curl -fsSL https://github.com/leanprover/elan/releases/download/v4.1.2/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/tacit-elan.tar.gz"
+          tar -xzf "$RUNNER_TEMP/tacit-elan.tar.gz" -C "$RUNNER_TEMP/tacit-elan"
+          "$RUNNER_TEMP/tacit-elan/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # elan installs Lean 4.19.0 from lean-toolchain on first use. The package needs Mathlib v4.19.0: fetch its prebuilt
+      # files so the build below compiles only the package itself.
+      - name: Fetch the prebuilt Mathlib
+        run: lake exe cache get
+      # Built in its own step so a compile error shows in this log. The gate below builds again (nothing left to compile)
+      # and then runs its own checks.
+      - name: Build the Lean package
+        run: lake build
+      - name: Source scan, bound constants, build and axioms
+        run: bash scripts/check_clean.sh
