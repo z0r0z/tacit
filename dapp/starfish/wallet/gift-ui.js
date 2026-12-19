@@ -70,6 +70,11 @@ const said = (e) => (typeof e === 'string' ? e : String(e?.message || e));
 export const readTrouble = (e) => !!e && (!!e.rpc || Array.isArray(e.all) || /archive requests|personal token|rate.?limit|too many requests|\bhttp (4\d\d|5\d\d)\b|did not answer|no rpc url|too few ethereum endpoints|timed? ?out|failed to fetch|load failed|networkerror/i.test(said(e)));
 const SLOW = 'Reading the chain is taking longer than usual. This page tries again by itself.';
 const AGAIN = 'Ethereum did not answer just now. Try again in a minute.';
+/// The smallest gift is FEE_MARGIN times the fee it costs to claim. That fee moves with gas while a link waits for its block, and a gift that only just covers it can be left with nothing to claim
+/// when the fee rises; twice leaves room for it to double. (A link nobody can afford to open can still be taken back by its sender, but nobody should have to.)
+export const FEE_MARGIN = 2n;
+export const smallestGift = (fee) => (fee == null ? null : fee * FEE_MARGIN);
+const TIMES = FEE_MARGIN === 2n ? 'twice' : `${FEE_MARGIN} times`;
 const mounted = new WeakMap();
 // Text a reader may want to copy: the clipboard where the browser allows it, otherwise the field selected for a copy by hand.
 async function copy(text, button, field) {
@@ -195,7 +200,7 @@ export function mountMakeGift(root, env) {
     if (u == null) return { text: /^\d*,\d*$/.test(S.text) ? 'Use a dot for decimals, like 0.5.' : 'Enter the amount in digits, like 0.5.' };
     if (u <= 0n) return { hint: true, text: 'Enter an amount.' };
     if (f == null) return { hint: true, text: 'Getting the Starfish fee…' };
-    if (u <= f) return { text: `A gift has to be more than the ${fmt(f, a)} fee it costs to claim.` };
+    if (u < smallestGift(f)) return { text: `A gift has to be at least ${fmt(smallestGift(f), a)}: ${TIMES} the ${fmt(f, a)} fee to claim it, so it can still be claimed if the fee goes up.` };
     if (b != null && u + f > b) return { text: `That is more than your private balance: ${fmt(b, a)}, and the fee is ${fmt(f, a)}.` };
     return null;
   };
@@ -203,7 +208,7 @@ export function mountMakeGift(root, env) {
     const a = assetOf(S.asset), u = unitsOf(), f = feeNow(), p = problem();
     if (f == null) { quoteP.textContent = `Getting the fee… ${WAIT}.`; return; }
     if (p && !p.hint) { quoteP.textContent = p.text; return; }
-    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\n${WAIT[0].toUpperCase()}${WAIT.slice(1)}.`; return; }
+    if (!u) { quoteP.textContent = `Fee ${fmt(f, a)} to send it, and the same again for them to claim it, taken from the gift.\nThe smallest gift is ${fmt(smallestGift(f), a)}, ${TIMES} that fee, so it can still be claimed if the fee goes up.\n${WAIT[0].toUpperCase()}${WAIT.slice(1)}.`; return; }
     quoteP.textContent = `You pay ${fmt(u + f, a)}: the gift and a ${fmt(f, a)} fee.\nThey get about ${fmt(u - f, a)} after the fee to claim it.${u < f * 4n ? '\nThat fee is a large part of such a small gift.' : ''}`;
   }
   function paintMade() {
@@ -226,7 +231,8 @@ export function mountMakeGift(root, env) {
     const w = m.env.wallet(), a = assetOf(S.asset), b = balanceNow();
     tokens.paint(S.busy);
     avail.textContent = !w ? '' : b == null ? 'Reading your private balance…' : `Private balance ${fmt(b, a)}`;
-    maxBtn.hidden = !w || !(maxUnits() > 0n);
+    const most = maxUnits(), least = smallestGift(feeNow());
+    maxBtn.hidden = !w || most == null || least == null || most < least;   // under the smallest gift Max would only fill in an amount that is then turned down
     maxBtn.disabled = S.busy;
     pctRow.hidden = !w;
     amt.dataset.len = amt.value.length > 11 ? 'longer' : amt.value.length > 6 ? 'long' : '';   // the card's own shrink for a long figure
