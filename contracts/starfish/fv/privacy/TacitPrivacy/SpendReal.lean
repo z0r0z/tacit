@@ -52,7 +52,9 @@ parameters.**
 * `F` is the base field, `E` its degree-`EXT` extension (`hfin`);
 * the trace has `MAIN_WIDTH` real columns and `RANDOM_CODEWORDS` random ones; the quotient has
   `QUOTIENT_CHUNKS` chunks, each with `EXT` real and `RANDOM_CODEWORDS` random columns;
-* real columns are masked by `ROWS` free coefficients, random columns and the randomizer by `2 * ROWS`;
+* real columns are masked by `ROWS` free coefficients; the trace's random columns are uniform
+  polynomials with `2 * ROWS` coefficients, and the quotient's random chunk columns are modelled with
+  `ROWS` uniform coefficients (the revealed values need only `quotCount ≤ ROWS` of them to be uniform);
 * `ST` is the set of distinct base-field nodes at which the trace is evaluated (the queried nodes and
   their shifts, at most `2 * NUM_QUERIES`), `ξT` its `ROUND_TRACE_POINTS` extension points;
   `SQ`, `ξQ` the same for a quotient chunk (at most `NUM_QUERIES` nodes, `ROUND_QUOT_POINTS` points);
