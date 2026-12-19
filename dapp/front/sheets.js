@@ -1,7 +1,7 @@
 import { activityHistory } from '/activity.js?cb=ae939f76';
 
 export default function install(ctx) {
-const { $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink } = ctx;
+const { $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, takenOut, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, walletSignIn, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, SEASON2, PTS2, season2Get, proofOk, wei2, loadSeason2 } = ctx;
 const BTC_POOL_LISTED = false;
 const flatAddr = (a, n = 4) => new Raw(addrFlat(a, n));
 const chainTab = (id, name) => html`${chainMark(id)}<span class="cn">${name}</span>`;
@@ -2158,6 +2158,7 @@ async function lookPoints(text) {
     if (PTS.look?.addr !== addr) return;
     rankRows([row], PTS.board, PTS.day);
     PTS.look = row.read ? { addr, row } : { addr, err: 'Could not read that address. Try again.' };
+    if (row.read) loadSeason2([addr]);
   } catch { if (PTS.look?.addr === addr) PTS.look = { addr, err: 'Could not read that address. Try again.' }; }
   rerender('pts');
 }
@@ -2166,6 +2167,45 @@ async function claimPoints(r) {
   await ethCall(DISTRIBUTOR, data, { from: r.addr });
   return sendTx({ to: DISTRIBUTOR, data, via: r.addr === S.acct?.address.toLowerCase() ? 'tacit' : 'wallet', label: `Claim ${tacShort(r.owed)} TAC from points` });
 }
+// ── Points, season 2 ── (what a card says of season 2, and its claim; season 1's claimPoints above is as it was)
+const SEASON2_SOON = 'Season 2 starts December 22', SEASON2_COUNTING = 'Points are still being counted.';
+// A card's season 2 lines. Before its first day they say when it starts; from then on, with no list out for this address yet or no answer, that points are still being counted:
+// a quiet line, never an error. With a list: what the address earned and was paid, what it can claim, and a button to claim it (none for an address that is only looked up).
+function season2Block(r, i, watch, ms = Date.now()) {
+  const e = PTS2.get(r.addr), s = e?.s, tac = (v) => fmt(v, 18, 2);
+  if (s?.state === 'wrong') return html`<p class="note">Season 2: claiming is not available right now.</p>`;
+  if (s?.state === 'live' && s.earned > 0n) return html`
+    <div class="kv"><span>Season 2 earned from finished days</span><b>${tac(s.earned)} TAC</b></div>
+    ${s.claimed > 0n ? html`<div class="kv"><span>Season 2 claimed so far</span><b>${tac(s.claimed)} TAC</b></div>` : ''}
+    ${s.unread ? (watch ? '' : html`<p class="note err">What this address can claim in season 2 could not be read. <button class="link" type="button" data-retry="points">Try again</button></p>`)
+      : s.owed > 0n ? (watch ? html`<div class="kv"><span>Season 2 to claim</span><b>${tacShort(s.owed)} TAC</b></div><p class="note">Connect this address to claim it.</p>`
+        : html`<button class="btn" type="button" data-claim2="${i}">Claim ${tacShort(s.owed)} TAC, season 2</button>`) : ''}`;
+  if (ms < SEASON2.start) return html`<p class="note">${SEASON2_SOON}</p>`;
+  if (ms >= SEASON2.end || !e?.at) return html``;
+  return s?.state === 'live' ? html`<div class="kv"><span>Season 2</span><b>0 TAC</b></div><p class="note">${SEASON2_COUNTING}</p>` : html`<p class="note">Season 2 has started. ${SEASON2_COUNTING}</p>`;
+}
+// Season 2's claim goes to season 2's own distributor, written into this page, whatever the service's answer says; the answer is read again at the press and used only if it names
+// that distributor and carries a proof of the right shape; and the contract's own refusal, asked of it before anything is sent, stops the claim (a list replaced since: one more read).
+async function claimSeason2(r, owed) {
+  const said = (m) => Object.assign(new Error(m), { said: true });
+  const dataOf = (c) => {
+    if (!c) throw said('Could not read your claim just now. Nothing was sent: try again in a moment.');
+    if (String(c.distributor || '').toLowerCase() !== SEASON2.distributor.toLowerCase()) throw said('Claiming is not available right now. Nothing was sent.');
+    const cum = wei2(c.cumulativeAmount);
+    if (!proofOk(c.proof) || !(cum > 0n)) throw said('There is nothing left to claim here.');
+    return '2f52ebb7' + word(cum) + word(64) + word(c.proof.length) + c.proof.map((h) => strip(h).padStart(64, '0')).join('');
+  };
+  let data = dataOf(await season2Get(`claim/${r.addr}`));
+  try { await ethCall(SEASON2.distributor, data, { from: r.addr }); }
+  catch (e) {
+    const why = revertText(e);
+    if (why !== REVERTS['7ca55c77'] && why !== REVERTS['797dba54']) throw e;
+    data = dataOf(await season2Get(`claim/${r.addr}`));
+    await ethCall(SEASON2.distributor, data, { from: r.addr });
+  }
+  return sendTx({ to: SEASON2.distributor, data, via: r.addr === S.acct?.address.toLowerCase() ? 'tacit' : 'wallet', label: `Claim ${tacShort(owed)} TAC from points, season 2` });
+}
+// ── end Points, season 2 ──
 function pulse() {
   const p = PTS.pulse;
   if (!p) return '';
@@ -2310,6 +2350,7 @@ render.pts = () => {
         ${r.read && on && r.tod?.factor > 1 ? html`<div class="kv"><span>This week</span><b>${r.tod.factor}× · ${r.tod.kinds} kind${r.tod.kinds === 1 ? '' : 's'} of activity · ${r.tod.activeDays} day${r.tod.activeDays === 1 ? '' : 's'}</b></div>` : ''}
         ${r.settled > 0n ? html`<div class="kv"><span>Earned from finished days</span><b>${fmt(r.settled, 18, 2)} TAC</b></div>` : ''}
         ${r.claimed > 0n ? html`<div class="kv"><span>Claimed so far</span><b>${fmt(r.claimed, 18, 2)} TAC</b></div>` : ''}
+        ${season2Block(r, i, watch)}
         ${r.read && on && !watch ? nextTier(r) : ''}
         ${history(r)}
       </div>`;
@@ -2376,6 +2417,16 @@ render.pts = () => {
       say(status, html`Claiming… ${txLink(hash)}`);
       await waitTx(hash);
       await loadPoints(true); rerender('pts'); say($('#pts-status'), html`<span class="ok">Claimed.</span> ${txLink(hash)}`); toast('TAC claimed');
+    } catch (e) { txFail(run, status, e); }
+  }));
+  $$('[data-claim2]', el).forEach((b) => b.onclick = () => busy(b, async (run) => {
+    try {
+      const row = rows?.[Number(b.dataset.claim2)], owed = row && PTS2.get(row.addr)?.s?.owed;
+      if (!row || !(owed > 0n)) return;
+      const hash = await claimSeason2(row, owed);
+      say(status, html`Claiming… ${txLink(hash)}`);
+      await waitTx(hash);
+      await loadSeason2([row.addr], true); rerender('pts'); say($('#pts-status'), html`<span class="ok">Claimed.</span> ${txLink(hash)}`); toast('TAC claimed');
     } catch (e) { txFail(run, status, e); }
   }));
   if (connected) weiForm($('#wei-form'), status);
