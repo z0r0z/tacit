@@ -126,9 +126,15 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-depth i { width: 7px; height: 7px; border-radius: 50%; background: var(--kem); }
 .sfc-caps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 16px; margin: 10px 0 0; padding: 0; list-style: none; }
 .sfc-caps[hidden] { display: none; }
-.sfc-caps li { min-width: 0; font-size: 11px; line-height: 1.4; color: var(--mute); font-variant-numeric: tabular-nums; }
+.sfc-caps li { min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 1.4; color: var(--mute); font-variant-numeric: tabular-nums; }
+.sfc-caps li > svg { flex: none; width: 18px; height: 18px; }
+.sfc-caps li > span { flex: 1; min-width: 0; }
+.sfc-caps li.a-eth { --kem: #8a92f0; } .sfc-caps li.a-tac { --kem: #f5a524; } .sfc-caps li.a-dai { --kem: #f4b731; } .sfc-caps li.a-wsteth { --kem: #4fa3f7; }
 .sfc-caps b { font-weight: 500; color: var(--ink); }
 .sfc-caps i { display: block; height: 4px; margin-top: 4px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.sfc-capnote { margin: 6px 2px 0; font-size: 11px; line-height: 1.4; color: var(--mute); text-align: center; font-variant-numeric: tabular-nums; }
+.sfc-capnote[hidden] { display: none; }
+.sfc[data-gift="claim"] #sfc-capnote { display: none !important; }
 .sfc-caps i::after { content: ''; display: block; height: 100%; width: var(--p); min-width: 3px; border-radius: inherit; background: var(--kem); transition: width .6s ease; }
 .sfc-bal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 3%, transparent); list-style: none; font-size: 12.5px; }
 .sfc-bal li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
@@ -400,7 +406,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=4452d892">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=79f385d8">
+<link rel="modulepreload" href="/starfish/card.js?cb=91cb1437">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
@@ -435,6 +441,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <div class="sfc-head"><h2 id="sfc-h">Private money</h2><span class="beta">Beta</span><span class="sfc-who" id="sfc-who"></span></div>
   <p class="sfc-depth" id="sfc-depth" hidden><i aria-hidden="true"></i>Anonymity set <b id="sfc-depth-n"></b> deposits</p>
   <ul class="sfc-caps" id="sfc-caps" aria-label="Deposits against each cap" hidden></ul>
+  <p class="sfc-capnote" id="sfc-capnote" hidden></p>
   <ul class="sfc-bal" id="sfc-bal" aria-label="Private balances" hidden></ul>
   <ul class="sfc-acts" id="sfc-acts" aria-label="Recent activity" aria-live="polite" hidden></ul>
   <div class="sfc-tabs" role="tablist" aria-label="Starfish beta"><button type="button" role="tab" data-tab="deposit" aria-selected="true">Deposit</button><button type="button" role="tab" data-tab="send" aria-selected="false">Send</button><button type="button" role="tab" data-tab="withdraw" aria-selected="false">Withdraw</button><button type="button" role="tab" data-tab="receive" aria-selected="false">Receive</button></div>
@@ -578,7 +585,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=adc9a75e"></script>
-<script type="module" src="/starfish/card.js?cb=79f385d8"></script>
+<script type="module" src="/starfish/card.js?cb=91cb1437"></script>
 <script type="module" src="/starfish/glyphs.js?cb=78b94583"></script>
 </body>
 </html>
