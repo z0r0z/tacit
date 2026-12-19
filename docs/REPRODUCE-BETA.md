@@ -188,6 +188,32 @@ It rebuilds every proof from scratch, audits the axioms (only Lean's three stand
 
 **Halmos, fuzzing, mutation testing and Kani.** [`contracts/starfish/fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md) gives, for each tool, the pinned version, the command, the counts, and what is not covered. Halmos 0.3.3 needs the one-line fix in [`contracts/starfish/fv/halmos/halmos-0.3.3-sha256.patch`](../contracts/starfish/fv/halmos/halmos-0.3.3-sha256.patch): stock 0.3.3 stops with a sort-mismatch error (never a counterexample) on 11 of the 28 checks, as `RESULTS.md` explains. Run the Halmos checks on an otherwise idle machine.
 
+## 8. The privacy check (Lean)
+
+This is a second Lean package, separate from the 922 theorems of section 7. It checks parts of the hiding (zero-knowledge) of the spend proof and of the block wrap, in a stated model. It checks a model, not the running system. [The privacy page](https://tacit.finance/starfish/docs/privacy/) says what it covers and what it leaves out. The package's own [`README.md`](../contracts/starfish/fv/privacy/README.md) has the theorem table (section 1), the status tables (section 4), the list of what it does not cover (section 6) and how to try to break it (section 10).
+
+**Re-run it.** The check reads constants from sources at exact public commits, so next to your clone of this repository you need the Ziren fork at `9dad0989406fb25943e8ffd2945a7abc8e5b321f` (the wrap constants; the commit of tag `starfish-beta`) and Plonky3 at `0d803737b681774186cd283b1fd2d8e493655c82` (the spend constants; the revision the spend crate pins). You also need git, Python 3 and the Lean launcher `elan`, which installs Lean 4.19.0 from the package's `lean-toolchain`. `lake exe cache get` downloads the prebuilt Mathlib so that `lake build` does not compile it. A shallow fetch of each commit is enough:
+
+```sh
+git init ziren-pin && cd ziren-pin
+git remote add origin https://github.com/z0r0z/Ziren.git
+git fetch --depth 1 origin 9dad0989406fb25943e8ffd2945a7abc8e5b321f
+export ZIREN_DIR="$PWD"; cd ..
+
+git init plonky3-pin && cd plonky3-pin
+git remote add origin https://github.com/Plonky3/Plonky3.git
+git fetch --depth 1 origin 0d803737b681774186cd283b1fd2d8e493655c82
+git checkout --detach FETCH_HEAD
+export PLONKY3_DIR="$PWD"; cd ..
+
+cd tacit/contracts/starfish/fv/privacy
+lake exe cache get
+lake build
+bash scripts/check_clean.sh
+```
+
+It ends with `check_clean: OK`. The script scans the Lean sources for `sorry` and the other banned forms, regenerates the bound constants from the sources and fails if they differ (56 constants and 22 structure fingerprints from the spend sources, 28 constants and 24 from the Ziren fork), runs `lake build`, and checks that all 301 declarations use only Lean's three standard axioms. The binding ties numbers and source-line shapes to the code; it does not prove that the code does what the model says (package README, section 5). The workflow `.github/workflows/tacit-lean-privacy.yml` runs these steps whenever the package, or a source file it reads, changes.
+
 ## Backup copy on IPFS
 
 If GitHub is unreachable, or a tag ever moves, the sources and the sample proof are also pinned on IPFS. Each file below is a plain file; fetch it from any gateway (`https://ipfs.filebase.io/ipfs/<CID>`) and check its SHA-256 against the manifest.
