@@ -94,3 +94,15 @@ The following are **not used to prove the model/arithmetic theorems**. They woul
 | Q7 | Wallet derivation unlinkability | Instantiate `WalletKeyUnlinkability` under HMAC-PRF and seed assumptions with all published/revealed values in the game. Deterministic derivation is not injectivity across different seeds or unlinkability. |
 
 None of these uninstantiated obligations is asserted by a theorem in this package.
+
+## 5. Premises of the governance modules (`GovernanceCaps`, `VerifierDrop`, `GovernanceHelpers`)
+
+Theorem parameters, not axioms:
+
+| ID | Premise | Real-world fact needed |
+|---|---|---|
+| G1 | Block time is below 2^40 (caps history) and `now + DROP_DELAY` is below 2^64 (drop path), and never goes back (`lastLanded ≤ now`). | Ethereum block timestamps stay inside these bounds and do not decrease. |
+| G2 | The queue fields `stuck()` reads (`retired`, `queueDone`, `queued`, the head's posting time, FORCE_DELAY, the pass-over run) are an input of every `drop`. | The real queue state is whatever the chain holds when `drop` is called. |
+| G3 | `zeroHasNoCode`: the zero address has no code (`retire_names_a_live_successor`). | The EVM has no code at address 0. |
+| G4 | `freshAddress`: SWITCHED_TAC differs from TAC (checked by the constructor), DAI and wstETH (not checked). | The CREATE2 address of the switched token collides with no existing token. |
+| G5 | External calls (a token's `transfer`, a receiver's fallback, `balanceOf`) are inputs: success, answer size, first word. Gas is not modelled. | Token and receiver behaviour; what a token spends of the gas `_tryTransfer` forwards. |

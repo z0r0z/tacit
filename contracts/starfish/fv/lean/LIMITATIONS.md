@@ -66,3 +66,15 @@ python3 scripts/validate.py --clean --fetch-external ...   # full source/Rust/so
 ```
 
 `validation/verification.log` keeps the recorded exit statuses.
+
+## Governance and helper functions (`GovernanceCaps`, `VerifierDrop`, `GovernanceHelpers`)
+
+These three modules (127 theorems, not yet in the counts above) model `setCaps`, `capsAt`, `capOf`, the cap packing, the verifier drop path, `retire`, `_deadEnd`, `_delegated`, `tokenOf`, `_tryTransfer`, the decision of `_payOrCredit` and `_heldOf`, hand-transcribed from `TacitBlocksV2.sol` at `58afa1ea8` with line references in each module header. What they do not do:
+
+- No differential or harness check against the compiled contract has been run for them. The package's symbolic specifications (Halmos, run on Linux; not installed on the machine this was written on) include `check_governance_only`, `check_governance_moves_nothing`, `check_retire_refuses_*` and `check_caps_are_u64`; none was run for this work, and no forge replay of `setCaps`, `scheduleDrop`, `drop` or `retire` against the pinned runtime was made. The transcriptions are held to the source by hand reading and the source hash only.
+- The ops multisig is not modelled: only `msg.sender == GOVERNANCE != address(0)`.
+- Gas is not modelled. `_tryTransfer` forwards all the gas it has, while an ETH push is limited to PUSH_GAS (10,000); the truth table says what counts as paid, not what a token may spend. Token and receiver behaviour are inputs (success, answer size, first word).
+- Clock premises: `capsFrom = uint40(block.timestamp)` and `dropAt = uint64(block.timestamp + DROP_DELAY)` are modelled with their casts; the history theorems assume block time is below 2^40 seconds and never goes back (`lastLanded ≤ now`).
+- `VerifierDrop` does not model the queue: the fields `stuck()` reads are an input of every `drop`, so its theorems hold for any queue state but say nothing about which queue states occur.
+- `SWITCHED_TAC` differing from DAI and wstETH is a premise (`switch_keeps_the_tokens_distinct`), not a constructor check: the constructor only requires `SWITCHED_TAC != TAC`.
+- That `retire` is the only writer of `successor`, that a cap change writes only `caps`, `capsBefore` and `capsFrom`, and which events read a cap, are hand inventories of the source, not checked by a script.

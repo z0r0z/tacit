@@ -58,3 +58,9 @@ The classical memo coupling and finite-count components are available. Real memo
 ## Next bounded pass
 
 Obtain the release pin and runtime, the actual shape enumeration and the raw solver results for the symbolic specifications. Match each artifact to reviewed source bytes, compiler/settings and runner/solver versions; distinguish complete proofs from bounded results, unknowns, timeouts and skipped tests before recording any discharge. Re-run the entry-code and registry checks on those inputs. Then instantiate the real settlement continuation policy and extend the typed byte-codec and full-block correspondence, reusing the concrete parser, row-geometry and cap lemmas. A protocol-level bit claim additionally needs the complete justified event budget and its cryptographic assumptions.
+
+## 5. Governance modules: what is left
+
+Established (models, not refinements): the `setCaps` timing rule and which caps apply at each block time, the pack and unpack of the four caps, that a cap change cannot strand a balance, the verifier drop path (schedule, cancel, delay, grace, one verifier always stays), `retire`, the dead-end and delegation tests, `tokenOf`, the truth table of `_tryTransfer`, the push-or-credit split of `_payOrCredit` and the unread-balance revert of `_heldOf`.
+
+Remaining: a differential or symbolic replay of `setCaps`, `scheduleDrop`, `drop`, `retire`, `tokenOf` and the internal helpers (`_tryTransfer`, `_heldOf`, `_capIn`, `_packCaps`) against the pinned bytecode (the `fv/halmos` fixture and forge are available; Halmos is not installed on the authoring machine); `switchTac`'s caller check is not stated in Lean; the constructor's guard order and the design relations between constants (`3 * MAX_FORCED <= MAX_SPENDS`, `FORCE_FEE_CAP % UNIT == 0`, `STUCK_AFTER == SKIP_AFTER + 1 day`) are not mapped; the queue inputs of `drop` are not tied to the queue models.
