@@ -60,7 +60,7 @@ test('season 2 has nothing yet: no answer is not remembered, an empty answer is 
     assert.match(m.season2Row(s, USER), /Season 2 starts December 22/);
     assert.doesNotMatch(m.season2Row(s, USER), /button|warn|could not|error/i);
   }
-  assert.deepEqual(w.calls, [], 'nothing was read from the chain for any of it');
+  assert.deepEqual([...w.calls, ...w.reads], [], 'nothing was read from the chain for any of it');
 });
 
 test('season 2 before and after its first day: the neutral line says when it starts, and from the first day a quiet "points are still being counted", with a total of 0 once the service answers', async () => {
