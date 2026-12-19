@@ -7,7 +7,7 @@
 //
 // Run: `node tests/server-kv-shim.test.mjs`
 
-import { createKVNamespace } from '../server/kv-store.mjs';
+import { createKVNamespace, ttlExpiry, TTL_STEP_MAX_MS } from '../server/kv-store.mjs';
 import { createMemDriver } from '../server/driver-mem.mjs';
 
 let pass = 0, fail = 0;
@@ -16,6 +16,21 @@ function ok(name, cond, detail) {
   else { fail++; console.error(`FAIL  ${name}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ''}`); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ttlExpiry: never before the TTL, at most a tenth (and at most 5 minutes) after it.
+{
+  const t0 = 1_765_000_123_456;
+  const cases = [[1, 0.1], [60, 6], [120, 12], [3600, 300], [86400, 300], [604800, 300]];
+  let good = true;
+  for (const [ttl, stepS] of cases) {
+    for (const dt of [0, 1, 999, 4321, 59_999, 123_457]) {
+      const now = t0 + dt, at = ttlExpiry(ttl, now), want = now + ttl * 1000;
+      if (!(at >= want && at - want < stepS * 1000 && at % (stepS * 1000) === 0)) { good = false; console.error('ttlExpiry', ttl, dt, at, want); }
+    }
+  }
+  ok('ttlExpiry rounds up within a tenth of the TTL, 5 minutes at most', good);
+  ok('ttlExpiry: two writes in one step agree', ttlExpiry(3600, t0) === ttlExpiry(3600, t0 + 1000));
+}
 
 async function runSuite(label, driver) {
   console.log(`\n[${label}]`);
@@ -137,8 +152,20 @@ async function runSuite(label, driver) {
   const expList = await kv.list({ prefix: 'exp:' });
   const nowSec = Math.floor(Date.now() / 1000);
   ok('list exposes expiration epoch-seconds',
-    expList.keys[0]?.expiration > nowSec && expList.keys[0].expiration <= nowSec + 3601,
+    expList.keys[0]?.expiration > nowSec && expList.keys[0].expiration <= nowSec + 3601 + TTL_STEP_MAX_MS / 1000,
     expList.keys[0]);
+
+  // A TTL'd key rewritten within one step keeps the same expires_at (what lets postgres update it in place).
+  const tBefore = Date.now();
+  await kv.put('exp:again', '1', { expirationTtl: 3600 });
+  const firstAt = (await driver.get('REGISTRY_KV', 'exp:again'))?.expiresAt;
+  await sleep(20);
+  await kv.put('exp:again', '2', { expirationTtl: 3600 });
+  const again = await driver.get('REGISTRY_KV', 'exp:again');
+  ok('rewrite within a step keeps expires_at', again?.expiresAt === firstAt && (await kv.get('exp:again')) === '2', [firstAt, again?.expiresAt]);
+  ok('a TTL never expires early', firstAt >= tBefore + 3600_000 && firstAt < Date.now() + 3600_000 + TTL_STEP_MAX_MS, [tBefore, firstAt]);
+  await kv.put('exp:abs', 'v', { expiration: 2_000_000_000 });
+  ok('an absolute expiration is kept exactly', (await driver.get('REGISTRY_KV', 'exp:abs'))?.expiresAt === 2_000_000_000_000);
 
   // count(prefix) — the non-Workers extension used by counter reconciliation.
   // Deliberately exceeds the 1000 list cap: the point of count is that it

@@ -1,0 +1,41 @@
+{
+  "title": "Reed-Solomon Codes Beyond Johnson: Efficient Decoding and Smaller Cryptographic Proofs",
+  "authors": [
+    "Quang Dao",
+    "Scott Duke Kominers",
+    "Justin Thaler"
+  ],
+  "url": "https://opencryptology.org/2026/2056.pdf",
+  "front_page_date": "2026-11-02",
+  "pages": 107,
+  "pdf_sha256": "76a387313adbbd8bc1dd74b5450a4c6efa5a2a61012ac54bd6feaa3954339c6f",
+  "license": "CC BY 4.0",
+  "references": {
+    "Lemma 3.11 / Eq. 15": [
+      19,
+      20
+    ],
+    "Proposition 3.13 / Eq. 18": [
+      20
+    ],
+    "Lemma 4.3 / Eq. 33": [
+      28,
+      29
+    ],
+    "Theorem 4.4": [
+      29,
+      30
+    ],
+    "Remark 6.1": [
+      36
+    ],
+    "Corollary 6.6": [
+      38
+    ],
+    "Proposition B.1": [
+      77,
+      78
+    ]
+  },
+  "formalized_scope": "Exact finite arithmetic premises and bounds; no formalized interpolation/coding-theory theorem."
+}

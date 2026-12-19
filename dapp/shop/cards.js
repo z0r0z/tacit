@@ -215,6 +215,57 @@ export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = fal
   return all ? every : [...newest.values()];
 }
 
+// The shop's events, kept down to what foldCards still needs from them, so a browser can keep the scan from one visit to the next and read only the blocks after it. A listing
+// that is sold, called back, past its expiry or under its seller's raised nonce can never stand again (a sale and a call only ever add to what is gone, the nonce floor and the
+// clock only rise), so its Listed log is dropped; what ended it stays as a bare mark (its block, its index, its topics) so a later replay of the same id stays gone; of a seller's
+// raised nonces only the highest is kept. foldCards of the result plus any later logs is the same as foldCards of the original plus the same later logs, at this `now` or any later.
+export function compactCards(logs, now = Math.floor(Date.now() / 1000)) {
+  const placed = [];
+  for (const l of Array.isArray(logs) ? logs : []) {
+    const at = l ? num(l.blockNumber) * 1e6 + num(l.logIndex) : NaN;
+    if (Number.isFinite(at)) placed.push({ l, at });
+  }
+  placed.sort((a, b) => a.at - b.at);
+  const gone = new Map(), floor = new Map(), listed = [];
+  for (const { l, at } of placed) {
+    const t = Array.isArray(l.topics) ? l.topics : [];
+    if (t[0] === CARD_TOPICS.listed) { const x = decodeListed(l); if (x) listed.push({ l, x }); }
+    else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS.called) && t[1]) { const id = '0x' + strip(t[1]).padStart(64, '0'); if (!gone.has(id)) gone.set(id, l); }
+    else if (t[0] === CARD_TOPICS.calledBelow && t[1]) {
+      const who = '0x' + strip(t[1]).slice(-40), n = decodeWord(l.data);
+      if (n !== null && n > (floor.get(who)?.n ?? -1n)) floor.set(who, { n, l });
+    }
+  }
+  const out = [];
+  for (const l of gone.values()) out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: '0x' });
+  for (const { l, n } of floor.values()) out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: [l.topics[0], l.topics[1]], data: l.data });
+  for (const { l, x } of listed) {
+    const L = x.listing;
+    if (gone.has(x.id) || L.expiry < BigInt(now) || L.nonce < (floor.get(L.seller.toLowerCase())?.n ?? 0n)) continue;
+    out.push({ blockNumber: l.blockNumber, logIndex: l.logIndex, topics: l.topics, data: l.data });
+  }
+  return out.sort((a, b) => (num(a.blockNumber) * 1e6 + num(a.logIndex)) - (num(b.blockNumber) * 1e6 + num(b.logIndex)));    // in the chain's order, whatever order they came in
+}
+export const CARDS_SCAN_VERSION = 1;
+// What a browser keeps of the shop scan: the shop, where it began, the settled block it was read to, and the logs of compactCards.
+export const cardsScan = (shop, from, to, logs, now) => ({ v: CARDS_SCAN_VERSION, shop: String(shop).toLowerCase(), from, to, logs: compactCards(logs, now) });
+// A scan read back from the browser's storage as { to, logs } to start from, or null when it is not one for this shop and start block. It is only a head start: the listings it
+// shows are each checked against the chain before they stand (stillGood), and the last `rewind` blocks are read again, so a reorganisation of that depth cannot leave a stale log.
+export function validCardsScan(s, shop, from, { rewind = 64 } = {}) {
+  try {
+    if (!s || s.v !== CARDS_SCAN_VERSION || String(s.shop).toLowerCase() !== String(shop).toLowerCase() || s.from !== from) return null;
+    if (!Number.isSafeInteger(s.to) || s.to < from - 1 || !Array.isArray(s.logs) || s.logs.length > 20000) return null;
+    for (const l of s.logs) {
+      if (!l || !Array.isArray(l.topics) || l.topics.length < 2 || l.topics.length > 4 || !l.topics.every((x) => /^0x[0-9a-f]{64}$/i.test(x)) || typeof l.data !== 'string' || !/^0x[0-9a-f]*$/i.test(l.data)) return null;
+      if (![CARD_TOPICS.listed, CARD_TOPICS.sold, CARD_TOPICS.called, CARD_TOPICS.calledBelow].includes(l.topics[0])) return null;
+      const b = num(l.blockNumber);
+      if (!Number.isSafeInteger(b) || b < from || b > s.to || !Number.isSafeInteger(num(l.logIndex))) return null;
+    }
+    const to = Math.max(from - 1, s.to - rewind);
+    return { to, logs: s.logs.filter((l) => num(l.blockNumber) <= to) };
+  } catch { return null; }
+}
+
 // The cheaper first (TAC, then ETH), the newer first among equals.
 export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
@@ -426,6 +477,7 @@ export const allowedData = (collection) => '0xd63a8e11' + String(collection).rep
 
 // ── sales ──
 export const LISTINGS_API = 'https://api.tacit.finance/shop/listings';   // the validated shelf in one read (worker/src/shop-listings.js)
+export const SCAN_API = 'https://api.tacit.finance/shop/cards-scan';        // the shop's events folded by our node, the start of a first visit's scan (worker/src/shop-listings.js scan)
 export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
 // how long ago, as a short phrase (`at` and `now` in seconds)

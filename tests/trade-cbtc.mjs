@@ -200,6 +200,7 @@ export function makeConfidentialPoolUx() {
   };
 }`;
 const HIST_STUB = `
+export const routedHistoryOptions = async () => ({});
 export function makeBtcHistoryProvider(o) { return { openCommits: async () => [], locks: async (priv) => { (window.__ux ||= { calls: [], cfg: {} }).calls.push(['locks', priv.length, o.hrp]); if (window.__ux.cfg.locksFail) throw new Error('esplora is down'); return window.__ux.cfg.locks || []; } }; }`;
 
 async function openPage(viewport, { wallet = false, scheme = 'light', hash = '' } = {}) {
@@ -207,6 +208,8 @@ async function openPage(viewport, { wallet = false, scheme = 'light', hash = '' 
   const log = wallet ? await stubWallet(ctx) : null;
   const ok200 = (body) => ({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
   chain.spans = []; chain.blockAsks = 0;
+  // a read of this key's address or transaction goes through the private route when the page names a gateway (dapp/esplora-route.js); no forwarder is reachable here, so the page names none and reads the explorers this test answers
+  await ctx.route(/\/private-route\.js/, async (r) => { const res = await r.fetch(); r.fulfill({ response: res, body: (await res.text()).replace(/(api: \{ url: 'https:\/\/api\.tacit\.finance', id: 'a', gateway: ')[0-9a-f]+'/, "$1'") }); });
   await ctx.route(/\/cbtc\/history-base\.js(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: baseModule() }));
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, (r) => { const q = JSON.parse(r.request().postData() || '{}'); return r.fulfill(ok200(Array.isArray(q) ? q.map(rpcAnswer) : rpcAnswer(q))); });
   await ctx.route(/^https:\/\/api\.tacit\.finance\//, (r) => {

@@ -50,6 +50,9 @@ function deserializeRecord(text) {
 export function makeCrossoutUx(deps) {
   const {
     network = 'mainnet', hrp = 'bc', workerBase, fetchImpl, storage: storageIn = null,
+    // chainRead(path, init) -> Promise<Response> | null: a read of the key's own transaction (/tx/<txid>) through the private route (dapp/esplora-route.js esploraRead), or null for a page the route does not
+    // reach. A route that fails throws, and the state of the transaction is then 'unknown' (asked again), never 'absent'.
+    chainRead = null,
     secp, hmac, sha256, crossOut, pool, rpc, evmLog, tacAssetId, assets: assetsIn = null, chain, postHint = null, feeCeiling = CROSSOUT_MINT_FEE_CEILING, poolAddress = null, deployBlock = 0, nullifierSpent = null,
     // a bridge that arrives ready for Ethereum: Tacit's transfer codec (adaptor-btc-tx.js tacitKit) and the pool's chain binding
     bindKit = null, bindTarget = null,
@@ -508,10 +511,13 @@ export function makeCrossoutUx(deps) {
   }
 
   async function callWorker(method, path, body) {
-    const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+    // the fetch the page names (dapp/tacit.js names a routed one that never asks to send direct, as these calls run from background ticks too); else the relay API's
+    // private-route fetch when the page has one (dapp/private-route.js apiFetch), read at each call; with none, the plain fetch
+    const f = fetchImpl || (typeof fetch === 'function' ? (u, i) => (globalThis.__tacitRelayFetch || fetch)(u, i) : null);
     if (!f) throw new Error('crossout-ux: no fetch implementation');
     const url = `${workerBase}${path}${path.includes('?') ? '&' : '?'}network=${network}`;
-    const res = await f(url, method === 'GET' ? { signal: AbortSignal.timeout(30e3) } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    // a write has the same 30 s deadline as a read, so a forwarder that takes the request and never answers does not hold up the bridge's later steps
+    const res = await f(url, method === 'GET' ? { signal: AbortSignal.timeout(30e3) } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30e3) });
     return res.json();
   }
   function fetchChainJson(path) { return callWorker('GET', `/chain${path}`); }
@@ -519,7 +525,7 @@ export function makeCrossoutUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) return { state: 'unknown' };
     try {
-      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
+      const res = (chainRead && await chainRead(`/tx/${stripHex(txid)}`, { signal: AbortSignal.timeout(30e3) })) || await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
       if (res.status === 404) return { state: 'absent' };
       if (!res.ok) return { state: 'unknown' };
       const j = await res.json().catch(() => null);

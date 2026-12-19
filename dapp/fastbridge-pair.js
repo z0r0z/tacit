@@ -78,8 +78,9 @@ export const WATCH = {
   b2e: { built: 300, offering: 600, offered: 900, claiming: 600 },
   e2b: { accepted: 600, locking: 120, locked: 300, offered: 1200, taking: 2400, refunding: 900 },
 };
-// The confirmations the user wants on a provider's lock of sats before it locks pool ETH against it: more for a larger amount
-export const confsForSats = (value) => { const v = BigInt(value); return v >= 100_000_000n ? 6 : v >= 10_000_000n ? 3 : v >= 1_000_000n ? 2 : 1; };
+// The confirmations the user wants on a provider's lock of sats before it locks pool ETH against it: more for a larger amount (two from 250,000 sats). The page also
+// says these for the other way, as what a provider waits for (fastbridge-lp/lib/pair.mjs SATS_CONFS, the same schedule)
+export const confsForSats = (value) => { const v = BigInt(value); return v >= 100_000_000n ? 6 : v >= 10_000_000n ? 3 : v >= 250_000n ? 2 : 1; };
 
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
@@ -527,10 +528,18 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     return (method, path, body) => (path === '/reverse/quote' ? quick : slow)(method, path, body);
   };
   const revClients = new Map();
+  // a provider found on a board as well is called through it: the board ref seen for a provider is used for all its calls, the stored one until then
+  const revRefs = new Map(), revCalls = new Map();
+  const revCallOf = (p) => async (method, path, body) => {
+    const ref = revRefs.get(p.id) || p.ref, k = JSON.stringify([p.id, ref]);
+    if (!revCalls.has(k)) revCalls.set(k, reverseCall(ref));
+    return revCalls.get(k)(method, path, body);
+  };
   const revFor = (p) => {
+    if (p.ref && p.ref.kind === 'mailbox' && strip(p.ref.claimPub || '') === strip(p.id || '')) revRefs.set(p.id, p.ref);
     if (!revClients.has(p.id)) {
       revClients.set(p.id, makeReverseClient({
-        lp: makeReverseCounter(p.ref && p.ref.kind === 'recovered' ? noCall : reverseCall(p.ref)), btc, evm, seed, now, store: stores.swaps(p.id), quoteStore: stores.quotes(p.id),
+        lp: makeReverseCounter(p.ref && p.ref.kind === 'recovered' ? noCall : revCallOf(p)), btc, evm, seed, now, store: stores.swaps(p.id), quoteStore: stores.quotes(p.id),
         pins: { btcAsset: SATS_ASSET, evmAsset: ETH }, confsOf: confsForSats, policy: { early: policy.early },
         // the two sides are different units: the price is judged against the market (below), so here only that the payout is something and the fee is not the amount
         valueCheck: () => ({ fee: 0n, highFee: false }),
@@ -790,7 +799,8 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     }
     cleared(q.ref.p.id);
     const index = stores.index;
-    if (!(await index.get(q.ref.p.id))) await index.put({ id: q.ref.p.id, name: q.ref.p.name, ref: q.ref.p.ref });
+    const kept = await index.get(q.ref.p.id);
+    if (!kept || (kept.ref && kept.ref.kind === 'http' && q.ref.p.ref && q.ref.p.ref.kind === 'mailbox')) await index.put({ id: q.ref.p.id, name: q.ref.p.name, ref: q.ref.p.ref });
     // the note the lock spends is cut to the amount now, while the provider's lock waits for its block, not after it (a deposit still landing: once it has, prepare)
     if (coming == null) prepare(q.pay).catch(() => {});
     return { id: a.swapId };

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:47815 https://tacit-helpdesk.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://tacit-p1-ceremony.onrender.com https://tacit-p2-wrap.onrender.com https://tacit-p2-pool.onrender.com http://127.0.0.1:47815 https://tacit-helpdesk.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit prove</title>
 <meta name="description" content="Every block is private transactions, proved on someone's computer. Prove one and earn TAC.">
@@ -21,9 +21,9 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=a54277e1">
-<link rel="modulepreload" href="/relay-route.js?cb=c7b6101a">
-<link rel="modulepreload" href="/private-route.js?cb=9a20546c">
+<link rel="modulepreload" href="/prove/app.js?cb=d74495f1">
+<link rel="modulepreload" href="/relay-route.js?cb=adb55cbb">
+<link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/community-prove.js?cb=df99edab">
 <link rel="modulepreload" href="/prove/view.js?cb=dbef5e15">
@@ -33,6 +33,7 @@
 <link rel="modulepreload" href="/prove/tabmine.js?cb=0a6eb274">
 <link rel="modulepreload" href="/prove/saltcore.js?cb=4167306b">
 <link rel="modulepreload" href="/prove/review.js?cb=23bfbd4a">
+<link rel="modulepreload" href="/prove/phase1.js?cb=20e55627">
 <link rel="modulepreload" href="/prove/chain.js?cb=57b315d8">
 <!-- preload:end -->
 <style>
@@ -341,6 +342,8 @@ pre.cmd code::before { content: '$ '; color: var(--mute); -webkit-user-select: n
 .os button[aria-pressed="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 @media (hover: hover) { .os button:hover { color: var(--ink); } }
 .os .beta { margin-left: 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--warn); }
+#phase1 .os { flex-wrap: wrap; }                                  /* the ceremony card's six kinds of computer wrap in a narrow card */
+#phase1[data-p1="windows-amd64"] pre.cmd code::before { content: '> '; }   /* that line is typed in PowerShell */
 #setup .wsl { display: none; }
 #setup[data-os="win"][data-first] .wsl { display: block; }
 .step { display: flex; align-items: baseline; gap: 10px; margin: 16px 0 0; font-size: 13px; }
@@ -911,7 +914,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=8bc01e7b" defer></script>
+<script src="/chrome.js?cb=6480c283" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -949,8 +952,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <p class="smg">Yours</p>
             <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
             <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
+            <a href="/starfish/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg>Starfish</a>
             <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
             <p class="smg">Make</p>
+            <a href="/trade/tac/orders/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c5.5 0 7.5 2.6 9.5 6.5s4 6.5 8.5 6.5"/><path d="M3 12h3M9 12h3M15 12h3"/></svg>TAC orders</a>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
             <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
@@ -960,6 +965,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
             <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
+            <a href="/pq/#qday"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path fill-rule="evenodd" d="M6 3h2v2H6zM16 3h2v2h-2zM8 5h2v2H8zM14 5h2v2h-2zM6 7h12v2H6zM4 9h16v6H4zM8 11v2h2v-2zM14 11v2h2v-2zM2 11h2v6H2zM20 11h2v6h-2zM6 15h2v4H6zM16 15h2v4h-2zM8 19h3v2H8zM13 19h3v2h-3z"/></svg>Q-Day</a>
             </div>
           </details>
         </nav>
@@ -1122,6 +1128,27 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="kv"><span>Reviewers online</span><b id="review-n">—</b></div>
         </div>
       </section>
+      <section class="panel side" id="phase1" aria-labelledby="h-phase1" data-card="phase1" hidden>
+        <p class="eyebrow"><span id="phase1-kind">Setup ceremony · BLS12-381</span></p>
+        <h3 id="h-phase1">Add your randomness to the setup</h3>
+        <p class="hint"><span id="phase1-what">A public setup on BLS12-381, a stronger curve than the BN254 behind today's proofs. The Praxis lock keys and the private pool's keys are built on it. One honest contribution anywhere in the chain is enough, so each one adds safety. Every contribution is checked in public, and the end is mixed with a Bitcoin block and a drand round announced beforehand.</span> <span id="phase1-about">Your computer streams about 10 GB down, works on it for a few hours in the background, and sends about 10 GB back. A connection of about 15 Mbit/s or better each way finishes inside the five-hour slot.</span> <a id="phase1-how" href="https://github.com/z0r0z/tacit/tree/main/ceremony-phase1" target="_blank" rel="noopener noreferrer">How it works</a></p>
+        <div class="os" id="cer-pick" role="group" aria-label="Ceremony" hidden></div>
+        <button class="btn" id="phase1-go" type="button" hidden></button>
+        <p class="hint" id="phase1-say" aria-live="polite" hidden></p>
+        <div id="phase1-get" hidden>
+          <div class="os" id="phase1-os" role="group" aria-label="Your computer">
+            <button type="button" data-p1="darwin-arm64" aria-pressed="false">Mac</button><button type="button" data-p1="darwin-amd64" aria-pressed="false">Intel Mac</button><button type="button" data-p1="linux-amd64" aria-pressed="false">Linux</button><button type="button" data-p1="linux-arm64" aria-pressed="false">Linux ARM</button><button type="button" data-p1="windows-amd64" aria-pressed="false">Windows</button><button type="button" data-p1="source" aria-pressed="false">Go</button>
+          </div>
+          <div class="pair"><pre class="cmd"><code id="phase1-cmd"></code></pre><button class="btn ghost" id="phase1-copy" type="button">Copy</button></div>
+          <p class="hint" id="phase1-hint"></p>
+        </div>
+        <div class="rows num">
+          <div class="kv"><span>This computer</span><b id="phase1-me">—</b></div>
+          <div class="kv"><span>Ceremony</span><b id="phase1-state">—</b></div>
+          <div class="kv"><span>Waiting</span><b id="phase1-queue">—</b></div>
+          <div class="kv" id="phase1-pay-row" hidden><span>Pays</span><b id="phase1-pay">—</b></div>
+        </div>
+      </section>
       </div>
     </div>
     </div>
@@ -1257,6 +1284,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=a54277e1"></script>
+<script type="module" src="/prove/app.js?cb=d74495f1"></script>
 </body>
 </html>

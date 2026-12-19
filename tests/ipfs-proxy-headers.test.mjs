@@ -53,15 +53,37 @@ const check = (res, label) => {
   const res = await get(`/ipfs/${rawCid(html)}`, html, 'text/html');
   ok(res.status === 502, 'html from every gateway is refused');
 }
+// A batch must stop each gateway as soon as the decoded metadata exceeds 16 KiB.
+{
+  const cid = 'Qm' + 'a'.repeat(44);
+  let started = 0, cancelled = 0;
+  globalThis.fetch = async () => {
+    started++;
+    return new Response(new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array(16384)); c.enqueue(new Uint8Array(1)); },
+      pull(c) { c.close(); },
+      cancel() { cancelled++; },
+    }, { highWaterMark: 0 }));
+  };
+  try {
+    const req = new Request('https://api.test/ipfs/batch', { method: 'POST', body: JSON.stringify({ cids: [cid] }) });
+    const res = await worker.fetch(req, {}, { waitUntil() {} });
+    ok((await res.json()).blobs[cid].error && started > 0 && cancelled === started, 'oversized batch reads are cancelled');
+  } finally { globalThis.fetch = realFetch; }
+}
 // POST /pin takes an SVG only as an image: plain artwork is pinned, markup that scripts or embeds is refused.
 {
   const kv = { m: new Map(), async get(k) { return this.m.get(k) ?? null; }, async put(k, v) { this.m.set(k, v); } };
   const pin = async (svg) => {
     const bytes = Buffer.from(svg);
-    globalThis.fetch = async () => new Response(JSON.stringify({ IpfsHash: rawCid(bytes), PinSize: bytes.length }), { status: 200, headers: { 'content-type': 'application/json' } });
+    // Filebase stub: a CAR import of a single raw block answers with that block's raw CIDv1.
+    globalThis.fetch = async (url) => {
+      if (!String(url?.url || url).startsWith('https://s3.filebase.com/')) throw new Error(`unexpected fetch: ${url}`);
+      return new Response(null, { status: 200, headers: { 'x-amz-meta-cid': rawCid(bytes) } });
+    };
     const fd = new FormData();
     fd.append('file', new File([bytes], 'a.svg', { type: 'image/svg+xml' }));
-    try { return await worker.fetch(new Request('https://api.test/pin', { method: 'POST', body: fd }), { PINATA_JWT: 'test', UPLOAD_KV: kv }, { waitUntil() {} }); }
+    try { return await worker.fetch(new Request('https://api.test/pin', { method: 'POST', body: fd }), { FILEBASE_KEY: 'k'.repeat(20), FILEBASE_SECRET: 's'.repeat(40), FILEBASE_BUCKET: 'bucket', UPLOAD_KV: kv }, { waitUntil() {} }); }
     finally { globalThis.fetch = realFetch; }
   };
   const plain = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="#123"/></svg>';

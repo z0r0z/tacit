@@ -7,6 +7,7 @@
 // guaranteed on-chain revert.
 import { esc, getConfidentialDeployment, formatErr } from './confidential-deployments.js';
 
+const POINTS_DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
 const POINTS_BASE = 'https://tacit-points.onrender.com';
 const TAB_BODY_ID = 'points-body';
 const SEL_CLAIM = '2f52ebb7'; // claim(uint256,bytes32[]) — confirmed against the deployed PointsDistributor's own dispatcher
@@ -231,7 +232,9 @@ export async function renderPointsTab(wallet, helpers = {}) {
       setStatus('Checking your claim…');
       const fresh = await fetchJson(`${POINTS_BASE}/claim/${addr}`);
       if (!fresh || !fresh.distributor) throw new Error('Claiming is not available right now.');
-      const distributor = fresh.distributor;
+      // The claim goes to the published PointsDistributor (docs/DEPLOYMENTS.md), not to an address taken from the response.
+      if (String(fresh.distributor).toLowerCase() !== POINTS_DISTRIBUTOR.toLowerCase()) throw new Error('Claiming is not available right now.');
+      const distributor = POINTS_DISTRIBUTOR;
       let cumulativeAmount;
       try { cumulativeAmount = BigInt(fresh.cumulativeAmount || '0'); } catch { cumulativeAmount = 0n; }
       const proof = Array.isArray(fresh.proof) ? fresh.proof : [];
@@ -245,6 +248,7 @@ export async function renderPointsTab(wallet, helpers = {}) {
       }
       setStatus('Awaiting wallet signature…');
       const txHash = await eth.sendTx({ from: addr, to: distributor, data });
+      if (!/^0x[0-9a-fA-F]{64}$/.test(String(txHash))) throw new Error('The wallet did not return a transaction hash.');
       setStatusHtml(`Submitted — <a href="https://etherscan.io/tx/${txHash}" target="_blank" rel="noopener noreferrer">view on Etherscan</a>. Waiting for confirmation…`);
       const receipt = await waitForReceipt(txHash);
       if (receipt && receipt.status !== '0x1') throw new Error('Transaction reverted on-chain.');

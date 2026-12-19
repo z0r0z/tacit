@@ -187,3 +187,13 @@ test('health fails (and Render restarts every chain) only for a hang, not for a 
   keepers.get('8453').leafSync = { progressAt: T - 700_000 };
   assert.equal(healthOf({ running, keepers, at: T, stuckMs }).ok, false, 'one that has stored nothing for ten minutes is');
 });
+
+test("pool v2's scan pools are a chain's own (EVM_POOL_POOLV2_ADDRS_<chainId>), with the wider range by default", () => {
+  const V2 = '0x00000000000000000000000000000000000b2b01';
+  const env = { EVM_POOL_ADDR: ETH_POOL, EVM_POOL_ROUTER_ADDR: ROUTER, EVM_POOL_RPC_URL: 'https://eth', EVM_POOL_POOLV2_ADDRS_1: `${V2}, not-an-address` };
+  const eth = loadKeeperConfig(envFor(1, env)), base = loadKeeperConfig(envFor(8453, env));
+  assert.deepEqual(eth.poolV2Pools, [V2], 'its own, and only addresses');
+  assert.deepEqual(base.poolV2Pools, [], 'not another chain\'s');
+  assert.equal(eth.poolV2LogRange, 100_000);
+  assert.equal(loadKeeperConfig(envFor(1, { ...env, EVM_POOL_POOLV2_LOG_RANGE_1: '20000' })).poolV2LogRange, 20_000);
+});
