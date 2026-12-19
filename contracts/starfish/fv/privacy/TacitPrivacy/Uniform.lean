@@ -15,6 +15,8 @@ All statements are about `PMF.uniformOfFintype` (exact distributions on finite t
 open scoped ENNReal BigOperators
 open Finset
 
+set_option linter.unusedSectionVars false
+
 namespace TacitPrivacy
 
 /-- The uniform distribution on a finite nonempty type. -/
@@ -73,7 +75,7 @@ end Counting
 section Hom
 
 variable {V W : Type*} [AddCommGroup V] [Fintype V] [Nonempty V] [AddCommGroup W] [Fintype W]
-  [Nonempty W] [DecidableEq W]
+  [Nonempty W]
 
 /-- A surjective additive homomorphism of finite groups pushes the uniform distribution to the
 uniform distribution. -/
@@ -110,7 +112,7 @@ end Hom
 section Extend
 
 variable {X Y V W : Type*} [AddCommGroup V] [Fintype V] [Nonempty V] [AddCommGroup W] [Fintype W]
-  [Nonempty W] [DecidableEq W]
+  [Nonempty W]
 
 /-- **One fresh pad.**  Whatever the (arbitrary) law `μ` of the earlier randomness `x`, and whatever the
 (arbitrary) offset `a x` that depends on it, adding a fresh surjective pad `L v` gives a pair
@@ -127,6 +129,57 @@ theorem bind_fresh_pad (μ : PMF X) (f : X → Y) (a : X → W) (L : V →+ W)
   simp only [Function.comp_apply]
   rw [h1, ← PMF.map_comp, map_unif_affine L hL]
 
+/-- **Cosets.**  Two offsets that differ by an element of the range of `L` give the same law
+(uniform is translation invariant), even after any further public map `g`. -/
+theorem map_unif_coset {Z : Type*} (L : V →+ W) (a a' : W) (h : a - a' ∈ L.range) (g : W → Z) :
+    (unif V).map (fun v => g (L v + a)) = (unif V).map (fun v => g (L v + a')) := by
+  classical
+  obtain ⟨v0, hv0⟩ := h
+  have h1 : (fun v => g (L v + a)) = (fun v => g (L v + a')) ∘ (fun v => v + v0) := by
+    funext v
+    simp only [Function.comp_apply, map_add, hv0]
+    congr 1
+    abel
+  have e : (unif V).map (fun v => v + v0) = unif V := map_unif_equiv (Equiv.addRight v0)
+  rw [h1, ← PMF.map_comp, e]
+
+/-- **A fresh pad modulo its range.**  `x` is the earlier randomness, `f x` what has been revealed
+about it so far, and the offset `a x` of the next layer may depend on all of `x`.  If the offset is
+determined, *modulo the range of the pad map `L`*, by what was already revealed (`κ (f x)`), then the
+joint law equals the one in which the offset is replaced by `κ (f x)`: this is the form used for the
+FRI layers, where the pad has a proper (public) range. -/
+theorem bind_coset_pad (μ : PMF X) (f : X → Y) (a : X → W) (L : V →+ W) (κ : Y → W)
+    (hκ : ∀ x, a x - κ (f x) ∈ L.range) :
+    μ.bind (fun x => (unif V).map (fun v => (f x, a x + L v)))
+      = (μ.map f).bind (fun y => (unif V).map (fun v => (y, κ y + L v))) := by
+  classical
+  rw [PMF.bind_map]
+  refine congrArg μ.bind (funext fun x => ?_)
+  have := map_unif_coset L (a x) (κ (f x)) (hκ x) (fun w => (f x, w))
+  simp only [Function.comp_apply]
+  simp only [add_comm (a x)] at this ⊢
+  simpa [add_comm] using this
+
 end Extend
+
+section Pi
+
+variable {C : Type*} [Fintype C] [DecidableEq C] {V : Type*} {W : C → Type*} [AddCommGroup V]
+  [Fintype V] [Nonempty V] [∀ c, AddCommGroup (W c)] [∀ c, Fintype (W c)] [∀ c, Nonempty (W c)]
+
+/-- **Independent columns.**  A family of independently and uniformly masked columns, each through
+its own surjective homomorphism and its own arbitrary offset (the witness), is jointly uniform. -/
+theorem map_unif_pi_affine (L : ∀ c, V →+ W c) (hL : ∀ c, Function.Surjective (L c))
+    (a : ∀ c, W c) :
+    (unif (C → V)).map (fun rs c => L c (rs c) + a c) = unif (∀ c, W c) := by
+  classical
+  let Lpi : (C → V) →+ ∀ c, W c :=
+    Pi.addMonoidHom (fun c => (L c).comp (Pi.evalAddMonoidHom (fun _ : C => V) c))
+  have hs : Function.Surjective Lpi := by
+    intro t
+    exact ⟨fun c => (hL c (t c)).choose, funext fun c => (hL c (t c)).choose_spec⟩
+  exact map_unif_affine Lpi hs a
+
+end Pi
 
 end TacitPrivacy
