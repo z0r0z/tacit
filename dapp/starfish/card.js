@@ -10,7 +10,9 @@ const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
 const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
 const WSTETH_COST = '20a67ade';
-const WAIT = 'blocks usually land 5 to 20 minutes apart';
+const WAIT = 'blocks land every 5 to 20 minutes';
+// under the amount and the fee, on a line of its own (it used to run on after the fee and break mid-phrase)
+const AFTER = `\n${WAIT[0].toUpperCase()}${WAIT.slice(1)}`;
 const no = () => Promise.reject(new Error('The private route is not answering, so nothing was sent to the Starfish node. Try again in a minute.'));
 
 const S = { move: false, gift: null, tab: 'deposit', asset: V2_ASSETS[0], yield: false, payEth: false, swap: null, address: null, provider: null, root: null, busy: false, fee: null, feeAt: 0, balances: null, rate: null, pools: null, boxes: {}, view: null, pub: {}, lock: false, opening: false };
@@ -319,8 +321,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js'), import('/starfish/wallet/box-complete.js')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=a937e03b'), import('/starfish/wallet/box-complete.js?cb=c1ffb6f6')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=c4439e90').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => globalThis.confirm(text), say,
@@ -340,22 +342,75 @@ function yours(a) {
   const held = S.root ? BigInt(S.balances?.[a.id] ?? 0) : 0n;
   if (held <= 0n) return '';
   const e = BigInt(S.view?.earned?.[a.id] ?? 0);
-  const up = e > 0n && held > e ? ` \u00b7 <em>+${formatValue(e, 8)} earned (+${pct(Number(e * 100_000_000n / (held - e)) / 1e6)})</em>` : '';
-  return `<small>You hold ${fmt(held)}${up}</small>`;
+  return e > 0n && held > e ? `<small>You've earned <em>+${formatValue(e, 8)} ${a.symbol}</em> on ${fmt(held)}</small>` : `<small>You hold ${fmt(held)}</small>`;
 }
+// Each asset: the yield since launch, large; in words, where it comes from; and what this wallet has earned. The share price it is
+// worked out from is kept in the row's title, for whoever wants to check it.
 function paintEarn() {
   $('sfc-earn').hidden = !S.pools;
   if (!S.pools) return;
   $('sfc-earn-rows').innerHTML = V2_ASSETS.map((a) => {
-    const p = S.pools.find((x) => Number(x.asset) === a.id), staked = a.id === 4 ? ' + Lido' : '';
-    let worth = a.id === 4 ? 'Lido staking + fees' : 'no deposits yet', gain = '';
+    const p = S.pools.find((x) => Number(x.asset) === a.id);
+    let from = a.id === 4 ? 'Lido staking + pool fees' : 'from pool fees', gain = '', title = '';
     if (p && BigInt(p.shares || 0) > 0n) {
       const price = sharePrice(p.pool, p.shares, a.id - 1), g = (price - 1) * 100;
-      worth = `${price.toFixed(4)} per share${staked}`;
-      gain = g > 0 ? `+${pct(g)} from fees` : '';
-    }
-    return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg>${a.symbol}<span>${worth}</span><b${gain ? ' data-up' : ''}>${gain}</b>${yours(a)}</li>`;
+      title = ` title="${price.toFixed(6)} ${a.symbol} per share"`;
+      gain = g > 0 ? `+${pct(g)}` : '0%';
+    } else from = 'no deposits yet';
+    return `<li${title}><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><div><strong>${a.symbol}</strong><small>${from}</small>${yours(a)}</div><b${gain && gain !== '0%' ? ' data-up' : ''}>${gain || '\u2013'}</b></li>`;
   }).join('');
+  paintPoints(); paintBoost();
+  readPoints();
+}
+
+// The early depositor boost, as the points service counts it (worker-relay/src/lib/points-starfish.js). The service publishes the curve in
+// force (terms.boost): the extra above 1x is e0 at c0 ETH counted, halves every halfEth counted after that, and stops at floor. It never
+// rises, so sooner earns more; shown here is where it stands and how far the next round step down is.
+const STEPS = [4, 3, 2.5, 2, 1.75, 1.5, 1.25, 1.1];
+const ethN = (n) => (n < 100 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US'));
+function paintBoost() {
+  const el = $('sfc-boost'), t = pts?.terms;
+  if (!el || !t) return;
+  const per = Number(t.pointsPerEth), b = t.boost;
+  // An older service without terms.boost: the first curve, over the ETH counted.
+  const k = b?.curve ? { c0: +b.curve.c0, e0: +b.curve.e0, h: +b.curve.halfEth, f: +b.curve.floor - 1 } : { c0: 0, e0: +t.bonusScale, h: +t.bonusHalfEth, f: 0 };
+  const x = Number(b?.counted ?? pts?.counted), start = Number(b?.startedAt ?? 1 + Number(t.bonusScale));
+  if (!(per > 0 && k.h > 0 && k.e0 >= 0 && Number.isFinite(x))) return;
+  const f = Math.min(k.f, k.e0), at = (c) => 1 + Math.max(f, (k.e0 * k.h) / (k.h + c - k.c0)), m = at(x);
+  const inv = (s) => k.c0 + k.h * (k.e0 / (s - 1) - 1); // where the curve reaches s
+  const next = STEPS.find((s) => s < m - 1e-9 && s - 1 > f + 1e-9), to = next ? inv(next) : null;
+  const prev = [...STEPS].reverse().find((s) => s > m + 1e-9 && s - 1 <= k.e0), from = prev ? inv(prev) : k.c0;
+  const fill = to ? Math.max(0, Math.min(100, ((x - from) / (to - from)) * 100)) : 100;
+  const floored = f > 0 && m - 1 - f < 1e-6;
+  el.innerHTML = `<b>Early depositor boost</b><span class="bx"><strong>${m.toFixed(2)}\u00d7</strong><span>points now · 1 ETH earns about ${Math.round(per * m).toLocaleString('en-US')}</span></span>`
+    + (to ? `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of the way to ${next} times"><i style="width:${fill.toFixed(1)}%"></i></span><small>${ethN(x)} of ${ethN(to)} ETH counted · ${next}\u00d7 next, ${ethN(to - x)} ETH to go</small>`
+      : floored ? `<small>${ethN(x)} ETH counted · the boost holds at ${(1 + f).toFixed(2)}\u00d7 from here</small>` : `<small>${ethN(x)} ETH counted for points so far</small>`)
+    + `<small>Started at ${start}\u00d7 and steps down as Starfish fills${f > 0 ? `, never below ${(1 + f).toFixed(2)}\u00d7` : ''}. A later change to the boost never lowers points already earned. Sooner earns more.</small>`;
+}
+
+// This wallet's Starfish points. The whole public list is read and the wallet found in it here, as the rewards page does, so no
+// address is sent to look it up. Read at most once a minute.
+const POINTS_LIST = 'https://tacit-points.onrender.com/starfish';
+let pts = null, ptsAt = 0, ptsLoad = null;
+function readPoints() {
+  if (ptsLoad || Date.now() - ptsAt < 60_000) return;
+  ptsLoad = fetch(POINTS_LIST, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+    ptsLoad = null; ptsAt = Date.now();
+    if (j?.enabled && Array.isArray(j.accounts)) pts = { accounts: j.accounts, total: j.accounts.length, unlockDays: Number(j.terms?.unlockDays) || 30, terms: j.terms || {}, counted: Number(j.totals?.eth) };
+    paintPoints(); paintBoost();
+  });
+}
+const ptsN = (n) => (n < 10 ? n.toFixed(2) : Math.round(n).toLocaleString('en-US'));
+function paintPoints() {
+  const el = $('sfc-pts');
+  if (!el) return;
+  const who = S.address?.toLowerCase();
+  el.hidden = !who || !pts;
+  if (el.hidden) return;
+  const i = pts.accounts.findIndex((a) => String(a?.address).toLowerCase() === who), m = pts.accounts[i];
+  el.innerHTML = m
+    ? `<b>${ptsN(m.points)}</b> Starfish points${m.unlocking > 0 ? ` · ${ptsN(m.unlocking)} more unlocking over ${pts.unlockDays} days` : ''} · #${i + 1} of ${pts.total} · <a href="/rewards/">Rewards →</a>`
+    : `Deposits you make from this wallet earn Starfish points, unlocking daily over ${pts.unlockDays} days · <a href="/rewards/">Rewards →</a>`;
 }
 
 // What the amount can be taken from: the connected wallet's own balance when depositing, the private balance when sending or withdrawing.
@@ -471,27 +526,28 @@ function swapLine() {
 }
 const typed = () => { try { return parseUnits($('sfc-amt').value, VALUE_DECIMALS); } catch { return null; } };
 const fmt = (units) => formatValue(units, 6);
-const feeText = (units) => formatValue(units, 8);
+// a fee to three significant digits (0.000396, not 0.00039582): what it costs at a glance, not to the last wei
+const feeText = (units) => { const n = Number(formatValue(units, 18)); return n > 0 ? n.toLocaleString('en-US', { maximumSignificantDigits: 3, maximumFractionDigits: 18, useGrouping: false }) : formatValue(units, 8); };
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 function line() {
   if (S.tab === 'receive') {
     const f = S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), v = feeShown(f, 'deposit');
-    return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private\nf` : 'F'}ee ${feeText(v)} ${S.asset.symbol} · ${WAIT}`;
+    return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private\nf` : 'F'}ee ${feeText(v)} ${S.asset.symbol}${AFTER}`;
   }
   const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id), v = feeShown(f, S.tab === 'deposit' ? 'deposit' : 'send');
   if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1) + (swapping() ? `\n${swapLine()}` : '');
   let n = typed();
   if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
-  if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}`;
+  if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)}${AFTER}${swapping() ? `\n${swapLine()}` : ''}`;
   if (S.tab === 'deposit' && !swapping() && available() != null && typed() > available()) return `That is more than the ${fmt(available())} ${S.asset.symbol} in your wallet`;
-  if (swapping()) return `${fmt(n)} ${a.symbol} lands private\n${feePart}, added on top · ${WAIT}\n${swapLine()}`;
-  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}${swapping() ? `\n${swapLine()}` : ''}` : `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
+  if (swapping()) return `${fmt(n)} ${a.symbol} lands private\n${feePart}, added on top${AFTER}\n${swapLine()}`;
+  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart}${AFTER}${swapping() ? `\n${swapLine()}` : ''}` : `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
   const have = available();
   if (have != null && n + v > have) return `That is more than your private balance\n${fmt(have)} ${a.symbol}, and the fee is ${feeText(v)}`;
-  if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol}\n${feePart} · ${WAIT}`;
-  return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum\n${feePart} + 0.1% · ${WAIT}`;
+  if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol}\n${feePart}${AFTER}`;
+  return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum\n${feePart} + 0.1%${AFTER}`;
 }
 
 // A deposit no larger than its fee lands nothing: the button says the minimum instead of taking the click.
@@ -520,7 +576,7 @@ function paintMoving() {
     $('sfc-amt-label').textContent = 'You move';
     $('sfc-who').textContent = S.address ? short(S.address) : '';
     card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=c4439e90')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
@@ -530,7 +586,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=9d46eb61')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=a937e03b')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
