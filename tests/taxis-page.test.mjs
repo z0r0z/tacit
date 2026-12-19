@@ -58,7 +58,7 @@ test('the page: its title, the order of its parts, the credit to the paper, and 
   const d = doc();
   assert.equal(d.title, 'tacit taxis');
   assert.equal(d.querySelector('meta[property="og:title"]')?.content, 'tacit taxis');
-  const ids = ['tracker', 'demos', 'tech', 'lab', 'hood'], parts = ids.map((id) => d.getElementById(id));
+  const ids = ['tracker', 'demos', 'tech', 'lab'], parts = ids.map((id) => d.getElementById(id));
   ids.forEach((id, i) => assert.ok(parts[i], `#${id} is on the page`));
   for (let i = 1; i < parts.length; i++) assert.ok(parts[i - 1].compareDocumentPosition(parts[i]) & 4, `#${ids[i - 1]} comes before #${ids[i]}`);
   assert.ok(d.querySelector('.hero')?.compareDocumentPosition(parts[0]) & 4, 'the hero comes first');
@@ -83,15 +83,17 @@ test('every id the page\u2019s scripts look up is on the page', () => {
   }
 });
 
-test('"Under the hood" gives the facts a reader needs, in plain engineering words, and none of the hedging the page used to carry', () => {
-  const d = doc(), s = txt(d.getElementById('hood'));
-  for (const w of ['A sealed ceremony', 'Two light clients inside the proof', 'Each lock is made by one maker', 'The lock file', '31 GB', 'about 180 GB of RAM', '20 to 26 minutes', 'The proof opens the lock',
-    'compare the checkpoint named in the statement with your own node', 'The demos use our own coins', 'No bridge, no token, no federation, no multisig', 'Public statements', 'Experimental software on mainnet']) assert.ok(s.includes(w), `the section says: ${w}`);
+test('the tech section and the demos intro give the facts a reader needs, in plain engineering words, and none of the hedging the page used to carry', () => {
+  const d = doc(), tech = txt(d.getElementById('tech')), lead = txt(d.querySelector('#demos .lead'));
+  for (const w of ['sealed two-phase setup', 'Two light clients inside the proof', 'One maker ran that process', '31,440,932,032 bytes', 'about 180 GB of RAM', 'about 20 minutes after the proof',
+    'a proof is a bearer instrument', '11 to 22 minutes', '2016-block epoch', 'compare the checkpoint named in the statement with your own node', 'they hide nothing', 'Plain Taproot']) assert.ok(tech.includes(w), `the tech section says: ${w}`);
+  assert.ok(lead.includes('Experimental software') && lead.includes('our own'), 'the demos intro names the status and whose coins these are');
+  assert.ok(!d.getElementById('hood') && !/under the hood/i.test(OWN), 'the old section is gone and nothing points at it');
   for (const w of ['does not show', 'smaller claim', 'no outside review', 'no independent review', 'not safe for real value', 'Not private', 'Not post-quantum', 'No security level', 'we cannot show', 'Read this before', 'are theirs', 'are ours', 'mistakes in', 'separate from it', 'on purpose', 'carrier around']) {
     assert.ok(!OWN.toLowerCase().includes(w.toLowerCase()) && !read('demos.json').toLowerCase().includes(w.toLowerCase()), `the page does not say: ${w}`);
   }
   assert.equal((OWN.match(/\bprivate\b/gi) || []).length, 0);
-  assert.ok(!/href="#limits"|id="limits"/.test(OWN), 'no link or anchor still points at the old section');
+  assert.ok(!/href="#(limits|hood)"|id="(limits|hood)"/.test(OWN), 'no link or anchor points at a removed section');
 });
 
 // ---- the tracker ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -677,4 +679,39 @@ test('reads go the site\u2019s way: the one fetch is the data file; Ethereum thr
   assert.match(code['tracker.js'], /jsonRpc\(urls, walletRpcFetch\(1\)\)/); assert.match(code['app.js'], /esploraGet\(path\)/);
   assert.deepEqual(trk.RPC_URLS, ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth']);
   assert.match(code['app.js'], /credentials: 'omit'/);
+});
+
+// ---- the strip under the hero --------------------------------------------------------------------------------------------------------------------------------
+
+test('the strip under the hero: a live tile in the page and one tile per demo from the data file, each linking to its card; drawn again, not doubled', () => {
+  const d = doc(), strip = d.getElementById('strip');
+  assert.ok(strip && d.querySelector('.hero').contains(strip), 'the strip is in the hero');
+  for (const id of ['st-live', 'st-eth', 'st-fill', 'st-of']) assert.ok(d.getElementById(id), `the live tile has #${id}`);
+  assert.doesNotThrow(() => ui.renderStrip(null, DATA));
+  ui.renderStrip(strip, DATA); ui.renderStrip(strip, DATA);
+  const tiles = [...strip.querySelectorAll('a[data-demo]')];
+  assert.equal(strip.children.length, 4, 'one live tile and one tile per demo');
+  assert.deepEqual(tiles.map((a) => a.getAttribute('href')), ['#demo-eth-canary', '#demo-vending', '#demo-tripwire']);
+  assert.deepEqual(tiles.map((a) => txt(a.querySelector('.m'))), ['Spent on Bitcoin \u00b7 block 980,811', 'Spent on Bitcoin \u00b7 block 980,826', 'Spent on Bitcoin \u00b7 block 980,841']);
+  for (const [i, x] of DATA.demos.entries()) {
+    assert.ok(x.short && x.short.length < 60, `${x.id} has a short line`);
+    assert.ok(txt(tiles[i]).includes(x.route) && txt(tiles[i]).includes(x.short), `${x.id}: route and short line are on its tile`);
+    assert.equal(tiles[i].querySelectorAll('.chip').length, 1);
+  }
+  ui.renderDemos(d.getElementById('demo-list'), DATA);
+  for (const a of tiles) assert.ok(d.querySelector(a.getAttribute('href')), `${a.getAttribute('href')} is a card on the page`);
+  const running = structuredClone(DATA); running.demos[2].status = 'running'; running.demos[2].statusText = 'Running now'; running.demos[2].steps = running.demos[2].steps.map((s) => ({ ...s, state: 'pending' }));
+  ui.renderStrip(strip, running);
+  assert.equal(strip.querySelectorAll('a[data-demo]').length, 3); assert.ok(strip.querySelector('a[data-demo="tripwire"] .chip.live'), 'a running demo has a live chip');
+  assert.equal(strip.querySelector('a[data-demo="tripwire"] .m'), null, 'a demo with no spend yet shows no block');
+});
+
+test('tracker: the live tile in the hero shows the same figure and bar as the tracker, and an unreadable chain clears both', async () => {
+  const h = tracker(poolRead('61.3565', '61.3570'));
+  assert.equal(txt(h.$('st-eth')), '\u2013'); assert.equal(txt(h.$('st-of')), '75');
+  await h.t.refresh();
+  assert.equal(txt(h.$('st-eth')), '61.3565'); assert.equal(h.$('st-fill').style.width, '81.8%'); assert.equal(h.$('st-fill').style.width, h.$('tk-fill').style.width);
+  const down = tracker(async () => { throw new Error('down'); });
+  await down.t.refresh();
+  assert.equal(txt(down.$('st-eth')), '\u2013'); assert.match(down.$('st-fill').style.width, /^0(px)?$/);
 });

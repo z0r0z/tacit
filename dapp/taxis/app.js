@@ -1,4 +1,4 @@
-import { mountTracker, renderDemos, renderResult, mountDecoder, mountLife, mountTabs, mountCommands, showSources, el } from '/taxis/ui.js?cb=24f9fffa';
+import { mountTracker, renderDemos, renderStrip, renderResult, mountDecoder, mountLife, mountTabs, mountCommands, showSources, el } from '/taxis/ui.js?cb=a16c0e48';
 import { makeRpc, readPool, ethToWei } from '/taxis/tracker.js?cb=fe8c3213';
 import { checkWatch } from '/taxis/btc-live.js?cb=2c31bae8';
 
@@ -71,6 +71,7 @@ function main() {
     }
     renderResult(document, $('tk-result'), rule.result, data.links);
     const handles = renderDemos($('demo-list'), data);
+    renderStrip($('strip'), data);
     mountLife({ root: $('life'), runs: data.life?.runs });
     startLive(handles, data.demos);
   });

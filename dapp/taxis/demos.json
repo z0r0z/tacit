@@ -19,6 +19,7 @@
   "demos": [
     {
       "id": "eth-canary",
+      "short": "An Ethereum balance opens a Bitcoin lock",
       "kind": "balance",
       "route": "Ethereum to Bitcoin",
       "title": "Ethereum balance lock",
@@ -50,6 +51,7 @@
     },
     {
       "id": "vending",
+      "short": "A Bitcoin payment opens a Bitcoin lock",
       "kind": "vending",
       "route": "Bitcoin to Bitcoin",
       "title": "Vending lock",
@@ -80,6 +82,7 @@
     },
     {
       "id": "tripwire",
+      "short": "A spent Bitcoin coin opens a Bitcoin lock",
       "kind": "tripwire",
       "route": "Bitcoin to Bitcoin",
       "title": "Tripwire lock",

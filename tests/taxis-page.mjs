@@ -123,6 +123,7 @@ await check('below the line: the figures, the way in to Starfish, the three card
   assert.equal(await p.page.locator('#tk-cta').getAttribute('href'), '/starfish/'); assert.match(await p.text('#tk-cta'), /^Add ETH on Starfish to help it cross/);
   assert.equal(await p.page.locator('#tk-bar').getAttribute('aria-valuenow'), '81');
   assert.equal(await p.page.locator('#demo-list > article').count(), 3);
+  assert.equal(await p.text('#st-eth'), '61.0000'); assert.equal(await p.page.locator('#strip > a').count(), 4); assert.equal(await p.page.locator('#strip a[data-demo]').count(), 3);
   const box = await p.live();
   assert.match(box, /Lock output funded, seen in the mempool/); assert.match(box, /Trigger coin still unspent/); assert.match(box, /Trigger spend not sent yet/); assert.match(box, /Lock output spent not yet/);
   assert.equal(await p.page.locator('#demo-tripwire ol.steps > li.done').count(), 1);

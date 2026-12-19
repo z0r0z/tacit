@@ -45,7 +45,8 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
   const chip = $('tk-state'), msg = $('tk-msg'), bar = $('tk-bar'), panel = $('tk'), STATE_TEXT = stateTexts(thresholdText);
   const text = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };   // only a changed text is written: a live region is not read out again for the same figure
   const say = (t) => { if (msg.textContent !== t) msg.textContent = t; };
-  text('tk-of', thresholdText); text('tk-of2', `${thresholdText} ETH`); text('tk-every', String(every));
+  const fill = (w) => { const e = $('st-fill'); if (e && e.style.width !== w) e.style.width = w; };   // the live tile in the hero shows the same bar
+  text('tk-of', thresholdText); text('st-of', thresholdText); text('tk-of2', `${thresholdText} ETH`); text('tk-every', String(every));
 
   function paint() {
     const v = trackerView({ threshold, latest: S.latest, finalized: S.finalized, error: S.error });
@@ -55,13 +56,13 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
     msg.classList.toggle('err', v.state === 'error' || !!v.stale);
     if (v.state === 'loading' || v.state === 'error') {
       text('tk-eth', '\u2013'); text('tk-togo', '\u2013'); text('tk-final', '\u2013'); text('tk-upd', '\u2013'); text('tk-blk', '\u00a0'); text('tk-pct', '\u00a0');
-      bar.setAttribute('aria-valuenow', '0'); bar.setAttribute('aria-valuetext', v.state === 'loading' ? 'Loading' : 'Not available'); $('tk-fill').style.width = '0';
+      bar.setAttribute('aria-valuenow', '0'); bar.setAttribute('aria-valuetext', v.state === 'loading' ? 'Loading' : 'Not available'); $('tk-fill').style.width = '0'; text('st-eth', '\u2013'); fill('0');
       say(v.state === 'loading' ? '' : 'Ethereum could not be read just now. Trying again shortly; the Refresh button tries now.');
       return v;
     }
     text('tk-eth', v.latestText); text('tk-togo', v.toGoText); text('tk-final', v.finalText ?? 'not read'); text('tk-pct', v.pctText);
     text('tk-cta-t', v.atLine ? 'See Starfish' : CTA);   // once the pool has crossed the line there is nothing left to help it cross
-    $('tk-fill').style.width = `${v.pct}%`;
+    $('tk-fill').style.width = `${v.pct}%`; text('st-eth', v.latestText); fill(`${v.pct}%`);
     bar.setAttribute('aria-valuenow', String(Math.floor(v.pct))); bar.setAttribute('aria-valuetext', `${v.latestText} of ${thresholdText} ETH, ${v.pctText}`);
     const r = S.read;
     if (r) {
@@ -172,6 +173,21 @@ export function renderDemos(root, data) {
   for (const d of data.demos || []) { const h = demoCard(doc, d, data.links); handles[d.id] = h; list.append(h.card); }
   if (!list.childNodes.length) list.append(el(doc, 'div', { class: 'panel' }, el(doc, 'p', { class: 'mute' }, 'No demos are listed yet.')));
   return handles;
+}
+
+// the strip under the hero: one tile per demo, drawn from the same data file as the cards (the live tile for the 75 ETH lock is in the page itself)
+export function renderStrip(root, data) {
+  if (!root) return;
+  const doc = root.ownerDocument || root;
+  for (const old of [...root.querySelectorAll('[data-demo]')]) old.remove();
+  for (const d of data.demos || []) {
+    const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
+    const last = [...(d.steps || [])].reverse().find((s) => s.state === 'done' && s.btc?.block);
+    root.append(el(doc, 'a', { class: 'st', href: `#demo-${d.id}`, 'data-demo': d.id },
+      el(doc, 'span', { class: 'r' }, el(doc, 'span', {}, d.route), el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, d.statusText || status)),
+      el(doc, 'b', {}, d.short || d.title),
+      last ? el(doc, 'span', { class: 'm' }, `${last.label} \u00b7 block ${n(last.btc.block)}`) : null));
+  }
 }
 
 // the result block under the tracker, filled by the data file when the production lock has an outcome to show (steps like a demo's); empty until then

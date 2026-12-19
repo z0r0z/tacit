@@ -22,8 +22,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=77ddeb62">
-<link rel="modulepreload" href="/taxis/ui.js?cb=24f9fffa">
+<link rel="modulepreload" href="/taxis/app.js?cb=db596370">
+<link rel="modulepreload" href="/taxis/ui.js?cb=a16c0e48">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=fe8c3213">
 <link rel="modulepreload" href="/taxis/btc-live.js?cb=2c31bae8">
 <link rel="modulepreload" href="/taxis/life.js?cb=fcd73c2c">
@@ -299,15 +299,27 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .cmd .copy { position: absolute; top: 8px; right: 8px; }
 .cmd .copy + pre.exp { }
 
-/* under the hood */
-.hood { columns: 2; column-gap: 14px; }
-@media (max-width: 800px) { .hood { columns: 1; } }
-.hood section { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 20px; min-width: 0; break-inside: avoid; margin: 0 0 14px; }
-.hood h3 { margin: 0 0 10px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 400; color: var(--mute); }
-.hood ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.hood li { font-size: 13px; padding-left: 14px; position: relative; }
-.hood li::before { content: ''; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 2px; background: var(--ink); opacity: .55; }
-.hood b { font-weight: 500; }
+/* the demos at a glance, under the hero */
+.strip { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+@media (max-width: 860px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 440px) { .strip { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .hero > .strip { order: 1; } .hero > .flow { order: 2; } }   /* one column: the demos come before the picture */
+.st { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 14px 16px 16px; border: 1px solid var(--hair); border-radius: 16px; background: var(--card); color: var(--ink); text-decoration: none; }
+.st.live { border-color: color-mix(in srgb, var(--orange) 55%, var(--hair)); }
+.st .r { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.st b { font: 400 18px/1.2 var(--serif); letter-spacing: -.01em; }
+.st .m { font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.st .fig { font-size: 13px; font-variant-numeric: tabular-nums; }
+.st .fig i { font-style: normal; color: var(--mute); }
+.st .bar { height: 8px; }
+.st:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (hover: hover) { .st:hover { border-color: var(--mute); } }
+/* a demo card on a wide screen: the story on the left, the steps on the right */
+@media (min-width: 900px) {
+  .demo { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: repeat(6, auto) 1fr; column-gap: 44px; align-items: start; }
+  .demo > * { grid-column: 1; }
+  .demo > .steps { grid-column: 2; grid-row: 1 / -1; margin-top: 0; }
+}
 
 .credits { margin: 72px 0 0; padding: 22px 0 0; border-top: 1px solid var(--hair); font-size: 12.5px; color: var(--mute); display: grid; gap: 8px; max-width: 76ch; }
 .credits p { margin: 0; }
@@ -696,10 +708,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
               <li><b>BitVM</b>: a proof is checked by pre-signed transactions and a challenge game, with bonded operators.</li>
               <li><b>Covenant proposals</b> (CTV, APO, CAT, TXHASH): constrain the spending transaction; none reads another coin or chain.</li>
             </ul>
-            <p>A Taxis lock replaces the signer with a proof: no oracle, no signer set, no bond, no dispute game. Trust moves into a sealed ceremony and two light clients, laid out <a href="#hood">under the hood</a>, and the <a href="#lab" data-tab-link="compare">lab</a> puts the two designs side by side.</p>
+            <p>A Taxis lock replaces the signer with a proof: no oracle, no signer set, no bond, no dispute game. Trust moves into a sealed ceremony and two light clients, laid out in <a href="#tech">the tech</a>, and the <a href="#lab" data-tab-link="compare">lab</a> puts the two designs side by side.</p>
           </div>
         </details>
-        <nav class="jump" aria-label="On this page"><a href="#tracker">Live tracker</a><a href="#demos">Demos</a><a href="#tech">The tech</a><a href="#lab">Lab</a><a href="#hood">Under the hood</a></nav>
+        <nav class="jump" aria-label="On this page"><a href="#tracker">Live tracker</a><a href="#demos">Demos</a><a href="#tech">The tech</a><a href="#lab">Lab</a></nav>
       </div>
       <svg class="flow" viewBox="0 0 320 372" role="img" aria-labelledby="flow-t flow-d">
         <title id="flow-t">How a Taxis lock lives</title>
@@ -715,6 +727,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </g>
         <circle class="dot" cx="28" cy="30" r="4"/>
       </svg>
+      <div class="strip" id="strip" aria-label="The demos at a glance">
+        <a class="st live" id="st-live" href="#tracker">
+          <span class="r"><span>Ethereum to Bitcoin</span><span class="chip live">Live</span></span>
+          <b>The 75 ETH lock</b>
+          <span class="fig"><span id="st-eth">&ndash;</span> <i>of <span id="st-of">75</span> ETH in the Starfish pool</i></span>
+          <div class="bar" aria-hidden="true"><i id="st-fill"></i></div>
+        </a>
+      </div>
     </section>
 
     <section class="sec" id="tracker" aria-labelledby="tk-h">
@@ -758,7 +778,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="sec" id="demos" aria-labelledby="dm-h">
       <p class="k">On mainnet so far</p>
       <h2 id="dm-h">Three demos</h2>
-      <p class="lead">Small amounts, real coins, our own boxes. Block links go to a public explorer. Each step says whether it was read from the chain or taken from our run log.</p>
+      <p class="lead">Small amounts of our own coins on mainnet, run on our own boxes. Experimental software. Block links go to a public explorer, and each step says whether it was read from the chain or taken from our run log.</p>
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo cards need JavaScript: they are drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
     </section>
@@ -790,7 +810,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <details>
             <summary>Details</summary>
             <div class="more-body">
-              <p>Each program (a &ldquo;gate&rdquo;) reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. The proofs here are small and succinct; they hide nothing.</p>
+              <p>Each program (a &ldquo;gate&rdquo;) reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. Making one takes 11 to 22 minutes on 100+ cores. The proofs here are small and succinct; they hide nothing.</p>
               <div class="hashes">
                 <p><b>Balance gate</b>ELF 1,885,672 bytes, sha256<br><span class="hex">e96ff6a56bb0a0615011e62540bee9263abbc797c90aaa32bd3dbbab135dc1fd</span><br>program key <span class="hex">0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7</span></p>
                 <p><b>Vending gate</b>ELF 206,832 bytes, sha256<br><span class="hex">10fceddd456c68528087c3bee90f775e72e91b4af293621cc9f8cca66b12195d</span><br>program key <span class="hex">0x00d53c9814f755005ece54bfd66aa4fc72d5205b0c07a45ec4c037d285ae73aa</span></p>
@@ -828,7 +848,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <summary>Details</summary>
             <div class="more-body">
               <p>The lock file is 31,440,932,032 bytes. The key was generated inside the process that wrote it and is written nowhere else: until an accepting proof is fed in, it exists only inside the lock. One maker ran that process; in these demos, that maker is us.</p>
-              <p>Opening reads the file (about 180 GB of RAM at its peak), encodes the proof and decrypts: about 20 minutes after the proof on a dedicated box, 26 if the file is read only then. Whoever holds a proof and the lock file can open it, so a proof is a bearer instrument.</p>
+              <p>Opening reads the file (about 180 GB of RAM at its peak), encodes the proof and decrypts: about 20 minutes after the proof on a dedicated box, 26 if the file is read only then. Whoever holds a proof and the lock file can open it, so a proof is a bearer instrument: make it on your own box and spend at once.</p>
               <p>The scheme is from the <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis paper</a>, which comes with a Lean 4 formalization, <a href="https://github.com/psivesely/praxis-lean" target="_blank" rel="noopener noreferrer">praxis-lean</a>.</p>
             </div>
           </details>
@@ -848,14 +868,15 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The Ethereum side</h3>
-          <p class="big">Light client</p>
-          <p class="one">The balance demo reads Ethereum with a sync-committee light client that runs inside the proof.</p>
+          <h3>The light clients</h3>
+          <p class="big">Ethereum and Bitcoin</p>
+          <p class="one">Two light clients inside the proof: Ethereum&rsquo;s sync committee for the balance demo, and Bitcoin&rsquo;s header chain for the other two.</p>
           <details>
             <summary>Details</summary>
             <div class="more-body">
               <p>The program starts from a pinned finalized checkpoint (epoch 496,889, slot 15,900,448, block root <span class="hex">0xa3dafdce30c0ecfa1a49309fa350b94b25a2deb1438874e6e874a4dda8e653df</span>; any beacon node will confirm it). It walks the sync committees forward, accepts a header only with a two-thirds committee signature on finality, then checks the account&rsquo;s balance against that header&rsquo;s state root.</p>
               <p>It uses helios 0.12.1, with Ethereum&rsquo;s fork schedule pinned through Fulu. Each committee handoff costs about 22 million cycles, one every 27 hours or so, so waiting makes the proof heavier. The redeemer&rsquo;s signature is inside the proof: only the redeemer can make it.</p>
+              <p>The Bitcoin gates check proof-of-work headers from the checkpoint named in the statement and accept headers only inside that checkpoint&rsquo;s 2016-block epoch. Before you fund or pay, compare the checkpoint named in the statement with your own node.</p>
             </div>
           </details>
         </article>
@@ -925,37 +946,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
     </section>
 
-    <section class="sec" id="hood" aria-labelledby="hd-h">
-      <p class="k">Under the hood</p>
-      <h2 id="hd-h">What each part rests on, and what it takes to run</h2>
-      <p class="lead">A sealed ceremony, two light clients and a witness-encrypted lock, working together. Experimental software on mainnet, run with our own coins.</p>
-      <div class="hood">
-        <section aria-labelledby="g1"><h3 id="g1">What the lock rests on</h3><ul>
-          <li><b>A sealed ceremony.</b> The proving keys come from a two-phase setup with 16 and 31 contributions and public transcripts. It holds if at least one contributor in each phase discarded their secret.</li>
-          <li><b>Two light clients inside the proof.</b> Ethereum: a two-thirds sync-committee signature makes a header final, from a checkpoint pinned by hand and checked against two independent beacon nodes. Bitcoin: the work behind a header chain that starts at the checkpoint named in the statement.</li>
-          <li><b>Praxis.</b> Witness encryption from a 2026 paper. Each lock is made by one maker; in these demos, us.</li>
-        </ul></section>
-        <section aria-labelledby="g2"><h3 id="g2">What it takes to run</h3><ul>
-          <li><b>The lock file</b> is 31 GB. Opening it takes about 180 GB of RAM and 20 to 26 minutes on a dedicated box once the proof exists; making the proof takes 11 to 22 minutes on 100+ cores.</li>
-          <li><b>The proof opens the lock.</b> Whoever holds a proof and the lock file can open it, so make the proof on your own box and spend at once.</li>
-          <li><b>A lock waits as long as its gate can follow the chain.</b> The Bitcoin gates accept headers inside the checkpoint&rsquo;s 2016-block epoch. The Ethereum gate follows a sync-committee handoff every 27 hours, about 22 million cycles each, up to the next hard fork. A refund leaf, a timelock back to the maker, covers the rest.</li>
-          <li><b>Before you fund or pay,</b> compare the checkpoint named in the statement with your own node.</li>
-        </ul></section>
-        <section aria-labelledby="g3"><h3 id="g3">What each gate checks</h3><ul>
-          <li><b>Balance gate.</b> An Ethereum account holds at least a threshold, in a finalized state.</li>
-          <li><b>Vending gate.</b> A Bitcoin payment of at least the price reached a script, names this lock and is buried under enough confirmations. The payment releases the lock.</li>
-          <li><b>Tripwire gate.</b> A named Bitcoin coin was spent, in a transaction buried under 2 confirmations, and the lock&rsquo;s beneficiary signs the claim. The coin&rsquo;s owner takes no part.</li>
-          <li><b>The demos use our own coins,</b> so each one runs end to end.</li>
-        </ul></section>
-        <section aria-labelledby="g4"><h3 id="g4">What it is</h3><ul>
-          <li><b>An ordinary taproot output.</b> The key path spends it, and a timelock refund leaf returns it to the maker. The key-path spend is shown on mainnet in each demo; the refund leaf is tested on regtest.</li>
-          <li><b>No bridge, no token, no federation, no multisig.</b> A proof and a taproot output.</li>
-          <li><b>Public statements.</b> The statement a lock waits for is public; the proof makes the check succinct.</li>
-          <li><b>Pairing-based Groth16</b> on BLS12-381 for the proof, secp256k1 Schnorr on Bitcoin.</li>
-        </ul></section>
-      </div>
-    </section>
-
     <section class="credits" aria-label="Credits">
       <p><b>Taxis</b> is our name for these locks: a pun on Tacit and Praxis (<i>taxis</i> is also Greek for an arrangement). Built on the Praxis witness-encryption scheme of Tse, Vanjani and Vesely (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>) and Hair and Sahai&rsquo;s rank-gap template; proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
       <p>Every figure here is read from a chain or a run log, and each step says which. The demo data is one file: <a href="/taxis/demos.json">demos.json</a>.</p>
@@ -989,6 +979,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=77ddeb62"></script>
+<script type="module" src="/taxis/app.js?cb=db596370"></script>
 </body>
 </html>
