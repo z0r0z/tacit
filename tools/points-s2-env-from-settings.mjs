@@ -7,7 +7,7 @@
 // "## B." (program settings: not carried by this tool; the bonus pockets' sizes, schedules and end come from tools/points-s2-pockets.mjs), names only under
 // "## C." (season 1's own corrections: never carried), "## D." (secrets and endpoints: written as `sync: false`, never with a value) and "## E.". A value the
 // list cut short ("...[N chars total]") is never written: its entry is `sync: false` with a note, until a file with the whole value is given with --extra (the
-// same format; its values replace the first file's). Starfish's settings are never written with a value (its rules are changing): see LIVE_AT_CREATE.
+// same format; its values replace the first file's). POINTS_STARFISH_PARAMS is never written with a value (the Starfish rounds change is not deployed yet): see LIVE_AT_CREATE.
 // --views <dir> holds the saved public answers of tacit-points' GET /mine and GET /ceremony (mine.json, ceremony.json): their `feed` lists become
 // POINTS_MINE_FEED and POINTS_CEREMONY_FEED (the list file only names a host for them).
 //
@@ -56,16 +56,13 @@ const START_BLOCKS = {
   EVM_POOL_POINTS_START_BLOCK_8453: 'Base',
   EVM_POOL_POINTS_START_BLOCK_4663: 'Robinhood Chain',
 };
-// Starfish's rules are changing, so none of its settings is frozen into this file: z sets them from tacit-points' live values right before this service is created.
-// Whether this service runs a Starfish ledger at all is z's call too: the ledger neither reads nor writes the points store, tacit-points keeps running its own, and a second
-// one repeats its chain and Etherscan reads.
+// POINTS_STARFISH_PARAMS is the one Starfish setting that is not written: the Starfish rounds change (a `rounds` key in this value, the deposit caps read from the chain) is
+// not deployed yet, so today's value would be a different rule from the one that runs after it. z copies it from tacit-points once that is deployed there.
 const LIVE_AT_CREATE = {
-  POINTS_STARFISH: 'TODO(z): whether this service runs a Starfish ledger at all (unset: it does not). If it does, set every POINTS_STARFISH_* below from tacit-points\' LIVE values right before this service is created; none is frozen here',
-  POINTS_STARFISH_PARAMS: 'TODO(z): the whole value from tacit-points right before this service is created (its rounds and boost steps are changing; a value copied earlier would be a different rule)',
-  POINTS_STARFISH_SWAP_ZAPS: 'TODO(z): from tacit-points right before this service is created',
-  POINTS_STARFISH_EXCLUDE_FILE: 'TODO(z): the path of a Secret File on THIS service (tacit-points uses /etc/secrets/points-starfish-exclude.txt): upload the same private list there; Starfish scoring does not start without it',
+  POINTS_STARFISH_PARAMS: 'TODO(z): copy the whole value from tacit-points AFTER the Starfish rounds change is deployed there (it adds a `rounds` key), never the value it has before: this service must run a worker-relay build that includes that change, and it replays the ledger from the chain from day 20803, so it needs the same value as tacit-points to give the same rows. Unset, the code\'s defaults apply (minEth 0.01, bonusScale 1), which are not tacit-points\' rule',
 };
 const NOTES = {
+  POINTS_STARFISH_EXCLUDE_FILE: 'the path of a Secret File on THIS service: upload the same list there (the service reads it at start; Starfish scoring does not start without a private list)',
   TAC_BOOST_START_BLOCK: 'must stay tacit-points\' block: a holder\'s balance is the sum of the transfers read from here, so a later block would undercount it',
   POINTS_HOLDING_RATE: 'unset, the holding category scores nothing (the default is 0)',
 };
@@ -84,7 +81,7 @@ const GROUPS = [
   { title: 'Endpoints and keys: secrets, set in the dashboard', names: ['RPC_URL', 'BASE_RPC_URL', 'ROBINHOOD_RPC_URL', 'RPC_URLS_FALLBACK', 'HOLDING_RPC_1', 'HOLDING_RPC_8453', 'POINTS_ROOT_SETTER_KEY', 'POINTS_STARFISH_ETHERSCAN_KEY'] },
   { title: 'Day-keyed scoring rules, as tacit-points has them. Each entry names a UTC day from which it holds, and the one in force on a day is the last whose day is not after it\n# (excluded addresses add up instead: every entry whose day has come applies). tools/points-s2-terms-check.mjs shows what is in force on this program\'s first day, 20809.', names: ['POINTS_BUDGETS', 'POINTS_CATEGORY_SHARE_CAPS', 'POINTS_ADDRESS_DAY_CAPS', 'POINTS_SWAP_FEE_WEIGHT', 'POINTS_NET_OF_PAYOUTS', 'POINTS_EXCLUDE_ADDRESSES'] },
   { title: 'Rates and the TAC holder boost', names: ['POINTS_HOLDING_RATE', 'TAC_BOOST_TIERS', 'TAC_BOOST_START_BLOCK'] },
-  { title: 'Starfish: a ledger of its own beside the points program (it neither reads nor writes this service\'s store, so its settings do not change this program\'s root). Its rules are changing:\n# none of these values is frozen here; see the notes.', names: ['POINTS_STARFISH', 'POINTS_STARFISH_PARAMS', 'POINTS_STARFISH_SWAP_ZAPS', 'POINTS_STARFISH_EXCLUDE_FILE'] },
+  { title: 'Starfish: a ledger of its own beside the points program (it neither reads nor writes this service\'s store, so its settings do not change this program\'s root)', names: ['POINTS_STARFISH', 'POINTS_STARFISH_PARAMS', 'POINTS_STARFISH_SWAP_ZAPS', 'POINTS_STARFISH_EXCLUDE_FILE'] },
   { title: 'EVM pool deposits. A deposit counts on the day it is made, net of what the pool paid the same address that day, so each chain\'s scan needs only blocks from before this program\'s\n# first day: set each start block, in the dashboard, to the chain\'s head at the first deploy (reading back from tacit-points\' blocks, 26069692, 51866806 and 74046345, takes far longer and\n# counts nothing before UTC day 20809). Unset, deposits on that chain earn nothing here.', names: ['EVM_POOL_POINTS_EXCLUDE', 'EVM_POOL_POINTS_START_BLOCK_1', 'EVM_POOL_POINTS_START_BLOCK_8453', 'EVM_POOL_POINTS_START_BLOCK_4663'] },
   { title: 'Holding (proven notes)', names: ['HOLDING_ENABLED', 'HOLDING_SPAN_1', 'HOLDING_SPAN_8453', 'HOLDING_VKEY_FILE', 'HOLDING_VKEY_SHA256'] },
   { title: 'Other scans', names: ['WEINAME_ENABLED', 'ZROUTER_BLOCK_SCAN_CHUNK', 'ZROUTER_LOG_SCAN_CHUNK'] },
@@ -111,7 +108,9 @@ export function generate(settings, { views = {}, extra = new Map() } = {}) {
   const { A, D } = settings;
   const lines = [];
   const say = (s) => lines.push(s);
-  const entry = (key, value, note) => { if (note) say(`      # ${note}`); say(`      - key: ${key}`); say(value === null ? '        sync: false' : `        value: ${Q(value)}`); };
+  // a note longer than a line is wrapped at a space, so the file stays readable
+  const wrap = (text, width = 175) => { const out = []; let cur = ''; for (const w of String(text).split(' ')) { if (cur && cur.length + 1 + w.length > width) { out.push(cur); cur = w; } else cur = cur ? `${cur} ${w}` : w; } if (cur) out.push(cur); return out; };
+  const entry = (key, value, note) => { if (note) for (const l of wrap(note)) say(`      # ${l}`); say(`      - key: ${key}`); say(value === null ? '        sync: false' : `        value: ${Q(value)}`); };
   const done = new Set();
   const comment = (text) => { for (const l of String(text).split('\n')) say(l.startsWith('#') ? `      ${l}` : `      # ${l}`); };
   const aValue = (name) => wholeValue(A, extra, name);

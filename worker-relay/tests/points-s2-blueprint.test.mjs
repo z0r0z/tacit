@@ -85,11 +85,16 @@ test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, 
     assert.ok(S2.dashboard.includes(name), `TODO(z) is followed by ${name}, which has a value`);
   });
 });
-test('Starfish: no setting of it is written with a value, so none is frozen before its rules change', () => {
+test('Starfish: this service runs its own ledger, but its parameters are not written (the rounds change is not deployed yet), and the exclusion list is a secret file', () => {
   const names = S2.keys.filter((k) => /^POINTS_STARFISH/.test(k));
   assert.deepEqual(names.sort(), ['POINTS_STARFISH', 'POINTS_STARFISH_ETHERSCAN_KEY', 'POINTS_STARFISH_EXCLUDE_FILE', 'POINTS_STARFISH_PARAMS', 'POINTS_STARFISH_SWAP_ZAPS']);
-  for (const k of names) assert.ok(S2.dashboard.includes(k) && !(k in S2.env), `${k} is sync: false`);
-  assert.ok(!/minEth|bonusScale|bonusHalfEth|boostFrom/.test(block), 'no part of the Starfish parameters is in the block');
+  for (const k of ['POINTS_STARFISH_PARAMS', 'POINTS_STARFISH_ETHERSCAN_KEY']) assert.ok(S2.dashboard.includes(k) && !(k in S2.env), `${k} is sync: false`);
+  assert.equal(S2.env.POINTS_STARFISH, '1');
+  assert.equal(S2.env.POINTS_STARFISH_EXCLUDE_FILE, '/etc/secrets/points-starfish-exclude.txt');
+  assert.equal(S2.env.POINTS_STARFISH_SWAP_ZAPS.split(',').length, 2);
+  assert.ok(Object.values(S2.env).every((v) => !/minEth|bonusScale|bonusHalfEth|boostFrom|rounds|ladder/.test(v)), 'no value in the block is, or holds part of, the Starfish parameters');
+  const i = block.indexOf('- key: POINTS_STARFISH_PARAMS'), note = block.slice(block.lastIndexOf('# TODO(z)', i), i);
+  assert.ok(/AFTER the Starfish rounds change is deployed there/.test(note) && /worker-relay build that includes that change/.test(note), 'its note says when to copy it and what the service must run');
 });
 
 test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot of 100,000 TAC, the second distributor', () => {
@@ -161,9 +166,10 @@ test('generator: a value cut short is never written, secrets and the exclusion l
   assert.ok(!out.includes('stay=holding@0.25/0.02'), 'no part of the cut-off value appears');
   assert.equal(env.env.POINTS_ADDRESS_DAY_CAPS, '20741:off;20796:wrap=2');
   assert.equal(env.env.SOME_JSON_SETTING, '{"a":1,"b":"x y"}', 'JSON survives the quoting');
-  for (const k of ['POINTS_EXCLUDE_ADDRESSES', 'RPC_URL', 'POINTS_ROOT_SETTER_KEY', 'EVM_POOL_POINTS_START_BLOCK_1', 'POINTS_STARFISH', 'POINTS_STARFISH_PARAMS', 'POINTS_STARFISH_EXCLUDE_FILE']) assert.ok(env.dashboard.includes(k) && !(k in env.env), `${k} is left to the dashboard`);
-  assert.ok(!out.includes('minEth') && !out.includes('/etc/secrets/x.txt'), 'no Starfish value is frozen, whatever the list says');
-  assert.ok(/TODO\(z\): the whole value from tacit-points right before this service is created/.test(out));
+  for (const k of ['POINTS_EXCLUDE_ADDRESSES', 'RPC_URL', 'POINTS_ROOT_SETTER_KEY', 'EVM_POOL_POINTS_START_BLOCK_1', 'POINTS_STARFISH_PARAMS']) assert.ok(env.dashboard.includes(k) && !(k in env.env), `${k} is left to the dashboard`);
+  assert.ok(!out.includes('"minEth":0.001') && !out.includes('bonusScale":4'), 'the Starfish parameters of the list are not written, whatever it says');
+  assert.equal(env.env.POINTS_STARFISH, '1'); assert.equal(env.env.POINTS_STARFISH_EXCLUDE_FILE, '/etc/secrets/x.txt');
+  assert.ok(/TODO\(z\): copy the whole value from tacit-points AFTER the Starfish rounds change is deployed there/.test(out));
   assert.equal(env.env.POINTS_TOKPOOL_FROM_BLOCK, '26264000', 'the token pool scan starts where tacit-points\' does');
   assert.ok(!out.includes('0x9cbd4bfa'), 'the exclusion list is not copied');
   assert.equal(env.env.TAC_BOOST_START_BLOCK, '26061220', 'the TAC boost start block stays tacit-points\'');
