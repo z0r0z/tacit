@@ -22,8 +22,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=56ce060f">
-<link rel="modulepreload" href="/taxis/ui.js?cb=b19f920a">
+<link rel="modulepreload" href="/taxis/app.js?cb=06fd6a13">
+<link rel="modulepreload" href="/taxis/ui.js?cb=248b16ac">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=fe8c3213">
 <link rel="modulepreload" href="/taxis/btc-live.js?cb=2c31bae8">
 <link rel="modulepreload" href="/taxis/life.js?cb=fcd73c2c">
@@ -158,6 +158,7 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .tkp .rule { margin: 0; font-size: 13.5px; }
 .tkp .rule b { font-weight: 500; }
 .skel .n { opacity: .25; }
+.skel .bar i { visibility: hidden; }
 
 /* the three demos */
 .demos { display: grid; gap: 18px; }
@@ -191,7 +192,7 @@ details ul { margin: 6px 0; padding-left: 18px; }
 @media (max-width: 560px) { .facts { grid-template-columns: 1fr; gap: 0; } .facts dd { margin-bottom: 8px; } }
 .live-box { border: 1px dashed var(--hair-2); border-radius: 14px; padding: 12px 14px; display: grid; gap: 4px; background: color-mix(in srgb, var(--field) 60%, transparent); }
 .live-box h4 { margin: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 400; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.live-row { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); gap: 2px 12px; font-size: 12.5px; }
+.live-row { display: grid; grid-template-columns: 10.5em minmax(0, 1fr); gap: 2px 12px; font-size: 12.5px; }
 .live-row > span:first-child { color: var(--mute); }
 @media (max-width: 520px) { .live-row { grid-template-columns: 1fr; margin-bottom: 4px; } }
 
@@ -757,7 +758,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="k">On mainnet so far</p>
       <h2 id="dm-h">Three demos</h2>
       <p class="lead">Small amounts, real coins, our own boxes. Block links go to a public explorer. Each step says whether it was read from the chain or taken from our run log.</p>
-      <div class="demos" id="demo-list" aria-live="polite"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
+      <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo cards need JavaScript: they are drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
     </section>
 
@@ -987,6 +988,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=56ce060f"></script>
+<script type="module" src="/taxis/app.js?cb=06fd6a13"></script>
 </body>
 </html>

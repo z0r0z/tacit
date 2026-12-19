@@ -42,7 +42,8 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
   const doc = root.ownerDocument || root, $ = (id) => doc.getElementById(id);
   const S = { latest: null, finalized: null, read: null, error: false, busy: false, timer: null };
   const chip = $('tk-state'), msg = $('tk-msg'), bar = $('tk-bar'), panel = $('tk'), STATE_TEXT = stateTexts(thresholdText);
-  const text = (id, t) => { const e = $(id); if (e) e.textContent = t; };
+  const text = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };   // only a changed text is written: a live region is not read out again for the same figure
+  const say = (t) => { if (msg.textContent !== t) msg.textContent = t; };
   text('tk-of', thresholdText); text('tk-of2', `${thresholdText} ETH`); text('tk-every', String(every));
 
   function paint() {
@@ -54,7 +55,7 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
     if (v.state === 'loading' || v.state === 'error') {
       text('tk-eth', '\u2013'); text('tk-togo', '\u2013'); text('tk-final', '\u2013'); text('tk-upd', '\u2013'); text('tk-blk', '\u00a0'); text('tk-pct', '\u00a0');
       bar.setAttribute('aria-valuenow', '0'); bar.setAttribute('aria-valuetext', v.state === 'loading' ? 'Loading' : 'Not available'); $('tk-fill').style.width = '0';
-      msg.textContent = v.state === 'loading' ? '' : 'Ethereum could not be read just now. Trying again shortly; the Refresh button tries now.';
+      say(v.state === 'loading' ? '' : 'Ethereum could not be read just now. Trying again shortly; the Refresh button tries now.');
       return v;
     }
     text('tk-eth', v.latestText); text('tk-togo', v.toGoText); text('tk-final', v.finalText ?? 'not read'); text('tk-pct', v.pctText);
@@ -66,10 +67,10 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
       text('tk-upd', t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       text('tk-blk', r.block ? `Ethereum block ${n(r.block)}` : '\u00a0');
     }
-    msg.textContent = v.stale ? 'The last read failed; this is the previous figure.'
+    say(v.stale ? 'The last read failed; this is the previous figure.'
       : v.state === 'below' ? `${v.toGoText} ETH more would reach ${thresholdText} ETH.`
       : v.state === 'reached' ? `The pool holds ${thresholdText} ETH or more. The lock counts a finalized balance, which takes about 13 minutes.`
-      : `A finalized Ethereum state holds ${thresholdText} ETH or more: a proof of it can now be made.`;
+      : `A finalized Ethereum state holds ${thresholdText} ETH or more: a proof of it can now be made.`);
     return v;
   }
 
@@ -128,11 +129,11 @@ export function demoCard(doc, d, links) {
   const badge = el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, d.statusText || status);
   const facts = el(doc, 'dl', { class: 'facts' });
   for (const f of d.facts || []) facts.append(el(doc, 'dt', {}, f.k), factDd(doc, f, links));
-  let live = null, liveRows = null, liveWhen = null;
+  let live = null, liveRows = null, liveWhen = null, shown = '';
   if (d.watch && status !== 'done') {
     liveWhen = el(doc, 'span', {}, 'reading\u2026');
-    liveRows = el(doc, 'div', {});
-    live = el(doc, 'div', { class: 'live-box', 'aria-live': 'polite' }, el(doc, 'h4', {}, el(doc, 'span', {}, 'Live check on the Bitcoin chain'), liveWhen), liveRows);
+    liveRows = el(doc, 'div', { 'aria-live': 'polite' });
+    live = el(doc, 'div', { class: 'live-box' }, el(doc, 'h4', {}, el(doc, 'span', {}, 'Live check on the Bitcoin chain'), liveWhen), liveRows);
   }
   const card = el(doc, 'article', { class: 'panel demo', id: `demo-${d.id}`, 'data-status': status, 'aria-labelledby': `demo-${d.id}-h` },
     el(doc, 'div', { class: 'demo-h' }, el(doc, 'span', { class: 'chip' }, d.route), badge),
@@ -146,11 +147,16 @@ export function demoCard(doc, d, links) {
     card,
     // lay a live read over the steps and show it; `r` is btc-live.js checkWatch's answer
     setLive(r) {
-      paintSteps(overlay(d.steps || [], r, d.watch));
-      if (!live) return;
-      liveRows.replaceChildren(...watchRows(r, d.watch).map((row) => el(doc, 'div', { class: 'live-row' }, el(doc, 'span', {}, row.label),
-        el(doc, 'span', {}, row.text, row.ref?.tx ? ' ' : null, row.ref?.tx ? ext(doc, explorer(links, 'btcTx', row.ref.tx), `${short(row.ref.tx, 6, 4)} \u2197`, { title: row.ref.tx }) : null))));
-      liveWhen.textContent = `checked ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      const steps = overlay(d.steps || [], r, d.watch), rows = watchRows(r, d.watch);
+      // the card is drawn again only when what it says has changed (a check every minute that finds the same would be read out again and again)
+      const key = JSON.stringify([rows.map((x) => [x.text, x.ref?.tx]), steps.map((s) => [s.state, s.note, s.btc?.tx, s.btc?.block])]);
+      if (key !== shown) {
+        shown = key;
+        paintSteps(steps);
+        if (live) liveRows.replaceChildren(...rows.map((row) => el(doc, 'div', { class: 'live-row' }, el(doc, 'span', {}, row.label),
+          el(doc, 'span', {}, row.text, row.ref?.tx ? ' ' : null, row.ref?.tx ? ext(doc, explorer(links, 'btcTx', row.ref.tx), `${short(row.ref.tx, 6, 4)} \u2197`, { title: row.ref.tx }) : null))));
+      }
+      if (live) liveWhen.textContent = `checked ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
     },
     setLiveDown() { if (live) liveWhen.textContent = 'cannot check right now'; },
     hasLive: !!live,

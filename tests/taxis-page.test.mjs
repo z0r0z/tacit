@@ -95,6 +95,18 @@ test('tracker: below the line it shows the balance, the amount still to go, the 
   assert.equal(h.$('tk-cta').getAttribute('href'), '/starfish/');
 });
 
+test('tracker: the same reading again writes nothing to the page (the figure is a live region, and would be read out every refresh); a new figure is written', async () => {
+  let latest = '61.3565';
+  const h = tracker(async () => poolRead(latest, '61.3570')());
+  await h.t.refresh();
+  const records = [], seen = new h.d.defaultView.MutationObserver((r) => records.push(...r));
+  for (const id of ['tk-eth', 'tk-togo', 'tk-final', 'tk-pct', 'tk-msg']) seen.observe(h.$(id), { childList: true, characterData: true, subtree: true });
+  await h.t.refresh(); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(records.length, 0, 'nothing changed, nothing was written');
+  latest = '62.0000'; await h.t.refresh(); await new Promise((r) => setTimeout(r, 5));
+  assert.ok(records.length > 0, 'the observer does see a write when there is one'); assert.equal(h.shown().eth, '62.0000'); assert.equal(h.shown().togo, '13.0000');
+});
+
 test('tracker: 75 ETH is the line, not above it; one wei short is still below and never reads 100%', async () => {
   const at = tracker(poolRead('75', '74.9999'));
   await at.t.refresh();
@@ -319,6 +331,20 @@ test('live check: the card paints the rows with explorer links and a time, marks
   const funded = h.card.querySelectorAll('ol.steps > li')[1];
   assert.ok(funded.className.includes('done')); assert.ok(hrefs(funded).includes('https://mempool.space/block/980900')); assert.equal(txt(funded.querySelector('.src')), 'live chain');
   h.setLiveDown(); assert.equal(txt(h.card.querySelector('.live-box h4 span:last-child')), 'cannot check right now');
+});
+
+test('live check: the same answer again does not redraw the card (a screen reader is not read it again); a changed answer does; only the live rows are a live region', async () => {
+  const d = doc();
+  assert.ok(!d.getElementById('demo-list').hasAttribute('aria-live'), 'the whole list is not a live region');
+  const h = ui.demoCard(d, demo('tripwire'), DATA.links);
+  assert.equal(h.card.querySelector('.live-box').hasAttribute('aria-live'), false); assert.equal(h.card.querySelector('.live-box > div[aria-live="polite"]') != null, true);
+  const same = await live.checkWatch(fakeGet(WAITING), W, () => NOW);
+  h.setLive(same);
+  const before = h.card.querySelector('.live-row'), step = h.card.querySelector('ol.steps > li');
+  h.setLive({ ...same, at: NOW + 60_000 });
+  assert.equal(h.card.querySelector('.live-row'), before, 'the rows are the same nodes'); assert.equal(h.card.querySelector('ol.steps > li'), step, 'and so are the steps');
+  h.setLive(await live.checkWatch(fakeGet({ ...WAITING, [FUND]: fundTx({ confirmed: true, block: 980_900 }) }), W, () => NOW + 120_000));
+  assert.notEqual(h.card.querySelector('.live-row'), before, 'a changed answer redraws'); assert.match(txt(h.card.querySelector('.live-row')), /confirmed in block 980,900/);
 });
 
 // ---- the step-through ----------------------------------------------------------------------------------------------------------------------------------------
