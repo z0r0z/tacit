@@ -191,7 +191,9 @@ is one that leaks nothing beyond the claim.
 
 **Exactly.** A proof system lets a prover convince a verifier that a statement holds ("I know secrets such that these public values
 follow"), where checking is much cheaper than redoing the work. It is zero-knowledge when the proof reveals nothing about the
-secrets beyond the statement. In V2 the spend proof is zero-knowledge (its commitment is hiding). The block proofs are about
+secrets beyond the statement. In V2 the spend proof is designed to be zero-knowledge (its commitment is hiding). What a machine
+has checked about that, and what it has not, is on the [privacy page](https://tacit.finance/starfish/docs/privacy/) and in the
+[Lean package README](../contracts/starfish/fv/privacy/README.md). The block proofs are about
 correct *execution*: "the block program, run on this input, committed these 18 words".
 
 ### zkVM
@@ -409,8 +411,11 @@ trace just has to be permutations. Fixed columns pin what each row does.
 Value balance is checked over the integers, not just in the field. Each value is split into four 16-bit limbs. Limb sums are
 carried limb by limb, and no sum approaches the field size, so a balance that holds in the field holds as integers.
 
-The proof is **zero-knowledge** because the FRI commitment is a hiding one (random codewords are mixed in), so a proof reveals
-nothing about the notes. Its public values are ten items (61 field elements, `NUM_PUBLIC`): the anchor, the body hash, the asset, two nullifiers, two output
+The proof is built to be **zero-knowledge**: its FRI commitment is a hiding one (random codewords are mixed in) and its trace and
+quotient openings are masked, so a proof is meant to reveal nothing about the notes. Plonky3's own source notes that this hiding
+mode is only statistically zero-knowledge, not perfectly. What a machine has checked, in a stated model, and what it has not, is on
+the [privacy page](https://tacit.finance/starfish/docs/privacy/) and in the
+[Lean package README](../contracts/starfish/fv/privacy/README.md). The proof's public values are ten items (61 field elements, `NUM_PUBLIC`): the anchor, the body hash, the asset, two nullifiers, two output
 leaves, and the deposit, exit and fee amounts.
 
 Proof parameters (`spend/src/lib.rs`): blowup 64 (`LOG_BLOWUP` 6), folding by 8 (`MAX_LOG_ARITY` 3), 32 queries (`NUM_QUERIES`), 20 bits of
@@ -647,7 +652,7 @@ level (`docs/QUANTUM-STATUS.md`). "Partly" means some of what depends on it surv
 | Poseidon2 over KoalaBear (width 16, standard constants) | Note commitments, owner keys, nullifiers, note-tree nodes, inside the spend proof | Yes (hash) | Cheap to prove: one permutation per AIR row. Plonky3 ships an AIR for it. | 124-bit classical collision; about 83-bit textbook quantum collision. Standard 8 full + 20 partial rounds in the spend relation and `TacitV2Hasher`. |
 | SHA-256 | Nullifier tree nodes, body hash, memo hash, deposit nullifier, address checksum, spend FRI commitments and challenger | Yes | The EVM has a precompile, so the contract checks it cheaply. Same tree and genesis root as V1. | The precompile cannot hash 64 bytes with no padding, so `TacitV2Hasher` implements SHA-256's compression itself. |
 | Keccak-256 | Ziren's final proof transcript and Merkle commitments; deposit keys and exodus commitments on chain | Yes | Native on Ethereum. | None specific. |
-| Plonky3 AIR with hiding FRI (spend proof) | One spend's validity, zero-knowledge, proven on the user's device | Yes (hash-based) | No pairing and no trusted setup. Hiding FRI makes it zero-knowledge. | 113 proven bits (DKT26, grinding counted), 96.6 (BCIKS20), 128 conjectured, as recorded in `spend/src/lib.rs`. About 120 KB per proof (section 3.5). |
+| Plonky3 AIR with hiding FRI (spend proof) | One spend's validity, zero-knowledge, proven on the user's device | Yes (hash-based) | No pairing and no trusted setup. Hiding FRI is what is meant to make it zero-knowledge (statistically, not perfectly; see the [privacy page](https://tacit.finance/starfish/docs/privacy/)). | 113 proven bits (DKT26, grinding counted), 96.6 (BCIKS20), 128 conjectured, as recorded in `spend/src/lib.rs`. About 120 KB per proof (section 3.5). |
 | SP1 zkVM, with a Groth16 wrap on BN254 | Leg 2 of the block proof | No | The sidecar: the well-tested path V1 already runs, a bridge to the hash-based route, so V2 is never weaker than V1. Groth16 is small and costs about 222,000 gas to check (221,781 in a mainnet landing). Zero-knowledge. | Pairing-based: falls to a quantum computer. Trusts the Praxis ceremony. Can be dropped on seven days' notice. |
 | Ziren zkVM, WHIR, Keccak | Leg 1 of the block proof | Hash-based; no proven end-to-end quantum level | The hash-based leg. Verified on chain by a generated verifier with no pairing. | Costs about 18M gas over two transactions (section 5.5). The proof it ships is not zero-knowledge on its own, so V2 posts a plain proof of a recursion program instead (section 5.4). The verifier is generated code: its generator and fork are public (section 6) and its code hash is pinned. |
 | Both legs required | Block validity | Partly | A forged block needs a flaw in each leg at once. | The weaker leg (SP1) is classical. See section 3.10. |
@@ -753,8 +758,8 @@ The SP1 check on chain costs 221,781 gas in the landing at height 142 (section 2
 
 Ziren's compact shrink proof (the small proof its generated verifier checks) is **not zero-knowledge**. Posted directly, it opens
 values of the block program's trace, which could show how a block's own spends fit together: which deposit funded which outputs,
-which spend paid which exit, and their amounts. It never reveals keys, note secrets or memos, because each spend proof is
-zero-knowledge on its own.
+which spend paid which exit, and their amounts. It never reveals keys, note secrets or memos, because each spend proof is built to
+be zero-knowledge on its own.
 
 V2 uses a **recursion route**, "zero knowledge inside, plain outside". The steps (`e2e/prove-ziren-rec-leg.sh`):
 
