@@ -1,0 +1,59 @@
+{
+  "description": "tacit-spend-v2 relation 2 split keys rho 6 plonky3 0d803737b681774186cd283b1fd2d8e493655c82 koalabear quintic sha256 hiding 5 rows 128 blowup 2^6 queries 32 pow 20 arity 2^3",
+  "description_utf8_hex": "74616369742d7370656e642d76322072656c6174696f6e20322073706c6974206b6579732072686f203620706c6f6e6b79332030643830333733376236383137373431383663643238336231666432643865343933363535633832206b6f616c6162656172207175696e7469632073686132353620686964696e67203520726f77732031323820626c6f77757020325e36207175657269657320333220706f7720323020617269747920325e33",
+  "relation_id_hex": "43f9d81777712d01fb2f81e718e7633476c3de291f1c563e112e8bd23907519d",
+  "sha256_description_hex": "43f9d81777712d01fb2f81e718e7633476c3de291f1c563e112e8bd23907519d",
+  "artifact_relation_pins": {
+    "sp1.relation_id": "0x43f9d81777712d01fb2f81e718e7633476c3de291f1c563e112e8bd23907519d",
+    "ziren.relation_id": "0x43f9d81777712d01fb2f81e718e7633476c3de291f1c563e112e8bd23907519d"
+  },
+  "constants": {
+    "NUM_QUERIES": 32,
+    "QUERY_POW_BITS": 20,
+    "RANDOM_CODEWORDS": 5,
+    "ROWS": 128,
+    "LOG_BLOWUP": 6,
+    "MAX_LOG_ARITY": 3,
+    "RHO": 6
+  },
+  "lean_shape_queries": 32,
+  "security_query_definition": "Tacit.SpendShape.queries",
+  "source_commit": "85d54a8471b9f87436c54aa496acd5401fc4e946",
+  "plonky3_commit": "0d803737b681774186cd283b1fd2d8e493655c82",
+  "status": "PASS_RELATION_DESCRIPTION_QUERY_BINDING",
+  "rejected_mismatches": [
+    "relation_id_byte_drift",
+    "description_query_drift",
+    "production_query_drift",
+    "lean_shape_query_drift",
+    "independent_security_query_literal",
+    "sp1_relation_pin_drift",
+    "ziren_relation_pin_drift"
+  ],
+  "pinned_sources": {
+    "contracts/starfish/spend/src/lib.rs": {
+      "commit": "65c7fba00bbde22751710b4a41823302cb92d8e8",
+      "sha256": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649"
+    },
+    "contracts/starfish/spend/src/relation.rs": {
+      "commit": "65c7fba00bbde22751710b4a41823302cb92d8e8",
+      "sha256": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94"
+    },
+    "contracts/starfish/spend/Cargo.toml": {
+      "commit": "7816407422acca44cef38b9e24f43d066d680be6",
+      "sha256": "b1bce80bc85774a2870191db742a616cf9ca0fb8168552457bde596cdd143a2d"
+    },
+    "contracts/starfish/programs/pins.json": {
+      "commit": "58afa1ea8fbb4da9a515ae516618a1e7aa56cac9",
+      "sha256": "7f8ff07e8ee9eb03c7cfe77d275ced8583df5fabe9ab178a532f533ce47de287"
+    }
+  },
+  "source_sha256": {
+    "contracts/starfish/spend/src/lib.rs": "a17f6a7cd2adc1722fce3697104e53d798311a3847af4a5b0ecc578475786649",
+    "contracts/starfish/spend/src/relation.rs": "5bd2bb88e7b6f1e209dd9c924b4b981ec0737e7a04a7638ba30a17f48f973c94",
+    "contracts/starfish/fv/lean/Tacit/SpendShape.lean": "26eac6ccccf7708a2f0b79882789844d02c514d6ba6223ff3c4fe5505f232f89",
+    "contracts/starfish/fv/lean/Tacit/SpendSecurity.lean": "a16c4b93fcaaacd61be8ea975f039f96f3b1a34c05979ff79ff782fc0e46d927",
+    "contracts/starfish/programs/pins.json": "7f8ff07e8ee9eb03c7cfe77d275ced8583df5fabe9ab178a532f533ce47de287"
+  },
+  "scope": "Executable source identity and parameter binding; no formal SHA-256 or cryptographic security claim."
+}
