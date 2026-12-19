@@ -23,7 +23,15 @@ export const defer = () => { let resolve; const promise = new Promise((r) => { r
 
 // One answer of a service: a body, or a failure of one of the ways a service fails.
 function reply(spec, init) {
-  if (spec && spec.hang) return new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' }))));
+  if (spec && spec.hang) {
+    // a service that never answers: it ends when the caller's own signal gives up on it. A timer is held while it waits (the timer behind AbortSignal.timeout does not keep a process
+    // alive, so a test that only awaits the read would otherwise end with nothing to wake it), and a caller that set no signal at all fails the test after 3 s instead of hanging it.
+    return new Promise((_, rej) => {
+      const guard = setTimeout(() => rej(new Error('a request without a time limit was left waiting')), 3000);
+      const end = () => { clearTimeout(guard); rej(Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' })); };
+      if (init?.signal?.aborted) end(); else init?.signal?.addEventListener('abort', end, { once: true });
+    });
+  }
   if (spec && spec.defer) return spec.defer.promise.then((s) => reply(s, init));
   if (spec && spec.throws) return Promise.reject(new TypeError('Failed to fetch'));
   const status = spec?.status ?? 200;
@@ -51,7 +59,7 @@ export function world() {
         w.calls.push(call);
         const sel = String(call.data || '').slice(2, 10);
         if (sel === 'c884ef83') {                                                         // claimed(address): what the chain says this distributor paid out to the account
-          const who = '0x' + String(call.data).slice(-40);
+          const who = ('0x' + String(call.data).slice(-40)).toLowerCase();
           return ok('0x' + wordHex(w.claimed[call.to.toLowerCase()]?.[who] ?? 0n));
         }
         w.events.push(['eth_call', call.to, call.data]);
@@ -64,9 +72,21 @@ export function world() {
     }
     const u = new URL(url);
     let m;
-    if (u.origin === S1_HOST && (m = u.pathname.match(/^\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(w.s1[m[1]], init);
+    if ((u.origin === S1_HOST || u.origin === API) && (m = u.pathname.match(/^\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(w.s1[m[1]], init);
     if (u.origin === API && (m = u.pathname.match(/^\/s2\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(w.s2[m[1]], init);
     return reply({ status: 404 }, init);
+  };
+  // the chain, as a page's own `call({ to, data, from })` reads it: the result, or a revert with its data (code 3, as the rewards page reports one)
+  w.call = async (call) => {
+    const sel = String(call.data || '').slice(2, 10);
+    if (sel === 'c884ef83') {                                                           // claimed(address): what this distributor says it paid the account
+      if (w.claimedFails) throw new Error('rpc down');
+      return '0x' + wordHex(w.claimed[call.to.toLowerCase()]?.[('0x' + String(call.data).slice(-40)).toLowerCase()] ?? 0n);
+    }
+    w.calls.push(call); w.events.push(['eth_call', call.to, call.data]);
+    const bad = w.revert && w.revert(call);
+    if (bad) throw Object.assign(new Error('execution reverted'), { code: 3, data: '0x' + bad });
+    return '0x';
   };
   w.restore = () => { globalThis.fetch = realFetch; AbortSignal.timeout = realTimeout; };
   w.eth = {

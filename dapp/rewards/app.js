@@ -13,8 +13,12 @@ import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 
-const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
+const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
 const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1', PENDING = 'tacit-rewards-pending-v1';
+// Two seasons, each paid by its own distributor (fixed here: a claim is sent to it and to nothing a service names) and read from its own points service. Season 1's is
+// the service at the root of the API, as it always was; season 2's is a second one behind /s2/. Their numbers are never mixed.
+const SEASON1 = { n: 1, distributor: DISTRIBUTOR, path: '' }, SEASON2 = { n: 2, distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', path: 's2/', named: true };   // (named: its service must name that distributor, or its numbers are not used)
+const SOON2 = 'Season 2 starts December 22';   // the one line shown while season 2's service has nothing to say
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -106,7 +110,7 @@ function identify(raw) {
   throw new Error('Enter a 0x address, or a name ending in .eth, .wei or .gwei.');
 }
 
-const claimedOn = (address) => call({ to: DISTRIBUTOR, data: `0xc884ef83${address.slice(2).padStart(64, '0')}` }).then(BigInt);
+const claimedOn = (address, distributor = DISTRIBUTOR) => call({ to: distributor, data: `0xc884ef83${address.slice(2).padStart(64, '0')}` }).then(BigInt);
 const capNow = () => keep('cap', () => get('leaderboard?day=today&limit=1').then((d) => {
   const c = (d?.program?.rateCap || []).filter((x) => x.fromDay <= d.day).sort((a, b) => b.fromDay - a.fromDay)[0];
   return d?.program ? { program: d.program, day: d.day, cap: c && c.maxWeiPerPoint != null ? BigInt(c.maxWeiPerPoint) : null, programDay: d.programDay, programDays: d.programDays, settleAt: ((d.day + 1) * 86400 + (Number(d.program.settleGraceSecs) || 0)) * 1000 } : null;
@@ -128,6 +132,38 @@ function readPoints(address, signal) {
   }, signal);
 }
 const readAirdrop = (address) => keep(`airdrop:${address}`, () => air.status(address));
+
+// ── Season 2 ── (read on its own: nothing below waits for it, and whatever it does leaves season 1's reading and row as they were)
+const within2 = (s) => (s && AbortSignal.any ? AbortSignal.any([s, AbortSignal.timeout(8e3)]) : AbortSignal.timeout(8e3));
+// a plain GET, no cookies and no custom headers; an object or null, whatever goes wrong
+const get2 = (path, signal) => fetch(`${API}/${SEASON2.path}${path}`, { credentials: 'omit', signal: within2(signal) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const big = (v) => (/^\d{1,78}$/.test(String(v ?? '')) ? BigInt(v) : 0n);
+const proofOk = (p) => Array.isArray(p) && p.length > 0 && p.length <= 64 && p.every((h) => /^0x[0-9a-fA-F]{64}$/.test(String(h)));
+// What season 2's service says of an address, kept a minute like the others: null when it did not answer (asked again at the next look), 'off' when it answered
+// with nothing usable or names no distributor yet, 'wrong' when it names another contract's, else its own numbers, with what the chain says of its distributor.
+function readSeason2(address, signal) {
+  return keep(`points2:${address}`, async () => {
+    try {
+      const c = await get2(`claim/${address}`, signal);
+      if (c == null) return null;
+      if (typeof c !== 'object' || Array.isArray(c) || !c.distributor) return { state: 'off' };
+      if (String(c.distributor).toLowerCase() !== SEASON2.distributor.toLowerCase()) return { state: 'wrong' };
+      const earned = big(c.cumulativeAmount), paid = earned > 0n ? await claimedOn(address, SEASON2.distributor).catch(() => null) : null, claimed = paid ?? big(c.claimedWei);
+      return { state: 'live', earned, claimed, owed: proofOk(c.proof) && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n };
+    } catch { return null; }
+  }, signal);
+}
+const owed2 = (s) => (s?.state === 'live' ? s.owed : 0n);
+const claimed2 = (s) => (s?.state === 'live' && s.claimed > 0n ? s.claimed : 0n);
+// (the same words as season 1's row: earned from finished days, claimed, to claim)
+function season2Row(s, address) {
+  if (!s || s.state === 'off') return SOON2 ? lone('Points, season 2', SOON2) : '';
+  if (s.state === 'wrong') return lone('Points, season 2', 'Claiming is not available right now.');
+  const kv = s.earned > 0n ? `<div class="x"><dl class="kv"><div><dt>Earned from finished days</dt><dd class="num">${tac(s.earned)} TAC</dd></div><div><dt>Claimed</dt><dd class="num">${tac(s.claimed)} TAC</dd></div><div><dt>To claim</dt><dd class="num">${s.unread ? 'unavailable' : `${tac(s.owed)} TAC`}</dd></div></dl></div>` : '';
+  const act = s.owed <= 0n ? '' : s.unread ? '<button class="act" type="button" data-again="2">Check again</button>' : wallet.available().length ? claimUi('points2', `Claim ${tac(s.owed)} TAC`, address, '/#points', tac(s.owed), s.owed) : '';
+  return `<div class="rw"><h3>Points, season 2</h3>${figure(Number(s.owed > 0n ? s.owed : s.earned) / 1e18, tac(s.owed > 0n ? s.owed : s.earned), 'TAC')}${kv}${act}</div>`;
+}
+// ── end Season 2 ──
 
 let primedAt = 0;
 function prime() {
@@ -220,11 +256,11 @@ function farmRow(address) {
   return `<div class="rw"><h3>Farm</h3>${figure(Number(m.earned) / 1e18, tac(m.earned, 4), 'TAC')}<p class="st mute">${esc(worth)}${f?.apr != null ? ` · ${aprText(f.apr)} APR` : ''}</p>`
     + `<button class="act" type="button" data-open-farm>${mine && m.earned > 0n ? 'Claim in the farm' : 'Open the farm'}</button></div>`;
 }
-let tot = { address: null, air: null, pts: null, farm: null, bad: false };
+let tot = { address: null, air: null, pts: null, pts2: 0n, farm: null, bad: false };
 function paintTotal() {
   if (!$('#tot') || tot.address !== out.dataset.address || [tot.air, tot.pts, tot.farm].some((v) => v == null)) return;
-  const sum = tot.air + tot.pts + tot.farm;
-  if (!tot.bad && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts >= 10n ** 16n);
+  const sum = tot.air + tot.pts + tot.pts2 + tot.farm;
+  if (!tot.bad && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts + tot.pts2 >= 10n ** 16n);
   paint('#tot', sum > 0n ? `<b class="num">${esc(tac(sum))}</b>TAC to claim` : tot.bad ? '' : 'Nothing to claim yet');
   paintNext(sum === 0n && !tot.bad);
 }
@@ -241,7 +277,7 @@ const whoLine = (who, q) => `<p class="who"><b>${who.name ? esc(who.name) : addr
   <p class="wl" id="wl"></p>
   <div id="done" aria-live="polite"></div>`;
 const SKEL = (t) => `<div class="rw ld"><h3>${t}</h3><p class="fig"><span class="sk"></span></p></div>`;
-const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-farm"></div><div id="c-next"></div></section>`;
+const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-pts2"></div><div id="c-farm"></div><div id="c-next"></div></section>`;
 const SKELETON = `<p class="who"><b><span class="sk"></span></b></p>${YOURS}`;
 
 function countUp(el) {
@@ -335,22 +371,25 @@ async function signedIn(address) {
   if (!mine) throw new Error('Your wallet did not share an account.');
   if (mine !== address) throw new Error(`Your wallet is on ${short(mine)}. Switch it to ${short(address)} to claim.`);
 }
-async function pointsTx(address) {
+async function pointsTx(address, season = SEASON1) {
   const attempt = async (c) => {
     if (!c) throw new Error('Could not read your claim just now. Nothing was sent: try again in a moment.');
+    // this season's claim goes to this season's own distributor, whatever the answer says; and for a season that has to be named, an answer that names another contract is not used
+    if (season.named && String(c.distributor || '').toLowerCase() !== season.distributor.toLowerCase()) throw new Error('Claiming is not available right now. Nothing was sent.');
     const proof = c?.proof;
-    if (!proof?.length || !c.cumulativeAmount) throw new Error('Nothing left to claim here.');
+    if (!proofOk(proof) || !(big(c.cumulativeAmount) > 0n)) throw new Error('Nothing left to claim here.');
     const data = `0x2f52ebb7${word(c.cumulativeAmount)}${word(64)}${word(proof.length)}${proof.map((h) => h.replace(/^0x/, '').padStart(64, '0')).join('')}`;
-    try { await call({ to: DISTRIBUTOR, data, from: address }); } catch (e) {
+    try { await call({ to: season.distributor, data, from: address }); } catch (e) {
       const sel = String(e?.data || '').slice(2, 10);
       if (e?.code !== 3) throw new Error('Could not check the claim before sending it. Nothing was sent.');
       throw Object.assign(new Error(sel === '797dba54' ? 'Nothing left to claim here.' : 'The contract would refuse this claim. Nothing was sent.'), { stale: sel === '7ca55c77' });
     }
-    return wallet.sendTx({ to: DISTRIBUTOR, data, from: address });
+    return wallet.sendTx({ to: season.distributor, data, from: address });
   };
-  try { return await attempt(await get(`claim/${address}`)); } catch (e) {
+  const read = () => get(`${season.path}claim/${address}`);
+  try { return await attempt(await read()); } catch (e) {
     if (!e.stale) throw e;
-    try { return await attempt(await get(`claim/${address}`)); } catch (e2) { throw e2.stale ? new Error('The reward list just updated. Try again in a minute.') : e2; }
+    try { return await attempt(await read()); } catch (e2) { throw e2.stale ? new Error('The reward list just updated. Try again in a minute.') : e2; }
   }
 }
 let claiming = false;
@@ -383,7 +422,7 @@ async function claim(kind, address, btn, to = '') {
     if (earlier) pendingSet(key, null);
     // an earlier claim that went through is this press's own only for the same amount (an airdrop is claimed once): points that have accrued since are sent for
     const went = state === 'confirmed' && (kind === 'airdrop' || earlier.wei === btn.dataset.wei);
-    hash = went ? was0.hash : kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address);
+    hash = went ? was0.hash : kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address, kind === 'points2' ? SEASON2 : SEASON1);
     btn.textContent = 'Claiming…'; say(`<p class="note-claim st mute">Claiming ${esc(amt)} TAC · ${txLink(hash)}</p>`);
     const rc = await wallet.receipt(hash).catch((e) => { pendingSet(key, { hash, at: Date.now(), seen: e?.seen || null, wei: btn.dataset.wei }); throw e; });   // not confirmed when the wait ran out: kept, so a press does not send it twice
     if (rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was claimed.`);
@@ -393,6 +432,18 @@ async function claim(kind, address, btn, to = '') {
     said(`Claimed ${amt} TAC`); react('up', 4200); confetti();
     if (!dest) farmClaimed(BigInt(btn.dataset.wei || 0));
     const was = BigInt(btn.dataset.wei || 0);
+    if (kind === 'points2') {
+      // season 2's claim is read back on its own: season 1's row and the airdrop's are left as they are
+      let s2;
+      for (let i = 0; i < 5; i++) {
+        kept.delete(`points2:${address}`);
+        await sleep(i ? 2500 : 1500);
+        s2 = await readSeason2(address);
+        if (!(s2?.state === 'live' && s2.owed >= was)) break;
+      }
+      if (s2 && out.dataset.address === address) { paint('#c-pts2', season2Row(s2, address)); claimedNow(address, null, null, claimed2(s2)); tot.pts2 = owed2(s2); paintTotal(); }
+      return;
+    }
     let a, p;
     for (let i = 0; i < 5; i++) {
       kept.delete(`airdrop:${address}`); kept.delete(`points:${address}`);
@@ -412,7 +463,7 @@ async function claim(kind, address, btn, to = '') {
   } finally { claiming = false; if (btn.isConnected) btn.disabled = false; }
 }
 
-let got = { address: null, air: 0n, pts: 0n }, bwMod = null, bwSeq = 0;
+let got = { address: null, air: 0n, pts: 0n, pts2: 0n }, bwMod = null, bwSeq = 0;
 const bwQuotes = new Map();
 const a0 = (s) => (s && s.claimed && s.amountWei ? BigInt(s.amountWei) : 0n);
 const p0 = (v) => (v && !v.error && v.claimed > 0n ? v.claimed : 0n);
@@ -436,11 +487,12 @@ function borrowLine(q) {
   const [a, b] = open;
   return `<p class="bw-l"><a class="bw-go" href="${esc(a.href)}">Borrow up to <b>${fig(a)}</b> against the TAC you claimed →</a>${b ? `<a class="bw-alt" href="${esc(b.href)}">or ${fig(b)}</a>` : ''}</p>`;
 }
-function claimedNow(address, air, pts) {
+function claimedNow(address, air, pts, pts2) {
   if (got.address !== address) return;
   if (air != null) got.air = air;
   if (pts != null) got.pts = pts;
-  const el = $('#c-bw'), total = got.air + got.pts, my = ++bwSeq;
+  if (pts2 != null) got.pts2 = pts2;
+  const el = $('#c-bw'), total = got.air + got.pts + got.pts2, my = ++bwSeq;
   if (!el || out.dataset.address !== address) return;
   if (total <= 0n) { el.innerHTML = ''; return; }
   if (!$('#bw')) el.innerHTML = `<section class="card slim bw" id="bw">${borrowLine(null)}</section>`;
@@ -744,8 +796,8 @@ async function run(raw) {
     remember(q);
     out.dataset.address = who.address;
     out.innerHTML = `${whoLine(who, q)}${YOURS}<div id="c-bw"></div>`;
-    got = { address: who.address, air: 0n, pts: 0n };
-    tot = { address: who.address, air: null, pts: null, farm: null, bad: false }; stakeOf = null;
+    got = { address: who.address, air: 0n, pts: 0n, pts2: 0n };
+    tot = { address: who.address, air: null, pts: null, pts2: 0n, farm: null, bad: false }; stakeOf = null;
     paintWallet();
     try { history.replaceState(null, '', `?q=${encodeURIComponent(q)}`); } catch { }
     const a = readAirdrop(who.address), p = readPoints(who.address, ctl.signal);
@@ -759,6 +811,12 @@ async function run(raw) {
     };
     a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); claimedNow(who.address, a0(s), null); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
     p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); claimedNow(who.address, null, p0(v)); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    // season 2: asked beside the others and waited for by nothing (the lookup ends without it); its row is drawn when it answers, quietly, whatever it says
+    readSeason2(who.address, ctl.signal).then((s2) => {
+      if (my !== seq) return;
+      paint('#c-pts2', season2Row(s2, who.address)); claimedNow(who.address, null, null, claimed2(s2)); tot.pts2 = owed2(s2); paintTotal();
+      if (owed2(s2) > 0n && !(can.air === true || can.pts === true)) { given = true; react('up'); said('Something to claim'); }
+    }, () => {});
     const fm = readFarmFor(who.address);
     fm.then((r) => { if (my === seq) showStake(who.address, r); });
     await Promise.allSettled([a, p, fm]);
@@ -795,7 +853,12 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-open-farm]')) { openTheFarm(); return; }
   if (e.target.closest('[data-earn]')) { e.preventDefault(); openEarn(); return; }
   if (e.target.closest('[data-clear]')) { store.set(RECENT, '[]'); showRecent(); return; }
-  if (e.target.closest('[data-again]')) { const a = out.dataset.address; if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; paintTotal(); } }); } return; }
+  if (e.target.closest('[data-again]')) {
+    const a = out.dataset.address;
+    if (a && e.target.closest('[data-again]').dataset.again === '2') { kept.delete(`points2:${a}`); readSeason2(a).then((s2) => { if (s2 && out.dataset.address === a) { paint('#c-pts2', season2Row(s2, a)); claimedNow(a, null, null, claimed2(s2)); tot.pts2 = owed2(s2); paintTotal(); } }); }
+    else if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; paintTotal(); } }); }
+    return;
+  }
   if (cl) { const toward = cl.dataset.claim === 'airdrop-to'; claim(toward ? 'airdrop' : cl.dataset.claim, cl.dataset.addr, cl, toward ? $('#to-q').value.trim() || ' ' : ''); return; }
   if (e.target.closest('[data-to-show]')) { const f = $('#to-f'); f.hidden = false; e.target.closest('.to').hidden = true; $('#to-q').focus(); return; }
   if (e.target.closest('[data-watch]')) { wallet.watchAsset({ address: TAC, symbol: 'TAC', decimals: 18 }).catch(() => {}); return; }
