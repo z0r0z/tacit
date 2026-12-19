@@ -3,6 +3,8 @@ import TacitPrivacy.JointRank
 import TacitPrivacy.SpendReal
 import TacitPrivacy.Budget
 import TacitPrivacy.NegativeControls
+import TacitPrivacy.Satisfiable
+import TacitPrivacy.SatisfiableWrap
 
 /-!
 # Headline theorems and their axioms
@@ -92,3 +94,24 @@ import TacitPrivacy.NegativeControls
 #print axioms TacitPrivacy.Wrap.layer_zero_leaks
 #print axioms TacitPrivacy.Wrap.too_few_seeds_leaks
 #print axioms TacitPrivacy.Wrap.ordering_condition_needed
+-- non-vacuity: the hypotheses of the spend theorem can all be met at the real sizes
+#print axioms TacitPrivacy.exists_last_chunk
+#print axioms TacitPrivacy.hAIR_satisfiable
+#print axioms TacitPrivacy.aeval_surjective_of_not_mem_range
+#print axioms TacitPrivacy.exists_avoiding
+#print axioms TacitPrivacy.exists_goodPts
+#print axioms TacitPrivacy.cosetVanish_ne_zero
+#print axioms TacitPrivacy.exists_nodes
+#print axioms TacitPrivacy.spend_hypotheses_satisfiable
+-- non-vacuity: the side conditions of the wrap theorems can be met
+#print axioms TacitPrivacy.Wrap.column_weight_matrix_exists
+#print axioms TacitPrivacy.Wrap.skip_scale_ne_zero
+#print axioms TacitPrivacy.Wrap.scale_bad_challenges_le_one
+#print axioms TacitPrivacy.Wrap.skip_message_uniform_of_challenge
+#print axioms TacitPrivacy.Wrap.layer_Z_ne_zero_iff
+#print axioms TacitPrivacy.Wrap.layer_bad_challenges_le_two
+#print axioms TacitPrivacy.Wrap.exists_layer_challenge
+#print axioms TacitPrivacy.Wrap.gkr_layer_uniform_of_challenge
+#print axioms TacitPrivacy.Wrap.exists_injective_points
+#print axioms TacitPrivacy.exists_good_stage_challenge
+#print axioms TacitPrivacy.exists_good_stage_challenges

@@ -11,4 +11,6 @@ import TacitPrivacy.WrapParams
 import TacitPrivacy.WrapFamilies
 import TacitPrivacy.Wrap
 import TacitPrivacy.JointRank
+import TacitPrivacy.Satisfiable
+import TacitPrivacy.SatisfiableWrap
 import TacitPrivacy.Headline

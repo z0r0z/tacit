@@ -78,12 +78,31 @@ any source file (step 1 of the script strips comments and strings first).
 'TacitPrivacy.Wrap.layer_zero_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.too_few_seeds_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.ordering_condition_needed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.exists_last_chunk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.hAIR_satisfiable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.aeval_surjective_of_not_mem_range' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.exists_avoiding' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.exists_goodPts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.cosetVanish_ne_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.exists_nodes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.spend_hypotheses_satisfiable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.column_weight_matrix_exists' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.skip_scale_ne_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.scale_bad_challenges_le_one' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.skip_message_uniform_of_challenge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.layer_Z_ne_zero_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.layer_bad_challenges_le_two' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.exists_layer_challenge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.gkr_layer_uniform_of_challenge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.Wrap.exists_injective_points' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.exists_good_stage_challenge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.exists_good_stage_challenges' depends on axioms: [propext, Classical.choice, Quot.sound]
 ```
 
 ## All declarations of the package
 
 ```
-declarations checked: 275
+declarations checked: 301
 axioms used (union): [Classical.choice, Quot.sound, propext]
 declarations using any other axiom: 0
 ```
