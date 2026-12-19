@@ -8,11 +8,17 @@
 //     that back to the refund address at landing.
 //   - It is valued in ETH at the price read at the deposit's own block, and credited to the account that signed the deposit's transaction and
 //     paid for it, directly, through the Zap, or through a listed swap zap (DAI or wstETH paid for in ETH; none is listed by default).
-//     Deposits from the Boxes or any other contract earn nothing (no signer paid for them).
+//     A deposit a Box made is credited to who bound the box before funding it, or who sent it the funds (lib/points-starfish-service.js);
+//     until then it earns nothing. Deposits from any other contract earn nothing (no signer paid for them).
 //   - Exits (of this chain and of the listed earlier ones) that paid the depositor net against it: in the `lookbackDays` before, they reduce
 //     what a new deposit counts for; after, they reduce what is still unlocking, newest deposit first, from the next UTC day.
 //   - An address counts at most `capEth` a UTC day. What counts earns `pointsPerEth` times an early bonus that shrinks as counted ETH adds up,
-//     integrated over the deposit so that splitting one deposit into many changes nothing.
+//     integrated over the deposit so that splitting one deposit into many changes nothing. The bonus never rises: a later deposit never earns
+//     more per ETH than an earlier one.
+//   - Nothing that happens later lowers a deposit's points (besides its own exits). A change to the bonus goes in `boostFrom`, which applies
+//     from its UTC day on and starts from the bonus that day began with. A Box deposit moves the bonus along when its block lands, credited
+//     yet or not (from `boxCurveDay`; before it, Box deposits do not move it), so crediting one later leaves every other deposit's points as
+//     they were.
 //   - A deposit's points unlock evenly over `unlockDays` UTC days, starting the day after its block landed. A day's unlock of an asset is
 //     scaled by min(1, the asset's pool at the day's start / what is still unlocking in it), so depositing, exiting elsewhere and depositing
 //     the same funds again does not add up.
@@ -31,6 +37,9 @@ export const DEFAULT_PARAMS = {
   pointsPerEth: 1000,          // per ETH-equivalent counted, over the whole unlock, before the bonus
   bonusScale: 1,               // the first ETH counted earns 1 + bonusScale times ...
   bonusHalfEth: 50,            // ... and half that extra once this much has been counted
+  boostFrom: [],               // later bonus settings, each from its UTC day on: { day, halfEth, floor }. The extra above 1x on that day
+                               // halves again each `halfEth` counted after it, and never falls below `floor` (a multiplier, at least 1)
+  boxCurveDay: 20807,          // the first UTC day whose Box deposits move the bonus along when their block lands (2026-12-20)
   unlockDays: 30,
   capEth: 5,                   // ETH-equivalent an address can count in one UTC day (of its deposits' own blocks)
   minEth: 0.01,                // a deposit that counts for less than this earns nothing
@@ -62,6 +71,13 @@ export function parseParams(raw, base = DEFAULT_PARAMS) {
   whole('startDay', 1); whole('unlockDays', 1); whole('lookbackDays', 0); whole('confirmations', 0); whole('twapSamples', 1); whole('twapStepBlocks', 1); whole('startBlock', 1); whole('exitStartBlock', 1);
   num('pointsPerEth', 0); num('bonusScale', 0); num('capEth', 0); num('minEth', 0);
   if (!(Number.isFinite(p.bonusHalfEth) && p.bonusHalfEth > 0)) throw new Error('POINTS_STARFISH_PARAMS: bonusHalfEth must be above 0');
+  if (!Array.isArray(p.boostFrom)) throw new Error('POINTS_STARFISH_PARAMS: boostFrom must be a list');
+  p.boostFrom.forEach((b, i) => {
+    if (!b || !Number.isSafeInteger(b.day) || b.day < p.startDay || (i && b.day <= p.boostFrom[i - 1].day)) throw new Error('POINTS_STARFISH_PARAMS: boostFrom days must be whole, from startDay, and rising');
+    if (!(Number.isFinite(b.halfEth) && b.halfEth > 0)) throw new Error('POINTS_STARFISH_PARAMS: boostFrom halfEth must be above 0');
+    if (!(Number.isFinite(b.floor) && b.floor >= 1)) throw new Error('POINTS_STARFISH_PARAMS: boostFrom floor must be at least 1');
+  });
+  whole('boxCurveDay', 0);
   if (!Array.isArray(p.swapZaps) || !p.swapZaps.every((a) => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a))) throw new Error('POINTS_STARFISH_PARAMS: swapZaps must be a list of addresses');
   p.swapZaps = p.swapZaps.map((a) => a.toLowerCase());
   const taken = [p.chain, p.zap, p.boxes].map((a) => String(a).toLowerCase());
@@ -147,9 +163,19 @@ const median = (xs) => { const s = [...xs].sort((a, b) => (a < b ? -1 : a > b ? 
 // TAC's price for scoring: a spike in the spot reading cannot raise it, and neither can a spot that only just fell back.
 export const tacPrice = (spot, samples) => { const m = median(samples); return spot < m ? spot : m; };
 
-// The early bonus integrated over [before, before + eth]: points for `eth` counted when `before` had been counted already.
-export function lotPoints(before, eth, p) {
-  return p.pointsPerEth * (eth + p.bonusScale * p.bonusHalfEth * Math.log1p(eth / (p.bonusHalfEth + before)));
+// The bonus curve in force: the extra above 1x is e0 at c0 counted, halves every h counted after it, and stops at f (never above e0).
+export const firstCurve = (p) => ({ c0: 0, e0: p.bonusScale, h: p.bonusHalfEth, f: 0 });
+export const extraAt = (k, c) => Math.max(Math.min(k.f, k.e0), (k.e0 * k.h) / (k.h + c - k.c0));
+// The curve from a `boostFrom` step on, starting from the extra in force when it begins.
+export const nextCurve = (k, c, step) => { const e0 = extraAt(k, c); return { c0: c, e0, h: step.halfEth, f: Math.min(step.floor - 1, e0) }; };
+
+// The bonus integrated over [before, before + eth]: points for `eth` counted when `before` had been counted already, on curve `k`.
+export function lotPoints(before, eth, p, k = firstCurve(p)) {
+  const f = Math.min(k.f, k.e0), end = before + eth;
+  const hyper = (a, b) => (b > a ? k.e0 * k.h * Math.log1p((b - a) / (k.h + a - k.c0)) : 0);
+  if (!(f > 0)) return p.pointsPerEth * (eth + hyper(before, end));
+  const knee = k.c0 + k.h * (k.e0 / f - 1); // where the curve reaches its floor
+  return p.pointsPerEth * (eth + hyper(before, Math.min(end, knee)) + f * Math.max(0, end - Math.max(before, knee)));
 }
 
 const inOrder = (a, b) => a.block - b.block || a.logIndex - b.logIndex;
@@ -166,7 +192,8 @@ export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infi
   const pending = new Map(), accounts = new Map(), capUsed = new Map();
   const lots = [], skipped = [], poolLog = [];
   let pools = [['0', '0'], ['0', '0'], ['0', '0'], ['0', '0']];
-  let counted = 0;
+  let counted = 0, curve = firstCurve(p), step = 0;
+  const boxCurve = p.boxCurveDay * DAY;
   const acct = (address, asset) => {
     const k = `${address}:${asset}`;
     if (!accounts.has(k)) accounts.set(k, { lots: [], credit: [] });
@@ -181,8 +208,17 @@ export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infi
         const d = pending.get(key);
         if (!d) throw new Error(`landed deposit ${key} at block ${e.block} has no Deposited event: the event history is incomplete`);
         pending.delete(key);
-        if (!d.payer) { skip(d, 'no payer'); continue; }
-        if (excluded.has(d.payer) || excluded.has(d.refund.toLowerCase())) { skip(d, 'excluded'); continue; }
+        while (step < p.boostFrom.length && p.boostFrom[step].day * DAY <= e.time) {
+          curve = nextCurve(curve, counted, p.boostFrom[step]); step++;
+        }
+        // A Box deposit moves the bonus along when it lands, credited yet or not, so crediting it later changes no one else's points.
+        const box = !!d.box || String(d.why ?? '').startsWith('box');
+        const boxMoves = box && e.time >= boxCurve && !excluded.has(d.refund.toLowerCase());
+        const [bPool, bShares] = pools[d.asset - 1];
+        const boxEth = boxMoves ? Math.min(p.capEth, Number(takenUnits(d.shares, d.amount, bPool, bShares, d.asset)) * (Number(BigInt(d.priceWei || '0')) / 1e18 / 1e8)) : 0;
+        const moveBox = () => { if (boxEth > 0) counted += boxEth; };
+        if (!d.payer) { moveBox(); skip(d, 'no payer'); continue; }
+        if (excluded.has(d.payer) || excluded.has(d.refund.toLowerCase())) { moveBox(); skip(d, 'excluded'); continue; }
         const [pool, poolShares] = pools[d.asset - 1];
         let units = takenUnits(d.shares, d.amount, pool, poolShares, d.asset);
         const a = acct(d.payer, d.asset);
@@ -192,19 +228,20 @@ export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infi
           const use = c.units < units ? c.units : units;
           c.units -= use; units -= use;
         }
-        if (units === 0n) { skip(d, 'recycled'); continue; }
+        if (units === 0n) { moveBox(); skip(d, 'recycled'); continue; }
         const perUnit = Number(BigInt(d.priceWei)) / 1e18 / 1e8;
         let eth = Number(units) * perUnit;
         const ck = `${d.payer}:${Math.floor(d.time / DAY)}`, room = p.capEth - (capUsed.get(ck) ?? 0);
         if (eth > room) {
-          if (!(room > 0)) { skip(d, 'daily cap'); continue; }
+          if (!(room > 0)) { moveBox(); skip(d, 'daily cap'); continue; }
           units = (units * BigInt(Math.floor((room / eth) * 1e12))) / 10n ** 12n;
           eth = Number(units) * perUnit;
         }
-        if (units === 0n || eth < p.minEth) { skip(d, 'below minimum'); continue; }
+        if (units === 0n || eth < p.minEth) { moveBox(); skip(d, 'below minimum'); continue; }
         capUsed.set(ck, (capUsed.get(ck) ?? 0) + eth);
-        const lot = { address: d.payer, asset: d.asset, key, landed: e.time, eth, points: lotPoints(counted, eth, p), units, cuts: [] };
-        counted += eth;
+        const lot = { address: d.payer, asset: d.asset, key, landed: e.time, eth, points: lotPoints(counted, eth, p, curve), units, cuts: [] };
+        // Before boxCurveDay a Box deposit does not move the bonus (one credited late would otherwise lower the deposits after it).
+        if (!box) counted += eth; else moveBox();
         lots.push(lot); a.lots.push(lot);
       }
       pools = e.pools;
@@ -223,7 +260,8 @@ export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infi
       if (left > 0n) a.credit.push({ time: e.time, units: left });
     }
   }
-  return { lots, skipped, pools: poolLog };
+  // counted: what the bonus has moved along by; curve: the one in force after the last deposit (boostFrom steps that begin later are not in it).
+  return { lots, skipped, pools: poolLog, counted, curve, step };
 }
 
 export function unitsAt(lot, beforeSec) {
