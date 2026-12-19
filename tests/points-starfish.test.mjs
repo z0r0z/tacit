@@ -53,6 +53,47 @@ await test('scoring: early bonus shrinks, and splitting a deposit changes nothin
   near(pts(rows(parts, [land(parts)], D0 + 1, q)), pts(rows([one], [land([one])], D0 + 1, q)), 1e-4);
 });
 
+await test('boost: a boostFrom step starts where the bonus was, never rises, keeps splitting free, and stops at its floor', () => {
+  const q = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50, boostFrom: [{ day: D0 + 2, halfEth: 200, floor: 1.5 }] }));
+  const k0 = P.firstCurve(q), k1 = P.nextCurve(k0, 240, q.boostFrom[0]);
+  near(P.extraAt(k1, 240), P.extraAt(k0, 240), 1e-12);
+  let prev = Infinity;
+  for (let c = 240; c < 5000; c += 7) { const e = P.extraAt(k1, c); assert.ok(e <= prev + 1e-12); assert.ok(e >= 0.5 - 1e-12); prev = e; }
+  near(P.extraAt(k1, 1e7), 0.5, 1e-9);
+  near(P.lotPoints(240, 30, q, k1) + P.lotPoints(270, 400, q, k1), P.lotPoints(240, 430, q, k1), 1e-6);
+  near(P.lotPoints(1e6, 2, q, k1), 1000 * 2 * 1.5, 1e-6);
+  // A floor above where the bonus already is cannot lift it.
+  const k2 = P.nextCurve(k0, 1e6, { halfEth: 50, floor: 3 });
+  near(P.extraAt(k2, 2e6), P.extraAt(k0, 1e6), 1e-12);
+});
+
+await test('boost: adding a boostFrom step changes no deposit that landed before its day', () => {
+  const base = { startDay: D0, bonusScale: 4, bonusHalfEth: 50 };
+  const q0 = P.parseParams(JSON.stringify(base)), q1 = P.parseParams(JSON.stringify({ ...base, boostFrom: [{ day: D0 + 3, halfEth: 300, floor: 2 }] }));
+  const early = [dep(4), dep(3, { payer: B })], late = dep(2, { day: D0 + 3 });
+  const blocks = [boot(), land(early), land([late], { day: D0 + 3 })], deposits = [...early, late];
+  const r0 = P.replay({ deposits, blocks, params: q0, excluded: new Set() }), r1 = P.replay({ deposits, blocks, params: q1, excluded: new Set() });
+  for (let i = 0; i < 2; i++) near(r1.lots[i].points, r0.lots[i].points, 1e-9);
+  assert.ok(r1.lots[2].points > r0.lots[2].points);
+  assert.ok(r1.lots[2].points / r1.lots[2].eth <= r1.lots[1].points / r1.lots[1].eth);
+});
+
+await test('boxes: a Box deposit moves the bonus when it lands, so crediting it later leaves everyone else as they were', () => {
+  const q = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50 }));
+  const BOX = '0x' + 'cc'.repeat(20);
+  const open = { ...dep(2, { payer: null, refund: BOX }), why: 'box' }, after = dep(3, { payer: B });
+  const blocks = [boot(), land([open]), land([after])];
+  const r0 = P.replay({ deposits: [open, after], blocks, params: q, excluded: new Set() });
+  const r1 = P.replay({ deposits: [{ ...open, payer: A, why: 'box-claim' }, after], blocks, params: q, excluded: new Set() });
+  near(r0.lots.find((l) => l.address === B).points, r1.lots.find((l) => l.address === B).points, 1e-9);
+  near(r0.lots[0].points, P.lotPoints(2, 3, q), 1e-9);
+  near(r1.lots.find((l) => l.address === A).points, P.lotPoints(0, 2, q), 1e-9);
+  // Before boxCurveDay a Box deposit does not move the bonus, credited or not.
+  const old = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50, boxCurveDay: D0 + 1 }));
+  const r2 = P.replay({ deposits: [{ ...open, payer: A, why: 'box-claim' }, after], blocks, params: old, excluded: new Set() });
+  near(r2.lots.find((l) => l.address === B).points, P.lotPoints(0, 3, q), 1e-9);
+});
+
 await test('scoring: priced in ETH at the deposit (TAC, DAI, wstETH)', () => {
   const tac = dep(3000, { asset: 2, price: WAD / 1000n });
   const big = { ...land([tac]), pools: [['0', '0'], [String(eth(100000)), String(eth(100000))], ['0', '0'], ['0', '0']] };

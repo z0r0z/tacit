@@ -360,23 +360,29 @@ function paintEarn() {
   readPoints();
 }
 
-// The early depositor boost, as the points service counts it (worker-relay/src/lib/points-starfish.js): ETH deposited now earns
-// pointsPerEth x (1 + bonusScale x bonusHalfEth / (bonusHalfEth + counted)), where counted is the ETH every depositor has counted so far.
-// So the boost steps down as Starfish fills, smoothly: shown here is where it stands, and how far the next round step down is.
+// The early depositor boost, as the points service counts it (worker-relay/src/lib/points-starfish.js). The service publishes the curve in
+// force (terms.boost): the extra above 1x is e0 at c0 ETH counted, halves every halfEth counted after that, and stops at floor. It never
+// rises, so sooner earns more; shown here is where it stands and how far the next round step down is.
 const STEPS = [4, 3, 2.5, 2, 1.75, 1.5, 1.25, 1.1];
 const ethN = (n) => (n < 100 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US'));
 function paintBoost() {
-  const el = $('sfc-boost'), t = pts?.terms, x = pts?.counted;
-  if (!el || !t || !Number.isFinite(x)) return;
-  const S0 = Number(t.bonusScale), H = Number(t.bonusHalfEth), per = Number(t.pointsPerEth);
-  if (!(S0 > 0 && H > 0 && per > 0)) return;
-  const at = (c) => 1 + (S0 * H) / (H + c), m = at(x);
-  const next = STEPS.find((s) => s < m && s > 1), to = next ? (S0 * H) / (next - 1) - H : null;
-  const from = (() => { const prev = [...STEPS].reverse().find((s) => s > m); return prev && prev <= 1 + S0 ? (S0 * H) / (prev - 1) - H : 0; })();
+  const el = $('sfc-boost'), t = pts?.terms;
+  if (!el || !t) return;
+  const per = Number(t.pointsPerEth), b = t.boost;
+  // An older service without terms.boost: the first curve, over the ETH counted.
+  const k = b?.curve ? { c0: +b.curve.c0, e0: +b.curve.e0, h: +b.curve.halfEth, f: +b.curve.floor - 1 } : { c0: 0, e0: +t.bonusScale, h: +t.bonusHalfEth, f: 0 };
+  const x = Number(b?.counted ?? pts?.counted), start = Number(b?.startedAt ?? 1 + Number(t.bonusScale));
+  if (!(per > 0 && k.h > 0 && k.e0 >= 0 && Number.isFinite(x))) return;
+  const f = Math.min(k.f, k.e0), at = (c) => 1 + Math.max(f, (k.e0 * k.h) / (k.h + c - k.c0)), m = at(x);
+  const inv = (s) => k.c0 + k.h * (k.e0 / (s - 1) - 1); // where the curve reaches s
+  const next = STEPS.find((s) => s < m - 1e-9 && s - 1 > f + 1e-9), to = next ? inv(next) : null;
+  const prev = [...STEPS].reverse().find((s) => s > m + 1e-9 && s - 1 <= k.e0), from = prev ? inv(prev) : k.c0;
   const fill = to ? Math.max(0, Math.min(100, ((x - from) / (to - from)) * 100)) : 100;
+  const floored = f > 0 && m - 1 - f < 1e-6;
   el.innerHTML = `<b>Early depositor boost</b><span class="bx"><strong>${m.toFixed(2)}\u00d7</strong><span>points now · 1 ETH earns about ${Math.round(per * m).toLocaleString('en-US')}</span></span>`
-    + (to ? `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of the way to ${next} times"><i style="width:${fill.toFixed(1)}%"></i></span><small>${ethN(x)} of ${ethN(to)} ETH counted · ${next}\u00d7 next, ${ethN(to - x)} ETH to go</small>` : `<small>${ethN(x)} ETH counted for points so far</small>`)
-    + `<small>Started at ${1 + S0}\u00d7 and steps down as Starfish fills. Sooner earns more.</small>`;
+    + (to ? `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of the way to ${next} times"><i style="width:${fill.toFixed(1)}%"></i></span><small>${ethN(x)} of ${ethN(to)} ETH counted · ${next}\u00d7 next, ${ethN(to - x)} ETH to go</small>`
+      : floored ? `<small>${ethN(x)} ETH counted · the boost holds at ${(1 + f).toFixed(2)}\u00d7 from here</small>` : `<small>${ethN(x)} ETH counted for points so far</small>`)
+    + `<small>Started at ${start}\u00d7 and steps down as Starfish fills${f > 0 ? `, never below ${(1 + f).toFixed(2)}\u00d7` : ''}. A later change to the boost never lowers points already earned. Sooner earns more.</small>`;
 }
 
 // This wallet's Starfish points. The whole public list is read and the wallet found in it here, as the rewards page does, so no
