@@ -71,8 +71,18 @@ jobs:
           log="$RUNNER_TEMP/starfish-forge.log"
           pins=programs/toolchain.json
           version=$(forge --version | awk 'NR == 1 {print $3}')
-          test "v${version%-stable}" = "$(jq -er .forge "$pins")"
-          test "$(forge config --offline --json | jq -er .solc)" = "$(jq -er .solc "$pins")"
+          expected=$(jq -er .forge "$pins")
+          # The release archives report either 1.5.1-stable or 1.5.1-v1.5.1.
+          case "v$version" in
+            "$expected"|"$expected-stable"|"$expected-$expected") ;;
+            *) echo "::error::Expected Forge $expected, got $version"; exit 1 ;;
+          esac
+          compiler=$(forge config --offline --json | jq -er .solc)
+          expected=$(jq -er .solc "$pins")
+          if [[ "$compiler" != "$expected" ]]; then
+            echo "::error::Expected solc $expected, got $compiler"
+            exit 1
+          fi
           # A stable seed helps reproduce stateless fuzz cases on the same build.
           seed="0x$(git rev-parse HEAD)"
           echo "Forge fuzz seed: $seed"
