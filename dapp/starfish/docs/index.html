@@ -431,25 +431,26 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
             </table>
           </div>
           <div class="split">
-            <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed by hand from the Rust block program or the Solidity contract, with line references. For pricing (156,751 comparisons with no mismatch), statements, nullifiers, codecs, spend layout and block selection, differential tests also run the real code against the model. The newest models (block words and records, governance and seats: 341 theorems) rest on that transcription and the source hash; differential tests for them are listed as remaining work in the package.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
-            <div class="panel"><h3>Scope</h3><ul><li>The proofs and test suites are for the beta contracts deployed on 16 December, at the commits pinned in the Lean source lock.</li><li>Differential tests tie the pricing, statement, nullifier, codec, spend-layout and block-selection models to the code; the newest models rest on the transcription and the source hash.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Privacy and quantum security are covered in the design documents.</li></ul></div>
+            <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed by hand from the Rust block program or the Solidity contract, with line references. For pricing (156,751 comparisons with no mismatch), statements, nullifiers, codecs, spend layout and block selection, differential tests also run the real code against the model. The newest models (block words and records, governance and seats: 341 theorems) rest on the transcription and the source hash alone; their differential tests are listed as remaining work.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
+            <div class="panel"><h3>Scope</h3><ul><li>The proofs and test suites are for the beta contracts deployed on 16 December, at the commits pinned in the Lean source lock.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Quantum security is in the <a href="https://github.com/z0r0z/tacit/blob/main/docs/QUANTUM-STATUS.md">quantum status note</a>.</li></ul></div>
           </div>
           <p class="fine">Privacy: hiding lemmas for the spend proof and the block wrap, 333 declarations in a separate Lean package, not part of the 1,263. It checks a model, not the running system; its scope is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
+          <p class="fine">Outside review: JadeWard, an independent security reviewer, reviewed the contracts, the block program, the spend relation, the leader and the Ziren verifier leg in five reviews, December 8 to 17. The summary and the last report are under <a href="#researchers">For researchers</a>.</p>
           <p class="more"><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,263 theorems</a></p>
         </section>
         <section id="status" aria-labelledby="h-status">
           <p class="label">10 / Status</p>
           <h2 id="h-status">What is live.</h2>
           <div class="split">
-            <div class="panel live"><h3>Live on Ethereum</h3><ul><li>TacitBlocksV2 at <code>0x000000000000001a8f86d612db457d7c0252a282</code>, deployed in block <code>26645808</code>.</li><li>Every block is checked by both the Ziren and SP1 verifiers.</li><li>The <a href="/starfish/">tracker</a> shows blocks, spends, pools and yield, read straight from the chain.</li></ul></div>
-            <div class="panel next"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Bigger blocks, with more spends per proof on larger proving machines.</li><li>More of the code covered by formal proofs, and continued public review. The beta code is in <a href="https://github.com/z0r0z/tacit/pull/267">PR #267</a>.</li></ul></div>
+            <div class="panel live"><h3>Live on Ethereum</h3><ul><li>TacitBlocksV2 at <code>0x000000000000001a8f86d612db457d7c0252a282</code>, deployed in block <code>26645808</code>.</li><li>Every block is checked by both the Ziren and SP1 verifiers.</li><li>Independently reviewed: five reviews by JadeWard, December 8 to 17. <a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf">Summary (PDF)</a>.</li><li>The <a href="/starfish/">tracker</a> shows blocks, spends, pools and yield, read straight from the chain.</li></ul></div>
+            <div class="panel next"><h3>Next up</h3><ul><li>The browser wallet across every flow.</li><li>Bigger blocks, with more spends per proof on larger proving machines.</li><li>More of the code covered by formal proofs, and continued public review.</li></ul></div>
           </div>
         </section>
 
         <section id="source" aria-labelledby="h-source">
           <p class="label">11 / Source</p>
           <h2 id="h-source">Read the source.</h2>
-          <p class="intro">Specs, code and reviews are in the public repo, on <code>main</code>. If this page and the code disagree, the code is right.</p>
+          <p class="intro">Specs and code are in the public repo, on <code>main</code>. If this page and the code disagree, the code is right. Reviews, proofs and rebuild instructions are under <a href="#researchers">For researchers</a>.</p>
           <div class="shelf">
             <div class="shelfgroup"><h3>Start here</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/V2-START-HERE.md">Map of every V2 document</a></li>
@@ -464,31 +465,32 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
               <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/wallet">Wallet core</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/programs/pins.json">Deployed program pins</a></li>
             </ul></div>
-            <div class="shelfgroup"><h3>Security review</h3><ul class="links">
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/V2-AUDIT-GUIDE.md">Audit guide</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/SOUNDNESS.md">What breaks if one part fails</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/QUANTUM-STATUS.md">Quantum status</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/pull/267">PR #267, the public review</a></li>
-            </ul></div>
-            <div class="shelfgroup"><h3>Formal verification</h3><ul class="links">
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">Overview in plain words</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Tool results</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/LIMITATIONS.md">What the Lean proofs do not cover</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Theorem index</a></li>
-            </ul></div>
           </div>
         </section>
         <section id="researchers" aria-labelledby="h-researchers">
           <p class="label">12 / Researchers</p>
           <h2 id="h-researchers">Rebuild what runs on chain.</h2>
-          <p class="intro">Compare the rebuilt Ziren program key with the release pin and check the deployed contracts against the source. Rebuild the verifier from the sample proof or make your own proof, then compare the runtime code hash with the one on Ethereum. The formal-verification results can be re-run from the same repository.</p>
-          <dl class="tally four">
+          <p class="intro">Compare the rebuilt Ziren program key with the release pin and check the deployed contracts against the source. Rebuild the verifier from the sample proof or make your own proof, then compare the runtime code hash with the one on Ethereum. The formal-verification results can be re-run from the same repository. JadeWard conducted five independent reviews from December 8 to 17.</p>
+          <dl class="tally">
+            <div><dt>Independent reviews</dt><dd>5<small>JadeWard, December 8 to 17; no Critical or High finding open at the last review of each part</small></dd></div>
             <div><dt>Lean theorems</dt><dd>1,263<small>each with a plain-English statement and a pinned source link</small></dd></div>
             <div><dt>Functions mapped</dt><dd>26 of 26<small>external state-changing functions, 17 core and 9 seats, each with a Lean model and theorems</small></dd></div>
             <div><dt>Privacy package</dt><dd>333<small>declarations in a separate Lean package; it checks a model and says what it leaves out</small></dd></div>
             <div><dt>CI re-run</dt><dd>&lt; 5 min<small>the Lean check, on a public GitHub workflow</small></dd></div>
           </dl>
           <div class="shelf">
+            <div class="shelfcol">
+            <div class="shelfgroup"><h3>Independent review</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf">Summary of the five reviews and of what is deployed (PDF)</a></li>
+              <li><a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Beta-Pre-Deploy-Review.pdf">Pre-Deploy Review of the beta (PDF)</a></li>
+              <li><a href="https://github.com/z0r0z/starfish-beta/tree/main/review/jadeward">The reviewers' tests, patches and commands to reproduce them</a></li>
+              <li><a href="https://github.com/z0r0z/starfish-beta/">starfish-beta: the beta source as deployed</a></li>
+            </ul></div>
+            <div class="shelfgroup"><h3>Security notes</h3><ul class="links">
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/V2-AUDIT-GUIDE.md">Audit guide</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/SOUNDNESS.md">What breaks if one part fails</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/QUANTUM-STATUS.md">Quantum status</a></li>
+            </ul></div>
             <div class="shelfgroup"><h3>Reproduce the beta</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md">Step-by-step guide</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/programs/pins.json">Pinned hashes and keys</a></li>
@@ -498,29 +500,30 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
               <li><a href="https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682">IPFS backup of the sources, sample proof and Lean proofs (manifest)</a></li>
               <li><a href="https://github.com/z0r0z/tacit/tree/starfish-beta-fv-2026-12-20/contracts/starfish/fv/lean"><span>Lean state pinned at tag <code>starfish-beta-fv-2026-12-20</code></span></a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#6-the-sp1-side">Starfish SP1 guest build</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#7-the-formal-verification-results">Re-run the formal verification (Lean, Halmos, fuzzing, mutation testing)</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Formal-verification results and their scope</a></li>
             </ul></div>
+            </div>
             <div class="shelfcol">
             <div class="shelfgroup"><h3>Check the Lean proofs</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/CONTRACT.md">Function-by-function map: each contract function, its Lean model and its theorems</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,263 theorems, each with a plain-English statement and a pinned source link</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/AXIOMS.md">Axioms and named premises</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/LIMITATIONS.md">What the Lean proofs do not cover</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#7-the-formal-verification-results">Re-run the proofs (the CI run takes under five minutes)</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean.yml">The CI workflow</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result and its scope</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#7-the-formal-verification-results">Re-run the formal verification (Lean, Halmos, fuzzing, mutation testing)</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean.yml">The Lean CI workflow</a></li>
             </ul></div>
             <div class="shelfgroup"><h3>Check the privacy package</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md">Package README: theorems and status tables</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#6-not-covered">What it does not cover</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#10-how-to-try-to-break-it">How to try to break it</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#8-the-privacy-check-lean">Re-run the privacy check (Lean)</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean-privacy.yml">The CI workflow</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean-privacy.yml">The privacy CI workflow</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#5-how-the-lean-model-is-tied-to-the-rust-code">How the model is tied to the code</a></li>
             </ul></div>
             </div>
           </div>
-          <p class="fine">What the privacy check covers, and what it leaves out, is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
+          <p class="fine">The reviews are time-boxed and each names its commit. Together they cover the contracts, the block program, the spend relation, the leader and the Ziren verifier leg. The leader has changed since its last review. The web app and the hiding property of the proofs were not part of them; what we have checked about privacy, and what it leaves out, is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
         </section>
       </div>
     </div>
