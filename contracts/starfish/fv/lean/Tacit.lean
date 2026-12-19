@@ -24,6 +24,7 @@ import Tacit.SpendShape
 import Tacit.Contract
 import Tacit.Conformance
 import Tacit.Pricing
+import Tacit.RecipientPayouts
 import Tacit.BlockRefinement
 import Tacit.MerkleRefinement
 import Tacit.Statement

@@ -3686,5 +3686,105 @@
   "Tacit.CurveCertificates.batch_row_coefficients": {
     "statement": "The batching row-code coefficient counts are 2^18, 2^19, 2^19, 2^18 and 132154; the private count is the first zk stage's seeds, main and auxiliary rows.",
     "source": "[batching_credit_bits](https://github.com/z0r0z/Ziren/blob/9dad0989406fb25943e8ffd2945a7abc8e5b321f/crates/pcs/src/whir/jagged.rs#L784-L801), [zk_batching_bits](https://github.com/z0r0z/Ziren/blob/9dad0989406fb25943e8ffd2945a7abc8e5b321f/crates/pcs/src/whir/zk.rs#L1694-L1701), [Corollary 6.6](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.RecipientPayouts.recipient_history": {
+    "statement": "For each recipient, paid plus outstanding credit grows by exactly the payouts addressed to them over a mixed history.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.successful_pull": {
+    "statement": "A backed successful withdrawal pays the entire credit once and clears it from both ledgers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.no_double_pull": {
+    "statement": "Immediately repeating a successful withdrawal leaves the books unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.failed_pull": {
+    "statement": "A dead endpoint or a failed withdrawal leaves the books unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.fallback": {
+    "statement": "A refused payout credits exactly the scheduled amount without moving cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.immediate": {
+    "statement": "An immediate funded transfer spends cash and leaves outstanding credits intact.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.absent": {
+    "statement": "Updating an address outside a roster leaves the sum over that roster unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.sum_change": {
+    "statement": "Updating a single roster address changes the total by exactly the change to its entry.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.backed_step": {
+    "statement": "One funded payout or withdrawal preserves the credit sum, budget and cumulative cash accounting.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.backed_history": {
+    "statement": "A funded history preserves aggregate credit, reserves and cash plus cumulative transfers for a fixed roster.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.other_recipient": {
+    "statement": "An operation cannot affect another recipient’s credit or cumulative transfers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.zero_push": {
+    "statement": "A zero payout has no effect, regardless of transfer outcome.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.no_replay": {
+    "statement": "After withdrawal, a history with no new positive request for that address cannot pay the credit again.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.mixed_batch": {
+    "statement": "A mixed example checks repeated recipients, refusal, retry and an unpayable endpoint.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.deposit_budget": {
+    "statement": "The landing deposit loop keeps cash constant and credits precisely the unused funding.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.credit_budget": {
+    "statement": "Exit or migration credits increase owed by the list sum without moving cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.fee_cash": {
+    "statement": "Crediting the taken forced fees leaves cash unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.landing_budget": {
+    "statement": "An accepted landing before pushes adds exactly the scheduled base units to aggregate credit without changing cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.push_bridge": {
+    "statement": "Applying only successful nonzero pushes to the aggregate agrees with processing the full recipient list on cash and total credit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.scheduled_cost": {
+    "statement": "The cost of processing a list of pushes is the sum of its slot amounts.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.scheduled_landing": {
+    "statement": "For a matching schedule, a solvent landing funds the pushes and produces the same cash and aggregate credit as the recipient loop.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.pushes_preserve_old_credit": {
+    "statement": "A payout loop never consumes pre-existing recipient credit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.withdrawal_bridge": {
+    "statement": "A covered recipient withdrawal agrees with the aggregate call on cash and total credit, including rollback.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.roster_landing": {
+    "statement": "A solvent landing with matching slots preserves the roster sum, residual reserve and cumulative cash accounting.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.mixed_landing": {
+    "statement": "An example checks exit, deposit excess, migration and lumped fees against both the canonical call and recipient books.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
   }
 }

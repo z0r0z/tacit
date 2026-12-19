@@ -603,6 +603,31 @@
 'Tacit.PrivateGeometry.one_more_agreement_passes' does not depend on any axioms
 'Tacit.PrivateGeometry.largest_integer_agreement_at_112' does not depend on any axioms
 'Tacit.PrivateGeometry.row_agreement_inside_query_radius' does not depend on any axioms
+'Tacit.RecipientPayouts.recipient_history' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.successful_pull' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.no_double_pull' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.failed_pull' depends on axioms: [propext]
+'Tacit.RecipientPayouts.fallback' depends on axioms: [propext]
+'Tacit.RecipientPayouts.immediate' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.absent' depends on axioms: [propext]
+'Tacit.RecipientPayouts.sum_change' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.backed_step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.backed_history' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.other_recipient' depends on axioms: [propext]
+'Tacit.RecipientPayouts.zero_push' depends on axioms: [propext]
+'Tacit.RecipientPayouts.no_replay' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.mixed_batch' does not depend on any axioms
+'Tacit.RecipientPayouts.deposit_budget' depends on axioms: [propext]
+'Tacit.RecipientPayouts.credit_budget' depends on axioms: [propext]
+'Tacit.RecipientPayouts.fee_cash' depends on axioms: [propext]
+'Tacit.RecipientPayouts.landing_budget' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.push_bridge' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.scheduled_cost' depends on axioms: [propext]
+'Tacit.RecipientPayouts.scheduled_landing' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.pushes_preserve_old_credit' depends on axioms: [propext]
+'Tacit.RecipientPayouts.withdrawal_bridge' depends on axioms: [propext, Quot.sound]
+'Tacit.RecipientPayouts.roster_landing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.RecipientPayouts.mixed_landing' does not depend on any axioms
 'Tacit.SeatsStakes.deleted_record_pays_nothing' depends on axioms: [propext]
 'Tacit.SeatsStakes.claim_pays_exactly_the_due_stakes' depends on axioms: [propext]
 'Tacit.SecurityBudget.base_centibits' does not depend on any axioms

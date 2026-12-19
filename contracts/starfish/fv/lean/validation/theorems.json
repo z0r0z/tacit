@@ -1,5 +1,5 @@
 {
-  "theorem_count": 922,
+  "theorem_count": 947,
   "custom_axioms": 0,
   "logical_axioms_used": [
     "Classical.choice",
@@ -3021,6 +3021,131 @@
       "name": "Tacit.PrivateGeometry.row_agreement_inside_query_radius",
       "file": "Tacit/PrivateGeometry.lean",
       "line": 342
+    },
+    {
+      "name": "Tacit.RecipientPayouts.recipient_history",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 50
+    },
+    {
+      "name": "Tacit.RecipientPayouts.successful_pull",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 60
+    },
+    {
+      "name": "Tacit.RecipientPayouts.no_double_pull",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 68
+    },
+    {
+      "name": "Tacit.RecipientPayouts.failed_pull",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 73
+    },
+    {
+      "name": "Tacit.RecipientPayouts.fallback",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 77
+    },
+    {
+      "name": "Tacit.RecipientPayouts.immediate",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 84
+    },
+    {
+      "name": "Tacit.RecipientPayouts.absent",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 95
+    },
+    {
+      "name": "Tacit.RecipientPayouts.sum_change",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 104
+    },
+    {
+      "name": "Tacit.RecipientPayouts.backed_step",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 131
+    },
+    {
+      "name": "Tacit.RecipientPayouts.backed_history",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 155
+    },
+    {
+      "name": "Tacit.RecipientPayouts.other_recipient",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 168
+    },
+    {
+      "name": "Tacit.RecipientPayouts.zero_push",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 173
+    },
+    {
+      "name": "Tacit.RecipientPayouts.no_replay",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 178
+    },
+    {
+      "name": "Tacit.RecipientPayouts.mixed_batch",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 202
+    },
+    {
+      "name": "Tacit.RecipientPayouts.deposit_budget",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 237
+    },
+    {
+      "name": "Tacit.RecipientPayouts.credit_budget",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 248
+    },
+    {
+      "name": "Tacit.RecipientPayouts.fee_cash",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 258
+    },
+    {
+      "name": "Tacit.RecipientPayouts.landing_budget",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 270
+    },
+    {
+      "name": "Tacit.RecipientPayouts.push_bridge",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 297
+    },
+    {
+      "name": "Tacit.RecipientPayouts.scheduled_cost",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 329
+    },
+    {
+      "name": "Tacit.RecipientPayouts.scheduled_landing",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 337
+    },
+    {
+      "name": "Tacit.RecipientPayouts.pushes_preserve_old_credit",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 355
+    },
+    {
+      "name": "Tacit.RecipientPayouts.withdrawal_bridge",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 367
+    },
+    {
+      "name": "Tacit.RecipientPayouts.roster_landing",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 380
+    },
+    {
+      "name": "Tacit.RecipientPayouts.mixed_landing",
+      "file": "Tacit/RecipientPayouts.lean",
+      "line": 396
     },
     {
       "name": "Tacit.SeatsStakes.deleted_record_pays_nothing",
