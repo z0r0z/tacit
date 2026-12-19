@@ -406,6 +406,13 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
     return out;
   }
 
+  // A known price need not identify a token. Do not let the submitter's hint stand in for
+  // an explicitly unknown payout. Jobs from older workers have no feeToken field.
+  const claimTokens = (j) => ({
+    feeToken: j.feeToken,
+    feeAsset: j.feeUsd != null && j.feeToken === null ? null : j.feeAsset || null,
+  });
+
   // A relay takes one open job to send: the one it names, or the oldest it may take. The job reads 'sending' while that
   // relay has it, and goes back on the board if no ack comes within SEND_CLAIM_TTL_MS. Same claim-nonce narrowing as
   // nextJob().
@@ -426,7 +433,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
       if (!won || won.claimNonce !== claim.nonce) continue;
       const j = claim.j;
       return { jobId: jid, type: j.type, op: j.op || null, memos: j.memos, mode: 'open', posted: !!j.posted, publicValues: j.publicValues,
-        proof: j.proof, feeAsset: j.feeAsset || null, exit: j.exit || null, feeUnits: j.feeUnits ?? null, feeUsd: j.feeUsd ?? null };
+        proof: j.proof, exit: j.exit || null, feeUnits: j.feeUnits ?? null, feeUsd: j.feeUsd ?? null, ...claimTokens(j) };
     }
     return null;
   }
@@ -553,9 +560,9 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
       const won = await storage.getJob(id);
       if (!won || won.claimNonce !== nonce) continue; // lost the race — another poller's write landed after ours
       // `mode` tells the relayer whether to submit on-chain ('settle') or just return the proof ('prove').
-      // feeUnits/feeUsd are the worker-DERIVED fee (see submitJob). They must ride along or the relay's
-      // profitability gate sees undefined and treats every job as unpaid work.
-      return { jobId: id, type: j.type, op: j.op, sealed: j.sealed || null, memos: j.memos, mode: j.mode || 'settle', feeAsset: j.feeAsset || null, exit: j.exit || null, feeUnits: j.feeUnits ?? null, feeUsd: j.feeUsd ?? null };
+      // Keep the worker's price and token together on all three private claims. A paid wrap also
+      // carries the API's verified tip flag so it does not draw on the free proof allowance.
+      return { jobId: id, type: j.type, op: j.op, sealed: j.sealed || null, memos: j.memos, mode: j.mode || 'settle', ...(j.paid === true ? { paid: true } : {}), exit: j.exit || null, feeUnits: j.feeUnits ?? null, feeUsd: j.feeUsd ?? null, ...claimTokens(j) };
     }
     return null;
   }
@@ -618,7 +625,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
     for (const { id, j, nonce } of claimed) {
       const won = await storage.getJob(id);
       if (!won || won.claimNonce !== nonce) continue; // lost the race for this one — leave it for the next round
-      picked.push({ jobId: id, type: j.type, op: j.op, memos: j.memos, mode: 'settle', feeAsset: j.feeAsset || null, exit: j.exit || null, feeUnits: j.feeUnits ?? null, feeUsd: j.feeUsd ?? null });
+      picked.push({ jobId: id, type: j.type, op: j.op, memos: j.memos, mode: 'settle', exit: j.exit || null, feeUnits: j.feeUnits ?? null, feeUsd: j.feeUsd ?? null, ...claimTokens(j) });
     }
     return picked;
   }

@@ -5,8 +5,8 @@ import '/relay-route.js?cb=adb55cbb';
 // its Etherscan form).
 import {
   SEL, TOPIC, MAX_RECIPIENTS, encDistribute, encSetShares, encDeployArgs, deployData, decodeShares, decodeAddress,
-  payouts, percent, fmtEth, sharesProblem, isAddress, safeBatch,
-} from '/splitter/abi.js?cb=44661448';
+  payouts, percent, fmtEth, buybackShare, sharesProblem, isAddress, safeBatch,
+} from '/splitter/abi.js?cb=1e9e23d8';
 import { SPLITTER_INITCODE } from '/splitter/bytecode.js?cb=6e21588e';
 import { bodyType } from '../rpc-body.js';
 import { addrView, addrFlat } from '../address-view.js';
@@ -345,15 +345,15 @@ function paintRelay() {
       row('Deployer wallet', `${ethFmt(w.relay.eth)} ETH`),
       row('PROVE held there', w.relay.prove == null ? '–' : `${ethFmt(w.relay.prove)} PROVE`)),
     h('div', { class: 'rows' },
-      row('Buyback share of fee income', cfg.buybackBps ? `${cfg.buybackBps / 100}%` : 'off'),
+      row('Buyback share', buybackShare(cfg.buybackBps)),
       row('Settle wallet keeps before paying it', cfg.buybackKeepEth != null ? `${ethFmt(cfg.buybackKeepEth)} ETH` : '–'),
       row('Carried to the next pass', l ? `${ethFmt(l.owedEth)} ETH` : '–'),
-      row('Splitter sent on by the relay', cfg.splitter ? `${wk ? wk.splitterSends : 0} ${wk && wk.splitterSends === 1 ? 'time' : 'times'} this week` : 'not set (SPLITTER_ADDR)')),
+      row('Splitter transfers in the last 7 days (UTC)', !l?.cfg ? 'Unavailable' : cfg.splitter ? (wk?.days ? wk.splitterSends : '–') : 'not set')),
     j.sponsorship ? h('div', { class: 'rows' },
       row('Sponsored settles today', `${j.sponsorship.total.used} of ${j.sponsorship.total.cap}`),
       j.sponsorship.cheapGas ? row('  Allowances open while network fees are low', j.sponsorship.cheapGas.on ? `on (network fee ${j.sponsorship.cheapGas.gwei} gwei, under ${j.sponsorship.cheapGas.limit}): bridge, cBTC and cUSD ops have no daily limit, the rest ${j.sponsorship.cheapGas.mult}×`
         : j.sponsorship.cheapGas.limit ? `off (network fee ${j.sponsorship.cheapGas.gwei ?? 'unread'} gwei; opens under ${j.sponsorship.cheapGas.limit})` : 'off (FREE_RELAY_CHEAP_GWEI is 0)') : null,
-      Object.entries({ bridge: 'bridge mints', onboard: 'cBTC mints', cusd: 'cUSD loans, repayments, top-ups', farm: 'farm harvests and unbonds', wrap: 'wraps with no tip', other: 'other' }).map(([k, label]) => { const c = j.sponsorship.classes[k]; return row(`  ${label}`, c.cap == null ? `${c.used}, no limit` : `${c.used} of ${c.cap}${c.used >= c.cap ? ' (used up)' : ''}`); })) : null,
+      Object.entries({ bridge: 'bridge mints', onboard: 'cBTC mints', cusd: 'cUSD loans, repayments, top-ups', farm: 'farming and bonds', wrap: 'wraps with no tip', send: 'private sends', fast: 'atomic swaps', other: 'other' }).map(([k, label]) => { const c = j.sponsorship.classes[k]; if (!c) return null; return row(`  ${label}`, c.cap == null ? `${c.used}, no limit` : `${c.used} of ${c.cap}${c.used >= c.cap ? ' (used up)' : ''}`); })) : null,
     h('p', { class: 'note' }, l && l.stale ? 'These figures are as of the relay’s last report.' : 'The buyback and splitter settings are on the settle service (BUYBACK_INCOME_BPS, BUYBACK_KEEP_WEI, BUYBACK_MIN_SEND_WEI, SPLITTER_ADDR, SPLITTER_MIN_WEI) and take effect on its next pass; the sponsored-settle limits are on the API (FREE_RELAY_DAILY_CAP, FREE_RELAY_CAP_ONBOARD, _FARM, _WRAP, _OTHER).'));
 }
 async function loadRelay() {

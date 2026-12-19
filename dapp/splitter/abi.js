@@ -92,6 +92,11 @@ export function percent(weight, i) {
   return frac === 0n ? String(whole) : `${whole}.${String(frac).padStart(2, '0').replace(/0$/, '')}`;
 }
 
+export function buybackShare(bps) {
+  if (bps == null) return 'Unavailable';
+  return bps === 0 ? 'Off' : `${bps / 100}% of eligible fees`;
+}
+
 // ETH from wei, trimmed: "0.00021", "1.5", "0".
 export function fmtEth(wei, dp = 6) {
   const v = BigInt(wei), base = 10n ** 18n, whole = v / base, frac = (v % base).toString().padStart(18, '0').slice(0, dp).replace(/0+$/, '');

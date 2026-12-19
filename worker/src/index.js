@@ -3598,7 +3598,11 @@ const FEE_TOKEN_BY_TICKER = {
   cUSDC: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', cUSDT: '0xdAC17F958D2ee523a2206206994597C13D831ec7', cwstETH: '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0',
 };
 function feeTokenOf(p) {
-  const t = p && p.row && p.row.ticker;
+  // Valuation and payout are distinct. The farm pays wrapped TAC even when priced like TAC.
+  const { assets = [], farm } = _CONFIDENTIAL_DEPLOYMENTS.mainnet;
+  const id = p.row?.assetId?.toLowerCase() || p.assetId;
+  if (id && id === farm?.rewardAsset?.toLowerCase()) return farm.rewardToken || null;
+  const t = p.row?.ticker ?? assets.find((a) => a.assetId && a.assetId.toLowerCase() === id)?.ticker;
   return (t && FEE_TOKEN_BY_TICKER[t]) || null;
 }
 function buildFeePricer(env) {
