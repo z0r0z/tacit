@@ -9,7 +9,7 @@
 // unlocks evenly over unlockDays days from the day after it lands, so while every deposit is younger than that this is the day's unlock for all deposits that have begun
 // to unlock, and a day or two high or low for the newest. The share-out below is the bucket's own (lib/points-sfbucket.js readRows and allocateSfDay), run on those
 // estimated rows. Nothing is sent anywhere and no key is needed: it reads one public page.
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { readRows, allocateSfDay } from '../worker-relay/src/lib/points-sfbucket.js';
 
 const args = process.argv.slice(2);
@@ -25,7 +25,9 @@ if (!Array.isArray(snap.accounts)) throw new Error(`no accounts in the answer: $
 const { terms, totals } = snap, unlockDays = terms.unlockDays;
 const bonusNow = terms.boost.now, pointsPerEth = terms.pointsPerEth;
 
-console.log(`Starfish ledger, read ${new Date().toISOString()}: through UTC day ${snap.day}, ${totals.addresses} addresses, ${totals.deposits} deposits, ${totals.eth} ETH deposited, ${terms.boost.counted} ETH counted`);
+// the answer carries no clock of its own: a fetch is stamped with now, a saved file with the time it was saved
+const when = file ? `file saved ${statSync(file).mtime.toISOString()}` : `fetched ${new Date().toISOString()}`;
+console.log(`Starfish ledger, ${when}, scanned to block ${snap.scannedToBlock}: through UTC day ${snap.day}, ${totals.addresses} addresses, ${totals.deposits} deposits, ${totals.eth} ETH deposited, ${terms.boost.counted} ETH counted`);
 console.log(`terms: ${pointsPerEth} points per ETH, bonus now x${bonusNow}, unlock over ${unlockDays} days from the day after a deposit lands`);
 
 // one day's rows, estimated
