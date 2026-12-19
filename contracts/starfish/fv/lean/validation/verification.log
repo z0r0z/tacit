@@ -1,4 +1,4 @@
-Verification started: 2026-12-18T22:58:54.500701+00:00
+Verification started: 2026-12-19T17:46:21.162627+00:00
 
 RUN: ~/.elan/bin/lake --version
 Lake version 5.0.0-6caaee8 (Lean version 4.19.0)
@@ -12,56 +12,70 @@ RUN: ~/.elan/bin/lake clean
 EXIT: 0
 
 RUN: ~/.elan/bin/lake build
-✔ [2/43] Built Tacit.ApplicationHash
-✔ [3/43] Built Tacit.Settlement
-✔ [4/43] Built Tacit.SpendShape
-✔ [5/43] Built Tacit.HouseTransfer
-✔ [6/43] Built Tacit.Block
-✔ [7/43] Built Tacit.Memo
-✔ [8/43] Built Tacit.SecurityBudget
-✔ [9/43] Built Tacit.LandAdmission
-✔ [10/43] Built Tacit.SettlementLiveness
-✔ [11/43] Built Tacit.Obligations
-✔ [12/43] Built Tacit.SeatsStakes
-✔ [13/43] Built Tacit.Statement
-✔ [14/43] Built Tacit.Conformance
-✔ [15/43] Built Tacit.NullifierTree
-✔ [16/43] Built Tacit.ByteCodec
-✔ [17/43] Built Tacit.Pricing
-✔ [18/43] Built Tacit.Contract
-✔ [19/43] Built Tacit.MerkleRefinement
-✔ [20/43] Built Tacit.AuthenticatedOpening
-✔ [21/43] Built Tacit.BuilderCache
-✔ [22/43] Built Tacit.ContractRefinement
-✔ [23/43] Built Tacit.DKT26
-✔ [24/43] Built Tacit.BlockRefinement
-✔ [25/43] Built Tacit.SpendByteCodec
-✔ [26/43] Built Tacit.SpendByteParser
-✔ [27/43] Built Tacit.BlockControlFlow
-✔ [28/43] Built Tacit.CurveCertificates
-✔ [29/43] Built Tacit.CurrencySolvency
-✔ [30/43] Built Tacit.CurrentParameters
-✔ [31/43] Built Tacit.StripeBounds
-✔ [32/43] Built Tacit.SecurityComposition
-✔ [33/43] Built Tacit.PrivateGeometry
-✔ [34/43] Built Tacit.EntryPoints
-✔ [35/43] Built Tacit.ForcedQueue
-✔ [36/43] Built Tacit.ContractDelta
-✔ [37/43] Built Tacit.SpendSecurity
-✔ [38/43] Built Tacit.KoalaBear
-✔ [39/43] Built Tacit.Spend
-✔ [40/43] Built Tacit.SpendAir
-✔ [41/43] Built Tacit.SpendEncoding
-✔ [42/43] Built Tacit
+✔ [2/53] Built Tacit.ApplicationHash
+✔ [3/53] Built Tacit.Settlement
+✔ [4/53] Built Tacit.SpendShape
+✔ [5/53] Built Tacit.HouseTransfer
+✔ [6/53] Built Tacit.Block
+✔ [7/53] Built Tacit.Memo
+✔ [8/53] Built Tacit.SeatsTable
+✔ [9/53] Built Tacit.SettlementLiveness
+✔ [10/53] Built Tacit.Obligations
+✔ [11/53] Built Tacit.SeatsStakes
+✔ [12/53] Built Tacit.LandAdmission
+✔ [13/53] Built Tacit.SecurityBudget
+✔ [14/53] Built Tacit.Statement
+✔ [15/53] Built Tacit.Conformance
+✔ [16/53] Built Tacit.NullifierTree
+✔ [17/53] Built Tacit.Pricing
+✔ [18/53] Built Tacit.SeatsElection
+✔ [19/53] Built Tacit.SeatsTerms
+✔ [20/53] Built Tacit.ByteCodec
+✔ [21/53] Built Tacit.MerkleRefinement
+✔ [22/53] Built Tacit.Contract
+✔ [23/53] Built Tacit.BlockWords
+✔ [24/53] Built Tacit.AuthenticatedOpening
+✔ [25/53] Built Tacit.SeatsContract
+✔ [26/53] Built Tacit.BuilderCache
+✔ [27/53] Built Tacit.BlockReader
+✔ [28/53] Built Tacit.BlockRecords
+✔ [29/53] Built Tacit.BlockRefinement
+✔ [30/53] Built Tacit.ContractRefinement
+✔ [31/53] Built Tacit.DKT26
+✔ [32/53] Built Tacit.BlockControlFlow
+✔ [33/53] Built Tacit.SpendByteCodec
+✔ [34/53] Built Tacit.SpendByteParser
+✔ [35/53] Built Tacit.CurveCertificates
+✔ [36/53] Built Tacit.CurrencySolvency
+✔ [37/53] Built Tacit.CurrentParameters
+✔ [38/53] Built Tacit.StripeBounds
+✔ [39/53] Built Tacit.SecurityComposition
+✔ [40/53] Built Tacit.PrivateGeometry
+✔ [41/53] Built Tacit.EntryPoints
+✔ [42/53] Built Tacit.ForcedQueue
+✔ [43/53] Built Tacit.ContractDelta
+✔ [44/53] Built Tacit.VerifierDrop
+✔ [45/53] Built Tacit.GovernanceCaps
+⚠ [46/53] Built Tacit.GovernanceHelpers
+warning: ././././Tacit/GovernanceHelpers.lean:287:5: unused variable `tacDai`
+note: this linter can be disabled with `set_option linter.unusedVariables false`
+warning: ././././Tacit/GovernanceHelpers.lean:287:26: unused variable `tacWsteth`
+note: this linter can be disabled with `set_option linter.unusedVariables false`
+✔ [47/53] Built Tacit.SpendSecurity
+✔ [48/53] Built Tacit.KoalaBear
+✔ [49/53] Built Tacit.Spend
+✔ [50/53] Built Tacit.SpendAir
+✔ [51/53] Built Tacit.SpendEncoding
+✔ [52/53] Built Tacit
 Build completed successfully.
 EXIT: 0
 
 RUN: /opt/homebrew/opt/python@3.12/bin/python3.12 scripts/audit_axioms.py
-PASS: 922 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
+PASS: 1263 theorem declarations; no custom axioms or proof holes; logical axioms: ['Classical.choice', 'Quot.sound', 'propext']
 EXIT: 0
 
 RUN: /opt/homebrew/opt/python@3.12/bin/python3.12 scripts/check_documentation.py
-PASS: 922 theorems have matching README statements and source links.
+PASS: 1263 theorems have matching README statements and source links.
 EXIT: 0
 
 RUN: /opt/homebrew/opt/python@3.12/bin/python3.12 scripts/differential.py
@@ -273,7 +287,7 @@ EXIT: 0
 RUN: /opt/homebrew/opt/python@3.12/bin/python3.12 scripts/deposit_effects_differential.py
 Build completed successfully.
 warning: fields `nullifiers` and `asset` are never read
-   --> <tmp>/tacit-deposit-effects-k6915zdk/reference.rs:108:5
+   --> <tmp>/tacit-deposit-effects-mda8r3c9/reference.rs:108:5
     |
 101 | struct Effects {
     |        ------- fields in this struct
@@ -890,6 +904,8 @@ RUN: /opt/homebrew/opt/python@3.12/bin/python3.12 scripts/private_geometry.py
 EXIT: 0
 
 RUN: /opt/homebrew/opt/python@3.12/bin/python3.12 scripts/codec_differential.py
+ Downloading crates ...
+  Downloaded cpufeatures v0.3.1
 PASS: 133084 codec comparisons; {'u32': 66370, 'u64': 66370, 'monty': 320, 'shape': 24}; 2650964 full-payload bytes; no mismatches.
 EXIT: 0
 
