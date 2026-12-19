@@ -99,9 +99,10 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
   const txs = new Map();
   // (`quick`: two explorers that agree it is not there end the look, for a check whose miss costs nothing, such as whether a transaction about to be sent is out
   // already: a repeat send is refused as known. A read whose answer decides anything asks every explorer)
-  async function fetchTx(txid, { quick = false } = {}) {
+  async function fetchTx(txid, { quick = false, needFee = false } = {}) {
     need(txid);
-    if (txs.has(txid)) return txs.get(txid);
+    const cached = txs.get(txid);
+    if (cached && (!needFee || (Number.isSafeInteger(cached.fee) && cached.fee >= 0))) return cached;
     const tx = await orNull(async () => JSON.parse(await req(`/tx/${txid}`, undefined, quick)));
     if (tx && tx.status && tx.status.confirmed) { txs.set(txid, tx); if (txs.size > 400) txs.delete(txs.keys().next().value); }
     return tx;

@@ -79,8 +79,10 @@ export function makeAutomation({ cfg, kv, rate, fwd, rev = null, fwdQuote, revQu
     for (const [list, tag, ends] of [[await fwd.list(), 'f:', ['done']], [rev ? await rev.list() : [], 'r:', ['done']]]) {
       for (const rec of list) {
         const c = st.counted[tag + rec.id];
-        if (c && ends.includes(rec.phase)) {
+        if (ends.includes(rec.phase)) {
           const quote = rec.quoteId ? await (tag === 'f:' ? fwdQuote(rec.quoteId) : revQuote(rec.quoteId)).catch(() => null) : null;
+          // A confirmed swap can have its full volume before the Bitcoin fee is available.
+          if (rec.quoteId && c !== 'before' && (big(quote?.btcValue) <= 0n || big(quote?.evmAmount) <= 0n)) continue;
           const eth = quote && quote.evmAmount != null ? quote.evmAmount : tag === 'f:' && rec.offer && rec.offer.evm ? rec.offer.evm.amount : null;
           if (addVolume(st, { id: tag + rec.id, dir: tag === 'f:' ? 'fwd' : 'rev', sats: quote && quote.btcValue != null ? quote.btcValue : rec.amount, eth,
             quotedBtc: !!(quote && quote.btcValue != null), quotedEth: !!(quote && quote.evmAmount != null), at: Number(rec.created), secs: Number(rec.updated) - Number(rec.created) })) vol++;

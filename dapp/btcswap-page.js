@@ -8,7 +8,7 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=655c267b';
 import { makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
 import { esploraBtcRoute } from '/esplora-route.js';
 import { makeBtcSwapHolder, holderDone } from '/btcswap-holder.js?cb=ec8dc7eb';

@@ -30,6 +30,7 @@ export function emptyStats(now) {
 export function feeOverMarket(q, dir) {
   if (!q || !q.mkt || !(big(q.mkt.num) > 0n) || !(big(q.mkt.den) > 0n)) return null;
   const num = big(q.mkt.num), den = big(q.mkt.den), btc = big(q.btcValue), eth = big(q.evmAmount);
+  if (btc <= 0n || eth <= 0n) return null;
   if (dir === 'fwd') return { sats: btc - (eth * den + num - 1n) / num };      // the sats taken, less what the ETH paid is worth (rounded up: never overstated)
   return { eth: eth - (btc * num + den - 1n) / den };                          // the ETH taken, less what the sats paid are worth
 }
@@ -97,6 +98,15 @@ export function sampleCapacity(st, c, now) {
   return st;
 }
 
+// A spend and its replacements pay one fee. txFee returns null until confirmed.
+async function confirmedFee(txFee, ids) {
+  for (const id of new Set(ids.filter(Boolean))) {
+    const fee = await txFee(id);
+    if (Number.isSafeInteger(fee) && fee >= 0) return { id, sats: BigInt(fee) };
+  }
+  throw new Error('Bitcoin fee unavailable');
+}
+
 // What a finished forward record and its quote come to, with the Bitcoin fees read by txid (`txFee(txid)` -> sats or null) and the relay fee estimated (`relayFee()`)
 export async function forwardEntry(rec, q, { txFee, relayFee }) {
   if (!FWD_END.has(rec.phase)) return null;
@@ -104,8 +114,9 @@ export async function forwardEntry(rec, q, { txFee, relayFee }) {
   const amount = big(rec.offer && rec.offer.evm && rec.offer.evm.amount);
   if (rec.phase === 'done') {
     const f = feeOverMarket(q, 'fwd');
-    if (f) e.feeSats = f.sats > 0n ? f.sats : 0n;
-    for (const t of [...new Set([rec.takenBy, rec.take && rec.take.txid, ...(rec.takes || [])].filter(Boolean))]) { const fee = await txFee(t); if (fee != null) { e.costSats += big(fee); break; } }
+    if (!f) throw new Error('market quote unavailable');
+    e.feeSats = f.sats > 0n ? f.sats : 0n;
+    e.costSats = (await confirmedFee(txFee, [rec.takenBy, rec.take?.txid, ...(rec.takes || [])])).sats;
     if (rec.prepared) e.costEth += big(await relayFee());
   } else if (rec.phase === 'refunded') {
     if (rec.lock) e.costEth += big(await relayFee());          // the lock came back, less the relay's fee for the refund
@@ -117,9 +128,22 @@ export async function reverseEntry(rec, q, { txFee }) {
   if (!REV_END.has(rec.phase)) return null;
   const paid = rec.phase === 'done' || (rec.phase === 'counter-took' && rec.claimedAt);
   const e = { id: 'r:' + rec.id, dir: 'rev', end: paid ? 'done' : rec.phase === 'refunded' ? 'refunded' : 'lost', feeSats: 0n, feeEth: 0n, costSats: 0n, costEth: 0n, lossSats: 0n, lossEth: 0n };
-  for (const t of [rec.lock && rec.lock.commitTxid, rec.lock && rec.lock.txid, rec.refund && rec.refund.txid, rec.takeRefund && rec.takeRefund.txid].filter(Boolean)) { const fee = await txFee(t); if (fee != null) e.costSats += big(fee); }
-  if (paid) { const f = feeOverMarket(q, 'rev'); if (f) e.feeEth = f.eth > 0n ? f.eth : 0n; }
-  else if (e.end === 'lost') e.lossSats = big(rec.amount);
+  if (!rec.lock?.txid) throw new Error('Bitcoin lock unavailable');
+  const costs = new Set([rec.lock.commitTxid, rec.lock.txid, rec.takeRefund?.txid].filter(Boolean));
+  if (rec.phase === 'refunded') {
+    // takenBy identifies the actual spend. On a counterparty take it is not our fee.
+    const ids = rec.takenBy ? [rec.takenBy] : [rec.refund?.txid, ...(rec.refunds || [])];
+    const refund = await confirmedFee(txFee, ids);
+    if (rec.refund?.txid === refund.id && rec.refund.commitTxid) costs.add(rec.refund.commitTxid);
+    costs.delete(refund.id);
+    e.costSats += refund.sats;
+  }
+  for (const id of costs) e.costSats += (await confirmedFee(txFee, [id])).sats;
+  if (paid) {
+    const f = feeOverMarket(q, 'rev');
+    if (!f) throw new Error('market quote unavailable');
+    e.feeEth = f.eth > 0n ? f.eth : 0n;
+  } else if (e.end === 'lost') e.lossSats = big(rec.amount);
   return e;
 }
 

@@ -218,6 +218,45 @@ test('a finished record into an entry: the confirmed take\'s fee, the relay\'s c
   const robbed = await reverseEntry({ id: 'i', phase: 'counter-took', amount: '1000000', lock: { txid: T('l') } }, rq, io); assert.equal(robbed.lossSats, 1000000n);
 });
 
+test('a refund pays for the confirmed spend, even if a later replacement never lands', async () => {
+  const lock = { txid: T('a') }, refund = { txid: T('c') }, refunds = [T('b'), T('c')];
+  for (const winner of refunds) for (const takenBy of [winner, undefined]) {
+    const kv = kvMem(), rows = [];
+    let confirmed = false;
+    const start = () => makeAutomation({
+      kv, cfg: autoCfg(), fwd: store([]), rev: store(rows), rate: () => ({ num: 32n, den: 1n }),
+      ethFree: async () => 0n, btcSats: async () => 0n,
+      txFee: async (id) => id === lock.txid ? 700 : id === winner && confirmed ? 300 : null,
+    });
+    const first = start();
+    await first.tick();
+    rows.push({ id: 'r', phase: 'refunded', lock, refund, refunds, takenBy });
+    await first.tick();
+    assert.equal(first.info().stats.swaps, 0);
+    confirmed = true;
+    const next = start();
+    await next.tick(); await next.tick();
+    assert.equal(next.info().stats.networkCostSats, '1000');
+    assert.equal(next.info().stats.refunds, 1);
+  }
+});
+
+test('a competing spend is not our refund, and a distinct return of the take has its own cost', async () => {
+  const rec = { id: 'r', lock: { txid: T('a') }, refund: { txid: T('c') }, takenBy: T('b') };
+  for (const fee of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(reverseEntry({ ...rec, phase: 'counter-took' }, null, { txFee: async () => fee }), /fee unavailable/);
+  }
+  const io = { txFee: async id => ({ [T('a')]: 700, [T('b')]: 300, [T('d')]: 100 })[id] ?? null };
+  assert.equal((await reverseEntry({ ...rec, phase: 'counter-took' }, null, io)).costSats, 700n);
+  const refunded = { ...rec, phase: 'refunded', takeRefund: { txid: T('d') } };
+  assert.equal((await reverseEntry(refunded, null, io)).costSats, 1100n);
+  const pair = { ...refunded, refund: { commitTxid: T('d'), txid: T('b') } };
+  assert.equal((await reverseEntry({ ...pair, takeRefund: null }, null, io)).costSats, 1100n);
+  assert.equal((await reverseEntry(pair, null, io)).costSats, 1100n);
+  await assert.rejects(reverseEntry({ ...refunded, takenBy: T('e'), refunds: [T('b')] }, null, io), /fee unavailable/);
+  await assert.rejects(reverseEntry({ ...refunded, takenBy: null, refund: null }, null, io), /fee unavailable/);
+});
+
 // ── the lean ──
 test('the lean: nothing in the dead band, toward the side running low, at most maxBps, and never past the guard with the fee at the minimum', () => {
   const c = skewConfig({}, {});
@@ -294,6 +333,49 @@ test('the TAC bought: the provider\'s share of each buy, pro rata to its part of
 // ── the whole look ──
 const kvMem = () => { const m = new Map(); return { get: async (id) => (m.has(id) ? JSON.parse(m.get(id)) : null), put: async (r) => { m.set(r.id, JSON.stringify(r)); }, m }; };
 const autoCfg = (env = {}) => ({ recycle: recycleConfig({}, env), skew: skewConfig({}, env), notes: notesConfig({}, env), buyback: buybackConfig({}, env), target: targetConfig({}, env) });
+test('late quotes and fees use the rate and liquidity at booking, even after a restart', async () => {
+  for (const forward of [true, false]) for (const gap of ['quote', 'amount', 'reference', 'cost']) for (const atTarget of [true, false]) {
+    const kv = kvMem(), rows = [];
+    let ready = false;
+    const rate = { num: 32n, den: 1n };
+    const quote = async () => {
+      if (!ready && gap === 'quote') throw new Error('temporarily unavailable');
+      if (!ready && gap === 'amount') return { mkt: rate, btcValue: '1000000' };
+      return { btcValue: '1000000', evmAmount: forward ? '31968000' : '32032000', mkt: rate };
+    };
+    const start = () => makeAutomation({
+      kv, cfg: autoCfg({ FB_LP_BUYBACK: 'on' }), fwd: store(forward ? rows : []), rev: store(forward ? [] : rows),
+      fwdQuote: quote, revQuote: quote, rate: () => ready ? { num: 31n, den: 1n } : rate,
+      ethFree: async () => ready === atTarget ? 1200000000n : 0n, btcSats: async () => 40000000n, feeAtMin: { fwd: 80, rev: 80 },
+      txFee: async (id) => id === T('x') || (id === T('t') && !ready && gap === 'cost') ? null : id === T('c') ? 0 : 700,
+    });
+    let a = start();
+    await a.tick();
+    rows.push({ id: 'one', phase: 'done', quoteId: 'q', amount: '17',
+      ...(forward ? { takes: [T('x'), T('t')] } : { lock: { commitTxid: T('c'), txid: T('t') } }) });
+    const original = rows[0];
+    if (gap === 'reference') rows[0] = { ...original, takes: [], lock: null };
+    await a.tick();
+    assert.equal(a.info().stats.swaps, 0);
+    assert.equal(a.info().stats.netEth, '0');
+    assert.equal(a.info().stats.volumeSwaps, gap === 'cost' || gap === 'reference' ? 1 : 0);
+    assert.equal(a.info().buyback.owedEth, '0');
+    rows[0] = original;
+    ready = true;
+    a = start();
+    await a.tick(); await a.tick();
+    const s = a.info().stats;
+    assert.equal(s.swaps, 1); assert.equal(s.volumeSwaps, 1);
+    assert.equal(s.volumeSats, '1000000'); assert.equal(s.volumeEth, forward ? '31968000' : '32032000');
+    assert.equal(s.networkCostSats, '700');
+    // The quote fixes the spread. At booking, 31 units per sat gives (1,000 - 700) * 31 or 32,000 - 700 * 31.
+    const net = forward ? '9300' : '10300';
+    assert.equal(s.netEth, net);
+    assert.equal(s.owedEth, atTarget ? net : '0');
+    assert.equal(s.reinvestedEth, atTarget ? '0' : net);
+  }
+});
+
 test('a look: swaps that ended before it began are not counted; then each new one is, the lean follows what is held, and /info carries it all', async () => {
   const fwd = [{ id: 'old', phase: 'done', quoteId: 'q0', amount: '17', takes: [], offer: { evm: { amount: '29000' } } }];
   const rev = [];

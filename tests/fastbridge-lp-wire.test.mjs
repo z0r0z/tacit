@@ -37,6 +37,32 @@ function deps(env) {
   };
 }
 
+test('upkeep asks again for a missing fee on a cached confirmed transaction', async () => {
+  const { makeNodeBtcChain } = await import('../fastbridge-lp/lib/btc-chain.mjs');
+  const { args } = deps({});
+  const txid = 'ab'.repeat(32), rows = [];
+  let reads = 0;
+  const btc = makeNodeBtcChain({
+    bases: ['https://one.test'], prims: { wallet: { ...args.prims.wallet, address: () => args.btc.address } },
+    fetchImpl: async () => new Response(JSON.stringify({ txid, status: { confirmed: true }, fee: ++reads === 1 ? undefined : 0 })),
+  });
+  args.btc.fetchTx = btc.fetchTx;
+  args.swapStore = { list: async () => rows };
+  args.quoteStore = { get: async () => ({ btcValue: '1000', evmAmount: '900', mkt: { num: 1, den: 1 } }) };
+  const { auto } = await wireAutomation(args);
+  await auto.tick();
+  rows.push({ id: 'one', phase: 'done', quoteId: 'q', takenBy: txid });
+  await auto.tick();
+  assert.equal(auto.info().stats.swaps, 0);
+  await btc.fetchTx(txid);
+  assert.equal(reads, 1, 'ordinary reads reuse the confirmed transaction');
+  await auto.tick();
+  assert.equal(auto.info().stats.netEth, '100');
+  await auto.tick();
+  assert.equal(auto.info().stats.swaps, 1);
+  assert.equal(reads, 2);
+});
+
 for (const [label, env] of [
   ['the rebalancing in a dry run with the fresh addresses and the auto-shield on', { FB_LP_REBALANCE: 'dry', FB_LP_REBALANCE_FRESH: 'on', FB_LP_AUTO_SHIELD: 'on' }],
   ['the rebalancing on without the auto-shield (the fresh shield is then not offered)', { FB_LP_REBALANCE: 'on', FB_LP_REBALANCE_FRESH: 'on' }],

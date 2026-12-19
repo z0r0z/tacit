@@ -14,7 +14,7 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=48dbdc90';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=655c267b';
 import { esploraBtcRoute, esploraRead } from '/esplora-route.js';   // (a transaction, an output or the address is read, and a transaction sent, through the private route: never to an explorer in the open)
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=d59ad786';
