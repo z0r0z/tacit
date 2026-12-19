@@ -20,11 +20,12 @@ const { window } = new JSDOM('<form id="sfc-form"><button id="sfc-go"></button><
 const $ = id => window.document.getElementById(id);
 const S = { root: {}, tab: 'deposit', fee: { assets } };
 let amount, calls = 0, cap = null;
+const V2_CONTRACTS = { swapZap: true };
 const { paint, depositEstimate } = runInNewContext(
   part('function depositEstimate(', '// TAC from Tacit V1') +
   'function paint() { const t = S.tab, b = null;\n' + part("const go = $('sfc-go')", "const bal = $('sfc-bal')") + '}\n' +
   part("$('sfc-form').addEventListener('submit'", "window.addEventListener('tacit:evm-accounts'") +
-  ';({ paint, depositEstimate })', {
+  ';({ paint, depositEstimate })', { V2_CONTRACTS,
     $, S, VIRTUAL, feeShown, formatValue, capStop: () => cap, go: () => calls++,
     typed: () => amount, zapping: () => S.yield, swapping: () => S.swap,
     landing: () => S.yield ? V2_ASSETS[3] : S.asset,
@@ -64,8 +65,29 @@ for (const f of assets) {
   check(hi, false);
   if (f.asset === 4) {
     S.asset = V2_ASSETS[0]; S.yield = true; S.rate = 2n * 10n ** 18n;
-    check(2n * hi - 1n, true);
-    check(2n * hi, false);
+    // Compare the card with the wallet sizing loop using real WASM terms.
+    const tip = BigInt(f.tip);
+    function stakeValue(gross) {
+      const want = gross - tip;
+      if (want <= 0n) return 0n;
+      if (!V2_CONTRACTS.swapZap) return value(want);
+      let funded = want + terms.paidOut(fee);
+      for (let k = 0; k < 8 && value(funded) < want; k++) funded += want - value(funded) + 1n;
+      return value(funded);
+    }
+    for (const swapZap of [false, true]) {
+      V2_CONTRACTS.swapZap = swapZap;
+      for (let n = tip; n <= tip + 128n; n++) {
+        assert.equal(depositEstimate(n, f, true), stakeValue(n));
+      }
+      const first = swapZap ? 16985n : hi + tip;
+      assert.equal(stakeValue(first - 1n), 0n);
+      assert.ok(stakeValue(first) > 0n);
+      check(2n * first - 1n, true);
+      check(2n * first, false);
+      check(2n * 17039n, !swapZap);
+      assert.equal(depositEstimate(400000000n, f, true), stakeValue(400000000n));
+    }
     check(1n, true); // less than one wstETH unit after conversion
     assert.equal($('sfc-go').textContent, 'Increase deposit amount');
     S.fee = { assets: [{ asset: 4, tip: '100' }] };

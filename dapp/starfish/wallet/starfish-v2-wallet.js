@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=e4d25326';
+} from '/starfish/wallet/starfish-v2.js?cb=b49bc17f';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -306,7 +306,7 @@ async function daiDeposit(built, token, who, c, options) {
 function chainDepositData(asset, spent, refund) { return staticCall(SEL.deposit, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
 function ethWstethData(asset, spent, refund) { return staticCall(SEL.ethWst, [assetWord(asset), word(spent.depositShares()), word(spent.depositAmount()), wordBytes(hex(spent.body())), addr(refund)]); }
 // DAI or wstETH paid for in ETH (TacitV2SwapZap): zQuoter builds the exact-output swap, with the zap as its recipient, and names the most ETH it can cost.
-const SWAP_SEL = Object.freeze({ quote: 'e7798987', deposit: 'e6d51f19' }), SWAP_SLIPPAGE_BPS = 100n, SWAP_AGREE_BPS = 200n;
+const SWAP_SEL = Object.freeze({ quote: 'e7798987', deposit: 'e6d51f19' }), SWAP_SLIPPAGE_BPS = 30n, SWAP_AGREE_BPS = 200n;
 // What is confirmed leaves the price this much room to rise while the proof is made.
 const swapCeiling = (max) => max * 10_100n / 10_000n;
 const isSwapKind = (asset, kind) => kind === 'eth-swap' && (Number(asset) === 3 || Number(asset) === 4 || (Number(asset) === 2 && !!configuredContracts().swapZapTac));
@@ -350,12 +350,15 @@ function swapVenue(route) {
   const r = route.toLowerCase(), sel = r.slice(0, 8), shape = SWAP_ROUTES[sel];
   if (!shape || r.length !== 8 + shape[0] * 64) return null;
   // on V2 the deadline word also picks the pool: all ones is Sushi
-  return r.slice(0, 8 + shape[1] * 64) + (sel === '6e0a4f98' && /^f+$/.test(r.slice(-64)) ? ':sushi' : '');
+  // on V2 and zAMM the deadline word also picks the pool: all ones is Sushi on V2 and the first zAMM on zAMM
+  return r.slice(0, 8 + shape[1] * 64) + (/^f+$/.test(r.slice(-64)) ? (sel === '6e0a4f98' ? ':sushi' : sel === '9d5b5af8' ? ':zamm0' : '') : '');
 }
 async function swapQuote(info, asset, units, deadline) {
   const c = configuredContracts(), token = tokenFor(info, asset);
   if (!/^0x[0-9a-f]{40}$/i.test(String(swapZapFor(c, asset) || '')) || !token) throw said('Paying with ETH is not available. Nothing was sent.');
   if (Number(asset) === 2) {
+    // once TAC has switched, the zap still prices the old TAC, which the chain no longer takes
+    if (tacSwitched(info)) throw said('Paying with ETH is not available for TAC since TAC switched. Nothing was sent. Pay with TAC.');
     const q = await tacQuote(c.swapZapTac, units);
     if (!q) throw said('There is no ETH price for this much TAC that two Ethereum nodes agree on right now. Nothing was sent. Try again, try another amount, or pay with TAC.');
     return q;
@@ -363,10 +366,11 @@ async function swapQuote(info, asset, units, deadline) {
   const data = `0x${SWAP_SEL.quote}${addr(c.swapZap)}${word(1)}${word(0)}${addr(token)}${word(amountBase(units))}${word(SWAP_SLIPPAGE_BPS)}${word(deadline)}`;
   const none = `There is no ETH price for this much ${tokenName(asset)} right now. Nothing was sent. Try another amount, or pay with ${tokenName(asset)}.`;
   if (typeof cfg.readEach !== 'function') {
-    const q = decodeSwapQuote(await read(c.quoter, data).catch(() => null));
+    const q = cheaper(decodeSwapQuote(await read(c.quoter, data).catch(() => null)), Number(asset) === 4 ? await lidoQuote(c, units, false) : null);
     if (!q) throw said(none);
     return q;
   }
+  const lido = Number(asset) === 4 ? await lidoQuote(c, units, true) : null;
   // the price is an endpoint's word, and it bounds what the swap may take: two endpoints must name about the same
   const all = (await cfg.readEach(c.quoter, data)).map(decodeSwapQuote).filter(Boolean).sort((x, y) => (x.max < y.max ? -1 : 1));
   if (!all.length) throw said(none);
@@ -375,10 +379,29 @@ async function swapQuote(info, asset, units, deadline) {
     const venue = swapVenue(all[i].route);
     if (!venue) continue;
     for (let j = i + 1; j < all.length; j++) {
-      if ((all[j].max - all[i].max) * 10_000n <= all[i].max * SWAP_AGREE_BPS && swapVenue(all[j].route) === venue) return all[i];
+      if ((all[j].max - all[i].max) * 10_000n <= all[i].max * SWAP_AGREE_BPS && swapVenue(all[j].route) === venue) return cheaper(all[i], lido);
     }
   }
+  if (lido) return lido;
   throw said('The price of this swap could not be checked against two Ethereum nodes. Nothing was sent. Try again in a moment.');
+}
+// wstETH can also be minted at Lido's own rate (zRouter ethToExactWSTETH, paid to the zap): whichever of that and the swap costs less is taken
+const LIDO_ROUTE = 'c391b381';
+const tacSwitched = (info) => !!info?.switchedTac && strip(info.tac || '').toLowerCase() === strip(info.switchedTac).toLowerCase();
+const cheaper = (a, b) => (!a ? b : !b ? a : b.max < a.max ? b : a);
+async function lidoQuote(c, units, quorum) {
+  const base = amountBase(units), data = `0x${SEL.wstethCost}${word(units)}`;   // the Zap prices Starfish units (1e-8 wstETH)
+  const ok = (x) => typeof x === 'string' && /^0x[0-9a-f]{64}$/i.test(x) && BigInt(x) > 0n;
+  let cost = null;
+  if (!quorum || typeof cfg.readEach !== 'function') {
+    const x = await read(c.zap, data).catch(() => null);
+    if (ok(x)) cost = BigInt(x);
+  } else {
+    const all = (await cfg.readEach(c.zap, data).catch(() => [])).filter(ok).map((x) => BigInt(x)).sort((x, y) => (x < y ? -1 : 1));
+    for (let i = 0; i + 1 < all.length && cost == null; i++) if ((all[i + 1] - all[i]) * 10_000n <= all[i] * SWAP_AGREE_BPS) cost = all[i];
+  }
+  // the room covers Lido's daily rate update landing in between: ETH not needed comes back
+  return cost == null ? null : { route: `${LIDO_ROUTE}${addr(c.swapZap)}${word(base)}`, max: cost * (10_000n + SWAP_SLIPPAGE_BPS) / 10_000n };
 }
 function ethText(wei) {
   const up = (BigInt(wei) + 999_999_999_999n) / 1_000_000_000_000n, frac = String(up % 1_000_000n).padStart(6, '0').replace(/0+$/, '');
@@ -1005,7 +1028,8 @@ async function deposit(wallet, asset, amount, options = {}) {
     to = swapZapFor(c, built.asset); data = ethSwapData(built.asset, built.spent, built.refund, deadline, q.route); value = q.max;
   } else if (built.asset === 4 && built.kind === 'eth-wsteth') {
     const cost = readWord(await read(c.zap, `0x${SEL.wstethCost}${word(built.value)}`));
-    data = ethWstethData(built.asset, built.spent, built.refund); value = cost;
+    // a few basis points over the cost, so Lido's daily rate update landing in between does not revert it: the zap returns what is over, as wstETH
+    data = ethWstethData(built.asset, built.spent, built.refund); value = cost + cost * 5n / 10_000n + 1n;
   } else {
     const token = tokenFor(info, built.asset);
     if (!token) throw new Error(`The ${tokenName(built.asset)} token is not configured on this chain.`);
@@ -1015,7 +1039,8 @@ async function deposit(wallet, asset, amount, options = {}) {
       const sig = await signErc2612({ token, name: meta.name || tokenName(built.asset), owner: who, spender: c.zap, value: base, nonce, deadline });
       data = permitData(built.asset, built.spent, built.refund, deadline, sig);
     } else {
-      const permitNonce = readWord(await read(PERMIT2, `0x${SEL.permit2Nonce}${addr(who)}${addr(token)}${word(c.zap)}`), 2);
+      // Permit2's signature-transfer nonces are unordered, each good once (the allowance nonce is another counter): a random one
+      const permitNonce = randomNonce();
       const permitDeadline = deadline;
       const typed = { types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }], TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }] }, primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId: Number(cfg.chainId || 1), verifyingContract: PERMIT2 }, message: { permitted: { token, amount: String(base) }, spender: c.zap, nonce: String(permitNonce), deadline: String(permitDeadline) } };
       const sig = await signTypedData(typed, who);

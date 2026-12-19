@@ -14,7 +14,7 @@ const S = { tab: 'deposit', root: {}, fee, asset: V2_ASSETS[1], rate: 10n ** 18n
 let amount = 50000000000n;
 const { line, paintActs } = runInNewContext(part('const KINDS =', 'function balanceRow(') +
   part('const fmt =', 'function feeStop(') + ';({ line, paintActs })', {
-  S, VIRTUAL, V2_ASSETS, feeShown, formatValue, document, $: id => document.getElementById(id),
+  S, VIRTUAL, V2_ASSETS, V2_CONTRACTS: { swapZap: true }, feeShown, formatValue, document, $: id => document.getElementById(id),
   setInterval() {}, WAIT: 'usual wait', AFTER: '\nUsual wait', typed: () => amount, available: () => null,
   zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote',
   landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
@@ -62,7 +62,7 @@ amount = 500000000n;
 S.rate = 125n * 10n ** 16n; // 5 ETH buys 4 wstETH before fees
 S.asset = V2_ASSETS[0];
 S.yield = true;
-assert.match(line(), /^≈ 3\.886009 wstETH private value/);
+assert.match(line(), /^≈ 3\.9 wstETH private value/);
 assert.match(line(), /unused wstETH/);
 S.yield = false;
 amount = 50000000000n;
@@ -77,7 +77,7 @@ for (S.tab of ['receive', 'send', 'withdraw']) assert.doesNotMatch(line(), /refu
 ui.state.mode = 'send';
 ui.state.asset = V2_ASSETS[1];
 ui.render();
-assert.match(root.querySelector('.v2-fee b').textContent, /0\.10001 TAC/);
+assert.match(root.querySelector('.v2-fee b').textContent, /0\.1 TAC/);
 assert.doesNotMatch(root.textContent, /refund/);
 
 const list = document.getElementById('sfc-acts');
