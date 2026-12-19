@@ -115,9 +115,8 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .hero h1 { font: 400 clamp(46px, 8vw, 84px)/.94 var(--serif); letter-spacing: -.03em; margin: 0 0 18px; }
 .hero h1 em { font-style: italic; }
 .hero .lede { margin: 0; font-size: 15px; line-height: 1.65; max-width: 46ch; }
-.credit { margin: 24px 0 0; padding: 14px 16px; border: 1px solid var(--hair-2); border-radius: 14px; font-size: 12.5px; max-width: 54ch; background: color-mix(in srgb, var(--card) 70%, transparent); }
-.credit b { font-weight: 500; }
-.credit a { text-decoration-thickness: 1.5px; }
+.credit { margin: 22px 0 0; font-size: 12.5px; line-height: 1.6; max-width: 56ch; color: var(--mute); }
+.credit a { color: var(--ink); text-decoration-thickness: 1.5px; }
 .jump { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 20px 0 0; font-size: 12.5px; }
 .jump a { color: var(--mute); text-decoration: none; padding: 4px 0; min-height: 28px; }
 .jump a:hover { color: var(--ink); text-decoration: underline; }
@@ -685,7 +684,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="k">Taxis · mainnet demos and a research corner</p>
         <h1 id="h">Bitcoin that opens on a <em>proof</em>.</h1>
         <p class="lede">A Taxis lock is a Bitcoin coin that opens only when a program accepts a proof of a fact on Ethereum or on Bitcoin itself. The program is the contract.</p>
-        <p class="credit"><b>Built on <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a></b> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), which builds on Hair and Sahai&rsquo;s rank-gap template. The scheme and its security argument are theirs. Taxis is the carrier around it, and mistakes in the carrier are ours.</p>
+        <p class="credit">Taxis applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template.</p>
         <details class="why">
           <summary>Why Bitcoin Script can&rsquo;t do this, and what exists today</summary>
           <div class="more-body">
@@ -830,7 +829,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="more-body">
               <p>The lock file is 31,440,932,032 bytes. The key was generated inside the process that wrote it and is written nowhere else: until an accepting proof is fed in, it exists only inside the lock. One maker ran that process; in these demos, that maker is us.</p>
               <p>Opening reads the file (about 180 GB of RAM at its peak), encodes the proof and decrypts: about 20 minutes after the proof on a dedicated box, 26 if the file is read only then. Whoever holds a proof and the lock file can open it, so a proof is a bearer instrument.</p>
-              <p>The scheme and its security argument are from the <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">paper</a>, with Lean 4 formalization in <a href="https://github.com/psivesely/praxis-lean" target="_blank" rel="noopener noreferrer">praxis-lean</a>. Our implementation is separate from it.</p>
+              <p>The scheme is from the <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis paper</a>, which comes with a Lean 4 formalization, <a href="https://github.com/psivesely/praxis-lean" target="_blank" rel="noopener noreferrer">praxis-lean</a>.</p>
             </div>
           </details>
         </article>

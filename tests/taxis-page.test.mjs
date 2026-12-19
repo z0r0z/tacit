@@ -87,7 +87,7 @@ test('"Under the hood" gives the facts a reader needs, in plain engineering word
   const d = doc(), s = txt(d.getElementById('hood'));
   for (const w of ['A sealed ceremony', 'Two light clients inside the proof', 'Each lock is made by one maker', 'The lock file', '31 GB', 'about 180 GB of RAM', '20 to 26 minutes', 'The proof opens the lock',
     'compare the checkpoint named in the statement with your own node', 'The demos use our own coins', 'No bridge, no token, no federation, no multisig', 'Public statements', 'Experimental software on mainnet']) assert.ok(s.includes(w), `the section says: ${w}`);
-  for (const w of ['does not show', 'smaller claim', 'no outside review', 'no independent review', 'not safe for real value', 'Not private', 'Not post-quantum', 'No security level', 'we cannot show', 'Read this before']) {
+  for (const w of ['does not show', 'smaller claim', 'no outside review', 'no independent review', 'not safe for real value', 'Not private', 'Not post-quantum', 'No security level', 'we cannot show', 'Read this before', 'are theirs', 'are ours', 'mistakes in', 'separate from it', 'on purpose', 'carrier around']) {
     assert.ok(!OWN.toLowerCase().includes(w.toLowerCase()) && !read('demos.json').toLowerCase().includes(w.toLowerCase()), `the page does not say: ${w}`);
   }
   assert.equal((OWN.match(/\bprivate\b/gi) || []).length, 0);

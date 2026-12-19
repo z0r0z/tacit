@@ -27,7 +27,7 @@
       "statusText": "Done",
       "date": "2026-12-19",
       "summary": "A fresh Ethereum address held 0 ETH. We locked 700 sats on Bitcoin to the statement \"this address holds at least 0.001 ETH\". Once 0.003453 ETH arrived and was final, a proof opened the lock and the sats were spent.",
-      "shows": "An Ethereum balance opened a Bitcoin coin with no signer, oracle or bridge. Amounts are tiny on purpose.",
+      "shows": "An Ethereum balance opened a Bitcoin coin with no signer, oracle or bridge.",
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file: 8 min to encode the statement, 24 min to encrypt and write", "state": "done", "src": "log", "dur": 1931.7 },
         { "label": "Bitcoin output funded", "note": "700 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f", "block": 980808 }, "at": "2026-12-19T14:41:22Z" },
