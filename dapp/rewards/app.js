@@ -18,7 +18,7 @@ const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937
 // Two seasons, each paid by its own distributor (fixed here: a claim is sent to it and to nothing a service names) and read from its own points service. Season 1's is
 // the service at the root of the API, as it always was; season 2's is a second one behind /s2/. Their numbers are never mixed.
 const SEASON1 = { n: 1, distributor: DISTRIBUTOR, path: '' }, SEASON2 = { n: 2, distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', path: 's2/', named: true };   // (named: its service must name that distributor, or its numbers are not used)
-const START2 = Date.UTC(2026, 11, 22);   // season 2's first day, 2026-12-22 00:00 UTC (UTC day 20809)
+const START2 = Date.UTC(2026, 11, 22), DAYS2 = 90, POT2 = 100000n * 10n ** 18n;   // season 2: first day 2026-12-22 00:00 UTC (UTC day 20809), 90 days, a 100,000 TAC base pot
 const SOON2 = 'Season 2 starts December 22', COUNTING2 = 'Points are still being counted.';   // the lines shown while season 2 has no reward to show yet
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
@@ -547,6 +547,13 @@ $('#farms').addEventListener('click', (e) => {
 function notePoints(c) {
   if (!c?.program) return;
   const over = c.programDay > c.programDays;
+  // season 1's program is over while season 2's runs: from its first day to its last the row speaks of season 2's days (90, a 100,000 TAC base pot, the same scoring), by the clock
+  const day2 = Math.floor((Date.now() - START2) / 86400e3) + 1;
+  if (over && day2 >= 1 && day2 <= DAYS2) {
+    $('#pts-f').textContent = tac(POT2 / BigInt(DAYS2), 0);
+    $('#pts-s').innerHTML = `${dot(true)}Season 2 · Day ${day2} of ${DAYS2} · split by points`;
+    return;
+  }
   $('#pts-f').textContent = over ? '' : tac(BigInt(c.program.dayBudgetWei || 0), 0);
   $('#pts-s').innerHTML = over ? `${dot(false)}The program has ended` : `${dot(true)}Day ${c.programDay} of ${c.programDays} · split by points`;
 }

@@ -24,7 +24,7 @@ const SRC = [
   cut('const word = (n)', 'const txLink', 'word()'),
   cut('async function pointsTx(', 'let claiming = false;', 'pointsTx'),
 ].join('\n');
-const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, kept, keep, claimedOn, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get };';
+const exportsOf = 'return { NO_SEND, API, DISTRIBUTOR, SEASON1, SEASON2, SOON2, START2, DAYS2, POT2, kept, keep, claimedOn, readSeason2, season2Row, owed2, claimed2, pointsTx, tac, get };';
 
 let w, buttons;
 beforeEach(() => { w = world(); buttons = true; });
@@ -229,6 +229,25 @@ test('with no wallet to press with, season 2 shows its amounts and no claim', as
   buttons = false;
   const html = m.season2Row(await m.readSeason2(USER), USER);
   assert.match(html, /To claim<\/dt><dd class="num">6 TAC/); assert.doesNotMatch(html, /data-claim|<a /);
+});
+
+test('the earn list\'s Points row: season 1\'s program line until it is over, season 2\'s days from its first day, and "ended" only after its last', () => {
+  const m = mod();
+  const line = (c, now) => {
+    const el = { '#pts-f': {}, '#pts-s': {} }, realNow = Date.now;
+    Date.now = () => Date.parse(now);
+    try {
+      new Function('c', '$', 'tac', 'dot', 'START2', 'DAYS2', 'POT2', `${cut('function notePoints(c) {', '// TACD\'s and TACE\'s pools', 'notePoints')}\nnotePoints(c);`)(c, (s) => el[s], m.tac, (on) => (on ? '[on]' : '[off]'), m.START2, m.DAYS2, m.POT2);
+    } finally { Date.now = realNow; }
+    return `${el['#pts-f'].textContent}|${el['#pts-s'].innerHTML}`;
+  };
+  const s1Live = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 88, programDays: 90 }, s1Over = { program: { dayBudgetWei: String(1111n * E18) }, programDay: 91, programDays: 90 };
+  assert.equal(line(s1Live, '2026-12-20T12:00:00Z'), '1,111|[on]Day 88 of 90 · split by points', 'season 1 running: its own line, as before');
+  assert.equal(line(s1Over, '2026-12-21T23:59:59Z'), '|[off]The program has ended', 'season 1 over, season 2 not yet started: as before');
+  assert.equal(line(s1Over, '2026-12-22T00:00:00Z'), '1,111|[on]Season 2 · Day 1 of 90 · split by points', 'season 2\'s first day');
+  assert.equal(line(s1Over, '2027-03-21T23:59:59Z'), '1,111|[on]Season 2 · Day 90 of 90 · split by points', 'season 2\'s last day');
+  assert.equal(line(s1Over, '2027-03-22T00:00:00Z'), '|[off]The program has ended', 'after season 2\'s last day');
+  assert.equal(line({ program: null }, '2026-12-23T00:00:00Z'), 'undefined|undefined', 'no program from the service: nothing is touched');
 });
 
 // ── the total, and what the dot is told ──
