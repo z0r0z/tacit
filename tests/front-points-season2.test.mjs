@@ -116,8 +116,10 @@ test('with a list out: what it says is earned, what season 2\'s own distributor 
   w.reads.length = 0; w.s2.claim = live({ body: claimBody(D2, 0n, 0n, null) });
   assert.deepEqual(await m.readSeason2(USER), { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
   assert.deepEqual(w.reads, [], 'nothing earned, nothing to ask the chain');
-  w.s2.claim = live({ body: claimBody(D2, 'not a number', 'x', [A]) });
-  assert.equal((await m.readSeason2(USER)).earned, 0n, 'an amount that is not digits is nothing, not a throw');
+  for (const bad of ['not a number', '-5', '1e18', '5.5', ' 5', '0x10', '', '1'.repeat(79)]) {
+    w.s2.claim = live({ body: claimBody(D2, bad, 'x', [A]) });
+    assert.equal((await m.readSeason2(USER)).earned, 0n, `an amount that is not digits is nothing, not a throw: ${JSON.stringify(bad).slice(0, 20)}`);
+  }
 });
 
 test('every request to season 2\'s service is a plain GET: no cookies, no custom headers, its own claim route only', async () => {
