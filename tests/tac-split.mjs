@@ -171,6 +171,26 @@ ok('route() answers in one round trip (the single quotes and the coarse grid), a
 }
 ok('quoteSplit searches the fine grid only for an order worth refineAbove (what is paid in ETH, or what a sale pays), and the coarse grid alone is within 0.02% of it');
 
+// The page needs both checks, even when a small gain covers gas.
+{
+  const buy = (hundredths, gasPrice) => makeEvmTradeVenues(makeEthCall()).route({
+    dir: 'ETH_TO_TAC', amountIn: E18 * hundredths / 100n, account: A1, gasPrice,
+  });
+  for (const [amount, price, cost, preference] of [
+    [60n, 10n ** 13n, false, true], [35n, 10n ** 9n, true, false],
+    [35n, 10n ** 13n, false, false], [60n, 10n ** 9n, true, true],
+  ]) {
+    const rt = await buy(amount, price);
+    assert.equal(rt.pick, cost && preference ? 'split' : 'single');
+    assert.deepEqual(rt.splitCheck, { clearsCost: cost, clearsPreference: preference, hasGasPrice: true,
+      gainOverSingleBps: Number((rt.split.amountOut - rt.single.amountOut) * 10000n / rt.single.amountOut) });
+  }
+  const fallback = await buy(35n, Promise.reject(new Error('no gas price')));
+  assert.equal(fallback.splitCheck.hasGasPrice, false);
+  assert.equal(fallback.splitCheck.clearsCost, false);
+}
+ok('route() reports the cost and buy preference checks separately, including the fallback without a gas price');
+
 // ── Precision's fee and policy ride in the lens's read for the pool it is expected to name ──
 {
   const D = 40, { ethCall, log } = makeEthCall({ delayMs: D });
