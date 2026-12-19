@@ -148,7 +148,10 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-acts div span { color: var(--mute); }
 .sfc-acts div b { margin-left: auto; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--mute); min-width: 0; overflow-wrap: anywhere; text-align: right; }
 .sfc-acts > li[data-state="landed"] div b { color: var(--ink); }
-.sfc-acts div button { padding: 0 0 0 4px; font: inherit; font-size: 15px; line-height: 1; color: var(--mute); background: none; border: 0; cursor: pointer; }
+.sfc-acts div button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin: -6px -8px -6px 0; padding: 0; font: inherit; font-size: 17px; line-height: 1; color: var(--mute); background: none; border: 0; border-radius: 50%; cursor: pointer; transition: color .15s ease, background-color .15s ease, transform .1s ease; }
+.sfc-acts div button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.sfc-acts div button:active { transform: scale(.88); }
+.sfc-acts > li[data-gone] { opacity: 0; transform: translateX(8px); pointer-events: none; transition: opacity .18s ease, transform .18s ease; }
 .sfc-acts ol { display: flex; flex-wrap: wrap; gap: 2px 6px; margin: 5px 0 0; padding: 0; list-style: none; font-size: 11px; color: color-mix(in srgb, var(--mute) 60%, transparent); }
 .sfc-acts ol li + li::before { content: '\2192'; margin-right: 6px; }
 .sfc-acts ol li[data-done] { color: var(--mute); }
@@ -372,14 +375,36 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .nets { flex-wrap: wrap; gap: 8px 12px; }
   .nets > * { white-space: nowrap; }
 }
+/* a phone: the card comes right after the headline, and the three points follow it (the hero's parts join the page's column) */
+@media (max-width: 760px) {
+  .page { row-gap: 0; }
+  .page > section:not(.hero) { margin-top: 28px; }
+  .hero, .hero-copy { display: contents; }
+  .hero-art { margin-bottom: 14px; }
+  .pqpoints { order: 1; max-width: none; margin-top: 28px; }
+}
+@media (max-width: 560px) {
+  .sfc-boost .bx { flex-direction: column; align-items: center; gap: 4px; }
+}
+/* every control on the card answers: a hover where there is a pointer, a press, and the busy cursor while the card works */
+.sfc button, .sfc a, .sfc-coin { -webkit-tap-highlight-color: transparent; }
+.sfc button:not(:disabled) { cursor: pointer; }
+.sfc-tabs button, .sfc-how button, .sfc-pcts button, .sfc-self button, .sfc-wei button, .sfc-box button, .sfc-menu button { transition: color .15s ease, background-color .15s ease, border-color .15s ease, transform .1s ease; }
+.sfc-tabs button:not(:disabled):active, .sfc-how button:not(:disabled):active, .sfc-pcts button:not(:disabled):active, .sfc-self button:not(:disabled):active, .sfc-wei button:not(:disabled):active { transform: scale(.96); }
+@media (hover: hover) {
+  .sfc-tabs button:not([aria-selected="true"]):not(:disabled):hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .sfc-wei button:hover { background: color-mix(in srgb, var(--kem) 14%, transparent); }
+  .sfc-box button:hover, .sfc-v1:hover { color: var(--kem); }
+}
+.sfc[aria-busy="true"] .sfc-go { cursor: progress; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 @media (min-width: 1100px) {
   .page:has(> .sfc:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 460px); column-gap: clamp(48px, 6vw, 88px); align-items: start; align-content: start; }
   .page:has(> .sfc:not([hidden])) > * { grid-column: 1 / -1; }
   .page:has(> .sfc:not([hidden])) > .hero { grid-column: 1; grid-row: 1; grid-template-columns: minmax(0, 1fr); gap: 26px; }
   .page:has(> .sfc:not([hidden])) > .sfc { grid-column: 2; grid-row: 1; margin: 0; }
-  /* the card runs longer than the words beside it: the left side stays in view while the card is read, and the starfish fills its column, not a corner of it */
-  .page:has(> .sfc:not([hidden])) > .hero { position: sticky; top: 24px; align-self: start; }
+  /* the starfish fills its column, not a corner of it (not sticky: a sticky hero stays pinned over everything below it) */
+  .page:has(> .sfc:not([hidden])) > .hero { align-self: start; }
   .page:has(> .sfc:not([hidden])) .hero-art { justify-self: center; width: 100%; max-width: 500px; }
   .page:has(> .sfc:not([hidden])) .hero-art canvas { max-width: 380px; }
   .page:has(> .sfc:not([hidden])) .down { display: none; }
@@ -402,17 +427,17 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=9791005c">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=f767784c">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=4452d892">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=9e040807">
+<link rel="modulepreload" href="/starfish/card.js?cb=e9382623">
 <link rel="modulepreload" href="/private-route.js?cb=132edec5">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=b7e87f98">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=78b94583">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=3e4adc84">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=58f3ef33">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
@@ -450,7 +475,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     <div class="sfc-tile" id="sfc-tile">
       <label class="sfc-fh" for="sfc-amt" id="sfc-amt-label">You deposit</label>
       <div class="sfc-fm">
-        <span class="sfc-amtbox" id="sfc-amt-row"><input class="amt" id="sfc-amt" inputmode="decimal" autocomplete="off" placeholder="0"></span>
+        <span class="sfc-amtbox" id="sfc-amt-row"><input class="amt" id="sfc-amt" inputmode="decimal" enterkeyhint="go" autocomplete="off" placeholder="0" aria-label="Amount"></span>
         <span class="sfc-recv" id="sfc-recv" hidden>Privately</span>
         <div class="sfc-pick" id="sfc-pick"><button type="button" class="sfc-coin" id="sfc-coin" aria-haspopup="listbox" aria-expanded="false" aria-controls="sfc-menu"><svg aria-hidden="true"><use id="sfc-coin-use" href="#tk-eth"/></svg><span class="vh">Token: </span><b id="sfc-unit">ETH</b><i aria-hidden="true"></i></button>
           <div class="sfc-menu" id="sfc-menu" role="listbox" aria-label="Token" hidden><button type="button" role="option" tabindex="-1" data-asset="eth" aria-selected="true"><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH</b><small>Ether</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac" aria-selected="false"><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC</b><small>Tacit</small></span></button><button type="button" role="option" tabindex="-1" data-asset="dai" aria-selected="false"><svg aria-hidden="true"><use href="#tk-dai"/></svg><span><b>DAI</b><small>Dai</small></span></button><button type="button" role="option" tabindex="-1" data-asset="wsteth" aria-selected="false"><svg aria-hidden="true"><use href="#tk-wsteth"/></svg><span><b>wstETH</b><small>Lido staked ETH</small></span></button><button type="button" role="option" tabindex="-1" data-asset="tac-v1" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-tac"/></svg><span><b>TAC (from v1)</b><small>Your Tacit V1 balance or DeFi pool</small></span></button><button type="button" role="option" tabindex="-1" data-asset="eth-tornado" aria-selected="false" hidden><svg aria-hidden="true"><use href="#tk-eth"/></svg><span><b>ETH (from Tornado)</b><small>Paste a note</small></span></button></div></div>
@@ -459,7 +484,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     </div>
     <div class="sfc-how" id="sfc-how" role="group" aria-label="How to hold it"><button type="button" data-how="eth" aria-pressed="true"><b>Keep as ETH</b><small>earns pool fees</small></button><button type="button" data-how="wsteth" aria-pressed="false"><b>Earn as wstETH</b><small id="sfc-rate">Lido staking + pool fees</small></button></div>
     <div class="sfc-how" id="sfc-pay" role="group" aria-label="What to pay with" hidden><button type="button" data-pay="token" aria-pressed="true"><b id="sfc-pay-token">Pay with DAI</b><small>from your wallet</small></button><button type="button" data-pay="eth" aria-pressed="false"><b>Pay with ETH</b><small id="sfc-pay-eth">swapped in the same transaction</small></button></div>
-    <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+    <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" enterkeyhint="go" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div><div class="sfc-box-note"><button type="button" id="sfc-box-self" hidden>Complete with my wallet instead</button></div></div>
     <div id="sfc-move" hidden></div>
@@ -509,7 +534,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <p class="built-label" id="more-h">Checks, visibility and status</p>
 <div class="facts">
   <article><h2>How it is checked</h2><p>Machine-checked Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled contract, and mutation runs that show the tests catch planted bugs. These results are for the beta contract deployed on 16 December.</p>
-    <dl><div><dt>Lean theorems</dt><dd>922, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>28 of 28, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>12,000,000 on the chain contract, 4,000,000 on the boxes and the zap</dd></div><div><dt>Planted bugs</dt><dd>129 of 129 caught</dd></div><div><dt>Source</dt><dd>All code is public and the contracts are source-verified.</dd></div></dl>
+    <dl><div><dt>Lean theorems</dt><dd>1,263, kernel-checked</dd></div><div><dt>Symbolic checks</dt><dd>28 of 28, on the compiled contract</dd></div><div><dt>Fuzzed calls</dt><dd>12,000,000 on the chain contract, 4,000,000 on the boxes and the zap</dd></div><div><dt>Planted bugs</dt><dd>129 of 129 caught</dd></div><div><dt>Source</dt><dd>All code is public and the contracts are source-verified.</dd></div></dl>
     <p class="go"><a href="/starfish/docs/#checked">How it is checked</a></p></article>
   <article><h2>What Ethereum sees</h2><p>Inside Starfish, balances and payments are private. What crosses the edge is public, like any deposit or withdrawal on Ethereum.</p>
     <dl><div><dt>Private</dt><dd>Note values, owners, and the link between a spend's inputs and outputs.</dd></div><div><dt>Public</dt><dd>Commitments, nullifiers, deposits, exits and pool totals.</dd></div><div><dt>Forced entries</dt><dd>A spend posted straight to Ethereum is public as a whole and linked to the address that posts it.</dd></div></dl>
@@ -584,8 +609,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=9791005c"></script>
-<script type="module" src="/starfish/card.js?cb=9e040807"></script>
-<script type="module" src="/starfish/glyphs.js?cb=78b94583"></script>
+<script type="module" src="/starfish/tracker.js?cb=f767784c"></script>
+<script type="module" src="/starfish/card.js?cb=e9382623"></script>
+<script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>
