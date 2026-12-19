@@ -20,6 +20,12 @@ Established: arbitrary finite currency-aware histories conserve funding and payo
 
 Remaining: full Solidity/EVM execution correspondence; actual storage enumeration; proof/owner/commitment/hash authentication; all governance, reentrancy and external-token interactions; concrete deployment constructor parameters; and timestamp/cast bounds. Exact-transfer/fresh-mint semantics are named assumptions. Fee-on-transfer behavior, unrecorded adverse rebases or malicious extra debits cannot be covered by ordinary balance equations without additional modeling. The actual-contract financial/domain specifications are compiled and mapped to Lean statements ([SYMBOLIC.md](SYMBOLIC.md)); no solver result is recorded as a discharge.
 
+## 3a. Seats: election and calls
+
+Established (models of `TacitSeatsV2.sol` lines 117-337; see `CONTRACT.md` for the function-by-function map): the epoch-versioned cells (`SeatsTable`); the draw, `leaderAt`, `turn` and the views (`SeatsElection`); the constructor, `stakeToken` and `_call` (`SeatsTerms`); the guards and effects of `join`, `leave`, `claim`, `announce` and `turn`, that no successful call changes the draw of the epoch it runs in, how `join` and `leave` change the next epoch's table, and that the four house calls are `HouseTransfer` steps (`SeatsContract`).
+
+Remaining: an invariant over whole runs of calls (the number of seats an address holds equals its appearances in the next epoch's table; no seat holder is the zero address; the ghost stake totals balance; the checked subtraction in `leave` never underflows) and, from it, `SeatsStakes.claim` instantiated on the run's records; a differential check of the models against the Solidity (a Foundry harness replaying scenarios, and `lake env lean --run` on the same inputs); the counting bound for the reduction modulo `n` (the number of draw values mapping to each index differs by at most one); and any statement about unpredictability or fairness, which needs a model of the entropy source and is not attempted.
+
 ## 4. Parameter and paper connection
 
 Established: exact DKT26 Theorem 4.4 multiplicity, ceilings, domains and raw-floor checks; rejection of theorem multiplicity 1; the source expressions of the profiles at stacking height 21, including the curve batching terms with their finite interpolation certificate; minimal query counts; and the generic field, grinding and mask-budget lemmas. The floors are listed in [README.md](README.md).

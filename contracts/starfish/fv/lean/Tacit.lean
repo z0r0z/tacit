@@ -42,5 +42,9 @@ import Tacit.BlockRecords
 import Tacit.GovernanceCaps
 import Tacit.VerifierDrop
 import Tacit.GovernanceHelpers
+import Tacit.SeatsTable
+import Tacit.SeatsElection
+import Tacit.SeatsTerms
+import Tacit.SeatsContract
 
 /-! Entry point for the Tacit V2 proof package. -/
