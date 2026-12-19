@@ -63,7 +63,10 @@ Shared infrastructure outside the CreateX manifest:
 | WrapTipForwarder (a wrap plus its relay tip in one transaction) | [`0x000000D218B03db5837943b0b05DeA2965AE956e`](https://etherscan.io/address/0x000000D218B03db5837943b0b05DeA2965AE956e) |
 | WrapTokenTipForwarder (the same for a token wrap, permit included) | [`0x0000007b1d93d72f698A861aA86Ac675D6AF7216`](https://etherscan.io/address/0x0000007b1d93d72f698A861aA86Ac675D6AF7216) |
 | SettleTipForwarder (a self-settle plus a tip for whoever proved it) | [`0x0000008353ee6Dea1236544938C546E27010416D`](https://etherscan.io/address/0x0000008353ee6Dea1236544938C546E27010416D) |
-| PointsDistributor (points program claims) | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (points program claims, season 1) | [`0x000000C918e44A3a443937fA7594eA4f7C95D6b9`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) |
+| PointsDistributor (points program claims, season 2) | [`0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0`](https://etherscan.io/address/0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0) |
+
+The season 2 PointsDistributor is the same verified source as season 1's. Its token is TAC (`0xA1313eb9f3A445606D9583bcAc3ebeB56a858279`) and its root-update deadline is 2027-04-05 (00:00 UTC).
 
 ### Canonical bridged / pool-minted ERC20s
 

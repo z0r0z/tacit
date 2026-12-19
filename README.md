@@ -326,7 +326,9 @@ A time-limited launch program, not a protocol feature.
   escrow the lock needs and credited when the day settles (no early bonus or holder boost, and counted as activity
   for the week's multiplier). zSwap
   activity counts from launch only, with no retroactive credit. Claims run through
-  [`PointsDistributor`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9).
+  [`PointsDistributor`](https://etherscan.io/address/0x000000C918e44A3a443937fA7594eA4f7C95D6b9) (season 1). Season 2 claims run through a second
+  [`PointsDistributor`](https://etherscan.io/address/0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0), the same verified source, with TAC as its token and a
+  root-update deadline of 2027-04-05.
 - **Farms.** LP positions in the confidential pool earn wTAC from
   [`FarmManager`](https://etherscan.io/address/0x000031C47Cb61faB1CE2790a69625FABB71EDE24) — 99,700 TAC over
   90 days, 2026-09-20 to 2026-12-19 (UTC), split across three pools ([`docs/FARMS.md`](./docs/FARMS.md)). A
