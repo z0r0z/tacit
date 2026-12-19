@@ -1,5 +1,5 @@
 {
-  "theorem_count": 1288,
+  "theorem_count": 1301,
   "custom_axioms": 0,
   "logical_axioms_used": [
     "Classical.choice",
@@ -3726,6 +3726,71 @@
       "name": "Tacit.Obligations.composition_bookkeeping_example",
       "file": "Tacit/Obligations.lean",
       "line": 122
+    },
+    {
+      "name": "Tacit.PayoutAttribution.amounts",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 97
+    },
+    {
+      "name": "Tacit.PayoutAttribution.scaleFees",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 103
+    },
+    {
+      "name": "Tacit.PayoutAttribution.ordered_amounts",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 112
+    },
+    {
+      "name": "Tacit.PayoutAttribution.select_sum",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 135
+    },
+    {
+      "name": "Tacit.PayoutAttribution.requested_attach",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 145
+    },
+    {
+      "name": "Tacit.PayoutAttribution.due_append",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 151
+    },
+    {
+      "name": "Tacit.PayoutAttribution.due_stash",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 159
+    },
+    {
+      "name": "Tacit.PayoutAttribution.attributed",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 163
+    },
+    {
+      "name": "Tacit.PayoutAttribution.history",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 173
+    },
+    {
+      "name": "Tacit.PayoutAttribution.landing",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 179
+    },
+    {
+      "name": "Tacit.PayoutAttribution.projection",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 218
+    },
+    {
+      "name": "Tacit.PayoutAttribution.outcomes",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 229
+    },
+    {
+      "name": "Tacit.PayoutAttribution.substitution",
+      "file": "Tacit/PayoutAttribution.lean",
+      "line": 245
     },
     {
       "name": "Tacit.Pricing.tip_implies_priced_exit",

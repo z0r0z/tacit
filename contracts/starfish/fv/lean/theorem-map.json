@@ -5150,5 +5150,57 @@
   "Tacit.RecipientPayouts.mixed_landing": {
     "statement": "An example checks exit, deposit excess, migration and lumped fees against both the canonical call and recipient books.",
     "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.amounts": {
+    "statement": "Attaching transfer outcomes preserves the ordered payment amounts.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.scaleFees": {
+    "statement": "Scaling a fee sum into base units agrees with scaling each fee before adding.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.ordered_amounts": {
+    "statement": "For each asset, the derived payout amounts match the exit, refund, migration and escrow schedule in order.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.select_sum": {
+    "statement": "Filtering by asset before summing agrees with counting only matching terms in the original list.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.requested_attach": {
+    "statement": "The requested amount for a recipient is independent of the attached transfer outcomes.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.due_append": {
+    "statement": "A recipient\u2019s amount due across two concatenated payment lists is the sum of the two amounts due.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.due_stash": {
+    "statement": "Zero padding preserves the amount due to each recipient.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.attributed": {
+    "statement": "Each recipient\u2019s requested total equals their obligations from typed exits, pending refunds, migrations and ETH escrow.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.history": {
+    "statement": "Each recipient\u2019s cumulative payments plus outstanding credit grow by the amount due from the typed records.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.landing": {
+    "statement": "For an accepted solvent landing with matching initial books, the derived payouts are funded, preserve solvency and account for each recipient\u2019s due amount.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.projection": {
+    "statement": "A mixed example checks asset selection, refund padding, skipped fees and the fallback escrow recipient.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.outcomes": {
+    "statement": "A mixed example checks paid and credited amounts across successful, failed and blocked transfers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.substitution": {
+    "statement": "Changing a creditor in an example preserves the amount schedule but violates the obligations to both affected recipients.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
   }
 }

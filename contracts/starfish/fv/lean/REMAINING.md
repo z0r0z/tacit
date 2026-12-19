@@ -1,6 +1,6 @@
 # Remaining work
 
-The package has **1288 checked theorem declarations** about the beta contracts and programs at the commits pinned in [`source-lock.json`](source-lock.json). It does not complete all of the claim levels L1–L4. [AXIOMS.md](AXIOMS.md) names the boundaries; [README.md](README.md) indexes every checked statement. L0–L4 mean models/arithmetic, Rust/circuit correspondence, Solidity correspondence, cryptographic reductions, and quantum extraction/composition.
+The package has **1301 checked theorem declarations** about the beta contracts and programs at the commits pinned in [`source-lock.json`](source-lock.json). It does not complete all of the claim levels L1–L4. [AXIOMS.md](AXIOMS.md) names the boundaries; [README.md](README.md) indexes every checked statement. L0–L4 mean models/arithmetic, Rust/circuit correspondence, Solidity correspondence, cryptographic reductions, and quantum extraction/composition.
 
 ## 1. Release and deployment identity
 

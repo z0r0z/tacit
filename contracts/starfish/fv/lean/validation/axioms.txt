@@ -746,6 +746,19 @@
 'Tacit.Obligations.second_shift_accounts_for_work' depends on axioms: [propext]
 'Tacit.Obligations.commutation_shift_accounts_for_work' depends on axioms: [propext, Quot.sound]
 'Tacit.Obligations.composition_bookkeeping_example' does not depend on any axioms
+'Tacit.PayoutAttribution.amounts' depends on axioms: [propext]
+'Tacit.PayoutAttribution.scaleFees' depends on axioms: [propext]
+'Tacit.PayoutAttribution.ordered_amounts' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.select_sum' depends on axioms: [propext]
+'Tacit.PayoutAttribution.requested_attach' depends on axioms: [propext]
+'Tacit.PayoutAttribution.due_append' depends on axioms: [propext]
+'Tacit.PayoutAttribution.due_stash' depends on axioms: [propext]
+'Tacit.PayoutAttribution.attributed' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.history' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.landing' depends on axioms: [propext, Quot.sound]
+'Tacit.PayoutAttribution.projection' does not depend on any axioms
+'Tacit.PayoutAttribution.outcomes' does not depend on any axioms
+'Tacit.PayoutAttribution.substitution' does not depend on any axioms
 'Tacit.Pricing.tip_implies_priced_exit' depends on axioms: [propext]
 'Tacit.Pricing.retained_fee_priced' depends on axioms: [propext]
 'Tacit.Pricing.effects_priced_with_tip' depends on axioms: [propext]

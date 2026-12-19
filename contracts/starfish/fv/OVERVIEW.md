@@ -4,7 +4,7 @@ Start here if you want to know what has been checked about Tacit V2, how strongl
 is a summary of the reports in this folder; each section names the file that carries the exact statements, and those files win
 wherever this page and they differ.
 
-State: 1288 Lean theorems about the beta contracts and programs at the `main` commits pinned in
+State: 1301 Lean theorems about the beta contracts and programs at the `main` commits pinned in
 [`lean/source-lock.json`](lean/source-lock.json), and the tool checks in [`RESULTS.md`](RESULTS.md). The beta is live on
 Ethereum mainnet: TacitBlocksV2 `0x000000000000001a8f86d612db457d7c0252a282` ([source](../src/TacitBlocksV2.sol)),
 deployed in block 26,645,808.
@@ -13,7 +13,7 @@ deployed in block 26,645,808.
 
 | Kind of check | What it is | Result | Details |
 | --- | --- | --- | --- |
-| Lean theorems | Machine-checked proofs about Lean models of the block program's and the contract's rules | 1288 theorems, kernel-checked; only Lean's three standard axioms; no `sorry`, no `native_decide`, no axiom of our own | [`lean/LIMITATIONS.md`](lean/LIMITATIONS.md), [`lean/README.md`](lean/README.md) |
+| Lean theorems | Machine-checked proofs about Lean models of the block program's and the contract's rules | 1301 theorems, kernel-checked; only Lean's three standard axioms; no `sorry`, no `native_decide`, no axiom of our own | [`lean/LIMITATIONS.md`](lean/LIMITATIONS.md), [`lean/README.md`](lean/README.md) |
 | Symbolic checks (Halmos) | Proofs over symbolic inputs, run on the real compiled contract, for the functions named | 28 of 28 pass (Halmos 0.3.3 with the one-line SHA-256 fix in the repository): solvency of `withdraw`, `deposit`, `reclaim` and `refundForced`, verifier refusal, the freeze and lag rules, governance access, the TAC switch's refusals, the SP1 leg | [`RESULTS.md`](RESULTS.md) |
 | Adversarial fuzzing | The caller picks every verifier answer, block word and list | 12,000,000 calls on the chain suite pass (three campaigns, one scripted test short of the final suite), plus 2,000,000 each on the boxes and the zap and 100,000 runs per test on both verifier legs (see `RESULTS.md`) | [`RESULTS.md`](RESULTS.md) |
 | Mutation testing | Deliberate bugs planted in the contracts, to show the tests catch them | 129 of 129 contract mutants killed in the final run, across the core, the boxes, the zap and both verifier legs; the kills per check are tabulated in `RESULTS.md` | [`RESULTS.md`](RESULTS.md) |
@@ -38,11 +38,11 @@ the soundness of the proof systems themselves (Ziren, SP1, Plonky3).
   what it says), the assumption is a named parameter of the theorem, listed as M1 to M23 (and G1 to G5 for the governance modules) in [`lean/AXIOMS.md`](lean/AXIOMS.md).
   A hash collision shows up as an explicit alternative in the conclusion, not as a silent gap.
 
-## What the 1288 theorems cover
+## What the 1301 theorems cover
 
 | Area | Lean modules | Theorems | What is shown, in plain words |
 | --- | --- | ---: | --- |
-| Funds and accounting | `Pricing`, `RecipientPayouts`, `Conformance`, `CurrencySolvency`, `Contract`, `ContractDelta`, `ContractRefinement`, `EntryPoints`, `ForcedQueue`, `HouseTransfer`, `SeatsStakes` | 296 | Deposit cost and refunds, fee, tip and exit arithmetic with its overflow guards; every asset stays solvent over any finite history of contract calls, including the one-time TAC switch; exodus payouts are scaled within what is held; the escrow of queued forced entries, the seats contract's stake claim and the house transfer. |
+| Funds and accounting | `Pricing`, `RecipientPayouts`, `PayoutAttribution`, `Conformance`, `CurrencySolvency`, `Contract`, `ContractDelta`, `ContractRefinement`, `EntryPoints`, `ForcedQueue`, `HouseTransfer`, `SeatsStakes` | 309 | Per-recipient payout attribution, deposit cost and refunds, fee, tip and exit arithmetic with its overflow guards; every asset stays solvent over any finite history of contract calls, including the one-time TAC switch; exodus payouts are scaled within what is held; the escrow of queued forced entries, the seats contract's stake claim and the house transfer. |
 | What a block may do | `Block`, `BlockControlFlow`, `BlockRefinement`, `Statement`, `LandAdmission` | 117 | The order a block takes spends in (its own before queued ones), cap and conflict rejection, queue order, a block's effects, the checks `land` makes before it verifies a proof, and the encoding of its 18 public words. |
 | Block words and records | `BlockWords`, `BlockReader`, `BlockRecords` | 116 | How the block program builds the bytes the contract reads and hashes: its words and fixed-width records, the eight hash domain strings (none is a prefix of another), the tagged hash inputs and the list digests, and that the 18-word statement binds its seven lists. Two different tagged inputs reach the same digest only through a SHA-256 collision, which the theorems state as an explicit alternative. Hand-transcribed from the Rust, with line references; differential tests against the Rust are listed in `lean/REMAINING.md`. |
 | Landing and liveness | `Settlement`, `SettlementLiveness` | 62 | Staged settlement clears before it advances, rolls back on failure and refuses replays; under explicitly stated fairness premises, a block that can land eventually does. Elapsed time is not bounded. |
