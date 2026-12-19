@@ -15,9 +15,12 @@ import random
 import shutil
 import subprocess
 
+import lock as source_lock
+from differential import BLOCK_LIB, REVIEWED_SHA256
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT.parents[1] / "block/src/lib.rs"
-PIN = json.loads((ROOT/"source-lock.json").read_text())["current_tacit"]
+PIN = source_lock.current_tacit()
 M = 2**64 - 1
 
 
@@ -78,9 +81,8 @@ def main():
     ap.add_argument("--rustc", default=shutil.which("rustc") or str(Path.home()/".cargo/bin/rustc"))
     args = ap.parse_args()
     source = SOURCE.read_text()
-    expected = "5a54237dbe083d382af770d9fdedb654a1da2c35fcde773ae7114ba6a14b7388"
-    if sha(source) != expected:
-        raise SystemExit("block/src/lib.rs changed; review the pinned selector projection before updating its digest")
+    if sha(source) != REVIEWED_SHA256:
+        raise SystemExit("block/src/lib.rs differs from the source lock; review the selector projection, then run scripts/repin.py")
     start = source.index("pub fn take(spends:")
     take = source[start:source.index("\n}\n", start)+2]
     start = source.index("    let taken = take(&spends, &posted_all, |j, c| {")
@@ -138,7 +140,7 @@ fn main() {
     expected_lines, actual_lines = rust_output.splitlines(), lean_output.splitlines()
     assert len(expected_lines) == len(actual_lines) == len(data.splitlines())
     mismatches = [i for i,(a,b) in enumerate(zip(expected_lines,actual_lines)) if a != b]
-    report = {"source_commit":PIN,"source":"contracts/starfish/block/src/lib.rs",
+    report = {"source_commit":PIN,"source":BLOCK_LIB,
         "source_sha256":sha(source),"take_sha256":sha(take),"callback_sha256":sha(callback),
         "rust_adapter_sha256":sha(rust),"lean_adapter_sha256":sha((ROOT/"BlockSelectionVectors.lean").read_bytes()),
         "lean_model_sha256":sha((ROOT/"Tacit/BlockControlFlow.lean").read_bytes()),

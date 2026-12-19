@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the exact compiler and Solady source used to compile round-three specs.
+"""Fetch the exact compiler and Solady source used to compile the symbolic specifications.
 
 Linux x86-64 compiler only. Existing dependencies are checked, never reset.
 This installs no Halmos/Kontrol runner and executes no symbolic checks.
@@ -25,7 +25,7 @@ def main():
     cache.mkdir(parents=True, exist_ok=True)
     solc = cache/"solc-0.8.39"
     if not solc.exists():
-        request = urllib.request.Request(SOLC_URL, headers={"User-Agent":"tacit-lean-round3/1"})
+        request = urllib.request.Request(SOLC_URL, headers={"User-Agent":"tacit-lean/1"})
         with urllib.request.urlopen(request, timeout=45) as response:
             data = response.read()
         if hashlib.sha256(data).hexdigest() != SOLC_SHA256:

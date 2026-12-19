@@ -47,7 +47,7 @@ contract SettlementStranger {
 }
 
 /// Halmos check_* specifications against the actual compiled base contract.
-/// No forge-std dependency. See ROUND3_SETTLEMENT.md for invocation and limits.
+/// No forge-std dependency. symbolic-map.json states each specification and the Lean theorems it corresponds to.
 contract SettlementHalmos {
     function _new(bool acceptFinal) internal returns (SettlementStreamHarness) {
         IZkStage stage = IZkStage(address(new SettlementStageFixture(acceptFinal)));
@@ -58,7 +58,7 @@ contract SettlementHalmos {
         return abi.encodePacked(b == 255 ? uint8(254) : b);
     }
 
-    // Lean: empty_invariant, step_unrecorded, step_past_last.
+    // Tacit.Settlement.empty_invariant, Tacit.Settlement.step_unrecorded, Tacit.Settlement.step_past_last.
     function check_unrecorded_rejected(bytes32 digest, bytes32 ctx, uint256 index) public {
         SettlementStreamHarness v = _new(true);
         bytes memory state = abi.encodePacked(digest, ctx);
@@ -68,7 +68,7 @@ contract SettlementHalmos {
         assert(!v.hasRecord(index, state));
     }
 
-    // Lean: begin_records_zero, begin_does_not_verify.
+    // Tacit.Settlement.begin_records_zero, Tacit.Settlement.begin_does_not_verify.
     function check_begin_only_records_zero(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         bytes memory state = v.begin(_good(b), digest);
@@ -78,7 +78,7 @@ contract SettlementHalmos {
         assert(!v.verified(digest));
     }
 
-    // Lean: accepted_step_has_prior_prefix, verified_checks_every_index.
+    // Tacit.Settlement.accepted_step_has_prior_prefix, Tacit.Settlement.verified_checks_every_index.
     function check_cannot_skip_index(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         bytes memory state = v.begin(_good(b), digest);
@@ -88,7 +88,8 @@ contract SettlementHalmos {
         assert(!v.verified(digest));
     }
 
-    // Lean: step_consumes_record, step_no_immediate_replay.
+    // Tacit.Settlement.step_consumes_record, Tacit.Settlement.step_no_immediate_replay,
+    // Tacit.Settlement.no_replay_of_binding.
     function check_consumed_record_rejects_replay(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         bytes memory state = v.begin(_good(b), digest);
@@ -101,7 +102,7 @@ contract SettlementHalmos {
         assert(v.hasRecord(1, next));
     }
 
-    // Lean: failed_transaction_unchanged, failed_stage_rollback.
+    // Tacit.Settlement.failed_transaction_unchanged, Tacit.Settlement.failed_stage_rollback.
     function check_failed_calls_restore_record(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         bytes memory state = v.begin(_good(b), digest);
@@ -114,7 +115,8 @@ contract SettlementHalmos {
         assert(!v.verified(digest));
     }
 
-    // Lean: final_step_consumes_and_verifies, finish_verified_only_last.
+    // Tacit.Settlement.final_step_consumes_and_verifies, Tacit.Settlement.finish_verified_only_last,
+    // Tacit.Settlement.intermediate_step_does_not_verify.
     function check_verifies_only_after_last(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         bytes memory state = v.begin(_good(b), digest);
@@ -128,7 +130,8 @@ contract SettlementHalmos {
         assert(!v.hasRecord(1, next));
     }
 
-    // Lean: failure rollback also covers rejection of the final ACCEPT word.
+    // Tacit.Settlement.failed_transaction_unchanged,
+    // Tacit.Settlement.final_step_consumes_and_verifies: failure rollback also covers rejection of the final ACCEPT word.
     function check_wrong_accept_reverts_final(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(false);
         bytes memory state = v.begin(_good(b), digest);
@@ -139,7 +142,8 @@ contract SettlementHalmos {
         assert(!v.verified(digest));
     }
 
-    // Lean: caller_neutral. A stranger can honestly complete the same stream.
+    // Tacit.Settlement.caller_neutral,
+    // Tacit.Settlement.stranger_preserves_verified: a stranger can honestly complete the same stream.
     function check_stranger_can_advance(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         SettlementStranger stranger = new SettlementStranger();
@@ -149,7 +153,7 @@ contract SettlementHalmos {
         assert(v.verified(digest));
     }
 
-    // Lean: begin_rerecords. Global never-replay is deliberately NOT asserted.
+    // Tacit.Settlement.begin_rerecords. Global never-replay is deliberately NOT asserted.
     function check_restart_can_recreate_consumed_key(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         bytes memory chunk = _good(b);
@@ -163,7 +167,8 @@ contract SettlementHalmos {
         assert(!v.hasRecord(0, state));
     }
 
-    // Lean: stranger_preserves_verified; neither failure nor restart revokes it.
+    // Tacit.Settlement.transaction_verified_monotone,
+    // Tacit.Settlement.stranger_preserves_verified: neither failure nor restart revokes it.
     function check_verified_stays_true(bytes32 digest, uint8 b) public {
         SettlementStreamHarness v = _new(true);
         bytes memory state = v.begin(_good(b), digest);

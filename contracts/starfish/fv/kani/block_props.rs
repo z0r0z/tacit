@@ -159,6 +159,12 @@ fn spec_covers(p: &Pool, a: usize, paid: u64, shares: u64) -> bool {
     paid as u128 * (p.shares as u128 + v(a)) >= shares as u128 * (p.pool as u128 + v(a))
 }
 
+/// What `shares` cost at the rate: their worth, rounded up. The least a deposit pays and what the pool takes in; the rest of what was
+/// paid is the depositor's again (the landing contract credits it).
+fn spec_cost(p: &Pool, a: usize, shares: u64) -> u128 {
+    (shares as u128 * (p.pool as u128 + v(a))).div_ceil(p.shares as u128 + v(a))
+}
+
 /// An exit of `shares` paying `paid` takes at most their worth less 10 bps.
 fn spec_pays(p: &Pool, a: usize, paid: u64, shares: u64) -> bool {
     let worth = shares as u128 * (p.pool as u128 + v(a));
@@ -364,7 +370,8 @@ fn check_block<R: Relation>(shapes: &[Shape]) {
         } else {
             assert!(d.amounts[1] == 0, "units paid out without an exit");
         }
-        paid_in[a] += d.amounts[0] as u128;
+        // B1: the pool takes in the shares' cost at the rate before the block, whatever more the deposit paid
+        paid_in[a] += if s.dep > 0 { spec_cost(p, a, s.dep) } else { 0 };
         paid_out[a] += d.amounts[1] as u128;
         sh_in[a] += s.dep as u128;
         sh_out[a] += s.exit as u128 + s.fee as u128;
@@ -633,6 +640,20 @@ fn pricing() -> (usize, Pool, u64, u64) {
 fn b4_pricing_covers() {
     let (a, p, paid, sh) = pricing();
     assert_eq!(p.covers(a, paid, sh), spec_covers(&p, a, paid, sh));
+}
+
+/// B4: `cost` is the least a deposit of its shares pays, as the specification says (their worth rounded up); the pool takes in this much.
+#[kani::proof]
+fn b4_pricing_cost() {
+    let (a, p, _, sh) = pricing();
+    match p.cost(a, sh) {
+        Some(c) => {
+            assert_eq!(c as u128, spec_cost(&p, a, sh));
+            assert!(spec_covers(&p, a, c, sh));
+            assert!(c == 0 || !spec_covers(&p, a, c - 1, sh));
+        }
+        None => assert!(spec_cost(&p, a, sh) > u64::MAX as u128),
+    }
 }
 
 /// B6: `pays` says exactly what the specification says (an exit leaves 10 bps of its worth, rounded up).

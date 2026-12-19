@@ -33,9 +33,12 @@ TC=$HOME/.zkm-toolchain/rust-toolchain-x86-64-unknown-linux-gnu-20260917
 rustup toolchain list | grep -q '^zkm' || rustup toolchain link zkm "$TC"
 export PATH=$PATH:$TC/bin ZIREN_ZKM_CC=mipsel-zkm-zkvm-elf-gcc
 export CARGO_TARGET_DIR="$WORK/target" RUSTUP_TOOLCHAIN="$TOOLCHAIN"
-# The commit's Cargo.lock lacks a few of its own workspace crates' path dependencies; cargo adds just those lines (no version moves, no
-# network), and the result is pinned (`lock_sha256`) before the build, which then runs `--locked` on it.
-cargo metadata --offline --format-version 1 > /dev/null
+# The commit's Cargo.lock lacks a few of its own workspace crates' path dependencies; cargo adds just those lines (no version moves; on a
+# machine that has never built the fork it also fetches the locked sources, hence no `--offline`), and the result is pinned
+# (`lock_sha256`) before the build, which then runs `--locked` on it. Git dependencies are fetched with the git command line: cargo's
+# built-in client fails with "SSL error" on some networks.
+export CARGO_NET_GIT_FETCH_WITH_CLI=true
+cargo metadata --format-version 1 > /dev/null
 lock=$(sha256sum Cargo.lock 2>/dev/null || shasum -a 256 Cargo.lock); lock=${lock%% *}
 [ "$lock" = "$(pin lock_sha256)" ] || { echo "build-zk-fork: the resolved Cargo.lock is $lock, not the pinned one" >&2; exit 1; }
 # (its build script compiles those programs, and is run again on every build, so that a target directory never holds a stale one)

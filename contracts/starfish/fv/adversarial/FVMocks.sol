@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Vm} from "forge-std/Vm.sol";
 import {TacitBlocksV2, IBlockVerifier, ITurns} from "../../src/TacitBlocksV2.sol";
+import {ITacitV2Hasher} from "../../src/TacitV2Hasher.sol";
 
 /// Deploys the chain under test: the contract in src/, or, when FV_CHAIN_JSON names a compiled artifact (a mutant in test/fv/mut),
 /// that artifact's creation code.
@@ -170,4 +171,78 @@ contract FVSP1ZeroHash {
     bytes32 public constant VERIFIER_HASH = bytes32(0);
 
     function verifyProof(bytes32, bytes calldata, bytes calldata) external pure {}
+}
+
+/// A receiver that needs more gas than the chain's push allows (PUSH_GAS = 10_000) but finishes if given more: a push that is
+/// not bounded reaches it, a bounded one is refused and credited.
+contract FVBurner {
+    bytes32 internal x;
+
+    receive() external payable {
+        bytes32 h = x;
+        for (uint256 i; i < 1000; ++i) {
+            h = keccak256(abi.encode(h, i));
+        }
+        x = h;
+    }
+}
+
+/// The chain with its internal constants readable: the suite restates them from the contract's documented rules, and one test holds
+/// every restated value to the compiled one.
+contract FVExposed is TacitBlocksV2 {
+    constructor(address[] memory set, address gov, bytes32 vk, ITurns turns, address tac, address dai, address wst, bytes32 emptyRoot, ITacitV2Hasher hasher)
+        TacitBlocksV2(set, gov, vk, turns, 600, 10 minutes, tac, dai, wst, emptyRoot, [uint256(0), 0, 0, 0], bytes32(0), hasher, 0, 0)
+    {}
+
+    function maxSpends() external pure returns (uint256) {
+        return MAX_SPENDS;
+    }
+
+    function maxSkipRun() external pure returns (uint256) {
+        return MAX_SKIP_RUN;
+    }
+
+    function exodusAfter() external pure returns (uint256) {
+        return EXODUS_AFTER;
+    }
+
+    function stuckAfter() external pure returns (uint256) {
+        return STUCK_AFTER;
+    }
+
+    function serviceTime() external pure returns (uint256) {
+        return SERVICE_TIME;
+    }
+
+    function maxLag() external pure returns (uint256) {
+        return MAX_LAG;
+    }
+
+    function dropDelay() external pure returns (uint256) {
+        return DROP_DELAY;
+    }
+
+    function dropGrace() external pure returns (uint256) {
+        return DROP_GRACE;
+    }
+
+    function feeGas() external pure returns (uint256) {
+        return FORCE_FEE_GAS;
+    }
+
+    function feeCap() external pure returns (uint256) {
+        return FORCE_FEE_CAP;
+    }
+
+    function feeMask() external pure returns (uint256) {
+        return FEE_MASK;
+    }
+
+    function lagShift() external pure returns (uint256) {
+        return LAG_SHIFT;
+    }
+
+    function lagMask() external pure returns (uint256) {
+        return LAG_MASK;
+    }
 }

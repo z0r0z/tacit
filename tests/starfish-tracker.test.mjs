@@ -418,7 +418,7 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(/A quantum computer that breaks SP1's elliptic-curve proof still faces the hash-based one/.test(pillars));
   assert.ok(/<h2>Regenerative by design<\/h2>/.test(pillars));
   assert.ok(/A chain can retire to a successor with new cryptography, the way a starfish regrows an arm\. Notes move across in one private spend, exits stay open, and history stays on Ethereum/.test(pillars));
-  assert.ok(/Post an exit straight to Ethereum and every block must take it in order\. If a chain ever stops, anyone can open the exodus and each note withdraws on its own/.test(pillars));
+  assert.ok(/Post an exit straight to Ethereum with an ETH escrow for the leader, and once it is due blocks must take it in order, unless nothing has landed for a week\. If a chain ever stops, anyone can open the exodus and each note withdraws on its own/.test(pillars));
   assert.ok(!/exit in and walk out/.test(html));
   assert.ok(!/hash functions alone/.test(html));
   // the notes are static markup, drawn with the first paint, not by the tracker script

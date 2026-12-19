@@ -3,8 +3,8 @@ import Std
 /-!
 # Streaming settlement: records, atomic steps, and checked prefixes
 
-Source-directed contract model of ZkStreamBase.sol at
-`d26310b301a38dbaf3d936671218566ec77bcf45`.
+Source-directed contract model of ZkStreamBase.sol at the commit pinned in
+`source-lock.json`.
 
 The actual key function is abstract, not assumed injective. A separate local
 binding premise identifies supplied states with recorded provenance. `execute`
