@@ -549,8 +549,9 @@ test('the card quotes a withdrawal at what the contract pays out, the exit fee a
   const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
   assert.match(src, /About \$\{v\(info\.exitProceeds\)\} lands on Ethereum, after the 0\.1% exit fee\./);      // the wallet's exitProceeds is terms.paidOut(shares): worth less EXIT_FEE_BPS (block/src/lib.rs paid_out)
   assert.ok(!/exitProceeds\) \/ 1000n/.test(src), 'the exit fee is not taken off a second time');
-  assert.match(src, /const clearReadNote = \(\) => \{ readFails = 0; \$\('sfc-card-note-read'\)\?\.remove\(\); \};/);
-  assert.equal((src.match(/clearReadNote\(\);/g) || []).length, 2, 'disconnecting and switching account both clear it');
+  assert.match(src, /function clearSession\(\) \{[^}]*S\.root = null;[\s\S]*?reads = newReads\(\);\s*paintRead\(\);/);
+  assert.match(src, /closest\('#sfc-who'\).*forget\(\); clearSession\(\);/);
+  assert.match(src, /'tacit:evm-accounts',[^}]*clearSession\(\);/);
 });
 
 test('the wallet reads the chain\'s block records through the private route, on a route of its own, and never straight from a public node', () => {

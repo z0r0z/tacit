@@ -1,6 +1,7 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
+import * as walletPrompts from '/wallet-prompts.js';
 import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
@@ -25,6 +26,45 @@ const say = (text, { bad = false, wallet = false } = {}) => {
   el.toggleAttribute('data-bad', bad);
   if (text && wallet) { const a = document.createElement('a'); a.href = '/starfish/wallet/'; a.textContent = 'Open wallet'; el.append(' ', a); }
 };
+
+// The unversioned prompt module may still be cached from a previous release.
+function requirePromptGuard() {
+  if (typeof walletPrompts.checkedPrompt !== 'function') {
+    throw Object.assign(new Error('Reload this page to update the wallet connection.'), { code: 4100, reloadWallet: true });
+  }
+  walletPrompts.assertPromptProvider?.(S.provider);
+}
+
+// An account change can end the session during either provider prompt, even
+// if the same account reconnects before the request resolves.
+function sessionProvider(p) {
+  const session = reads, from = S.address;
+  if (!p || !from) throw new Error('Connect an Ethereum wallet first.');
+  function check() {
+    if (session !== reads || from !== S.address || p !== S.provider) {
+      throw Object.assign(new Error('Wallet changed. Please try again.'), { code: 4100 });
+    }
+  }
+  requirePromptGuard();
+  return {
+    from,
+    request(args, beforeSend) {
+      check();
+      return walletPrompts.checkedPrompt(p, args, () => {
+        check();
+        beforeSend?.();
+      });
+    },
+  };
+}
+
+async function sendMainnet(p, tx, beforeSend) {
+  const wallet = sessionProvider(p);
+  if (BigInt(await wallet.request({ method: 'eth_chainId' })) !== 1n) {
+    await wallet.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  }
+  return wallet.request({ method: 'eth_sendTransaction', params: [{ ...tx, from: wallet.from }] }, beforeSend);
+}
 
 // The wallet and its host, made once, on the first Connect.
 function load() {
@@ -57,14 +97,11 @@ function load() {
       },
       txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
       sendTx: async ({ to, data, value = 0n }) => {
-        const p = provider();
-        if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
-        if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-        return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+        return sendMainnet(provider(), { to, data, value: '0x' + BigInt(value).toString(16) });
       },
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
-      signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-      signTypedData: (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
+      signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: sessionProvider(provider()) }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+      signTypedData: (typed, who) => sessionProvider(provider()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
     });
     return { evm, read, rpc, factory: wm.default };
   }).catch((e) => { lib = null; throw e; }));
@@ -126,33 +163,52 @@ function cheer(anchor = $('sfc-go')) {
 }
 let flow = 0;   // a press owns the status line until the next one
 
-let reading = false, again = false, readAt = 0;
-let readFails = 0;
-const clearReadNote = () => { readFails = 0; $('sfc-card-note-read')?.remove(); };      // the note is about the wallet that failed to read: it goes when that wallet does
-const READ_TROUBLE = 'Having trouble reading your balance right now. Your funds are safe, and this keeps retrying.';
+// A disconnected wallet's outstanding read must not block or update the next session.
+const newReads = () => ({ busy: false, again: false, started: 0, finished: 0, updated: 0, failed: false });
+let reads = newReads();
+function clearSession() {
+  S.address = null; S.provider = null; S.root = null;
+  S.balances = null; S.view = null; S.boxes = {};
+  reads = newReads();
+  paintRead();
+  say('');
+  paint();
+}
+function paintRead() {
+  const { busy, started, updated, failed } = reads;
+  const now = Date.now(), minutes = Math.floor((now - updated) / 60_000);
+  const age = !updated ? '' : minutes < 1 ? 'Updated less than a minute ago' : `Last updated ${minutes} min ago`;
+  const state = busy && (failed || now - started >= 2000) ? 'Updating balances…'
+    : failed ? (updated ? 'Couldn’t refresh balances.' : 'Couldn’t load balances.') : '';
+  $('sfc-read').toggleAttribute('hidden', !S.root || !(state || age));
+  if ($('sfc-read-state').textContent !== state) $('sfc-read-state').textContent = state;
+  if ($('sfc-age').textContent !== age) $('sfc-age').textContent = age;
+  $('sfc-retry').toggleAttribute('hidden', !failed || busy);
+}
 async function balances() {
-  const w = wallet();
+  const w = wallet(), r = reads;
   if (!w) return;
-  if (reading) { again = true; return; }   // something changed while a read was out: read once more after it
-  reading = true;
+  if (r.busy) { r.again = true; return; }
+  r.busy = true;
+  r.started = Date.now();
+  paintRead();
   try {
     const v = await w.view();
-    if (w === wallet()) { S.view = v; S.balances = v.balances; }
-    if (readFails >= 3 && $('sfc-card-note-read')) $('sfc-card-note-read').remove();
-    readFails = 0;
+    if (r !== reads || w !== wallet()) return;
+    S.view = v;
+    S.balances = v.balances;
+    r.updated = Date.now();
+    r.failed = false;
   } catch {
-    // the next tick reads again; after a few misses in a row the card says so
-    if (++readFails === 3 && !$('sfc-card-note-read')) {
-      const p = document.createElement('p');
-      p.id = 'sfc-card-note-read'; p.setAttribute('role', 'status');
-      p.style.cssText = 'margin:10px 0 0;font-size:12px;text-align:center;color:var(--mute)';
-      p.textContent = READ_TROUBLE;
-      $('sfc-bal').after(p);
+    r.failed = true;
+  } finally {
+    if (r === reads) {
+      r.busy = false;
+      r.finished = Date.now();
+      paintRead();
+      paint();
+      if (r.again) { r.again = false; balances(); }
     }
-  }
-  finally {
-    reading = false; readAt = Date.now(); paint();
-    if (again) { again = false; balances(); }
   }
 }
 const waiting = () => !!S.view?.rows.some((r) => r.state === 'sent' || r.state === 'waiting');
@@ -182,7 +238,7 @@ function tickBars() {
     el.querySelector('em').textContent = left;
   }
 }
-setInterval(() => { if (!document.hidden) tickBars(); }, 1000);
+setInterval(() => { if (!document.hidden) { tickBars(); if (S.root) paintRead(); } }, 1000);
 const ENDED = {
   refused: 'The node refused this. Nothing has left your balance.',
   reclaimable: 'The node refused this deposit. You can take it back in the wallet.',
@@ -275,42 +331,49 @@ async function publishName() {
   if (S.busy || !S.root) return;
   const name = $('sfc-name').value.trim().toLowerCase();
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
+  const session = reads;
   S.busy = true; say(''); paint();
   try {
     const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=b7e87f98'), import('/vendor/tacit-deps.min.js')]);
-    const w = wallet(), short = await w.shortAddress();
-    await postV2Address(await w.address());
+    if (session !== reads) return;
+    const w = wallet(), short = await w.shortAddress(), address = await w.address();
+    if (session !== reads) return;
+    await postV2Address(address);
+    if (session !== reads) return;
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
     let node = new Uint8Array(32);
     for (const label of name.split('.').reverse()) node = d.keccak_256(new Uint8Array([...node, ...d.keccak_256(enc.encode(label))]));
     const str = (t) => word(enc.encode(t).length) + hx(enc.encode(t)).padEnd(Math.ceil(enc.encode(t).length / 32) * 64, '0');
     const key = str('tacit2');
     const data = '0x' + hx(d.keccak_256(enc.encode('setText(uint256,string,string)'))).slice(0, 8) + hx(node) + word(96) + word(96 + key.length / 2) + key + str(short);
-    const p = S.provider;
-    if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-    say('Confirm in your wallet.');
-    await p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to: '0x0000000000696760E15f265e828DB644A0c242EB', data }] });
+    await sendMainnet(S.provider, { to: '0x0000000000696760E15f265e828DB644A0c242EB', data }, () => say('Confirm in your wallet.'));
+    if (session !== reads) return;
     say(`Sent. Once it confirms, people can pay ${name} privately.`);
   } catch (e) {
+    if (session !== reads) return;
     say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e), { bad: true });
   } finally { S.busy = false; paint(); }
 }
 
 const QUOTE_PATH = { 1: '/starfish-move/quote-eth', 2: '/starfish-move/quote', 3: '/starfish-move/quote-dai', 4: '/starfish-move/quote-wsteth' };
-async function goReceive() {
+async function goReceive(stale, free) {
   const b = box(), id = S.asset.id;
   if (!b) return showBox();
   if (!b.units) {
     await readBox();
-    if (!b.units) say('Nothing has arrived yet.');
+    if (!stale() && !b.units) say('Nothing has arrived yet.');
     return;
   }
   if (b.index == null) { say('Finish this one in the wallet.', { wallet: true }); return; }
+  if (S.self) requirePromptGuard();
   say('Proving on this device…');
   await new Promise((ok) => setTimeout(ok, 30));
-  const mine = flow;
+  if (stale()) return;
   const onStage = (stage, info = {}) => {
-    if (mine !== flow) return;
+    if (stale()) {
+      if (stage === 'accepted') free();
+      return;
+    }
     if (stage === 'warning') say(info.message, { bad: true });
     else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : info.relay ? 'Proved. Sending it through the relay…' : 'Proved. Confirm in your wallet.');
     else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
@@ -318,15 +381,18 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=818f2308'), import('/starfish/wallet/box-complete.js?cb=c1ffb6f6')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=c4ecd757').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=818f2308'), import('/starfish/wallet/box-complete.js?cb=39f54d05')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=d8b5b9b8').then((t) => t.ethRoom()).catch(() => null) : null;
+    if (stale()) return;
     return completeEthBox({
-      room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
-      confirm: (text) => globalThis.confirm(text), say,
+      beforeWallet: requirePromptGuard, room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage,
+      spend: info => !stale() && confirmSpend(info),
+      confirm: text => !stale() && globalThis.confirm(text),
+      say: (...args) => { if (!stale()) say(...args); },
       quote: () => relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1]), submit: (data, o) => relaySubmit(data, o),
     });
   })();
-  if (mine !== flow) return;
+  if (stale()) return;
   if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
   else if (r?.receipt?.status === 'landed') say('');
   readBox().catch(() => {});
@@ -573,8 +639,8 @@ function paintMoving() {
     $('sfc-amt-label').textContent = 'You move';
     $('sfc-who').textContent = S.address ? short(S.address) : '';
     card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=c4ecd757')).then((m) => {
-      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=d8b5b9b8')).then((m) => {
+      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { beforeWallet: requirePromptGuard, reloadAdvice, wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
@@ -590,7 +656,7 @@ function paintMoving() {
       connect: () => go(),
       read: (to, data) => load().then((l) => l.read(to, data)),
       rpc: (method, params) => load().then((l) => l.rpc(method, params)),
-      sendTx: ({ to, data }) => S.provider.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data }] }),
+      sendTx: ({ to, data }) => sendMainnet(S.provider, { to, data }),
     });
   }, () => { moveLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
 }
@@ -755,8 +821,15 @@ async function ethToWsteth(units) {
   throw new Error('That amount is too small to stake.');
 }
 
-// What a failure says on the card. Messages that are already plain pass through.
+// DAI approval can fail before a pending row exists. A lost reply still
+// needs its recovery message, even if the provider has since changed.
+function reloadAdvice(e) {
+  if (!e?.uncertain && e?.cause?.reloadWallet) return 'Reload this page to update the wallet connection.';
+}
+
 function plain(e) {
+  const advice = reloadAdvice(e);
+  if (advice) return advice;
   if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') return 'Cancelled. Nothing was sent.';
   const m = String(e?.message || e);
   if (e?.code === -32002 || /already pending/i.test(m)) return 'Your wallet already has a request open. Finish it there, then press again.';
@@ -777,13 +850,17 @@ async function go() {
   if (S.busy || (S.opening && !S.root)) return;
   S.busy = true; say(''); paint();
   const mine = ++flow;
+  // An account change replaces reads even when the same wallet reconnects.
+  const session = S.root ? reads : null;
+  const stale = () => mine !== flow || (session !== null && session !== reads);
   let flowDone = false;
   const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; paint(); };
   try {
     if (!S.root) { await connect(); return; }
+    if (S.tab === 'deposit') requirePromptGuard();
     S.lock = true;   // the tab and the token stay as they are until this is sent or has failed: the confirmation reads them
     const t = S.tab;
-    if (t === 'receive') { await goReceive(); return; }
+    if (t === 'receive') { await goReceive(stale, free); return; }
     let amount = typed();
     if (!amount) throw new Error(amountError());
     const to = $('sfc-to').value.trim();
@@ -795,7 +872,12 @@ async function go() {
     if (zapping()) { amount = await ethToWsteth(amount); id = 4; kind = 'eth-wsteth'; }
     else if (swapping()) kind = 'eth-swap';
     const onStage = (stage, info = {}) => {
-      if (flowDone || mine !== flow) return;
+      if (flowDone) return;
+      if (stale()) {
+        // Release the original prompt lock on acceptance, without touching the new session's notice or inputs.
+        if (stage === 'accepted') free();
+        return;
+      }
       if (stage === 'warning') say(info.message, { bad: true });
       else if (stage === 'wallet') say('Confirm the deposit in your wallet.');
       else if (stage === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm. The deposit comes next.' : `Step 1 of 2: approve exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
@@ -809,18 +891,20 @@ async function go() {
         balances();
       } else if (stage === 'landed') balances();   // the row turns solid when this read has scanned and verified the block
     };
+    if (stale()) return;
     say('Proving on this device…');
     await new Promise((ok) => setTimeout(ok, 30));
     // A spend that landed after the wallet stopped waiting for it is still on record as pending, and would hold up this one.
     if (t !== 'deposit') await w.pending?.().catch(() => {});
-    const options = { kind, onStage, confirm: confirmSpend };
+    if (stale()) return;
+    const options = { kind, onStage, confirm: info => !stale() && confirmSpend(info) };
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : await w.send(id, amount, to, options);
-    if (mine !== flow) return;
+    if (stale()) return;
     if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
     else if (r?.receipt?.status === 'landed') say('');
     balances();
   } catch (e) {
-    if (mine !== flow) return;
+    if (stale()) return;
     say(plain(e), { bad: true });
   } finally { free(); }
 }
@@ -828,11 +912,12 @@ async function go() {
 if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   (globalThis.__tacitV2 ||= {}).routeFetch ||= apiFetch({ fetchImpl: no, ask: () => false });
   card.addEventListener('click', (e) => {
+    if (e.target.closest('#sfc-retry') && reads.failed && !reads.busy) balances();
     const tab = e.target.closest('[data-tab]'), chip = e.target.closest('[data-asset]');
     const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
     if (pay) { S.payEth = pay.dataset.pay === 'eth'; paint(); }
     const gone = e.target.closest('[data-dismiss]');
-    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint(); }
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); clearSession(); }
     const pct = e.target.closest('[data-pct]');
     if (pct) usePct(Number(pct.dataset.pct));
     if (e.target.closest('#sfc-name-go')) publishName();
@@ -858,10 +943,10 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
     if (S.address || e.detail?.accounts) forget();
-    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint();
+    clearSession();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - reads.finished < 15_000) return; fee(); balances(); });
   tokenMenu();
   // a link from the Tacit V1 balance opens the move, with its amount
   const asked = new URL(location.href).searchParams;
@@ -886,7 +971,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
   fee();
   rate().then(paint, () => {});
   setInterval(() => { if (document.hidden) return; fee(); balances(); if (S.tab === 'receive') readBox().catch(() => {}); }, 60_000);
-  setInterval(() => { if (!document.hidden && waiting() && Date.now() - readAt > 14_000) balances(); }, 15_000);
+  setInterval(() => { if (!document.hidden && waiting() && Date.now() - reads.finished > 14_000) balances(); }, 15_000);
 } else {
   card.hidden = true;
 }
