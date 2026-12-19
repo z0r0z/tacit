@@ -115,13 +115,22 @@ await check('sender: the quote says what is paid and what they get, and stops wh
   UI.mountMakeGift(root, env);
   const amt = root.querySelector('input.sfg-amt'), go = root.querySelector('.sfg-go');
   assert.ok(go.disabled, 'no amount yet');
+  assert.match(text(root), /The smallest gift is 0\.0001 ETH, twice that fee, so it can still be claimed if the fee goes up\./, 'before anything is typed the panel says what the smallest gift is');
   type(amt, '1');
   assert.ok(!go.disabled);
   assert.match(text(root), /You pay 1\.00005 ETH: the gift and a 0\.00005 ETH fee/);
   assert.match(text(root), /They get about 0\.99995 ETH after the fee to claim it/);
-  type(amt, '0.00005');
-  assert.ok(go.disabled);
-  assert.match(text(root), /more than the 0\.00005 ETH fee/);
+  // the smallest gift is twice the fee to claim it (the fee is 0.00005 ETH, so 0.0001): the fee can rise before the link is opened
+  for (const small of ['0.00005', '0.00009999']) {   // the fee itself, and a hair under twice it
+    type(amt, small);
+    assert.ok(go.disabled, `${small} is under the smallest gift`);
+    assert.match(text(root), /A gift has to be at least 0\.0001 ETH: twice the 0\.00005 ETH fee to claim it, so it can still be claimed if the fee goes up\./);
+  }
+  type(amt, '0.0001');   // exactly twice the fee is allowed
+  assert.ok(!go.disabled, 'twice the fee is enough');
+  assert.match(text(root), /You pay 0\.00015 ETH: the gift and a 0\.00005 ETH fee/);
+  assert.match(text(root), /They get about 0\.00005 ETH after the fee to claim it/);
+  assert.match(text(root), /That fee is a large part of such a small gift/);
   type(amt, '2');
   assert.ok(go.disabled);
   assert.match(text(root), /more than your private balance: 2 ETH/);
@@ -132,6 +141,37 @@ await check('sender: the quote says what is paid and what they get, and stops wh
   click(btn(root, 'Max'));
   assert.equal(amt.value, '1.99995');
   assert.ok(!go.disabled);
+});
+
+await check('sender: Max is offered only when the balance reaches the smallest gift, and nothing under it is sent', async () => {
+  // the fee is 0.00005 ETH: the smallest gift is 0.0001, and sending it costs one more fee, so 0.00015 is the least balance that can make a gift
+  const low = setup({ balance: 14_999n });
+  UI.mountMakeGift(low.root, low.env);
+  assert.equal(btn(low.root, 'Max'), undefined, 'a balance of 0.00014999 ETH cannot make the smallest gift: Max is not offered');
+  const enough = setup({ balance: 15_000n });
+  UI.mountMakeGift(enough.root, enough.env);
+  click(btn(enough.root, 'Max'));
+  const amt = enough.root.querySelector('input.sfg-amt');
+  assert.equal(amt.value, '0.0001', 'Max fills in the smallest gift, and it is accepted');
+  assert.ok(!enough.root.querySelector('.sfg-go').disabled);
+  // under the smallest gift the button is off, and pressing it anyway sends nothing
+  type(amt, '0.00009');
+  assert.ok(enough.root.querySelector('.sfg-go').disabled);
+  click(enough.root.querySelector('.sfg-go'));
+  await flush(80);
+  assert.equal(enough.w.sender.sends.length, 0, 'nothing was sent');
+  assert.match(text(enough.root), /A gift has to be at least 0\.0001 ETH/);
+});
+
+await check('sender: the smallest gift follows the token picked: twice its own fee', async () => {
+  const { env, root } = setup({ over: { fee: (id) => (id === 2 ? 20_000n : FEE) } });   // TAC costs 0.0002 to move, ETH 0.00005
+  UI.mountMakeGift(root, env);
+  assert.match(text(root), /The smallest gift is 0\.0001 ETH, twice that fee/);
+  click(root.querySelector('[data-gift-asset="tac"]'));
+  assert.match(text(root), /Fee 0\.0002 TAC to send it/);
+  assert.match(text(root), /The smallest gift is 0\.0004 TAC, twice that fee/);
+  type(root.querySelector('input.sfg-amt'), '0.0003');
+  assert.match(text(root), /A gift has to be at least 0\.0004 TAC: twice the 0\.0002 TAC fee to claim it/);
 });
 
 await check('sender: a gift is paid to the address its link opens, the link and PIN are shown, and the record holds no secret', async () => {
