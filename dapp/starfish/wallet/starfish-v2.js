@@ -443,7 +443,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
     const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" enterkeyhint="go" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
     const wstEthChoice = ui.mode !== 'deposit' ? ''
-      : a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Pay with ETH, staked into this much wstETH</label>`
+      : a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Pay with ETH: staked at Lido or swapped, whichever is cheaper, into this much wstETH in the same transaction</label>`
       : a.id === 2 || a.id === 3 ? `<label class="v2-check"><input id="v2-eth-swap" type="checkbox"${ui.ethSwap ? ' checked' : ''}> Pay with ETH, swapped into this much ${a.symbol} in the same transaction</label>` : '';
     const oldNudge = oldLine ? `<div class="v2-nudge"><span>You have ${esc(oldLine.value || 'an')} ${esc(a.symbol)} in your earlier balance.</span><button type="button" data-v2-mode="move">Move to Starfish</button></div>` : '';
     const bindLine = !signed ? '<p class="v2-note">Connect an Ethereum wallet to open your Starfish account.</p>'
@@ -560,7 +560,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     };
     try {
       const amount = kind === 'move' ? null : parseUnits(String(ui.amount).trim().replace(/^\./, '0.').replace(/\.$/, ''), VALUE_DECIMALS);
-      const options = { confirm: confirmSpend, kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-wsteth' : (ui.asset.id === 2 || ui.asset.id === 3) && ui.ethSwap ? 'eth-swap' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
+      const options = { confirm: confirmSpend, kind: ui.asset.id === 4 && ui.wstEthFromEth ? 'eth-swap' : (ui.asset.id === 2 || ui.asset.id === 3) && ui.ethSwap ? 'eth-swap' : null, onStage, pending: { asset: ui.asset.id, amount: String(amount || ''), recipient: ui.recipient, kind } };
       const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the Starfish action yet.');
       if (!live()) return;
