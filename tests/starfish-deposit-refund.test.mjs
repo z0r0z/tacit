@@ -8,7 +8,7 @@ import { createV2Ui, feeShown, formatValue, V2_ASSETS } from '../dapp/starfish/w
 const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
 const part = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
 const { document } = new JSDOM('<ul id="sfc-acts"></ul><main></main>').window;
-const fee = { assets: V2_ASSETS.map(a => ({ asset: a.id, tip: '10000000', fee: '10000000' })) };
+const fee = { assets: V2_ASSETS.map(a => ({ asset: a.id, least: '1000', tip: '10000000', fee: '10000000' })) };
 const S = { tab: 'deposit', root: {}, fee, asset: V2_ASSETS[1], rate: 10n ** 18n };
 let amount = 50000000000n;
 const { line, paintActs } = runInNewContext(part('const KINDS =', 'function balanceRow(') +
@@ -43,7 +43,9 @@ assert.doesNotMatch(line(), /refund/);
 amount = 50000000000n;
 for (S.tab of ['receive', 'send', 'withdraw']) assert.doesNotMatch(line(), /refund/);
 ui.state.mode = 'send';
+ui.state.asset = V2_ASSETS[1];
 ui.render();
+assert.match(root.querySelector('.v2-fee b').textContent, /0\.10001 TAC/);
 assert.doesNotMatch(root.textContent, /refund/);
 
 const list = document.getElementById('sfc-acts');
@@ -51,7 +53,7 @@ for (const [kind, state] of [['deposit', 'landed'], ['deposit', 'waiting'], ['de
   S.view = { rows: [{ id: 'x', asset: 2, units: '1', kind, state }] };
   paintActs();
   if (kind === 'deposit' && state === 'landed') {
-    assert.match(list.textContent, /Done.*TAC payment can be change.*refund address/);
+    assert.match(list.textContent, /Done.*TAC payment can be change.*refund address.*records a credit there/);
     assert.doesNotMatch(list.textContent, /your Ethereum address/);
   } else assert.doesNotMatch(list.textContent, /refund address/);
 }
