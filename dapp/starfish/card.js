@@ -24,6 +24,25 @@ const say = (text, { bad = false, wallet = false } = {}) => {
   if (text && wallet) { const a = document.createElement('a'); a.href = '/starfish/wallet/'; a.textContent = 'Open wallet'; el.append(' ', a); }
 };
 
+// An account change can end the session during either provider prompt, even
+// if the same account reconnects before the request resolves.
+async function sendMainnet(p, tx, beforeSend) {
+  const session = reads, from = S.address;
+  if (!p || !from) throw new Error('Connect an Ethereum wallet first.');
+  const check = () => {
+    if (session !== reads || from !== S.address || p !== S.provider) throw new Error('Wallet changed. Please try again.');
+  };
+  check();
+  const chain = await p.request({ method: 'eth_chainId' });
+  check();
+  if (BigInt(chain) !== 1n) {
+    await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+    check();
+  }
+  beforeSend?.();
+  return p.request({ method: 'eth_sendTransaction', params: [{ ...tx, from }] });
+}
+
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
@@ -55,10 +74,7 @@ function load() {
       },
       txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
       sendTx: async ({ to, data, value = 0n }) => {
-        const p = provider();
-        if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
-        if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-        return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
+        return sendMainnet(provider(), { to, data, value: '0x' + BigInt(value).toString(16) });
       },
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
       signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
@@ -292,23 +308,26 @@ async function publishName() {
   if (S.busy || !S.root) return;
   const name = $('sfc-name').value.trim().toLowerCase();
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
+  const session = reads;
   S.busy = true; say(''); paint();
   try {
     const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=b7e87f98'), import('/vendor/tacit-deps.min.js')]);
-    const w = wallet(), short = await w.shortAddress();
-    await postV2Address(await w.address());
+    if (session !== reads) return;
+    const w = wallet(), short = await w.shortAddress(), address = await w.address();
+    if (session !== reads) return;
+    await postV2Address(address);
+    if (session !== reads) return;
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
     let node = new Uint8Array(32);
     for (const label of name.split('.').reverse()) node = d.keccak_256(new Uint8Array([...node, ...d.keccak_256(enc.encode(label))]));
     const str = (t) => word(enc.encode(t).length) + hx(enc.encode(t)).padEnd(Math.ceil(enc.encode(t).length / 32) * 64, '0');
     const key = str('tacit2');
     const data = '0x' + hx(d.keccak_256(enc.encode('setText(uint256,string,string)'))).slice(0, 8) + hx(node) + word(96) + word(96 + key.length / 2) + key + str(short);
-    const p = S.provider;
-    if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-    say('Confirm in your wallet.');
-    await p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to: '0x0000000000696760E15f265e828DB644A0c242EB', data }] });
+    await sendMainnet(S.provider, { to: '0x0000000000696760E15f265e828DB644A0c242EB', data }, () => say('Confirm in your wallet.'));
+    if (session !== reads) return;
     say(`Sent. Once it confirms, people can pay ${name} privately.`);
   } catch (e) {
+    if (session !== reads) return;
     say(e?.code === 4001 ? 'Cancelled. Nothing was sent.' : e?.message || String(e), { bad: true });
   } finally { S.busy = false; paint(); }
 }

@@ -30,15 +30,25 @@ const mocks = {
     export function keep() {}
     export async function recall(load) { await load(); return { address: '0x' + 'ab'.repeat(20), root: {} }; }`,
   '/evm-wallet.js': `export const makeEvmWallet = () => ({
-    provider: () => ({}), connect: async () => ({ address: 'cd'.repeat(20) }), deriveV2Root: async () => ({})
+    provider: () => window.injected, connect: async () => ({ address: 'cd'.repeat(20) }), deriveV2Root: async () => ({})
   });`,
   '/starfish/wallet/starfish-v2-wallet.js': `
-    export function configureV2Wallet() {}
+    window.injected = {
+      calls: [],
+      async request({ method, params }) {
+        this.calls.push({ method, params });
+        if (method === this.pause) await new Promise(resolve => { this.resume = resolve; });
+        if (method === 'eth_chainId') return this.chain;
+        if (method === 'eth_sendTransaction') return '0x' + '11'.repeat(32);
+      },
+    };
+    export function configureV2Wallet({ sendTx }) { window.sendTx = sendTx; }
     window.reads = [];
     window.deposits = [];
     const w = {
       view: () => new Promise((resolve, reject) => reads.push((n, rows = []) =>
         n == null ? reject(Error('offline')) : resolve({ rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
+      address: async () => 'test',
       shortAddress: async () => 'test',
       newBox: async id => {
         const address = '0x' + 'ab'.repeat(20);
@@ -239,6 +249,58 @@ try {
     assert.equal(await page.locator('#sfc-go').isEnabled(), true);
     await page.evaluate(() => completion.finish('refused'));
     assert.equal(await notice(), '');
+    // Exercise the card's actual transaction adapter across provider prompts.
+    const chain = 'eth_chainId', change = 'wallet_switchEthereumChain', send = 'eth_sendTransaction';
+    const start = (pause, network = '0x2') => page.evaluate(([pause, network]) => {
+      Object.assign(injected, { pause, chain: network, calls: [], resume: null });
+      window.result = sendTx({ to: '0x' + '11'.repeat(20), data: '0xab', value: 5n })
+        .then(() => 'sent', e => e.message);
+    }, [pause, network]);
+    const methods = () => page.evaluate(() => injected.calls.map(c => c.method));
+    const resume = () => page.evaluate(() => { injected.resume(); return window.result; });
+    await page.click('#sfc-go');
+    await start(change);
+    await page.waitForFunction(() => !!injected.resume);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('tacit:evm-accounts',
+      { detail: { accounts: ['0x' + 'ef'.repeat(20)] } })));
+    const changed = await resume();
+    assert.deepEqual(await methods(), [chain, change]);
+    assert.match(changed, /wallet changed/i);
+
+    await page.click('#sfc-go');
+    await start(chain);
+    await page.waitForFunction(() => !!injected.resume);
+    await disconnect();
+    await page.click('#sfc-go'); // same account and provider, new session
+    assert.match(await resume(), /wallet changed/i);
+    assert.deepEqual(await methods(), [chain]);
+
+    for (const network of ['0x1', '0x2']) {
+      await start(null, network);
+      assert.equal(await page.evaluate(() => window.result), 'sent');
+      assert.deepEqual(await methods(), network === '0x1' ? [chain, send] : [chain, change, send]);
+      assert.deepEqual(await page.evaluate(() => injected.calls.at(-1).params[0]),
+        { from: '0x' + 'cd'.repeat(20), to: '0x' + '11'.repeat(20), data: '0xab', value: '0x5' });
+    }
+    // Name publication uses the same provider but has its own UI and notices.
+    await page.click('[data-tab="receive"]');
+    await page.fill('#sfc-name', 'test.wei');
+    await page.evaluate(() => {
+      window.__tacitV2 = { routeFetch: async () => Response.json({}) };
+      Object.assign(injected, { calls: [], pause: 'wallet_switchEthereumChain', resume: null });
+    });
+    await page.click('#sfc-name-go');
+    await page.waitForFunction(() => !!injected.resume);
+    await disconnect();
+    await page.evaluate(() => injected.resume());
+    await page.waitForFunction(() => !document.querySelector('#sfc-go').disabled);
+    assert.deepEqual(await methods(), [chain, change]);
+    assert.equal(await notice(), '');
+    await page.click('#sfc-go');
+    await page.evaluate(() => { injected.pause = null; });
+    await page.click('#sfc-name-go');
+    await page.waitForFunction(() => document.querySelector('#sfc-say').textContent.startsWith('Sent.'));
+    assert.deepEqual(await methods(), [chain, change, chain, change, send]);
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Balance refresh passed at width', width);
