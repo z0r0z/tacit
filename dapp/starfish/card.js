@@ -527,13 +527,20 @@ function line() {
   return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum\n${feePart} + 0.1% · ${WAIT}`;
 }
 
-// A deposit no larger than its fee lands nothing: the button says the minimum instead of taking the click.
+// A positive amount can buy no spendable value even above the tip. Use the same
+// estimate as the preview. Unknown terms leave the original fee check in place.
 function feeStop() {
   if (S.tab !== 'deposit' || swapping()) return null;
-  const a = landing(), v = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === a.id), 'deposit');
+  const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id);
   let n = typed();
-  if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
-  if (v == null || !n || n > v) return null;
+  if (!n) return null;
+  if (zapping()) {
+    if (!S.rate) return null;
+    n = n * 10n ** 18n / S.rate;
+  }
+  if (!n || depositEstimate(n, f) === 0n) return 'Increase deposit amount';
+  const v = feeShown(f, 'deposit');
+  if (v == null || n > v) return null;
   const min = zapping() ? v * S.rate / 10n ** 18n : v, step = 10n ** BigInt(Math.max(0, String(min).length - 2));
   return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
 }
@@ -833,7 +840,11 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     clearTimeout(t);
     if (zapping() && !S.rate) t = setTimeout(() => rate().then(paint, () => {}), 300);
   });
-  $('sfc-form').addEventListener('submit', (e) => { e.preventDefault(); go(); });
+  $('sfc-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (S.root && feeStop()) { paint(); return; }
+    go();
+  });
   window.addEventListener('tacit:evm-accounts', (e) => {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
