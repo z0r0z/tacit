@@ -213,6 +213,23 @@ theorem unif_prod : unif (A × B) = (unif A).bind (fun a => (unif B).map (Prod.m
   push_cast
   rw [ENNReal.mul_inv (Or.inl (by simp)) (Or.inl (by simp))]
 
+/-- Sampling a pair uniformly, then mapping, is sampling the first component and then the second. -/
+theorem unif_prod_map {Z : Type*} (g : A × B → Z) :
+    (unif (A × B)).map g = (unif A).bind (fun a => (unif B).map (fun b => g (a, b))) := by
+  rw [unif_prod A B, PMF.map_bind]
+  refine congrArg (unif A).bind (funext fun a => ?_)
+  rw [PMF.map_comp]
+  rfl
+
+/-- An independent second component does not change the law of a function of the first. -/
+theorem map_unif_fst {Z : Type*} (g : A → Z) :
+    (unif (A × B)).map (fun p => g p.1) = (unif A).map g := by
+  rw [unif_prod_map]
+  have h : ∀ a : A, (unif B).map (fun _ => g a) = PMF.pure (g a) := fun a => PMF.map_const _ _
+  simp only [h]
+  rw [← PMF.bind_pure_comp]
+  rfl
+
 end Prod
 
 end TacitPrivacy

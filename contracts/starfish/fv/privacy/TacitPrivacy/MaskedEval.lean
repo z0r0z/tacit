@@ -23,6 +23,8 @@ exactly uniform, whatever `P0` (the witness) is.
 open Polynomial Finset
 open scoped BigOperators
 
+set_option linter.unusedSectionVars false
+
 namespace TacitPrivacy
 
 section Poly
@@ -37,6 +39,9 @@ noncomputable def polyOf {N : ℕ} (r : Fin N → F) : F[X] :=
 
 theorem polyOf_add {N : ℕ} (r s : Fin N → F) : polyOf (r + s) = polyOf r + polyOf s := by
   simp [polyOf, add_mul, Finset.sum_add_distrib]
+
+theorem polyOf_smul {N : ℕ} (c : F) (r : Fin N → F) : polyOf (c • r) = C c * polyOf r := by
+  simp [polyOf, Finset.mul_sum, mul_assoc]
 
 theorem degree_polyOf_lt {N : ℕ} (r : Fin N → F) : (polyOf r).degree < N :=
   degree_sum_fin_lt r
@@ -184,6 +189,40 @@ noncomputable def maskMap (N : ℕ) {ι : Type*} (m : ℕ) (x zx : ι → F) (ξ
     refine Prod.ext (funext fun j => ?_) (funext fun i => ?_) <;>
       simp [polyOf_add, mul_add]
 
+/-- The evaluations of the mask polynomial itself (no vanishing factor) at the revealed points. -/
+noncomputable def evVec (N : ℕ) {ι : Type*} (m : ℕ) (x : ι → F) (ξ : Fin m → E) :
+    (Fin N → F) →ₗ[F] ((ι → F) × (Fin m → E)) where
+  toFun r := (fun j => (polyOf r).eval (x j), fun i => aeval (ξ i) (polyOf r))
+  map_add' := by
+    intro r s
+    refine Prod.ext (funext fun j => ?_) (funext fun i => ?_) <;> simp [polyOf_add]
+  map_smul' := by
+    intro c r
+    refine Prod.ext (funext fun j => ?_) (funext fun i => ?_)
+    · show (polyOf (c • r)).eval (x j) = c * (polyOf r).eval (x j)
+      rw [polyOf_smul, eval_mul, eval_C]
+    · show aeval (ξ i) (polyOf (c • r)) = c • aeval (ξ i) (polyOf r)
+      rw [polyOf_smul, map_mul, aeval_C, Algebra.smul_def]
+
+/-- The reveal map is the vanishing-polynomial values times the mask evaluations, point by point. -/
+theorem maskMap_eq_mul (N : ℕ) {ι : Type*} (m : ℕ) (x zx : ι → F) (ξ zξ : Fin m → E)
+    (r : Fin N → F) :
+    maskMap N m x zx ξ zξ r = (zx, zξ) * evVec N m x ξ r := by
+  refine Prod.ext (funext fun j => ?_) (funext fun i => ?_) <;> rfl
+
+/-- The reveal map of a whole matrix: every column has its own mask, its own vanishing values, and
+the revealed points are shared. -/
+noncomputable def maskMapMat (N : ℕ) {ι : Type*} (m : ℕ) {Cols : Type*} [Fintype Cols]
+    [DecidableEq Cols] (x : ι → F) (zx : Cols → ι → F) (ξ : Fin m → E) (zξ : Cols → Fin m → E) :
+    (Cols → Fin N → F) →+ (Cols → (ι → F) × (Fin m → E)) :=
+  Pi.addMonoidHom fun c =>
+    (maskMap N m x (zx c) ξ (zξ c)).comp (Pi.evalAddMonoidHom (fun _ : Cols => Fin N → F) c)
+
+theorem maskMapMat_apply (N : ℕ) {ι : Type*} (m : ℕ) {Cols : Type*} [Fintype Cols]
+    [DecidableEq Cols] (x : ι → F) (zx : Cols → ι → F) (ξ : Fin m → E) (zξ : Cols → Fin m → E)
+    (rs : Cols → Fin N → F) (c : Cols) :
+    maskMapMat N m x zx ξ zξ rs c = maskMap N m x (zx c) ξ (zξ c) (rs c) := rfl
+
 /-- **Surjectivity of the reveal map** (the budget lemma): if `Z` is nonzero at every revealed point
 and `#nodes + Σ deg (minpoly ξ_i) ≤ N`, every pattern of revealed values is hit by exactly the same
 number of masks. -/
@@ -206,6 +245,20 @@ theorem maskMap_surjective {N : ℕ} {ι : Type*} [Fintype ι] [DecidableEq ι] 
     rw [hr, hpF]; field_simp [hzx j]
   · show zξ i * aeval (ξ i) (polyOf r) = tE i
     rw [hr, hpE]; field_simp [hzξ i]
+
+theorem maskMapMat_surjective {N : ℕ} {ι : Type*} [Fintype ι] [DecidableEq ι] {m : ℕ}
+    {Cols : Type*} [Fintype Cols] [DecidableEq Cols]
+    (x : ι → F) (zx : Cols → ι → F) (ξ : Fin m → E) (zξ : Cols → Fin m → E)
+    (hx : Function.Injective x) (hzx : ∀ c j, zx c j ≠ 0) (hzξ : ∀ c i, zξ c i ≠ 0)
+    (hgen : ∀ i, Function.Surjective (aeval (ξ i) : F[X] →ₐ[F] E))
+    (hcop : ∀ i j, i ≠ j → IsCoprime (minpoly F (ξ i)) (minpoly F (ξ j)))
+    (hout : ∀ i j, ξ i ≠ algebraMap F E (x j))
+    (hN : Fintype.card ι + ∑ i, (minpoly F (ξ i)).natDegree ≤ N) :
+    Function.Surjective (maskMapMat N m x zx ξ zξ) := by
+  intro t
+  choose rs hrs using fun c =>
+    maskMap_surjective x (zx c) ξ (zξ c) hx (hzx c) (hzξ c) hgen hcop hout hN (t c)
+  exact ⟨rs, funext fun c => by rw [maskMapMat_apply]; exact hrs c⟩
 
 section Uniform
 
