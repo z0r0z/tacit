@@ -435,8 +435,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
     const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = classifyRecipient(ui.recipient);
-    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room for ${formatValue(room.room, 6)} ${a.symbol} right now` : `${a.symbol} is full right now`;
-    const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${formatValue(fv)} ${a.symbol}`;
+    const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room for ${Number(formatValue(room.room, 6)).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${a.symbol} right now` : `${a.symbol} is full right now`;
+    // Three significant digits: the fee moves with gas, so more would only be noise.
+    const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${Number(formatValue(fv)).toLocaleString('en-US', { maximumSignificantDigits: 3 })} ${a.symbol}`;
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
     const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';

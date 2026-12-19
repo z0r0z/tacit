@@ -94,6 +94,46 @@ await test('boxes: a Box deposit moves the bonus when it lands, so crediting it 
   near(r2.lots.find((l) => l.address === B).points, P.lotPoints(0, 3, q), 1e-9);
 });
 
+await test('cap rounds: open on their day at the ladder, slide across the caps room, a raise opens the next, earlier deposits are topped up', () => {
+  const q = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50, rounds: { day: D0 + 2, ladder: [2, 1.75, 1.6, 1.5] } }));
+  const capsAt = (day, ethCap) => ({ block: ++seq, logIndex: 0, time: day * DAY + 50, caps: [String(eth(ethCap)), null, null, null], priceWei: [String(WAD), '0', '0', '0'] });
+  const c0 = capsAt(D0 - 1, 1200);
+  // 200 ETH before the rounds (the launch curve ends near 1.9x), then 100 ETH into a 1200-ETH cap with 1000 in the pool: room 200.
+  const early = [dep(5, { payer: B }), ...Array.from({ length: 39 }, () => dep(5, { payer: B }))];
+  const e2 = early.map((d, i) => ({ ...d, time: (D0) * DAY + 100 + i, payer: '0x' + (i + 1).toString(16).padStart(40, '0') }));
+  const inRound = dep(4, { day: D0 + 2 }), later = dep(4, { day: D0 + 2, payer: B });
+  const blocks = [boot(), land(e2), land([inRound], { day: D0 + 2 }), land([later], { day: D0 + 2 })];
+  const r = P.replay({ deposits: [...e2, inRound, later], blocks, caps: [c0], params: q, excluded: new Set() });
+  assert.equal(r.round.index, 0); near(r.round.start, 2, 1e-12); near(r.round.end, 1.75, 1e-12); near(r.round.room, 200, 1e-6);
+  const real = r.lots.filter((l) => !l.topUp), ups = r.lots.filter((l) => l.topUp);
+  near(real.find((l) => l.key === inRound.key).points, 1000 * 4 * (2 + (2 - 0.25 * 4 / 200)) / 2, 1e-6);
+  // every earlier deposit ends at or above the per-ETH rate of every later one
+  const rate = new Map(real.map((l) => [l.key, l.points / l.eth]));
+  for (const u of ups) { const k = u.key.split(':to:')[0]; rate.set(k, rate.get(k) + u.points / real.find((l) => l.key === k).eth); }
+  const seqRates = real.map((l) => rate.get(l.key));
+  for (let i = 1; i < seqRates.length; i++) assert.ok(seqRates[i] <= seqRates[i - 1] + 1e-9, `deposit ${i} earns more per ETH than ${i - 1}`);
+  assert.ok(ups.length > 0 && ups.every((u) => u.landed === blocks[2].time), 'top-ups land with the deposit that set the higher rate');
+  // a raise opens round 2 from the rate in force, sliding to the next rung
+  const raise = capsAt(D0 + 3, 2000), after = dep(2, { day: D0 + 3, payer: A });
+  const r2 = P.replay({ deposits: [...e2, inRound, later, after], blocks: [...blocks, land([after], { day: D0 + 3 })], caps: [c0, raise], params: q, excluded: new Set() });
+  assert.equal(r2.round.index, 1); near(r2.round.start, P.roundLevel(r.round, r.counted), 1e-9); near(r2.round.end, 1.6, 1e-12);
+  // the rows of a day before the rounds began are the same with rounds on or off
+  const off = P.parseParams(JSON.stringify({ startDay: D0, bonusScale: 4, bonusHalfEth: 50 }));
+  const rowsOf = (params, day) => P.dayRows({ deposits: [...e2, inRound, later], blocks, caps: [c0], params, excluded: new Set(), day });
+  assert.deepEqual(rowsOf(q, D0 + 2), rowsOf(off, D0 + 2));
+  // a top-up adds to what unlocks from the next day on, never takes from a day before
+  for (let day = D0 + 1; day <= D0 + 40; day++) {
+    const on = rowsOf(q, day), base = rowsOf(off, day);
+    for (const row of base) assert.ok((on.find((x) => x.address === row.address)?.points ?? 0) >= row.points - 1e-6);
+  }
+});
+
+await test('cap rounds: off by default, and a ladder that rises is refused', () => {
+  assert.equal(P.parseParams('{}').rounds, null);
+  assert.throws(() => P.parseParams(JSON.stringify({ rounds: { day: 20807, ladder: [1.5, 2] } })), /never rising/);
+  assert.deepEqual(P.decodeCaps('0x' + '0000000000000001' + 'ffffffffffffffff' + '0000000000000003' + '0000000000000004'), ['1', null, '3', '4']);
+});
+
 await test('scoring: priced in ETH at the deposit (TAC, DAI, wstETH)', () => {
   const tac = dep(3000, { asset: 2, price: WAD / 1000n });
   const big = { ...land([tac]), pools: [['0', '0'], [String(eth(100000)), String(eth(100000))], ['0', '0'], ['0', '0']] };

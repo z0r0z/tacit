@@ -82,3 +82,5 @@
 }
 
 .v2-mode[hidden] { display: none; }
+/* the serif's 1 reads as an l: V1 in the mono face */
+#move h2 .v1 { font: 500 .72em/1 var(--mono); letter-spacing: .02em; vertical-align: .08em; }
