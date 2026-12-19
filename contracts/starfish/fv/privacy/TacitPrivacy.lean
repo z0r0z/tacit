@@ -10,4 +10,5 @@ import TacitPrivacy.Pads
 import TacitPrivacy.WrapParams
 import TacitPrivacy.WrapFamilies
 import TacitPrivacy.Wrap
+import TacitPrivacy.JointRank
 import TacitPrivacy.Headline

@@ -17,11 +17,12 @@ an ordered system of pad blocks (`Pads.lean`).  This file
 * proves **negative controls**: with a rank-deficient random-row matrix, a zero challenge, one seed
   short, or a cyclic dependence between blocks, the revealed law DOES depend on the witness;
 * names the WHIR chain statement (`whir_chain_hides`), whose per-stage onto-ness is a hypothesis (the
-  "joint rank" event, whose probability is not formalized here).
+  "joint rank" event; `JointRank.lean` proves the part of it that depends on one challenge, and the rest
+  is not formalized).
 
 What is NOT here: that the Rust prover reveals exactly these blocks with this ordering (that is the
-argued, tested part), the Fiat-Shamir/Merkle/hash layer, the WHIR stage-0 sumcheck masks (a lemma of the
-cited paper), and the probability that a random challenge is degenerate.
+argued, tested part), the Fiat-Shamir/Merkle/hash layer, the WHIR stage-0 sumcheck masks (they rest on
+the paper the code cites, ePrint 2026/391), and the probability that a random challenge is degenerate.
 -/
 
 open scoped BigOperators

@@ -1,4 +1,5 @@
 import TacitPrivacy.Wrap
+import TacitPrivacy.JointRank
 import TacitPrivacy.SpendReal
 import TacitPrivacy.Budget
 import TacitPrivacy.NegativeControls
@@ -73,6 +74,12 @@ import TacitPrivacy.NegativeControls
 #print axioms TacitPrivacy.Wrap.seed_answers_uniform
 #print axioms TacitPrivacy.Wrap.virtual_leaves_uniform
 #print axioms TacitPrivacy.Wrap.whir_chain_hides
+-- wrap: the challenge-dependent part of the joint-rank condition
+#print axioms TacitPrivacy.pencil_singular_card_le
+#print axioms TacitPrivacy.stage_onto_of_det_ne
+#print axioms TacitPrivacy.stage_bad_challenges_le
+#print axioms TacitPrivacy.whir_chain_hides_at_good_challenges
+#print axioms TacitPrivacy.stage_without_L_leaks
 -- wrap: counts at the real parameters
 #print axioms TacitPrivacy.Wrap.column_coordinates_eq_random_rows
 #print axioms TacitPrivacy.Wrap.skip_cells_eq_free_coefficients

@@ -63,6 +63,11 @@ any source file (step 1 of the script strips comments and strings first).
 'TacitPrivacy.Wrap.seed_answers_uniform' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.virtual_leaves_uniform' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.whir_chain_hides' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.pencil_singular_card_le' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.stage_onto_of_det_ne' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.stage_bad_challenges_le' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.whir_chain_hides_at_good_challenges' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.stage_without_L_leaks' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.Wrap.column_coordinates_eq_random_rows' does not depend on any axioms
 'TacitPrivacy.Wrap.skip_cells_eq_free_coefficients' does not depend on any axioms
 'TacitPrivacy.Wrap.seeds_cover_queries' depends on axioms: [propext, Quot.sound]
@@ -78,7 +83,7 @@ any source file (step 1 of the script strips comments and strings first).
 ## All declarations of the package
 
 ```
-declarations checked: 267
+declarations checked: 275
 axioms used (union): [Classical.choice, Quot.sound, propext]
 declarations using any other axiom: 0
 ```

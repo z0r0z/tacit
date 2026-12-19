@@ -78,6 +78,9 @@ axioms of each of them: only `propext`, `Classical.choice`, `Quot.sound`.
 | `stripe_blind_uniform` | `Wrap.lean` | Each stripe blind (one extension-field cell) makes its stripe value uniform. |
 | `seed_answers_uniform` | `Wrap.lean` | A hiding oracle row is `seeds(X) + X^T * message(X)` with `queries + 1` seeds: the answers at at most `queries` distinct opened points are uniform. |
 | `whir_chain_hides` | `Wrap.lean` | The chain of WHIR stages (and any ordered system of groups) reveals the same law for every witness, **given** that each stage's joint linear map is onto (a hypothesis). |
+| `pencil_singular_card_le`, `stage_bad_challenges_le` | `JointRank.lean` | For a stage whose joint map has the block form `[[A, B], [ε E, L + ε D]]` (four `k x k` blocks over a finite field) with `A` and `L` invertible, the map is onto for all but at most `2k` values of the challenge `ε`. The general fact: a matrix pencil `M0 + ε M1` with `det M0 ≠ 0` is singular for at most `n` values of `ε` (`n` the size). |
+| `whir_chain_hides_at_good_challenges` | `JointRank.lean` | A chain of such stages, each at a challenge for which its map is onto, reveals the same law for every witness. |
+| `stage_without_L_leaks` | `JointRank.lean` | Control: with the whole lower block row zero (`L = 0` and no `ε` terms) the stage map is not onto and two offsets give different laws. |
 | `column_rank_deficient_leaks`, `column_extra_opening_leaks`, `zero_challenge_leaks`, `layer_zero_leaks`, `too_few_seeds_leaks`, `ordering_condition_needed` | `Wrap.lean` | Negative controls for the wrap (section 7). |
 | `exists_offsets_distinguishable`, `not_surjective_of_over_budget`, `over_budget_distinguishable` | `NegativeControls.lean` | Negative controls for the spend side: a non-onto reveal map gives two witnesses with different laws; more revealed points than mask coefficients is never onto. |
 
@@ -211,7 +214,7 @@ argument or code reading, no machine check. **Not covered** = nothing here.
 | W7 | GKR output / virtual leaves | 3 mask cells for 4 values with 1 public relation | **Lean**, conditioned on acceptance | `virtual_leaf_hides`, `virtual_leaves_uniform`, `virtual_leaf_fourth`; the verifier refuses a zero top denominator. The unconditioned law differs from the conditioned one by the probability of drawing a zero mask (not formalised) |
 | W8 | Stripe blinds | 1 extension cell per stripe | **Lean** | `stripe_blind_uniform` |
 | W9 | WHIR leaf rows (seeds) | `q + 1` seeds for at most `q` opened points | **Lean** for the opened rows; the extra seed's role for unopened leaves is **Argued** | `seed_answers_uniform`, `seeds_cover_queries`; control `too_few_seeds_leaks` |
-| W10 | WHIR stage masks, mask-region cells, out-of-domain pads and sumcheck messages of later stages | per stage `1 + 2k` free values against `2(k+1)` mask cells (one to spare at the four production folds) | **Lean** for the composition and the counts; the per-stage onto-ness (the "joint rank" event) is a **hypothesis**, **Argued** | `whir_chain_hides`, `stage_masks_cover_fold_messages`. Not formalised: that each stage's joint linear map is onto except with small probability over the out-of-domain points (a Schwartz-Zippel count), and the stage-0 sumcheck masks of the cited WHIR paper |
+| W10 | WHIR stage masks, mask-region cells, out-of-domain pads and sumcheck messages of later stages | per stage `1 + 2k` free values against `2(k+1)` mask cells (one to spare at the four production folds) | **Lean** for the composition, the counts, and the challenge-dependent part of the joint-rank condition (at most `2k` bad values of one challenge per stage); the rest of the joint-rank condition is a **hypothesis**, **Argued** | `whir_chain_hides`, `stage_masks_cover_fold_messages`, `stage_bad_challenges_le`, `whir_chain_hides_at_good_challenges`. Not formalised: that the real stage map has the block form `[[A, B], [ε E, L + ε D]]`, that `det L ≠ 0` (the written argument relies on a lemma of the paper the code cites for this construction, Chiesa-Fenzi-Weissenberg, ePrint 2026/391; the paper was not checked for this package), that `det A ≠ 0` (a Schwartz-Zippel event over the out-of-domain points, whose probability is not bounded here), and the stage-0 sumcheck masks of that paper |
 | W11 | Derived values (copy of an opening, claims the verifier rebuilds from the mask layout) | none new | **Lean** that a public function of published values adds nothing; that the code's values are such functions is **Argued** | `derived_values_same` |
 | W12 | Composition of all the families | | **Lean** | `ordered_pads_uniform`, `ordered_pads_witness_independent`; that the real prover satisfies the ordering condition and uses disjoint pads is **Argued** and **Tested** at small size |
 | W13 | Budget checks inside the code (the rank check, the stage-budget assertion, the stage pad check) | | counts **Lean**; what the code enforces, and where, is **Argued** | the cited lines are pinned by fingerprints in `WrapParams.lean`; whether each check is made by the prover, the verifier or both is not established here |
@@ -267,9 +270,11 @@ on a deployed system would look.
    proof* reveals to everyone who watches the chain, not what the block builder learns.
 9. **The FRI query phase** of the spend proof (randomizer, batched polynomial, folding layers): only
    an abstract reduction is proved (row S6).
-10. **The probability that random challenges are degenerate** (spend S10; wrap rank conditions), the
-    WHIR joint-rank event and its error bound, and the stage-0 sumcheck masks of the cited WHIR
-    paper.
+10. **The probability that random challenges are degenerate** (spend S10; the wrap's nonzero-challenge
+    and rank conditions), and, for the WHIR joint-rank condition, everything except the one-challenge
+    count of `JointRank.lean`: that the real stage maps have the assumed block form, `det L ≠ 0`,
+    `det A ≠ 0` and its probability, and the stage-0 sumcheck masks of the paper the code cites for this
+    construction (ePrint 2026/391).
 11. **That the real prover has the modelled shape** (M7): the quotient identity for the real circuit,
     the ordering condition, pad disjointness, and that no published value was left out of the model.
 12. **Post-quantum security, grinding / proof-of-work, and the compilation of the interactive
@@ -335,6 +340,7 @@ there is no `native_decide`.
 | `TacitPrivacy/WrapParams.lean` | **generated**: wrap constants and fingerprints, with citations |
 | `TacitPrivacy/WrapFamilies.lean` | the pad maps of the wrap families and their onto-ness |
 | `TacitPrivacy/Wrap.lean` | the families at the real sizes, counts, controls |
+| `TacitPrivacy/JointRank.lean` | the challenge-dependent part of the WHIR joint-rank condition |
 | `TacitPrivacy/Headline.lean` | `#print axioms` of the headline theorems |
 | `scripts/bind_constants.py`, `scripts/bind_wrap_constants.py` | constant binding (section 5) |
 | `scripts/check_clean.sh`, `scripts/Axioms.lean` | hygiene gate (section 8) |
@@ -349,7 +355,8 @@ a mistake would be hidden:
   The theorem `opening_layer_hides` is only as good as `realReveal` is faithful to the real prover.
 * **Hypotheses that are assumptions, not consequences**: `hAIR` (the quotient identity), the
   nonzero-vanishing-value hypotheses, `GoodPts`, the nonzero challenge scales, the rank hypotheses, the
-  ordering condition `ha`, the per-stage onto-ness in `whir_chain_hides`, and `hκ` in `fri_stage_hides`.
+  ordering condition `ha`, the per-stage onto-ness in `whir_chain_hides`, the invertibility of `A` and
+  `L` in `stage_bad_challenges_le`, and `hκ` in `fri_stage_hides`.
   Section 4 says for each theorem which of them it takes.
 * **The simulator's inputs**: the right-hand side of each equality must mention no witness. In
   `opening_layer_hides` it is `simOut zvQ c Φ`; check that `Φ`, `c`, `zvQ` are public in the real
