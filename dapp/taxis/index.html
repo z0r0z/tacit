@@ -697,7 +697,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
               <li><b>BitVM</b>: a proof is checked by pre-signed transactions and a challenge game, with bonded operators.</li>
               <li><b>Covenant proposals</b> (CTV, APO, CAT, TXHASH): constrain the spending transaction; none reads another coin or chain.</li>
             </ul>
-            <p>A Taxis lock replaces the signer with a proof. The honest difference: no oracle, signer set, bond or dispute game. The cost: new cryptography and a heavy lock (a 31 GB file, 100+ GB of RAM to open). Trust does not vanish, it moves: see <a href="#limits">what this does not show</a>, and the side-by-side in the <a href="#lab" data-tab-link="compare">lab</a>.</p>
+            <p>A Taxis lock replaces the signer with a proof. The honest difference: no oracle, signer set, bond or dispute game. The cost: new cryptography and a heavy lock (a 31 GB file, about 180 GB of RAM to open). Trust does not vanish, it moves: see <a href="#limits">what this does not show</a>, and the side-by-side in the <a href="#lab" data-tab-link="compare">lab</a>.</p>
           </div>
         </details>
         <nav class="jump" aria-label="On this page"><a href="#tracker">Live tracker</a><a href="#demos">Demos</a><a href="#tech">The tech</a><a href="#lab">Lab</a><a href="#limits">Limits</a></nav>
@@ -829,7 +829,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <summary>Details</summary>
             <div class="more-body">
               <p>The lock file is 31,440,932,032 bytes. The key was generated inside the process that wrote it and is written nowhere else: until an accepting proof is fed in, it exists only inside the lock. One maker ran that process, which is why these are demos.</p>
-              <p>Opening reads the file (more than 100 GB of RAM), encodes the proof and decrypts: about 20 minutes after the proof on a dedicated box, 26 if the file is read only then. Whoever holds a proof and the lock file can open it, so a proof is a bearer instrument.</p>
+              <p>Opening reads the file (about 180 GB of RAM at its peak), encodes the proof and decrypts: about 20 minutes after the proof on a dedicated box, 26 if the file is read only then. Whoever holds a proof and the lock file can open it, so a proof is a bearer instrument.</p>
               <p>The scheme and its security argument are from the <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">paper</a>, with Lean 4 formalization in <a href="https://github.com/psivesely/praxis-lean" target="_blank" rel="noopener noreferrer">praxis-lean</a>. Our implementation is separate and early.</p>
             </div>
           </details>
@@ -906,7 +906,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                 <tr><td data-l="Tool">DLC</td><td data-l="A coin opens when">an oracle signs an outcome</td><td data-l="What it needs or costs">A trusted oracle.</td></tr>
                 <tr><td data-l="Tool">BitVM, BitVM2</td><td data-l="A coin opens when">a computation, even a SNARK verifier, survives a challenge game</td><td data-l="What it needs or costs">Pre-signed transaction graphs; BitVM2 bridges add bonded operators and a committee of pre-signers; the cost lands on chain when someone disputes.</td></tr>
                 <tr><td data-l="Tool">Covenant proposals (CTV, APO, CAT+CSFS, TXHASH)</td><td data-l="A coin opens when">the spending transaction has the shape the coin demands</td><td data-l="What it needs or costs">New opcodes, so a soft fork. They constrain the spend; they do not read another coin or another chain.</td></tr>
-                <tr class="us"><td data-l="Tool">Taxis lock</td><td data-l="A coin opens when">a program accepts a proof of a fact on another chain or about another coin</td><td data-l="What it needs or costs">No oracle, signer set, bond or dispute game. New cryptography, a 31 GB lock file, 100+ GB of RAM to open, an early scheme, and one maker to trust.</td></tr>
+                <tr class="us"><td data-l="Tool">Taxis lock</td><td data-l="A coin opens when">a program accepts a proof of a fact on another chain or about another coin</td><td data-l="What it needs or costs">No oracle, signer set, bond or dispute game. New cryptography, a 31 GB lock file, about 180 GB of RAM to open, an early scheme, and one maker to trust.</td></tr>
               </tbody>
             </table>
           </div>
@@ -944,7 +944,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </ul></section>
         <section aria-labelledby="g3"><h3 id="g3">How it behaves</h3><ul>
           <li><b>A proof is a bearer instrument.</b> Whoever holds a proof and the lock file can open the lock. Make the proof on your own box, spend at once, and do not hand the proof out.</li>
-          <li><b>The lock file is the lock.</b> It is 31 GB, needs more than 100 GB of RAM to open, and opening takes 20 to 26 minutes on a dedicated box once the proof exists. If every copy is lost the coin can only be refunded after its timelock. Making the proof takes another 11 to 22 minutes on 100+ cores.</li>
+          <li><b>The lock file is the lock.</b> It is 31 GB, needs about 180 GB of RAM to open (the peak we saw), and opening takes 20 to 26 minutes on a dedicated box once the proof exists. If every copy is lost the coin can only be refunded after its timelock. Making the proof takes another 11 to 22 minutes on 100+ cores.</li>
           <li><b>Waiting makes the proof heavier</b> (about 22 million cycles per Ethereum committee handoff, one every 27 hours). If Ethereum's next hard fork activates before the condition is met, the program stops accepting new headers and only the refund leaf remains.</li>
           <li><b>The tripwire and vending demos spend our own coins.</b> They show a mechanism, not an independent event, and a maker can always name a coin they control. Vending is a demo of proof-gated release, not a market: the seller can race a buyer.</li>
           <li><b>The tripwire gate trusts the header chain and nothing else:</b> it does not check the spending transaction&rsquo;s scripts or signatures, nor that the coin was unspent when the lock was funded. Both Bitcoin gates name their checkpoint in the statement without proving it, so anyone about to fund or pay must compare it with their own node, and both accept headers only inside one 2016-block epoch: a lock is a short option.</li>
