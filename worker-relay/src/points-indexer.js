@@ -50,6 +50,7 @@ import { dayPot, dayBoard, dayHistory, dayShares, splitDayBudget } from './lib/p
 import { makeTtlMemo } from './lib/ttl-memo.js';
 import { parseBudgets, budgetsForDay, nextBudgets, allocateDay, groupResult, settledBudgets, checkSettledBudgets } from './lib/points-budgets.js';
 import { startStarfishPoints } from './lib/points-starfish-service.js';
+import { createSfBucket } from './lib/points-sfbucket.js';
 import Database from 'better-sqlite3';
 import { openStore } from './lib/points-store.js';
 import { parseBoostTiers, openTacBoost, scanTacTransfers } from './lib/tac-holder-boost.js';
@@ -1987,6 +1988,21 @@ function startHttp(store, evmState) {
         res.end(JSON.stringify({ day, ...kept }));
         return;
       }
+      // The Starfish bucket (lib/points-sfbucket.js), when it is on: its terms and pocket, with ?address= what that account has been credited; /sfbucket/day/<n> is a paid
+      // day's record (the terms and the ledger's rows) with its hash. Off, there is no such route.
+      const sfRoute = sfbucket && url.pathname.match(/^\/sfbucket(?:\/day\/(\d{1,6}))?$/);
+      if (sfRoute) {
+        if (!sfRoute[1]) {
+          res.setHeader('Cache-Control', 'public, max-age=30');
+          res.end(JSON.stringify(sfbucket.view({ address: /^0x[0-9a-fA-F]{40}$/.test(url.searchParams.get('address') ?? '') ? url.searchParams.get('address') : null })));
+          return;
+        }
+        const day = Number(sfRoute[1]), kept = sfbucket.dayRecord(day);
+        if (!kept) { res.statusCode = 404; res.end(JSON.stringify({ error: 'no record for that day' })); return; }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.end(JSON.stringify({ day, ...kept }));
+        return;
+      }
       if (url.pathname === '/tasks/claim') {
         if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'POST the transaction hashes' })); return; }
         const r = tasks ? await tasks.claim(await readJson(req), { client: clientKey(req) }) : { status: 404, body: { error: 'not enabled' } };
@@ -2184,10 +2200,10 @@ function setupTasks(store) {
 }
 
 // The liquidity campaign (lib/points-lp-service.js): off unless POINTS_LP_SCHEDULE, POINTS_LP_POOLS, POINTS_LP_POCKET_WEI and POINTS_LP_END_SEC are set.
-let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null, btcholdBack = null, btcpool = null, btcpoolPay = null;
-// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining, tETH held on Bitcoin and tETH
-// in the Bitcoin pool.
-const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay, btcholdBack, btcpoolPay].filter(Boolean);
+let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null, btcholdBack = null, btcpool = null, btcpoolPay = null, sfbucket = null;
+// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining, tETH held on Bitcoin, tETH
+// in the Bitcoin pool and the Starfish bucket.
+const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay, btcholdBack, btcpoolPay, sfbucket].filter(Boolean);
 // What the campaigns have yet to credit (a pocket less what it has paid, while the campaign runs): the distributor holds it for them, so the
 // headroom that is the regular pot's is what is left after it.
 function lpFundingFields(funding) {
@@ -2339,6 +2355,20 @@ function setupBtcPool(store) {
   return { service, campaign };
 }
 
+// The Starfish bucket (lib/points-sfbucket.js): a pocket of TAC for Starfish depositors, paid each day from the Starfish ledger's rows. Off unless POINTS_SFBUCKET_SCHEDULE,
+// _POCKET_WEI and _END_SEC are all set, and it reads the Starfish points, so it needs them on too (POINTS_STARFISH=1 and its private exclusion list). Nothing here runs, and
+// nothing is created, without those three. POINTS_SFBUCKET_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off".
+function setupSfBucket(store) {
+  const schedule = parseLpSchedule(CFG.pointsSfBucketSchedule, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_SFBUCKET_SCHEDULE')));
+  const set = parseLpSettings({ pocket: CFG.pointsSfBucketPocket, endSec: CFG.pointsSfBucketEndSec }, (m) => log(m.replace(/POINTS_LP_/g, 'POINTS_SFBUCKET_')));
+  if (!set || !CFG.pointsProgramStartSec || !schedule.length) return null;
+  if (!starfishPoints) { log('Starfish bucket not started: it pays from the Starfish points, which are off (POINTS_STARFISH=1 and a private exclusion list)'); return null; }
+  if (schedule.some((e) => e.createWei > 0n)) log('Starfish bucket: create= in POINTS_SFBUCKET_SCHEDULE pays nothing, only daily= and cap= are used');
+  const b = createSfBucket({ ...lpDeps(store), ledger: starfishPoints.service, cfg: { schedule, pocketWei: set.pocketWei, endSec: set.endSec, minDay: Math.floor(CFG.pointsProgramStartSec / 86400) } });
+  log(`Starfish bucket on: pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
+  return b;
+}
+
 // POINTS_VOID_TXS: scored rows credited in error are taken back at start, once; a
 // row already gone is skipped, so the list can stay in place. A settled day's rows are left, and said so.
 function voidListedRows(store) {
@@ -2399,6 +2429,7 @@ async function main() {
     client: process.env.POINTS_STARFISH_RPC_URL ? createPublicClient({ transport: http(process.env.POINTS_STARFISH_RPC_URL) }) : publicClient,
     pointsDbPath: CFG.pointsDbPath, also: CFG.evmPoolPointsExclude, log,
   });
+  try { sfbucket = setupSfBucket(store); } catch (err) { log('Starfish bucket not started:', err?.message || err); sfbucket = null; }
   startHttp(store, evmState);
 
   // One loop runs every scanner, the daily settlement and every campaign's payout in turn, so a call that never answers would hold all of them back
@@ -2512,7 +2543,7 @@ async function main() {
     if (btcpool) { wd.stage('tethbtc-pool-verify'); try { await stage('tethbtc-pool-verify', () => btcpool.verifyPending()); } catch (err) { log('tETH in the Bitcoin pool: waiting deposits not checked:', err?.message || err); } }
     wd.stage('campaigns');
     // After the regular settlement, which comes first: the campaign's own scan and credits can wait a cycle, the daily pot cannot.
-    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c === btcpoolPay ? 'tethbtc-pool' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c === btcpoolPay ? 'tETH in the Bitcoin pool' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
+    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c === btcpoolPay ? 'tethbtc-pool' : c === sfbucket ? 'sfbucket' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c === btcpoolPay ? 'tETH in the Bitcoin pool' : c === sfbucket ? 'sfbucket' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
     wd.stage('holding');
     if (holding) { try { await stage('holding', () => holding.cycle()); } catch (err) { log('holding cycle failed:', err?.message || err); } }
     wd.stage('sleep');

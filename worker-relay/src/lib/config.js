@@ -1032,6 +1032,12 @@ export const CFG = {
   pointsTethbtcLpSchedule: opt('POINTS_TETHBTC_LP_SCHEDULE', ''),
   pointsTethbtcLpPocket: opt('POINTS_TETHBTC_LP_POCKET_WEI', ''),
   pointsTethbtcLpPool: opt('POINTS_TETHBTC_LP_POOL', 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79'),
+  // The Starfish bucket (lib/points-sfbucket.js): TAC for Starfish depositors from a pocket of its own, outside the daily pot, paid each UTC day in proportion to the points
+  // the Starfish ledger unlocks that day (POINTS_STARFISH=1 and its exclusion list must be on). Off unless the schedule, the pocket and the end time are all set, with no
+  // default size. POINTS_SFBUCKET_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off", the day's amount shared by points and no point paid more than the cap.
+  pointsSfBucketSchedule: opt('POINTS_SFBUCKET_SCHEDULE', ''),
+  pointsSfBucketPocket: opt('POINTS_SFBUCKET_POCKET_WEI', ''),
+  pointsSfBucketEndSec: opt('POINTS_SFBUCKET_END_SEC', ''),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),
