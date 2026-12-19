@@ -314,20 +314,23 @@ async function publishName() {
 }
 
 const QUOTE_PATH = { 1: '/starfish-move/quote-eth', 2: '/starfish-move/quote', 3: '/starfish-move/quote-dai', 4: '/starfish-move/quote-wsteth' };
-async function goReceive() {
+async function goReceive(stale, free) {
   const b = box(), id = S.asset.id;
   if (!b) return showBox();
   if (!b.units) {
     await readBox();
-    if (!b.units) say('Nothing has arrived yet.');
+    if (!stale() && !b.units) say('Nothing has arrived yet.');
     return;
   }
   if (b.index == null) { say('Finish this one in the wallet.', { wallet: true }); return; }
   say('Proving on this device…');
   await new Promise((ok) => setTimeout(ok, 30));
-  const mine = flow;
+  if (stale()) return;
   const onStage = (stage, info = {}) => {
-    if (mine !== flow) return;
+    if (stale()) {
+      if (stage === 'accepted') free();
+      return;
+    }
     if (stage === 'warning') say(info.message, { bad: true });
     else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : info.relay ? 'Proved. Sending it through the relay…' : 'Proved. Confirm in your wallet.');
     else if (stage === 'accepted') { say('Sent.'); cheer(); S.busy = false; paint(); balances(); }
@@ -337,13 +340,16 @@ async function goReceive() {
   const r = await (async () => {
     const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js'), import('/starfish/wallet/box-complete.js')]);
     const room = id === 1 ? await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null) : null;
+    if (stale()) return;
     return completeEthBox({
-      room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
-      confirm: (text) => globalThis.confirm(text), say,
+      room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage,
+      spend: info => !stale() && confirmSpend(info),
+      confirm: text => !stale() && globalThis.confirm(text),
+      say: (...args) => { if (!stale()) say(...args); },
       quote: () => relayQuote(QUOTE_PATH[id] || QUOTE_PATH[1]), submit: (data, o) => relaySubmit(data, o),
     });
   })();
-  if (mine !== flow) return;
+  if (stale()) return;
   if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
   else if (r?.receipt?.status === 'landed') say('');
   readBox().catch(() => {});
@@ -749,7 +755,7 @@ async function go() {
     if (!S.root) { await connect(); return; }
     S.lock = true;   // the tab and the token stay as they are until this is sent or has failed: the confirmation reads them
     const t = S.tab;
-    if (t === 'receive') { await goReceive(); return; }
+    if (t === 'receive') { await goReceive(stale, free); return; }
     let amount = typed();
     if (!amount) throw new Error(amountError());
     const to = $('sfc-to').value.trim();
@@ -786,7 +792,7 @@ async function go() {
     // A spend that landed after the wallet stopped waiting for it is still on record as pending, and would hold up this one.
     if (t !== 'deposit') await w.pending?.().catch(() => {});
     if (stale()) return;
-    const options = { kind, onStage, confirm: confirmSpend };
+    const options = { kind, onStage, confirm: info => !stale() && confirmSpend(info) };
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : await w.send(id, amount, to, options);
     if (stale()) return;
     if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });

@@ -9,6 +9,21 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'p
 const browser = await chromium.launch({ channel: process.env.CHANNEL || 'chrome' });
 const mocks = {
   '/starfish/tracker.js': '',
+  '/json-rpc.js': `
+    export const jsonRpc = () => async method => {
+      if (method === 'eth_getBalance') return '1000000000000000000';
+      if (window.deferRate) {
+        window.deferRate = false;
+        return new Promise(resolve => { window.finishRate = () => resolve('1000000000000000000'); });
+      }
+      return '1';
+    };`,
+  '/starfish/wallet/move.js': 'export const relayQuote = null, relaySubmit = null;',
+  '/starfish/wallet/tornado.js': 'export const ethRoom = () => null;',
+  '/starfish/wallet/box-complete.js': `
+    export const completeEthBox = options => new Promise(resolve => {
+      window.completion = { ...options, finish: status => resolve({ receipt: { status } }) };
+    });`,
   '/starfish/glyphs.js': '',
   '/starfish/wallet/remember.js': `
     export function forget() {}
@@ -24,9 +39,15 @@ const mocks = {
     const w = {
       view: () => new Promise((resolve, reject) => reads.push((n, rows = []) =>
         n == null ? reject(Error('offline')) : resolve({ rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
-      deposit: (_, __, { onStage }) => new Promise((resolve, reject) => {
+      shortAddress: async () => 'test',
+      newBox: async id => {
+        const address = '0x' + 'ab'.repeat(20);
+        localStorage.setItem('tacit-v2-box:test:' + id, JSON.stringify({ address, index: 1 }));
+        return address;
+      },
+      deposit: (_, __, { onStage, confirm }) => new Promise((resolve, reject) => {
         onStage('wallet');
-        deposits.push({ accept: () => onStage('accepted', { txHash: '0x' + '11'.repeat(32) }),
+        deposits.push({ confirm, accept: () => onStage('accepted', { txHash: '0x' + '11'.repeat(32) }),
           finish: status => resolve({ receipt: { status }, txHash: '0x' + '11'.repeat(32) }), reject });
       }),
     };
@@ -166,6 +187,58 @@ try {
     assert.equal(await page.evaluate(() => deposits.length), 3);
     assert.equal(await notice(), '');
     assert.equal(await page.locator('#sfc-go').isEnabled(), true);
+    // An old fee check must decline without asking the next user.
+    await page.evaluate(() => {
+      window.questions = [];
+      window.confirm = text => { questions.push(text); return true; };
+      window.spend = { kind: 'deposit', note: 'test', amount: '10000000', asset: 'ETH', fee: '1' };
+    });
+    assert.equal(await page.evaluate(() => deposits[2].confirm(spend)), false);
+
+    // A quote can finish after disconnect, before the pre-submit delay starts.
+    await page.click('#sfc-go');
+    await page.click('[data-how="wsteth"]');
+    await page.waitForFunction(() => document.querySelector('#sfc-rate').textContent.startsWith('1 wstETH'));
+    await page.evaluate(() => { window.deferRate = true; });
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => window.finishRate);
+    await disconnect();
+    await page.evaluate(() => {
+      window.quoteNotices = [];
+      const line = document.querySelector('#sfc-say');
+      new MutationObserver(() => quoteNotices.push(line.textContent)).observe(line, { childList: true });
+      finishRate();
+    });
+    await page.waitForFunction(() => !document.querySelector('#sfc-go').disabled);
+    assert.equal(await notice(), '');
+    assert.deepEqual(await page.evaluate(() => quoteNotices), []);
+    assert.equal(await page.evaluate(() => deposits.length), 3);
+
+    // Receive uses a separate completion path with relay and wallet callbacks.
+    await page.click('#sfc-go');
+    await page.click('[data-tab="receive"]');
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => document.querySelector('#sfc-go').textContent === 'Complete');
+    await page.click('#sfc-go');
+    await tick(50);
+    await page.waitForFunction(() => !!window.completion);
+    await page.evaluate(() => completion.onStage('warning', { message: 'current warning' }));
+    assert.equal(await notice(), 'current warning');
+    assert.equal(await page.evaluate(() => completion.confirm('current gas?')), true);
+    assert.deepEqual(await page.evaluate(() => questions.splice(0)), ['current gas?']);
+    await disconnect();
+    await page.evaluate(() => completion.onStage('warning', { message: 'old warning' }));
+    assert.equal(await notice(), '');
+    await page.evaluate(() => completion.say('old relay update'));
+    assert.equal(await notice(), '');
+    assert.equal(await page.evaluate(() => completion.confirm('pay gas?')), false);
+    assert.equal(await page.evaluate(() => completion.spend(spend)), false);
+    assert.deepEqual(await page.evaluate(() => questions), []);
+    await page.evaluate(() => completion.onStage('accepted'));
+    assert.equal(await notice(), '');
+    assert.equal(await page.locator('#sfc-go').isEnabled(), true);
+    await page.evaluate(() => completion.finish('refused'));
+    assert.equal(await notice(), '');
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Balance refresh passed at width', width);
