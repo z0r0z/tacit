@@ -6,6 +6,7 @@ import TacitPrivacy.NegativeControls
 import TacitPrivacy.Satisfiable
 import TacitPrivacy.SatisfiableWrap
 import TacitPrivacy.KoalaBear
+import TacitPrivacy.OodPoints
 
 /-!
 # Headline theorems and their axioms
@@ -125,3 +126,12 @@ import TacitPrivacy.KoalaBear
 #print axioms TacitPrivacy.scale_bad_challenges_le_one_real
 #print axioms TacitPrivacy.koalabear_card_ge
 #print axioms TacitPrivacy.spend_hypotheses_satisfiable_koalabear
+-- the out-of-domain points: which values of the random point are excluded, and how many (OodPoints.lean)
+#print axioms TacitPrivacy.minpoly_ne_of_pow_ne_one
+#print axioms TacitPrivacy.goodPts_trace
+#print axioms TacitPrivacy.goodPts_quot
+#print axioms TacitPrivacy.ood_good_of_not_mem_bad
+#print axioms TacitPrivacy.card_oodBad_le
+#print axioms TacitPrivacy.ood_bad_real_size
+#print axioms TacitPrivacy.ood_bad_card_lt_real
+#print axioms TacitPrivacy.ood_bad_probability_le_real
