@@ -372,6 +372,17 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .nets { flex-wrap: wrap; gap: 8px 12px; }
   .nets > * { white-space: nowrap; }
 }
+/* a phone: the card comes right after the headline, and the three points follow it (the hero's parts join the page's column) */
+@media (max-width: 760px) {
+  .page { row-gap: 0; }
+  .page > section:not(.hero) { margin-top: 28px; }
+  .hero, .hero-copy { display: contents; }
+  .hero-art { margin-bottom: 14px; }
+  .pqpoints { order: 1; max-width: none; margin-top: 28px; }
+}
+@media (max-width: 560px) {
+  .sfc-boost .bx { flex-direction: column; align-items: center; gap: 4px; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 @media (min-width: 1100px) {
   .page:has(> .sfc:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 460px); column-gap: clamp(48px, 6vw, 88px); align-items: start; align-content: start; }
@@ -406,12 +417,12 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=4452d892">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=a3d9ef3b">
+<link rel="modulepreload" href="/starfish/card.js?cb=7e06aad8">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=b7e87f98">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=561d3bd6">
 <link rel="modulepreload" href="/starfish/glyphs.js?cb=78b94583">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
@@ -585,7 +596,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=adc9a75e"></script>
-<script type="module" src="/starfish/card.js?cb=a3d9ef3b"></script>
+<script type="module" src="/starfish/card.js?cb=7e06aad8"></script>
 <script type="module" src="/starfish/glyphs.js?cb=78b94583"></script>
 </body>
 </html>
