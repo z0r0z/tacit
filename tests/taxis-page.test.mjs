@@ -66,7 +66,7 @@ test('every id the page\u2019s scripts look up is on the page', () => {
 
 test('"What this does not show" keeps what it must, and "Not private." is the one place that word stands', () => {
   const d = doc(), s = txt(d.getElementById('limits'));
-  for (const w of ['One maker', 'The ceremony', 'New code, no outside review', 'A proof is a bearer instrument', 'The lock file is the lock', '31 GB', 'more than 100 GB of RAM', 'about 25 minutes',
+  for (const w of ['One maker', 'The ceremony', 'New code, no outside review', 'A proof is a bearer instrument', 'The lock file is the lock', '31 GB', 'more than 100 GB of RAM', 'opening takes 20 to 26 minutes',
     'spend our own coins', 'Not private.', 'Not post-quantum', 'bridge, token, federation or multisig']) assert.ok(s.includes(w), `the limits say: ${w}`);
   assert.equal((OWN.match(/\bprivate\b/gi) || []).length, 1);
   assert.ok(d.getElementById('limits').innerHTML.includes('<b>Not private.</b>'));
