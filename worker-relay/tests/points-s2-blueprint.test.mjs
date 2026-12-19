@@ -11,7 +11,8 @@ import { readBlueprint, blueprintEnv, serviceRange, spliceRegion, readRegion } f
 import { parseSettings, generate, SERVICE, REGION } from '../../tools/points-s2-env-from-settings.mjs';
 import { loadConfig, schedulesOf, resolveAll, pocketRows } from '../../tools/points-s2-terms-check.mjs';
 import { openStore } from '../src/lib/points-store.js';
-import { parseLpSchedule, WAD } from '../src/lib/points-lp.js';
+import { parseLpSchedule, parseLpPools, dayId, WAD } from '../src/lib/points-lp.js';
+import { createLp } from '../src/lib/points-lp-service.js';
 import { createMine } from '../src/lib/points-mine-service.js';
 
 const text = readBlueprint();
@@ -40,16 +41,17 @@ test('no secret has a value in the blueprint, and none of tacit-points\' own cor
   assert.ok(!/0x[0-9a-fA-F]{64}\b/.test(block), 'no 32-byte 0x value (a key) in the block');
 });
 
-// z's decision of 2026-12-19: the six pockets at tacit-points' original sizes (27,500 TAC), each over the program's 90 days, ended with it. The literals are written out here on purpose:
-// the blueprint is checked against them, not against the code that wrote it.
-const END = '1805673600';
+// z's decision of 2026-12-19: the six pockets at tacit-points' original sizes (27,500 TAC), each over the program's 90 days, ended with it, except that the liquidity campaign's end is an
+// hour later (it asks its end of the time a day is paid: see the real-code test below). The literals are written out here on purpose: the blueprint is checked against them, not against
+// the code that wrote it.
+const END = '1805673600', LP_END = '1805677200';
 const DECIDED = {
   POINTS_MINE_SCHEDULE: '20809:daily=157.77,cap=0.004', POINTS_MINE_POCKET_WEI: '14200000000000000000000', POINTS_MINE_END_SEC: END,
   POINTS_CEREMONY_SCHEDULE: '20809:daily=17.22,cap=0.0333', POINTS_CEREMONY_POCKET_WEI: '1550000000000000000000', POINTS_CEREMONY_END_SEC: END,
   POINTS_TETHBTC_SCHEDULE: '20809:daily=13.88,cap=0.01', POINTS_TETHBTC_POCKET_WEI: '1250000000000000000000', POINTS_TETHBTC_END_SEC: END,
   POINTS_TETHBTC_LP_SCHEDULE: '20809:daily=11.11,cap=0.015', POINTS_TETHBTC_LP_POCKET_WEI: '1000000000000000000000',
   POINTS_TOKPOOL_SCHEDULE: '20809:daily=38.88,cap=0.006', POINTS_TOKPOOL_POCKET_WEI: '3500000000000000000000', POINTS_TOKPOOL_END_SEC: END,
-  POINTS_LP_SCHEDULE: '20809:daily=66.66,create=0,cap=0.05', POINTS_LP_POCKET_WEI: '6000000000000000000000', POINTS_LP_END_SEC: END,
+  POINTS_LP_SCHEDULE: '20809:daily=66.66,create=0,cap=0.05', POINTS_LP_POCKET_WEI: '6000000000000000000000', POINTS_LP_END_SEC: LP_END,
 };
 test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, each paid over 90 days from day 20809, none able to overspend', () => {
   for (const [k, v] of Object.entries(DECIDED)) assert.equal(S2.env[k], v, k);
@@ -68,8 +70,10 @@ test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, 
   assert.equal(total, 27_500n * WAD);
   assert.equal(dailies, 30552n * 10n ** 16n, 'the six dailies add up to 305.52 TAC');
   assert.equal(parseLpSchedule(S2.env.POINTS_LP_SCHEDULE)[0].createWei, 0n, 'the liquidity campaign pays no opening bonus');
-  // every end is the program's: the start of the day after its last day, 2027-03-22T00:00:00Z
+  // every end is the program's, the start of the day after its last day (2027-03-22T00:00:00Z), but the liquidity campaign's: an hour later
   assert.equal(Number(END), (FIRST_DAY + 90) * 86400);
+  assert.equal(Number(LP_END), Number(END) + 3600);
+  assert.deepEqual(Object.entries(S2.env).filter(([k]) => /^POINTS_.*_END_SEC$/.test(k) && !/TASKS/.test(k)).filter(([, v]) => v !== END).map(([k]) => k), ['POINTS_LP_END_SEC'], 'the liquidity campaign is the only pocket whose end is not the program\'s');
   assert.ok(!('POINTS_TETHBTC_BACK' in S2.env) && !S2.dashboard.includes('POINTS_TETHBTC_BACK'), 'the back payment is not carried');
   // tacit-points' own schedules keyed before the program are not here, and the pool and scan settings tacit-points keeps in its dashboard are asked for
   assert.ok(!/20751:|20781:|20789:|20754:|20782:daily|20799:daily/.test(Object.values(DECIDED).join(';')));
@@ -259,6 +263,67 @@ test('the pockets\' end, 1805673600, with the real campaign code: mining is paid
   assert.deepEqual([20896, 20897, 20898, 20899, 20900].filter((d) => mine.dayRecord(d)), [20897, 20898, 20899]);
   assert.ok(said.some((m) => /ended/.test(m)), `day 20900 is held for the campaign having ended: ${said.join(' | ')}`);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM reward_adjustments WHERE id LIKE 'pm:day:20900:%'").get().n, 0);
+});
+// The liquidity campaign asks its end of the TIME a day is paid (lib/points-lp-service.js: holdFor(total, t) with t the clock when the day is settled), not of the day's start like the others,
+// and the program's last day is paid about 30 minutes after it ends. At the program's own end that day would be held as ended; an hour later it is paid, and the day after it, paid a day
+// later, is not. The real service on a real store, a fake chain of one pool (the same shape as tests/points-lp-service.test.mjs's), the blueprint's own schedule, pocket and end.
+test('the liquidity campaign\'s end, 1805677200: its last day, 20898, is paid and day 20899 is held as ended; at the program\'s end, 1805673600, day 20898 would be lost', async () => {
+  const HOUR = 3600, DAY = 86400, EPOCH = 1_790_000_000, T = (day, h = 0, m = 0) => day * DAY + h * HOUR + m * 60, LAST = FIRST_DAY + 89;
+  const ZERO = '0x0000000000000000000000000000000000000000', DEAD = '0x000000000000000000000000000000000000dEaD';
+  const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
+  const POOL = '0xaaaa000000000000000000000000000000000001', SYN = '0xcccc000000000000000000000000000000000003', HOLDER = '0x1111111111111111111111111111111111111111';
+  const run = async (endSec) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lp-end-')), store = openStore(join(dir, 'p.db'));
+    const clock = { t: T(LAST) - 2 * HOUR }, said = [];
+    // the pool's shares, all minted before day 20898 begins: a thousand units to the dead address, then 600 shares to the holder
+    const events = [{ block: T(LAST) - 5400 - EPOCH, from: ZERO, to: DEAD, value: 1000n }, { block: T(LAST) - 5300 - EPOCH, from: ZERO, to: HOLDER, value: 600n * WAD }].map((e, idx) => ({ ...e, idx }));
+    const client = {
+      getBlockNumber: async () => BigInt(clock.t - EPOCH),
+      getBlock: async ({ blockNumber }) => ({ timestamp: BigInt(Number(blockNumber) + EPOCH), hash: '0x' + Number(blockNumber).toString(16).padStart(64, '0') }),
+      getCode: async () => '0x6001',
+      getLogs: async ({ address, fromBlock, toBlock }) => events.filter((e) => address.toLowerCase() === POOL && BigInt(e.block) >= fromBlock && BigInt(e.block) <= toBlock && e.block + EPOCH <= clock.t)
+        .map((e) => ({ address: POOL, blockNumber: BigInt(e.block), logIndex: e.idx, args: { from: e.from, to: e.to, value: e.value } })),
+      readContract: async ({ address, functionName, args, blockNumber }) => {
+        const a = address.toLowerCase(), at = blockNumber == null ? clock.t - EPOCH : Number(blockNumber);
+        if (a === FEED.toLowerCase()) return [1n, 2500n * 10n ** 8n, 0n, BigInt(at + EPOCH), 1n];
+        if (a !== POOL) throw new Error('no such contract');
+        if (functionName === 'token0') return USDC;
+        if (functionName === 'token1') return SYN;
+        if (functionName === 'reserve0') return 1000n * 10n ** 6n;
+        if (functionName === 'reserve1') return 1000n * WAD;
+        if (functionName === 'sqrtPriceCurrent') return 10n ** 24n;
+        if (functionName === 'totalSupply') return events.filter((e) => e.block <= at).reduce((sum, e) => sum + e.value, 0n);
+        if (functionName === 'balanceOf' && args[0] === ZERO) return 0n;
+        throw new Error(`unexpected ${functionName}`);
+      },
+    };
+    const lp = createLp({
+      store, client, graceSecs: 1800, nowSec: () => clock.t, log: (...m) => said.push(m.join(' ')), budgetFor: () => 1111n * WAD,
+      fundingInputs: async () => ({ heldWei: 100_000n * WAD, claimedWei: 0n, nextDay: LAST }),
+      cfg: {
+        schedule: parseLpSchedule(S2.env.POINTS_LP_SCHEDULE), pools: parseLpPools(POOL), pocketWei: BigInt(S2.env.POINTS_LP_POCKET_WEI), endSec,
+        reserveDays: 2, minUsdWei: 20n * WAD, minSamples: 12, exclude: [], fromBlock: T(LAST) - 2 * HOUR - EPOCH, usdc: USDC, ethUsdFeed: FEED, confirmations: 12, chunk: 2000,
+      },
+    });
+    const paid = (day) => store.db.prepare('SELECT wei FROM reward_adjustments WHERE id = ?').get(dayId(day, HOLDER))?.wei;
+    const hours = async (from, to) => { for (let t = from; t < to; t += HOUR) { clock.t = t; await lp.cycle(); } };
+    await hours(T(LAST) - 2 * HOUR, T(LAST + 1));              // day 20898, an hourly reading each
+    clock.t = T(LAST + 1) + 1900; await lp.cycle();            // it is over and its grace (1800 s) has passed: the day is paid now, 1900 s after its end
+    const lastDay = paid(LAST);
+    await hours(T(LAST + 1) + HOUR, T(LAST + 2));              // day 20899, an hourly reading each
+    clock.t = T(LAST + 2) + 1900; await lp.cycle();
+    return { lastDay, after: paid(LAST + 1), said };
+  };
+  const end = Number(S2.env.POINTS_LP_END_SEC);
+  assert.equal(end, Number(S2.env.POINTS_MINE_END_SEC) + 3600, 'the blueprint\'s end is the others\' plus an hour');
+  const asBlueprint = await run(end);
+  assert.ok(asBlueprint.lastDay && BigInt(asBlueprint.lastDay) > 0n, `the program's last day is paid at the blueprint's end (${asBlueprint.lastDay}): ${asBlueprint.said.join(' | ')}`);
+  assert.equal(BigInt(asBlueprint.lastDay), 6666n * 10n ** 16n, 'it pays the holder the schedule\'s whole 66.66 TAC (the pool is worth more than the cap needs)');
+  assert.equal(asBlueprint.after, undefined, 'the day after it is not paid');
+  assert.ok(asBlueprint.said.some((m) => /lp credits wait: ended \(day 20899/.test(m)), `day 20899 is held for the campaign having ended: ${asBlueprint.said.join(' | ')}`);
+  const atProgramEnd = await run(end - 3600);
+  assert.equal(atProgramEnd.lastDay, undefined, 'at the program\'s own end the last day would not be paid');
+  assert.ok(atProgramEnd.said.some((m) => /lp credits wait: ended \(day 20898/.test(m)), `it is held for the campaign having ended: ${atProgramEnd.said.join(' | ')}`);
 });
 test('the terms check names every tacit-points pocket schedule that would pay before the program or nothing at all', async () => {
   const rows = await pocketRows({

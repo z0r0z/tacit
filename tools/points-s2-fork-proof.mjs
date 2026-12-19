@@ -632,6 +632,8 @@ async function main() {
       const headTs = Number(BigInt((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp));
       const shift = headTs < (D0real - 2) * 86400 + 7 * 3600 ? 0 : Math.floor(headTs / 86400) + 3 - (D0real - 2);
       const D0 = D0real + shift, END = shift ? (D0 + 90) * 86400 : Number(bp.POINTS_MINE_END_SEC);
+      const LP_LATER = Number(bp.POINTS_LP_END_SEC) - Number(bp.POINTS_MINE_END_SEC);      // the liquidity campaign's end is later than the others': it asks it of the time a day is paid
+      const endOf = (p) => END + (p.id === 'lp' ? LP_LATER : 0);
       if (shift) note(`the fork's head (${new Date(headTs * 1000).toISOString()}) is already past the program's eve: the whole scenario is moved ${shift} days later (program from day ${D0}); the checks are the same, the dates are not the real ones`);
       const at = (day, h = 0, m = 0) => day * 86400 + h * 3600 + m * 60;
       const clockFile = join(work, 'season-start.clock');
@@ -659,7 +661,7 @@ async function main() {
       const LP_POOLS = '0xdfee03499f65e56d54aceeedc6f41a09fbeb94b3=1,0x867918fd7b6d4f13a20048485147867b9a597534=0.5,0x386627b60cd2a11365e653f0382d92421fddf7a1=1,0xe1e317700589f3eafca20ac9408c97fe700fc1c1=0.5';   // tacit-points' four public pools
       const shifted = shift ? {
         ...Object.fromEntries(POCKETS.map((p) => [`POINTS_${p.env}_SCHEDULE`, bp[`POINTS_${p.env}_SCHEDULE`].replace(/^20809:/, `${D0}:`)])),
-        ...Object.fromEntries(['MINE', 'CEREMONY', 'TETHBTC', 'TOKPOOL', 'LP'].map((n) => [`POINTS_${n}_END_SEC`, String(END)])),
+        ...Object.fromEntries(['MINE', 'CEREMONY', 'TETHBTC', 'TOKPOOL', 'LP'].map((n) => [`POINTS_${n}_END_SEC`, String(END + (n === 'LP' ? LP_LATER : 0))])),
       } : {};
       const db = join(work, 'season-start', 'points.db');
       await jumpTo(at(D0 - 2, 8));
@@ -681,7 +683,7 @@ async function main() {
       let v = await readViews();
       check(POCKETS.every((p) => v[p.id].enabled === true), 'all six campaigns are on in the service', POCKETS.map((p) => `${p.id}:${v[p.id].enabled}`).join(' '));
       check(POCKETS.every((p) => v[p.id].pocket?.totalWei === String(p.tac * TAC)), 'each pocket is the size z decided', POCKETS.map((p) => `${p.id}:${v[p.id].pocket ? Number(BigInt(v[p.id].pocket.totalWei) / TAC) : 'none'}`).join(' '));
-      check(POCKETS.every((p) => Number(v[p.id].endSec) === END), `each ends with the program (${END})`, POCKETS.map((p) => v[p.id].endSec).join(' '));
+      check(LP_LATER === 3600 && POCKETS.every((p) => Number(v[p.id].endSec) === endOf(p)), `each ends with the program (${END}), the liquidity campaign an hour later (${END + LP_LATER}), as the blueprint has them`, POCKETS.map((p) => v[p.id].endSec).join(' '));
       check(POCKETS.every((p) => v[p.id].terms === null && v[p.id].next?.fromDay === D0 && String(v[p.id].next?.dailyWei) === p.daily), `on day ${D0 - 2} none of them pays: no terms in force, the first entry is day ${D0} with the decided daily amount`, POCKETS.map((p) => `${p.id}:${dailyOf(v[p.id].next?.dailyWei)}`).join(' '));
 
       // tacit-points' second last day: a wrap and a mining feed day are read and earn nothing

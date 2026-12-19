@@ -599,7 +599,7 @@ services:
       # >>> pocket table (written by tools/points-s2-pocket-burn.mjs)
       # Bonus pockets: six, decided by z on 2026-12-19, each at the size tacit-points gave it at the start: 27,500 TAC on top of the 100,000 TAC base pot, so the distributor must in the end hold 127,500 TAC.
       # Each pays over the program's 90 days (UTC days 20809 to 20898): daily = size / 90, cut (never rounded up) at cents, so no pocket can overspend and what the cut leaves stays unspent; cap is tacit-points' latest per-unit cap;
-      # every schedule starts at day 20809; END is 1805673600 (2027-03-22T00:00:00Z, the start of day 20899) for all. Rows, with what tacit-points' own pocket did (public /rewards, UTC days 20799 to 20805 for the 7-day average):
+      # every schedule starts at day 20809; END is 1805673600 (2027-03-22T00:00:00Z, the start of day 20899) for every pocket but the liquidity campaign, whose END is 1805677200 (1 hour later, see Rules). Rows, with what tacit-points' own pocket did (public /rewards, UTC days 20799 to 20805 for the 7-day average):
       # - proof mining (POINTS_MINE_*), decided by z: 14,200 TAC. POINTS_MINE_SCHEDULE 20809:daily=157.77,cap=0.004, POINTS_MINE_POCKET_WEI 14200000000000000000000, POINTS_MINE_END_SEC 1805673600.
       #     tacit-points: sized 14,200 TAC, 13,912.37 paid, 287.63 left, ends 2030-01-01, now daily=400,cap=0.004; paid 269.5 TAC a day over its last 7 days, 249 over 14 (14 of 14 days paid); this daily is 58% of that.
       # - ceremony points (POINTS_CEREMONY_*), decided by z: 1,550 TAC. POINTS_CEREMONY_SCHEDULE 20809:daily=17.22,cap=0.0333, POINTS_CEREMONY_POCKET_WEI 1550000000000000000000, POINTS_CEREMONY_END_SEC 1805673600.
@@ -610,7 +610,7 @@ services:
       #     tacit-points: sized 1,000 TAC, 0 paid, 1,000 left, ends 2026-12-27, now daily=40,cap=0.015, off from day 20815; paid nothing in its last 14 days.
       # - token pools (POINTS_TOKPOOL_*), decided by z: 3,500 TAC. POINTS_TOKPOOL_SCHEDULE 20809:daily=38.88,cap=0.006, POINTS_TOKPOOL_POCKET_WEI 3500000000000000000000, POINTS_TOKPOOL_END_SEC 1805673600.
       #     tacit-points: sized 3,500 TAC, 1,807.15 paid, 1,692.85 left, ends 2026-12-22, now daily=60,cap=0.006, off from day 20808; paid 60 TAC a day over its last 7 days, 60 over 14 (14 of 14 days paid); this daily is 64% of that.
-      # - liquidity campaign (POINTS_LP_*), decided by z: 6,000 TAC. POINTS_LP_SCHEDULE 20809:daily=66.66,create=0,cap=0.05, POINTS_LP_POCKET_WEI 6000000000000000000000, POINTS_LP_END_SEC 1805673600.
+      # - liquidity campaign (POINTS_LP_*), decided by z: 6,000 TAC. POINTS_LP_SCHEDULE 20809:daily=66.66,create=0,cap=0.05, POINTS_LP_POCKET_WEI 6000000000000000000000, POINTS_LP_END_SEC 1805677200.
       #     tacit-points: sized 6,000 TAC, 2,505.78 paid, 3,494.22 left, ends 2026-12-21, now daily=90,cap=0.05; paid 90 TAC a day over its last 7 days, 90 over 14 (14 of 14 days paid); this daily is 74% of that.
       # Most the pockets credit in a day: 305.52 TAC (the six dailies added); with the base pot's 1,111.11 TAC a day, 1,416.63 TAC a day at most. Over 90 days the pockets can pay 27,496.8 of their 27,500 TAC.
       # Funding: a root is published only while what the distributor holds plus what was claimed covers everything allocated, and a pocket credit waits while the funding would cover fewer than 2 days of the base pot.
@@ -618,7 +618,8 @@ services:
       # The balance monitor reads tacit-points' /rewards only, so its low-funding warning (under 3 covered days) does not watch this service until a monitor is pointed at it (POINTS_API_BASE); GET /rewards of this service reports the same figures.
       # Rules. A campaign pays from the later of the day the service first ran it and its schedule's first entry, and a day before the schedule's first entry has no terms and pays nothing: with every schedule starting at day 20809, no day before it
       # is credited whenever the service was deployed. A day is paid once over; mining, ceremony, both tETH campaigns and token pools ask END of the day's START (a day is paid if it starts no later than END_SEC, so day 20899, which
-      # starts at END, is paid too if its pocket has room left), the liquidity campaign asks it of the time of payment (its last day, 20898, is settled about 30 minutes after END and is not paid; an END later than that moment, such as 1805677200, pays it).
+      # starts at END, is paid too if its pocket has room left), the liquidity campaign asks it of the time of payment: its last day, 20898, is paid about 30 minutes after END (the settle grace), so its END is one hour later,
+      # 1805677200 (2027-03-22T01:00:00Z): day 20898 is paid if it is settled within that hour (the pools' transfers read through the day's end, then the credit made); day 20899 is paid a day later and is held as ended.
       # tETH held on Bitcoin and tETH in the Bitcoin pool keep their registered notes and deposits in the service's own database, so a holder registers again on this service (POST /tethbtc/register of this service). The back payment (POINTS_TETHBTC_BACK) was a
       # one-off and is not carried. A pocket of tacit-points whose END is after 2026-12-22 and that still has room (ceremony and the two tETH ones; mining's left is under one of its days) keeps crediting days from 20809 out of what is left of it while its distributor
       # takes roots: a feed day can then be paid by both services, unless tacit-points' END_SEC for it is lowered to 1797897600 (2026-12-22T00:00:00Z).
@@ -792,8 +793,9 @@ services:
         value: "20809:daily=66.66,create=0,cap=0.05"
       - key: POINTS_LP_POCKET_WEI
         value: "6000000000000000000000"
+      # the program's end (1805673600) plus 1 hour: this campaign asks its end of the time a day is paid, and its last day is paid about 30 minutes after it ends (see the table)
       - key: POINTS_LP_END_SEC
-        value: "1805673600"
+        value: "1805677200"
       # <<< generated settings
 
   # Always-on web service: Bitcoin-native shielded pool replay (src/btc-pool-indexer.js). Replays 0x6C/0x6D
