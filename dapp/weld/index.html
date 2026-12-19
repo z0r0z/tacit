@@ -1263,7 +1263,7 @@ function handoff(run) {
       <div>${run.to.label}${where}. It is proved in about a minute and then goes through on its own: you can close this or start something else.</div>${act}</div>`
     : html`<div data-batch="${run.n}"><b class="ok">✓ Sent to the relay</b>
       <div>${run.to.label}${where}. Each is proved in about a minute and then goes through on its own: you can close this or start something else.</div>${act}</div>`);
-  run.noted = !!$(`#sheet-${run.sheet}`)?.open;
+  run.noted = true;   // the line above says it; no toast repeats it
 }
 // An action that stopped. Before it went on by itself, its sheet says why. After, a wait that ran out leaves its job to
 // Activity, which follows it to the end, and a job the relay failed already reads as failed; anything else stops its
@@ -1506,7 +1506,7 @@ function actSaid(it, prev) {
   const line = it.kind === 'op' && (good || bad) ? document.querySelector(`[data-op="${it.id}"]`)?.closest('.status') : null;
   if (line) say(line, good ? html`<span class="ok">✓ ${it.label}: done.</span>${it.dest ? html` Now at ${it.dest}.` : ''} ${link}` : html`<span class="err">${it.label} did not go through: ${linked(failText(it))}</span>`);
   const shown = !!line && inView;
-  if ((it.kind === 'job' || it.kind === 'op') && prev == null && !ended(it)) { if (!(run?.noted && inView)) toast(html`${it.label}: queued for the relay. ${view}`); }
+  if ((it.kind === 'job' || it.kind === 'op') && prev == null && !ended(it)) { if (!run?.noted) toast(html`${it.label}: queued for the relay. ${view}`); }
   else if (good && ['failed', 'stale', 'unknown'].includes(prev)) toast(html`${it.label} went through after all. ${link}`, false, 9000);
   else if (good && !mine && !shown) toast(html`${it.label}: done. ${link}`, false, 7000);
   else if (bad && !shown && !(mine && inView)) toast(html`${it.label} did not go through: ${linked(failText(it))} ${view}`, true, 9000);
