@@ -107,6 +107,10 @@
 //            bars, the all-time and Today boards; the program's terms as the service states them (dates, the limit per point and its
 //            next change, what each way of earning pays, the early bonus, the holder tiers) and the page's own where it states none or
 //            something unreadable; and, with nobody connected, the public board and finding an address in it
+//   ptsseason2 the points sheet's season 2 against the deployed season 2 distributor on the fork (its service stubbed; the root and the TAC put in the way its root setter and
+//            the ops multisig would, impersonated): a slow or failing service leaves season 1's card as it was, before a first list the card says points are still being counted,
+//            a proof that is not the account's and a service that names another distributor send nothing, the account's own proof is claimed from season 2's distributor and from
+//            no other, and season 1's distributor is left as it was
 //   csend    the Borrow sheet's Send: private cUSD/cBTC (notes stubbed into the balance) go privately to a tacit1 address
 //            or out as tacUSD to an 0x… address, with fees shown first and an amount over the balance refused
 //   tacsend  the TAC sheet's own Send, private-only: a stubbed cTAC note goes privately to a tacit1 address, shown as
