@@ -10,9 +10,11 @@ const browser = await chromium.launch({ channel: process.env.CHANNEL || 'chrome'
 const mocks = {
   '/starfish/tracker.js': '',
   '/json-rpc.js': `
-    export const jsonRpc = () => async method => {
+    export const jsonRpc = () => async (method, params) => {
       if (method === 'eth_getBalance') return '1000000000000000000';
-      if (window.deferRate) {
+      const rate = method === 'eth_call' && params[0].data === '0x20a67ade' + (10n ** 8n).toString(16).padStart(64, '0');
+      if (rate) window.rateSeen = true;
+      if (rate && window.deferRate) {
         window.deferRate = false;
         return new Promise(resolve => { window.finishRate = () => resolve('1000000000000000000'); });
       }
@@ -228,8 +230,9 @@ try {
 
     // A quote can finish after disconnect, before the pre-submit delay starts.
     await page.click('#sfc-go');
+    await page.waitForFunction(() => window.rateSeen);
     await page.click('[data-how="wsteth"]');
-    await page.waitForFunction(() => document.querySelector('#sfc-rate').textContent.startsWith('1 wstETH'));
+    assert.equal(await page.locator('[data-how="wsteth"]').getAttribute('aria-pressed'), 'true');
     await page.evaluate(() => { window.deferRate = true; });
     await page.click('#sfc-go');
     await page.waitForFunction(() => window.finishRate);

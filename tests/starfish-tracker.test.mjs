@@ -164,7 +164,7 @@ test('the deposit count under the card is the tracker\'s: announced only when ev
     { height: '138', deposits: '1.5' }, { height: '138', deposits: '1e3' }, { height: '138', deposits: '0x10' }, { height: '138', deposits: ' 7' }, { height: '138', deposits: '9'.repeat(16) }]) assert.equal(C.depositsRead(bad), null, JSON.stringify(bad));
   // the page wiring: the tracker writes it beside the headline figures, and the card reads it from there and no longer downloads the node's block lists to count deposits
   const trackerJs = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8'), cardJs = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
-  assert.ok(/notes: wait \|\| !d\.totals \? '' : d\.totals\.notes, deposits: depositsAnnounced\(d\)/.test(trackerJs));
+  assert.ok(/notes: wait \|\| !d\.totals \|\| d\.indexing \? '' : d\.totals\.notes, deposits: depositsAnnounced\(d\)/.test(trackerJs));
   assert.ok(/depositsRead\(tracker\?\.dataset\)/.test(cardJs) && /tracker\?\.addEventListener\('sf-view', depth\)/.test(cardJs));
   assert.ok(!/readV2Blocks/.test(cardJs), 'the card must not read the node\'s block lists to count deposits');
 });
