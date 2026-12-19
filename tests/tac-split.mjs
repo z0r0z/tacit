@@ -197,22 +197,30 @@ ok('route() reports the cost and buy preference checks separately, including the
   const q = await makeEvmTradeVenues({ ethCall }).quotePrecision({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1 });
   assert.deepEqual(log.batches, [3], 'the lens, the pool\'s fee and its policy in one read');
   assert.equal(q.pool.toLowerCase(), PRECISION_POOL.toLowerCase()); assert.equal(q.feeBps, 30n); assert.equal(q.amountOut, outOf('precision', 'ETH_TO_TAC', E18));
-  // another pool at this size: the fee and the policy of that one are read after, as they were
+  // An unpinned pool is rejected even if its policy would allow routing.
   const o = makeEthCall({ otherPoolBelow: 2n * E18 });
   const q2 = await makeEvmTradeVenues({ ethCall: o.ethCall }).quotePrecision({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1 });
-  assert.deepEqual(o.log.batches, [3, 2]); assert.equal(q2.pool.toLowerCase(), OTHER_POOL); assert.equal(q2.feeBps, 30n);
-  assert.ok(o.log.policyPools.includes(OTHER_POOL) && o.log.policyPools.includes(PRECISION_POOL.toLowerCase()), `the policy was asked for the pool guessed and for the pool named (${o.log.policyPools})`);
+  assert.equal(q2, null);
+  assert.deepEqual(o.log.batches, [3]);
+  assert.deepEqual(o.log.policyPools, [PRECISION_POOL.toLowerCase()]);
   // a quote that names no pool is null, with no second read
   const dead = await makeEvmTradeVenues({ ethCall: async () => { throw new Error('down'); } }).quotePrecision({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1 });
   assert.equal(dead, null);
-  // no guess: the lens alone, then the pool's fee and policy; another guess is taken as given
-  const n = makeEthCall(), g = makeEthCall({ otherPoolBelow: 2n * E18 });
-  await makeEvmTradeVenues({ ethCall: n.ethCall }).quotePrecision({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1, hint: null });
-  assert.deepEqual(n.log.batches, [1, 2]);
-  await makeEvmTradeVenues({ ethCall: g.ethCall }).quotePrecision({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1, hint: OTHER_POOL });
-  assert.deepEqual(g.log.batches, [3], 'a guess that is right is one read, whichever pool it names');
+  // Keep the two-read fallback covered when the lens names the pinned pool.
+  for (const hint of [null, OTHER_POOL]) {
+    const n = makeEthCall();
+    const quote = await makeEvmTradeVenues({ ethCall: n.ethCall }).quotePrecision({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1, hint });
+    assert.equal(quote.pool.toLowerCase(), PRECISION_POOL.toLowerCase());
+    assert.equal(quote.feeBps, 30n);
+    assert.deepEqual(n.log.batches, [hint ? 3 : 1, 2]);
+    assert.deepEqual(n.log.policyPools, hint ? [OTHER_POOL, PRECISION_POOL.toLowerCase()] : [PRECISION_POOL.toLowerCase()]);
+  }
+  const g = makeEthCall({ otherPoolBelow: 2n * E18 });
+  const unpinned = await makeEvmTradeVenues({ ethCall: g.ethCall }).quotePrecision({ dir: 'ETH_TO_TAC', amountIn: E18, account: A1, hint: OTHER_POOL });
+  assert.equal(unpinned, null, 'a matching hint cannot authorize another pool');
+  assert.deepEqual(g.log.batches, [3]);
 }
-ok('quotePrecision is one read when the lens names the pool its fee and policy were asked for (the Precision pool unless told otherwise), two when it names another');
+ok('quotePrecision accepts only the pinned pool and checks its fee and policy even with a missing or incorrect hint');
 
 // ── route(): a gas price still being read does not hold the quotes back ──
 {
@@ -232,16 +240,20 @@ ok('quotePrecision is one read when the lens names the pool its fee and policy w
 }
 ok('route() takes the gas price as a promise, reads the quotes beside it, and treats one that fails or is empty as no price');
 
-// ── a split leg whose size has another best pool is quoted the way a single venue is: that pool's fee and policy are read ──
+// The single quote uses the pinned pool, but its smaller split leg names another pool.
 {
-  const { ethCall, log } = makeEthCall({ otherPoolBelow: 19n * E18 / 10n });
-  const s = await makeEvmTradeVenues({ ethCall }).quoteSplit({ dir: 'ETH_TO_TAC', amountIn: 2n * E18, account: A1 });
-  assert.ok(s && s.legs[0].amountIn < 19n * E18 / 10n, 'the Precision leg is under the size where the other pool is best');
-  assert.equal(s.legs[0].pool.toLowerCase(), OTHER_POOL, 'the leg names the pool the lens chose at its size');
-  assert.ok(log.policyPools.includes(OTHER_POOL), `that pool is checked against the policy too (${log.policyPools})`);
-  assert.equal(s.legs[0].amountOut, outOf('precision', 'ETH_TO_TAC', s.legs[0].amountIn));
+  const args = { dir: 'ETH_TO_TAC', amountIn: 2n * E18, account: A1 };
+  const threshold = 19n * E18 / 10n;
+  const control = await makeEvmTradeVenues(makeEthCall()).quoteSplit(args);
+  assert.ok(control && control.legs[0].amountIn < threshold);
+  assert.equal(control.legs[0].pool.toLowerCase(), PRECISION_POOL.toLowerCase());
+  assert.equal(control.legs[0].amountOut, outOf('precision', 'ETH_TO_TAC', control.legs[0].amountIn));
+  const { ethCall, log } = makeEthCall({ otherPoolBelow: threshold });
+  assert.equal(await makeEvmTradeVenues({ ethCall }).quoteSplit(args), null);
+  assert.ok(log.policyPools.includes(PRECISION_POOL.toLowerCase()));
+  assert.ok(!log.policyPools.includes(OTHER_POOL));
 }
-ok('a split leg that the lens sends to another pool at its size is quoted afresh, with that pool\'s policy checked')
+ok('quoteSplit declines a leg that would require an unpinned Precision pool');
 
 // ── buildSplit: byte for byte against cast, nested the way the chain reads it ──
 const DL = 2000000000n;
