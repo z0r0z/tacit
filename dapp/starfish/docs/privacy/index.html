@@ -235,7 +235,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
   </svg></div></div>
       <dl class="facts">
         <div><dt>Checked in</dt><dd>Lean 4 with Mathlib<small>version 4.19.0</small></dd></div>
-        <div><dt>Declarations</dt><dd>301<small>no <code>sorry</code></small></dd></div>
+        <div><dt>Declarations</dt><dd>333<small>no <code>sorry</code></small></dd></div>
         <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
         <div><dt>What it checks</dt><dd>A model<small>not the running system</small></dd></div>
       </dl>
@@ -299,7 +299,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
               <li><b>The statement.</b> In a stated model (ideal hash commitments, independent uniform blinding), the numbers in the covered parts have the same distribution whatever the secret witness is, under conditions the package lists one by one.</li>
               <li><b>What is covered.</b> For the spend proof: the trace, quotient and random columns, at the points the verifier asks for. For the block wrap: column openings, round messages, layer values, seeds and stage masks. The wrap is the zero-knowledge Ziren proof of a block; a recursion program checks it, and only a plain proof of that goes on chain. A composition theorem joins any number of such parts, as long as each one depends only on the parts before it.</li>
               <li><b>Tied to the code.</b> The sizes in the Lean files are generated from the Rust sources, and the check also pins the source lines whose shape the model relies on. If a constant or one of those lines changes, the check fails. The spend constants are read from this repository and from Plonky3 at the revision the spend crate pins (<code>0d803737</code>). The wrap constants are read from the public Ziren fork at its pinned revision (tag <code>starfish-beta</code>, <code>9dad0989</code>). This ties numbers to the code. It does not prove that the code does what the model says.</li>
-              <li><b>The package.</b> 301 declarations, no <code>sorry</code>, and only Lean's three standard axioms. Each counting condition has a negative control: drop it and the Lean model leaks. The side conditions of the spend theorem can all be met at once at the real sizes, and those of each wrap family can be met, so the theorems are not empty.</li>
+              <li><b>The package.</b> 333 declarations, no <code>sorry</code>, and only Lean's three standard axioms. Each counting condition has a negative control: drop it and the Lean model leaks. The side conditions of the spend theorem can all be met at once at the real sizes, and those of each wrap family can be met, so the theorems are not empty.</li>
               <li><b>Re-check it.</b> The commands are in section 06 below and in section 8 of the <a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#8-build-and-check">package README</a>. <a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean-privacy.yml">CI</a> runs them whenever the package, or a source file it binds constants from, changes.</li>
             </ul>
           </div>
