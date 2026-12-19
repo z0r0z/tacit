@@ -97,10 +97,11 @@ h1 em { font-style: italic; }
 .layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 64px; align-items: start; padding: 28px 0 80px; border-top: 1px solid var(--hair); }
 .toc { position: sticky; top: 24px; padding-top: 6px; }
 .toc p { margin: 0 0 10px; color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
-.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: t; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: t -1; }
 .toc li { counter-increment: t; margin: 0; font-size: inherit; }
 .toc a { display: flex; gap: 10px; padding: 5px 0; color: var(--mute); font-size: 12.5px; text-decoration: none; }
-.toc a::before { content: counter(t, decimal-leading-zero); color: var(--kem); font-size: 11px; padding-top: 1px; }
+.toc a::before { content: counter(t, decimal-leading-zero); min-width: 2ch; color: var(--kem); font-size: 11px; padding-top: 1px; }
+.toc li:first-child a::before { content: '\2192'; }
 .toc a:hover { color: var(--ink); }
 .content { min-width: 0; }
 section { scroll-margin-top: 20px; padding: 40px 0 52px; }
@@ -147,7 +148,8 @@ ul { margin: 10px 0 0; padding-left: 18px; }
 li { margin: 7px 0; color: var(--mute); font-size: 13px; }
 .panel li::marker { color: var(--kem); }
 
-.shelf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 28px; margin-top: 26px; }
+.shelf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 28px; margin-top: 26px; align-items: start; }
+.shelfcol { display: grid; gap: 30px; align-content: start; min-width: 0; }
 .shelfgroup h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 500; }
 .links { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair-2); }
 .links a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hair); font-size: 13px; text-decoration: none; }
@@ -157,6 +159,7 @@ li { margin: 7px 0; color: var(--mute); font-size: 13px; }
 .tally dt { color: var(--mute); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
 .tally dd { margin: 4px 0 0; font: 400 clamp(22px, 2.2vw, 30px)/1.1 var(--serif); font-variant-numeric: tabular-nums; }
 .tally dd small { display: block; margin-top: 6px; font: 11px/1.45 var(--mono); color: var(--mute); }
+.tally.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 td.n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .more { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 20px 0 0; font-size: 13px; }
 .more a { text-decoration: none; color: var(--kem); }
@@ -173,7 +176,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
   .facts div:nth-child(3) { padding-left: 0; border-left: 0; }
   .facts div:nth-child(n + 3) { margin-top: 16px; border-top: 1px solid var(--hair); }
   .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tally { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tally, .tally.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tally div, .tally div + div { padding: 12px 12px 10px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
   .flow li, .flow li + li { padding: 14px 18px 12px 0; border-left: 0; border-bottom: 1px solid var(--hair); }
   .flow li:nth-child(even) { padding-left: 18px; border-left: 1px solid var(--hair); }
@@ -479,18 +482,25 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <p class="label">12 / Researchers</p>
           <h2 id="h-researchers">Rebuild what runs on chain.</h2>
           <p class="intro">Everything the beta runs on Ethereum can be rebuilt from public sources. Rebuild the Ziren proof program, compare its key with the one the verifier contract holds, check the deployed contracts against the source, then make a real proof and rebuild the on-chain verifier from it. The formal-verification results can be re-run from the same repository.</p>
+          <dl class="tally four">
+            <div><dt>Lean theorems</dt><dd>1,263<small>each with a plain-English statement and a pinned source link</small></dd></div>
+            <div><dt>Functions mapped</dt><dd>26 of 26<small>external state-changing functions, 17 core and 9 seats, each with a Lean model and theorems</small></dd></div>
+            <div><dt>Privacy package</dt><dd>333<small>declarations in a separate Lean package; it checks a model and says what it leaves out</small></dd></div>
+            <div><dt>CI re-run</dt><dd>&lt; 5 min<small>the Lean check, on a public GitHub workflow</small></dd></div>
+          </dl>
           <div class="shelf">
             <div class="shelfgroup"><h3>Reproduce the beta</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md">Step-by-step guide</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/programs/pins.json">Pinned hashes and keys</a></li>
-              <li><a href="https://github.com/z0r0z/Ziren/tree/starfish-beta">Ziren fork, tag <code>starfish-beta</code> (commit <code>9dad0989</code>)</a></li>
-              <li><a href="https://github.com/z0r0z/OPSuccinct/tree/starfish-beta">Ziren prover generator, tag <code>starfish-beta</code></a></li>
+              <li><a href="https://github.com/z0r0z/Ziren/tree/starfish-beta"><span>Ziren fork, tag <code>starfish-beta</code> (commit <code>9dad0989</code>)</span></a></li>
+              <li><a href="https://github.com/z0r0z/OPSuccinct/tree/starfish-beta"><span>Ziren prover generator, tag <code>starfish-beta</code></span></a></li>
               <li><a href="https://github.com/z0r0z/tacit/tree/main/contracts/starfish/programs/ziren-beta-proof">A real Ziren proof to rebuild the verifier from</a></li>
               <li><a href="https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr">IPFS backup of the sources and sample proof (manifest)</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCIBLE-BUILDS.md">SP1 reproducible build</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md#7-the-formal-verification-results">Re-run the formal verification (Lean, Halmos, fuzzing, mutation testing)</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Formal-verification results and their scope</a></li>
             </ul></div>
+            <div class="shelfcol">
             <div class="shelfgroup"><h3>Check the Lean proofs</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/CONTRACT.md">Function-by-function map: each contract function, its Lean model and its theorems</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,263 theorems, each with a plain-English statement and a pinned source link</a></li>
@@ -507,6 +517,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
               <li><a href="https://github.com/z0r0z/tacit/actions/workflows/tacit-lean-privacy.yml">The CI workflow</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/privacy/README.md#5-how-the-lean-model-is-tied-to-the-rust-code">How the model is tied to the code</a></li>
             </ul></div>
+            </div>
           </div>
           <p class="fine">What the privacy check covers, and what it leaves out, is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
         </section>
