@@ -7,8 +7,22 @@ import { dirname } from 'node:path';
 
 export function makeFileStorage(file, { delayMs = 500 } = {}) {
   mkdirSync(dirname(file), { recursive: true });
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); }
+  catch (e) {
+    if (e.code !== 'ENOENT') throw new Error(`Cannot read storage file ${file} (${e.code || 'read error'}); existing file left untouched.`);
+  }
   let m = new Map();
-  try { m = new Map(Object.entries(JSON.parse(readFileSync(file, 'utf8')))); } catch { /* none yet, or unreadable: the wallet scans again */ }
+  if (raw !== undefined) {
+    let saved;
+    // Do not include parse errors: they may quote private journal contents.
+    try { saved = JSON.parse(raw); }
+    catch { throw new Error(`Invalid JSON in storage file ${file}; existing file left untouched. Restore a valid copy before restarting.`); }
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved) || Object.values(saved).some(v => typeof v !== 'string')) {
+      throw new Error(`Invalid storage format in ${file}: expected an object of string values; existing file left untouched. Restore a valid copy before restarting.`);
+    }
+    m = new Map(Object.entries(saved));
+  }
   let timer = null;
   function flush() {
     timer = null;
