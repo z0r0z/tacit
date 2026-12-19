@@ -1,0 +1,11 @@
+--- a/halmos/sevm.py
++++ b/halmos/sevm.py
+@@ -2470,7 +2470,7 @@
+             elif to == SHA256_PRECOMPILE:
+                 exit_code = ONE
+                 f_sha256 = Function(
+-                    f"f_sha256_{arg_size}", BitVecSorts[arg_size], BitVecSort256
++                    f"f_sha256_{arg_size}", BitVecSorts[8 * arg_size], BitVecSort256
+                 )
+ 
+                 unwrapped = arg.unwrap()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Round-four private message geometry and exact query-margin evidence.
+"""Private message geometry and exact query-margin evidence.
 
 This runs source-locked ZkStage construction and the actual adjacent-fold
 helper in a small adapter, and checks independent integer/rational arithmetic.
@@ -19,11 +19,11 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-import urllib.request
+import lock
 from differential import block, tool
 
-ROOT=Path(__file__).resolve().parents[1]
-COMMIT='6a9a8f27af5573394a4ee6965e16056d7e473a7d'
+ROOT=lock.ROOT
+COMMIT=lock.commit_of(lock.ZIREN)
 PREFIX='crates/pcs/src/'
 P=2130706433
 FIELD=P**5
@@ -64,27 +64,8 @@ def exact_query(K,n,q):
 
 
 def read_sources(directory):
-    lock=json.loads((ROOT/'validation/current-parameters-source-lock.json').read_text())
-    assert lock['commit']==COMMIT
-    expected={x['path']:x['sha256'] for x in lock['sources']}
-    supplement=json.loads((ROOT/'validation/round4-private-source-lock.json').read_text())
-    assert supplement['source_commit']==COMMIT
-    for item in supplement['sources']:
-        if item['repository']=='z0r0z/Ziren':
-            assert item['commit']==COMMIT
-            assert item['path'] not in expected or expected[item['path']]==item['sha256']
-            expected[item['path']]=item['sha256']
     def read(name):
-        rel=PREFIX+name
-        if directory:
-            p=directory/rel
-            if not p.exists():p=directory/Path(name).name
-            data=p.read_bytes()
-        else:
-            req=urllib.request.Request(f'https://raw.githubusercontent.com/z0r0z/Ziren/{COMMIT}/{rel}',headers={'User-Agent':'tacit-round4-geometry/1'})
-            with urllib.request.urlopen(req,timeout=45) as r:data=r.read()
-        assert hashlib.sha256(data).hexdigest()==expected[rel],rel
-        return name,data.decode()
+        return name,lock.fetch_ziren(PREFIX+name,directory).decode()
     with ThreadPoolExecutor(max_workers=3) as pool:return dict(pool.map(read,['whir/zk.rs','zk_mask.rs','whir/sumcheck.rs']))
 
 
@@ -153,7 +134,7 @@ def run(directory):
     expected_stages=[]
     for i,(_,w,seeds,main,aux,carried,logn) in enumerate(current['geometry']):
         expected_stages.append([i,w,seeds,main,aux,carried,logn,seeds-1,seeds+main+aux])
-    with tempfile.TemporaryDirectory(prefix='tacit-r4-geometry-') as td:
+    with tempfile.TemporaryDirectory(prefix='tacit-private-geometry-') as td:
         td=Path(td);(td/'main.rs').write_text(harness)
         subprocess.run([rustc,'--edition=2021','-O',str(td/'main.rs'),'-o',str(td/'run')],check=True,capture_output=True,text=True)
         output=subprocess.check_output([str(td/'run')],text=True)
@@ -189,8 +170,8 @@ def run(directory):
     source_mix=dkt(58,2**18);true_mix=dkt(59,2**18)
     mix_left=true_mix['error_numerator']*source_mix['error_denominator'];mix_right=source_mix['error_numerator']*true_mix['error_denominator']
     assert mix_left<=mix_right
-    narrow=exact_query(545,2**20,23)
-    assert abs(Decimal(floating[2])-Decimal(narrow['raw_bits']))<Decimal('1e-10')
+    stage_two=exact_query(545,2**20,23)
+    assert abs(Decimal(floating[2])-Decimal(stage_two['raw_bits']))<Decimal('1e-10')
     assert abs(Decimal(floating[3])-545)<Decimal('1e-8')
     bracket=dict(scale=10000,lower_units=1120095,upper_units=1120096)
     assert (9*545)**230000*2**2240190 <= (4*2**20)**230000
@@ -216,28 +197,39 @@ def run(directory):
         harness_sha256=hashlib.sha256(harness.encode()).hexdigest(),
         stages=stages,actual_fold_lengths=lengths,main_folder_alignment=main_folder_alignment,rows=rows,folds=folds,
         final_mix=dict(source=source_mix,true_geometry=true_mix,dominance_left=mix_left,dominance_right=mix_right,source_is_conservative=True),
-        narrow_query=narrow,integer_power_bracket=bracket,
+        stage_two_query=stage_two,integer_power_bracket=bracket,
         query_minimality=dict(fixed_geometry_counts_below_23_fail=True,seed_coupled_counts_below_23_fail=True,seed_coefficient_rule='K(q)=q+522'),
         actual_rust_query=dict(log_inv_rate=floating[0],bits_per_query=floating[1],raw_bits=floating[2],recovered_K=floating[3]),
         sensitivities=sensitivities,integer_agreement_sensitivity=agreements,critical_effective_K_numerical=str(critical_K),
-        scope='Source-directed dimension and exact arithmetic evidence; callback adapter is i128, not EF. Cor6.6/6.7, actual probability distribution and machine/IEEE semantics remain external. No source off-by-one defect inferred from sensitivity.')
+        scope='Source-directed dimension and exact arithmetic checks; the callback adapter uses i128, not the extension-field implementation. Corollaries 6.6 and 6.7, the probability distribution and machine/IEEE semantics are outside this check. The sensitivity rows vary one input at a time.')
     return data,harness,fragments
 
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--source-dir',type=Path);ap.add_argument('--write',action='store_true');args=ap.parse_args()
     data,harness,fragments=run(args.source_dir)
-    outputs={'validation/round4-private-geometry.json':json.dumps(data,indent=2)+'\n',
-             'validation/round4-private-source.rs':harness,
-             'validation/round4-private-fragments.json':json.dumps(fragments,indent=2)+'\n'}
+    outputs={'validation/private-geometry.json':json.dumps(data,indent=2)+'\n',
+             'validation/private-source.rs':harness,
+             'validation/private-fragments.json':json.dumps(fragments,indent=2)+'\n'}
+    environment={}
     for name,value in outputs.items():
         p=ROOT/name
         if args.write:p.write_text(value)
-        elif p.read_text()!=value:raise AssertionError('Reviewed private geometry output differs: '+name)
+        else:
+            recorded=p.read_text()
+            if name=='validation/private-geometry.json':
+                # The compiler version string is an environment note, not evidence: compare every other byte
+                # of the output exactly and log both strings. A recorded file without exactly one rustc line,
+                # or any other difference, still fails.
+                rec=json.loads(recorded)
+                assert 'rustc' in rec and list(rec).count('rustc')==1,'recorded output has no rustc note'
+                environment=dict(recorded_rustc=rec['rustc'],this_run_rustc=data['rustc'])
+                value=json.dumps(dict(data,rustc=rec['rustc']),indent=2)+'\n'
+            if recorded!=value:raise AssertionError('Reviewed private geometry output differs: '+name)
     print(json.dumps(dict(source_commit=COMMIT,source_fragments=data['source_fragments'],stages=len(data['stages']),
         actual_fold_lengths=len(data['actual_fold_lengths']),source_to_row_dominance=len(data['folds']),
-        final_mix_conservative=data['final_mix']['source_is_conservative'],narrow_raw_bits=data['narrow_query']['raw_bits'],
+        final_mix_conservative=data['final_mix']['source_is_conservative'],stage_two_raw_bits=data['stage_two_query']['raw_bits'],
         exact_bracket='112.0095 <= bits < 112.0096',extra_coefficient_pass=data['sensitivities']['one_extra_coefficient']['at_least_112'],
-        status='PASS'),indent=2))
+        status='PASS',environment_note=environment or None),indent=2))
 
 if __name__=='__main__':main()

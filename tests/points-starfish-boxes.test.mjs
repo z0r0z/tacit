@@ -83,5 +83,27 @@ await sf.fromExplorer('KEY', fetchImpl);
 await sf.resolveBoxes();
 assert.equal(payerOf(eBox).payer, alice.address.toLowerCase());
 assert.equal(payerOf(twoBox).payer, null);
+
+// the explorer, a box funded with a token: one ordinary account that sent the transfers and signed them is credited; a contract's
+// transfer, or one in a transaction somebody else signed, is not
+const TAC = p.tokens[2], router = '0x00000000000000000000000000000000000000c7';
+const tBox = '0x00000000000000000000000000000000000000b7', rBox = '0x00000000000000000000000000000000000000b8', sBox = '0x00000000000000000000000000000000000000b9';
+deposit(11, tBox, 7); deposit(12, rBox, 8); deposit(13, sBox, 9);
+codes.set(router, '0x60');
+txs.set('0x' + 'f1'.repeat(32), { tx: { from: alice.address, to: TAC, value: 0n } });
+txs.set('0x' + 'f2'.repeat(32), { tx: { from: alice.address, to: router, value: 0n } });
+txs.set('0x' + 'f3'.repeat(32), { tx: { from: mallory.address, to: TAC, value: 0n } });
+const tok = { [tBox]: [{ hash: '0x' + 'f1'.repeat(32), from: alice.address, to: tBox, contractAddress: TAC, value: '7' }],
+  [rBox]: [{ hash: '0x' + 'f2'.repeat(32), from: router, to: rBox, contractAddress: TAC, value: '7' }],
+  [sBox]: [{ hash: '0x' + 'f3'.repeat(32), from: alice.address, to: sBox, contractAddress: TAC, value: '7' }] };
+const fetchTok = async (url) => ({ json: async () => {
+  const at = Object.keys(tok).find((b) => url.includes(b));
+  return { result: url.includes('action=tokentx') && at ? tok[at] : [] };
+} });
+await sf.fromExplorer('KEY', fetchTok);
+await sf.resolveBoxes();
+assert.equal(payerOf(tBox).payer, alice.address.toLowerCase(), 'a token box sent by one signing account is credited');
+assert.equal(payerOf(rBox).payer, null, 'a contract transfer is not credited');
+assert.equal(payerOf(sBox).payer, null, 'a transfer in a transaction somebody else signed is not credited');
 rmSync(dir, { recursive: true, force: true });
 console.log('points-starfish-boxes: ok');
