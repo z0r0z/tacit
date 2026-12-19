@@ -496,6 +496,132 @@ services:
       - key: POINTS_LP_FROM_BLOCK
         sync: false
 
+  # Second points program: another instance of the same indexer (src/points-indexer.js) with its own database, its own program window and its
+  # own PointsDistributor, so that tacit-points, whose users' unclaimed TAC depends on it until its distributor stops taking roots, is left as it is.
+  # It scans the same chains again, so it doubles tacit-points' read load on its node, the explorer, Base and Robinhood Chain. Each setting
+  # below says whether it has to differ from tacit-points. Check these before its first start (a few are fixed by the first start and cannot
+  # be changed afterwards without a new database):
+  #   - POINTS_START_BLOCK, EVM_POOL_POINTS_START_BLOCK_* and POINTS_LP_FROM_BLOCK are set in the dashboard (see each one).
+  #   - Settings tacit-points carries only in the dashboard are not inherited: POINTS_BUDGETS, POINTS_ADDRESS_DAY_CAPS, POINTS_CATEGORY_SHARE_CAPS,
+  #     POINTS_NET_OF_PAYOUTS, POINTS_EXCLUDE_ADDRESSES, POINTS_SWAP_FEE_WEIGHT, POINTS_VOID_TXS, POINTS_LEDGER_ADJUSTMENTS, TAC_BOOST_TIERS and
+  #     TAC_BOOST_START_BLOCK, ZSHARE_BOOST_TIERS and ZSHARE_BOOST_START_BLOCK, WEINAME_ENABLED, the campaigns' settings (POINTS_TOKPOOL_*, POINTS_MINE_*,
+  #     POINTS_CEREMONY_*, POINTS_TETHBTC_*, HOLDING_*) and POINTS_STARFISH*. Left unset, each is off or empty here, so what it limits or boosts
+  #     is not limited or boosted. Copy the ones this program should keep from tacit-points' dashboard; schedule entries are keyed by UTC day, and
+  #     an entry for a day before this program starts is in force from its first day.
+  #   - The scoring settings (POINTS_BASE_PER_ETH, POINTS_BONUS_SCALE, POINTS_BONUS_HALF_LIFE, POINTS_PROGRAM_START_SEC, POINTS_PROGRAM_DAYS and
+  #     POINTS_PROGRAM_TOTAL_WEI) are recorded when the first day settles (a day settles after it has ended); changing them afterwards stops
+  #     settlement (see settleCycle), and so does changing a POINTS_BUDGETS entry for a day that has settled. Fix them before the first day settles.
+  - type: web
+    name: tacit-points-s2
+    runtime: docker
+    rootDir: worker-relay
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    dockerCommand: node src/points-indexer.js
+    autoDeploy: false
+    disk:
+      name: points-s2-db
+      mountPath: /var/lib/tacit-points-s2
+      sizeGB: 1
+    envVars:
+      # DELIBERATELY NOT `fromGroup: tacit-relay-shared`, for the reason given on tacit-points: this service listens on the public internet and
+      # that group carries the relay's signing key, the control-plane token and the prover balance.
+      - key: NETWORK
+        value: mainnet                      # same as tacit-points
+      - key: CHAIN_ID
+        value: "1"                          # same
+      - key: POOL_ADDR
+        value: "0x000000000Ed1eabD231Be41d93b719056F7febFC"   # same: the pool whose Wrap events are scored
+      # Its own database, on its own disk. Must differ: the default path is tacit-points' mount, which does not exist on this disk (the service would not start).
+      - key: POINTS_DB_PATH
+        value: /var/lib/tacit-points-s2/points.db
+      # The read endpoint, a secret. May be the same provider as tacit-points; a key of its own keeps the two services' reads from sharing a quota.
+      - key: RPC_URL
+        sync: false
+      # TODO(z): the first mainnet block this program scans for ETH wraps, set in the dashboard (it is required: without it the service stops at start). A wrap before
+      # it is never counted, and the count that sets the early-adopter bonus starts from zero at it. Pick a block no later than the program's first
+      # moment (a block just before it is fine: earlier days are never settled). The wrap scan can read back from a past block if the node serves old log
+      # ranges, but the zRouter scan on each chain starts at the head the first time it runs and cannot go back: deploy, and let that first cycle run, before the program starts.
+      - key: POINTS_START_BLOCK
+        sync: false
+      - key: POINTS_POLL_SECS
+        value: "60"                         # same
+      - key: POINTS_CONFIRMATIONS
+        value: "12"                         # same
+      # TODO(z): the scoring settings, here at tacit-points' present values. Whether the early-adopter curve (the next three) starts again or not is a decision: it
+      # counts wraps from POINTS_START_BLOCK, so a later start block gives the first wraps the full bonus again.
+      - key: POINTS_BASE_PER_ETH
+        value: "1000"                       # same unless decided otherwise
+      - key: POINTS_BONUS_SCALE
+        value: "4"                          # same unless decided otherwise
+      - key: POINTS_BONUS_HALF_LIFE
+        value: "200"                        # same unless decided otherwise
+      # TODO(z): the program window and its size, which must differ from tacit-points'. Placeholders until confirmed: the first UTC midnight of the
+      # program (1797897600 is 2026-12-22T00:00:00Z, UTC day 20809), its length in days and its total TAC in wei.
+      - key: POINTS_PROGRAM_START_SEC
+        value: "1797897600"
+      - key: POINTS_PROGRAM_DAYS
+        value: "90"
+      - key: POINTS_PROGRAM_TOTAL_WEI
+        value: "100000000000000000000000"
+      # TODO(z): the day-keyed rules, here as tacit-points has them. Each entry names a UTC day from which it is in force, and these days are before this program
+      # starts, so they hold from its first day. Same as tacit-points unless decided otherwise. Left out, a rule is not applied: with POINTS_CBTC_HOLD_RATE 0 or
+      # POINTS_CBTC_HOLD_FROM_DAY unset nothing is paid for a cBTC bond that stays posted, and with POINTS_BOND_HOLD_FROM_DAY unset a bond counts even if its escrow is taken back.
+      - key: POINTS_RATE_CAP_SCHEDULE
+        value: "20729:0.03"
+      - key: POINTS_CATEGORY_WEIGHTS
+        value: "20730:off"
+      - key: POINTS_ENGAGEMENT
+        value: "20730:0.25,0.25,2,25"
+      - key: POINTS_BOND_HOLD_FROM_DAY
+        value: "20730"
+      - key: POINTS_CBTC_HOLD_RATE
+        value: "500"
+      - key: POINTS_CBTC_HOLD_FROM_DAY
+        value: "20730"
+      # The distributor: must differ. The second PointsDistributor (same code as the first; its guardian is the ops multisig). Its root setter is the same
+      # hot wallet as tacit-points', so POINTS_ROOT_SETTER_KEY holds the same key in both services and the two share one nonce: a publish that loses a
+      # race retries (lib/nonce-retry.js). The distributor must hold TAC (a plain transfer from the ops multisig) before a root can be published.
+      - key: POINTS_DISTRIBUTOR_ADDR
+        value: "0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0"
+      - key: POINTS_ROOT_SETTER_KEY         # secret, never in this file: set in the Render dashboard
+        sync: false
+      # EVM pool deposits are scored on a chain only once its start block is set, one per chain, in the dashboard. Must differ: tacit-points' blocks are its own.
+      # Unset, deposits on that chain earn nothing here. These scans read back from the block, if the chain's node serves old log ranges.
+      - key: EVM_POOL_POINTS_START_BLOCK_1
+        sync: false
+      - key: EVM_POOL_POINTS_START_BLOCK_8453
+        sync: false
+      - key: EVM_POOL_POINTS_START_BLOCK_4663
+        sync: false
+      # Task rewards (docs/TASKS.md): off unless the budget and the end are both set. With both set on both services, each could credit the same step (from its own
+      # distributor), so leave them unset unless this program runs tasks of its own. Dashboard only, as on tacit-points.
+      - key: POINTS_TASKS_BUDGET_WEI
+        sync: false
+      - key: POINTS_TASKS_END_SEC
+        sync: false
+      - key: POINTS_TASKS_ADMIN_SECRET
+        sync: false
+      # Wallets whose TAC is not circulating (GET /supply, lib/tac-circulating.js): each service subtracts its own distributor and the ops multisig and the airdrop on its
+      # own, and POINTS_SUPPLY_EXCLUDED names the rest, so the other season's distributor goes here. Dashboard only. Set on THIS service: the same list as
+      # tacit-points' POINTS_SUPPLY_EXCLUDED, with the first distributor (0x000000C918e44A3a443937fA7594eA4f7C95D6b9) added. Set on tacit-points: its present list, with this
+      # program's distributor (0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0) added. Either left out, the supply that service publishes counts that distributor's unclaimed TAC as circulating.
+      - key: POINTS_SUPPLY_EXCLUDED
+        sync: false
+      # The liquidity campaign (lib/points-lp.js), off until all five are set; dashboard only, as on tacit-points. Its POINTS_LP_FROM_BLOCK is the block the pools' share
+      # transfers are replayed from, and it must be before the pools were opened (not this program's start): a pool whose transfers do not add up to its supply is
+      # not counted, and the first scan's start is kept in the database. The pocket and the end are this program's own (the end no later than the distributor's root deadline).
+      - key: POINTS_LP_SCHEDULE
+        sync: false
+      - key: POINTS_LP_POOLS
+        sync: false
+      - key: POINTS_LP_POCKET_WEI
+        sync: false
+      - key: POINTS_LP_END_SEC
+        sync: false
+      - key: POINTS_LP_FROM_BLOCK
+        sync: false
+
   # Always-on web service: Bitcoin-native shielded pool replay (src/btc-pool-indexer.js). Replays 0x6C/0x6D
   # envelopes from raw blocks and serves roots, Merkle paths, the note feed, nullifier and exit status.
   # Client proofs are verified natively in process against the key pinned in dapp/btc-pool/pin.json; without
