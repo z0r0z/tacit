@@ -25,21 +25,21 @@ wrap) | 5 How the Lean model is tied to the Rust code | 6 NOT COVERED | 7 Negati
 
 Every published group of field elements in the two proofs has the shape
 
-    published group  =  offset  +  M(pad)
+    published group  =  offset  +  L(pad)
 
 * `pad` is fresh blinding randomness that the prover draws for this group only (mask coefficients,
   random rows, seeds, blinds). In the model M it is uniform and independent.
 * `offset` is everything else. It carries the witness, and it may depend (even nonlinearly) on the
   pads of groups published *earlier*.
-* `M` is an additive map from the pad to the group. If `M` is **onto** (every possible group value is
+* `L` is an additive map from the pad to the group. If `L` is **onto** (every possible group value is
   produced by the same number of pads), then `published group` is exactly uniform, whatever the
-  offset is. A uniform value tells nothing about the witness.
+  offset is. A uniform value tells nothing about the witness (in the model M).
 
 The package does three things with this idea:
 
 1. **Counting core** (`Uniform.lean`, `Stages.lean`): the images of uniform distributions under onto
    additive maps are uniform, for any constant offset and for offsets that depend on earlier
-   randomness; plus the "coset" form for offsets known only modulo the range of `M`.
+   randomness; plus the "coset" form for offsets known only modulo the range of `L`.
 2. **Onto-ness at the real sizes**, family by family: for the spend proof (masked polynomial
    evaluations, `MaskedEval.lean`, `Spend.lean`, `SpendReal.lean`), and for the wrap proof (column
    openings against random rows, skip message, zerocheck / jagged / GKR round messages, GKR layer
@@ -52,19 +52,20 @@ The package does three things with this idea:
 And for each hypothesis there is a **negative control** (section 7): a Lean proof that when the
 hypothesis fails (one more revealed point than mask coefficients, a zero challenge, a rank-deficient
 matrix, one seed too few, a cyclic dependence between groups) the published values *do* depend on the
-witness. So none of the positive statements is vacuous in its counting hypotheses.
+witness. So each counting hypothesis is necessary (dropping it makes the statement false), and the
+instantiation lemmas of `Budget.lean` show that the counting hypotheses hold at the real parameters.
 
 ### Headline theorems
 
-All are in `namespace TacitPrivacy` (the wrap families in `TacitPrivacy.Wrap`). `AXIOMS.md` lists the
-axioms of each of them: only `propext`, `Classical.choice`, `Quot.sound`.
+All are in `namespace TacitPrivacy` (the families of `Wrap.lean` in `TacitPrivacy.Wrap`). `AXIOMS.md`
+lists the axioms of each of them: only `propext`, `Classical.choice`, `Quot.sound`.
 
 | Theorem | File | In words (always: in the model M) |
 |---|---|---|
 | `map_unif_affine`, `map_unif_of_surjective_addHom` | `Uniform.lean` | An onto additive map sends a uniform pad to a uniform value, for every constant offset. |
 | `bind_fresh_pad`, `stage_uniform`, `stage_out` | `Uniform.lean`, `Stages.lean` | A fresh pad added to an offset that depends on earlier randomness gives a uniform value that is independent of that earlier randomness. |
 | `stage_coset`, `bind_coset_pad`, `map_unif_coset` | `Uniform.lean`, `Stages.lean` | If the offset is determined only modulo the range of the pad map by data revealed earlier, the law depends on the witness only through that public function. |
-| `maskMap_surjective`, `masked_column_uniform`, `masked_columns_uniform` | `MaskedEval.lean` | For `P = P0 + Z*R` with `R` a uniform polynomial of fewer than `N` coefficients: the values of `P` at distinct base-field nodes (where `Z` is nonzero) and at extension-field points are jointly uniform, for every `P0`, provided the number of revealed base-field functionals is at most `N`. Independent columns give independent uniform values. |
+| `maskMap_surjective`, `masked_column_uniform`, `masked_columns_uniform` | `MaskedEval.lean` | For `P = P0 + Z*R` with `R` a polynomial with `N` uniform coefficients: the values of `P` at distinct base-field nodes (where `Z` is nonzero) and at extension-field points are jointly uniform, for every `P0`, provided the number of revealed base-field functionals is at most `N`. Independent columns give independent uniform values. |
 | `opening_layer_hides` | `Spend.lean` | The spend proof's opening layer (trace columns, random trace columns, quotient chunks, random chunk columns, at the queried nodes and the out-of-domain points) has a law equal to a simulator's, which uses public data only. The last quotient chunk is computed by a public formula (`last_chunk_formula`). |
 | `spend_opening_layer_hides_real` | `SpendReal.lean` | The same at the real sizes (254 real and 5 random trace columns, 8 quotient chunks, mask length 128, 32 queries, ...), every size taken from `Params.lean`. |
 | `spend_opening_layer_witness_independent` | `SpendReal.lean` | Two witnesses that satisfy the quotient identity for the same public data give the same law. |
@@ -193,7 +194,7 @@ argument or code reading, no machine check. **Not covered** = nothing here.
 | S3 | Two witnesses, same public data, same law | **Lean** | `spend_opening_layer_witness_independent` |
 | S4 | Mask budget at the real parameters, and its relation to the code's own check | **Lean** (by `decide`) | `Budget.lean`; constants generated from the Rust sources |
 | S5 | The budget is tight in the model | **Lean** | `not_surjective_of_over_budget`, `over_budget_distinguishable`, concrete `ZMod 5` example |
-| S6 | The randomizer, the batched FRI polynomial, the folding layers (7, 7 and 3 sibling values per query), the final constant | **Not proved.** Lean has only the abstract reduction `fri_stage_hides`. **Argued** and **Tested** elsewhere | In the code the first folding round reveals, per query, the 7 siblings of the queried node (arity 8): up to 32 x 8 = 256 values of one batched polynomial whose degree bound is 255 (`Budget.lean`: `layer0_nodes`, `fri_degree_bound`). So this part publishes essentially the whole batched polynomial, and its hiding rests on the randomizer and the random columns, not on the per-column mask budget. That the randomizer hides it, given everything revealed before, is the unproved hypothesis `hκ`. The upstream source carries its own note that this hiding is only statistical |
+| S6 | The randomizer, the batched FRI polynomial, the folding layers (7, 7 and 3 sibling values per query), the final constant | **Not proved.** Lean has only the abstract reduction `fri_stage_hides`. **Argued** and **Tested** elsewhere | In the code the first folding round reveals, per query, the 7 siblings of the queried node (arity 8): up to 32 x 8 = 256 values of one batched polynomial whose degree bound is 255 (`Budget.lean`: `layer0_nodes`, `fri_degree_bound`). So this part publishes essentially the whole batched polynomial. Its hiding is argued separately (the upstream construction relies on the randomizer polynomial and the random columns), not by the per-column mask budget. That the randomizer hides it, given everything revealed before, is the unproved hypothesis `hκ`. The upstream source carries its own note that this hiding is only statistical |
 | S7 | Where the blinding randomness comes from | **Not covered** by Lean (M3) | code reading and tests elsewhere |
 | S8 | Proof length and shape do not depend on the witness | **Not covered** by Lean | tested elsewhere |
 | S9 | Merkle commitments, 4 salt elements per leaf, SHA-256, Fiat-Shamir | **Not covered** (M1, M2) | |
@@ -211,13 +212,13 @@ argument or code reading, no machine check. **Not covered** = nothing here.
 | W4 | Jagged reduction round messages | 2 per variable | **Lean** given a nonzero scale | `jagged_round_uniform`; the verifier refuses a zero mask challenge; the scale and the cell layout are read from the code (**Argued**) |
 | W5 | GKR round messages | 5 per variable | **Lean** given a nonzero scale | `gkr_round_uniform`; the verifier refuses a zero mask challenge; the scale and the cell layout are read from the code (**Argued**) |
 | W6 | GKR layer values | 4 cells for 4 values | **Lean** given `Z ≠ 0` | `gkr_layer_uniform`; the verifier refuses a last-bound challenge in `{0, 1}`. Control `layer_zero_leaks`. The dependence of later round messages on layer cells is nonlinear and is covered by the ordering condition (W12), not by this row |
-| W7 | GKR output / virtual leaves | 3 mask cells for 4 values with 1 public relation | **Lean**, conditioned on acceptance | `virtual_leaf_hides`, `virtual_leaves_uniform`, `virtual_leaf_fourth`; the verifier refuses a zero top denominator. The unconditioned law differs from the conditioned one by the probability of drawing a zero mask (not formalised) |
+| W7 | GKR output / virtual leaves | 3 mask cells for 4 values with 1 public relation | **Lean**, conditioned on acceptance | `virtual_leaf_hides`, `virtual_leaves_uniform`, `virtual_leaf_fourth`; the verifier refuses a zero top denominator. The unconditioned law differs from the conditioned one by at most the probability that a mask is zero (about `2/|E|`; not formalised) |
 | W8 | Stripe blinds | 1 extension cell per stripe | **Lean** | `stripe_blind_uniform` |
 | W9 | WHIR leaf rows (seeds) | `q + 1` seeds for at most `q` opened points | **Lean** for the opened rows; the extra seed's role for unopened leaves is **Argued** | `seed_answers_uniform`, `seeds_cover_queries`; control `too_few_seeds_leaks` |
 | W10 | WHIR stage masks, mask-region cells, out-of-domain pads and sumcheck messages of later stages | per stage `1 + 2k` free values against `2(k+1)` mask cells (one to spare at the four production folds) | **Lean** for the composition, the counts, and the challenge-dependent part of the joint-rank condition (at most `2k` bad values of one challenge per stage); the rest of the joint-rank condition is a **hypothesis**, **Argued** | `whir_chain_hides`, `stage_masks_cover_fold_messages`, `stage_bad_challenges_le`, `whir_chain_hides_at_good_challenges`. Not formalised: that the real stage map has the block form `[[A, B], [ε E, L + ε D]]`, that `det L ≠ 0` (the written argument relies on a lemma of the paper the code cites for this construction, Chiesa-Fenzi-Weissenberg, ePrint 2026/391; the paper was not checked for this package), that `det A ≠ 0` (a Schwartz-Zippel event over the out-of-domain points, whose probability is not bounded here), and the stage-0 sumcheck masks of that paper |
 | W11 | Derived values (copy of an opening, claims the verifier rebuilds from the mask layout) | none new | **Lean** that a public function of published values adds nothing; that the code's values are such functions is **Argued** | `derived_values_same` |
 | W12 | Composition of all the families | | **Lean** | `ordered_pads_uniform`, `ordered_pads_witness_independent`; that the real prover satisfies the ordering condition and uses disjoint pads is **Argued** and **Tested** at small size |
-| W13 | Budget checks inside the code (the rank check, the stage-budget assertion, the stage pad check) | | counts **Lean**; what the code enforces, and where, is **Argued** | the cited lines are pinned by fingerprints in `WrapParams.lean`; whether each check is made by the prover, the verifier or both is not established here |
+| W13 | Budget checks inside the code (the rank check, the stage-budget assertion, the stage pad check) | | counts **Lean**; what the code enforces, and where, is **Argued** | the relevant source lines are pinned by fingerprints in `WrapParams.lean`; whether each check is made by the prover, the verifier or both is not established here |
 | W14 | Hash commitments, Fiat-Shamir compilation, the random-oracle use of the hash, the random generator | | **Not covered** (M1-M3) | |
 | W15 | The shape of a wrap (chip heights, stripes, query counts) does not depend on the block | | **Not covered**; **Argued** and **Tested** elsewhere | |
 | W16 | That the deployed prover is built from the pinned source, with test hooks off | | **Not covered** | the deployed binary was not compared with this source |
