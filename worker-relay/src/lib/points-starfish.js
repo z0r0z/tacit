@@ -15,6 +15,11 @@
 //   - An address counts at most `capEth` a UTC day. What counts earns `pointsPerEth` times an early bonus that shrinks as counted ETH adds up,
 //     integrated over the deposit so that splitting one deposit into many changes nothing. The bonus never rises: a later deposit never earns
 //     more per ETH than an earlier one.
+//   - Cap rounds (`rounds`, from its UTC day on): each raise of the deposit caps (a `CapsSet` on the chain) opens a round. A round's room is
+//     the ETH-equivalent the caps had left when it opened; the bonus slides in a straight line from where it stood down to the round's
+//     level on `rounds.ladder` as that room fills, then holds there until the next raise. The first round opens at `ladder[0]`, which may
+//     be above where the bonus stood: then every earlier deposit that earned less per ETH than one landing later is topped up to that
+//     rate (a second lot, unlocking from when the later one landed). So no deposit ever earns less per ETH than one that came after it.
 //   - Nothing that happens later lowers a deposit's points (besides its own exits). A change to the bonus goes in `boostFrom`, which applies
 //     from its UTC day on and starts from the bonus that day began with. A Box deposit moves the bonus along when its block lands, credited
 //     yet or not (from `boxCurveDay`; before it, Box deposits do not move it), so crediting one later leaves every other deposit's points as
@@ -39,6 +44,7 @@ export const DEFAULT_PARAMS = {
   bonusHalfEth: 50,            // ... and half that extra once this much has been counted
   boostFrom: [],               // later bonus settings, each from its UTC day on: { day, halfEth, floor }. The extra above 1x on that day
                                // halves again each `halfEth` counted after it, and never falls below `floor` (a multiplier, at least 1)
+  rounds: null,                // cap rounds: { day, ladder: [multipliers, falling, the last held] }, from UTC day `day` on
   boxCurveDay: 20807,          // the first UTC day whose Box deposits move the bonus along when their block lands (2026-12-20)
   unlockDays: 30,
   capEth: 5,                   // ETH-equivalent an address can count in one UTC day (of its deposits' own blocks)
@@ -78,6 +84,13 @@ export function parseParams(raw, base = DEFAULT_PARAMS) {
     if (!(Number.isFinite(b.floor) && b.floor >= 1)) throw new Error('POINTS_STARFISH_PARAMS: boostFrom floor must be at least 1');
   });
   whole('boxCurveDay', 0);
+  if (p.rounds !== null) {
+    const r = p.rounds;
+    if (!r || !Number.isSafeInteger(r.day) || r.day < p.startDay) throw new Error('POINTS_STARFISH_PARAMS: rounds.day must be a whole day from startDay');
+    if (!Array.isArray(r.ladder) || !r.ladder.length || !r.ladder.every((x, i) => Number.isFinite(x) && x >= 1 && (!i || x <= r.ladder[i - 1]))) {
+      throw new Error('POINTS_STARFISH_PARAMS: rounds.ladder must be multipliers of at least 1, never rising');
+    }
+  }
   if (!Array.isArray(p.swapZaps) || !p.swapZaps.every((a) => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a))) throw new Error('POINTS_STARFISH_PARAMS: swapZaps must be a list of addresses');
   p.swapZaps = p.swapZaps.map((a) => a.toLowerCase());
   const taken = [p.chain, p.zap, p.boxes].map((a) => String(a).toLowerCase());
@@ -180,19 +193,54 @@ export function lotPoints(before, eth, p, k = firstCurve(p)) {
 
 const inOrder = (a, b) => a.block - b.block || a.logIndex - b.logIndex;
 
+const U64 = (1n << 64n) - 1n;
+// A `CapsSet` word -> each asset's cap in value units, in asset order (null: no cap).
+export function decodeCaps(word) {
+  const w = BigInt(word);
+  return [192n, 128n, 64n, 0n].map((sh) => { const c = (w >> sh) & U64; return c === U64 ? null : c.toString(); });
+}
+// The bonus multiplier at `c` counted in round `r`: a straight line from r.start at r.c0 to r.end once r.room has been counted.
+export const roundLevel = (r, c) => (r.room > 0 ? r.start + (r.end - r.start) * Math.min(1, Math.max(0, (c - r.c0) / r.room)) : r.end);
+// Points for `eth` counted from `before` in round `r`.
+export function roundPoints(before, eth, p, r) {
+  const knee = r.c0 + r.room, end = before + eth;
+  const a = Math.min(end, Math.max(before, knee)); // [before, a] on the slope, [a, end] held at r.end
+  const slope = a > before ? (a - before) * (roundLevel(r, before) + roundLevel(r, a)) / 2 : 0;
+  return p.pointsPerEth * (slope + r.end * (end - a));
+}
+
 // deposits: [{ block, logIndex, time, key, asset, shares, amount, refund, payer (null: nobody), priceWei (ETH wei per 1e18 base units) }]
 // blocks:   [{ chain, block, logIndex, time, keys, exits, pools }]  (Published events, of p.chain and of p.exitChains)
 // -> { lots, skipped, pools: [{ time, pools }] }, over everything before `beforeSec`.
-export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infinity }) {
+// caps:     [{ block, logIndex, time, caps: [value units | null] x4, priceWei: [ETH wei per 1e18 base units] x4 }]  (CapsSet, of p.chain)
+export function replay({ deposits, blocks, caps = [], params: p, excluded, beforeSec = Infinity, now = beforeSec }) {
   const chain = p.chain.toLowerCase();
   const events = [
     ...deposits.filter((d) => d.time < beforeSec).map((d) => ({ ...d, kind: 'deposit' })),
     ...blocks.filter((b) => b.time < beforeSec).map((b) => ({ ...b, kind: 'block' })),
+    ...caps.filter((c) => c.time < beforeSec).map((c) => ({ ...c, kind: 'caps' })),
   ].sort(inOrder);
   const pending = new Map(), accounts = new Map(), capUsed = new Map();
   const lots = [], skipped = [], poolLog = [];
   let pools = [['0', '0'], ['0', '0'], ['0', '0'], ['0', '0']];
   let counted = 0, curve = firstCurve(p), step = 0;
+  // Cap rounds: the caps in force, the round in force (null before rounds.day), and each deposit's best rate per ETH so far.
+  let capsNow = null, round = null;
+  const cut = p.rounds ? p.rounds.day * DAY : Infinity, ladder = p.rounds?.ladder ?? [];
+  const level = (c) => (round ? roundLevel(round, c) : 1 + extraAt(curve, c));
+  const openRound = (start, time) => {
+    const i = round ? round.index + 1 : 0;
+    let room = 0;
+    capsNow.caps.forEach((cap, k) => {
+      if (cap === null) return;
+      const left = BigInt(cap) - BigInt(pools[k][0]);
+      if (left > 0n) room += Number(left) * (Number(BigInt(capsNow.priceWei[k] || '0')) / 1e18 / 1e8);
+    });
+    const end = Math.min(start, ladder[Math.min(i + 1, ladder.length - 1)]);
+    round = { index: i, opened: time, start, end, c0: counted, room };
+  };
+  const maybeOpen = (t) => { if (!round && p.rounds && capsNow && t >= cut) openRound(ladder[0], t); };
+  const rated = []; // [{ lot, rate }]: points per ETH each lot has earned so far, top-ups included
   const boxCurve = p.boxCurveDay * DAY;
   const acct = (address, asset) => {
     const k = `${address}:${asset}`;
@@ -202,7 +250,17 @@ export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infi
   const skip = (d, why) => skipped.push({ key: d.key, block: d.block, logIndex: d.logIndex, why });
   for (const e of events) {
     if (e.kind === 'deposit') { pending.set(e.key, e); continue; }
+    if (e.kind === 'caps') {
+      if (e.chain && e.chain.toLowerCase() !== chain) continue;
+      const before = capsNow;
+      capsNow = e;
+      maybeOpen(e.time);
+      // A raise (any cap higher than before) opens the next round, from the rate in force.
+      if (round && before && round.opened !== e.time && e.caps.some((c, k) => c === null ? before.caps[k] !== null : before.caps[k] !== null && BigInt(c) > BigInt(before.caps[k]))) openRound(level(counted), e.time);
+      continue;
+    }
     const ours = e.chain === chain;
+    if (ours) maybeOpen(e.time);
     if (ours) {
       for (const key of e.keys) {
         const d = pending.get(key);
@@ -239,10 +297,21 @@ export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infi
         }
         if (units === 0n || eth < p.minEth) { moveBox(); skip(d, 'below minimum'); continue; }
         capUsed.set(ck, (capUsed.get(ck) ?? 0) + eth);
-        const lot = { address: d.payer, asset: d.asset, key, landed: e.time, eth, points: lotPoints(counted, eth, p, curve), units, cuts: [] };
+        const lot = { address: d.payer, asset: d.asset, key, landed: e.time, eth, points: round ? roundPoints(counted, eth, p, round) : lotPoints(counted, eth, p, curve), units, cuts: [] };
         // Before boxCurveDay a Box deposit does not move the bonus (one credited late would otherwise lower the deposits after it).
         if (!box) counted += eth; else moveBox();
         lots.push(lot); a.lots.push(lot);
+        // No deposit earns less per ETH than one after it: each earlier one below this rate is topped up to it, the top-up unlocking
+        // from now like a deposit of its own (and shrinking with the deposit's own exits).
+        const rate = lot.points / eth;
+        if (p.rounds) {
+          for (const x of rated) {
+            if (x.rate >= rate - 1e-9) continue;
+            lots.push({ address: x.lot.address, asset: x.lot.asset, key: `${x.lot.key}:to:${key}`, landed: e.time, eth: 0, points: (rate - x.rate) * x.lot.eth, units: x.lot.units, cuts: x.lot.cuts, topUp: true });
+            x.rate = rate;
+          }
+          rated.push({ lot, rate });
+        }
       }
       pools = e.pools;
       poolLog.push({ time: e.time, pools });
@@ -260,8 +329,10 @@ export function replay({ deposits, blocks, params: p, excluded, beforeSec = Infi
       if (left > 0n) a.credit.push({ time: e.time, units: left });
     }
   }
-  // counted: what the bonus has moved along by; curve: the one in force after the last deposit (boostFrom steps that begin later are not in it).
-  return { lots, skipped, pools: poolLog, counted, curve, step };
+  if (Number.isFinite(now)) maybeOpen(now);
+  // counted: what the bonus has moved along by; curve: the one in force after the last deposit (boostFrom steps that begin later are not in
+  // it); round: the cap round in force (null before rounds.day), with `level` the multiplier a deposit landing now would start at.
+  return { lots, skipped, pools: poolLog, counted, curve, step, round, level: level(counted), caps: capsNow };
 }
 
 export function unitsAt(lot, beforeSec) {
@@ -271,10 +342,10 @@ export function unitsAt(lot, beforeSec) {
 }
 
 // What each address unlocks on UTC day `day`: [{ address, points, ethWei }], by address. Zero before params.startDay.
-export function dayRows({ deposits, blocks, params: p, excluded, day }) {
+export function dayRows({ deposits, blocks, caps = [], params: p, excluded, day }) {
   if (day < p.startDay) return [];
   const start = day * DAY;
-  const { lots, pools } = replay({ deposits, blocks, params: p, excluded, beforeSec: start });
+  const { lots, pools } = replay({ deposits, blocks, caps, params: p, excluded, beforeSec: start });
   const poolNow = pools.at(-1)?.pools ?? [['0', '0'], ['0', '0'], ['0', '0'], ['0', '0']];
   const active = [], outstanding = [0n, 0n, 0n, 0n];
   for (const lot of lots) {
@@ -283,7 +354,7 @@ export function dayRows({ deposits, blocks, params: p, excluded, day }) {
     const units = unitsAt(lot, start);
     if (units <= 0n) continue;
     active.push({ lot, units });
-    outstanding[lot.asset - 1] += units;
+    if (!lot.topUp) outstanding[lot.asset - 1] += units;
   }
   const keep = outstanding.map((o, i) => { const pool = BigInt(poolNow[i][0]); return o === 0n || pool >= o ? 1 : Number((pool * 1_000_000_000n) / o) / 1e9; });
   const by = new Map();
