@@ -2,7 +2,7 @@
 // Fork proof for the second points service (`tacit-points-s2` in worker-relay/render.yaml): the real indexer code, started with that blueprint block's own
 // values, publishes a reward root to the real second PointsDistributor on a local fork of mainnet, and the root pays out through the UI's own claim calldata.
 //
-//   node tools/points-s2-fork-proof.mjs [--rpc <url>] [--only claim,start-env,season-start,backfill,unfunded,wrong-contract,race] [--keep]      (about 10 minutes for all)
+//   node tools/points-s2-fork-proof.mjs [--rpc <url>] [--only claim,start-env,season-start,backfill,unfunded,wrong-contract,race] [--keep]      (5 to 10 minutes for all, mostly the public RPC's speed)
 //
 // Needs: anvil (foundry: on PATH or at ~/.foundry/bin/anvil), node 20+, and worker-relay/node_modules. --rpc is read through anvil's fork only, for state
 // (default: https://ethereum-rpc.publicnode.com, then https://rpc.mevblocker.io). Nothing is sent to mainnet: every transaction goes to the local anvil.
