@@ -383,7 +383,7 @@ async function goReceive(stale, free) {
     const room = id === 1 ? await import('/starfish/wallet/tornado.js').then((t) => t.ethRoom()).catch(() => null) : null;
     if (stale()) return;
     return completeEthBox({
-      room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage,
+      beforeWallet: requirePromptGuard, room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage,
       spend: info => !stale() && confirmSpend(info),
       confirm: text => !stale() && globalThis.confirm(text),
       say: (...args) => { if (!stale()) say(...args); },
@@ -584,7 +584,7 @@ function paintMoving() {
     $('sfc-who').textContent = S.address ? short(S.address) : '';
     card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
     (tornadoLoad ||= import('/starfish/wallet/tornado.js')).then((m) => {
-      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
+      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { beforeWallet: requirePromptGuard, reloadAdvice, wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
@@ -765,11 +765,15 @@ async function ethToWsteth(units) {
   throw new Error('That amount is too small to stake.');
 }
 
-// What a failure says on the card. Messages that are already plain pass through.
+// DAI approval can fail before a pending row exists. A lost reply still
+// needs its recovery message, even if the provider has since changed.
+function reloadAdvice(e) {
+  if (!e?.uncertain && e?.cause?.reloadWallet) return 'Reload this page to update the wallet connection.';
+}
+
 function plain(e) {
-  // A deposit can lose its provider after proving. The wallet wraps the refusal
-  // when it drops the pending row. Keep recovery guidance for uncertain sends.
-  if (e?.dropped && !e.uncertain && e.cause?.reloadWallet) return 'Reload this page to update the wallet connection.';
+  const advice = reloadAdvice(e);
+  if (advice) return advice;
   if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') return 'Cancelled. Nothing was sent.';
   const m = String(e?.message || e);
   if (e?.code === -32002 || /already pending/i.test(m)) return 'Your wallet already has a request open. Finish it there, then press again.';

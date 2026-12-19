@@ -18,7 +18,7 @@ const mocks = {
       }
       return '1';
     };`,
-  '/starfish/wallet/move.js': 'export const relayQuote = null, relaySubmit = null; export function mountMove(_, options) { window.move = options; }',
+  '/starfish/wallet/move.js': 'export const relayQuote = async () => null, relaySubmit = null; export function injectCss() {} export function mountMove(_, options) { window.move = options; }',
   '/starfish/wallet/tornado.js': 'export const ethRoom = () => null;',
   '/starfish/wallet/box-complete.js': `
     export const completeEthBox = options => new Promise(resolve => {
@@ -61,6 +61,11 @@ const mocks = {
     const w = {
       view: () => new Promise((resolve, reject) => reads.push((n, rows = []) =>
         n == null ? reject(Error('offline')) : resolve({ rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
+      boxAt: async i => '0x' + i.toString(16).padStart(40, '0'),
+      completeBox: async () => {
+        window.proofs++;
+        throw Object.assign(Error('Try again'), { dropped: true, cause: { reloadWallet: true } });
+      },
       address: async () => 'test',
       shortAddress: async () => 'test',
       newBox: async id => {
@@ -82,10 +87,12 @@ try {
     page.setDefaultTimeout(4000);
     const errors = [];
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+    let realBoxes = false;
     await page.route('**/*', route => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin !== 'https://test.invalid') return route.abort();
-      if (!route.request().url().endsWith('?real') && Object.hasOwn(mocks, pathname)) return route.fulfill({ contentType: 'text/javascript', body: mocks[pathname] });
+      const realBoxModule = realBoxes && ['/starfish/wallet/tornado.js', '/starfish/wallet/box-complete.js'].includes(pathname);
+      if (!realBoxModule && !route.request().url().endsWith('?real') && Object.hasOwn(mocks, pathname)) return route.fulfill({ contentType: 'text/javascript', body: mocks[pathname] });
       const path = fileURLToPath(new URL('../dapp' + pathname, import.meta.url));
       return existsSync(path) && !pathname.endsWith('/') ? route.fulfill({ path }) : route.abort();
     });
@@ -381,12 +388,62 @@ try {
     assert.equal(await page.evaluate(() => deposits.length), 1);
     assert.deepEqual(await methods(), []);
 
+    // Approval can fail before there is a pending row. A lost reply must
+    // retain its own recovery notice even if the provider also changed.
+    for (const uncertain of [false, true]) {
+      await page.reload();
+      await page.waitForFunction(() => window.reads?.length === 1);
+      await finish(0, 4);
+      await amount.fill('0.1');
+      await page.click('#sfc-go');
+      await tick(50);
+      await page.waitForFunction(() => deposits.length === 1);
+      await page.evaluate(uncertain => {
+        const cause = { reloadWallet: true };
+        deposits[0].reject(Object.assign(Error(uncertain ? 'Check activity' : 'Reconnect'), { cause, uncertain }));
+      }, uncertain);
+      assert.match(await notice(), uncertain ? /Check activity/ : /Reload this page/);
+    }
+
+    // Exercise the real Tornado panel and shared completion helper with a
+    // simulated funded box and an unavailable relay.
+    realBoxes = true;
+    await page.addInitScript(() => {
+      window.proofs = 0;
+      window.confirmations = [];
+      window.confirm = text => { confirmations.push(text); return true; };
+      window.__tacitV2 = { routeFetch: async () => Response.json({}), tornadoRpc: async (method, [arg]) => {
+        if (method === 'eth_getCode') return '0x';
+        if (method === 'eth_getBalance') return BigInt(arg) === 0x54430000n ? '0xde0b6b3a7640000' : '0x0';
+        if (method === 'eth_call') return arg.data.startsWith('0x6cc6a48c') ? '0x10000000' : '0x0';
+        throw Error(method);
+      } };
+    });
+    const tornado = 'https://test.invalid/starfish/index.html?move=tornado';
+    const self = page.getByRole('button', { name: 'complete it with your wallet' });
+    const reloadNotice = () => page.waitForFunction(() => document.querySelector('#sfc-tornado .sfm-say')?.textContent.includes('Reload this page'));
+    await page.goto(tornado);
+    await self.click();
+    await reloadNotice();
+    assert.equal(await page.evaluate(() => proofs), 1);
+
     // A cached module has the original exports, without checkedPrompt.
     await page.route('https://test.invalid/wallet-prompts.js', route => route.fulfill({
       contentType: 'text/javascript',
       body: "export { guardProvider, declinedWords, stillWaiting, promptOpen, QUIET_MS, RETRY_QUIET_MS, QUICK_MS, SLOW_MS } from '/wallet-prompts.js?second';",
     }));
     await page.reload();
+    await self.click();
+    await reloadNotice();
+    assert.equal(await page.evaluate(() => confirmations.length), 0);
+    assert.equal(await page.evaluate(() => proofs), 0);
+    await page.reload();
+    await page.getByRole('button', { name: 'Move into Starfish', exact: true }).click();
+    await reloadNotice();
+    assert.match(await page.evaluate(() => confirmations.at(-1)), /Continue with your wallet/);
+    assert.equal(await page.evaluate(() => proofs), 0);
+    assert.deepEqual(await methods(), []);
+    await page.goto('https://test.invalid/starfish/index.html');
     await page.waitForFunction(() => window.reads?.length === 1);
     await finish(0, 4);
     assert.equal(await balance(), '4');
@@ -403,7 +460,15 @@ try {
     await page.click('#sfc-box-self');
     await tick(50);
     assert.match(await notice(), /Reload this page/);
-    assert.equal(await page.evaluate(() => !!window.completion), false);
+    assert.equal(await page.evaluate(() => confirmations.length), 0);
+    assert.equal(await page.evaluate(() => proofs), 0);
+    assert.deepEqual(await methods(), []);
+    await page.click('#sfc-go');
+    await tick(50);
+    await page.waitForFunction(() => !document.querySelector('#sfc-go').disabled);
+    assert.match(await notice(), /Reload this page/);
+    assert.match(await page.evaluate(() => confirmations.at(-1)), /Continue with your wallet/);
+    assert.equal(await page.evaluate(() => proofs), 0);
     assert.deepEqual(await methods(), []);
     assert.deepEqual(errors, []);
     await page.close();

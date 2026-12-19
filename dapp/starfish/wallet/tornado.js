@@ -133,10 +133,10 @@ export async function withdrawToBox(noteText, box, say) {
 /// Completes box `b` into Starfish with what it holds, less the relay's tip.
 /// The relay sends it, with the box as the refund address, so no Ethereum account shows. `self` completes it from the connected wallet instead (asked first: that wallet is then public on the deposit);
 /// `auto` is the page's own retry, which never asks and so never takes that road.
-export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000, self = false, auto = false } = {}) {
+export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000, self = false, auto = false, beforeWallet } = {}) {
   const [s, room] = await Promise.all([boxState(b.address), ethRoom()]);
   return completeEthBox({
-    w, index: TORNADO_BASE + b.n, address: b.address, held: s.held, room, self, auto, confirm, say, read,
+    w, index: TORNADO_BASE + b.n, address: b.address, held: s.held, room, self, auto, beforeWallet, confirm, say, read,
     quote: () => relayQuote('/starfish-move/quote-eth'),
     submit: (data, o) => relaySubmit(data, { pollMs, ...o }),
     onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); },
@@ -166,7 +166,7 @@ export function mountTornado(root, env) {
   const act = async (f) => {
     if (S.busy) return;
     S.busy = true; say(''); paint();
-    try { await f(m.env.wallet()); } catch (e) { say(e?.message || String(e)); }
+    try { await f(m.env.wallet()); } catch (e) { say(m.env.reloadAdvice?.(e) || e?.message || String(e)); }
     S.busy = false; paint(); look();
   };
   async function look() {
@@ -202,7 +202,8 @@ export function mountTornado(root, env) {
   }
   function finish(b, { self = false, auto = false } = {}) {
     const run = () => act(async (w) => {
-      await completeFromBox(w, b, { say, confirm: (t) => globalThis.confirm(t), self, auto });
+      if (self) m.env.beforeWallet?.();
+      await completeFromBox(w, b, { say, beforeWallet: m.env.beforeWallet, confirm: (t) => globalThis.confirm(t), self, auto });
       writeRec(S.short, null);
       Object.assign(S, { rec: null, done: true, scanned: false });
       say('');
