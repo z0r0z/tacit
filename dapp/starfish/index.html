@@ -403,8 +403,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .page:has(> .sfc:not([hidden])) > * { grid-column: 1 / -1; }
   .page:has(> .sfc:not([hidden])) > .hero { grid-column: 1; grid-row: 1; grid-template-columns: minmax(0, 1fr); gap: 26px; }
   .page:has(> .sfc:not([hidden])) > .sfc { grid-column: 2; grid-row: 1; margin: 0; }
-  /* the card runs longer than the words beside it: the left side stays in view while the card is read, and the starfish fills its column, not a corner of it */
-  .page:has(> .sfc:not([hidden])) > .hero { position: sticky; top: 24px; align-self: start; }
+  /* the starfish fills its column, not a corner of it (not sticky: a sticky hero stays pinned over everything below it) */
+  .page:has(> .sfc:not([hidden])) > .hero { align-self: start; }
   .page:has(> .sfc:not([hidden])) .hero-art { justify-self: center; width: 100%; max-width: 500px; }
   .page:has(> .sfc:not([hidden])) .hero-art canvas { max-width: 380px; }
   .page:has(> .sfc:not([hidden])) .down { display: none; }
@@ -427,17 +427,17 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="preconnect" href="https://tacit-evm-pool-forwarder-2.onrender.com" crossorigin>
 <!-- preload-roots: /starfish/tracker.js /starfish/card.js /starfish/glyphs.js | /private-route.js /json-rpc.js /sealed-request.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/tracker.js?cb=adc9a75e">
+<link rel="modulepreload" href="/starfish/tracker.js?cb=398a63b5">
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=4452d892">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=69158c8b">
+<link rel="modulepreload" href="/starfish/card.js?cb=298b2df4">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=3e4adc84">
-<link rel="modulepreload" href="/starfish/glyphs.js?cb=78b94583">
+<link rel="modulepreload" href="/starfish/glyphs.js?cb=58f3ef33">
 <link rel="modulepreload" href="/starfish/glyph/chapters.js?cb=b73306a4">
 <!-- preload:end -->
 </head>
@@ -609,8 +609,8 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <a href="/starfish/wallet/?net=alpha">Exit from alpha</a>
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
-<script type="module" src="/starfish/tracker.js?cb=adc9a75e"></script>
-<script type="module" src="/starfish/card.js?cb=69158c8b"></script>
-<script type="module" src="/starfish/glyphs.js?cb=78b94583"></script>
+<script type="module" src="/starfish/tracker.js?cb=398a63b5"></script>
+<script type="module" src="/starfish/card.js?cb=298b2df4"></script>
+<script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>
