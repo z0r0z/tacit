@@ -1,6 +1,7 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
+import { checkedPrompt } from '/wallet-prompts.js';
 import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
@@ -26,21 +27,32 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 
 // An account change can end the session during either provider prompt, even
 // if the same account reconnects before the request resolves.
-async function sendMainnet(p, tx, beforeSend) {
+function sessionProvider(p) {
   const session = reads, from = S.address;
   if (!p || !from) throw new Error('Connect an Ethereum wallet first.');
-  const check = () => {
-    if (session !== reads || from !== S.address || p !== S.provider) throw new Error('Wallet changed. Please try again.');
-  };
-  check();
-  const chain = await p.request({ method: 'eth_chainId' });
-  check();
-  if (BigInt(chain) !== 1n) {
-    await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
-    check();
+  function check() {
+    if (session !== reads || from !== S.address || p !== S.provider) {
+      throw Object.assign(new Error('Wallet changed. Please try again.'), { code: 4100 });
+    }
   }
-  beforeSend?.();
-  return p.request({ method: 'eth_sendTransaction', params: [{ ...tx, from }] });
+  return {
+    from,
+    request(args, beforeSend) {
+      check();
+      return checkedPrompt(p, args, () => {
+        check();
+        beforeSend?.();
+      });
+    },
+  };
+}
+
+async function sendMainnet(p, tx, beforeSend) {
+  const wallet = sessionProvider(p);
+  if (BigInt(await wallet.request({ method: 'eth_chainId' })) !== 1n) {
+    await wallet.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  }
+  return wallet.request({ method: 'eth_sendTransaction', params: [{ ...tx, from: wallet.from }] }, beforeSend);
 }
 
 // The wallet and its host, made once, on the first Connect.
@@ -77,8 +89,8 @@ function load() {
         return sendMainnet(provider(), { to, data, value: '0x' + BigInt(value).toString(16) });
       },
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
-      signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: provider() }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
-      signTypedData: (typed, who) => provider().request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
+      signErc2612: async (p) => { const { v, r, s } = await evm.signErc2612({ ...p, provider: sessionProvider(provider()) }); return r + s.slice(2) + v.toString(16).padStart(2, '0'); },
+      signTypedData: (typed, who) => sessionProvider(provider()).request({ method: 'eth_signTypedData_v4', params: [who || S.address, JSON.stringify(typed)] }),
     });
     return { evm, read, rpc, factory: wm.default };
   }).catch((e) => { lib = null; throw e; }));
@@ -578,7 +590,7 @@ function paintMoving() {
       connect: () => go(),
       read: (to, data) => load().then((l) => l.read(to, data)),
       rpc: (method, params) => load().then((l) => l.rpc(method, params)),
-      sendTx: ({ to, data }) => S.provider.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data }] }),
+      sendTx: ({ to, data }) => sendMainnet(S.provider, { to, data }),
     });
   }, () => { moveLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
 }

@@ -29,20 +29,33 @@ const mocks = {
     export function forget() {}
     export function keep() {}
     export async function recall(load) { await load(); return { address: '0x' + 'ab'.repeat(20), root: {} }; }`,
-  '/evm-wallet.js': `export const makeEvmWallet = () => ({
+  '/evm-wallet.js': `
+    import { makeEvmWallet as realWallet } from '/evm-wallet.js?real';
+    export const makeEvmWallet = () => ({
+    signErc2612: realWallet().signErc2612,
     provider: () => window.injected, connect: async () => ({ address: 'cd'.repeat(20) }), deriveV2Root: async () => ({})
   });`,
   '/starfish/wallet/starfish-v2-wallet.js': `
-    window.injected = {
+    import { guardProvider } from '/wallet-prompts.js?second';
+    let now = 10000;
+    window.injected = guardProvider({
       calls: [],
       async request({ method, params }) {
         this.calls.push({ method, params });
         if (method === this.pause) await new Promise(resolve => { this.resume = resolve; });
         if (method === 'eth_chainId') return this.chain;
+        if (method === 'wallet_switchEthereumChain' && this.slowSwitch) now += 500;
+        if (method === 'eth_sendTransaction' && this.refuse) throw Object.assign(Error('denied'), { code: 4001 });
         if (method === 'eth_sendTransaction') return '0x' + '11'.repeat(32);
       },
-    };
-    export function configureV2Wallet({ sendTx }) { window.sendTx = sendTx; }
+    }, {
+      now: () => now,
+      sleep: ms => new Promise(resolve => {
+        window.waiting = ms;
+        window.release = () => { now += ms; window.waiting = 0; resolve(); };
+      }),
+    });
+    export function configureV2Wallet({ sendTx, signErc2612 }) { Object.assign(window, { sendTx, signErc2612 }); }
     window.reads = [];
     window.deposits = [];
     const w = {
@@ -72,7 +85,7 @@ try {
     await page.route('**/*', route => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin !== 'https://test.invalid') return route.abort();
-      if (Object.hasOwn(mocks, pathname)) return route.fulfill({ contentType: 'text/javascript', body: mocks[pathname] });
+      if (!route.request().url().endsWith('?real') && Object.hasOwn(mocks, pathname)) return route.fulfill({ contentType: 'text/javascript', body: mocks[pathname] });
       const path = fileURLToPath(new URL('../dapp' + pathname, import.meta.url));
       return existsSync(path) && !pathname.endsWith('/') ? route.fulfill({ path }) : route.abort();
     });
@@ -253,7 +266,8 @@ try {
     const chain = 'eth_chainId', change = 'wallet_switchEthereumChain', send = 'eth_sendTransaction';
     const start = (pause, network = '0x2') => page.evaluate(([pause, network]) => {
       Object.assign(injected, { pause, chain: network, calls: [], resume: null });
-      window.result = sendTx({ to: '0x' + '11'.repeat(20), data: '0xab', value: 5n })
+      window.phases = [];
+      window.result = sendTx({ onWalletPhase: phase => phases.push(phase), to: '0x' + '11'.repeat(20), data: '0xab', value: 5n })
         .then(() => 'sent', e => e.message);
     }, [pause, network]);
     const methods = () => page.evaluate(() => injected.calls.map(c => c.method));
@@ -301,6 +315,29 @@ try {
     await page.click('#sfc-name-go');
     await page.waitForFunction(() => document.querySelector('#sfc-say').textContent.startsWith('Sent.'));
     assert.deepEqual(await methods(), [chain, change, chain, change, send]);
+    // Use the real wrapper. A switch queues the send, a quick refusal queues a retry.
+    for (const retry of [false, true]) {
+      await page.evaluate(retry => Object.assign(injected, { slowSwitch: !retry, refuse: retry }), retry);
+      await start(null, retry ? '0x1' : '0x2');
+      await page.waitForFunction(() => window.waiting);
+      assert.equal(await page.evaluate(() => waiting), retry ? 1200 : 600);
+      await disconnect();
+      await page.evaluate(() => release());
+      assert.match(await page.evaluate(() => window.result), /wallet changed/i);
+      assert.deepEqual(await methods(), retry ? [chain, send] : [chain, change]);
+      const phases = await page.evaluate(() => window.phases);
+      if (phases.length) assert.deepEqual(phases, retry ? ['prepare', 'submit'] : ['prepare']);
+      await page.click('#sfc-go');
+    }
+
+    await page.evaluate(() => {
+      Object.assign(injected, { calls: [], pause: 'eth_chainId', resume: null });
+      window.result = signErc2612({ owner: '0x' + 'cd'.repeat(20) }).catch(e => e.message);
+    });
+    await page.waitForFunction(() => !!injected.resume);
+    await disconnect();
+    assert.match(await resume(), /wallet changed/i);
+    assert.deepEqual(await methods(), [chain]);
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Balance refresh passed at width', width);
