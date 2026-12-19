@@ -42,6 +42,7 @@ theorem stage_out {Rev : Type*} (f : X → Y) (hf : (unif X).map f = unif Y) (a 
   rw [← stage_uniform f hf a L hL, PMF.map_comp]
   rfl
 
+omit [Fintype Y] [Nonempty Y] in
 /-- **A last stage whose pad has a proper range** (the FRI layers): if the offset is determined modulo
 the range of `L` by what was revealed before (`κ`), the offset can be replaced by `κ (f x)`. -/
 theorem stage_coset {Rev : Type*} (f : X → Y) (a : X → W) (L : V →+ W) (κ : Y → W)
