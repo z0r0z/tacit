@@ -10,6 +10,29 @@ on:
       - 'tools/pool-v2/**'
       - 'dapp/pool-v2/**'
       - 'dapp/circuits/pool-v2/**'
+      # Shared inputs read by the Forge and JavaScript suites.
+      - 'tests/vectors/pool-v2-poseidon2-bls.json'
+      - 'contracts/deployments/1.json'
+      - 'contracts/deployments/launch-v1-final.env'
+      - 'package.json'
+      - 'package-lock.json'
+      # Relay, worker entry point and in-memory test server.
+      - 'fulfiller/pool-v2-relay.mjs'
+      - 'worker/src/index.js'
+      - 'worker/src/pool-v2-relay.js'
+      - 'server/cache-mem.mjs'
+      - 'server/driver-mem.mjs'
+      - 'server/harness.mjs'
+      # Shared wallet, sign-in and relay code.
+      - 'dapp/evm-tx.js'
+      - 'dapp/evm-wallet.js'
+      - 'dapp/fastbridge-rate.js'
+      - 'dapp/identity-message.js'
+      - 'dapp/prf-wallet.js'
+      - 'dapp/tacit-chain-root.js'
+      - 'dapp/vendor/tacit-deps.min.js'
+      - 'dapp/vendor/tacit-pq.min.js'
+      - 'dapp/wallet-prompts.js'
       - '.github/workflows/pool-v2.yml'
   workflow_dispatch:
 permissions:
@@ -19,7 +42,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
         with:
           version: v1.5.1
       - name: Dependencies (contracts/poolv2/lib is not tracked in the repository)
