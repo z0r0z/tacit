@@ -4150,5 +4150,513 @@
   "Tacit.BlockWords.h64Nat_collision": {
     "statement": "A collision of the numeral hash on two different in-range pairs is a collision of the compression function on two different 64-byte blocks.",
     "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_le_max": {
+    "statement": "`_units` never exceeds the u64 maximum: every cap the chain counts fits a u64.",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_exact_in_range": {
+    "statement": "A cap that reads back below the u64 bound is its whole value units, rounded down.",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_clamps": {
+    "statement": "A cap past the u64 bound is clamped to it.",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_whole_units": {
+    "statement": "A cap that is a whole number of value units, at most u64's, reads back exactly: packing keeps every such cap lossless.",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_no_cap": {
+    "statement": "`type(uint256).max`, the constructor's and `setCaps`' \"no cap\", becomes the u64 maximum.",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_never_rounds_up": {
+    "statement": "A cap never rounds up: the stored units, in base units, are at most what governance named.",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_loses_less_than_a_unit": {
+    "statement": "A cap below the clamp loses less than one value unit (1e10 base units).",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.unitsOf_monotone": {
+    "statement": "`_units` is monotone: a larger base-unit cap never counts as fewer value units.",
+    "source": "[`_units`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L913-L915)"
+  },
+  "Tacit.GovernanceCaps.packCaps_is_the_sum": {
+    "statement": "The four packed lanes do not overlap, so the source's `\\|` of the shifted lanes is their sum.",
+    "source": "[`_packCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L908-L910)"
+  },
+  "Tacit.GovernanceCaps.packCaps_lt": {
+    "statement": "The packed word is a 256-bit word: the four lanes fill it exactly.",
+    "source": "[`_packCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L908-L910)"
+  },
+  "Tacit.GovernanceCaps.capIn_packCaps": {
+    "statement": "Unpacking is lossless in range: lane `asset` of the packed caps is that asset's cap in whole value units (clamped to u64), for each of the four assets (ETH 1, TAC 2, DAI 3, wstETH 4).",
+    "source": "[`_capIn`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L903-L905)"
+  },
+  "Tacit.GovernanceCaps.capIn_le_max": {
+    "statement": "`_capIn` always answers at most the u64 maximum, since it reads 64 bits.",
+    "source": "[`_capIn`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L903-L905)"
+  },
+  "Tacit.GovernanceCaps.packCaps_eq_iff": {
+    "statement": "Two cap vectors pack to the same word exactly when each of the four caps counts the same whole value units: the clamp and the rounding down are the only information packing loses.",
+    "source": "[`_packCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L908-L910)"
+  },
+  "Tacit.GovernanceCaps.capOf_on_assets": {
+    "statement": "`capOf` answers the packed lane on the four assets and refuses every other asset (`BadAsset`).",
+    "source": "[`capOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L716-L719)"
+  },
+  "Tacit.GovernanceCaps.capOf_refuses_other_assets": {
+    "statement": "`capOf` refuses every asset that is not one of the four, with `BadAsset`.",
+    "source": "[`capOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L716-L719)"
+  },
+  "Tacit.GovernanceCaps.capOf_packCaps": {
+    "statement": "A cap vector read through `capOf` gives each asset's cap in whole value units.",
+    "source": "[`capOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L716-L719)"
+  },
+  "Tacit.GovernanceCaps.depositFits_iff": {
+    "statement": "A deposit fits exactly when held plus pending plus the amount is at most the u64 maximum and held plus the amount is at most the asset's cap: the two clauses of `deposit`.",
+    "source": "[`deposit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L795-L796)"
+  },
+  "Tacit.GovernanceCaps.deposit_cap_ignores_pending": {
+    "statement": "Pending deposits count nothing against a cap: with the u64 bound met, whether a deposit fits does not depend on how much is pending.",
+    "source": "[`deposit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L795-L796)"
+  },
+  "Tacit.GovernanceCaps.no_cap_is_the_u64_bound": {
+    "statement": "A stored cap equal to the u64 maximum (\"no cap\", `unitsOf_no_cap`) adds nothing to the u64 bound that `deposit` always applies.",
+    "source": "[`deposit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L795-L796)"
+  },
+  "Tacit.GovernanceCaps.zero_cap_refuses_every_deposit": {
+    "statement": "A zero cap (the TAC cap to prepare a `switchTac`) refuses every deposit: `depositKey` needs `amount > 0`.",
+    "source": "[`deposit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L795-L796)"
+  },
+  "Tacit.GovernanceCaps.depositFits_monotone": {
+    "statement": "Raising a cap never turns a fitting deposit away.",
+    "source": "[`deposit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L795-L796)"
+  },
+  "Tacit.GovernanceCaps.land_cap_test_scales": {
+    "statement": "The deposit loop of `land` (:1122-1125) tests the cap in value units (`inChain_[a] + taken > _capIn(capsThen, asset)` reverts); the financial projection `ContractDelta.landOne` tests base units. The two tests agree once the cap is scaled by UNIT.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1122-L1125)"
+  },
+  "Tacit.GovernanceCaps.land_refuses_past_the_packed_cap": {
+    "statement": "A landing that would take a deposit in past the cap named for its block is refused, in the financial projection with the cap in base units: the cap of the packed word, in value units, times UNIT.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1122-L1125)"
+  },
+  "Tacit.GovernanceCaps.landInputs_monotone_in_cap": {
+    "statement": "Raising a cap never makes a landing fail: a deposit list the financial projection accepts under a cap is accepted under any larger one, with the same result.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1122-L1125)"
+  },
+  "Tacit.GovernanceCaps.landCall_without_deposits_ignores_the_cap": {
+    "statement": "A landing that takes no deposit in reads no cap: exits and moves go through under every cap, however low.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1122-L1125)"
+  },
+  "Tacit.GovernanceCaps.setCaps_needs_governance": {
+    "statement": "Only `GOVERNANCE` may call `setCaps`, and only when one is set.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.no_governance_no_caps_change": {
+    "statement": "With no governance (`GOVERNANCE == address(0)`), nobody can set the caps.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.other_callers_are_refused": {
+    "statement": "Any other caller is refused as not governance, before the timing rule is read.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.setCaps_timing_rule": {
+    "statement": "The timing rule, exactly: governance's change goes through iff it is in the same second as the last one or strictly more than TIME_WINDOW after it.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.setCaps_window_boundary": {
+    "statement": "The boundary: a change exactly TIME_WINDOW after the last one is refused (`TooSoon`); one second later is accepted.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.setCaps_spacing": {
+    "statement": "Changes at different times are more than TIME_WINDOW apart, and time never goes back: a successful change leaves `capsFrom` equal to the last change's time or past it by more than the window.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.setCaps_writes": {
+    "statement": "The slots written: `caps` takes the packed new caps, `capsFrom` the time, and `capsBefore` the old `caps` when the time is later than `capsFrom`, else it stays.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.refused_setCaps_is_a_noop": {
+    "statement": "A refused call changes nothing (the call reverts).",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.reach_tracks": {
+    "statement": "After any history of successful `setCaps` calls from the constructor, `capsAt t` returns the caps in force at time t, for every t that is at most TIME_WINDOW before the latest change or later.",
+    "source": "[`capsAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L711-L713), [`_admit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1261-L1263)"
+  },
+  "Tacit.GovernanceCaps.block_finds_the_caps_in_force": {
+    "statement": "Every block finds its caps: a block timed `t` that can still land at `now` (the contract refuses `block.timestamp > t + TIME_WINDOW`, `BadTime`), at or after the last change, is held to exactly the caps in force at `t` -- the two words `caps` and `capsBefore` are enough, because changes at different times are more than TIME_WINDOW apart.",
+    "source": "[`capsAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L711-L713), [`_admit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1261-L1263)"
+  },
+  "Tacit.GovernanceCaps.admitted_block_names_the_caps_in_force": {
+    "statement": "`_admit` (:1261-1263): a block lands only if its word 17 is `capsAt(t)`. Then, for a block that can land, word 17 is the packed caps in force at its time.",
+    "source": "[`capsAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L711-L713), [`_admit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1261-L1263)"
+  },
+  "Tacit.GovernanceCaps.genesis_caps_apply_at_every_time": {
+    "statement": "Before any change, one set of caps is in force at every time: the constructor's.",
+    "source": "[`capsAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L711-L713), [`_admit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1261-L1263)"
+  },
+  "Tacit.GovernanceCaps.change_takes_effect_from_its_time": {
+    "statement": "A successful change at `now` puts the new caps in force for every block timed `now` or later, and leaves the caps of earlier blocks to `capsBefore`.",
+    "source": "[`capsAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L711-L713), [`_admit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1261-L1263)"
+  },
+  "Tacit.GovernanceCaps.past_caps_refuses_every_landable_block": {
+    "statement": "A deposit `_pastCaps` counts past the caps would be turned away by every block that can still land: no block timed within TIME_WINDOW of `now` is held to a cap that fits it (with the same `held`). So an early reclaim for the caps never takes a deposit a still-landable block could take in.",
+    "source": "[`_pastCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L839-L842)"
+  },
+  "Tacit.GovernanceCaps.not_past_caps_fits_a_landable_block": {
+    "statement": "The early-reclaim test is exact, not only safe: given that the last cap change is not after now, and that a first change left the constructor's caps in `capsBefore`, a deposit that is not past the caps would still be taken in by some block that can land at now.",
+    "source": "[`_pastCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L839-L842)"
+  },
+  "Tacit.GovernanceCaps.past_caps_antitone_in_caps": {
+    "statement": "Lowering a cap can only make a deposit more reclaimable: the cap values appear only on the \"past\" side of the test.",
+    "source": "[`_pastCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L839-L842)"
+  },
+  "Tacit.GovernanceCaps.reclaim_after_the_wait_ignores_caps": {
+    "statement": "After RECLAIM_AFTER, caps cannot hold a deposit: eligibility is the clock, the frozen flag and the forced queue alone, whatever the caps.",
+    "source": "[`_pastCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L839-L842)"
+  },
+  "Tacit.GovernanceCaps.cap_change_leaves_the_books_alone": {
+    "statement": "A cap change touches no book: the financial state after it is the state before.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.solvent_across_cap_changes": {
+    "statement": "Solvency survives any interleaving of cap changes and financial steps, and so does the per-token cash accounting: no cap change, however low the new cap, can leave a balance unbacked.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.GovernanceCaps.non_inflow_survives_every_cap_change": {
+    "statement": "No cap change strands a balance: a financial event that is not an inflow and is enabled in a state stays enabled, with the same result, under any other cap slots -- whatever a cap change did or will do.",
+    "source": "[`setCaps`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L700-L708)"
+  },
+  "Tacit.VerifierDrop.verifierGuard_iff": {
+    "statement": "The constructor's verifier-list check passes exactly for one to four verifiers, each with code and no two equal.",
+    "source": "[`verifierAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L613-L616), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L541-L564)"
+  },
+  "Tacit.VerifierDrop.verifierAt_is_the_listed_verifier": {
+    "statement": "`verifierAt` answers the constructor's list: verifier `i` is the `i`-th address given, for every index below the count.",
+    "source": "[`verifierAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L613-L616), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L541-L564)"
+  },
+  "Tacit.VerifierDrop.verifierAt_reverts_past_the_count": {
+    "statement": "Past the count `verifierAt` reverts (`BadVerifierIndex`): no phantom verifier.",
+    "source": "[`verifierAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L613-L616), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L541-L564)"
+  },
+  "Tacit.VerifierDrop.every_verifier_has_code": {
+    "statement": "Every verifier of the set has code (it can answer a proof check).",
+    "source": "[`verifierAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L613-L616), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L541-L564)"
+  },
+  "Tacit.VerifierDrop.verifiers_are_distinct": {
+    "statement": "No address is two verifiers: `verifierAt` is one-to-one on the set, so the verifiers are distinct contracts and a block must satisfy all of them, not one of them twice.",
+    "source": "[`verifierAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L613-L616), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L541-L564)"
+  },
+  "Tacit.VerifierDrop.no_verifier_is_the_zero_address": {
+    "statement": "The zero address is never a verifier, since it has no code.",
+    "source": "[`verifierAt`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L613-L616), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L541-L564)"
+  },
+  "Tacit.VerifierDrop.enabledCount_le": {
+    "statement": "The number of enabled verifiers is at most the verifier count.",
+    "source": "[`_enabledCount`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L618-L622), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L657)"
+  },
+  "Tacit.VerifierDrop.enabledCount_when_none_dropped": {
+    "statement": "With nothing dropped every verifier of the set is enabled.",
+    "source": "[`_enabledCount`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L618-L622), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L657)"
+  },
+  "Tacit.VerifierDrop.dropping_one_removes_exactly_one": {
+    "statement": "`drop` sets one bit (`disabled \\|= 1 << i`) of a verifier that was enabled, and that leaves exactly one verifier fewer enabled.",
+    "source": "[`_enabledCount`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L618-L622), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L657)"
+  },
+  "Tacit.VerifierDrop.dropped_mask_stays_below_sixteen": {
+    "statement": "The mask stays a four-bit value when a verifier below four is dropped.",
+    "source": "[`_enabledCount`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L618-L622), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L657)"
+  },
+  "Tacit.VerifierDrop.dropped_bits_stay": {
+    "statement": "Setting a bit never clears another: a dropped verifier stays dropped.",
+    "source": "[`_enabledCount`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L618-L622), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L657)"
+  },
+  "Tacit.VerifierDrop.enabled_count_positive_gives_an_enabled_verifier": {
+    "statement": "An enabled verifier exists whenever the count is positive.",
+    "source": "[`_enabledCount`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L618-L622), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L657)"
+  },
+  "Tacit.VerifierDrop.scheduleDrop_needs_governance": {
+    "statement": "A successful `scheduleDrop` was called by governance, and governance is not the zero address.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632)"
+  },
+  "Tacit.VerifierDrop.cancelDrop_needs_governance": {
+    "statement": "A successful `cancelDrop` was called by governance, and governance is not the zero address.",
+    "source": "[`cancelDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L635-L645)"
+  },
+  "Tacit.VerifierDrop.no_governance_no_drop_changes": {
+    "statement": "With no governance set, nobody can schedule or cancel a drop.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632)"
+  },
+  "Tacit.VerifierDrop.other_callers_cannot_touch_the_drop_path": {
+    "statement": "Anyone else is refused before anything is read: a caller that is not governance gets `NotGovernance` whatever the index and the state.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632)"
+  },
+  "Tacit.VerifierDrop.scheduleDrop_refuses_a_bad_index": {
+    "statement": "A verifier past the count, or already dropped, cannot be scheduled (`BadVerifierIndex`).",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632)"
+  },
+  "Tacit.VerifierDrop.scheduleDrop_refuses_the_last_verifier": {
+    "statement": "With one verifier left enabled nothing can be scheduled (`BadVerifierSet`): the last verifier is never droppable.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632)"
+  },
+  "Tacit.VerifierDrop.scheduleDrop_effect": {
+    "statement": "A successful schedule names the verifier (`dropping = i + 1`), is due `DROP_DELAY` after the call, and leaves `disabled` and `lastLanded` alone; it needed an enabled verifier of the set and two or more enabled.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632)"
+  },
+  "Tacit.VerifierDrop.scheduleDrop_forgets_the_prior_drop": {
+    "statement": "A schedule forgets any drop pending before it: two states that differ only in what they have pending give the same result, so there is never more than one drop pending and it is the latest scheduled.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632)"
+  },
+  "Tacit.VerifierDrop.cancelDrop_clears_the_pending_drop": {
+    "statement": "A cancel clears the pending drop and nothing else: `disabled` is untouched, so a cancel never brings a dropped verifier back.",
+    "source": "[`cancelDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L635-L645)"
+  },
+  "Tacit.VerifierDrop.cancelDrop_with_nothing_pending_changes_nothing": {
+    "statement": "With nothing pending a cancel changes nothing.",
+    "source": "[`cancelDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L635-L645)"
+  },
+  "Tacit.VerifierDrop.cancelPending_idempotent": {
+    "statement": "Cancelling twice is cancelling once.",
+    "source": "[`cancelDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L635-L645)"
+  },
+  "Tacit.VerifierDrop.drop_after_cancel_is_refused": {
+    "statement": "Right after a cancel, `drop` is refused (`TooSoon`): a cancelled drop cannot be made, so it takes a fresh schedule and a fresh `DROP_DELAY`.",
+    "source": "[`cancelDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L635-L645)"
+  },
+  "Tacit.VerifierDrop.drop_success_guards": {
+    "statement": "Everything a successful `drop` needed: a pending drop, due, not past its grace, two or more verifiers enabled, and for the first verifier a chain that is `stuck()`.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.drop_before_its_time_is_refused": {
+    "statement": "A drop is never made early: before `dropAt` it is refused `TooSoon`.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.drop_after_the_grace_is_refused": {
+    "statement": "A drop scheduled long ago and forgotten lapses: more than DROP_GRACE past `dropAt` it is refused (`DropExpired`), so governance must schedule it anew.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.drop_effect": {
+    "statement": "The effect: the verifier's bit is set and the pending drop cleared.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.first_verifier_needs_a_stuck_retired_chain": {
+    "statement": "The first verifier, the hash-based leg, is dropped only from a `stuck()` chain, and `stuck()` asks the chain to be retired (a successor named), to have an unserved queue entry, and silence for a day past `skipWait` -- all three, each against `lastLanded` and the entry's age.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.first_stall_drop_gate_is_the_freeze_silence": {
+    "statement": "On a first stall (no pass-over run) that silence is the exodus's STUCK_AFTER: the drop of the first verifier waits the same eight days since the last landing as the freeze's silence clause (`EntryPoints.exodusDue`).",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661), [`stuck`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L669-L673)"
+  },
+  "Tacit.VerifierDrop.landing_clock_is_the_exodus_clock": {
+    "statement": "The landing time this model records is the one the exodus model (`EntryPoints.markLanded`) records: `now` narrowed to uint64.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1152-L1153), [`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1174)"
+  },
+  "Tacit.VerifierDrop.landing_cancels_a_pending_first_verifier_drop": {
+    "statement": "A landing cancels a pending drop of the first verifier: afterwards none is pending, so dropping it takes a fresh schedule made after the last landing.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1152-L1153), [`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1174)"
+  },
+  "Tacit.VerifierDrop.landing_keeps_a_pending_later_drop": {
+    "statement": "A pending drop of any other verifier survives a landing.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1152-L1153), [`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1174)"
+  },
+  "Tacit.VerifierDrop.landing_keeps_the_dropped_set": {
+    "statement": "A landing never changes which verifiers are dropped.",
+    "source": "[`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1152-L1153), [`land`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1174)"
+  },
+  "Tacit.VerifierDrop.init_satisfies_the_invariant": {
+    "statement": "The constructor's state satisfies the drop-path invariant: mask below 16, a verifier enabled, nothing pending.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.step_preserves_the_invariant": {
+    "statement": "Every successful `scheduleDrop`, `cancelDrop`, `drop` or landing preserves the drop-path invariant.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.run_preserves_the_invariant": {
+    "statement": "Any finite run of successful drop-path calls and landings preserves the drop-path invariant.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.reachable_satisfies_the_invariant": {
+    "statement": "Every state reachable from the constructor satisfies the drop-path invariant.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.one_verifier_always_stays": {
+    "statement": "One verifier always stays: in every reachable state some verifier of the set is enabled, so no sequence of governance calls, drops and landings can leave a block with nothing to check it.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.landed_block_was_accepted_by_a_verifier": {
+    "statement": "Every landed block was accepted by at least one verifier of the fixed set: the drop path can shrink the set the block must satisfy, never to nothing.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.drop_never_refused_for_the_set_size": {
+    "statement": "A pending drop always names an enabled verifier of the set, and the set is large enough to lose one: so the second `BadVerifierSet` check of `drop` (:655) and the `verifierAt` read of its event (:660) can never fail in a reachable state.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.drop_waits_the_delay_and_expires": {
+    "statement": "A drop is made only `DROP_DELAY` after the call that scheduled it, and not more than DROP_GRACE later still.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.first_verifier_drop_follows_the_last_landing": {
+    "statement": "A first-verifier drop is made only for a schedule made at or after the last landing: no block has landed since it was scheduled (one that had would have cancelled it).",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.step_never_re_enables_a_verifier": {
+    "statement": "A step never brings a dropped verifier back: every dropped bit stays set.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.run_never_re_enables_a_verifier": {
+    "statement": "Over any run, a verifier once dropped stays dropped: every set bit of `disabled` stays set.",
+    "source": "[`scheduleDrop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L625-L632), [`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.scheduled_verifier_is_the_one_dropped": {
+    "statement": "Scheduling and then dropping removes exactly the scheduled verifier: the bit set is the one the schedule named.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.VerifierDrop.scheduled_drop_is_made_inside_its_window": {
+    "statement": "A schedule made at `now` is made, if at all, inside `[now + DROP_DELAY, now + DROP_DELAY + DROP_GRACE]`: the schedule and the drop of the contract, read from the schedule's own call.",
+    "source": "[`drop`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L650-L661)"
+  },
+  "Tacit.GovernanceHelpers.deadEnd_iff": {
+    "statement": "`_deadEnd` is true exactly for this contract, TAC, the live TAC token, SWITCHED_TAC, DAI and wstETH.",
+    "source": "[`_deadEnd`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L878-L880)"
+  },
+  "Tacit.GovernanceHelpers.deadEnd_ignores_the_switch": {
+    "statement": "The set of dead ends is the same before and after `switchTac`: `tacToken` is TAC before it and SWITCHED_TAC after it, and both are on the list either way. So an address `retire`, `deposit` or `withdraw` accepts today is not made a dead end by the switch, and one refused is not freed.",
+    "source": "[`_deadEnd`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L878-L880)"
+  },
+  "Tacit.GovernanceHelpers.delegated_iff": {
+    "statement": "`_delegated` is true exactly for 23-byte code that begins 0xef 0x01 0x00.",
+    "source": "[`_delegated`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L883-L886)"
+  },
+  "Tacit.GovernanceHelpers.delegation_designator_is_caught": {
+    "statement": "A delegation designator, 0xef 0x01 0x00 followed by a 20-byte address, is always caught.",
+    "source": "[`_delegated`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L883-L886)"
+  },
+  "Tacit.GovernanceHelpers.other_lengths_are_not_delegated": {
+    "statement": "Code of any other length is never taken for a delegation.",
+    "source": "[`_delegated`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L883-L886)"
+  },
+  "Tacit.GovernanceHelpers.retire_needs_governance": {
+    "statement": "A successful `retire` was called by governance, and governance is not the zero address.",
+    "source": "[`retire`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L726-L733)"
+  },
+  "Tacit.GovernanceHelpers.other_callers_cannot_retire": {
+    "statement": "Anyone but governance is refused first, whatever the chain's state.",
+    "source": "[`retire`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L726-L733)"
+  },
+  "Tacit.GovernanceHelpers.retire_is_once": {
+    "statement": "`retire` is made once: with a successor named, the call is refused (`Retired_`). So the successor, written only here, never changes after it is set.",
+    "source": "[`retire`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L726-L733)"
+  },
+  "Tacit.GovernanceHelpers.retire_success_guards": {
+    "statement": "What a successful `retire` needed: governance, no successor yet, a successor with code that is no dead end and no delegation.",
+    "source": "[`retire`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L726-L733)"
+  },
+  "Tacit.GovernanceHelpers.retire_names_a_live_successor": {
+    "statement": "The successor is a live contract: not the zero address (which has no code), not this contract, and none of the tokens it holds.",
+    "source": "[`retire`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L726-L733)"
+  },
+  "Tacit.GovernanceHelpers.retired_chain_takes_no_deposit": {
+    "statement": "Once a successor is named, `deposit` on a chain that is not frozen reverts with `Retired_`, before it reads anything else.",
+    "source": "[`deposit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L785-L787)"
+  },
+  "Tacit.GovernanceHelpers.deposit_gate_success": {
+    "statement": "A deposit that passes these guards is on a chain that is not frozen or retired, and names a refund address that is neither zero nor a dead end (so a reclaim can always be passed on).",
+    "source": "[`deposit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L785-L787)"
+  },
+  "Tacit.GovernanceHelpers.tokenOf_answers_exactly_on_the_assets": {
+    "statement": "`tokenOf` answers on exactly the four assets (`_isAsset`, :889-891) and reverts on the rest.",
+    "source": "[`tokenOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L900)"
+  },
+  "Tacit.GovernanceHelpers.tokenOf_eth_is_native": {
+    "statement": "ETH moves natively: its token is the zero address.",
+    "source": "[`tokenOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L900)"
+  },
+  "Tacit.GovernanceHelpers.tokenOf_erc20_assets": {
+    "statement": "The tokens of the three ERC-20 assets are the ones `tokenOf` was given.",
+    "source": "[`tokenOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L900)"
+  },
+  "Tacit.GovernanceHelpers.tokenOf_is_one_to_one": {
+    "statement": "When the three tokens are different contracts, so are the assets they stand for: `tokenOf` is one-to-one on the four assets, and no asset's payouts reach what another holds.",
+    "source": "[`tokenOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L900)"
+  },
+  "Tacit.GovernanceHelpers.switch_keeps_the_tokens_distinct": {
+    "statement": "The switch keeps the tokens different. The constructor checks that TAC, DAI and wstETH are three different contracts with code (:553-554) and that SWITCHED_TAC differs from TAC (:578); that SWITCHED_TAC also differs from DAI and wstETH is not a check of the constructor. It is the premise `freshAddress` here (the address is a CREATE2 hash of the deployer's salt and the token's code).",
+    "source": "[`tokenOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L900), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L553-L554), [`constructor`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L578)"
+  },
+  "Tacit.GovernanceHelpers.tryTransfer_iff": {
+    "statement": "`_tryTransfer` reports success exactly when the call succeeded and either answered nothing from an account with code or answered one word equal to 1.",
+    "source": "[`_tryTransfer`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1321-L1332)"
+  },
+  "Tacit.GovernanceHelpers.failed_call_is_never_paid": {
+    "statement": "A call that reverted, or ran out of gas, never counts as paid.",
+    "source": "[`_tryTransfer`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1321-L1332)"
+  },
+  "Tacit.GovernanceHelpers.empty_answer_needs_code": {
+    "statement": "A token that answers nothing counts only when it has code: a call to an address with no code also \"succeeds\" with an empty answer, and that is not a payment.",
+    "source": "[`_tryTransfer`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1321-L1332)"
+  },
+  "Tacit.GovernanceHelpers.odd_answers_are_not_paid": {
+    "statement": "A token that answers anything but exactly `true` (one word equal to 1) counts as a failure: `false`, 2, a short answer, a long one.",
+    "source": "[`_tryTransfer`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1321-L1332)"
+  },
+  "Tacit.GovernanceHelpers.standard_answers_are_paid": {
+    "statement": "The two answers real tokens give count as paid: nothing from a token with code (the older tokens that do not return a value), and one word `true`.",
+    "source": "[`_tryTransfer`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1321-L1332)"
+  },
+  "Tacit.GovernanceHelpers.zero_payout_is_a_no_op": {
+    "statement": "`_payOrCredit` with a zero amount does nothing: neither a push nor a credit.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.dead_end_payout_is_credited": {
+    "statement": "A payout to a dead end is never pushed: it stays credited, as an exit always was.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.failed_push_is_credited": {
+    "statement": "A push that failed is credited, for `withdraw` to pay later.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.pushed_means_live_receiver_and_success": {
+    "statement": "A payout is pushed only for a non-zero amount to a receiver that is no dead end and took it.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.pushed_and_credited_cover_every_payout": {
+    "statement": "Every unit of a landing's payouts is pushed or credited, none lost and none counted twice.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.pushed_total_le_the_payouts": {
+    "statement": "The amounts pushed in a landing total at most the amounts of all its payouts.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.selected_pushes_are_payable": {
+    "statement": "A landing's pushes can always be paid: from a solvent state whose `owed` already holds every payout (each is credited before it is pushed), the pushes the decision selects succeed, each from `owed` and from cash. The existing accounting model (`EntryPoints.pushPayouts`) takes the list of pushed amounts as given; this is the list `_payOrCredit` makes.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.selected_pushes_keep_solvency": {
+    "statement": "Whatever mix of pushes and credits a landing makes, a solvent chain stays solvent: the pushes this decision selects, run through the accounting model, keep solvency.",
+    "source": "[`_payOrCredit`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1215-L1229)"
+  },
+  "Tacit.GovernanceHelpers.heldOf_reverts_when_unread": {
+    "statement": "`_heldOf` reverts (`BalanceUnread`) when the `balanceOf` call fails or answers fewer than 32 bytes.",
+    "source": "[`_heldOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1404-L1408), [`freeze`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1368-L1380)"
+  },
+  "Tacit.GovernanceHelpers.heldOf_answers_the_first_word": {
+    "statement": "`_heldOf` returns the first word of the answer when the call succeeded and the answer is at least 32 bytes.",
+    "source": "[`_heldOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1404-L1408), [`freeze`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1368-L1380)"
+  },
+  "Tacit.GovernanceHelpers.unread_balance_never_reads_as_zero": {
+    "statement": "A zero balance is only ever read from a real answer: a failed call, or one shorter than a word, reverts and never reads as zero.",
+    "source": "[`_heldOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1404-L1408), [`freeze`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1368-L1380)"
+  },
+  "Tacit.GovernanceHelpers.freeze_reverts_if_a_balance_is_unread": {
+    "statement": "If any of the balances `freeze` reads is unread, the whole read, and so the freeze, reverts.",
+    "source": "[`_heldOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1404-L1408), [`freeze`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1368-L1380)"
+  },
+  "Tacit.GovernanceHelpers.freeze_reads_every_balance": {
+    "statement": "When all of the freeze's balance reads succeed, they are exactly the balances read, in order.",
+    "source": "[`_heldOf`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1404-L1408), [`freeze`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1368-L1380)"
   }
 }
