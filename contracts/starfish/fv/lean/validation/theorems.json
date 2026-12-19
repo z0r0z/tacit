@@ -1,5 +1,5 @@
 {
-  "theorem_count": 922,
+  "theorem_count": 943,
   "custom_axioms": 0,
   "logical_axioms_used": [
     "Classical.choice",
@@ -2281,6 +2281,111 @@
       "name": "Tacit.EntryPoints.landPushedCall_failure_rolls_back",
       "file": "Tacit/EntryPoints.lean",
       "line": 1017
+    },
+    {
+      "name": "Tacit.EthSolvency.prefunded",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 57
+    },
+    {
+      "name": "Tacit.EthSolvency.landing_budget",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 67
+    },
+    {
+      "name": "Tacit.EthSolvency.freeze_cap",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 89
+    },
+    {
+      "name": "Tacit.EthSolvency.exit_bound",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 98
+    },
+    {
+      "name": "Tacit.EthSolvency.preserves",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 121
+    },
+    {
+      "name": "Tacit.EthSolvency.cash_available",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 147
+    },
+    {
+      "name": "Tacit.EthSolvency.slack_preserved",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 157
+    },
+    {
+      "name": "Tacit.EthSolvency.solvent",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 180
+    },
+    {
+      "name": "Tacit.EthSolvency.rounded",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 193
+    },
+    {
+      "name": "Tacit.EthSolvency.allocation_history",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 200
+    },
+    {
+      "name": "Tacit.EthSolvency.exodus_solvency",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 228
+    },
+    {
+      "name": "Tacit.EthSolvency.worked_history",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 241
+    },
+    {
+      "name": "Tacit.EthSolvency.ledger_solvent",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 269
+    },
+    {
+      "name": "Tacit.EthSolvency.snapshot_matches",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 281
+    },
+    {
+      "name": "Tacit.EthSolvency.snapshot_fixed",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 285
+    },
+    {
+      "name": "Tacit.EthSolvency.debit_matches",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 291
+    },
+    {
+      "name": "Tacit.EthSolvency.unit_bound",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 299
+    },
+    {
+      "name": "Tacit.EthSolvency.one_exit",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 305
+    },
+    {
+      "name": "Tacit.EthSolvency.exit_batch",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 331
+    },
+    {
+      "name": "Tacit.EthSolvency.exit_call",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 359
+    },
+    {
+      "name": "Tacit.EthSolvency.settlement_matches",
+      "file": "Tacit/EthSolvency.lean",
+      "line": 389
     },
     {
       "name": "Tacit.ForcedQueue.rangeFees_append",

@@ -12,6 +12,7 @@ import Tacit.BlockControlFlow
 import Tacit.AuthenticatedOpening
 import Tacit.BuilderCache
 import Tacit.EntryPoints
+import Tacit.EthSolvency
 import Tacit.ContractDelta
 import Tacit.CurrencySolvency
 import Tacit.Settlement
