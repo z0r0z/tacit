@@ -305,11 +305,38 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
    *   slab: [z0, z1], the solid's lowest and highest z in its own space: a ray is only walked between them.
    *   Both must never be too small. With neither, every cell in reach is traced, the whole way.
    */
+  /* What the traced solids left in the cells, kept for each moment of a clip that loops (memo, below):
+     the light, ink and grain of every cell a solid lit, in the order the solids were traced. A clip that
+     comes round again is the same picture at the same moment, so from its second time round only the
+     glyphs are laid; the tracing, most of a frame's cost, is done once. Light and grain are kept to one
+     part in 65,535 (the first time round too, so every time round is the same picture). */
+  const memo = new Map(), MEMO_CELLS = 2_500_000;  // about 17 MB at most
+  let memoKey = null, memoCells = 0, memoSolid = 0, rec = null;
+  const q16 = (v) => Math.round(clamp01(v) * 65535) / 65535;
   const hit = { kind: 0 }, probe = { kind: 0 };   // what the solid says of the point a ray stops at, and of the points round it
   const s = { kind: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 0, nz: 0, dx: 0, dy: 0, dz: 0, lx: 0, ly: 0, lz: 0, facing: 0, edge: 0, ink: 0, vnz: 0 };
   const SUN = [-0.5, 0.6, 0.62];
-  function solid({ sdf, view, bound, shade, fade = 1, gain = 1, drift = 0, loopDrift = 0, maxSteps = 96, hull = null, slab = null }) {
-    if (fade <= 0.01) return;
+  function solid(spec) {
+    if ((spec.fade ?? 1) <= 0.01) return;
+    if (memoKey === null || memoSolid >= 16) return trace(spec);
+    const key = memoKey * 16 + memoSolid++, kept = memo.get(key);
+    if (kept) {
+      const { at, light, pat, ink } = kept;
+      for (let j = 0; j < at.length; j++) { const i = at[j]; sLight[i] = light[j]; sPat[i] = pat[j]; sInk[i] = ink[j]; }
+      return;
+    }
+    rec = [];
+    trace(spec);
+    const n = rec.length;
+    if (memoCells + n <= MEMO_CELLS) {
+      const at = new (N > 65535 ? Uint32Array : Uint16Array)(n), light = new Float32Array(n), pat = new Float32Array(n), ink = new Uint8Array(n);
+      for (let j = 0; j < n; j++) { const i = rec[j]; at[j] = i; light[j] = sLight[i]; pat[j] = sPat[i]; ink[j] = sInk[i]; }
+      memo.set(key, { at, light, pat, ink });
+      memoCells += n;
+    }
+    rec = null;
+  }
+  function trace({ sdf, view, bound, shade, fade = 1, gain = 1, drift = 0, loopDrift = 0, maxSteps = 96, hull = null, slab = null }) {
     const { m, cx, cy, scale: sc } = view;
     // the eye and the light, taken into the object's space (the inverse of m is its transpose)
     const ox = m[6] * CAM, oy = m[7] * CAM, oz = m[8] * CAM;
@@ -379,7 +406,9 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
         light = clamp01(light * gain * (0.84 + 0.3 * pattern)) * fade;
         if (light < 0.05) continue;
         const i = r * gcols + c;
-        sLight[i] = light; sInk[i] = s.ink; sPat[i] = pattern;
+        if (rec) { sLight[i] = q16(light); sPat[i] = q16(pattern); rec.push(i); }
+        else { sLight[i] = light; sPat[i] = pattern; }
+        sInk[i] = s.ink;
       }
     }
   }
@@ -398,6 +427,8 @@ export function createStage(canvas, { crop = [0, 0, DW, DH], clear = false, grid
   function render(scene, t, opts = {}) {
     frame.t = t; frame.T = scene.T; frame.hits = []; frame.jolt = [0, 0]; frame.shimmer = 1; frame.fieldLevel = 1; frame.texts = [];
     frame.opts = opts;
+    // opts.memo: a whole number that names this moment of a looping clip (see the memo above); none: traced afresh
+    memoKey = Number.isInteger(opts.memo) && opts.memo >= 0 ? opts.memo : null; memoSolid = 0;
     for (const l of [back, front]) {
       l.setTransform(1, 0, 0, 1, 0, 0);
       l.clearRect(0, 0, gcols, grows);
