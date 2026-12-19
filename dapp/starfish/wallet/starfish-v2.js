@@ -251,11 +251,28 @@ function forceButtons(progress) {
   return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
 }
 
+export const UNCERTAIN_DEPOSIT = 'Your deposit may have been sent. Check your wallet activity before depositing again.';
+function depositWarning(row, symbol) {
+  if (!row?.amount || !symbol || !Number.isFinite(row.acceptedAt)) return UNCERTAIN_DEPOSIT;
+  const when = new Date(row.acceptedAt).toLocaleString();
+  return `The ${formatValue(row.amount)} ${symbol} deposit started at ${when} may have been sent. Check your wallet activity before depositing again.`;
+}
 const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
 const EFFECTS = 'The node found matching activity on Ethereum. It could not confirm the exact submission.';
 
+function depositRecovery(row) {
+  const id = esc(row.id), asset = V2_ASSETS.find(a => a.id === row.asset)?.symbol || '';
+  const label = esc(`${formatValue(row.amount)} ${asset} · ${new Date(row.acceptedAt).toLocaleString()}`);
+  const review = row.reviewed ? '' : `<button type="button" class="v2-link" data-v2-review-deposit="${id}">Dismiss warning after checking wallet</button>`;
+  const reclaim = row.reclaim ? `<p>Check Ethereum first. If the deposit is still pending on chain, you can usually reclaim it after seven days from the Ethereum deposit. The contract checks eligibility. A transaction costs gas.</p><button type="button" class="v2-link v2-reclaim" data-v2-reclaim="${id}">Reclaim my deposit</button>` : '';
+  return `<details${row.reviewed ? '' : ' open'}><summary>Deposit recovery · ${label}</summary>${reclaim}${review}</details>`;
+}
+
 function progressPanel(label, progress) {
   if (!progress) return '';
+  if (progress.stage === 'uncertain') {
+    return '<div class="v2-progress-card"><p class="v2-progress-title">Deposit unconfirmed</p><p class="v2-progress-detail">Refresh to check whether it landed. A second deposit could move funds twice.</p></div>';
+  }
   const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds);
   let title = 'Sending';
   let detail = 'Your wallet is proving the spend on this device.';
@@ -300,9 +317,9 @@ function confirmForce(reason) {
   return globalThis.confirm?.(`Node response: “${reason}”\n\nThe wallet could not verify that the inputs were spent. Posting directly costs Ethereum gas even if the spend cannot land.\n\nSend anyway?`) === true;
 }
 
-function confirmV2Spend(i) {
-  if (typeof globalThis.confirm !== 'function') return true;
-  const action = i.kind === 'deposit' ? 'Deposit' : 'Send privately';
+export function confirmV2Spend(i) {
+  if (typeof globalThis.confirm !== 'function') return !i.uncertain;
+  const action = i.kind === 'complete-box' ? 'Complete deposit box for' : i.kind === 'deposit' ? 'Deposit' : 'Send privately';
   const value = units => `${formatValue(BigInt(units), i.exit ? 8 : 6)} ${i.asset}`;
   const lines = [i.exit ? `Withdraw ${value(i.amount)} to Ethereum` : `${action} ${value(i.amount)}`];
   if (i.exit && i.exitProceeds != null) {
@@ -310,12 +327,13 @@ function confirmV2Spend(i) {
   }
   lines.push(i.exit ? `Additional node fee: ${value(i.fee)} (from your private balance)` : `Node fee: ${value(i.fee)}`);
   if (i.recipient) lines.push(`To: ${i.recipient}`);
+  if (i.uncertain) lines.push('', depositWarning(i.uncertain, i.asset), 'Continuing creates a separate deposit.');
   if (i.note) lines.push('', i.note);
   return globalThis.confirm([...lines, '', 'Continue?'].join('\n'));
 }
 
 export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
-  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set() };
+  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0 };
   let readPromise = null;
   let progressTimer = null;
   let retryTimer = null, retries = 0;
@@ -351,32 +369,55 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     }
     return false;
   };
+  // A deposit is stored as uncertain before its wallet prompt. While this page is sending it, or once it has its hash, that is no warning.
+  const unsure = (x) => !!x?.uncertain && !ui.own.has(String(x.id));
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
     // Reconciliation removes landed rows. A missing row alone proves nothing.
-    const card = ui.progress, wallet = binding();
-    let landed;
-    const onStage = (stage, { id, receipt }) => {
-      if (stage === 'landed' && card?.stage === 'accepted' && id && id === card.id &&
-          receipt?.status === 'landed' && receipt.id === id) landed = receipt;
+    const card = ui.progress, wallet = binding(), seq = ui.rowsSeq;
+    let landed, stale = false;
+    const onStage = (stage, { id, receipt, uncertain }) => {
+      if (stage !== 'landed' || !id || receipt?.status !== 'landed' || receipt.id !== id) return;
+      // the wallet reports a landing once, then its row is gone: remembered, in case this read is out of date when it ends
+      if (!(uncertain && receipt.matched === 'effects')) ui.landed.set(String(id), receipt);
+      // An uncertain deposit may already have landed when a fresh page first reads it.
+      const tracked = card ? card.id === id && ['accepted', 'uncertain'].includes(card.stage) : uncertain;
+      if (tracked && !(uncertain && receipt.matched === 'effects')) landed = receipt;
     };
     readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
-      if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
+      // The rows were read when this refresh began. If a deposit was saved or dismissed since, they are out of date: they are read again.
+      stale = seq !== ui.rowsSeq;
+      if (!landed && ['accepted', 'uncertain'].includes(ui.progress?.stage)) landed = ui.landed.get(String(ui.progress.id));
+      const showLanded = () => {
+        ui.progress = { ...ui.progress, id: landed.id, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
+        ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
+      };
+      const landedCard = landed && !ui.busy && wallet === binding() && (ui.progress === card || ui.progress?.id === landed.id);
+      ui.pending = ui.pending.filter((x) => !ui.landed.has(String(x.id)));
+      if (stale) { if (landedCard) showLanded(); }
+      else if (pending.status === 'fulfilled' && Array.isArray(pending.value)) {
         // (a send that failed took its record away: a read that began before that must not bring its card back)
-        ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)));
+        ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && !ui.landed.has(String(x.id)));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
-        const next = current || (!ui.busy && ui.pending[0]);
-        if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
-          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
-          ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
-        } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
-          ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
-          ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
+        const active = x => x && !(unsure(x) && x.reviewed);
+        const next = active(current) ? current : !ui.busy && ui.pending.find(active);
+        if (current?.reviewed && unsure(current) && !ui.busy && ui.progress.stage === 'uncertain') {
+          ui.progress = null;
+          ui.status = '';
         }
+        if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
+          if (unsure(next)) {
+            ui.progress = { ...next, stage: 'uncertain' };
+            ui.status = 'error:' + depositWarning(next, V2_ASSETS.find(a => a.id === next.asset)?.symbol);
+          } else {
+            ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+            ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? EFFECTS : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
+          }
+        } else if (landedCard && !next) showLanded();
       }
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
       // the node's fee and state are what the tile shows first: when either read failed, the next try is soon (3 s, then slower while it keeps failing)
@@ -387,9 +428,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         ui.readAt = Date.now() - 10_000 + wait;   // (the 10 s gate in `refresh` then holds any other render back as long)
         retryTimer = setTimeout(() => { retryTimer = null; refresh(); }, wait + 50);
         retryTimer?.unref?.();
-      } else { retries = 0; ui.readAt = Date.now(); }
+      } else { retries = 0; ui.readAt = stale ? 0 : Date.now(); }
       render();
-    }).finally(() => { readPromise = null; });
+    }).finally(() => { readPromise = null; if (stale) refresh(); });
     return readPromise;
   };
   const setStatus = (text, bad = false) => { ui.status = `${bad ? 'error' : 'info'}:${text}`; render(); };
@@ -450,7 +491,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const goLabel = !signed ? 'Connect wallet' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     // the progress card says these itself
     const echoed = ui.progress && /^info:Accepted, landing in|^error:The node refused this submission/.test(ui.status);
-    const progress = ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '';
+    const recoveries = ui.pending.filter(unsure);
+    if (ui.progress?.stage === 'uncertain' && !recoveries.some(row => row.id === ui.progress.id)) recoveries.push(ui.progress);
+    const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '')
+      + recoveries.map(depositRecovery).join('');
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
@@ -527,6 +571,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const flow = ++flowSeq, live = () => flow === flowSeq;
     ui.busy = true; ui.progress = { stage: 'sending', label: action, asset: ui.asset.id, amount: ui.amount, recipient: ui.recipient }; ui.status = 'info:Proving on this device…'; render();
     const onStage = (stage, info = {}) => {
+      if (stage === 'wallet' && info.id) { ui.own.add(String(info.id)); ui.rowsSeq++; }
+      if (stage === 'landed' && info.id) ui.landed.set(String(info.id), { ...(info.receipt || info), id: info.id });
       if (!live()) return;   // a newer press owns the card now
       const base = { ...(ui.progress || {}), ...info };
       if (stage === 'warning') { notify?.(info.message); ui.status = `error:${info.message}`; render(); return; }
@@ -572,12 +618,21 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       else { ui.progress = null; ui.status = 'info:Built locally. The next wallet step will send it to the Starfish node.'; }
       notify?.(result.receipt?.matched === 'effects' ? EFFECTS : result.id ? 'Your Starfish spend is accepted.' : 'Your Starfish action is ready.');
     } catch (e) {
-      if (!live()) return;
-      // a send that failed left nothing waiting: the card of it goes, and so does its record (a read that began earlier must not bring it back)
+      if (e?.uncertain) {
+        // its recovery is listed from here on, whatever the card shows next
+        ui.own.delete(String(e.uncertain.id));
+        ui.pending = [...ui.pending.filter((x) => String(x.id) !== String(e.uncertain.id)), e.uncertain];
+      }
+      // A definite refusal should not reappear on a late refresh.
       if (e?.dropped) { ui.dropped.add(String(e.droppedId)); ui.pending = ui.pending.filter((x) => String(x.id) !== String(e.droppedId)); }
+      // a newer press owns the card, unless the card shows this very deposit
+      const id = e?.uncertain?.id ?? e?.droppedId;
+      if (!live() && (id == null || ui.progress?.id !== id)) return;
+      if (e?.uncertain) ui.progress = { ...e.uncertain, stage: 'uncertain' };
       if (e?.dropped || ui.progress?.stage === 'sending') ui.progress = null;
-      ui.status = `error:${explain(e, 'The Starfish action stopped before anything was sent.')}`;
-    } finally { if (live()) { ui.busy = false; render(); } }
+      ui.status = e?.uncertain ? 'error:' + depositWarning(e.uncertain, V2_ASSETS.find(a => a.id === e.uncertain.asset)?.symbol)
+        : `error:${explain(e, 'The Starfish action stopped before anything was sent.')}`;
+    } finally { if (live()) ui.busy = false; render(); }
   };
   const forcePending = async (review = false) => {
     if (ui.busy) return;
@@ -593,8 +648,23 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     catch (e) { ui.status = `error:${e?.message || 'Ethereum did not accept the forced spend.'}`; }
     finally { ui.busy = false; render(); }
   };
-  const reclaimPending = async () => {
-    const p = ui.progress, w = binding();
+  const reviewDeposit = async id => {
+    const w = binding();
+    if (ui.busy || !w?.reviewDeposit || !globalThis.confirm?.('Have you verified in your Ethereum wallet that this deposit was never sent, failed, or was refunded? This stops repeat warnings for this deposit. Recovery details stay saved.')) return;
+    ui.busy = true;
+    try {
+      await w.reviewDeposit(id);
+      ui.rowsSeq++;
+      ui.pending = ui.pending.map(x => x.id === id ? { ...x, reviewed: true } : x);
+      if (ui.progress?.id === id) ui.progress = null;
+      ui.status = 'info:Warning dismissed. Recovery details saved.';
+      ui.readAt = 0;
+    } catch (e) { ui.status = 'error:' + e.message; }
+    finally { ui.busy = false; render(); }
+  };
+  const reclaimPending = async id => {
+    if (ui.busy) return;
+    const p = id ? { id } : ui.progress, w = binding();
     if (!p?.id || !w?.reclaim) return setStatus('No deposit record to reclaim.', true);
     ui.busy = true; ui.status = 'info:Reclaiming the deposit on Ethereum…'; render();
     try { const r = await w.reclaim(p.id); ui.status = `info:Reclaim sent${r?.txHash ? ` (${String(r.txHash).slice(0, 12)}…)` : ''}. It goes back to your refund address once the contract allows it.`; }
@@ -602,7 +672,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     finally { ui.busy = false; render(); }
   };
   const onClick = (e) => {
-    if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
+    const review = e.target.closest?.('[data-v2-review-deposit]');
+    if (review) { reviewDeposit(review.dataset.v2ReviewDeposit); return; }
+    const reclaim = e.target.closest?.('[data-v2-reclaim]');
+    if (reclaim) { reclaimPending(reclaim.dataset?.v2Reclaim); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }
     if (e.target.closest?.('[data-v2-go]')) { go(); return; }
