@@ -508,9 +508,10 @@ services:
   #   - POINTS_BASE_PER_ETH, POINTS_BONUS_SCALE, POINTS_BONUS_HALF_LIFE, POINTS_PROGRAM_START_SEC, POINTS_PROGRAM_DAYS and POINTS_PROGRAM_TOTAL_WEI are recorded
   #     when the first day settles (a day settles after it has ended); changing one afterwards stops settlement (see settleCycle), and so does changing a
   #     POINTS_BUDGETS entry for a day that has settled. Fix them before the first day settles.
-  #   - Starfish: this service runs a ledger of its own (it replays the chain from day 20803). POINTS_STARFISH_PARAMS is not written here: copy it from tacit-points after
-  #     the Starfish rounds change is deployed there, and deploy this service from a build that includes that change. Upload the exclusion list as a Secret File, on
+  #   - Starfish: this service runs a ledger of its own (it replays the chain from day 20803). POINTS_STARFISH_PARAMS is written here with the value tacit-points has live (rounds
+  #     included): keep the two the same. Deploy this service from a build that includes the rounds change (a65f8eca3, on main). Upload the exclusion list as a Secret File, on
   #     this service, at the path POINTS_STARFISH_EXCLUDE_FILE gives.
+  #   - The Starfish bucket (POINTS_SFBUCKET_*, below the pocket table) is on: 20,000 TAC more than the six pockets, so the distributor must in the end hold 147,500 TAC.
   #   - The distributor must hold TAC (a plain transfer from the ops multisig) before a root can be published; until it does, credits wait and a funding alert is logged.
   - type: web
     name: tacit-points-s2
@@ -624,6 +625,16 @@ services:
       # one-off and is not carried. A pocket of tacit-points whose END is after 2026-12-22 and that still has room (ceremony and the two tETH ones; mining's left is under one of its days) keeps crediting days from 20809 out of what is left of it while its distributor
       # takes roots: a feed day can then be paid by both services, unless tacit-points' END_SEC for it is lowered to 1797897600 (2026-12-22T00:00:00Z).
       # <<< pocket table
+      # The Starfish bucket (lib/points-sfbucket.js), decided by z on 2026-12-19: a pocket of 20,000 TAC for the Starfish depositors, on top of the 100,000 TAC base pot and the 27,500 TAC of the six pockets above
+      # (so the distributor must in the end hold 147,500 TAC). 222.22 TAC a day for the 90 days (19,999.80 TAC), shared each UTC day by the points the Starfish ledger unlocks that day, and no point is paid more than
+      # cap TAC (0.0125 pays the whole day at the points of 2026-12-19 and stops a shrinking book from paying a few addresses more per point than that). What is not paid stays in the pocket. Off if any of the three is
+      # blank; it also needs POINTS_STARFISH=1 and the exclusion file.
+      - key: POINTS_SFBUCKET_SCHEDULE
+        value: "20809:daily=222.22,cap=0.0125;20899:off"
+      - key: POINTS_SFBUCKET_POCKET_WEI
+        value: "20000000000000000000000"
+      - key: POINTS_SFBUCKET_END_SEC
+        value: "1805673600"
       # >>> generated settings (written by tools/points-s2-env-from-settings.mjs: run it again, do not edit between these lines)
       # Endpoints and keys: secrets, set in the dashboard
       # mainnet read endpoint. May be the same provider as tacit-points; one of its own keeps the two services' reads from sharing a quota
@@ -680,11 +691,11 @@ services:
       # Starfish: a ledger of its own beside the points program (it neither reads nor writes this service's store, so its settings do not change this program's root)
       - key: POINTS_STARFISH
         value: "1"
-      # TODO(z): copy the whole value from tacit-points AFTER the Starfish rounds change is deployed there (it adds a `rounds` key), never the value it has before: this service must
-      # run a worker-relay build that includes that change, and it replays the ledger from the chain from day 20803, so it needs the same value as tacit-points to give the same rows.
-      # Unset, the code's defaults apply (minEth 0.01, bonusScale 1), which are not tacit-points' rule
+      # the Starfish rule, the same as tacit-points has live (read from it on 2026-12-19 after the cap-rounds deploy, which added `rounds`): this service replays the ledger from the
+      # chain from day 20803, so it must carry the same value to give the same rows. Change both together or neither. Needs a worker-relay build that includes the rounds change
+      # (a65f8eca3, on main)
       - key: POINTS_STARFISH_PARAMS
-        sync: false
+        value: "{\"minEth\":0.001,\"bonusScale\":4,\"bonusHalfEth\":50,\"rounds\":{\"day\":20807,\"ladder\":[2,1.75,1.6,1.5]}}"
       - key: POINTS_STARFISH_SWAP_ZAPS
         value: "0x000000A04402Bf4D29ba783Fd385DFA1c7cFD836,0x00000231f50079dB98ACd691211f2C64aCaA42b2"
       # the path of a Secret File on THIS service: upload the same list there (the service reads it at start; Starfish scoring does not start without a private list)

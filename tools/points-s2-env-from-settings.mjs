@@ -7,7 +7,7 @@
 // "## B." (program settings: not carried by this tool; the bonus pockets' sizes, schedules and end come from tools/points-s2-pockets.mjs), names only under
 // "## C." (season 1's own corrections: never carried), "## D." (secrets and endpoints: written as `sync: false`, never with a value) and "## E.". A value the
 // list cut short ("...[N chars total]") is never written: its entry is `sync: false` with a note, until a file with the whole value is given with --extra (the
-// same format; its values replace the first file's). POINTS_STARFISH_PARAMS is never written with a value (the Starfish rounds change is not deployed yet): see LIVE_AT_CREATE.
+// same format; its values replace the first file's). POINTS_STARFISH_PARAMS is written from the list like the rest: the list must carry the value tacit-points has LIVE (with `rounds`, since the 2026-12-19 cap-rounds deploy).
 // --views <dir> holds the saved public answers of tacit-points' GET /mine and GET /ceremony (mine.json, ceremony.json): their `feed` lists become
 // POINTS_MINE_FEED and POINTS_CEREMONY_FEED (the list file only names a host for them).
 //
@@ -56,15 +56,13 @@ const START_BLOCKS = {
   EVM_POOL_POINTS_START_BLOCK_8453: 'Base',
   EVM_POOL_POINTS_START_BLOCK_4663: 'Robinhood Chain',
 };
-// POINTS_STARFISH_PARAMS is the one Starfish setting that is not written: the Starfish rounds change (a `rounds` key in this value, the deposit caps read from the chain) is
-// not deployed yet, so today's value would be a different rule from the one that runs after it. z copies it from tacit-points once that is deployed there.
-const LIVE_AT_CREATE = {
-  POINTS_STARFISH_PARAMS: 'TODO(z): copy the whole value from tacit-points AFTER the Starfish rounds change is deployed there (it adds a `rounds` key), never the value it has before: this service must run a worker-relay build that includes that change, and it replays the ledger from the chain from day 20803, so it needs the same value as tacit-points to give the same rows. Unset, the code\'s defaults apply (minEth 0.01, bonusScale 1), which are not tacit-points\' rule',
-};
+// Settings that are left to z at creation, whatever the list says (none now: the Starfish rounds change is deployed, so POINTS_STARFISH_PARAMS is written from the list).
+const LIVE_AT_CREATE = {};
 const NOTES = {
   POINTS_STARFISH_EXCLUDE_FILE: 'the path of a Secret File on THIS service: upload the same list there (the service reads it at start; Starfish scoring does not start without a private list)',
   TAC_BOOST_START_BLOCK: 'must stay tacit-points\' block: a holder\'s balance is the sum of the transfers read from here, so a later block would undercount it',
   POINTS_HOLDING_RATE: 'unset, the holding category scores nothing (the default is 0)',
+  POINTS_STARFISH_PARAMS: 'the Starfish rule, the same as tacit-points has live (read from it on 2026-12-19 after the cap-rounds deploy, which added `rounds`): this service replays the ledger from the chain from day 20803, so it must carry the same value to give the same rows. Change both together or neither. Needs a worker-relay build that includes the rounds change (a65f8eca3, on main)',
 };
 // the secrets and endpoints (section D): the list gives names only
 const SECRET_NOTES = {
