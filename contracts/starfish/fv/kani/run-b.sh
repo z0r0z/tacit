@@ -28,7 +28,7 @@ for g in $groups; do
         one s1_bool cargo test --release --manifest-path fv/kani/Cargo.toml --lib s1_bool ;;
     b3) kb b3_append_1_1 b3_append_1_2 b3_append_2_3 b3_append_3_3 mutant_b3_append_forgets ;;
     b2) kb b2_nf_insert_refuses_present_and_keeps_order mutant_b2_nf_insert_weak_order ;;
-    pricing) kb b4_pricing_covers b6_pricing_pays b6_pricing_tip b4_b6_pricing_helpers ;;
+    pricing) kb b4_pricing_covers b4_pricing_cost b6_pricing_pays b6_pricing_tip b4_b6_pricing_helpers ;;
     apply) kb b_apply_one_spend_deposit b_apply_one_spend_exit b_apply_one_spend_all b_apply_two_spends b_apply_three_spends ;;
     mutants) kb mutant_b4_covers_always mutant_b6_pays_always mutant_b6_no_exit_fee mutant_b6_tip_no_least mutant_b1_tip_plus_one \
                mutant_b2_deposit_key_dropped mutant_valid_any_proof ;;

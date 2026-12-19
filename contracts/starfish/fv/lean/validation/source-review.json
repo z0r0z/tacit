@@ -1,5 +1,5 @@
 {
-  "current_tacit": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8",
+  "current_tacit": "85d54a8471b9f87436c54aa496acd5401fc4e946",
   "working_tree_equals_public_blobs": true,
   "local_sources": [
     {
@@ -76,9 +76,9 @@
     },
     {
       "path": "contracts/starfish/fv/halmos/TacitBlocksV2HalmosC.t.sol",
-      "commit": "f441195e1875c78629e03053b637c89a4e2576fd",
-      "git_blob": "965a339d3a25764f0e03ef8c77d36fd572073f7f",
-      "sha256": "ccc45b3d8c61c58a574e53fb3dfdcf4bf82a504b048889e7c62b47e2653807a1"
+      "commit": "85d54a8471b9f87436c54aa496acd5401fc4e946",
+      "git_blob": "d1d1dc6c427d086a5bde99cbce4984572ae35670",
+      "sha256": "5aba5d9dfdee30fc0f2cc860509a943f98b45b46565f150d03a9dee0f5d1f98d"
     },
     {
       "path": "contracts/starfish/src/TacitV2Hasher.sol",

@@ -1,5 +1,5 @@
 {
-  "tacit_base": "4fbab07f3c888ea704e40b52a5b50f1b138a0cb8",
+  "tacit_base": "85d54a8471b9f87436c54aa496acd5401fc4e946",
   "plonky3_revision": "0d803737b681774186cd283b1fd2d8e493655c82",
   "status": "PASS_SOURCE_REPORT_ARITHMETIC",
   "claim_level": "L0 exact arithmetic; L1 source probe; protocol soundness remains conditional",

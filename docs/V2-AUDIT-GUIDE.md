@@ -503,8 +503,8 @@ Start with [`fv/OVERVIEW.md`](../contracts/starfish/fv/OVERVIEW.md): what has be
 words. In short: kernel-checked Lean theorems about models of the block program and the contract, with their limits in
 [`fv/lean/LIMITATIONS.md`](../contracts/starfish/fv/lean/LIMITATIONS.md) and their premises in
 [`fv/lean/AXIOMS.md`](../contracts/starfish/fv/lean/AXIOMS.md), symbolic checks, adversarial fuzzing and contract mutation testing. The
-counts, and the source each result was measured on, are in the overview. These results are for the contract as of 8 to 10 December
-2026 (the Lean proofs: commit `8e8dfab21`); the beta contract of 16 December changed after them and is not covered by them. The Lean
+counts, and the source each result was measured on, are in the overview. These results are for the beta contract deployed on 16 December
+2026, at the commits pinned in [`fv/lean/source-lock.json`](../contracts/starfish/fv/lean/source-lock.json). The Lean
 models are transcribed from the code and checked against it by differential tests, not by a refinement proof, so a mismatch between a
 model and the code is a finding worth reporting.
 
