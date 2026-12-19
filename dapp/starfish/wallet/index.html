@@ -44,6 +44,12 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 #move[hidden] { display: none; }
 #move h2 { margin: 0; font: 400 26px/1.05 var(--serif); }
 #move .sfm { margin: 0; }
+#earlier-boxes { padding: 16px; font-size: 12px; }
+#earlier-boxes summary { cursor: pointer; font-size: 14px; }
+#earlier-boxes ul { list-style: none; padding: 0; }
+#earlier-boxes li { white-space: pre-line; overflow-wrap: anywhere; padding: 10px 0; border-top: 1px solid var(--hair); }
+#earlier-boxes button { margin: 4px 0; }
+#earlier-boxes button[hidden] { display: none; }
 </style>
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -51,7 +57,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <!-- the page's whole module graph, fetched at once from the first bytes rather than one import at a time -->
 <!-- preload-roots: /starfish/wallet/page.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/starfish/wallet/page.js?cb=ea660eae">
+<link rel="modulepreload" href="/starfish/wallet/page.js?cb=b5a3671a">
 <link rel="modulepreload" href="/starfish/wallet/remember.js?cb=fcfa700d">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/evm-wallet.js?cb=cd64dca0">
@@ -64,10 +70,11 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/starfish-v2.js?cb=b7e87f98">
-<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=b89252c2">
+<link rel="modulepreload" href="/starfish/wallet/starfish-v2-wallet.js?cb=a6493edf">
 <link rel="modulepreload" href="/starfish/wallet/tacit_wallet_v2.js">
 <link rel="modulepreload" href="/starfish/wallet/activity.js?cb=15a53344">
 <link rel="modulepreload" href="/starfish/wallet/scan-cache.js?cb=996e4c06">
+<link rel="modulepreload" href="/starfish/wallet/earlier-boxes.js?cb=a064fd25">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
 <!-- preload:end -->
 </head>
@@ -82,6 +89,16 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 <p id="note" role="status"></p>
 <div class="pane bare"><div id="acct"></div></div>
 <section class="pane" id="move" hidden><h2>TAC (from v1)</h2><div id="move-flow"></div></section>
-<script type="module" src="/starfish/wallet/page.js?cb=ea660eae"></script>
+<details class="pane" id="earlier-boxes" hidden>
+  <summary>Find earlier TAC boxes · <span data-network></span></summary>
+  <p>After restoring your wallet, check earlier deposit addresses on this network. ETH, DAI and wstETH share the same numbering, so a TAC box may appear later. For V1 Moves, use the separate Move panel on beta.</p>
+  <p>Each check reads five addresses through the private route. The RPC provider may link them. Results can change between reads. No funds move and your current address stays the same. These addresses are for reference only. Do not send funds to them.</p>
+  <ul></ul>
+  <div role="status"></div>
+  <button type="button" class="pill" data-clear hidden>Clear results</button>
+  <button type="button" class="pill" data-retry hidden>Retry last five</button>
+  <button type="button" class="pill" data-next>Check TAC boxes 0–4</button>
+</details>
+<script type="module" src="/starfish/wallet/page.js?cb=b5a3671a"></script>
 </body>
 </html>

@@ -6,7 +6,8 @@ import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=b7e87f98';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=b89252c2';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=a6493edf';
+import { mountEarlierBoxes } from '/starfish/wallet/earlier-boxes.js?cb=a064fd25';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 
 const $ = (id) => document.getElementById(id);
@@ -90,11 +91,15 @@ const ui = createV2Ui({
   resign: async (o) => { await open(o); paint(); },
   canResign: () => !!S.address,
 });
+// Never fall back to a public RPC with a group of this wallet's box addresses.
+const setBoxWallet = mountEarlierBoxes($('earlier-boxes'),
+  jsonRpc(URLS, walletRpcFetch(1, { sensitive: () => true })), V2_ALPHA ? 'alpha' : 'beta');
 let moveMod = null;
 function paint() {
   $('who').textContent = S.address ? `${S.address.slice(0, 6)}…${S.address.slice(-4)}` : '';
   $('connect').textContent = S.key?.v2Root ? 'Disconnect' : S.address ? 'Sign to open' : 'Connect';
   ui.render({ root: $('card'), accountRoot: $('acct') });
+  setBoxWallet(S.key?.v2Root ? () => globalThis.__tacitV2Wallet.openedForRoot(S.key.v2Root) : null);
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
     (moveMod ||= import('/starfish/wallet/move.js?cb=818f2308')).then((m) => m.mountMove($('move-flow'), {
@@ -110,13 +115,14 @@ if (V2_ALPHA) {
 $('connect').addEventListener('click', () => {
   if (!S.key?.v2Root) return connect();
   if (!confirm('Disconnect this wallet from Starfish on this device?')) return;
+  setBoxWallet(null);
   forget();
   location.reload();
 });
 window.addEventListener('tacit:evm-accounts', (e) => {
   const a = e.detail?.accounts?.[0];
   if (a && String(a).toLowerCase() === S.address) return;
-  if (S.key) { forget(); location.reload(); }
+  if (S.key) { setBoxWallet(null); forget(); location.reload(); }
 });
 paint();
 recall(async () => evm).then((got) => {
