@@ -1,0 +1,209 @@
+// The second points service (`tacit-points-s2` in worker-relay/render.yaml): what its block holds and what it must never hold, the settings generated into it from a list of
+// tacit-points' live settings (tools/points-s2-env-from-settings.mjs), the day-keyed rules read by the service's own parsers on the program's first day, and the rule a bonus
+// campaign starts by (the later of the day it first ran and its schedule's first entry), checked on the real campaign code with a clock of the test's own.
+//   node worker-relay/tests/points-s2-blueprint.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readBlueprint, blueprintEnv, serviceRange, spliceRegion, readRegion } from '../../tools/points-s2-lib.mjs';
+import { parseSettings, generate, SERVICE, REGION } from '../../tools/points-s2-env-from-settings.mjs';
+import { loadConfig, schedulesOf, resolveAll, pocketRows } from '../../tools/points-s2-terms-check.mjs';
+import { openStore } from '../src/lib/points-store.js';
+import { parseLpSchedule, WAD } from '../src/lib/points-lp.js';
+import { createMine } from '../src/lib/points-mine-service.js';
+
+const text = readBlueprint();
+const S2 = blueprintEnv(text, 'tacit-points-s2'), S1 = blueprintEnv(text, 'tacit-points');
+const block = (() => { const [a, b] = serviceRange(text, 'tacit-points-s2'); return text.slice(a, b); })();
+const src = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const FIRST_DAY = 20809;
+
+test('the block is its own service: its own disk and database, no shared secrets group, every name once', () => {
+  assert.ok(/^ {4}disk:\n {6}name: points-s2-db\n {6}mountPath: \/var\/lib\/tacit-points-s2\n {6}sizeGB: 1$/m.test(block));
+  assert.equal(S2.env.POINTS_DB_PATH, '/var/lib/tacit-points-s2/points.db');
+  assert.notEqual(S2.env.POINTS_DB_PATH, S1.env.POINTS_DB_PATH ?? '/var/lib/tacit-points/points.db');
+  assert.ok(!/^\s*- fromGroup:/m.test(block), 'a group of the relay\'s secrets is not mounted on a public service');
+  assert.ok(/autoDeploy: false/.test(block) && /plan: starter/.test(block) && /dockerCommand: node src\/points-indexer\.js/.test(block));
+  assert.equal(new Set(S2.keys).size, S2.keys.length, 'a name is declared twice');
+});
+
+test('no secret has a value in the blueprint, and none of tacit-points\' own corrections is copied', () => {
+  const secretLike = /(KEY|SECRET)$|^RPC_URL|_RPC_|^POINTS_(STARFISH_ETHERSCAN_KEY|TASKS_ADMIN_SECRET)$/;
+  const withValue = Object.keys(S2.env).filter((k) => secretLike.test(k));
+  assert.deepEqual(withValue, [], `these have a value: ${withValue}`);
+  for (const k of ['RPC_URL', 'BASE_RPC_URL', 'ROBINHOOD_RPC_URL', 'RPC_URLS_FALLBACK', 'HOLDING_RPC_1', 'HOLDING_RPC_8453', 'POINTS_ROOT_SETTER_KEY', 'POINTS_STARFISH_ETHERSCAN_KEY', 'POINTS_TASKS_ADMIN_SECRET']) {
+    assert.ok(S2.dashboard.includes(k), `${k} is declared sync: false`);
+  }
+  for (const k of ['POINTS_LEDGER_ADJUSTMENTS', 'POINTS_VOID_TXS', 'POINTS_TETHBTC_BACK']) assert.ok(!S2.keys.includes(k), `${k} belongs to tacit-points' own days and is not carried`);
+  assert.ok(!/0x[0-9a-fA-F]{64}\b/.test(block), 'no 32-byte 0x value (a key) in the block');
+});
+
+test('every bonus pocket\'s size, end and schedule is left to the dashboard: tacit-points\' sizes are never carried', () => {
+  const own = /^POINTS_(MINE|CEREMONY|TETHBTC|TETHBTC_LP|TOKPOOL|LP)_(POCKET_WEI|END_SEC|SCHEDULE)$/;
+  const names = S2.keys.filter((k) => own.test(k));
+  assert.ok(names.length >= 16, `the pocket settings are all declared (${names.length})`);
+  for (const k of names) assert.ok(S2.dashboard.includes(k) && !(k in S2.env), `${k} is sync: false`);
+  // every TODO(z) marks a setting that has no value here
+  const lines = block.split('\n');
+  lines.forEach((l, i) => {
+    if (!/TODO\(z\)/.test(l)) return;
+    const next = lines.slice(i + 1).find((x) => /^ {6}- key: /.test(x));
+    const name = /key: (\w+)/.exec(next)[1];
+    assert.ok(S2.dashboard.includes(name), `TODO(z) is followed by ${name}, which has a value`);
+  });
+});
+
+test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot of 100,000 TAC, the second distributor', () => {
+  assert.equal(S2.env.POINTS_PROGRAM_START_SEC, '1797897600');
+  assert.equal(Number(S2.env.POINTS_PROGRAM_START_SEC) % 86400, 0);
+  assert.equal(Number(S2.env.POINTS_PROGRAM_START_SEC) / 86400, FIRST_DAY);
+  assert.equal(S2.env.POINTS_PROGRAM_DAYS, '90');
+  assert.equal(S2.env.POINTS_PROGRAM_TOTAL_WEI, String(100_000n * WAD));
+  assert.equal(S2.env.POINTS_DISTRIBUTOR_ADDR, '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0');
+  assert.notEqual(S1.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase(), S2.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase());
+  assert.ok(S2.dashboard.includes('POINTS_START_BLOCK'), 'the start block is the deployer\'s to set');
+});
+
+test('what the blueprint gives tacit-points is given here unless it must differ, and what tacit-points leaves to the dashboard is left to it here too', () => {
+  const mustDiffer = new Set(['POINTS_DB_PATH', 'POINTS_PROGRAM_START_SEC', 'POINTS_DISTRIBUTOR_ADDR', 'POINTS_START_BLOCK']);
+  for (const [k, v] of Object.entries(S1.env)) {
+    if (mustDiffer.has(k)) { assert.notEqual(S2.env[k], v, `${k} must differ`); continue; }
+    assert.equal(S2.env[k], v, `${k} is the same as tacit-points'`);
+  }
+  for (const k of S1.dashboard) assert.ok(S2.keys.includes(k), `${k} (dashboard only on tacit-points) is declared here too`);
+});
+
+test('the generated region sits between its markers and holds no name the block writes elsewhere', () => {
+  const body = readRegion(text, SERVICE, REGION);
+  assert.ok(body && body.length > 500, 'the region is filled');
+  const mine = [...body.matchAll(/^ {6}- key: (\w+)/gm)].map((m) => m[1]);
+  const outside = blueprintEnv(spliceRegion(text, SERVICE, REGION, ''), SERVICE).keys;
+  assert.deepEqual(mine.filter((k) => outside.includes(k)), []);
+  assert.equal(new Set(mine).size, mine.length);
+  const i = block.indexOf('# >>> pocket table'), j = block.indexOf('# >>> generated settings');
+  assert.ok(i > 0 && j > i, 'the pocket table comes before the settings that refer to it');
+});
+
+// ── the generator, on a list of its own ──
+const LIST = `# list
+## A. Scoring settings
+- \`POINTS_BUDGETS\` = \`20747:stay=holding@0.25/0.02;20750:stay=holding@0.25/0.03,loop=wrap@0.6!/0.03 ...[500 chars total]\`
+- \`POINTS_ADDRESS_DAY_CAPS\` = \`20741:off;20796:wrap=2\`
+- \`POINTS_EXCLUDE_ADDRESSES\` = \`20785:0x9cbd4bfa7dbd659bd4c442a951e4ff749642d1f1\`
+- \`POINTS_STARFISH_PARAMS\` = \`{"minEth":0.001,"bonusScale":4}\`
+- \`EVM_POOL_POINTS_START_BLOCK_1\` = \`26069692\`
+- \`TAC_BOOST_START_BLOCK\` = \`26061220\`
+- \`POINTS_TOKPOOL_POOLS\` = \`0x6C0be904750Fe1b50cd7207cc94731642d99e908/0xe77D82b9A7B686ADc5F31F4cb83286981AC55FE4=usd\`
+- \`POINTS_TOKPOOL_FROM_BLOCK\` = \`26264000\`
+- \`SOME_NEW_SETTING\` = \`7\`
+## B. Program settings
+- \`POINTS_PROGRAM_START_SEC\` = \`1790121600\`
+- \`POINTS_MINE_POCKET_WEI\` = \`14200000000000000000000\`
+- \`POINTS_MINE_FEED\` = \`url host: api.tacit.finance\`
+## C. Season 1 only
+- \`POINTS_LEDGER_ADJUSTMENTS\`: 4194 characters; season 1 only
+- \`POINTS_VOID_TXS\`: 20032 characters; season 1 only
+## D. Secrets
+- \`RPC_URL\`: set live (value not read)
+- \`POINTS_ROOT_SETTER_KEY\`: set live (value not read)
+## E. Other
+\`POINTS_START_BLOCK\`, \`POOL_ADDR\`
+`;
+test('generator: a value cut short is never written, secrets and the exclusion list have no value, the corrections are never copied', () => {
+  const out = generate(parseSettings(LIST), { views: { mine: { feed: ['https://a.example/credits', 'https://b.example/credits'] } } });
+  const env = (() => { const t = spliceRegion(text, SERVICE, REGION, out); return blueprintEnv(t, SERVICE); })();
+  assert.ok(env.dashboard.includes('POINTS_BUDGETS') && !('POINTS_BUDGETS' in env.env), 'the cut-off POINTS_BUDGETS is not written as a value');
+  assert.ok(/TODO\(z\): copy tacit-points' value \(500 characters; only the first \d+ were available/.test(out));
+  assert.ok(!out.includes('stay=holding@0.25/0.02'), 'no part of the cut-off value appears');
+  assert.equal(env.env.POINTS_ADDRESS_DAY_CAPS, '20741:off;20796:wrap=2');
+  assert.equal(env.env.POINTS_STARFISH_PARAMS, '{"minEth":0.001,"bonusScale":4}', 'JSON survives the quoting');
+  for (const k of ['POINTS_EXCLUDE_ADDRESSES', 'RPC_URL', 'POINTS_ROOT_SETTER_KEY', 'EVM_POOL_POINTS_START_BLOCK_1', 'POINTS_TOKPOOL_FROM_BLOCK']) assert.ok(env.dashboard.includes(k) && !(k in env.env), `${k} is left to the dashboard`);
+  assert.ok(!out.includes('0x9cbd4bfa'), 'the exclusion list is not copied');
+  assert.equal(env.env.TAC_BOOST_START_BLOCK, '26061220', 'the TAC boost start block stays tacit-points\'');
+  assert.equal(env.env.POINTS_MINE_FEED, 'https://a.example/credits,https://b.example/credits', 'the feeds come from the public view');
+  assert.ok(env.dashboard.includes('POINTS_MINE_POCKET_WEI') && !('POINTS_MINE_POCKET_WEI' in env.env), 'a pocket size is never carried, whatever the list says');
+  assert.ok(!/POINTS_PROGRAM_START_SEC|POINTS_LEDGER_ADJUSTMENTS|POINTS_VOID_TXS/.test(out), 'program settings and corrections are not this tool\'s');
+  assert.equal(env.env.SOME_NEW_SETTING, '7', 'a setting nobody planned for is written, not dropped');
+  assert.equal(generate(parseSettings(LIST), { views: {} }).includes('TODO(z): copy tacit-points\' POINTS_MINE_FEED'), true, 'without the public view the feed is left to the dashboard');
+});
+test('generator: a second list with the whole value completes a cut-off one, and the same input writes the same text', () => {
+  const full = parseSettings('## A. x\n- `POINTS_BUDGETS` = `20747:stay=holding@0.25/0.02`\n').A;
+  const out = generate(parseSettings(LIST), { extra: full });
+  assert.ok(/- key: POINTS_BUDGETS\n {8}value: "20747:stay=holding@0\.25\/0\.02"/.test(out));
+  assert.equal(generate(parseSettings(LIST)), generate(parseSettings(LIST)));
+});
+
+// ── the day-keyed rules, on the program's first day ──
+test('the blueprint\'s own day-keyed rules, read by the service\'s parsers: what is in force on day 20809 is what was in force on 20808, and none is keyed from 20809', async () => {
+  const { CFG } = await loadConfig({ ...S2.env });
+  const warnings = [];
+  const rows = resolveAll(await schedulesOf(CFG, (m) => warnings.push(m)), [20808, 20809, 20810]).filter((r) => r.set);
+  assert.deepEqual(warnings, []);
+  assert.ok(rows.length >= 7, `the rules that are set (${rows.map((r) => r.name)})`);
+  for (const r of rows) {
+    assert.equal(r.at[20809].value, r.at[20808].value, `${r.name}: the same on 20809 as on 20808`);
+    assert.deepEqual(r.keyedFromFirstDay, [], `${r.name}: no entry keyed from 20809`);
+  }
+});
+test('the same on a full list of tacit-points\' rules (budgets and exclusions included): a rule keyed from 20809 or later is found', async () => {
+  const env = { ...S2.env, POINTS_BUDGETS: '20747:stay=holding+cbtchold@0.25/0.02;20781:stay=holding+cbtchold@0.25/0.03,loop=wrap+evmpooldeposit@0.3!/0.03', POINTS_EXCLUDE_ADDRESSES: '20785:0x9cbd4bfa7dbd659bd4c442a951e4ff749642d1f1' };
+  const read = async (e) => resolveAll(await schedulesOf((await loadConfig(e)).CFG), [20808, 20809, 20810]).filter((r) => r.set);
+  const rows = await read(env);
+  for (const n of ['POINTS_BUDGETS', 'POINTS_EXCLUDE_ADDRESSES']) { const r = rows.find((x) => x.name === n); assert.ok(r && r.sameAsLastDay && !r.keyedFromFirstDay.length, n); }
+  assert.deepEqual(rows.find((x) => x.name === 'POINTS_BUDGETS').at[20809].entry, 20781, 'the last entry that has started is in force');
+  // a rule that starts on the first day, or a day later, is not the same on 20809 and is reported as keyed from it
+  const later = await read({ ...env, POINTS_ADDRESS_DAY_CAPS: '20741:off;20796:wrap=2;20809:wrap=9', POINTS_SWAP_FEE_WEIGHT: '20787:500;20810:off' });
+  const caps = later.find((r) => r.name === 'POINTS_ADDRESS_DAY_CAPS'), fee = later.find((r) => r.name === 'POINTS_SWAP_FEE_WEIGHT');
+  assert.equal(caps.sameAsLastDay, false); assert.deepEqual(caps.keyedFromFirstDay, [20809]);
+  assert.equal(fee.sameAsLastDay, true, 'a change from 20810 does not touch 20809'); assert.deepEqual(fee.keyedFromFirstDay, [20810]);
+});
+
+// ── the bonus campaigns' first day ──
+test('a bonus campaign pays from the later of the day it first ran and its schedule\'s first entry: tacit-points\' schedule would pay days before the program, a re-keyed one does not', async () => {
+  const DAY = 86400, t = (day, h = 0, m = 0) => day * DAY + h * 3600 + m * 60;
+  const run = async (scheduleText) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pocket-start-')), store = openStore(join(dir, 'p.db'));
+    const clock = { now: t(20807, 12) }, asked = [], said = [];
+    const miners = { 20807: '0x' + '07'.repeat(20), 20808: '0x' + '08'.repeat(20), 20809: '0x' + '09'.repeat(20), 20810: '0x' + 'aa'.repeat(20) };
+    const mine = createMine({
+      store, nowSec: () => clock.now, graceSecs: 1800, log: (m) => said.push(m),
+      cfg: { schedule: parseLpSchedule(scheduleText), feedUrl: ['https://feed.example/credits'], pocketWei: 5_000n * WAD, endSec: 1805673600 },
+      fetchJson: async (url) => { const day = Number(/day=(\d+)/.exec(url)[1]); asked.push(day); return { day, over: true, miners: [{ miner: miners[day], proofs: 1, points: 100 }] }; },
+      fundingInputs: async () => ({ heldWei: 10n ** 30n, claimedWei: 0n, nextDay: 20809 }), budgetFor: () => 1111n * WAD,
+    });
+    await mine.cycle();                                    // deployed on day 20807, before the program
+    clock.now = t(20810, 0, 40);                           // the first root is due after day 20809 settles
+    await mine.cycle();
+    const paid = store.db.prepare("SELECT address FROM reward_adjustments WHERE id LIKE 'pm:%'").all().map((r) => r.address).sort();
+    return { asked, paid, miners, record: [20807, 20808, 20809, 20810].filter((d) => mine.dayRecord(d)) };
+  };
+  const s1Keyed = await run('20751:daily=400,cap=0.004;20781:daily=400,cap=0.004');
+  assert.deepEqual(s1Keyed.record, [20807, 20808, 20809], 'tacit-points\' schedule pays the days before the program too');
+  assert.deepEqual(s1Keyed.paid, [20807, 20808, 20809].map((d) => s1Keyed.miners[d]).sort());
+  const reKeyed = await run('20809:daily=400,cap=0.004');
+  assert.deepEqual(reKeyed.record, [20809], 'a schedule that starts on day 20809 pays only from it');
+  assert.deepEqual(reKeyed.asked, [20809], 'and the feed is not even asked about the days before');
+  assert.deepEqual(reKeyed.paid, [reKeyed.miners[20809]]);
+});
+test('the terms check names every tacit-points pocket schedule that would pay before the program or nothing at all', async () => {
+  const rows = await pocketRows({
+    POINTS_MINE_SCHEDULE: '20751:daily=50,cap=0.01;20781:daily=400,cap=0.004', POINTS_TOKPOOL_SCHEDULE: '20754:daily=60,cap=0.006;20808:off', POINTS_TETHBTC_SCHEDULE: '20789:daily=50,cap=0.01;20815:off',
+    POINTS_RE_KEYED: '20809:daily=400,cap=0.004',
+  }, [20808, 20809, 20810], 20807);
+  const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+  assert.deepEqual(by.POINTS_MINE_SCHEDULE.at, { 20808: 'daily=400,cap=0.004', 20809: 'daily=400,cap=0.004', 20810: 'daily=400,cap=0.004' });
+  assert.deepEqual(by.POINTS_TOKPOOL_SCHEDULE.at, { 20808: 'off', 20809: 'off', 20810: 'off' });
+  assert.equal(by.POINTS_TETHBTC_SCHEDULE.at[20810], 'daily=50,cap=0.01');
+  assert.equal(by.POINTS_MINE_SCHEDULE.firstPaidDay, 20807);
+  assert.equal(by.POINTS_RE_KEYED.firstPaidDay, 20809);
+});
+test('every bonus campaign the indexer wires starts by that rule', () => {
+  const idx = src('../src/points-indexer.js');
+  for (const f of ['points-mine-service.js', 'points-lp-service.js', 'points-tokpool-service.js']) {
+    assert.ok(/Math\.max\([^;]*cfg\.schedule\[0\]\.fromDay\)/.test(src(`../src/lib/${f}`)), `${f}: starts at the later of the day it first ran and its first schedule entry`);
+  }
+  // ceremony, tETH held on Bitcoin and tETH in the Bitcoin pool are createMine campaigns too
+  assert.ok((idx.match(/createMine\(/g) || []).length >= 3);
+});
