@@ -328,14 +328,17 @@ async function main() {
             await sleep(100);
           }
         },
-        // polls a read until `ok(answer)` holds
-        until: async (path, ok, ms = 180_000) => {
+        // polls a read until `ok(answer)` holds; with `soft`, a check that never holds returns the last answer, so the checks that follow say what was different
+        until: async (path, ok, ms = 180_000, { soft = false } = {}) => {
           const t0 = Date.now();
           for (;;) {
             const a = await svc.get(path).catch(() => ({}));
             if (ok(a)) return a;
             if (child.exitCode !== null) throw new Error(`${label} exited (${child.exitCode}) while waiting for ${path}:\n${svc.lines.slice(-12).join('\n')}`);
-            if (Date.now() - t0 > ms) throw new Error(`${label}: ${path} never satisfied the check within ${ms / 1000}s: ${JSON.stringify(a).slice(0, 400)}\nlast lines:\n${svc.lines.slice(-8).join('\n')}`);
+            if (Date.now() - t0 > ms) {
+              if (soft) { note(`${label}: ${path} did not reach what was expected within ${ms / 1000}s`); return a; }
+              throw new Error(`${label}: ${path} never satisfied the check within ${ms / 1000}s: ${JSON.stringify(a).slice(0, 400)}\nlast lines:\n${svc.lines.slice(-8).join('\n')}`);
+            }
             await sleep(500);
           }
         },
@@ -402,10 +405,11 @@ async function main() {
       check(who(A) && who(B) && who(C) && !who(BOT), '/starfish (the ledger\'s own read route, in the child) lists the three depositors and not the excluded one', sfv.accounts.map((a) => `${a.address.slice(0, 8)}…`).join(' '));
 
       // the credits
-      const sf = await svc.until('/sfbucket', (r) => r.enabled && r.lastPaidDay >= D0 + 1, 240_000);
+      const sf = await svc.until('/sfbucket', (r) => r.enabled && r.lastPaidDay >= D0 + 1, 120_000, { soft: true });
       check(sf.lastPaidDay >= D0 + 1, 'the bucket has paid through D0+1 (the days after are off), on the service\'s own clock', `lastPaidDay ${sf.lastPaidDay} = D0+${sf.lastPaidDay - D0}`);
-      const rw = await svc.until('/rewards', (r) => BigInt(r.totalLedgerWei) === expectedTotal + SEED_A);
-      check(same(sfAdjustments(rw), expectedAdjustments), `/rewards lists exactly the credits worked out here: ${expectedAdjustments.length} credits, id sf:day:<day>:<address>, each to the wei`, expectedAdjustments.map(([id, , w]) => `${id.slice(3, 11)}${id.slice(-4)}=${V.formatUnits(w, 18)}`).join(' '));
+      const rw = await svc.until('/rewards', (r) => BigInt(r.totalLedgerWei) === expectedTotal + SEED_A, 60_000, { soft: true });
+      const brief = (list) => list.map(([id, , w]) => `${id.slice(0, 12)}…${id.slice(-4)}=${V.formatUnits(w, 18)}`).join(' ');
+      check(same(sfAdjustments(rw), expectedAdjustments), `/rewards lists exactly the credits worked out here: ${expectedAdjustments.length} credits, id sf:day:<day>:<address>, each to the wei`, same(sfAdjustments(rw), expectedAdjustments) ? brief(expectedAdjustments) : `expected ${brief(expectedAdjustments)}; got ${brief(sfAdjustments(rw))}`);
       check(!sfAdjustments(rw).some(([id]) => id.includes(BOT)) && !sfAdjustments(rw).some(([id]) => id.startsWith(`sf:day:${D0 - 1}:`) || id.startsWith(`sf:day:${D0 - 2}:`)), 'nothing for the excluded address, and nothing for a day before the season although the schedule starts two days earlier');
       check(BigInt(rw.totalLedgerWei) === expectedTotal + SEED_A, 'the ledger\'s total is the credits and the seeded 7 TAC, and nothing else (the daily pot has no wraps on the fork)', tac(BigInt(rw.totalLedgerWei)));
       for (const day of PAID_DAYS) {
@@ -484,16 +488,17 @@ async function main() {
       await fundDistributor(1500n * TAC);
       let svc = await startService('unfunded', dir);
       await svc.waitFor(/Starfish bucket on: pocket 20000 TAC/, 60_000);
-      const hold = await svc.waitFor(/Starfish bucket credits wait: (funding|funding unread)/, 120_000);
+      const hold = await svc.waitFor(/Starfish bucket credits wait: (funding|funding unread)|Starfish bucket day \d+:/, 90_000).catch(() => '');
+      await sleep(2000);
       const rw = await svc.get('/rewards');
-      check(sfAdjustments(rw).length === 0 && BigInt(rw.totalLedgerWei) === SEED_A, 'with 1,500 TAC in the distributor (less than two days of the daily pot) the bucket credits nothing', hold.replace(/^\[points [^\]]+\] /, '').slice(0, 120));
+      check(/credits wait: funding/.test(hold) && sfAdjustments(rw).length === 0 && BigInt(rw.totalLedgerWei) === SEED_A, 'with 1,500 TAC in the distributor (less than two days of the daily pot) the bucket credits nothing and says it waits for funding', hold.replace(/^\[points [^\]]+\] /, '').slice(0, 120) || `no wait line; ${sfAdjustments(rw).length} credit(s)`);
       check(rw.funding && rw.funding.daysCovered < 2, '/rewards funding says fewer than two days are covered', `daysCovered ${rw.funding?.daysCovered}, verdict ${rw.funding?.verdict}`);
       const sf0 = await svc.get('/sfbucket');
       check(sf0.lastPaidDay === null && sf0.pocket.creditedWei === '0', '/sfbucket: no day paid, nothing credited');
       await fundDistributor(1500n * TAC);
       note(`topped up to ${tac(await tacOf(S2))}`);
-      const sf1 = await svc.until('/sfbucket', (r) => r.lastPaidDay >= D0 + 1, 240_000);
-      const rw1 = await svc.until('/rewards', (r) => BigInt(r.totalLedgerWei) === expectedTotal + SEED_A);
+      const sf1 = await svc.until('/sfbucket', (r) => r.lastPaidDay >= D0 + 1, 150_000, { soft: true });
+      const rw1 = await svc.until('/rewards', (r) => BigInt(r.totalLedgerWei) === expectedTotal + SEED_A, 60_000, { soft: true });
       check(same(sfAdjustments(rw1), expectedAdjustments), 'topped up, the same days are paid in full: the same credits as with the first funding, to the wei', `lastPaidDay D0+${sf1.lastPaidDay - D0}`);
       const wantTree = treeOf(withSeed);
       const st = await (async () => { for (let i = 0; i < 240; i++) { const s = await state(S2); if (s.root === wantTree.root) return s; await sleep(500); } return state(S2); })();
