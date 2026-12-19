@@ -16,8 +16,8 @@ Wording used throughout: "hides the witness in the model M" means exactly "the l
 field elements, in the model M, is equal to the law of a simulator that is given public data only".
 
 Contents: 1 What is proved | 2 The statements in detail | 3 The model M | 4 Status tables (spend,
-wrap) | 5 How the Lean model is tied to the Rust code | 6 NOT COVERED | 7 Negative controls |
-8 Build and check | 9 Files | 10 How to try to break it
+wrap, can the hypotheses be met) | 5 How the Lean model is tied to the Rust code | 6 NOT COVERED |
+7 Negative controls | 8 Build and check | 9 Files | 10 How to try to break it
 
 ---
 
@@ -60,10 +60,20 @@ matrix, one seed too few, a cyclic dependence between groups) the published valu
 witness. So each counting hypothesis is necessary (dropping it makes the statement false), and the
 instantiation lemmas of `Budget.lean` show that the counting hypotheses hold at the real parameters.
 
+Conversely, the hypotheses can be met, so the theorems are not empty (section 4.3). `Satisfiable.lean`
+builds, at the real sizes and for every finite field that is large enough, one complete set of data that
+satisfies every side condition of the spend theorem at once (distinct nodes, good out-of-domain points,
+nonzero vanishing values that are genuine values of the vanishing polynomials, a balancing constant, and a
+last quotient chunk that makes the quotient identity true for any circuit function), and
+`SatisfiableWrap.lean` does the same, one by one, for the side conditions of the wrap families. This does
+**not** show that the real proofs meet those side conditions; what is not proved is listed in section 4.3
+and section 6, item 16.
+
 ### Headline theorems
 
-All are in `namespace TacitPrivacy` (the families of `Wrap.lean` in `TacitPrivacy.Wrap`). `AXIOMS.md`
-lists the axioms of each of them: only `propext`, `Classical.choice`, `Quot.sound`.
+All are in `namespace TacitPrivacy` (the families of `Wrap.lean` and the wrap lemmas of
+`SatisfiableWrap.lean` in `TacitPrivacy.Wrap`). `AXIOMS.md` lists the axioms of each of them: only
+`propext`, `Classical.choice`, `Quot.sound`.
 
 | Theorem | File | In words (always: in the model M) |
 |---|---|---|
@@ -89,6 +99,10 @@ lists the axioms of each of them: only `propext`, `Classical.choice`, `Quot.soun
 | `stage_without_L_leaks` | `JointRank.lean` | Control: with the whole lower block row zero (`L = 0` and no `ε` terms) the stage map is not onto and two offsets give different laws. |
 | `column_rank_deficient_leaks`, `column_extra_opening_leaks`, `zero_challenge_leaks`, `layer_zero_leaks`, `too_few_seeds_leaks`, `ordering_condition_needed` | `Wrap.lean` | Negative controls for the wrap (section 7). |
 | `exists_offsets_distinguishable`, `not_surjective_of_over_budget`, `over_budget_distinguishable` | `NegativeControls.lean` | Negative controls for the spend side: a non-onto reveal map gives two witnesses with different laws; more revealed points than mask coefficients is never onto. |
+| `exists_last_chunk`, `hAIR_satisfiable` | `Satisfiable.lean` | The quotient identity `hAIR` can be met: for every circuit function, trace witness, balancing constants with a nonzero last entry, and first seven quotient chunks (which may depend on all earlier randomness), a last chunk exists that makes it true. |
+| `aeval_surjective_of_not_mem_range`, `exists_avoiding`, `exists_goodPts` | `Satisfiable.lean` | `GoodPts` can be met: in an extension of prime degree every element outside the base field generates it, and `m` good out-of-domain points, also avoiding any given finite set `B`, exist as soon as the extension field has at least `\|F\| + [E:F] * m + \|B\|` elements. |
+| `cosetVanish_ne_zero`, `exists_nodes`, `spend_hypotheses_satisfiable` | `Satisfiable.lean` | All side conditions of `spend_opening_layer_hides_real` hold at once at the real sizes, for every finite field with at least `32 + 8 * 128 = 1056` elements and every degree-5 extension: 64 distinct trace nodes and 32 distinct quotient nodes, good out-of-domain points, the genuine nonzero values of `X^128 - 1` and `(X/s)^128 - 1` at them, a balancing constant, and a quotient identity that can be met. An `example` in the file feeds these data into `spend_opening_layer_hides_real`. |
+| `column_weight_matrix_exists`, `skip_scale_ne_zero`, `scale_bad_challenges_le_one`, `skip_message_uniform_of_challenge`, `layer_Z_ne_zero_iff`, `layer_bad_challenges_le_two`, `exists_layer_challenge`, `gkr_layer_uniform_of_challenge`, `exists_injective_points`, `exists_good_stage_challenge`, `exists_good_stage_challenges` | `SatisfiableWrap.lean` | The side conditions of the wrap theorems can be met: a full-rank 10 x 10 matrix exists (existence only); the skip scale `rho * 2^k` vanishes for at most one `rho` (when `2 != 0` in the field) and `Z = r (1 - r)` for at most two values of `r`; distinct opened points exist when the domain is large enough; a WHIR stage with invertible `A` and `L` has a good challenge as soon as the field has more than `2k` elements. |
 
 ## 2. The statements in detail
 
@@ -216,7 +230,7 @@ argument or code reading, no machine check. **Not covered** = nothing here.
 | # | Family (what is published) | Cells vs revealed | Status | Lean / side conditions |
 |---|---|---|---|---|
 | W1 | Column openings at the two out-of-domain points | 10 random-row cells for 10 base coordinates (margin 0) | **Lean** given the rank condition; **Tested** at small size | `column_opening_uniform`; the 10 x 10 weight matrix has full rank (checked by the code, `zk.rs:242`, enforced per chip). Controls: `column_rank_deficient_leaks`, `column_extra_opening_leaks` |
-| W2 | Zerocheck skip message | 60 mask coefficients for 60 free ones | **Lean** given a nonzero scale | `skip_message_uniform`; the code adds `ρ * 2^(hi variables)` times the mask coefficient and the verifier refuses `ρ = 0` |
+| W2 | Zerocheck skip message | 60 mask coefficients for 60 free ones | **Lean** given a nonzero scale | `skip_message_uniform`; the code adds `ρ * 2^(hi variables)` times the mask coefficient and the verifier refuses `ρ = 0`. That the scale is then nonzero also needs `2 ≠ 0` in the field (`skip_scale_ne_zero`, `skip_message_uniform_of_challenge`): true in the real field, whose characteristic is odd, but not proved in Lean (section 6, item 16) |
 | W3 | Zerocheck round messages | 4 free coefficients per variable | **Lean** given a nonzero scale | `zerocheck_round_uniform`; each round message is the unmasked message plus `ρ` times the mask's message; that the mask's free coefficients are independent uniform cells is read from the code (**Argued**) |
 | W4 | Jagged reduction round messages | 2 per variable | **Lean** given a nonzero scale | `jagged_round_uniform`; the verifier refuses a zero mask challenge; the scale and the cell layout are read from the code (**Argued**) |
 | W5 | GKR round messages | 5 per variable | **Lean** given a nonzero scale | `gkr_round_uniform`; the verifier refuses a zero mask challenge; the scale and the cell layout are read from the code (**Argued**) |
@@ -232,6 +246,27 @@ argument or code reading, no machine check. **Not covered** = nothing here.
 | W15 | The shape of a wrap (chip heights, stripes, query counts) does not depend on the block | | **Not covered**; **Argued** and **Tested** elsewhere | |
 | W16 | That the deployed prover is built from the pinned source, with test hooks off | | **Not covered** | the deployed binary was not compared with this source |
 | W17 | Statistical probes and rank tests on the real prover | | **Tested** elsewhere; not part of this package | all of them on small synthetic instances |
+
+### 4.3 Can the hypotheses be met? (non-vacuity)
+
+A theorem of the form "for all data that satisfy H, the law of the revealed values is X" would say
+nothing if H could never hold. `Satisfiable.lean` (spend) and `SatisfiableWrap.lean` (wrap) prove that
+each H can hold, at the real sizes. They are existence and counting statements about the **model**, not
+statements about the real proofs. The last column says, row by row, what is **not proved** (section 6,
+item 16 repeats it).
+
+| Side condition (rows) | What Lean proves | NOT PROVED |
+|---|---|---|
+| Quotient identity `hAIR` (S1, S2) | `hAIR_satisfiable`, `exists_last_chunk`: for every circuit function `Φ`, trace witness, constants `c` with a nonzero last entry, nonzero vanishing values, and the first quotient chunks (7 of the 8 at the real size; they may depend on all earlier randomness), a last chunk exists that makes `hAIR` true: the one of `last_chunk_formula` | that the real circuit and prover satisfy `hAIR` with a `Φ` of public data (M7) |
+| `GoodPts`: distinct nodes, every out-of-domain point generates the extension, no two are Galois-conjugate, none equals a node (S1, S2) | `exists_goodPts` (with `aeval_surjective_of_not_mem_range` and `exists_avoiding`): for any finite field `F`, any injective node map and any extension `E` of prime degree, `m` points exist that are `GoodPts` and avoid a given finite set `B`, whenever `\|F\| + [E:F] * m + \|B\| <= \|E\|` | that the real challenge points are good, and the probability that a random point is good (S10 stays **Argued**: Lean has existence, not a probability) |
+| Nonzero vanishing values `hzT1`, `hzT2`, `hzQ1`, `hzQ2` and last constant `hc` (S1, S2) | `spend_hypotheses_satisfiable`: for the vanishing polynomial `(y/s)^128 - 1` of a coset `s*H` of the order-128 subgroup (`s = 1` is the trace domain), nodes and points that avoid its at most 128 zeros exist, and the value is then nonzero there; `c` can have a nonzero last entry | that the real nodes, points and coset shifts avoid those zeros and are the values modelled (M7) |
+| All spend side conditions together | `spend_hypotheses_satisfiable`: simultaneously, at the real sizes (64 trace nodes, 32 quotient nodes, 2 trace and 1 quotient out-of-domain points, 8 chunks, 254 columns, `ROWS = 128`; all read from `Params.lean`), for every finite field with at least `NUM_QUERIES + QUOTIENT_CHUNKS * ROWS = 1056` elements and every extension of degree `EXT = 5`. An `example` in the file feeds the produced data into `spend_opening_layer_hides_real`, so the hypotheses match | the real field and its extension are not constructed in Lean. The real base field is KoalaBear, whose prime is `2130706433` (`0x7f000001` in the pinned Plonky3 revision); the scripts do not read that number; it is far above 1056 |
+| Full-rank weight matrix `hA` of `column_opening_uniform` (W1) | `column_weight_matrix_exists`: a matrix of that shape with rank 10 exists (the identity). **Existence only** | that the real 10 x 10 weight matrix (the base coordinates of the weight `eq(ζ, row)` and of the skip weight at `z*`, over the random rows; the fingerprints in `WrapParams.lean` pin the lines that build it) has full rank at the real challenges, and with what probability. The code's verifier rejects a transcript where its own rank check fails (read from the code, W1); that is not proved |
+| Nonzero scale `hc` (W2-W5) | `skip_scale_ne_zero`, `scale_bad_challenges_le_one`, `skip_message_uniform_of_challenge`: with `2 != 0` in the field, the skip scale `rho * 2^k` is nonzero exactly when `rho != 0`, so at most one challenge value is bad; the skip theorem restated for the challenge `rho` | that each message's scale has this shape (code reading, W2-W5, **Argued**), and that `2 != 0` in the real extension field (its characteristic is the odd prime above; not proved in Lean) |
+| `Z != 0` (W6) | `layer_Z_ne_zero_iff`, `layer_bad_challenges_le_two`, `exists_layer_challenge`, `gkr_layer_uniform_of_challenge`: `r (1 - r) != 0` exactly when `r` is neither 0 nor 1: at most two bad values, a good one exists in any field with more than two elements; the layer theorem restated for the challenge `r` | that the code's `Z` is `r (1 - r)` for the challenge the verifier checks (code reading and fingerprints, **Argued**) |
+| Distinct opened points of a hiding row `hx` (W9) | `exists_injective_points`: distinct points exist when the domain has enough elements. **Existence only** | that the real opened points are distinct |
+| Onto stage map, the hypothesis `h` of `whir_chain_hides_at_good_challenges` (W10) | `exists_good_stage_challenge`, `exists_good_stage_challenges`: for block matrices with `A`, `L` invertible, a good challenge exists for each stage when the field has more than `2k` elements | that `A` and `L` of the real stage maps are invertible and that the real stage maps have the block form (W10, section 6, item 10) |
+| The randomizer / FRI part (S6) | nothing | everything: the key hypothesis `hκ` of `fri_stage_hides` is the unproved statement itself, so no satisfiability claim is made for it |
 
 ## 5. How the Lean model is tied to the Rust code
 
@@ -303,6 +338,28 @@ on a deployed system would look.
     these blocks has only been tested on small instances.
 15. **The deployed system**: whether the binaries and the wasm that run in production are built from
     the sources whose constants are bound here.
+16. **That the real proofs meet the side conditions the theorems need.** Section 4.3 and the files
+    `Satisfiable.lean` and `SatisfiableWrap.lean` show that the side conditions of the spend theorem can
+    be met together, and those of each wrap family on its own, so the theorems are not empty. That is
+    existence and counting inside the model. NOT PROVED, in plain words:
+    * that the real `10 x 10` weight matrix of a column has full rank at the real challenges (Lean has
+      only: a full-rank matrix of that size exists; the code's verifier rejects a transcript whose rank
+      check fails, which is read from the code, not proved);
+    * that the real out-of-domain points are good (not in the base field, no two conjugate), and how
+      likely a random point is to be good (S10, **Argued**; Lean has only: good points exist, for every
+      field with at least 1056 elements and every degree-5 extension);
+    * that the real nodes, coset shifts and out-of-domain points avoid the zeros of the vanishing
+      polynomials, and that the real balancing constants are the ones modelled (Lean has: such data exist,
+      and the vanishing values are then genuine and nonzero);
+    * that the real circuit satisfies the quotient identity with a recombination function of public data
+      (M7; Lean has: for every such function a last quotient chunk making it true exists);
+    * that `2 != 0` in the real extension field (needed for the skip scale `rho * 2^k` to vanish only at
+      `rho = 0`; the verifier's check `rho != 0` alone does not give it). The characteristic is the
+      KoalaBear prime `2130706433`, which is odd, but that number is taken by hand from the upstream
+      source: the scripts do not read it and no Lean statement proves it;
+    * that `A` and `L` of the real WHIR stage maps are invertible (Lean has: given that, a good challenge
+      exists when the field has more than `2k` elements);
+    * that the real opened points of a hiding row are distinct.
 
 ## 7. Negative controls
 
@@ -360,6 +417,8 @@ there is no `native_decide`.
 | `TacitPrivacy/WrapFamilies.lean` | the pad maps of the wrap families and their onto-ness |
 | `TacitPrivacy/Wrap.lean` | the families at the real sizes, counts, controls |
 | `TacitPrivacy/JointRank.lean` | the challenge-dependent part of the WHIR joint-rank condition |
+| `TacitPrivacy/Satisfiable.lean` | the side conditions of the spend theorem can all be met at the real sizes (non-vacuity, section 4.3) |
+| `TacitPrivacy/SatisfiableWrap.lean` | the side conditions of the wrap theorems can be met (non-vacuity, section 4.3) |
 | `TacitPrivacy/Headline.lean` | `#print axioms` of the headline theorems |
 | `scripts/bind_constants.py`, `scripts/bind_wrap_constants.py` | constant binding (section 5) |
 | `scripts/check_clean.sh`, `scripts/Axioms.lean` | hygiene gate (section 8) |
@@ -377,6 +436,9 @@ a mistake would be hidden:
   ordering condition `ha`, the per-stage onto-ness in `whir_chain_hides`, the invertibility of `A` and
   `L` in `stage_bad_challenges_le`, and `hκ` in `fri_stage_hides`.
   Section 4 says for each theorem which of them it takes.
+* **The non-vacuity lemmas** (section 4.3): check that the data they build are of the real kind (for
+  example that the vanishing values are the values of `X^128 - 1` and `(X/s)^128 - 1`, not arbitrary
+  nonzero numbers), and read the NOT PROVED column: they do not say the real proofs meet the conditions.
 * **The simulator's inputs**: the right-hand side of each equality must mention no witness. In
   `opening_layer_hides` it is `simOut zvQ c Φ`; check that `Φ`, `c`, `zvQ` are public in the real
   protocol.

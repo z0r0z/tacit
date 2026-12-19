@@ -13,9 +13,10 @@ be met, and counts how many challenges fail it.
 **What each lemma is worth, in plain words.**
 
 * `column_weight_matrix_exists` is *only* the fact that a `10 × 10` matrix of full rank exists (the identity).
-  It does **not** say that the real weight matrix (the base coordinates of the `eq` weights of the
-  two opening points over the random rows) has full rank at the real challenges.  That is NOT PROVED here;
-  the code's verifier rejects a transcript where it fails (README section 4.2, row W1: read from the code).
+  It does **not** say that the real weight matrix (the base coordinates of the weight `eq(ζ, row)` and of
+  the skip weight at `z*`, over the random rows) has full rank at the real challenges.  That is NOT PROVED
+  here; the code's verifier rejects a transcript where it fails (README section 4.2, row W1: read from the
+  code).
 * `skip_scale_ne_zero`, `scale_bad_challenges_le_one`: the skip scale `ρ · 2^k` is nonzero for exactly the
   nonzero `ρ` when `2 ≠ 0` in the field; one bad challenge value (`ρ = 0`).  The shape `ρ · 2^(hi variables)`
   is read from the code (a fingerprint in `WrapParams.lean`); that `2 ≠ 0` holds in the real field (its

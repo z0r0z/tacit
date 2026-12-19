@@ -11,8 +11,9 @@ could not be met.  This file proves that it can, at the real sizes:
 * `hAIR_satisfiable`: the quotient identity `hAIR` can always be met.  Whatever the circuit function
   `Φ`, the trace witness `aT` and the first `n` quotient chunks are, there is a last chunk making `hAIR`
   true (`last_chunk_formula` says it is then the only one).
-* `exists_goodPts`: for every finite field `F` and every extension `E` of prime degree there are
-  out-of-domain points that are *good* (`GoodPts`) and avoid any given small set of bad values.
+* `exists_goodPts`: for every finite field `F` and every extension `E` of prime degree, `m` out-of-domain
+  points that are *good* (`GoodPts`) and avoid a given finite set `B` exist as soon as
+  `|F| + [E:F] * m + |B| ≤ |E|`.
   `aeval_surjective_of_not_mem_range` is the fact behind it: in a prime-degree extension every element
   outside the base field generates the extension (so the `gen` field of `GoodPts` is just `ξ ∉ F`).
 * `spend_hypotheses_satisfiable`: the hypotheses of `spend_opening_layer_hides_real`, all at once, at the
