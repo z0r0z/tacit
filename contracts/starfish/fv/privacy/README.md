@@ -23,9 +23,14 @@ wrap) | 5 How the Lean model is tied to the Rust code | 6 NOT COVERED | 7 Negati
 
 ## 1. What is proved, in plain words
 
-Every published group of field elements in the two proofs has the shape
+The package models the field elements that the two proofs publish as groups of the shape
 
     published group  =  offset  +  L(pad)
+
+(That the real provers publish groups of this shape, in an order that satisfies the ordering condition
+below, is assumption M7 of section 3: it is argued from the code and tested on small instances, not
+proved here. The randomizer / FRI part of the spend proof is not modelled in this way at all, see row
+S6.) In this shape:
 
 * `pad` is fresh blinding randomness that the prover draws for this group only (mask coefficients,
   random rows, seeds, blinds). In the model M it is uniform and independent.
@@ -117,12 +122,15 @@ what the real prover does (`balancedLast`).
   quotient chunks, which may depend on all earlier randomness);
 * the **quotient identity** `hAIR`: for every choice of the earlier randomness, the true chunks
   recombine to `Φ` of the revealed trace values. This is the algebraic fact that makes the proof
-  verify.
+  verify. `Φ` is the circuit's constraint-evaluation function and must be a function of public data
+  only (the revealed trace values, the fixed columns and the public inputs). That the real circuit
+  and prover satisfy `hAIR` with such a `Φ` is part of M7; if `Φ` were allowed to depend on the
+  witness, the simulator would depend on it too.
 
 The conclusion is an equality of laws: the real experiment (all masks uniform, reveal what the proof
-reveals) equals a simulator whose output map `simOut` mentions only `zvQ`, `c` and `Φ`. Because the
-right-hand side contains no witness, the equality says the revealed field elements carry no witness
-information in the model M.
+reveals) equals a simulator whose output map `simOut` mentions only the public data `zvQ`, `c` and
+`Φ`. Because the right-hand side contains no witness, the equality says the revealed field elements
+carry no witness information in the model M.
 
 *What was deliberately made stronger than needed:* the modelled "revealed set" is chosen to be a
 **superset** of what the real proof opens: it contains the trace values at the shifted nodes that the
@@ -172,7 +180,8 @@ M is the following list of assumptions. Each one is an idealisation; none is pro
 * **M6 public data.** Public inputs, the circuit and fixed (key-derived) data are public and are not
   modelled as hidden.
 * **M7 shape of the prover.** For the spend proof: the quotient identity `hAIR` holds for the real
-  circuit and the real prover reveals a subset of the modelled set. For the wrap proof: the real
+  circuit, with a recombination function `Φ` that depends on public data only, and the real prover
+  reveals a subset of the modelled set. For the wrap proof: the real
   prover's published values decompose into the modelled blocks, with every block's offset reading only
   earlier blocks' pads (the ordering condition) and with pads that do not overlap. These are the
   assumptions that bridge the Lean model and the Rust code; they are argued from code reading and
