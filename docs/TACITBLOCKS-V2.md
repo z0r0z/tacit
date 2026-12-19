@@ -813,6 +813,13 @@ Wallets also hand the node registrations (`POST /register`), each signed by its 
 registry from its key, or `REGISTRAR_KEY` (`registerKeysOnBehalf`, the whole v2 address as extra calldata after the call), at most `REGISTER_PER_HOUR` an
 hour (30 by default), and keeps the node's address book filled from what the registry holds (`starfish-leader/registry.mjs`).
 
+**Prover timings.** Once both prover results settle, the leader logs one `proverLegs` record per attempt, including failed attempts.
+Count each record separately, since retries can share a `height`. Each of `ziren` and `sp1` has an `outcome` and elapsed `ms` from
+command launch through local output checks, including remote round trips. A `success` means the command supplied a well-formed
+proof string and matching public values. Verification, settlement and landing happen later. A command or output error is `failed`,
+a deadline expiry is `timeout`, and the peer stopped because of either is `cancelled`. Exclude cancellations, `stub` and `disabled`
+from prover failure rates. The last two have zero duration. An interrupted leader may leave no record.
+
 ## The wallet (`contracts/starfish/wallet`)
 
 The wallet core, `tacit-wallet-v2`: keys, the address, memos, scanning, spends and deposit boxes, all from one 32-byte seed, the
