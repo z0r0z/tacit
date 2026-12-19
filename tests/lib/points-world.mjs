@@ -1,0 +1,85 @@
+// A stand-in world for the pages that read the points program's two seasons: season 1's service, season 2's service (behind /s2/ on the
+// api host), a chain that answers eth_call and receipts, and a wallet that records what it is asked to send. Nothing here reaches a network.
+//
+//   const w = world();                       // w.s1 / w.s2 are what each service answers; w.events is the order of chain reads and sends
+//   w.s2.claim = { body: {...} };            // or { status: 502 }, { hang: true }, { throws: true }, { empty: true }, { defer }
+//   ...call the page...
+//   w.log                                    // every request: { url, init }
+//   w.restore()
+import { JSDOM } from '../_jsdom.mjs';
+
+export const USER = '0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20';
+export const D1 = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', D2 = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0';
+export const S1_HOST = 'https://tacit-points.onrender.com', S2_BASE = 'https://api.tacit.finance/s2', API = 'https://api.tacit.finance';
+export const E18 = 10n ** 18n;
+export const TX = '0x' + 'ab'.repeat(32);
+export const h32 = (byte) => '0x' + byte.repeat(32);                       // 0x + 64 hex digits
+export const wordHex = (n) => BigInt(n).toString(16).padStart(64, '0');
+export const claimData = (cum, proof) => '0x2f52ebb7' + wordHex(cum) + wordHex(64) + wordHex(proof.length) + proof.map((p) => p.slice(2)).join('');
+export const claimBody = (distributor, cum, claimed, proof, address = USER) => ({ address, distributor, cumulativeAmount: String(cum), claimedWei: String(claimed), unclaimedWei: String(cum > claimed ? cum - claimed : 0n), proof });
+export const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+
+// One answer of a service: a body, or a failure of one of the ways a service fails.
+function reply(spec, init) {
+  if (spec && spec.hang) return new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' }))));
+  if (spec && spec.defer) return spec.defer.promise.then((s) => reply(s, init));
+  if (spec && spec.throws) return Promise.reject(new TypeError('Failed to fetch'));
+  const status = spec?.status ?? 200;
+  return Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => { if (spec?.empty) throw new SyntaxError('Unexpected end of JSON input'); return spec ? spec.body : null; } });
+}
+
+export function world() {
+  const w = {
+    log: [], events: [], calls: [], sent: [],
+    s1: { points: null, claim: null }, s2: { claim: { body: null }, points: { body: null } },
+    claimed: {},                       // lower-case distributor -> lower-case account -> what claimed(account) answers
+    revert: null,                      // (call) => a revert selector (without 0x) to answer an eth_call with, or null
+    timeoutMs: 40,                     // what AbortSignal.timeout(n) is cut to, so a hanging service is given up on quickly
+  };
+  const realFetch = globalThis.fetch, realTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => realTimeout.call(AbortSignal, Math.min(ms, w.timeoutMs));
+  globalThis.fetch = async (url, init = {}) => {
+    url = String(url);
+    w.log.push({ url, init });
+    if (init.method === 'POST') {
+      const q = JSON.parse(init.body);
+      const ok = (result) => reply({ body: { jsonrpc: '2.0', id: q.id, result } }, init);
+      if (q.method === 'eth_call') {
+        const call = q.params[0];
+        w.calls.push(call);
+        const sel = String(call.data || '').slice(2, 10);
+        if (sel === 'c884ef83') {                                                         // claimed(address): what the chain says this distributor paid out to the account
+          const who = '0x' + String(call.data).slice(-40);
+          return ok('0x' + wordHex(w.claimed[call.to.toLowerCase()]?.[who] ?? 0n));
+        }
+        w.events.push(['eth_call', call.to, call.data]);
+        const bad = w.revert && w.revert(call);
+        if (bad) return reply({ body: { jsonrpc: '2.0', id: q.id, error: { code: 3, message: 'execution reverted', data: '0x' + bad } } }, init);
+        return ok('0x');
+      }
+      if (q.method === 'eth_getTransactionReceipt') return ok({ status: '0x1', transactionHash: q.params[0] });
+      return ok('0x');
+    }
+    const u = new URL(url);
+    let m;
+    if (u.origin === S1_HOST && (m = u.pathname.match(/^\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(w.s1[m[1]], init);
+    if (u.origin === API && (m = u.pathname.match(/^\/s2\/(points|claim)\/(0x[0-9a-fA-F]{40})$/))) return reply(w.s2[m[1]], init);
+    return reply({ status: 404 }, init);
+  };
+  w.restore = () => { globalThis.fetch = realFetch; AbortSignal.timeout = realTimeout; };
+  w.eth = {
+    address: () => USER,
+    connect: async () => USER,
+    sendTx: async (tx) => { w.sent.push(tx); w.events.push(['send', tx.to, tx.data]); return TX; },
+  };
+  return w;
+}
+
+// A page with the one element the Points tab draws into.
+export function mount() {
+  const dom = new JSDOM('<!doctype html><body><div id="points-body"></div></body>');
+  globalThis.document = dom.window.document;
+  return { dom, body: dom.window.document.getElementById('points-body') };
+}
