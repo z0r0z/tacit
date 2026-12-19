@@ -2,7 +2,7 @@
 // Fork proof for the second points service (`tacit-points-s2` in worker-relay/render.yaml): the real indexer code, started with that blueprint block's own
 // values, publishes a reward root to the real second PointsDistributor on a local fork of mainnet, and the root pays out through the UI's own claim calldata.
 //
-//   node tools/points-s2-fork-proof.mjs [--rpc <url>] [--only claim,backfill,unfunded,wrong-contract,race] [--keep]      (about 6 minutes for all)
+//   node tools/points-s2-fork-proof.mjs [--rpc <url>] [--only claim,start-env,season-start,backfill,unfunded,wrong-contract,race] [--keep]      (about 10 minutes for all)
 //
 // Needs: anvil (foundry: on PATH or at ~/.foundry/bin/anvil), node 20+, and worker-relay/node_modules. --rpc is read through anvil's fork only, for state
 // (default: https://ethereum-rpc.publicnode.com, then https://rpc.mevblocker.io). Nothing is sent to mainnet: every transaction goes to the local anvil.
@@ -14,15 +14,18 @@
 //     database, a program start in the past (the real one is still ahead) and the run-time key. The database is seeded with the store's own applyAdjustment;
 //   - reads the service's /claim answer, builds the claim calldata with the UI's own encClaim and revert decoding (read out of dapp/points-tab.js), simulates
 //     it with eth_call from the claimant as the UI does, sends it, and checks the TAC that moved.
-// Scenarios: claim (publish, claim, publish again, claim the difference, bad proofs), backfill (a real wrap is made on the fork before the service starts: the
+// Scenarios: claim (publish, claim, publish again, claim the difference, bad proofs), season-start (the blueprint's own program and six bonus pockets, a service
+// running from before the program: wraps and feed days on the two days before it earn nothing, the first program day is paid in full, the root pays out through the
+// UI's calldata and the worker's /s2/claim answer has the shape of the first season's /claim), backfill (a real wrap is made on the fork before the service starts: the
 // wrap scan reads back to it, the zRouter scans begin after it), unfunded (a root the distributor cannot cover by one wei is held, nothing sent; funded to the
 // wei it goes), wrong-contract (a fresh store pointed at the first season's distributor is held by the root guard; the same store with that root accepted
 // publishes), race-same-instant and race-staggered (two services share one key and publish to the first and the second distributor, the loser's nonce error
 // made certain by the preload; `--only race` runs both).
 //
 // What is not the real thing: the children run with a small preload (this same file, POINTS_S2_PROOF_SHIM=1) that wraps fetch: the explorer (Blockscout)
-// answers an empty page, any host but the fork is refused, and in the race scenario each child waits at a barrier in the RPC layer so that both read the same
-// nonce and send together. The indexer's own code is not touched. No private key is printed or written: keys are generated here and live in this process
+// answers an empty page, any host but the fork is refused, in the race scenario each child waits at a barrier in the RPC layer so that both read the same
+// nonce and send together, and in season-start the preload also moves the child's clock (Date) by an offset the proof writes to a file, and answers the proof-mining
+// and ceremony feeds with tallies the proof makes up (one address a day). The indexer's own code is not touched. No private key is printed or written: keys are generated here and live in this process
 // and its children's environment.
 
 import { spawn } from 'node:child_process';
@@ -47,6 +50,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ─────────────────────────────── the preload the children run with ───────────────────────────────
 function installShim() {
   const realFetch = globalThis.fetch;
+  // a clock of the proof's own: Date reads the real clock plus an offset (ms) that the proof keeps in a file, so a service can be moved to another day while it runs
+  if (process.env.SHIM_CLOCK_FILE) {
+    const RealDate = Date, file = process.env.SHIM_CLOCK_FILE;
+    let off = 0, readAt = 0;
+    const offset = () => { const t = RealDate.now(); if (t - readAt > 50) { readAt = t; try { off = Number(readFileSync(file, 'utf8')) || 0; } catch { /* keep the last */ } } return off; };
+    globalThis.Date = class extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + offset()); }
+      static now() { return RealDate.now() + offset(); }
+    };
+  }
+  // the proof-mining and ceremony feeds: { mine: { <day>: <address> }, ceremony: { <day>: <address> } }, one address a day with 100 points, from the first feed of each only
+  const feedMap = process.env.SHIM_FEED_MAP ? JSON.parse(process.env.SHIM_FEED_MAP) : null;
   const allowHost = process.env.SHIM_ALLOW_HOST;
   const dir = process.env.SHIM_BARRIER_DIR, need = Number(process.env.SHIM_BARRIER_N || 0), who = lc(process.env.SHIM_BARRIER_ADDR || '');
   const phases = new Set(String(process.env.SHIM_BARRIER_PHASES || 'nonce,send').split(',')), sendDelayMs = Number(process.env.SHIM_SEND_DELAY_MS || 0);
@@ -81,6 +96,13 @@ function installShim() {
         } catch { /* not JSON-RPC */ }
       }
       return res;
+    }
+    if (feedMap && /\/credits$/.test(url.pathname) && url.searchParams.has('day')) {
+      const kind = /ceremony|p2-pool|p2-wrap/.test(url.host) ? 'ceremony' : 'mine';
+      const primary = kind === 'ceremony' ? url.host === 'tacit-p1-ceremony.onrender.com' : url.host === 'api.tacit.finance' && url.pathname === '/prover/pool/credits';
+      const day = Number(url.searchParams.get('day')), who = primary ? feedMap[kind]?.[day] : null;
+      if (primary && !seen.has(`feed|${kind}|${day}`)) { seen.add(`feed|${kind}|${day}`); console.log(`[shim] feed ${kind} day=${day}${who ? ` -> ${who}` : ' -> nobody'}`); }
+      return new Response(JSON.stringify({ day, over: true, miners: who ? [{ miner: who, proofs: 1, points: 100 }] : [] }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (/(^|\.)blockscout\.com$/.test(url.hostname)) {
       said(url.host, 'answered with an empty page');
@@ -289,6 +311,13 @@ async function main() {
     let base = await snapshot();
     const reset = async () => { await revert(base); base = await snapshot(); };      // each scenario starts from the same fork state
 
+    // the worker's /s2/ read proxy (worker/src/index.js) in front of a service, as the page will reach it
+    const makeViaWorker = async (svc) => {
+      const worker = (await import('../worker/src/index.js')).default;
+      const kv = new Map();
+      const env = { POINTS_S2_API_BASE: `http://127.0.0.1:${svc.port}`, ALLOWED_ORIGINS: 'https://tacit.finance', REGISTRY_KV: { get: async (k) => kv.get(k) ?? null, put: async (k, val) => { kv.set(k, val); }, delete: async (k) => { kv.delete(k); }, list: async () => ({ keys: [], list_complete: true }) } };
+      return async (path) => { const r = await worker.fetch(new Request(`https://api.test${path}`, { headers: { 'CF-Connecting-IP': '203.0.113.9', Origin: 'https://outsider.example' } }), env, { waitUntil() {}, passThroughOnException() {} }); if (r.status !== 200) throw new Error(`worker ${path} -> ${r.status}`); return r.json(); };
+    };
     // the UI's claim, step for step: read /claim, build the calldata with encClaim, simulate from the claimant, send
     const uiClaim = async (svc, who, { viaWorker = null } = {}) => {
       const resp = viaWorker ? await viaWorker(`/s2/claim/${who.account.address}`) : await svc.get(`/claim/${who.account.address}`);
@@ -555,6 +584,179 @@ async function main() {
       await svcA.stop(); await svcB.stop();
       await reset();
     }
+    // ════════════════════════════════ start-env ════════════════════════════════
+    // The blueprint's own environment (every value it gives, the dashboard-only ones left out) starts the real service, with the holding reward, the six bonus campaigns,
+    // the explorer scans and the Starfish ledger configured as they will be. Stopped as soon as it has said what it started: the holding scan's first read goes back to the pool's
+    // first block, which the fork's upstream refuses.
+    if (want('start-env')) {
+      console.log('\n== start-env: the service starts on the blueprint\'s own environment');
+      const bp = blueprintEnv('tacit-points-s2');
+      const db = join(work, 'start-env', 'points.db');
+      const svc = await startService('start-env', serviceEnv('tacit-points-s2', { db, startBlock: head0, programStartSec: Number(bp.env.POINTS_PROGRAM_START_SEC), extra: { WEINAME_ENABLED: bp.env.WEINAME_ENABLED, TAC_BOOST_START_BLOCK: String(head0), POINTS_TOKPOOL_FROM_BLOCK: String(head0), POINTS_LP_FROM_BLOCK: String(head0) } }));
+      const sawLines = async (re, ms = 30_000) => { try { return await svc.waitFor(re, ms); } catch { return null; } };
+      const holdingOn = await sawLines(/holding reward on: 1, 8453, 4663/);
+      check(Boolean(holdingOn), 'holding reward on, for chains 1, 8453 and 4663, from the blueprint\'s HOLDING_ENABLED, key file (src/data/holding_vk.json) and its pinned SHA-256', holdingOn?.replace(/^\[points [^\]]+\] /, '') ?? 'not seen');
+      const holdingView = await svc.get('/holding');
+      check(holdingView.enabled === true, '/holding reports it enabled');
+      const tethOn = await sawLines(/tETH on Bitcoin campaign on: pocket 1250 TAC/), poolOn = await sawLines(/tETH in the Bitcoin pool campaign on: pocket 1000 TAC/);
+      check(Boolean(tethOn) && Boolean(poolOn), 'both tETH campaigns are on, with their pockets of 1250 and 1000 TAC', `${tethOn?.replace(/^\[points [^\]]+\] /, '') ?? 'not seen'} | ${poolOn?.replace(/^\[points [^\]]+\] /, '') ?? 'not seen'}`);
+      await sleep(4000);
+      const interesting = svc.lines.filter((l) => /\bon\b|not started|disabled|private list|exclusion|starfish|weiname|tac boost|boost on/i.test(l) && !/\[shim\] the fork refused|holding scan chain/.test(l)).map((l) => l.replace(/^\[points [^\]]+\] /, '').slice(0, 170));
+      for (const l of interesting.slice(0, 24)) note(l);
+      const health = await svc.get('/health');
+      check(health.ok !== false && health.ethDepositCount === 0, '/health answers and the wrap count starts at 0 on a fresh database from the start block', `ethDepositCount ${health.ethDepositCount}, evmPool ${JSON.stringify(health.evmPoolByChain)}`);
+      await svc.stop();
+      await reset();
+    }
+
+    // ════════════════════════════════ season-start ════════════════════════════════
+    // The program's first days with the blueprint's own six bonus pockets on. The service is started two days before the program's first day and runs through: a wrap and a
+    // mining feed day on each of the two days before the program (tacit-points' last two) are read, and must earn nothing here; the first program day is paid in full (the wrap,
+    // mining and ceremony credits); the first root pays out through the UI's calldata; the worker's /s2/claim answer has the shape of the first season's /claim. The chain's block
+    // times (anvil) and the service's own clock (the preload's offset) are moved together, a day at a time. Not the real thing: the three scan start blocks that the blueprint
+    // points far back (TAC boost, token pools, liquidity) are the fork's head here, because the fork's upstream refuses old logs.
+    if (want('season-start')) {
+      console.log('\n== season-start: the program\'s first days with the six pockets on, a service running from before the program');
+      const bp = blueprintEnv('tacit-points-s2').env;
+      const ETH_ASSET = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';     // lib/config.js's ETH_ASSET_ID default
+      const amount = TAC / 10n;                                                                       // each wrap: 0.1 ETH
+      const POCKETS = [      // what z decided: size in TAC, the daily amount and the per-unit cap as the service's views state them in wei
+        { id: 'mine', env: 'MINE', path: '/mine', tac: 14200n, daily: '157770000000000000000', cap: '4000000000000000' },
+        { id: 'ceremony', env: 'CEREMONY', path: '/ceremony', tac: 1550n, daily: '17220000000000000000', cap: '33300000000000000' },
+        { id: 'tethbtc', env: 'TETHBTC', path: '/tethbtc', tac: 1250n, daily: '13880000000000000000', cap: '10000000000000000' },
+        { id: 'tethbtc_pool', env: 'TETHBTC_LP', path: '/tethbtc/pool', tac: 1000n, daily: '11110000000000000000', cap: '15000000000000000' },
+        { id: 'tokpool', env: 'TOKPOOL', path: '/tokpool', tac: 3500n, daily: '38880000000000000000', cap: '6000000000000000' },
+        { id: 'lp', env: 'LP', path: '/lp', tac: 6000n, daily: '66660000000000000000', cap: '50000000000000000' },
+      ];
+      const D0real = Number(bp.POINTS_PROGRAM_START_SEC) / 86400;
+      const headTs = Number(BigInt((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp));
+      const shift = headTs < (D0real - 2) * 86400 + 7 * 3600 ? 0 : Math.floor(headTs / 86400) + 3 - (D0real - 2);
+      const D0 = D0real + shift, END = shift ? (D0 + 90) * 86400 : Number(bp.POINTS_MINE_END_SEC);
+      if (shift) note(`the fork's head (${new Date(headTs * 1000).toISOString()}) is already past the program's eve: the whole scenario is moved ${shift} days later (program from day ${D0}); the checks are the same, the dates are not the real ones`);
+      const at = (day, h = 0, m = 0) => day * 86400 + h * 3600 + m * 60;
+      const clockFile = join(work, 'season-start.clock');
+      const setClock = (ts) => writeFileSync(clockFile, String(ts * 1000 - Date.now()));
+      const mineBlocks = (n = 20) => rpc('anvil_mine', ['0x' + n.toString(16), '0x1']);
+      const jumpTo = async (ts, n = 20) => { setClock(ts); await rpc('evm_setNextBlockTimestamp', [ts]); await mineBlocks(n); };
+      const R = {};
+      for (const r of ['w1', 'w2', 'w3', 'm7', 'm8', 'm9', 'c8', 'c9']) { R[r] = mk(); await rpc('anvil_setBalance', [R[r].account.address, bigBal]); }
+      const addr = (r) => lc(R[r].account.address);
+      let wrapN = 0;
+      const wrapAt = async (who, ts) => {
+        setClock(ts);
+        await rpc('evm_setNextBlockTimestamp', [ts]);
+        const data = V.encodeFunctionData({ abi: V.parseAbi(['function wrap(bytes32,uint256,bytes32) payable']), functionName: 'wrap', args: [ETH_ASSET, amount, V.keccak256(V.toHex(`s2-season-start-${++wrapN}`))] });
+        const wallet = V.createWalletClient({ account: who.account, transport: V.http(LOCAL) });
+        const hash = await wallet.sendTransaction({ to: bp.POOL_ADDR, data, value: amount, gas: 400000n });
+        const rc = await pub.waitForTransactionReceipt({ hash });
+        await mineBlocks(20);
+        return { rc, hash };
+      };
+
+      await fundDistributor(S2, 15_000n * TAC);
+      const feeds = { mine: { [D0 - 2]: addr('m7'), [D0 - 1]: addr('m8'), [D0]: addr('m9') }, ceremony: { [D0 - 1]: addr('c8'), [D0]: addr('c9') } };
+      const headBlock = await blockNo();
+      const LP_POOLS = '0xdfee03499f65e56d54aceeedc6f41a09fbeb94b3=1,0x867918fd7b6d4f13a20048485147867b9a597534=0.5,0x386627b60cd2a11365e653f0382d92421fddf7a1=1,0xe1e317700589f3eafca20ac9408c97fe700fc1c1=0.5';   // tacit-points' four public pools
+      const shifted = shift ? {
+        ...Object.fromEntries(POCKETS.map((p) => [`POINTS_${p.env}_SCHEDULE`, bp[`POINTS_${p.env}_SCHEDULE`].replace(/^20809:/, `${D0}:`)])),
+        ...Object.fromEntries(['MINE', 'CEREMONY', 'TETHBTC', 'TOKPOOL', 'LP'].map((n) => [`POINTS_${n}_END_SEC`, String(END)])),
+      } : {};
+      const db = join(work, 'season-start', 'points.db');
+      await jumpTo(at(D0 - 2, 8));
+      const svc = await startService('season-start', serviceEnv('tacit-points-s2', { db, startBlock: headBlock, programStartSec: D0 * 86400, extra: {
+        SHIM_CLOCK_FILE: clockFile, SHIM_FEED_MAP: JSON.stringify(feeds), WEINAME_ENABLED: bp.WEINAME_ENABLED,
+        TAC_BOOST_START_BLOCK: String(headBlock), POINTS_TOKPOOL_FROM_BLOCK: String(headBlock), POINTS_LP_POOLS: LP_POOLS, POINTS_LP_FROM_BLOCK: String(headBlock), ...shifted,
+        HOLDING_ENABLED: '0',      // its first read goes back to the pool's first block, which the fork's upstream refuses; the refused reads would hold up the fork (start-env checks it starts on)
+      } }));
+      const waitHealth = async (pred, what, ms = 150_000) => {
+        const t0 = Date.now();
+        for (;;) { const h = await svc.get('/health'); if (pred(h)) return h; if (Date.now() - t0 > ms) throw new Error(`season-start: ${what} not reached; /health ${JSON.stringify(h).slice(0, 400)}`); await sleep(500); }
+      };
+      const tip0 = await blockNo();
+      const h0 = await waitHealth((h) => Number(h.lastScannedBlock) >= tip0 - 12 && Object.values(h.zrouterLastScannedBlockByChain).every(Boolean) && Object.values(h.pagedScanOkAt).every(Boolean), 'the first scans');
+      note(`started at the fake clock ${new Date(at(D0 - 2, 8) * 1000).toISOString()}: wrap scan at ${h0.lastScannedBlock}, zRouter ${JSON.stringify(h0.zrouterLastScannedBlockByChain)}, paged ${JSON.stringify(h0.pagedScanOkAt)}`);
+      const readViews = async () => Object.fromEntries(await Promise.all(POCKETS.map(async (p) => [p.id, await svc.get(p.path)])));
+      const dailyOf = (w) => (w == null ? 'none' : `${Number(BigInt(w) / 10n ** 16n) / 100}`);
+      const sameTerms = (x, p) => Boolean(x.terms) && String(x.terms.dailyWei) === p.daily && x.terms.fromDay === D0 && Object.entries(x.terms).some(([k, val]) => /^capWei/.test(k) && String(val) === p.cap);
+      let v = await readViews();
+      check(POCKETS.every((p) => v[p.id].enabled === true), 'all six campaigns are on in the service', POCKETS.map((p) => `${p.id}:${v[p.id].enabled}`).join(' '));
+      check(POCKETS.every((p) => v[p.id].pocket?.totalWei === String(p.tac * TAC)), 'each pocket is the size z decided', POCKETS.map((p) => `${p.id}:${v[p.id].pocket ? Number(BigInt(v[p.id].pocket.totalWei) / TAC) : 'none'}`).join(' '));
+      check(POCKETS.every((p) => Number(v[p.id].endSec) === END), `each ends with the program (${END})`, POCKETS.map((p) => v[p.id].endSec).join(' '));
+      check(POCKETS.every((p) => v[p.id].terms === null && v[p.id].next?.fromDay === D0 && String(v[p.id].next?.dailyWei) === p.daily), `on day ${D0 - 2} none of them pays: no terms in force, the first entry is day ${D0} with the decided daily amount`, POCKETS.map((p) => `${p.id}:${dailyOf(v[p.id].next?.dailyWei)}`).join(' '));
+
+      // tacit-points' second last day: a wrap and a mining feed day are read and earn nothing
+      const w1 = await wrapAt(R.w1, at(D0 - 2, 12));
+      await waitHealth((h) => h.ethDepositCount >= 1 && Number(h.lastScannedBlock) >= Number(w1.rc.blockNumber), 'the first wrap read');
+      // its last day
+      const w2 = await wrapAt(R.w2, at(D0 - 1, 12));
+      await waitHealth((h) => h.ethDepositCount >= 2 && Number(h.lastScannedBlock) >= Number(w2.rc.blockNumber), 'the second wrap read');
+      v = await readViews();
+      check(POCKETS.every((p) => v[p.id].terms === null), `on day ${D0 - 1} (tacit-points' last) still no campaign has terms in force`, POCKETS.map((p) => `${p.id}:${v[p.id].terms}`).join(' '));
+      // the program's first day
+      const w3 = await wrapAt(R.w3, at(D0, 12));
+      await waitHealth((h) => h.ethDepositCount >= 3 && Number(h.lastScannedBlock) >= Number(w3.rc.blockNumber), 'the third wrap read');
+      v = await readViews();
+      check(POCKETS.every((p) => sameTerms(v[p.id], p)), `on day ${D0} each campaign's terms in force are the decided ones (daily amount, cap, from day ${D0})`, POCKETS.map((p) => `${p.id}:${dailyOf(v[p.id].terms?.dailyWei)}`).join(' '));
+      const pts = (await svc.get(`/points/${R.w3.account.address}`)).points, pts1 = (await svc.get(`/points/${R.w1.account.address}`)).points;
+      note(`/points: the wrap on day ${D0} has ${pts} points, the one on day ${D0 - 2} has ${pts1} (read and recorded; the second is not rewarded)`);
+      check(Math.abs(Number(pts) - 100 * (1 + 4 / (1 + 2 / 200)) * 1.25) < 0.01, 'the early-adopter count carried on from the start block: the third wrap counts as the third, 0.1 ETH x 1000 x (1 + 4 / (1 + 2 / 200)) x 1.25', `${pts} points`);
+
+      // the first root: day D0 is over
+      const mark = svc.lines.length;
+      await jumpTo(at(D0 + 1, 0, 45));
+      const line = await svc.waitFor(/published points root/, 300_000, mark);
+      const m = publishedRoot(line);
+      check(Boolean(m) && m[3] === '1', `the service published its first root after day ${D0}, for the wrap alone: ${line.replace(/^\[points [^\]]+\] /, '').slice(0, 130)}`);
+      // the mining and ceremony credits of the same day are applied right after it, in the same cycle, and ride the next root
+      const line2 = await svc.waitFor(/published points root/, 120_000, svc.lines.indexOf(line) + 1);
+      const m2 = publishedRoot(line2);
+      check(Boolean(m2) && m2[3] === '3' && m2[1] !== m[1], `a second root a moment later adds the mining and ceremony credits of day ${D0}: ${line2.replace(/^\[points [^\]]+\] /, '').slice(0, 130)}`);
+      const rewards = await svc.get('/rewards');
+      check(rewards.programStartDay === D0 && rewards.lastSettledDay === D0, `/rewards: the program starts on day ${D0} and the last settled day is ${D0}, no day before it`, `programStartDay ${rewards.programStartDay}, lastSettledDay ${rewards.lastSettledDay}`);
+      const claimOf = (r) => svc.get(`/claim/${R[r].account.address}`);
+      const leaf = {}; for (const r of Object.keys(R)) leaf[r] = await claimOf(r);
+      const eligible = ['w3', 'm9', 'c9'], earlier = ['w1', 'w2', 'm7', 'm8', 'c8'];
+      check(eligible.every((r) => BigInt(leaf[r].cumulativeAmount) > 0n && Array.isArray(leaf[r].proof)), 'the wrapper, the miner and the ceremony address of the first program day each have a leaf', eligible.map((r) => `${r}:${Number(BigInt(leaf[r].cumulativeAmount) / 10n ** 12n) / 1e6}`).join(' '));
+      check(earlier.every((r) => leaf[r].cumulativeAmount === '0' && leaf[r].proof === null), 'the two wrappers, the two miners and the ceremony address of the days before the program have no leaf: nothing is credited for a day before the program', earlier.join(' '));
+      check(BigInt(leaf.m9.cumulativeAmount) === 4n * 10n ** 17n, 'mining: day D0\'s feed gave the miner 100 points x cap 0.004 = 0.4 TAC exactly (the 157.77 TAC a day was not what limited it)', leaf.m9.cumulativeAmount);
+      check(BigInt(leaf.c9.cumulativeAmount) === 333n * 10n ** 16n, 'ceremony: 100 points x cap 0.0333 = 3.33 TAC exactly', leaf.c9.cumulativeAmount);
+      const wrapPoints = Number((await svc.get(`/points/${R.w3.account.address}`)).points);
+      check(BigInt(leaf.w3.cumulativeAmount) > 0n && Number(BigInt(leaf.w3.cumulativeAmount)) / 1e18 <= wrapPoints * 0.03 * 1.0001, 'the wrap is paid at most the rate cap (0.03 TAC a point) of its points', `${Number(BigInt(leaf.w3.cumulativeAmount)) / 1e18} TAC for ${wrapPoints} points`);
+      const askedDays = (kind) => [...new Set(svc.lines.filter((l) => l.startsWith(`[shim] feed ${kind} day=`)).map((l) => Number(/day=(\d+)/.exec(l)[1])))].sort();
+      check(askedDays('mine').length > 0 && askedDays('ceremony').length > 0 && [...askedDays('mine'), ...askedDays('ceremony')].every((d) => d >= D0), 'the mining and ceremony feeds were asked only for program days: never for a day before the first', `mine ${askedDays('mine')}, ceremony ${askedDays('ceremony')}`);
+      const sum = eligible.reduce((a, r) => a + BigInt(leaf[r].cumulativeAmount), 0n);
+      const st = await state(S2);
+      check(st.root === m2[1] && st.root === rewards.publishedRoot && st.total === sum && st.total === BigInt(rewards.totalLedgerWei), 'on chain: the second distributor\'s root is the published root and totalAllocated is exactly the three leaves added', tac(st.total));
+      for (const r of eligible) check(await rd(S2, 'verify', R[r].account.address, BigInt(leaf[r].cumulativeAmount), leaf[r].proof), `the distributor's own verify() accepts ${r}'s leaf`);
+      check(BigInt(rewards.funding?.heldWei ?? 0) === 15_000n * TAC && lc(rewards.funding?.distributor ?? '') === lc(S2), '/rewards funding reads the second distributor: it holds the 15,000 TAC the first root was funded with', `${rewards.funding?.daysCovered} day(s) covered, verdict ${rewards.funding?.verdict}`);
+      v = await readViews();
+      check(POCKETS.every((p) => sameTerms(v[p.id], p)), `on day ${D0 + 1} the same terms are in force`, POCKETS.map((p) => `${p.id}:${dailyOf(v[p.id].terms?.dailyWei)}`).join(' '));
+      check(v.mine.lastPaidDay === D0 && BigInt(v.mine.pocket.creditedWei) === BigInt(leaf.m9.cumulativeAmount) && v.ceremony.lastPaidDay === D0 && BigInt(v.ceremony.pocket.creditedWei) === BigInt(leaf.c9.cumulativeAmount), 'mining and ceremony paid day D0 and nothing else: their pockets show exactly those credits', `mine ${v.mine.pocket.creditedWei}, ceremony ${v.ceremony.pocket.creditedWei}`);
+      note(`the other four campaigns, last paid day and credited: ${POCKETS.filter((p) => !['mine', 'ceremony'].includes(p.id)).map((p) => `${p.id} ${v[p.id].lastPaidDay ?? 'none'} / ${v[p.id].pocket.creditedWei}`).join(', ')}`);
+
+      // the worker's /s2 route against this service, and the shape of the first season's /claim
+      const viaWorker = await makeViaWorker(svc);
+      const proxied = await viaWorker(`/s2/claim/${R.w3.account.address}`);
+      check(JSON.stringify(Object.keys(proxied)) === JSON.stringify(['address', 'distributor', 'cumulativeAmount', 'claimedWei', 'unclaimedWei', 'proof']) && lc(proxied.distributor) === lc(S2) && proxied.cumulativeAmount === leaf.w3.cumulativeAmount && Array.isArray(proxied.proof), 'the worker\'s /s2/claim/<address> answers with the first season\'s /claim fields (address, distributor, cumulativeAmount, claimedWei, unclaimedWei, proof), the distributor being the second one');
+      check(JSON.stringify(await viaWorker(`/s2/claim/${R.w1.account.address}`)) === JSON.stringify(await claimOf('w1')), 'and the same for an address with no leaf: cumulativeAmount 0, proof null');
+
+      // the claims, with the UI's own calldata
+      for (const r of eligible) {
+        const before = await tacOf(R[r].account.address);
+        const res = await uiClaim(svc, R[r], { viaWorker });
+        const after = await tacOf(R[r].account.address);
+        check(res.sim.ok && res.receipt?.status === 'success' && after - before === BigInt(leaf[r].cumulativeAmount), `${r} claims with the UI's calldata: the simulation passes, the transaction succeeds and the TAC moves`, `${Number(after - before) / 1e18} TAC`);
+      }
+      const noLeaf = await simulateAndSend(S2, ui.encClaim(BigInt(leaf.w3.cumulativeAmount), leaf.w3.proof), R.w1, { send: false });
+      check(!noLeaf.sim.ok && noLeaf.sim.revertData?.slice(0, 10) === V.toFunctionSelector('BadProof()'), 'an address that wrapped before the program cannot claim with another\'s data: BadProof');
+      const fin = await state(S2);
+      check(fin.claimed === sum && fin.held === 15_000n * TAC - sum, 'the distributor paid exactly the three leaves and keeps the rest of the 15,000 TAC', `totalClaimed ${tac(fin.claimed)}, holds ${tac(fin.held)}`);
+      const out = [...new Set(svc.lines.filter((l) => /^\[shim\] outbound /.test(l)).map((l) => l.replace('[shim] outbound ', '')))];
+      note(`outbound hosts the service reached for: ${out.join(' | ')}`);
+      await svc.stop();
+      await reset();
+    }
+
   } finally {
     await stopAll();
     if (keep) console.log(`kept ${work}`); else rmSync(work, { recursive: true, force: true });
