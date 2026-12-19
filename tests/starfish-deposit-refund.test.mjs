@@ -38,18 +38,28 @@ for (const asset of V2_ASSETS) {
 const tac = fee.assets[1];
 S.asset = V2_ASSETS[1];
 for (S.tab of ['deposit', 'receive']) {
+  amount = 10035099n; // one share remains, but its exit value rounds down to zero
+  assert.match(line(), /^Amount too small to show a private balance/);
+  amount = 10035100n;
+  assert.match(line(), /^≈ 0\.00000001 TAC private value/);
   amount = 10000000000n;
   assert.match(line(), /^≈ 99\.550249 TAC/);
   fee.assets[1] = { ...tac, shares: undefined };
   assert.match(line(), /^Private value estimate unavailable/);
   fee.assets[1] = tac;
 }
+S.tab = 'receive';
+amount = 0n;
+assert.equal(line(), 'Node fee 0.1 TAC · usual wait');
 S.tab = 'deposit';
-amount = 50000000000n;
+amount = 500000000n;
+S.rate = 125n * 10n ** 16n; // 5 ETH buys 4 wstETH before fees
 S.asset = V2_ASSETS[0];
 S.yield = true;
+assert.match(line(), /^≈ 3\.886009 wstETH private value/);
 assert.match(line(), /unused wstETH/);
 S.yield = false;
+amount = 50000000000n;
 S.asset = V2_ASSETS[1];
 S.swap = true;
 assert.match(line(), /500 TAC lands private\nfee 0.1 TAC, added on top.*\nETH quote\n.*unused TAC/);
