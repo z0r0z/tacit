@@ -3686,5 +3686,469 @@
   "Tacit.CurveCertificates.batch_row_coefficients": {
     "statement": "The batching row-code coefficient counts are 2^18, 2^19, 2^19, 2^18 and 132154; the private count is the first zk stage's seeds, main and auxiliary rows.",
     "source": "[batching_credit_bits](https://github.com/z0r0z/Ziren/blob/9dad0989406fb25943e8ffd2945a7abc8e5b321f/crates/pcs/src/whir/jagged.rs#L784-L801), [zk_batching_bits](https://github.com/z0r0z/Ziren/blob/9dad0989406fb25943e8ffd2945a7abc8e5b321f/crates/pcs/src/whir/zk.rs#L1694-L1701), [Corollary 6.6](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.BlockReader.take_append": {
+    "statement": "`Reader::take` (lib.rs:1410-1414) on a chunk followed by more bytes returns the chunk and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.take_some": {
+    "statement": "Whatever `Reader::take(n)` returns is n bytes followed by the unread rest: nothing is dropped or invented.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.toWord_be32": {
+    "statement": "A word written as 32 big-endian bytes reads back as the same word.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.toU64_be8": {
+    "statement": "A u64 written as 8 big-endian bytes reads back as the same u64.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.toU32_be4": {
+    "statement": "A u32 written as 4 big-endian bytes reads back as the same u32.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.toAddr_be20": {
+    "statement": "An address written as 20 big-endian bytes reads back as the same address.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.be8_toU64": {
+    "statement": "Eight bytes read as a u64 and written back are the same eight bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.be4_toU32": {
+    "statement": "Four bytes read as a u32 and written back are the same four bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.be20_toAddr": {
+    "statement": "Twenty bytes read as an address and written back are the same twenty bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeWord_be32": {
+    "statement": "Reading a 32-byte word from a written word followed by more bytes returns the word and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeU64_be8": {
+    "statement": "Reading a u64 (`u64::from_be_bytes(r.take(8)?...)`) from a written u64 followed by more bytes returns it and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeU32_be4": {
+    "statement": "Reading a u32 from a written u32 followed by more bytes returns it and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeAddr_be20": {
+    "statement": "Reading a 20-byte address from a written address followed by more bytes returns it and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeByte_cons": {
+    "statement": "Reading one byte from a byte followed by more returns the byte and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeWord_some": {
+    "statement": "Whatever a word read returns was those 32 big-endian bytes followed by the unread rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeU64_some": {
+    "statement": "Whatever a u64 read returns was those 8 big-endian bytes followed by the unread rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeU32_some": {
+    "statement": "Whatever a u32 read returns was those 4 big-endian bytes followed by the unread rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeAddr_some": {
+    "statement": "Whatever an address read returns was those 20 big-endian bytes followed by the unread rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.takeByte_some": {
+    "statement": "Whatever a one-byte read returns was that byte followed by the unread rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.count_bytes": {
+    "statement": "`Reader::count` (lib.rs:1416-1418) on a u32 count written big-endian and followed by more bytes returns the number and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.count_some": {
+    "statement": "Whatever `Reader::count` returns is a number below 2^32 and the input was its 4 big-endian bytes followed by the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.sized_bytes": {
+    "statement": "`Reader::sized` (lib.rs:1420-1423) on a length-prefixed chunk (a u32 count then the bytes) followed by more bytes returns the chunk and the rest, when the chunk is shorter than 2^32.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.sized_some": {
+    "statement": "Whatever `Reader::sized` returns is a chunk shorter than 2^32 and the input was exactly its length prefix, the chunk and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.rep_flatMap": {
+    "statement": "n successive reads (the `for _ in 0..n` loops of the decoders) of items written one after another return exactly those items and the rest, when each single read inverts its write.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.rep_some": {
+    "statement": "Whatever n successive reads return is n items written one after another followed by the rest, when each single read only accepts what its write produces.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.rep_word": {
+    "statement": "Reading back a list of 32-byte words written one after another returns the list and the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockReader.rep_word_some": {
+    "statement": "Whatever n successive word reads return is n words written one after another followed by the rest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.depositRecord_length": {
+    "statement": "A deposit record (lib.rs:553-555) is 128 bytes, the record width of the deposits list.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.exitRecord_length": {
+    "statement": "An exit record (lib.rs:558-560) is 96 bytes, the record width of the exits list.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migrationTotal_length": {
+    "statement": "A migration total (lib.rs:575-577) is 96 bytes, the record width of the totals list.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.outputRecord_length": {
+    "statement": "An output record (leaf and memo hash, lib.rs:1341) is 64 bytes, the record width of the outputs list.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.depositRecord_injective": {
+    "statement": "A deposit record determines its asset, shares, body hash and amount.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.exitRecord_injective": {
+    "statement": "An exit record determines its asset, amount and address.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migrationTotal_injective": {
+    "statement": "A migration total determines its successor, asset and amount.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.outputRecord_injective": {
+    "statement": "An output record determines its leaf and its memo hash.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.depositRecord_words": {
+    "statement": "A deposit record is the four 32-byte big-endian words of the arithmetic model's deposit record (asset, shares, body, amount).",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.exitRecord_words": {
+    "statement": "An exit record is the three 32-byte big-endian words asset, amount, address.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migrationTotal_words": {
+    "statement": "A migration total is the three 32-byte big-endian words successor, asset, amount.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migrationRecord_length": {
+    "statement": "A published move record (lib.rs:570-572, the successor and the item) is 52 bytes, the record width of the moves list.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.depositNfPre_injective": {
+    "statement": "The input of a deposit nullifier's hash (lib.rs:428-430) determines the body hash.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.chainPre_injective": {
+    "statement": "The input of a chain binding's hash (lib.rs:543-545) determines the chain id and the lander address.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.memoPre_injective": {
+    "statement": "The input of a memo hash (lib.rs:548-550) determines the memo.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migratePre_injective": {
+    "statement": "The input of a move item's hash (lib.rs:565-567) determines the successor, asset, note and amount.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.queuePre_injective": {
+    "statement": "The input of a queue step's hash (lib.rs:885-887) determines the hash before and the payload hash.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.depositNullifier_eq_or_collision": {
+    "statement": "Two body hashes with one deposit nullifier are equal, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.chainBinding_eq_or_collision": {
+    "statement": "Two chains with one binding are the same chain id and lander, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.memoHash_eq_or_collision": {
+    "statement": "Two memos with one memo hash are equal, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migrationItem_eq_or_collision": {
+    "statement": "Two moves with one item are the same successor, asset, note and amount, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migrationRecord_eq_or_collision": {
+    "statement": "Two published move records are equal exactly when the moves are, unless the hash parameter collides: the record binds successor, asset, note and amount.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.queueStep_eq_or_collision": {
+    "statement": "Two queue steps with one result have the same hash before and the same payload hash, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.payloadHash_eq_or_collision": {
+    "statement": "Two posted payloads with one payload hash (lib.rs:890-892, no domain string) are equal, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.depositNf_chain_preimages_differ": {
+    "statement": "A deposit nullifier's hash input never equals a chain binding's.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.depositNf_migrate_preimages_differ": {
+    "statement": "A deposit nullifier's hash input never equals a move item's.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.memo_queue_preimages_differ": {
+    "statement": "A memo hash's input never equals a queue step's.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.migrate_chain_preimages_differ": {
+    "statement": "A move item's hash input never equals a chain binding's.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.list_depositNf_preimages_differ": {
+    "statement": "A list digest's hash input never equals a deposit nullifier's.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.listPreimage_tag_differs": {
+    "statement": "Lists with different tags have different hash inputs, whatever their records are.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.exits_totals_preimages_differ": {
+    "statement": "An exit list's and a migration-total list's hash inputs always differ: tags 5 and 7 separate them although their records are both 96 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.exits_totals_digest_collision": {
+    "statement": "An exit list and a migration-total list with one digest are a collision of the hash parameter.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.exit_total_records_coincide": {
+    "statement": "One concrete exit record (asset 1, amount 1, address 5) and one concrete migration total (successor 1, asset 1, amount 5) are the same 96 bytes: records of the two kinds are not told apart by their bytes, only by their list's tag.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.commits_iff": {
+    "statement": "\"The statement commits these lists\" is the seven equalities of `apply` (lib.rs:1367-1380), one per list-digest slot of the 18 public words.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.listHash_eq_or_collision": {
+    "statement": "A list digest (lib.rs:748-757) of fixed-width records identifies the list, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockRecords.commits_binds": {
+    "statement": "The 18-word public statement binds the published lists: two well-formed list sets matching the same seven digests are equal, or the hash parameter collides.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.zeros_length": {
+    "statement": "A run of n zero bytes has exactly n bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be32_length": {
+    "statement": "A 32-byte big-endian word is exactly 32 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be20_length": {
+    "statement": "A big-endian address is exactly 20 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be8_length": {
+    "statement": "A big-endian u64 is exactly 8 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be4_length": {
+    "statement": "A big-endian u32 is exactly 4 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.wordLimit_eq": {
+    "statement": "The word bound 115792089237316195423570985008687907853269984665640564039457584007913129639936 is 256^32.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.limbLimit_eq": {
+    "statement": "The u64 bound 18446744073709551616 is 256^8.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.addressLimit_eq": {
+    "statement": "The address bound 1461501637330902918203684832716283019655932542976 is 256^20.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.word_lt": {
+    "statement": "Every 32-byte word, as a number, is below 256^32.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.address_lt": {
+    "statement": "Every address, as a number, is below 256^20.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.u64_lt": {
+    "statement": "Every u64, as a number, is below 256^8.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.u32_lt": {
+    "statement": "Every u32, as a number, is below 256^4.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be32_injective": {
+    "statement": "Two words with the same 32 big-endian bytes are equal.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be20_injective": {
+    "statement": "Two addresses with the same 20 big-endian bytes are equal.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be8_injective": {
+    "statement": "Two u64 values with the same 8 big-endian bytes are equal.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be4_injective": {
+    "statement": "Two u32 values with the same 4 big-endian bytes are equal.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bytesLE_zero": {
+    "statement": "Zero written little-endian in n bytes is n zero bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bytesBE_zero": {
+    "statement": "Zero written big-endian in n bytes is n zero bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.readBE_zeros": {
+    "statement": "n zero bytes read as a big-endian number are zero.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bytesBE_eq_zeros_iff": {
+    "statement": "A number below 256^n written in n bytes is all zero bytes exactly when the number is zero.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bytesBE_split": {
+    "statement": "The n+m big-endian bytes of a number are the a high bytes of its quotient followed by the b low bytes of its remainder.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.word_length": {
+    "statement": "`word(n)` (lib.rs:146-150) is 32 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.addressWord_length": {
+    "statement": "`address_word(a)` (lib.rs:157-161) is 32 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.word_eq_be32": {
+    "statement": "`word(n)` is the 32-byte big-endian numeral of n.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.addressWord_eq_be32": {
+    "statement": "`address_word(a)` is the 32-byte big-endian numeral of the address.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.word_injective": {
+    "statement": "Two u64 values with the same `word` bytes are equal.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.addressWord_injective": {
+    "statement": "Two addresses with the same `address_word` bytes are equal.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.wordValue_word": {
+    "statement": "`word_value` (lib.rs:153-155) reads back the u64 that `word` wrote.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.wordValue_be32": {
+    "statement": "On a 32-byte word, `word_value` accepts exactly the numbers below 2^64 and returns the number.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.wordValue_canonical": {
+    "statement": "A 32-byte word that `word_value` accepts is the `word` of that u64 (no other bytes are accepted).",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.assetWord_length": {
+    "statement": "`asset_word(n)` (lib.rs:126-130) is 32 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.assetIndex_assetWord": {
+    "statement": "`asset_index` of `asset_word(n)` is n-1 for n from 1 to 4 (lib.rs:133-136).",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.assetIndex_be32": {
+    "statement": "A word names asset index i exactly when i is below 4 and the word is the number i+1.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.byte_and_clear": {
+    "statement": "Masking a byte with 0x3f leaves its top two bits clear.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.byte_clear_fixes": {
+    "statement": "A byte whose top two bits are clear is unchanged by the 0x3f mask.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bodyMask_length": {
+    "statement": "The `body_hash` mask (lib.rs:531-533) keeps the length of the digest.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bodyMask_head": {
+    "statement": "The byte at distance k is masked exactly when its position is a multiple of four below 32, and is read unchanged otherwise.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bodyMask_isBodyHash": {
+    "statement": "Whatever 32 bytes a hash returns, the masked word passes `is_body_hash` (lib.rs:537-539).",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bodyMask_eq_self": {
+    "statement": "The mask changes nothing in bytes whose masked positions already have their top two bits clear.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bodyMask_fixes": {
+    "statement": "The mask changes nothing in a word that already passes `is_body_hash`.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.be32_toWord": {
+    "statement": "32 bytes read as a word and written back are the same 32 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.bodyHash_isBodyHash": {
+    "statement": "Every body hash (the masked SHA-256 of a body, lib.rs:529-535) passes `is_body_hash`.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.listDomain_is_ascii": {
+    "statement": "The list domain of the statement model is the ASCII string `tacit-v2-list` (lib.rs:117).",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.domain_lengths": {
+    "statement": "The eight hash domain strings (lib.rs:116-123) have lengths 14, 13, 14, 14, 13, 13, 19, 16.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.domains_prefix_free": {
+    "statement": "No hash domain string of the block program is a prefix of another.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.tagged_preimages_differ": {
+    "statement": "Hash inputs that start with two different domain strings never coincide, whatever follows the domain.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.digest_eq_or_collision": {
+    "statement": "A digest of an injective preimage identifies the preimage, or exhibits two different inputs with one digest (a collision of the hash parameter).",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.tagged_digest_collision": {
+    "statement": "Equal digests of inputs of two different domains are a collision of the hash parameter.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.h64Block_length": {
+    "statement": "The block `h64` compresses (lib.rs:242-253) is 64 bytes.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.h64Block_injective": {
+    "statement": "The 64-byte block of `h64` determines both of its 32-byte words.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.nfRecord_eq_h64": {
+    "statement": "`nf_record(value, next)` (lib.rs:256-258) is `h64(value, next)`.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.h64_eq_or_collision": {
+    "statement": "Equal `h64` digests come from equal word pairs, or from two different 64-byte blocks with one compression output.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
+  },
+  "Tacit.BlockWords.h64Nat_collision": {
+    "statement": "A collision of the numeral hash on two different in-range pairs is a collision of the compression function on two different 64-byte blocks.",
+    "source": "[lib.rs](https://github.com/z0r0z/tacit/blob/091dac9e1ca8a2eb2bbef6849ad0e607c0c25245/contracts/starfish/block/src/lib.rs)"
   }
 }
