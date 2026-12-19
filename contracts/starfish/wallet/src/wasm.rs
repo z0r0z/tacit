@@ -200,6 +200,15 @@ impl WalletJs {
         self.0.restore_counters(nonce, next_box);
     }
 
+    /// Search the 128-byte record (asset, shares, body, amount) without proving or changing counters.
+    /// Returns [fee in shares, nonce] or undefined within this window. Try at most 64 combinations.
+    /// The body does not authenticate a refund address or establish that a deposit is pending.
+    #[wasm_bindgen(js_name = findDeposit)]
+    pub fn find_deposit(&self, record: &[u8], fees: &[u64], start: u64, count: u32) -> Result<Option<Vec<u64>>, JsError> {
+        let record = record.try_into().map_err(|_| err("a deposit record is 128 bytes"))?;
+        Ok(self.0.lookup_deposit(record, fees, start, count).map_err(err)?.map(|(fee, nonce)| vec![fee, nonce]))
+    }
+
     /// A deposit the landing contract holds pending, its 128-byte record: no deposit this wallet hands out names its body.
     pub fn pending(&mut self, record: &[u8]) -> Result<(), JsError> {
         self.0.pending(record.try_into().map_err(|_| err("a deposit record is 128 bytes"))?);
