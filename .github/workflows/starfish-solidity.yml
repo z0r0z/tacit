@@ -14,6 +14,9 @@ on:
       - 'contracts/starfish/fv/adversarial/**'
       - 'contracts/starfish/fv/halmos/**'
       - 'contracts/starfish/programs/pins.json'
+      - 'contracts/starfish/programs/toolchain.json'
+      - 'tests/starfish-toolchain.test.mjs'
+      - '.github/workflows/contracts-ci.yml'
       - 'contracts/deployments/**'
       - 'contracts/ci-install-solc.sh'
       - '.github/workflows/starfish-solidity.yml'
@@ -35,6 +38,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check workflow pins against the Starfish release toolchain
+        run: node tests/starfish-toolchain.test.mjs
       - uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1
         with:
           version: v1.5.1
@@ -58,7 +63,10 @@ jobs:
         run: |
           set -eo pipefail
           log="$RUNNER_TEMP/starfish-forge.log"
-          forge test --offline --no-match-path '*Fork.t.sol' --color never | tee "$log"
+          # Repeat the same inputs on reruns and vary them across revisions.
+          seed="0x$(git rev-parse HEAD)"
+          echo "Forge fuzz and invariant seed: $seed"
+          forge test --fuzz-seed "$seed" --offline --no-match-path '*Fork.t.sol' --color never | tee "$log"
           # Forge can exit successfully when it finds no tests.
           if ! grep -Eq '^Ran .* test suites? in .*: [1-9][0-9]* tests? passed, 0 failed,' "$log"; then
             echo "::error::Expected a Forge summary with at least one passing test"
