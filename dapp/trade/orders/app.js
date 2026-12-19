@@ -1,7 +1,7 @@
 // TAC orders: one book for every resting order on zSwap's two order boards (the Swapboard's fixed orders and the Dutchboard's sliding ones), drawn as
 // curves against the pool's price, with a ticket to place a fixed, sliding or private order and one to take the best price across both.
 // The calldata and the pricing are evm-limit-orders.js and evm-dutch-orders.js (both run against a mainnet fork); this file reads, draws and sends.
-import { makeConnect } from '/trade/connect.js?cb=c15e8f94';
+import { makeConnect } from '/trade/connect.js?cb=19feee56';
 import { $, esc, ethCall, rpc, word, wordAt, now as wallNow, fmtUnits, parseUnits, plain, usd, sig, short } from '/trade/util.js?cb=9c8b4133';
 import { drawCurves, pctFrom, durText, horizonFor } from '/trade/orders/curves.js?cb=37e86fc6';
 import { kindOf, resolveRecipient } from '/trade/orders/names.js?cb=adb40914';
