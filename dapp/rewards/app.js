@@ -335,6 +335,12 @@ async function signedIn(address) {
   if (!mine) throw new Error('Your wallet did not share an account.');
   if (mine !== address) throw new Error(`Your wallet is on ${short(mine)}. Switch it to ${short(address)} to claim.`);
 }
+// A wallet with no ETH cannot pay for the claim, and some wallets (Phantom) then fail with only "Unexpected error": say it plainly before asking the wallet.
+async function gasCheck(address) {
+  let bal = null;
+  try { bal = BigInt(await readRpc('eth_getBalance', [address, 'latest'], undefined, { health })); } catch { return; }   // unreadable: let the wallet decide
+  if (bal === 0n) throw new Error('This wallet has no ETH to pay the network fee. Send it a little ETH (about 0.003) on Ethereum, then claim.');
+}
 async function pointsTx(address) {
   const attempt = async (c) => {
     if (!c) throw new Error('Could not read your claim just now. Nothing was sent: try again in a moment.');
@@ -376,6 +382,7 @@ async function claim(kind, address, btn, to = '') {
       }
     }
     await signedIn(address);
+    await gasCheck(address);
     btn.textContent = 'Confirm in your wallet…'; react('think');
     const send = (t) => wallet.sendTx({ to: t.to, data: t.data, from: address });
     const key = `${kind}:${address}`, earlier = pendingOf()[key], was0 = earlier ? await pendingState(earlier) : null, state = was0?.state ?? null;
