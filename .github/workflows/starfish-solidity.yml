@@ -49,10 +49,16 @@ jobs:
         run: |
           bash contracts/ci-install-solc.sh 0.8.39
           fetch_lib() {
-            local dir="contracts/lib/$1"
+            local dir="contracts/lib/$1" tag
+            tag=$(jq -er --arg name "$1" '.libs[$name].tag' contracts/starfish/programs/toolchain.json)
             git init -q "$dir"
-            git -C "$dir" fetch -q --depth 1 "https://github.com/$2.git" "$3"
+            git -C "$dir" fetch -q --depth 1 "https://github.com/$2.git" "refs/tags/$tag"
+            if [[ "$(git -C "$dir" rev-parse 'FETCH_HEAD^{commit}')" != "$3" ]]; then
+              echo "::error::$1 $tag does not match the pinned commit"
+              exit 1
+            fi
             git -C "$dir" checkout -q --detach "$3"
+            test "$(git -C "$dir" rev-parse HEAD)" = "$3"
           }
           # forge-std v1.16.1 and solady v0.1.26, as in Contracts CI.
           fetch_lib forge-std foundry-rs/forge-std 620536fa5277db4e3fd46772d5cbc1ea0696fb43
@@ -63,10 +69,15 @@ jobs:
         run: |
           set -eo pipefail
           log="$RUNNER_TEMP/starfish-forge.log"
-          # Repeat the same inputs on reruns and vary them across revisions.
+          pins=programs/toolchain.json
+          version=$(forge --version | awk 'NR == 1 {print $3}')
+          test "v${version%-stable}" = "$(jq -er .forge "$pins")"
+          test "$(forge config --offline --json | jq -er .solc)" = "$(jq -er .solc "$pins")"
+          # A stable seed helps reproduce stateless fuzz cases on the same build.
           seed="0x$(git rev-parse HEAD)"
-          echo "Forge fuzz and invariant seed: $seed"
-          forge test --fuzz-seed "$seed" --offline --no-match-path '*Fork.t.sol' --color never | tee "$log"
+          echo "Forge fuzz seed: $seed"
+          echo "Invariant calls can vary on reruns. Use the failing counterexample sequence below for diagnosis."
+          forge test --fuzz-seed "$seed" --offline --no-match-path '*Fork.t.sol' --color never 2>&1 | tee "$log"
           # Forge can exit successfully when it finds no tests.
           if ! grep -Eq '^Ran .* test suites? in .*: [1-9][0-9]* tests? passed, 0 failed,' "$log"; then
             echo "::error::Expected a Forge summary with at least one passing test"
