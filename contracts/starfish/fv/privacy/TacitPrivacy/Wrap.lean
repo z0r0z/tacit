@@ -6,8 +6,8 @@ import TacitPrivacy.NegativeControls
 /-!
 # The block wrap: the families, at the real sizes, and their controls
 
-The wrap proof (the zero-knowledge compact shrink of the pinned Ziren fork) is modelled as an ordered
-system of pad blocks (`Pads.lean`).  This file
+The wrap proof (the compact shrink proof of the pinned Ziren fork, run with blinding on) is modelled as
+an ordered system of pad blocks (`Pads.lean`).  This file
 
 * states, family by family, the uniformity of the revealed values at the **real sizes** of the code
   (`WrapParams.lean`, generated from the pinned sources): the column openings against the random rows,
@@ -17,7 +17,7 @@ system of pad blocks (`Pads.lean`).  This file
 * proves **negative controls**: with a rank-deficient random-row matrix, a zero challenge, one seed
   short, or a cyclic dependence between blocks, the revealed law DOES depend on the witness;
 * names the WHIR chain statement (`whir_chain_hides`), whose per-stage onto-ness is a hypothesis (the
-  "joint rank" event; see `JointRank.lean` for the part of it that is proved).
+  "joint rank" event, whose probability is not formalized here).
 
 What is NOT here: that the Rust prover reveals exactly these blocks with this ordering (that is the
 argued, tested part), the Fiat-Shamir/Merkle/hash layer, the WHIR stage-0 sumcheck masks (a lemma of the
@@ -196,6 +196,19 @@ theorem layer_zero_leaks :
     ∃ a a' : K × K, (unif (K × K)).map (fun p => (layerHom (0 : K)) p + a)
       ≠ (unif (K × K)).map (fun p => (layerHom (0 : K)) p + a') :=
   exists_offsets_distinguishable (layerHom (0 : K)) layerHom_zero_not_surjective
+
+/-- **One opening too many.**  A column that reveals `n + 1` base coordinates against `n` random-row cells
+leaks (`column_coordinates_eq_random_rows` says the real margin is exactly zero): there are more possible
+revealed vectors than pad vectors, so the reveal map is never onto, whatever the weight matrix is. -/
+theorem column_extra_opening_leaks {n : ℕ} (A : Matrix (Fin (n + 1)) (Fin n) K) :
+    ∃ a a' : Fin (n + 1) → K, (unif (Fin n → K)).map (fun r => (mulVecHom A) r + a)
+      ≠ (unif (Fin n → K)).map (fun r => (mulVecHom A) r + a') := by
+  refine exists_offsets_distinguishable _ ?_
+  intro hs
+  have hle := Fintype.card_le_of_surjective (mulVecHom A) hs
+  simp only [Fintype.card_fun, Fintype.card_fin] at hle
+  have h1 : 1 < Fintype.card K := Fintype.one_lt_card
+  exact absurd hle (not_le.mpr (Nat.pow_lt_pow_right h1 (Nat.lt_succ_self n)))
 
 variable {ι : Type} [Fintype ι] [DecidableEq ι]
 

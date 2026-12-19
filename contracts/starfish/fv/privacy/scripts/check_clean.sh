@@ -9,10 +9,11 @@
 #                                          has the Lean toolchain but not the Rust sources)
 #
 # Environment: ZIREN_DIR (optional) a checkout of the pinned Ziren fork; with it the wrap constants
-# are checked too (they cannot be checked without it: the fork is private).
+# are checked too (they cannot be checked without it: the fork is not public).
 #
 # Exit status 0 only if every step passes.
 set -u
+export PYTHONDONTWRITEBYTECODE=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PKG="$(dirname "$HERE")"
 cd "$PKG" || exit 2

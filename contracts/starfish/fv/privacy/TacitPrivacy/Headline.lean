@@ -80,6 +80,7 @@ import TacitPrivacy.NegativeControls
 #print axioms TacitPrivacy.Wrap.stage_masks_cover_fold_messages
 -- wrap: negative controls
 #print axioms TacitPrivacy.Wrap.column_rank_deficient_leaks
+#print axioms TacitPrivacy.Wrap.column_extra_opening_leaks
 #print axioms TacitPrivacy.Wrap.zero_challenge_leaks
 #print axioms TacitPrivacy.Wrap.layer_zero_leaks
 #print axioms TacitPrivacy.Wrap.too_few_seeds_leaks

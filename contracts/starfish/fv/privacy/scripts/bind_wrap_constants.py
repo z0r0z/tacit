@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the numeric parameters of the Starfish block wrap (the zero-knowledge compact shrink of the
+"""Bind the numeric parameters of the Starfish block wrap (the blinded compact shrink of the
 Ziren fork) to the Lean package.
 
 The wrap's sources are NOT in this repository: they are read from a checkout of the pinned Ziren fork

@@ -207,13 +207,13 @@ If one of them moves or changes, `--check` fails: re-read the model against the 
     plonky3 fri/src/hiding_pcs.rs:771 [sha256/12: 6a922883e326]
 * randomizer: uniform draw
     plonky3 fri/src/hiding_pcs.rs:768 [sha256/12: bb1dd41783ef]
-* prover: quotient chunks doubled in zk
+* prover: quotient chunks doubled when blinding is on
     contracts/starfish/vendor/p3-uni-stark/src/prover.rs:220 [sha256/12: a4363fbe3595]
-* prover: trace domain doubled in zk
+* prover: trace domain doubled when blinding is on
     contracts/starfish/vendor/p3-uni-stark/src/prover.rs:227 [sha256/12: 27370d6eb10b]
 * prover: batch gets (R(X) - R(z)) / (X - z)
     contracts/starfish/vendor/p3-uni-stark/src/prover.rs:361 [sha256/12: 18889746eeed]
-* prover: upstream notes the randomizer is only statistically zk
+* prover: upstream's own note says the randomizer hides only statistically
     contracts/starfish/vendor/p3-uni-stark/src/prover.rs:365 [sha256/12: 9685783fdad3]
 * spend prove(): blinding and salts seeded from the operating system
     contracts/starfish/spend/src/lib.rs:770 [sha256/12: 4ee6ffb28f76]

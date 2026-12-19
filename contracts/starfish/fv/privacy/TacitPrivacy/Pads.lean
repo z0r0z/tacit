@@ -19,8 +19,9 @@ revealed block i   =   (an offset that may depend on the witness and on the pads
 `ordered_pads_uniform` is the composition lemma: if the blocks are put in some order, every block's
 offset reads only pads of blocks that come before it, and every block's map is onto, then the whole
 vector of revealed blocks is uniform.  The offset may be an arbitrary (for instance quadratic)
-function of the earlier pads and of the witness; this is the "ordering condition" that the written
-argument for the wrap needs for the GKR layer cells.
+function of the earlier pads and of the witness; this is the "ordering condition" that any hiding
+argument for the wrap needs for the GKR layer cells (a later round message can depend nonlinearly on
+an earlier layer value).
 
 Nothing here knows about Rust: the Lean statement is about the abstract blocks.  What ties it to the
 protocol is (a) the per-family maps and their surjectivity conditions (`WrapFamilies.lean`), (b) the
@@ -77,7 +78,7 @@ def snocEquiv' {m : ℕ} (α : Fin (m + 1) → Type) :
   right_inv v := by
     exact Fin.snoc_init_self v
 
-/-- **Ordered composition of pad blocks** (Lemma 2 of the written wrap argument, in exact form).
+/-- **Ordered composition of pad blocks** (the composition step of the wrap argument, in exact form).
 
 Blocks `B 0, …, B (m-1)`; the pad cells of all blocks are drawn uniformly and independently.  Block
 `i` reveals `a i v + (B i).L (v i)`, where `v` is the vector of all pads and the offset `a i` may be any

@@ -307,13 +307,13 @@ def build(repo, plonky3_arg):
     fingerprint("randomizer: uniform matrix of the trace extension height", hiding,
                 r"self\.num_random_codewords \+ Challenge::DIMENSION,")
     fingerprint("randomizer: uniform draw", hiding, r"let m = DenseMatrix::rand\(")
-    fingerprint("prover: quotient chunks doubled in zk", prover,
+    fingerprint("prover: quotient chunks doubled when blinding is on", prover,
                 r"let num_quotient_chunks = 1 << \(log_num_quotient_chunks \+ config\.is_zk\(\)\);")
-    fingerprint("prover: trace domain doubled in zk", prover,
+    fingerprint("prover: trace domain doubled when blinding is on", prover,
                 r"let ext_trace_domain = pcs\.natural_domain_for_degree\(degree \* \(config\.is_zk\(\) \+ 1\)\);")
     fingerprint("prover: batch gets (R(X) - R(z)) / (X - z)", prover,
                 r"Then the method will add `\(R\(X\) - R\(z\)\) / \(X - z\)`")
-    fingerprint("prover: upstream notes the randomizer is only statistically zk", prover,
+    fingerprint("prover: upstream's own note says the randomizer hides only statistically", prover,
                 r"TODO: This approach is only statistically zk")
     fingerprint("spend prove(): blinding and salts seeded from the operating system", lib,
                 r"let os = \|\| StdRng::from_rng\(&mut rand::rng\(\)\);")
