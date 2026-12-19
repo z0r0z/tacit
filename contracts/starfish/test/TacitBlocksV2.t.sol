@@ -1104,6 +1104,50 @@ contract TacitBlocksV2Test is TacitBlocksV2Base {
         assertEq(bob.balance, 1 ether);
     }
 
+    function test_pendingDepositsLandAfterRetirement() public {
+        Blk memory b;
+        for (uint256 i; i < 4; ++i) {
+            bytes32 a = bytes32(i + 1);
+            _deposit(a, 1e8, 1e8, a);
+            b.deposits = bytes.concat(b.deposits, _dep(a, 1e8, 1e8, a));
+            b.pool[i] = 1e8;
+            b.shares[i] = 1e8;
+        }
+        vm.prank(gov);
+        chain.retire(address(v1));
+        _land(b);
+        for (uint256 i = 1; i <= 4; ++i) {
+            bytes32 a = bytes32(i);
+            assertEq(chain.pendingIn(a), 0);
+            assertEq(chain.inChain(a), 1e8);
+            vm.expectRevert(TacitBlocksV2.NotPending.selector);
+            chain.reclaim(a, 1e8, 1e8, a, alice);
+        }
+    }
+
+    // These deposits are unforced, still at rate one and within caps. Retirement alone does not accelerate reclaim.
+    function test_pendingDepositsKeepReclaimDeadlineAfterRetirement() public {
+        for (uint256 i = 1; i <= 4; ++i) {
+            _deposit(bytes32(i), 1e8, 1e8, bytes32(i));
+        }
+        vm.prank(gov);
+        chain.retire(address(v1));
+        uint256 deadline = T0 + chain.RECLAIM_AFTER();
+        vm.warp(deadline - 1);
+        for (uint256 i = 1; i <= 4; ++i) {
+            vm.expectRevert(TacitBlocksV2.TooSoon.selector);
+            chain.reclaim(bytes32(i), 1e8, 1e8, bytes32(i), alice);
+        }
+        vm.warp(deadline);
+        for (uint256 i = 1; i <= 4; ++i) {
+            bytes32 a = bytes32(i);
+            uint256 beforeRefund = a == ETH ? alice.balance : _token(a).balanceOf(alice);
+            chain.reclaim(a, 1e8, 1e8, a, alice);
+            assertEq(a == ETH ? alice.balance : _token(a).balanceOf(alice), beforeRefund + 1e8 * UNIT);
+            assertEq(chain.pendingIn(a), 0);
+        }
+    }
+
     function test_forcedDepositOnlyByItsRefundAddress() public {
         _deposit(DAI, 1e8, 1e8, bytes32(uint256(7)));
         bytes memory payload = abi.encodePacked(bytes32(0), DAI, uint8(1), uint64(1e8), uint64(1e8), bytes32(uint256(7)), hex"c0ffee");
