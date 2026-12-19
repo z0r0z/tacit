@@ -122,12 +122,13 @@ test('/reverse/ goes to the reverse service and everything else to the one it ha
 // The reverse side reads its notes with the wallet module. Loaded in the daemon, the module treats the Tacit API's chain proxy as unusable unless it is told it is a headless host
 // (before it loads), and then reads the public explorers directly: from Render's shared address every one of those reads was refused "rate limited", so the reverse side could
 // not read its own notes ("available: null") for as long as it ran. Measured: flag off, 16 reads to mempool.space and blockstream; flag on, none, all through the proxy.
-test('the daemon tells the wallet module it is a headless host, before the module loads and only when the reverse side is on', () => {
+test('the daemon tells the wallet module it is a headless host, before the module loads and only when the reverse side or the stuck TAC loop is on', () => {
   const src = readFileSync(new URL('../fastbridge-lp/server.mjs', import.meta.url), 'utf8');
   const set = src.indexOf('__TACIT_CHAIN_VIA_WORKER__ = true'), load = src.indexOf('await loadTacit(');
   assert.ok(set > 0 && load > 0 && set < load, 'set before the module is loaded (it reads the flag once, as it loads)');
   const line = src.slice(src.lastIndexOf('\n', set) + 1, src.indexOf('\n', set));
-  assert.match(line, /^if \(C\.reverse && C\.reverse\.enabled === true\) \{/, 'only for the reverse side, which is the one thing here that reads through the module');
+  assert.match(line, /^if \(STUCK \|\| \(C\.reverse && C\.reverse\.enabled === true\)\) \{/, 'only for the reverse side and the stuck TAC loop, the two things here that read through the module');
+  assert.match(src, /const STUCK = !PAIR && !TETH && \(process\.env\.FB_LP_STUCK \|\| C\.stuck\?\.mode \|\| 'off'\)/, 'and the loop is off unless it is switched on');
   assert.match(line, /__TACIT_WORKER_BASE__ = process\.env\.TACIT_WORKER_BASE \|\| 'https:\/\/api\.tacit\.finance'/);
   assert.equal(src.split('__TACIT_CHAIN_VIA_WORKER__').length - 1, 1, 'set once, nowhere else');
 });
