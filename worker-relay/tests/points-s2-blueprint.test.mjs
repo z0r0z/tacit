@@ -41,10 +41,10 @@ test('no secret has a value in the blueprint, and none of tacit-points\' own cor
   assert.ok(!/0x[0-9a-fA-F]{64}\b/.test(block), 'no 32-byte 0x value (a key) in the block');
 });
 
-// z's decision of 2026-12-19: the six pockets at tacit-points' original sizes (27,500 TAC), each over the program's 90 days, ended with it, except that the liquidity campaign's end is an
-// hour later (it asks its end of the time a day is paid: see the real-code test below). The literals are written out here on purpose: the blueprint is checked against them, not against
+// z's decision of 2026-12-19: the six pockets at tacit-points' original sizes (27,500 TAC), each over the program's 90 days, ended with it, except that the liquidity campaign's end is six
+// hours later (it asks its end of the time a day is paid: see the real-code test below). The literals are written out here on purpose: the blueprint is checked against them, not against
 // the code that wrote it.
-const END = '1805673600', LP_END = '1805677200';
+const END = '1805673600', LP_END = '1805695200';
 const DECIDED = {
   POINTS_MINE_SCHEDULE: '20809:daily=157.77,cap=0.004', POINTS_MINE_POCKET_WEI: '14200000000000000000000', POINTS_MINE_END_SEC: END,
   POINTS_CEREMONY_SCHEDULE: '20809:daily=17.22,cap=0.0333', POINTS_CEREMONY_POCKET_WEI: '1550000000000000000000', POINTS_CEREMONY_END_SEC: END,
@@ -70,9 +70,9 @@ test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, 
   assert.equal(total, 27_500n * WAD);
   assert.equal(dailies, 30552n * 10n ** 16n, 'the six dailies add up to 305.52 TAC');
   assert.equal(parseLpSchedule(S2.env.POINTS_LP_SCHEDULE)[0].createWei, 0n, 'the liquidity campaign pays no opening bonus');
-  // every end is the program's, the start of the day after its last day (2027-03-22T00:00:00Z), but the liquidity campaign's: an hour later
+  // every end is the program's, the start of the day after its last day (2027-03-22T00:00:00Z), but the liquidity campaign's: six hours later
   assert.equal(Number(END), (FIRST_DAY + 90) * 86400);
-  assert.equal(Number(LP_END), Number(END) + 3600);
+  assert.equal(Number(LP_END), Number(END) + 6 * 3600);
   assert.deepEqual(Object.entries(S2.env).filter(([k]) => /^POINTS_.*_END_SEC$/.test(k) && !/TASKS/.test(k)).filter(([, v]) => v !== END).map(([k]) => k), ['POINTS_LP_END_SEC'], 'the liquidity campaign is the only pocket whose end is not the program\'s');
   assert.ok(!('POINTS_TETHBTC_BACK' in S2.env) && !S2.dashboard.includes('POINTS_TETHBTC_BACK'), 'the back payment is not carried');
   // tacit-points' own schedules keyed before the program are not here, and the pool and scan settings tacit-points keeps in its dashboard are asked for
@@ -265,14 +265,16 @@ test('the pockets\' end, 1805673600, with the real campaign code: mining is paid
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM reward_adjustments WHERE id LIKE 'pm:day:20900:%'").get().n, 0);
 });
 // The liquidity campaign asks its end of the TIME a day is paid (lib/points-lp-service.js: holdFor(total, t) with t the clock when the day is settled), not of the day's start like the others,
-// and the program's last day is paid about 30 minutes after it ends. At the program's own end that day would be held as ended; an hour later it is paid, and the day after it, paid a day
-// later, is not. The real service on a real store, a fake chain of one pool (the same shape as tests/points-lp-service.test.mjs's), the blueprint's own schedule, pocket and end.
-test('the liquidity campaign\'s end, 1805677200: its last day, 20898, is paid and day 20899 is held as ended; at the program\'s end, 1805673600, day 20898 would be lost', async () => {
+// and the program's last day is paid no sooner than about 30 minutes after it ends. At the program's own end that day would be held as ended; at the blueprint's end, six hours later, it is paid
+// (settled up to 6 hours after the day ends), and the day after it, paid a day later at the soonest, is not. The real service on a real store, a fake chain of one pool (the same shape as
+// tests/points-lp-service.test.mjs's), the blueprint's own schedule, pocket and end.
+test('the liquidity campaign\'s end, 1805695200: its last day, 20898, is paid (even settled 5.5 hours late) and day 20899 is held as ended; at the program\'s end, 1805673600, day 20898 would be lost', async () => {
   const HOUR = 3600, DAY = 86400, EPOCH = 1_790_000_000, T = (day, h = 0, m = 0) => day * DAY + h * HOUR + m * 60, LAST = FIRST_DAY + 89;
   const ZERO = '0x0000000000000000000000000000000000000000', DEAD = '0x000000000000000000000000000000000000dEaD';
   const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', FEED = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';
   const POOL = '0xaaaa000000000000000000000000000000000001', SYN = '0xcccc000000000000000000000000000000000003', HOLDER = '0x1111111111111111111111111111111111111111';
-  const run = async (endSec) => {
+  // `settleAt`: when the service first runs after day 20898 ends (the earliest it can pay the day is 1800 s after its end)
+  const run = async (endSec, settleAt = T(LAST + 1) + 1900) => {
     const dir = mkdtempSync(join(tmpdir(), 'lp-end-')), store = openStore(join(dir, 'p.db'));
     const clock = { t: T(LAST) - 2 * HOUR }, said = [];
     // the pool's shares, all minted before day 20898 begins: a thousand units to the dead address, then 600 shares to the holder
@@ -308,20 +310,26 @@ test('the liquidity campaign\'s end, 1805677200: its last day, 20898, is paid an
     const paid = (day) => store.db.prepare('SELECT wei FROM reward_adjustments WHERE id = ?').get(dayId(day, HOLDER))?.wei;
     const hours = async (from, to) => { for (let t = from; t < to; t += HOUR) { clock.t = t; await lp.cycle(); } };
     await hours(T(LAST) - 2 * HOUR, T(LAST + 1));              // day 20898, an hourly reading each
-    clock.t = T(LAST + 1) + 1900; await lp.cycle();            // it is over and its grace (1800 s) has passed: the day is paid now, 1900 s after its end
+    clock.t = settleAt; await lp.cycle();                      // the day is over and its grace (1800 s) has passed: it is paid now, or held
     const lastDay = paid(LAST);
-    await hours(T(LAST + 1) + HOUR, T(LAST + 2));              // day 20899, an hourly reading each
+    await hours(Math.ceil((settleAt + 1) / HOUR) * HOUR, T(LAST + 2));      // day 20899, an hourly reading each
     clock.t = T(LAST + 2) + 1900; await lp.cycle();
     return { lastDay, after: paid(LAST + 1), said };
   };
   const end = Number(S2.env.POINTS_LP_END_SEC);
-  assert.equal(end, Number(S2.env.POINTS_MINE_END_SEC) + 3600, 'the blueprint\'s end is the others\' plus an hour');
+  assert.equal(end, Number(S2.env.POINTS_MINE_END_SEC) + 6 * HOUR, 'the blueprint\'s end is the others\' plus six hours');
   const asBlueprint = await run(end);
   assert.ok(asBlueprint.lastDay && BigInt(asBlueprint.lastDay) > 0n, `the program's last day is paid at the blueprint's end (${asBlueprint.lastDay}): ${asBlueprint.said.join(' | ')}`);
   assert.equal(BigInt(asBlueprint.lastDay), 6666n * 10n ** 16n, 'it pays the holder the schedule\'s whole 66.66 TAC (the pool is worth more than the cap needs)');
   assert.equal(asBlueprint.after, undefined, 'the day after it is not paid');
   assert.ok(asBlueprint.said.some((m) => /lp credits wait: ended \(day 20899/.test(m)), `day 20899 is held for the campaign having ended: ${asBlueprint.said.join(' | ')}`);
-  const atProgramEnd = await run(end - 3600);
+  // the margin: settled five and a half hours after the day ended it is still paid; one second after the end it is held
+  const late = await run(end, T(LAST + 1) + 5.5 * HOUR);
+  assert.equal(BigInt(late.lastDay ?? 0), 6666n * 10n ** 16n, `day 20898, first settled 5.5 hours after it ended, is paid: ${late.said.join(' | ')}`);
+  const tooLate = await run(end, end + 1);
+  assert.equal(tooLate.lastDay, undefined, 'settled one second after the campaign\'s end it is not');
+  assert.ok(tooLate.said.some((m) => /lp credits wait: ended \(day 20898/.test(m)), `it is held for the campaign having ended: ${tooLate.said.join(' | ')}`);
+  const atProgramEnd = await run(end - 6 * HOUR);
   assert.equal(atProgramEnd.lastDay, undefined, 'at the program\'s own end the last day would not be paid');
   assert.ok(atProgramEnd.said.some((m) => /lp credits wait: ended \(day 20898/.test(m)), `it is held for the campaign having ended: ${atProgramEnd.said.join(' | ')}`);
 });

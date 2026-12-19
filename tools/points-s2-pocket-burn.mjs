@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RENDER_YAML, readBlueprint, writeBlueprint, spliceRegion, iso } from './points-s2-lib.mjs';
-import { POCKETS, FIRST_DAY, DAYS, LAST_DAY, END_SEC, WAD, BASE_POT_TAC, dailyTac, scheduleOf, pocketWeiOf, settingsOf, endSecOf, totalTac, dailyTotalCents, baseDayCents, fullProgramCents } from './points-s2-pockets.mjs';
+import { POCKETS, FIRST_DAY, DAYS, LAST_DAY, END_SEC, WAD, BASE_POT_TAC, dailyTac, scheduleOf, pocketWeiOf, settingsOf, endSecOf, hoursText, totalTac, dailyTotalCents, baseDayCents, fullProgramCents } from './points-s2-pockets.mjs';
 
 export { POCKETS, FIRST_DAY, DAYS, END_SEC };
 export const PROGRAM_FIRST_DAY = FIRST_DAY;
@@ -60,7 +60,7 @@ export function tableLines(rows) {
   L.push(`Bonus pockets: six, decided by z on 2026-12-19, each at the size tacit-points gave it at the start: ${thousands(totalTac())} TAC on top of the ${thousands(BASE_POT_TAC)} TAC base pot, so the distributor must in the end hold ${thousands(BASE_POT_TAC + totalTac())} TAC.`);
   L.push(`Each pays over the program's ${DAYS} days (UTC days ${FIRST_DAY} to ${LAST_DAY}): daily = size / ${DAYS}, cut (never rounded up) at cents, so no pocket can overspend and what the cut leaves stays unspent; cap is tacit-points' latest per-unit cap;`);
   const later = POCKETS.filter((p) => endSecOf(p) !== END_SEC);      // the pockets whose end is not the program's
-  L.push(`every schedule starts at day ${FIRST_DAY}; END is ${END_SEC} (${iso(END_SEC)}, the start of day ${LAST_DAY + 1}) for every pocket${later.length ? ` but the ${later.map((p) => p.name).join(' and ')}, whose END is ${later.map((p) => `${endSecOf(p)} (${(endSecOf(p) - END_SEC) / 3600} hour later, see Rules)`).join(', ')}` : ''}. Rows, with what tacit-points' own pocket did (public /rewards, UTC days ${last - 6} to ${last} for the 7-day average):`);
+  L.push(`every schedule starts at day ${FIRST_DAY}; END is ${END_SEC} (${iso(END_SEC)}, the start of day ${LAST_DAY + 1}) for every pocket${later.length ? ` but the ${later.map((p) => p.name).join(' and ')}, whose END is ${later.map((p) => `${endSecOf(p)} (${hoursText(endSecOf(p) - END_SEC)} later, see Rules)`).join(', ')}` : ''}. Rows, with what tacit-points' own pocket did (public /rewards, UTC days ${last - 6} to ${last} for the 7-day average):`);
   let leftover = 0n;
   for (const r of rows) {
     const s1 = r.s1, size = r.sizeTac * WAD;
@@ -79,9 +79,9 @@ export function tableLines(rows) {
   L.push(`The balance monitor reads tacit-points' /rewards only, so its low-funding warning (under 3 covered days) does not watch this service until a monitor is pointed at it (POINTS_API_BASE); GET /rewards of this service reports the same figures.`);
   L.push(`Rules. A campaign pays from the later of the day the service first ran it and its schedule's first entry, and a day before the schedule's first entry has no terms and pays nothing: with every schedule starting at day ${FIRST_DAY}, no day before it`);
   L.push(`is credited whenever the service was deployed. A day is paid once over; mining, ceremony, both tETH campaigns and token pools ask END of the day's START (a day is paid if it starts no later than END_SEC, so day ${LAST_DAY + 1}, which`);
-  L.push(`starts at END, is paid too if its pocket has room left), the liquidity campaign asks it of the time of payment: its last day, ${LAST_DAY}, is paid about 30 minutes after END (the settle grace), so its END is one hour later,`);
   const lpEnd = endSecOf(POCKETS.find((p) => p.id === 'lp'));
-  L.push(`${lpEnd} (${iso(lpEnd)}): day ${LAST_DAY} is paid if it is settled within that hour (the pools' transfers read through the day's end, then the credit made); day ${LAST_DAY + 1} is paid a day later and is held as ended.`);
+  L.push(`starts at END, is paid too if its pocket has room left), the liquidity campaign asks it of the time of payment: its last day, ${LAST_DAY}, is paid no sooner than about 30 minutes after END (the settle grace), so its END is ${hoursText(lpEnd - END_SEC)} later,`);
+  L.push(`${lpEnd} (${iso(lpEnd)}): day ${LAST_DAY} is paid if it is settled by then (the pools' transfers read through the day's end, then the credit made), which leaves ${hoursText(lpEnd - END_SEC - 1800)} after the first moment it can be; day ${LAST_DAY + 1} is paid no sooner than 30 minutes after its own end, a day later, and is held as ended.`);
   L.push(`tETH held on Bitcoin and tETH in the Bitcoin pool keep their registered notes and deposits in the service's own database, so a holder registers again on this service (POST /tethbtc/register of this service). The back payment (POINTS_TETHBTC_BACK) was a`);
   L.push(`one-off and is not carried. A pocket of tacit-points whose END is after 2026-12-22 and that still has room (ceremony and the two tETH ones; mining's left is under one of its days) keeps crediting days from ${FIRST_DAY} out of what is left of it while its distributor`);
   L.push(`takes roots: a feed day can then be paid by both services, unless tacit-points' END_SEC for it is lowered to 1797897600 (2026-12-22T00:00:00Z).`);
