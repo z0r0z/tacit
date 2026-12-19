@@ -20,12 +20,17 @@ const guarded = (globalThis[Symbol.for('tacit.promptGuarded')] ||= new WeakSet()
 // Keep checks out of the RPC payload. Other copies of this module can use
 // the same installed wrapper, including its quiet period and retry state.
 const wrappers = (globalThis[Symbol.for('tacit.promptWrappers')] ||= new WeakMap());
-export async function checkedPrompt(provider, args, beforeAsk) {
+export function assertPromptProvider(provider) {
   const wrapper = wrappers.get(provider);
   // A different version may have installed a queue without per-attempt checks.
   if ((guarded.has(provider) && !wrapper) || (wrapper && provider.request !== wrapper.request)) {
-    throw Object.assign(new Error('Wallet provider changed. Reload this page.'), { code: 4100 });
+    throw Object.assign(new Error('Wallet provider changed. Reload this page.'), { code: 4100, reloadWallet: true });
   }
+}
+
+export async function checkedPrompt(provider, args, beforeAsk) {
+  assertPromptProvider(provider);
+  const wrapper = wrappers.get(provider);
   if (wrapper?.dispatch) return wrapper.dispatch(args, beforeAsk);
   // Read-only providers have no prompt queue.
   beforeAsk();

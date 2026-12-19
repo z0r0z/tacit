@@ -28,8 +28,9 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The unversioned prompt module may still be cached from a previous release.
 function requirePromptGuard() {
   if (typeof walletPrompts.checkedPrompt !== 'function') {
-    throw Object.assign(new Error('Reload this page to update the wallet connection.'), { code: 4100 });
+    throw Object.assign(new Error('Reload this page to update the wallet connection.'), { code: 4100, reloadWallet: true });
   }
+  walletPrompts.assertPromptProvider?.(S.provider);
 }
 
 // An account change can end the session during either provider prompt, even
@@ -362,6 +363,7 @@ async function goReceive(stale, free) {
     return;
   }
   if (b.index == null) { say('Finish this one in the wallet.', { wallet: true }); return; }
+  if (S.self) requirePromptGuard();
   say('Proving on this device…');
   await new Promise((ok) => setTimeout(ok, 30));
   if (stale()) return;
@@ -765,6 +767,9 @@ async function ethToWsteth(units) {
 
 // What a failure says on the card. Messages that are already plain pass through.
 function plain(e) {
+  // A deposit can lose its provider after proving. The wallet wraps the refusal
+  // when it drops the pending row. Keep recovery guidance for uncertain sends.
+  if (e?.dropped && !e.uncertain && e.cause?.reloadWallet) return 'Reload this page to update the wallet connection.';
   if (e?.code === 4001 || e?.code === 'ACTION_REJECTED') return 'Cancelled. Nothing was sent.';
   const m = String(e?.message || e);
   if (e?.code === -32002 || /already pending/i.test(m)) return 'Your wallet already has a request open. Finish it there, then press again.';

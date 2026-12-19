@@ -18,7 +18,7 @@ const mocks = {
       }
       return '1';
     };`,
-  '/starfish/wallet/move.js': 'export const relayQuote = null, relaySubmit = null;',
+  '/starfish/wallet/move.js': 'export const relayQuote = null, relaySubmit = null; export function mountMove(_, options) { window.move = options; }',
   '/starfish/wallet/tornado.js': 'export const ethRoom = () => null;',
   '/starfish/wallet/box-complete.js': `
     export const completeEthBox = options => new Promise(resolve => {
@@ -55,7 +55,7 @@ const mocks = {
         window.release = () => { now += ms; window.waiting = 0; resolve(); };
       }),
     });
-    export function configureV2Wallet({ sendTx, signErc2612 }) { Object.assign(window, { sendTx, signErc2612 }); }
+    export function configureV2Wallet({ sendTx, signErc2612, signTypedData }) { Object.assign(window, { sendTx, signErc2612, signTypedData }); }
     window.reads = [];
     window.deposits = [];
     const w = {
@@ -338,6 +338,49 @@ try {
     await disconnect();
     assert.match(await resume(), /wallet changed/i);
     assert.deepEqual(await methods(), [chain]);
+    // Permit2 must recheck the session after a queued signature wakes up.
+    await page.click('#sfc-go');
+    await page.evaluate(async () => {
+      Object.assign(injected, { calls: [], pause: null, slowSwitch: true, refuse: false });
+      await injected.request({ method: 'wallet_switchEthereumChain' });
+      window.result = signTypedData({}).catch(e => e.message);
+    });
+    await page.waitForFunction(() => window.waiting === 600);
+    await disconnect();
+    await page.evaluate(() => release());
+    assert.match(await page.evaluate(() => window.result), /wallet changed/i);
+    assert.deepEqual(await methods(), [change]);
+
+    await page.evaluate(() => localStorage.setItem('tacit-starfish-move', '1'));
+    await page.goto('https://test.invalid/starfish/index.html?move=tac');
+    await page.waitForFunction(() => window.move?.address() && window.injected);
+    await page.evaluate(() => {
+      Object.assign(injected, { chain: '0x2', pause: 'wallet_switchEthereumChain' });
+      window.result = move.sendTx({ to: '0x' + '11'.repeat(20), data: '0xab' }).catch(e => e.message);
+    });
+    await page.waitForFunction(() => !!injected.resume);
+    await disconnect();
+    assert.match(await resume(), /wallet changed/i);
+    assert.deepEqual(await methods(), [chain, change]);
+
+    await page.goto('https://test.invalid/starfish/index.html');
+    await page.waitForFunction(() => window.reads?.length === 1);
+    await finish(0, 4);
+    await amount.fill('0.1');
+    await page.click('#sfc-go');
+    await tick(50);
+    await page.waitForFunction(() => deposits.length === 1);
+    await page.evaluate(async () => {
+      injected.request = async () => { injected.calls.push({ method: 'replacement' }); };
+      const cause = await sendTx({}).catch(e => e);
+      deposits[0].reject(Object.assign(Error('Try again'), { dropped: true, cause }));
+    });
+    assert.match(await notice(), /Reload this page/);
+    await page.click('#sfc-go');
+    assert.match(await notice(), /Reload this page/);
+    assert.equal(await page.evaluate(() => deposits.length), 1);
+    assert.deepEqual(await methods(), []);
+
     // A cached module has the original exports, without checkedPrompt.
     await page.route('https://test.invalid/wallet-prompts.js', route => route.fulfill({
       contentType: 'text/javascript',
@@ -353,6 +396,14 @@ try {
     assert.equal(await page.evaluate(() => deposits.length), 0);
     await start(null, '0x1');
     assert.match(await page.evaluate(() => window.result), /Reload this page/);
+    assert.deepEqual(await methods(), []);
+    await page.click('[data-tab="receive"]');
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => document.querySelector('#sfc-go').textContent === 'Complete');
+    await page.click('#sfc-box-self');
+    await tick(50);
+    assert.match(await notice(), /Reload this page/);
+    assert.equal(await page.evaluate(() => !!window.completion), false);
     assert.deepEqual(await methods(), []);
     assert.deepEqual(errors, []);
     await page.close();
