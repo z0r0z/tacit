@@ -17,11 +17,11 @@ What is modelled, and what is not:
 * `setCaps` is a function of the caller's address, the block time and the four caps. The ops
   multisig is not modelled: only the contract's rule (`msg.sender == GOVERNANCE != 0`).
 * A cap change is modelled as touching the three slots it writes (`caps`, `capsBefore`, `capsFrom`)
-  and nothing else. That is a reading of the source, backed by the storage-write check in
-  `scripts/governance_differential.py`; it is not a theorem about the bytecode.
-* Which financial events consult a cap (`Inflow`) is an inventory of the source, checked by the same
-  script: a deposit and the deposits a landing takes in. Exits, moves, withdrawals and reclaims never
-  refuse on a cap.
+  and nothing else. That is a reading of the source made by hand; no script or harness checks it
+  (see LIMITATIONS.md); it is not a theorem about the bytecode.
+* Which financial events consult a cap (`Inflow`) is an inventory of the source made by hand, with
+  the same limit: a deposit and the deposits a landing takes in. Exits, moves, withdrawals and
+  reclaims never refuse on a cap.
 
 Every theorem is about these Lean definitions, not about the deployed bytecode.
 -/
@@ -629,7 +629,7 @@ theorem reclaim_after_the_wait_ignores_caps (frozen : Bool) (madeAt forced done 
 open CurrencySolvency (Event State Step Solvent) in
 /-- The financial events a cap can refuse: a deposit (:795-796) and the deposits a landing takes in
 (:1124). Every other event -- exits, migrations, withdrawals, reclaims, forced-entry escrow, the
-freeze and the TAC switch -- reads no cap (source inventory, `scripts/governance_differential.py`;
+freeze and the TAC switch -- reads no cap (a hand inventory of the source, not checked by a script;
 an early reclaim can be enabled by a cap, never refused by one). -/
 def Inflow : Event → Prop
   | .deposit _ => True

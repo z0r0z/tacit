@@ -14,8 +14,8 @@ What is modelled, and what is not:
 * Natural numbers stand for the uint8, uint64 and uint256 values. `disabled` is the uint8 bit mask
   of dropped verifiers, `dropping` the uint8 "index + 1" of the pending drop (0 for none).
 * A revert is an `Except` error carrying the contract's own error name, so the order of the checks
-  is part of the model and is compared with the compiled contract by
-  `scripts/governance_differential.py`.
+  is part of the model. The order is read off the source by hand; it is not compared with the
+  compiled contract by any script or harness (see LIMITATIONS.md).
 * `stuck()` is `ContractRefinement.stuck` evaluated on the queue's fields (`QueueView`) and on
   `lastLanded`, which lives in this state because `land` writes it. The queue itself is not
   modelled here: its fields are inputs of every `drop`, so each theorem holds for every queue.
@@ -229,8 +229,8 @@ instance (q : QueueView) (now lastLanded : Nat) : Decidable (stuckNow q now last
   unfold stuckNow ContractRefinement.stuck
   infer_instance
 
-/-- `drop()` (:650-661), callable by anyone: it has no caller argument, and the differential
-harness calls it from several unrelated addresses. The checks run in the source's order:
+/-- `drop()` (:650-661), callable by anyone: it has no caller argument (the source has no sender
+check). The checks run in the source's order:
 `TooSoon` (nothing pending, or before `dropAt`), `DropExpired` (more than DROP_GRACE past
 `dropAt`), `BadVerifierSet` (fewer than two enabled), `NotStuck` (the first verifier, index 0, only
 while `stuck()`). -/

@@ -36,5 +36,8 @@ import Tacit.HouseTransfer
 import Tacit.ForcedQueue
 import Tacit.LandAdmission
 import Tacit.SeatsStakes
+import Tacit.GovernanceCaps
+import Tacit.VerifierDrop
+import Tacit.GovernanceHelpers
 
 /-! Entry point for the Tacit V2 proof package. -/
