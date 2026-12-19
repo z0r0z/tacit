@@ -1,4 +1,4 @@
-import { mountTracker, renderDemos, renderResult, mountDecoder, mountLife, mountTabs, mountCommands, showSources, el } from '/taxis/ui.js?cb=248b16ac';
+import { mountTracker, renderDemos, renderResult, mountDecoder, mountLife, mountTabs, mountCommands, showSources, el } from '/taxis/ui.js?cb=63e9f3a9';
 import { makeRpc, readPool, ethToWei } from '/taxis/tracker.js?cb=fe8c3213';
 import { checkWatch } from '/taxis/btc-live.js?cb=2c31bae8';
 

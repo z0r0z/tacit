@@ -92,7 +92,7 @@ test('tracker: below the line it shows the balance, the amount still to go, the 
   assert.match(txt(h.$('tk-blk')), /^Ethereum block 26,666,590$/);
   assert.equal(h.$('tk-of').textContent, '75'); assert.equal(h.$('tk-of2').textContent, '75 ETH'); assert.equal(h.$('tk-every').textContent, '45');
   assert.equal(h.$('tk-bar').getAttribute('aria-valuetext'), '61.3565 of 75 ETH, 81.8%');
-  assert.equal(h.$('tk-cta').getAttribute('href'), '/starfish/');
+  assert.equal(h.$('tk-cta').getAttribute('href'), '/starfish/'); assert.match(txt(h.$('tk-cta')), /^Add ETH on Starfish to help it cross/);
 });
 
 test('tracker: the same reading again writes nothing to the page (the figure is a live region, and would be read out every refresh); a new figure is written', async () => {
@@ -123,6 +123,10 @@ test('tracker: 75 ETH is the line, not above it; one wei short is still below an
   assert.equal(fin.shown().state, 'final'); assert.equal(fin.shown().chip, 'Final: a proof can be made');
   assert.match(fin.shown().msg, /^A finalized Ethereum state holds 75 ETH or more: a proof of it can now be made\.$/);
   assert.equal(fin.shown().fill, '100%');
+  for (const h of [at, fin]) { assert.match(txt(h.$('tk-cta')), /^See Starfish/, 'past the line there is nothing left to help it cross'); assert.equal(h.$('tk-cta').getAttribute('href'), '/starfish/'); }
+  assert.match(txt(short.$('tk-cta')), /^Add ETH on Starfish to help it cross/, 'one wei short, it still asks for ETH');
+  let eth = '75.5'; const back = tracker(async () => poolRead(eth, eth)()); await back.t.refresh(); assert.match(txt(back.$('tk-cta')), /^See Starfish/);
+  eth = '60'; await back.t.refresh(); assert.match(txt(back.$('tk-cta')), /^Add ETH on Starfish to help it cross/, 'if the balance falls back under the line it asks for ETH again');
 });
 
 test('tracker: a read that fails says so; after a good read it keeps the figure and says it is the last one', async () => {

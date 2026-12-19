@@ -35,6 +35,7 @@ function ext(doc, href, text, attrs = {}) {
 
 // ---- the tracker ---------------------------------------------------------------------------------------------------------------------------------------------
 
+const CTA = 'Add ETH on Starfish to help it cross';
 const stateTexts = (th) => ({
   loading: 'Reading Ethereum', error: 'Cannot read Ethereum right now', below: `Below ${th} ETH`, reached: `${th} ETH reached, not final yet`, final: 'Final: a proof can be made',
 });
@@ -59,6 +60,7 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
       return v;
     }
     text('tk-eth', v.latestText); text('tk-togo', v.toGoText); text('tk-final', v.finalText ?? 'not read'); text('tk-pct', v.pctText);
+    text('tk-cta-t', v.atLine ? 'See Starfish' : CTA);   // once the pool has crossed the line there is nothing left to help it cross
     $('tk-fill').style.width = `${v.pct}%`;
     bar.setAttribute('aria-valuenow', String(Math.floor(v.pct))); bar.setAttribute('aria-valuetext', `${v.latestText} of ${thresholdText} ETH, ${v.pctText}`);
     const r = S.read;
