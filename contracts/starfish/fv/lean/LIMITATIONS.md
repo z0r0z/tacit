@@ -11,6 +11,7 @@ An accounting and refinement specification of TacitBlocks v2, hand-transcribed f
 - Caps, masks, queue order, the queue guard with its open day, conflict rejection, settlement and per-currency solvency, payouts pushed or credited, and the exodus: its clock (lag, `STUCK_AFTER`, the pass-over run), its starting balance and its scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`, `ContractRefinement`, `EntryPoints`).
 - The seats contract's stake claim and house transfer (`SeatsStakes`, `HouseTransfer`).
 - Byte codecs and the spend relation's arithmetic, and conditional security-parameter calculations (`ByteCodec`, `SpendAir`, `StripeBounds`, `DKT26`, ...).
+- The block program's words, hash domain strings, fixed-width records (deposit, exit, output, migration total and move), tagged hash inputs (deposit nullifier, chain binding, memo hash, move item, queue step) and list digests, with the statement's binding of its seven lists, and the front-to-back readers (`BlockWords`, `BlockReader`, `BlockRecords`). SHA-256 is a parameter; injectivity statements carry an explicit collision alternative.
 
 These are theorems about Lean models of the rules. A theorem applies to the real system only through the correspondences listed below.
 
@@ -40,6 +41,7 @@ The Lean is not extracted from the Rust or Solidity. Each Lean definition (`Conf
 
 - `scripts/differential.py` extracts the pinned Rust `Pool` methods verbatim into a temporary harness and compares seven functions (`covers`, `pays`, `bought`, `paid_out`, `tip`, `least_fee`, `cost`) against the Lean mirror (`validation/pricing-differential.json` records the corpus and the zero mismatches). It is a finite test of the arithmetic, not a refinement proof, and it excludes `run`, `apply`, proof verification, hashing and Solidity.
 - Further differentials exist for statements, nullifiers, the codec, spend layout and block selection (`validation/*-differential.json`), plus source hashes (`scripts/check_sources.py`, `check_entry_pin.py`).
+- `BlockWords`, `BlockReader` and `BlockRecords` are hand transcriptions with line references and have no differential check against the real Rust yet (`word`, `word_value`, `address_word`, `deposit_record`, `exit_record`, `migration_total` need no hash and could be compared with a rustc-only harness; the hashed functions need a SHA-256 on the Lean side of the vectors script, which is not written). The Rust reads some layouts through slice offsets; the model reads the same fields front to back, and the equivalence is neither proved nor compared. Not modelled at all: `Dest`, `SpendData`, `Spend::from_publics`/`publics`, `body_bytes`, `State` (`remember`, `knows`, `to_bytes`/`from_bytes`, `digest`), `NfWitness`/`NfMember` codecs, `BlockOut::decode`, `forced_parts`/`forced_payload`, `BlockIn` and the migration-totals loop of `apply`.
 
 ## Known deviations and approximations
 

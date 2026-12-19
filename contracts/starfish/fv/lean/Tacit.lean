@@ -36,5 +36,8 @@ import Tacit.HouseTransfer
 import Tacit.ForcedQueue
 import Tacit.LandAdmission
 import Tacit.SeatsStakes
+import Tacit.BlockWords
+import Tacit.BlockReader
+import Tacit.BlockRecords
 
 /-! Entry point for the Tacit V2 proof package. -/

@@ -37,6 +37,21 @@ The Lean files are hand transcriptions, not extractions. The contract's text is 
 | `claim` (182-200) | `SeatsStakes.claim` | `deleted_record_pays_nothing`, `claim_pays_exactly_the_due_stakes` |
 | `retire`, `proposeHouse`, `cancelHouseProposal`, `acceptHouse` (204-236) | `HouseTransfer.Step` | `house_never_becomes_zero`, `only_named_address_can_accept`, `house_changes_only_on_accept`, `retire_is_permanent`, `retire_cannot_repeat`, `propose_replaces_any_prior_proposal`, `execution_preserves_liveness` |
 
+## block/src/lib.rs (the Rust block program): words, records and list digests
+
+The Rust functions that build the bytes the contract reads and hashes (commit `091dac9e1ca8a2eb2bbef6849ad0e607c0c25245`). The Lean is hand-transcribed; no differential check against the Rust exists yet for these rows (`LIMITATIONS.md`).
+
+| Function (lines) | Lean model | Theorems |
+|---|---|---|
+| `word`, `word_value`, `address_word`, `asset_word`, `asset_index` (126-161) | `BlockWords.word`, `wordValue`, `addressWord`, `assetWord`, `assetIndex` | `word_eq_be32`, `wordValue_word`, `wordValue_be32`, `wordValue_canonical`, `addressWord_eq_be32`, `assetIndex_assetWord`, `assetIndex_be32` |
+| `body_hash` mask, `is_body_hash` (529-539) | `BlockWords.bodyMask`, `isBodyHash`, `bodyHash` | `bodyMask_isBodyHash`, `bodyMask_fixes`, `bodyHash_isBodyHash` |
+| the eight domain strings (116-123) | `BlockWords.domains` | `domain_lengths`, `domains_prefix_free`, `tagged_preimages_differ`, `tagged_digest_collision` |
+| `h64`, `nf_record` (242-258) | `BlockWords.h64`, `nfRecord`, `h64Nat` | `h64Block_injective`, `nfRecord_eq_h64`, `h64_eq_or_collision`, `h64Nat_collision` |
+| `Reader::take`, `count`, `sized` and the fixed-width reads (1410-1423) | `BlockReader.take`, `count`, `sized`, `rep`, `takeWord` | `take_append`, `take_some`, `count_bytes`, `count_some`, `sized_bytes`, `sized_some`, `rep_flatMap`, `rep_some` |
+| `deposit_record`, `exit_record`, `migration_total`, the output record (553-577, 1341); read by `land`, `_checkOutputs`, `_migrate` | `BlockRecords.depositRecord`, `exitRecord`, `migrationTotal`, `outputRecord` | `depositRecord_length`, `exitRecord_length`, `migrationTotal_length`, `outputRecord_length`, `depositRecord_injective`, `exitRecord_injective`, `migrationTotal_injective`, `outputRecord_injective`, `depositRecord_words`, `exitRecord_words`, `migrationTotal_words`, `exit_total_records_coincide` |
+| `deposit_nullifier`, `chain_binding`, `memo_hash`, `migration_item`, `migration_record`, `queue_step`, `payload_hash` (428-430, 543-572, 885-892) | `BlockRecords.depositNullifier`, `chainBinding`, `memoHash`, `migrationItem`, `migrationRecord`, `queueStep`, `payloadHash` | `depositNullifier_eq_or_collision`, `chainBinding_eq_or_collision`, `memoHash_eq_or_collision`, `migrationItem_eq_or_collision`, `migrationRecord_eq_or_collision`, `queueStep_eq_or_collision`, `payloadHash_eq_or_collision`, `migrationRecord_length` |
+| `list_hash` and the seven digest slots of `BlockOut` (748-757, 1367-1380); `_listHash` (TacitBlocksV2.sol:1531-1533) | `BlockRecords.listHash`, `Lists`, `Commits`, `Statement.listDigestFields` | `commits_iff`, `listHash_eq_or_collision`, `commits_binds`, `exits_totals_preimages_differ`, `exits_totals_digest_collision`, `listPreimage_tag_differs` |
+
 ## What the statements say about the beta
 
 - **The freeze.** `freeze(s, i)` is allowed once the judged entry (`i`, or the oldest unreached entry if `i` is behind it) was posted FORCE_DELAY + EXODUS_AFTER ago (30 days) and one of three clauses holds: the entry has also waited its own lag (the time the entries it was posted behind take at one every SERVICE_TIME, 450 s, at most MAX_LAG, 335 days); nothing has landed for STUCK_AFTER (8 days); or a pass-over run is on, every entry queued before the run has been reached, and the entry fell overdue within EXODUS_AFTER of the last pass-over. The last landing therefore enters only the STUCK_AFTER clause, and a later landing can only delay the freeze (`later_landing_never_hastens_exodus`). The deadline statements carry the lag (`unserved_queue_deadline_suffices`, `landing_preserves_unserved_exodus`, `exodus_due_within_max_lag`), and the age-only cases are `stuck_chain_freezes_at_age` and `pass_over_run_freezes_at_age`.
