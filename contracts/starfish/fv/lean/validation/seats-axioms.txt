@@ -1,0 +1,100 @@
+'Tacit.SeatsContract.join_succeeds_iff' does not depend on any axioms
+'Tacit.SeatsContract.leave_succeeds_iff' does not depend on any axioms
+'Tacit.SeatsContract.claim_succeeds_iff' does not depend on any axioms
+'Tacit.SeatsContract.announce_succeeds_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsContract.turn_never_reverts' does not depend on any axioms
+'Tacit.SeatsContract.turn_ignores_the_caller' does not depend on any axioms
+'Tacit.SeatsContract.SameDraw.refl' does not depend on any axioms
+'Tacit.SeatsContract.SameDraw.trans' does not depend on any axioms
+'Tacit.SeatsContract.join_keeps_the_current_draw' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsContract.leave_keeps_the_current_draw' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsContract.retire_keeps_the_current_draw_of_the_house' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsContract.every_call_keeps_the_current_draw' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsContract.join_appends_the_next_seat' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsContract.leave_moves_the_last_seat_into_the_gap' depends on axioms: [propext]
+'Tacit.SeatsContract.join_books_the_stake_in' depends on axioms: [propext]
+'Tacit.SeatsContract.leave_restarts_the_wait' depends on axioms: [propext]
+'Tacit.SeatsContract.init_house_leads_every_slot' depends on axioms: [propext]
+'Tacit.SeatsContract.house_calls_are_house_transfer_steps' does not depend on any axioms
+'Tacit.SeatsElection.slot_epoch' depends on axioms: [propext]
+'Tacit.SeatsElection.same_slot_same_epoch' depends on axioms: [propext]
+'Tacit.SeatsElection.sixteen_slots_per_epoch' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsElection.epochOf_mono' depends on axioms: [propext]
+'Tacit.SeatsElection.offset_eq_mod' depends on axioms: [propext]
+'Tacit.SeatsElection.epoch_start_le_block' depends on axioms: [propext]
+'Tacit.SeatsElection.offset_lt' depends on axioms: [propext]
+'Tacit.SeatsElection.houseAt_le' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.houseAt_standing' depends on axioms: [propext]
+'Tacit.SeatsElection.houseAt_gone' depends on axioms: [propext]
+'Tacit.SeatsElection.houseAt_stays_out' depends on axioms: [propext]
+'Tacit.SeatsElection.retire_keeps_the_current_draw' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.retire_takes_the_house_out_from_next' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.drawAt_le' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.draw_eq_house_plus_seats' does not depend on any axioms
+'Tacit.SeatsElection.leaderAt_eq_leaderOf' does not depend on any axioms
+'Tacit.SeatsElection.leaderOf_eq_name_of_roleOf' does not depend on any axioms
+'Tacit.SeatsElection.leaderAt_four_outcomes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsElection.roleOf_seat_in_range' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.draw_index_in_range' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.leaderOf_is_house_nobody_or_a_seat' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.leaderAt_is_house_nobody_or_a_seat' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.leaderOf_unseeded' does not depend on any axioms
+'Tacit.SeatsElection.leaderOf_empty_draw' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.house_leads_every_slot_without_tac_seats' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Tacit.SeatsElection.leaderOf_zero_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsElection.leaderAt_same_slot' depends on axioms: [propext]
+'Tacit.SeatsElection.leaderOf_reads_only_the_epoch_view' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.roleOf_ignores_the_house_address' does not depend on any axioms
+'Tacit.SeatsElection.leaderOf_after_a_handover' does not depend on any axioms
+'Tacit.SeatsElection.keepSeed_ne_zero' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.turn_keeps_other_epochs_seeds' depends on axioms: [propext]
+'Tacit.SeatsElection.turn_seed_write_once' depends on axioms: [propext]
+'Tacit.SeatsElection.turn_keeps_the_seed_in_the_window' depends on axioms: [propext]
+'Tacit.SeatsElection.turn_leaves_a_seed_in_the_window' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.turn_changes_a_seed_only_in_the_window' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.turn_in_the_first_block_keeps_nothing' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.turn_after_the_window_keeps_nothing' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.turn_with_an_empty_draw_keeps_nothing' does not depend on any axioms
+'Tacit.SeatsElection.first_caller_fixes_the_seed' depends on axioms: [propext]
+'Tacit.SeatsElection.turn_writes_only_a_seed' depends on axioms: [propext]
+'Tacit.SeatsElection.turn_leaves_every_draw_alone' depends on axioms: [propext]
+'Tacit.SeatsElection.turn_has_no_revert_condition' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.seatAt_current' does not depend on any axioms
+'Tacit.SeatsElection.seatAt_next' does not depend on any axioms
+'Tacit.SeatsElection.next_view_is_the_next_epochs_view' depends on axioms: [propext]
+'Tacit.SeatsElection.seats_next_view' depends on axioms: [propext]
+'Tacit.SeatsElection.drawn_leader_count' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.house_index_count' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsElection.house_cannot_be_every_outcome' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsTable.zero_read' depends on axioms: [propext]
+'Tacit.SeatsTable.set_read_next' depends on axioms: [propext]
+'Tacit.SeatsTable.set_read_current' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsTable.set_set_same_epoch' depends on axioms: [propext]
+'Tacit.SeatsTable.set_bounded' depends on axioms: [propext]
+'Tacit.SeatsTable.bounded_mono' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsTable.set_latest' depends on axioms: [propext]
+'Tacit.SeatsTable.read_eq_latest_after' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsTable.read_next_eq_read_later' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsTable.read_before_start' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsTable.read_from_start' depends on axioms: [propext]
+'Tacit.SeatsTable.set_can_rewrite_a_past_epoch' does not depend on any axioms
+'Tacit.SeatsTable.holderAt_setSeat_other' depends on axioms: [propext]
+'Tacit.SeatsTable.holderAt_setSeat_next' depends on axioms: [propext]
+'Tacit.SeatsTable.holderAt_setSeat_current' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsTable.setSeat_bounded' depends on axioms: [propext]
+'Tacit.SeatsTerms.constructor_reverts_iff' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsTerms.uint192_headroom' does not depend on any axioms
+'Tacit.SeatsTerms.constructed_terms_are_in_range' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsTerms.epoch_length_in_range' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsTerms.stake_fits_the_exit_record' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Tacit.SeatsTerms.stakeToken_without_a_chain' does not depend on any axioms
+'Tacit.SeatsTerms.stakeToken_follows_the_chain' depends on axioms: [propext]
+'Tacit.SeatsTerms.stakeToken_reverts_on_a_bad_answer' depends on axioms: [propext]
+'Tacit.SeatsTerms.stakeToken_is_an_address' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsTerms.call_accepts_nothing' does not depend on any axioms
+'Tacit.SeatsTerms.call_accepts_true' does not depend on any axioms
+'Tacit.SeatsTerms.call_rejects_a_failed_call' depends on axioms: [propext]
+'Tacit.SeatsTerms.call_rejects_false_and_malformed_answers' depends on axioms: [propext, Quot.sound]
+'Tacit.SeatsTerms.join_requires_an_exact_stake' depends on axioms: [propext, Classical.choice, Quot.sound]
