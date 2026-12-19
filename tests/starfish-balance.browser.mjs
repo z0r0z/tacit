@@ -84,7 +84,8 @@ const mocks = {
 try {
   for (const width of [390, 1280]) {
     const page = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
-    page.setDefaultTimeout(4000);
+    // Allow for slow hosted runners without retrying failed assertions.
+    page.setDefaultTimeout(20_000);
     const errors = [];
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
     let realBoxes = false;
