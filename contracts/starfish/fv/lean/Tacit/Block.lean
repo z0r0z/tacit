@@ -3,9 +3,9 @@ import Std
 /-!
 Hand-written arithmetic and transition model of the pinned block program.
 This is not extraction of Rust, a model of its byte parser, or a proof of its hash functions.
-Source reviewed through z0r0z/tacit@8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45,
-contracts/starfish/block/src/lib.rs: pool settlement, virtual-share pricing,
-record fields, key selection, and nullifier projection.
+Source: contracts/starfish/block/src/lib.rs at the commit pinned in `source-lock.json`
+(pool settlement, virtual-share pricing, record fields, key selection, and nullifier
+projection), and the queue guard of `TacitBlocksV2.sol` (`_admit`, `backlogged`).
 -/
 namespace Tacit.Block
 
@@ -222,30 +222,91 @@ theorem nullifier_cannot_be_respent {used keys final : List Nat}
     spendNullifier final key = none :=
   spendNullifier_rejects_present final key (nullifier_run_keeps_used h key hk)
 
-/-- Contract queue guard, including the intentional MAX_FORCED work cap.
-    `done` counts reached entries, including invalid/capped entries and skips.
-    Source: TacitBlocksV2.sol:878-897. `dueAt` includes FORCE_DELAY. -/
-def queueAccepts (old done skipped queued judged : Nat) (dueAt : Nat → Nat) : Bool :=
-  decide (old ≤ done ∧ done ≤ queued ∧ skipped ≤ done - old ∧
-    ¬(done < queued ∧ dueAt done ≤ judged ∧ done - old - skipped < 16))
+/-- `MAX_FORCED` (TacitBlocksV2.sol:115): the floor of queue entries a landing must read
+    before it may stop short of an overdue one. It is what the weakest landing the design counts
+    on can prove, so a queue of valid entries cannot stop every landing. -/
+def maxForced : Nat := 4
 
-theorem queue_due_progress {old done skipped queued judged : Nat} {dueAt : Nat → Nat}
-    (h : queueAccepts old done skipped queued judged dueAt = true)
-    (hleft : done < queued) (hdue : dueAt done ≤ judged) :
-    16 ≤ done - old - skipped := by
+/-- Contract queue guard, including the intentional MAX_FORCED work cap and the open day.
+    `done` counts reached entries, including invalid/capped entries and skips.
+    Source: `_admit`, TacitBlocksV2.sol:1268-1271 (`block.timestamp >= openUntil() &&
+    done < queued && judged >= queuedAt(done) + FORCE_DELAY && done - queueDone - skip <
+    MAX_FORCED` reverts `QueueOverdue`). `dueAt` includes FORCE_DELAY; `now` is
+    `block.timestamp` and `openUntil` is `openUntil()` (`lastSkipped + 1 days`): until then no
+    entry is owed. -/
+def queueAccepts (old done skipped queued now openUntil judged : Nat) (dueAt : Nat → Nat) : Bool :=
+  decide (old ≤ done ∧ done ≤ queued ∧ skipped ≤ done - old ∧
+    ¬(openUntil ≤ now ∧ done < queued ∧ dueAt done ≤ judged ∧ done - old - skipped < maxForced))
+
+/-- `openUntil()` (TacitBlocksV2.sol:1032-1034): a day after the last block that passed
+    entries over landed. -/
+def openUntil (lastSkipped : Nat) : Nat := lastSkipped + 86400
+
+/-- `backlogged()` (TacitBlocksV2.sol:1037-1039): a queued entry has waited FORCE_DELAY +
+    WINDOW, and `openUntil` is past. Then anyone may land a block that reaches it. -/
+def backlogged (queueDone queued now openUntil queuedAt forceDelay window : Nat) : Prop :=
+  queueDone < queued ∧ openUntil ≤ now ∧ queuedAt + forceDelay + window ≤ now
+
+theorem queue_due_progress {old done skipped queued now openUntil judged : Nat}
+    {dueAt : Nat → Nat}
+    (h : queueAccepts old done skipped queued now openUntil judged dueAt = true)
+    (hopen : openUntil ≤ now) (hleft : done < queued) (hdue : dueAt done ≤ judged) :
+    maxForced ≤ done - old - skipped := by
   simp only [queueAccepts, decide_eq_true_eq] at h
   omega
 
-/-- Below the work cap, no overdue entry remains unreached, provided queue
-    timestamps are ordered. This does NOT assert every entry executes. -/
-theorem queue_no_due_left_below_cap {old done skipped queued judged : Nat}
+/-- The cap is the deployed value, not a model parameter. -/
+theorem maxForced_is_four : maxForced = 4 := rfl
+
+/-- With the open day over and an overdue entry still unreached, the guard accepts a landing
+    exactly when it read at least `maxForced` entries beyond its explicit skips (and the
+    counters are consistent): the cap is both necessary (`queue_due_progress`) and sufficient. -/
+theorem queue_overdue_head_accepts_iff {old done skipped queued now openUntil judged : Nat}
+    {dueAt : Nat → Nat} (hopen : openUntil ≤ now) (hleft : done < queued)
+    (hdue : dueAt done ≤ judged) :
+    queueAccepts old done skipped queued now openUntil judged dueAt = true ↔
+      (old ≤ done ∧ done ≤ queued ∧ skipped ≤ done - old ∧
+        maxForced ≤ done - old - skipped) := by
+  simp only [queueAccepts, decide_eq_true_eq]
+  constructor
+  · intro h
+    omega
+  · intro h
+    omega
+
+/-- Inside the open day no entry is owed: the guard asks only for consistent counters, whatever
+    the queue holds and however old its head is. -/
+theorem queue_open_day_owes_nothing {old done skipped queued now openUntil judged : Nat}
+    {dueAt : Nat → Nat} (hopen : now < openUntil) :
+    queueAccepts old done skipped queued now openUntil judged dueAt = true ↔
+      (old ≤ done ∧ done ≤ queued ∧ skipped ≤ done - old) := by
+  simp only [queueAccepts, decide_eq_true_eq]
+  constructor
+  · intro h
+    exact ⟨h.1, h.2.1, h.2.2.1⟩
+  · intro h
+    refine ⟨h.1, h.2.1, h.2.2, ?_⟩
+    intro hc
+    omega
+
+/-- Below the work cap, with the open day over, no overdue entry remains unreached, provided
+    queue timestamps are ordered. This does NOT assert every entry executes. -/
+theorem queue_no_due_left_below_cap {old done skipped queued now openUntil judged : Nat}
     {dueAt : Nat → Nat}
-    (h : queueAccepts old done skipped queued judged dueAt = true)
-    (hcap : done - old - skipped < 16)
+    (h : queueAccepts old done skipped queued now openUntil judged dueAt = true)
+    (hopen : openUntil ≤ now) (hcap : done - old - skipped < maxForced)
     (ordered : ∀ i j, i ≤ j → dueAt i ≤ dueAt j)
     {j : Nat} (hlo : done ≤ j) (hhi : j < queued) : judged < dueAt j := by
   have ht := ordered done j hlo
   simp only [queueAccepts, decide_eq_true_eq] at h
+  omega
+
+/-- Nothing is backlogged inside the open day, whatever the queue holds. -/
+theorem open_day_is_never_backlogged {queueDone queued now openUntil queuedAt forceDelay window : Nat}
+    (hopen : now < openUntil) :
+    ¬ backlogged queueDone queued now openUntil queuedAt forceDelay window := by
+  intro h
+  unfold backlogged at h
   omega
 
 end Tacit.Block

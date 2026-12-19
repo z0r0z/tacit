@@ -809,7 +809,7 @@ function handoff(run, main = true, step = null) {
       <div>${run.to.label}${where}. ${run.to.mine ? `It is proved in about a minute, then sent from your account. ${KEEP_OPEN}` : 'It is proved in about a minute and then goes through on its own: you can close this or start something else.'}</div>${act}</div>`
     : html`<div data-batch="${run.n}"><b class="ok">✓ Sent to the relay</b>
       <div>${run.to.label}${where}. Each is proved in about a minute and then goes through on its own: you can close this or start something else.</div>${act}</div>`);
-  run.noted = !!$(`#sheet-${run.sheet}`)?.open;
+  run.noted = true;   // the line above says it; no toast repeats it
 }
 function runFail(run, el, e) {
   noteOpen(e);
@@ -993,7 +993,7 @@ function actSaid(it, prev) {
   const spn = ownJob(it.id) || it.own;
   if ((it.kind === 'job' || it.kind === 'op') && prev == null && !ended(it)) {
     if (spn) { if (!(mine && inView)) toast(html`${it.label}: ${ownWord(it).replace('proved', 'proving it')}. ${view}`); }
-    else if (!(run?.noted && inView)) toast(html`${it.label}: queued for the relay. ${view}`);
+    else if (!run?.noted) toast(html`${it.label}: queued for the relay. ${view}`);
   }
   else if (good && ['failed', 'stale', 'unknown'].includes(prev) && !it.sent) toast(html`${it.label} went through after all. ${link}`, false, 9000);
   else if (good && !mine && !shown) toast(html`${it.label}: ${it.mid || 'done.'}${it.closing ? html` ${it.closing}` : ''} ${link}`, false, 7000);

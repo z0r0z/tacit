@@ -1,8 +1,8 @@
 // The curve breaks. A curve trembles, cracks and bursts; the pieces fly apart, slow and hang in
 // the air, then pull together into the starfish. Nothing falls. The curve is y^2 = x^3 + 3.
 
-import { clamp01, ease, span, lin, mix, rnd, TAU, grain, project } from "/starfish/glyph/engine.js?cb=88650780";
-import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=ecc096db";
+import { clamp01, ease, span, lin, mix, rnd, TAU, grain, project } from "/starfish/glyph/engine.js?cb=e3684813";
+import { createStarfish, starView } from "/starfish/glyph/starfish.js?cb=a45b1e4a";
 
 const T = 10.5, N = 2600, SHARDS = 44;
 const BOOM = 2.95, GATHER = 3.85, DRAG = 2.3;
@@ -20,7 +20,7 @@ export function curve(G, accent) {
   const viewAt = (t, place) => starView(place ? place.x : 480, place ? place.y : 264, place ? place.scale : 1.02, { tip: -0.42, sway: 0.22 * Math.sin((t / T) * TAU) });
   const shards = Array.from({ length: SHARDS }, (_, j) => {
     const [x, y] = at((j + 0.5) / SHARDS);
-    const dx = x - BLAST[0], dy = y - BLAST[1], d = Math.hypot(dx, dy) || 1, speed = 200 + rnd(j, 31) * 520;
+    const dx = x - BLAST[0], dy = y - BLAST[1], d = Math.sqrt(dx * dx + dy * dy) || 1, speed = 200 + rnd(j, 31) * 520;
     const off = (rnd(j, 32) - 0.5) * 0.9, ca = Math.cos(off), sa = Math.sin(off);   // not all straight out from the blast
     return { x, y, vx: ((dx * ca - dy * sa) / d) * speed, vy: ((dx * sa + dy * ca) / d) * speed * 0.8, turn: (rnd(j, 33) - 0.5) * 9 };
   });
