@@ -610,7 +610,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <dt>TAC made public</dt><dd>TAC the pool has minted to an account: paid out of a private note by a withdrawal, or from its own reserve when someone buys TAC on its public market. Left out: relay fee mints, and the treasury the protocol bridged at the start (to the ops multisig and the airdrop contract).</dd>
       <dt>Between the chains</dt><dd>What passed between Bitcoin and Ethereum, drawn when it happened: proofs of Bitcoin landing on Ethereum, bridge burns recorded and minted, cross-outs to Bitcoin, TAC made public and private, ETH deposits and settles. A counter with no time of its own is drawn when it moved, to the nearest reading. Counts and times only.</dd>
       <dt>Airdrop claimed</dt><dd>The airdrop’s Claimed events.</dd>
-      <dt>Points</dt><dd>Every account on the points leaderboard. TAC allocated and claimed are read from the points contract.</dd>
+      <dt>Points</dt><dd>Every account on the points leaderboard. TAC allocated and claimed are read from the points contracts, season 1 and season 2.</dd>
       <dt>Bitcoin headers</dt><dd>The Bitcoin light relay’s tip, and the blocks relayed since its anchor.</dd>
       <dt>Proven to</dt><dd>The Bitcoin block the pool last attested to.</dd>
       <dt>Settles</dt><dd>Transactions that made or spent notes.</dd>
@@ -874,7 +874,7 @@ function showPoints(r) {
   paint('pts', [
     { k: 'Participants', v: `${int(r.participants)}${r.full ? '+' : ''}`, m: 'accounts earning points' },
     { k: 'Points', v: int(Math.round(r.points)), m: `${r.full ? `across the top ${int(r.participants)} · ` : ''}<a href="/#leaderboard">leaderboard →</a>` },
-    { k: 'TAC allocated', v: fmt(r.allocated, 18, 0), u: 'TAC', m: `to points holders · ${addr(A.points, 1, 'contract')}` },
+    { k: 'TAC allocated', v: fmt(r.allocated, 18, 0), u: 'TAC', m: `to points holders · ${addr(A.points, 1, 'season 1')} · ${addr(A.points2, 1, 'season 2')}` },
     { k: 'TAC claimed', v: fmt(r.claimed, 18, 2), u: 'TAC', m: 'from points so far' },
   ]);
 }
