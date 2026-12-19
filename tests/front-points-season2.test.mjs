@@ -198,8 +198,10 @@ test('season 1\'s reading is what it was whatever season 2 does, and season 2 is
     const rows = s1Rows(m.PTS.rows), afterS1 = m.PTS.rows !== null, s2Started = m.PTS2.get(USER)?.p != null;
     await m.PTS2.get(USER).p;                                                       // let season 2 finish, so the world is clean
     const idx = (re) => w.log.map((r, i) => (re.test(r.url) ? i : -1)).filter((i) => i >= 0);
-    const lastS1 = Math.max(...idx(/api\.tacit\.finance\/(points|claim|leaderboard)/).filter((i) => !/\/s2\//.test(w.log[i].url)));
-    return { rows, afterS1, s2Started, firstS2: Math.min(...idx(/\/s2\//)), lastS1, m };
+    const lastS1 = Math.max(...idx(/api\.tacit\.finance\/(points|claim|leaderboard)/).filter((i) => !/\/s2\//.test(w.log[i].url))), firstS2 = Math.min(...idx(/\/s2\//));
+    await m.readPoints(() => true); await m.PTS2.get(USER).p;                       // and season 1 is read again with season 2's answer in hand: still season 1's alone
+    assert.equal(s1Rows(m.PTS.rows), rows, 'a second reading of season 1, with season 2 kept, is the first one');
+    return { rows, afterS1, s2Started, firstS2, lastS1, m };
   };
   const base = await run({ body: null });
   assert.equal(JSON.parse(base.rows)[0].owed, '4000000000000000000n', 'season 1\'s owed is what its own distributor said');
@@ -336,7 +338,9 @@ test('a list replaced since the page read it: the claim is read once more at the
   globalThis.fetch = origFetch;
   assert.equal(hash, TX); assert.equal(reads, 2, 'the claim was read again, once');
   assert.equal(w.sent.length, 1); assert.equal('0x' + w.sent[0].data, claimData(7n * E18, [B]), 'and the fresh proof is the one that was sent');
-  assert.equal(w.calls.filter((c) => String(c.to).toLowerCase() === D2_LC).length, 2, 'asked of the contract for each');
+  const asked = w.calls.filter((c) => String(c.to).toLowerCase() === D2_LC);
+  assert.equal(asked.length, 2, 'asked of the contract for each');
+  assert.ok(asked.every((c) => c.from === USER), 'each as the account that will send it');
   // refused again: no third read, nothing sent
   w.sent.length = 0; reads = 0; w.revert = () => '7ca55c77';
   globalThis.fetch = async (url, init) => { if (/\/s2\/claim\//.test(String(url))) reads++; return origFetch(url, init); };
