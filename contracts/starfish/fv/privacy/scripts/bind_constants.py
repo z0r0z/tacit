@@ -161,6 +161,7 @@ def build(repo, plonky3_arg):
     hiding = Source("plonky3 fri/src/hiding_pcs.rs", p3 / "fri/src/hiding_pcs.rs")
     cols = Source("plonky3 poseidon2-air/src/columns.rs", p3 / "poseidon2-air/src/columns.rs")
     kb2 = Source("plonky3 koala-bear/src/poseidon2.rs", p3 / "koala-bear/src/poseidon2.rs")
+    kbf = Source("plonky3 koala-bear/src/koala_bear.rs", p3 / "koala-bear/src/koala_bear.rs")
 
     # the spend crate pins the same revision we read
     pins = [l for l in toml.lines if "Plonky3" in l and "rev" in l]
@@ -192,6 +193,18 @@ def build(repo, plonky3_arg):
     add("SIZING_LOG_NUM_QUOTIENT_CHUNKS", int(m.group(2)), lib, no, text)
     if not any("QuinticTrinomialExtensionField" in l for l in lib.lines):
         raise BindError("the challenge field is no longer the quintic extension")
+
+    # ---- the base field: KoalaBear, its prime (plonky3 koala-bear/src/koala_bear.rs) ----
+    lib.find_unique(r"^pub type F = KoalaBear;")          # the spend's base field is the KoalaBear type
+    kbf.find_unique(r"^pub type KoalaBear = MontyField31<KoalaBearParameters>;")
+    no, text, m = kbf.find_unique(r"^\s*const PRIME: u32 = (0x[0-9a-fA-F]+);\s*$")
+    prime = int(m.group(1), 16)
+    if prime != (1 << 31) - (1 << 24) + 1:
+        raise BindError(f"the KoalaBear prime {prime} is not 2^31 - 2^24 + 1")
+    # the doc comment above the constant says the same thing in words
+    kbf.find_unique(r"^\s*/// The KoalaBear prime: 2\^31 - 2\^24 \+ 1\s*$")
+    add("KOALABEAR_PRIME", prime, kbf, no, text,
+        note="the characteristic of the spend proof's base field `F = KoalaBear` (see the fingerprints below); a hex literal in the source")
 
     # ---- Poseidon2 AIR width (lib.rs + Plonky3), hence MAIN_WIDTH ----
     no, text, m = kb2.find_unique(r"pub const KOALABEAR_POSEIDON2_HALF_FULL_ROUNDS: usize = (\d+);")
@@ -321,6 +334,9 @@ def build(repo, plonky3_arg):
                 r"let config = config\(os\(\), os\(\)\);")
     fingerprint("spend config(): the hiding commitment is built with RANDOM_CODEWORDS", lib,
                 r"let pcs = Pcs::new\(Dft::default\(\), val_mmcs, fri, RANDOM_CODEWORDS, pcs_rng\);")
+    fingerprint("spend: the base field F is KoalaBear", lib, r"^pub type F = KoalaBear;")
+    fingerprint("plonky3: KoalaBear is the Montgomery 31-bit field of KoalaBearParameters", kbf,
+                r"^pub type KoalaBear = MontyField31<KoalaBearParameters>;")
     fingerprint("spend config(): salted Merkle tree, 4 salt elements per leaf", lib,
                 r"type ValMmcs = MerkleTreeHidingMmcs<F, u8, Sha256Fields, Sha256Node, StdRng, 2, 32, 4>;")
     return items, structure

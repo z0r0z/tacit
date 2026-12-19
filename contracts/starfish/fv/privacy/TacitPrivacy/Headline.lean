@@ -5,6 +5,7 @@ import TacitPrivacy.Budget
 import TacitPrivacy.NegativeControls
 import TacitPrivacy.Satisfiable
 import TacitPrivacy.SatisfiableWrap
+import TacitPrivacy.KoalaBear
 
 /-!
 # Headline theorems and their axioms
@@ -115,3 +116,12 @@ import TacitPrivacy.SatisfiableWrap
 #print axioms TacitPrivacy.Wrap.exists_injective_points
 #print axioms TacitPrivacy.exists_good_stage_challenge
 #print axioms TacitPrivacy.exists_good_stage_challenges
+-- the real field's prime, read from the pinned sources (KoalaBear.lean)
+#print axioms TacitPrivacy.wrap_modulus_eq_spend_prime
+#print axioms TacitPrivacy.koalabear_prime_prime
+#print axioms TacitPrivacy.two_ne_zero_of_charP
+#print axioms TacitPrivacy.two_ne_zero_of_zmod_algebra
+#print axioms TacitPrivacy.skip_message_uniform_real
+#print axioms TacitPrivacy.scale_bad_challenges_le_one_real
+#print axioms TacitPrivacy.koalabear_card_ge
+#print axioms TacitPrivacy.spend_hypotheses_satisfiable_koalabear

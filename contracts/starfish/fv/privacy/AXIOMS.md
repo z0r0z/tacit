@@ -97,12 +97,20 @@ any source file (step 1 of the script strips comments and strings first).
 'TacitPrivacy.Wrap.exists_injective_points' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.exists_good_stage_challenge' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TacitPrivacy.exists_good_stage_challenges' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.wrap_modulus_eq_spend_prime' does not depend on any axioms
+'TacitPrivacy.koalabear_prime_prime' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.two_ne_zero_of_charP' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.two_ne_zero_of_zmod_algebra' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.skip_message_uniform_real' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.scale_bad_challenges_le_one_real' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.koalabear_card_ge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TacitPrivacy.spend_hypotheses_satisfiable_koalabear' depends on axioms: [propext, Classical.choice, Quot.sound]
 ```
 
 ## All declarations of the package
 
 ```
-declarations checked: 301
+declarations checked: 317
 axioms used (union): [Classical.choice, Quot.sound, propext]
 declarations using any other axiom: 0
 ```

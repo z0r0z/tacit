@@ -91,10 +91,17 @@ def EXT_DEG : Nat := 5
 /-- `crates/pcs/src/kb31_poseidon2.rs:10`: `pub const DIGEST_SIZE: usize = 8;` -/
 def DIGEST_SIZE : Nat := 8
 
+/-- `crates/core/machine/include/kb31_t.hpp:27`: `static const uint32_t MOD = 0x7f000001; // The KoalaBear prime: 2^31 - 2^24 + 1 = 127 * 2^24 + 1`  (derived: the pinned tree states the modulus of its KoalaBear type twice in this header (the second statement is on a later line and is checked to be equal)) -/
+def KB31_MODULUS : Nat := 2130706433
+
 /-
 STRUCTURE FINGERPRINTS: source lines whose shape the Lean model relies on (comments only).
 If one of them moves or changes, `--check` fails: re-read the model against the new code.
 
+* field: the wrap's base field type is the external crate's KoalaBear
+    crates/pcs/src/kb31_poseidon2.rs:5 [sha256/12: 7c6227dfeab0]
+* field: the pinned tree states the KoalaBear modulus (C++ header of its field type, first statement)
+    crates/core/machine/include/kb31_t.hpp:27 [sha256/12: 9896ad38ee61]
 * random rows: the 2*DIM x 2*DIM base matrix must have full rank 2*DIM
     crates/pcs/src/shard_level/zk.rs:242 [sha256/12: 3c90b98df78e]
 * random rows: matrix rows 0..DIM are the coordinates of eq(zeta, row)

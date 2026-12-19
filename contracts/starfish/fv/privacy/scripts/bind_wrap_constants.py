@@ -56,6 +56,7 @@ JAG_PCS = "crates/pcs/src/jagged_pcs.rs"
 ZEROCHECK = "crates/pcs/src/shard_level/zk_zerocheck.rs"
 GKR = "crates/pcs/src/shard_level/row_gkr/zk.rs"
 JAG_ZK = "crates/pcs/src/jagged_zk.rs"
+KB_HPP = "crates/core/machine/include/kb31_t.hpp"
 
 
 class GitSource(bc.Source):
@@ -95,6 +96,7 @@ def build(ziren, rev):
     src = lambda path: GitSource(ziren, full, path)
     mask, skip, shzk, budget, whir, kb = (src(p) for p in (MASK, SKIP, SHZK, BUDGET, WHIR, KB))
     jagpcs, zc, gkr, jagzk = (src(p) for p in (JAG_PCS, ZEROCHECK, GKR, JAG_ZK))
+    kbhpp = src(KB_HPP)
 
     env = {}
     items = []
@@ -178,6 +180,22 @@ def build(ziren, rev):
     add("EXT_DEG", 5, kb, no, text,
         note="derived: a quintic trinomial extension has degree 5; the script refuses any other type name")
     const_line("DIGEST_SIZE", kb)
+    # the base field's modulus.  The wrap's field type is the external crate `p3_koala_bear::KoalaBear`
+    # (not part of the pinned Ziren tree); the pinned tree states the same modulus, in words and as a
+    # hex literal, in the C++ header of its field type.  Lean takes the number from there.
+    kb.find_unique(r"^use p3_koala_bear::\{KoalaBear, Poseidon2KoalaBear\};")
+    pat = (r"^\s*static const uint32_t MOD = (0x[0-9a-fA-F]+); "
+           r"// The KoalaBear prime: 2\^31 - 2\^24 \+ 1 = 127 \* 2\^24 \+ 1\s*$")
+    no, text, m = kbhpp.find(pat, 0)
+    modulus = int(m.group(1), 16)
+    if modulus != (1 << 31) - (1 << 24) + 1:
+        raise bc.BindError(f"the KoalaBear modulus {modulus} is not 2^31 - 2^24 + 1")
+    no2, text2, m2 = kbhpp.find(pat, 1)          # the header states it a second time (the extension-field type)
+    if int(m2.group(1), 16) != modulus:
+        raise bc.BindError("kb31_t.hpp states two different moduli")
+    add("KB31_MODULUS", modulus, kbhpp, no, text,
+        note="derived: the pinned tree states the modulus of its KoalaBear type twice in this header "
+             "(the second statement is on a later line and is checked to be equal)")
     jagpcs.find_unique(r"^pub type JaggedVal = crate::kb31_poseidon2::InnerVal;")
     jagpcs.find_unique(r"^pub type JaggedChallenge = InnerChallenge;")
     whir.find_unique(r"^type F = JaggedVal;")
@@ -192,6 +210,10 @@ def build(ziren, rev):
             no, text, _ = s.find(pattern, nth)
         structure.append((ident, f"{s.label.replace('ziren ', '')}:{no}", text))
 
+    fingerprint("field: the wrap's base field type is the external crate's KoalaBear", kb,
+                r"^use p3_koala_bear::\{KoalaBear, Poseidon2KoalaBear\};")
+    fingerprint("field: the pinned tree states the KoalaBear modulus (C++ header of its field type, first statement)",
+                kbhpp, pat, nth=0)
     # random rows and the rank check that makes the column openings uniform
     fingerprint("random rows: the 2*DIM x 2*DIM base matrix must have full rank 2*DIM", shzk,
                 r"base_rank\(rows, random_rows\) == 2 \* <EF as BasedVectorSpace<F>>::DIMENSION")

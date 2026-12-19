@@ -13,4 +13,5 @@ import TacitPrivacy.Wrap
 import TacitPrivacy.JointRank
 import TacitPrivacy.Satisfiable
 import TacitPrivacy.SatisfiableWrap
+import TacitPrivacy.KoalaBear
 import TacitPrivacy.Headline

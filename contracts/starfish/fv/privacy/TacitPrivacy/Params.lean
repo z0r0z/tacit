@@ -43,6 +43,9 @@ def RANDOM_CODEWORDS : Nat := 5
 /-- `contracts/starfish/spend/src/lib.rs:796`: `pub const SIZING: QuotientSizing = QuotientSizing { base_degree_bits: LOG_ROWS, log_num_quotient_chunks: 2 };` -/
 def SIZING_LOG_NUM_QUOTIENT_CHUNKS : Nat := 2
 
+/-- `plonky3 koala-bear/src/koala_bear.rs:20`: `const PRIME: u32 = 0x7f000001;`  (the characteristic of the spend proof's base field `F = KoalaBear` (see the fingerprints below); a hex literal in the source) -/
+def KOALABEAR_PRIME : Nat := 2130706433
+
 /-- `plonky3 koala-bear/src/poseidon2.rs:37`: `pub const KOALABEAR_POSEIDON2_HALF_FULL_ROUNDS: usize = 4;` -/
 def P2_HALF_FULL_ROUNDS : Nat := 4
 
@@ -221,6 +224,10 @@ If one of them moves or changes, `--check` fails: re-read the model against the 
     contracts/starfish/spend/src/lib.rs:771 [sha256/12: 80b17dac285e]
 * spend config(): the hiding commitment is built with RANDOM_CODEWORDS
     contracts/starfish/spend/src/lib.rs:756 [sha256/12: f439680e7515]
+* spend: the base field F is KoalaBear
+    contracts/starfish/spend/src/lib.rs:60 [sha256/12: ca59e4281432]
+* plonky3: KoalaBear is the Montgomery 31-bit field of KoalaBearParameters
+    plonky3 koala-bear/src/koala_bear.rs:9 [sha256/12: fd3521ce5a2f]
 * spend config(): salted Merkle tree, 4 salt elements per leaf
     contracts/starfish/spend/src/lib.rs:720 [sha256/12: 9c81958d2bd1]
 -/
