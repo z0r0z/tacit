@@ -8,8 +8,11 @@
 #   scripts/check_clean.sh --skip-bind     do not run the constant-binding checks (for a machine that
 #                                          has the Lean toolchain but not the Rust sources)
 #
-# Environment: ZIREN_DIR (optional) a checkout of the pinned Ziren fork; with it the wrap constants
-# are checked too (they cannot be checked without it: the fork is not public).
+# Environment: ZIREN_DIR (optional) a checkout of the public Ziren fork (https://github.com/z0r0z/Ziren)
+# that contains the pinned revision; a shallow fetch of that one revision is enough:
+#   git init ziren-pin && cd ziren-pin && git remote add origin https://github.com/z0r0z/Ziren.git
+#   git fetch --depth 1 origin 9dad0989406fb25943e8ffd2945a7abc8e5b321f   (then ZIREN_DIR=$PWD)
+# With it the wrap constants are checked too; without it they are reported as NOT CHECKED.
 #
 # Exit status 0 only if every step passes.
 set -u
@@ -94,7 +97,7 @@ elif command -v python3 >/dev/null; then
   if [ -n "${ZIREN_DIR:-}" ]; then
     python3 scripts/bind_wrap_constants.py --ziren "$ZIREN_DIR" --check || fail "bind_wrap_constants (wrap)"
   else
-    echo "  NOT CHECKED: wrap constants (set ZIREN_DIR to a checkout of the pinned Ziren fork)"
+    echo "  NOT CHECKED: wrap constants (set ZIREN_DIR to a checkout of the public Ziren fork at the pinned revision, README section 5)"
   fi
 fi
 

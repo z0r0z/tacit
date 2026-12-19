@@ -249,12 +249,20 @@ There is no proof that the Rust code does what the Lean model says. The link is 
    changes, `--check` fails: the model has to be re-read against the new code.
 
 What is bound: the spend proof (this repository, `contracts/starfish/spend`, and the vendored and
-pinned Plonky3 revision `0d803737b681774186cd283b1fd2d8e493655c82`) and the wrap proof (the project's
-Ziren fork, pinned revision `9dad0989406fb25943e8ffd2945a7abc8e5b321f`). The wrap sources are read with
-`git show REV:path` from a checkout that contains that revision, so the checkout's own working tree
-does not matter. That fork is not public: `bind_wrap_constants.py` needs `--ziren DIR` or `$ZIREN_DIR`
-and cannot run in a public CI; without it `scripts/check_clean.sh` prints "NOT CHECKED" for the wrap
-constants instead of passing silently.
+pinned Plonky3 revision `0d803737b681774186cd283b1fd2d8e493655c82`) and the wrap proof (the public
+Ziren fork, https://github.com/z0r0z/Ziren, tag `starfish-beta`, pinned revision
+`9dad0989406fb25943e8ffd2945a7abc8e5b321f`). The wrap sources are read with `git show REV:path` from a
+checkout that contains that revision, so the checkout's own working tree does not matter.
+`bind_wrap_constants.py` needs `--ziren DIR` or `$ZIREN_DIR`: a checkout of that public fork that
+contains the pinned revision. A shallow fetch of the one revision is enough:
+
+    git init ziren-pin && cd ziren-pin
+    git remote add origin https://github.com/z0r0z/Ziren.git
+    git fetch --depth 1 origin 9dad0989406fb25943e8ffd2945a7abc8e5b321f
+    export ZIREN_DIR="$PWD"
+
+The scripts themselves make no network access; the fetch is a separate step. Without `ZIREN_DIR`,
+`scripts/check_clean.sh` prints "NOT CHECKED" for the wrap constants instead of passing silently.
 
 What this does **not** establish: that the code computes the quantities the model calls offsets and
 pads, that its published values decompose into the modelled blocks, and that nothing else is published.
@@ -319,7 +327,8 @@ cd contracts/starfish/fv/privacy
 lake build                                  # needs Lean v4.19.0 and the Mathlib v4.19.0 cache
 bash scripts/check_clean.sh                 # hygiene gate, see below
 python3 scripts/bind_constants.py --check   # spend constants against the Rust sources
-ZIREN_DIR=<checkout of the pinned fork> python3 scripts/bind_wrap_constants.py --ziren "$ZIREN_DIR" --check
+export ZIREN_DIR=<checkout of the public Ziren fork at the pinned revision, see section 5>
+python3 scripts/bind_wrap_constants.py --ziren "$ZIREN_DIR" --check
 ```
 
 `scripts/check_clean.sh` fails unless: no `sorry`, `sorryAx`, `axiom`, `native_decide`, `unsafe`,

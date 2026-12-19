@@ -4,7 +4,11 @@ Ziren fork) to the Lean package.
 
 The wrap's sources are NOT in this repository: they are read from a checkout of the pinned Ziren fork
 revision, with `git show REV:path`, so the working tree of that checkout does not matter.  The script
-therefore needs `--ziren DIR` (or $ZIREN_DIR), a git checkout that contains the pinned revision.
+therefore needs `--ziren DIR` (or $ZIREN_DIR), a git checkout that contains the pinned revision.  The
+fork is public (https://github.com/z0r0z/Ziren, tag starfish-beta); a shallow fetch of the one revision
+is enough:
+    git init ziren-pin && cd ziren-pin && git remote add origin https://github.com/z0r0z/Ziren.git
+    git fetch --depth 1 origin 9dad0989406fb25943e8ffd2945a7abc8e5b321f      # then ZIREN_DIR=$PWD
 
 What it does
   * reads the numbers the wrap statements use (mask degrees, random rows, mask-region size, seeds per
@@ -25,7 +29,8 @@ Options
   --rev REV        revision to read (default: the pinned one below; the checkout must resolve it to
                    exactly the pinned full hash)
 
-No network access.  Only the standard library.
+The script itself makes no network access (fetching the checkout is a separate step).  Only the
+standard library.
 """
 import argparse
 import os
