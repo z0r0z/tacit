@@ -3,8 +3,8 @@ import Tacit.MerkleRefinement
 /-!
 # NfTree cached levels and by-value index
 
-Source-directed storage/loop model of block/src/nf_tree.rs:12-85 at
-Tacit d26310b301a38dbaf3d936671218566ec77bcf45. Cached levels are represented
+Source-directed storage/loop model of block/src/nf_tree.rs:12-85 (the commit
+pinned in `source-lock.json`). Cached levels are represented
 explicitly, not recomputed by the put operation. The resize/get/set projection
 below gives the source's default-empty behavior. Rust Vec and BTreeMap machine
 semantics and byte/hash interpretation remain implementation boundaries.

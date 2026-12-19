@@ -179,7 +179,7 @@ if __name__ == "__main__":
             ld -= f
         report("Q6 OLD (m=1) folds", T)
     if mode in ("new", "both"):
-        print("\n######## m=3 candidate (working tree of /Users/z/q6-final/m3/wt at time of run)")
+        print("\n######## m=3 candidate")
         # core later rounds: lsh 21, folds [3,6,6], final 6, start rate 1, rates 1,4,7; r0 unique decoding m=0, later m=3
         rates = [1, 4, 7]
         qs = [max(ceil((128 - 22) / qbits_ud(2.0**-1)), ceil(112 / qbits_ud(2.0**-1)))] + [max(ceil((128 - 22) / qbits_j(2.0**-r, 3)), ceil(112 / qbits_j(2.0**-r, 3))) for r in rates[1:]]

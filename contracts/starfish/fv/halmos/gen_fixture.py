@@ -3,8 +3,7 @@
 import pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-out = subprocess.run(["forge", "script", "fv/halmos/GenFixture.s.sol:GenFixture", "--skip", "test/ExodusAudit.t.sol"],
-                     cwd=ROOT, capture_output=True, text=True)
+out = subprocess.run(["forge", "script", "fv/halmos/GenFixture.s.sol:GenFixture"], cwd=ROOT, capture_output=True, text=True)
 text = out.stdout
 if out.returncode != 0 or "CHAIN" not in text:
     sys.exit(out.stdout[-2000:] + out.stderr[-2000:])

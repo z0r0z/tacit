@@ -8,7 +8,7 @@ The line formula is DKT26 (ePrint 2026/2056), Theorem 4.4 and Lemma 4.3,
 interpolant's challenge degree H. `curveCertificate` checks a sufficient
 finite interpolation count using Lemma 3.11, then uses that H in E_ord.
 Corollary 6.6 concerns interleaving width; it does not remove curve-degree
-costs in H. See ROUND3_PARAMETERS.md for the exact conventions and pins.
+costs in H. `CurrentParameters` holds the instances; `source-lock.json` holds the pins.
 
 This module proves integer inequalities for those explicit expressions.
 It does not prove DKT26's coding-theory theorem, its real-analysis bridge,
@@ -17,8 +17,9 @@ particular, source-conformance evidence is separate from the geometry
 interpretation of the independent calculator.
 
 `radiusM` fixes eta0; `m` is the theorem multiplicity. Radius 1 is allowed,
-but a term charged at theorem multiplicity 1 is rejected. The historical
-SecurityBudget fold formula is not used for current Johnson certificates.
+but a term charged at theorem multiplicity 1 is rejected. Johnson folds are
+certified here; `SecurityBudget.foldCertificate` covers the unique-decoding
+folds only.
 -/
 
 namespace Tacit.DKT26

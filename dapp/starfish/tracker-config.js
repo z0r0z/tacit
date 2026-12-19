@@ -39,6 +39,8 @@ export const BETA = {
   ...ALPHA,
   chain: '0x000000000000001a8f86d612db457d7c0252a282',
   startBlock: 26645808,             // the block the beta's chain contract was deployed in
+  // the beta's caps shown while a read of the chain's own caps() is not in yet: what governance's setCaps last set (the page prefers the chain's numbers; move these with each change)
+  caps: { ETH: '120', TAC: '600,000', DAI: '75,000', wstETH: '30' },
   legs: {
     '0x0000000000005e0ddc8e5d477bcda62e21b5f1fc': 'Ziren',
     '0x000000000000d3a9d3c6ca12d444d32e4e42681b': 'SP1',
@@ -46,7 +48,7 @@ export const BETA = {
   contracts: [                      // the deployed set (contracts/starfish/script/create3.json), every one verified
     { name: 'Chain', note: 'blocks, deposits, exits', addr: '0x000000000000001a8f86d612db457d7c0252a282' },
     { name: 'Turns', note: 'who may land a block, and when', addr: '0x000000000001c30175a9c8d3f72cd1b756fcd312' },
-    { name: 'Boxes', note: 'deposit and exit boxes', addr: '0x0000000000004a589ba6e2eda4b4f4909bba600c' },
+    { name: 'Boxes', note: 'deposit boxes', addr: '0x0000000000004a589ba6e2eda4b4f4909bba600c' },
     { name: 'Zap', note: 'one-step deposit', addr: '0x0000000000005d6d505cda49ff6c6b2fa23c3632' },
     { name: 'Calls', note: 'exit and call', addr: '0x000000000001d6c63b3b5a3013ab50215c407afb' },
     { name: 'Lens', note: 'read-only checks', addr: '0x0000000000013d13b17f26ed92c1a145c047ef05' },

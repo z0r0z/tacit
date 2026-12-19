@@ -2,7 +2,7 @@ import Tacit.Block
 
 /-!
 Executable arithmetic mirror of the constants and Pool methods in
-block/src/lib.rs, reviewed through 8e8dfab21eb04f7b7dfe218ee5feb40ee9987b45.
+block/src/lib.rs at the commit pinned in `source-lock.json`.
 This is hand-written, not extraction. scripts/differential.py compares these
 definitions against verbatim Rust functions from the pinned source, including
 u128 overflow rejection and u64 saturation. No full-block refinement follows
@@ -143,6 +143,11 @@ theorem ceilDiv_le_of_le_mul (n d c : Nat) (hd : 0 < d) (h : n ≤ c * d) :
   have h4 : d * (c + 1) ≤ d * ((n + d - 1) / d) := Nat.mul_le_mul_left d h3
   rw [Nat.mul_add, Nat.mul_comm d c] at h4
   omega
+
+/-- Rounding up changes nothing on a multiple of the divisor. -/
+theorem ceilDiv_mul_eq (k d : Nat) (hd : 0 < d) : ceilDiv (k * d) d = k := by
+  refine Nat.le_antisymm (ceilDiv_le_of_le_mul _ _ _ hd (Nat.le_refl _)) ?_
+  exact Nat.le_of_mul_le_mul_right (ceilDiv_mul_le (k * d) d hd) hd
 
 /-- The cost is worth at least the shares: they are never bought for less. -/
 theorem cost_priced (p : Block.Pool) (asset shares c : Nat)

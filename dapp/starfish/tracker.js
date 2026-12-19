@@ -2,7 +2,7 @@
 // Every value is read from Ethereum (eth_call and eth_getLogs at one pinned block), through the wallet-read route of the private
 // route (private-route.js walletRpcFetch), never through the v2 node. A landing's Published log is checked against the sha256 the
 // chain committed in its Landed log. `?demo=1` draws labelled mock data and sends nothing.
-import { TRACKER } from '/starfish/tracker-config.js?cb=6e1f25e9';
+import { TRACKER } from '/starfish/tracker-config.js?cb=4452d892';
 import {
   TOPIC, SIG, ASSETS, callData, word, asNumber, decodeLanded, decodePublished, compact, foldBlocks, totals, capsFrom, balanceFrom,
   fmtUnits, fmtCap, ageText, liveness, legsStatus, demoData, capPct, pipsOf, statsOf, statTiles, flowRows, pendingText,
@@ -10,7 +10,7 @@ import {
 } from '/starfish/tracker-core.js?cb=5a513525';
 import { openStore } from '/starfish/tracker-store.js?cb=01ad3313';
 // preload-later:begin
-for (const u of ["/private-route.js?cb=bb913964","/evm-pool-relays.js","/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/json-rpc.js?cb=03f17406","/eth-nodes.js","/wallet-prompts.js","/deposit-pause.js","/rpc-pace.js","/sealed-request.js?cb=9e380991","/vendor/tacit-deps.min.js"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const root = document.getElementById('sf-tracker');
@@ -206,11 +206,11 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   next.append(hero(d, wait));
   if (d.reconnect || d.error) next.append(el('p', 'sft-note recon', 'reconnecting to Ethereum...'));
   if (d.indexing) next.append(el('p', 'sft-note', `reading history: ${d.indexing}`));
-  if (wait && !d.reconnect) next.append(el('p', 'sft-lede', 'The pilot opens soon. Blocks, spends and shielded value show here the moment it does.'));
+  if (wait && !d.reconnect) next.append(el('p', 'sft-lede', 'Blocks, spends and shielded value show here the moment the chain is live.'));
   const rows = wait ? [] : d.rows.slice(-TRACKER.strip).reverse();
   next.append(wrap('sft-sec', el('h3', null, 'recent blocks'), stripOf(d, rows, !rows.length)));
   const assetsSec = wrap('sft-sec', el('h3', null, 'assets'), assetTable(d, wait));
-  assetsSec.append(el('p', 'sft-yieldnote', 'Every spend\'s base fee and every exit fee stay in the pool, so each share is worth more after every block. Leader tips are paid to the leader that landed each block.'));
+  assetsSec.append(el('p', 'sft-yieldnote', 'Every spend\'s base fee and every exit fee stay in the pool, so each share is worth more as the chain is used. A tip goes to the address the leader names in the block (the pool keeps it if none is named).'));
   next.append(assetsSec);
   next.append(statsPanel(d, wait));
   next.append(wrap('sft-cols', wrap('sft-col', el('h3', null, 'block log'), blockLog(d, wait)), wrap('sft-col sft-side', el('h3', null, 'chain health'), health(d, wait))));
