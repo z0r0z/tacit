@@ -3400,7 +3400,7 @@
     "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.ForcedQueue.passed_over_escrow_stays": {
-    "statement": "When the held escrow covers every queued fee from queueDone, a landing pays the taken entries' fees and the passed-over entries' escrow is still held afterwards (it is paid to no one). The covering premise is a model assumption about the source's forcedEscrow bookkeeping.",
+    "statement": "A landing credits exactly the taken fees and retains the passed fees when escrow covers the read range. ForcedEscrow.landing_covered derives this premise for tracked histories.",
     "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.ForcedQueue.settled_entry_never_refundable": {
@@ -3686,5 +3686,65 @@
   "Tacit.CurveCertificates.batch_row_coefficients": {
     "statement": "The batching row-code coefficient counts are 2^18, 2^19, 2^19, 2^18 and 132154; the private count is the first zk stage's seeds, main and auxiliary rows.",
     "source": "[batching_credit_bits](https://github.com/z0r0z/Ziren/blob/9dad0989406fb25943e8ffd2945a7abc8e5b321f/crates/pcs/src/whir/jagged.rs#L784-L801), [zk_batching_bits](https://github.com/z0r0z/Ziren/blob/9dad0989406fb25943e8ffd2945a7abc8e5b321f/crates/pcs/src/whir/zk.rs#L1694-L1701), [Corollary 6.6](https://opencryptology.org/2026/2056.pdf#page=38)"
+  },
+  "Tacit.ForcedEscrow.write_outside": {
+    "statement": "Writing a fee outside a range leaves its ordered fees unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.clear_sum": {
+    "statement": "Clearing an indexed fee reduces the range sum by exactly its old value.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.post_balance": {
+    "statement": "Posting a whole number of fee units preserves the escrow decomposition in wei.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.landing_partition": {
+    "statement": "Escrow splits into retained fees, the next read range and the remaining suffix.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.refund_effect": {
+    "statement": "A successful frozen refund clears one outstanding fee and moves its value from escrow to owed.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.change_balance": {
+    "statement": "Every tracked change preserves the exact escrow decomposition and never reduces retained fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.change_solvent": {
+    "statement": "Tracked queue changes preserve aggregate currency solvency given a solvent starting book.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.history_balance": {
+    "statement": "Finite tracked histories preserve escrow balance, solvency and monotonic retained fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.from_genesis": {
+    "statement": "From an empty queue, escrow equals retained plus waiting fees and the ledger stays solvent.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.landing_covered": {
+    "statement": "From genesis, escrow covers the fees of any valid read prefix.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.clear_persists": {
+    "statement": "A cleared fee stays zero throughout any subsequent frozen history.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.no_second_refund": {
+    "statement": "After a successful refund, even after intervening tracked changes, the same index cannot refund again.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.refund_available": {
+    "statement": "Every positive outstanding fee in a balanced frozen queue can be refunded in the model.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.reachable_pass_over": {
+    "statement": "For a tracked history from genesis, a landing credits exactly the taken fees and retains the passed fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.reserve_covered": {
+    "statement": "With pending units scaled to wei, the freeze reserve leaves room for pending deposits, credits, retained fees and waiting fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
   }
 }

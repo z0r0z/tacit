@@ -1,5 +1,5 @@
 {
-  "theorem_count": 922,
+  "theorem_count": 937,
   "custom_axioms": 0,
   "logical_axioms_used": [
     "Classical.choice",
@@ -2281,6 +2281,81 @@
       "name": "Tacit.EntryPoints.landPushedCall_failure_rolls_back",
       "file": "Tacit/EntryPoints.lean",
       "line": 1017
+    },
+    {
+      "name": "Tacit.ForcedEscrow.write_outside",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 61
+    },
+    {
+      "name": "Tacit.ForcedEscrow.clear_sum",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 71
+    },
+    {
+      "name": "Tacit.ForcedEscrow.post_balance",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 88
+    },
+    {
+      "name": "Tacit.ForcedEscrow.landing_partition",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 100
+    },
+    {
+      "name": "Tacit.ForcedEscrow.refund_effect",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 108
+    },
+    {
+      "name": "Tacit.ForcedEscrow.change_balance",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 121
+    },
+    {
+      "name": "Tacit.ForcedEscrow.change_solvent",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 139
+    },
+    {
+      "name": "Tacit.ForcedEscrow.history_balance",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 152
+    },
+    {
+      "name": "Tacit.ForcedEscrow.from_genesis",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 161
+    },
+    {
+      "name": "Tacit.ForcedEscrow.landing_covered",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 165
+    },
+    {
+      "name": "Tacit.ForcedEscrow.clear_persists",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 171
+    },
+    {
+      "name": "Tacit.ForcedEscrow.no_second_refund",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 186
+    },
+    {
+      "name": "Tacit.ForcedEscrow.refund_available",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 193
+    },
+    {
+      "name": "Tacit.ForcedEscrow.reachable_pass_over",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 202
+    },
+    {
+      "name": "Tacit.ForcedEscrow.reserve_covered",
+      "file": "Tacit/ForcedEscrow.lean",
+      "line": 212
     },
     {
       "name": "Tacit.ForcedQueue.rangeFees_append",

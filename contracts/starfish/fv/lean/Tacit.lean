@@ -34,6 +34,7 @@ import Tacit.Memo
 import Tacit.Obligations
 import Tacit.HouseTransfer
 import Tacit.ForcedQueue
+import Tacit.ForcedEscrow
 import Tacit.LandAdmission
 import Tacit.SeatsStakes
 
