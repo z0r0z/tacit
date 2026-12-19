@@ -740,6 +740,9 @@ async function go() {
   if (S.busy || (S.opening && !S.root)) return;
   S.busy = true; say(''); paint();
   const mine = ++flow;
+  // An account change replaces reads even when the same wallet reconnects.
+  const session = S.root ? reads : null;
+  const stale = () => mine !== flow || (session !== null && session !== reads);
   let flowDone = false;
   const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; paint(); };
   try {
@@ -758,7 +761,12 @@ async function go() {
     if (zapping()) { amount = await ethToWsteth(amount); id = 4; kind = 'eth-wsteth'; }
     else if (swapping()) kind = 'eth-swap';
     const onStage = (stage, info = {}) => {
-      if (flowDone || mine !== flow) return;
+      if (flowDone) return;
+      if (stale()) {
+        // Release the original prompt lock on acceptance, without touching the new session's notice or inputs.
+        if (stage === 'accepted') free();
+        return;
+      }
       if (stage === 'warning') say(info.message, { bad: true });
       else if (stage === 'wallet') say('Confirm the deposit in your wallet.');
       else if (stage === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm. The deposit comes next.' : `Step 1 of 2: approve exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
@@ -772,18 +780,20 @@ async function go() {
         balances();
       } else if (stage === 'landed') balances();   // the row turns solid when this read has scanned and verified the block
     };
+    if (stale()) return;
     say('Proving on this device…');
     await new Promise((ok) => setTimeout(ok, 30));
     // A spend that landed after the wallet stopped waiting for it is still on record as pending, and would hold up this one.
     if (t !== 'deposit') await w.pending?.().catch(() => {});
+    if (stale()) return;
     const options = { kind, onStage, confirm: confirmSpend };
     const r = t === 'deposit' ? await w.deposit(id, amount, options) : await w.send(id, amount, to, options);
-    if (mine !== flow) return;
+    if (stale()) return;
     if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
     else if (r?.receipt?.status === 'landed') say('');
     balances();
   } catch (e) {
-    if (mine !== flow) return;
+    if (stale()) return;
     say(plain(e), { bad: true });
   } finally { free(); }
 }

@@ -20,8 +20,16 @@ const mocks = {
   '/starfish/wallet/starfish-v2-wallet.js': `
     export function configureV2Wallet() {}
     window.reads = [];
-    const w = { view: () => new Promise((resolve, reject) => reads.push(n =>
-      n == null ? reject(Error('offline')) : resolve({ rows: [], balances: { 1: String(BigInt(n) * 100000000n) } }))) };
+    window.deposits = [];
+    const w = {
+      view: () => new Promise((resolve, reject) => reads.push((n, rows = []) =>
+        n == null ? reject(Error('offline')) : resolve({ rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
+      deposit: (_, __, { onStage }) => new Promise((resolve, reject) => {
+        onStage('wallet');
+        deposits.push({ accept: () => onStage('accepted', { txHash: '0x' + '11'.repeat(32) }),
+          finish: status => resolve({ receipt: { status }, txHash: '0x' + '11'.repeat(32) }), reject });
+      }),
+    };
     window.__tacitV2Wallet = { forRoot: () => w };`,
 };
 try {
@@ -89,6 +97,75 @@ try {
     await finish(7, 8);
     assert.equal(await balance(), '8');
     assert.equal(await state(), '');
+    // The same wallet object backs both sessions. A late success must not
+    // replace the new view, even on a later repaint that reads cached state.
+    await tick(61000);
+    const disconnect = () => page.evaluate(() => window.dispatchEvent(
+      new CustomEvent('tacit:evm-accounts', { detail: { accounts: [] } })));
+    await disconnect();
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => reads.length === 10);
+    await finish(9, 9);
+    await page.evaluate(() => reads[8](42, [
+      { id: 'old', kind: 'deposit', asset: 1, units: '500', state: 'failed', txHash: '0x' + '11'.repeat(32) },
+    ]));
+    const amount = page.locator('#sfc-amt');
+    await amount.fill('0.1');
+    assert.equal(await balance(), '9');
+    assert.equal(await page.locator('#sfc-acts li').count(), 0);
+
+    const notice = () => page.locator('#sfc-say').textContent();
+    const submit = async () => {
+      await page.click('#sfc-go');
+      await tick(50);
+      assert.match(await notice(), /Confirm the deposit/);
+    };
+    await submit();
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#sfc-who');
+    assert.equal(await notice(), '');
+    await page.evaluate(() => deposits[0].accept());
+    assert.equal(await notice(), '');
+    assert.equal(await amount.inputValue(), '0.1');
+    assert.equal(await page.locator('#sfc-go').isEnabled(), true);
+
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => reads.length === 11);
+    await finish(10, 10);
+    await submit();
+    // The old receipt cannot overwrite the new prompt or unlock its controls.
+    await page.evaluate(() => deposits[0].finish('refused'));
+    assert.match(await notice(), /Confirm the deposit/);
+    assert.equal(await page.locator('#sfc-go').isDisabled(), true);
+    await disconnect();
+    await page.evaluate(() => deposits[1].reject(Error('old session')));
+    assert.equal(await notice(), '');
+    assert.equal(await page.locator('#sfc-go').isEnabled(), true);
+
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => reads.length === 12);
+    await finish(11, 11);
+    await submit();
+    await page.evaluate(() => deposits[2].accept());
+    assert.match(await notice(), /Deposit sent/);
+    assert.equal(await amount.inputValue(), '');
+    await disconnect();
+    await page.evaluate(() => deposits[2].finish('refused'));
+    assert.equal(await notice(), '');
+
+    // Disconnect before the short pre-submit delay expires.
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => reads.length === 14);
+    await finish(13, 12);
+    await amount.fill('0.2');
+    await page.evaluate(() => {
+      document.querySelector('#sfc-form').requestSubmit();
+      window.dispatchEvent(new CustomEvent('tacit:evm-accounts', { detail: { accounts: [] } }));
+    });
+    await tick(50);
+    assert.equal(await page.evaluate(() => deposits.length), 3);
+    assert.equal(await notice(), '');
+    assert.equal(await page.locator('#sfc-go').isEnabled(), true);
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Balance refresh passed at width', width);
