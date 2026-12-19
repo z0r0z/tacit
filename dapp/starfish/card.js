@@ -380,7 +380,7 @@ function paintBoost() {
     el.innerHTML = lead(m)
       + `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of this round's room filled"><i style="width:${fill.toFixed(1)}%"></i></span>`
       + `<small>${ethN(done)} of ${ethN(room)} ETH of cap room filled${flat ? '' : ` \u00b7 ${x2(r.end)} when full`}</small>`
-      + `<small>Each cap raise opens a new round.</small>` + fair;
+      + `<small>Each cap raise opens a new round. Earlier deposits are topped up to any higher later rate.</small>`;
     paintCapNote(m, r.end, flat);
     return;
   }
@@ -394,10 +394,10 @@ function paintBoost() {
   const prev = [...STEPS].reverse().find((s) => s > m + 1e-9 && s - 1 <= k.e0), from = prev ? inv(prev) : k.c0;
   const fill = to ? Math.max(0, Math.min(100, ((x - from) / (to - from)) * 100)) : 100;
   const soon = b?.rounds && b.rounds.day > Math.floor(Date.now() / 864e5)
-    ? `<small>From ${new Date(b.rounds.day * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}: cap rounds. The boost opens at ${x2(b.rounds.ladder[0])}, then each cap raise opens a new round.</small>` : '';
+    ? `<small>From ${new Date(b.rounds.day * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}: each cap raise opens a round at ${x2(b.rounds.ladder[0])}. Earlier deposits are topped up to any higher later rate.</small>` : '';
   el.innerHTML = lead(m)
     + (to ? `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of the way to ${next} times"><i style="width:${fill.toFixed(1)}%"></i></span><small>${ethN(x)} of ${ethN(to)} ETH counted \u00b7 ${next}\u00d7 next, ${ethN(to - x)} ETH to go</small>` : `<small>${ethN(x)} ETH counted for points so far</small>`)
-    + `<small>Started at ${start}\u00d7 and steps down as Starfish fills.</small>` + soon + (b?.rounds ? fair : '<small>A later change to the boost never lowers points already earned. Sooner earns more.</small>');
+    + (soon || `<small>Started at ${start}\u00d7 and steps down as Starfish fills.</small>`) + (b?.rounds ? (soon ? '' : fair) : '<small>A later change to the boost never lowers points already earned. Sooner earns more.</small>');
   paintCapNote(null);
 }
 // Under the cap bars, quietly: what a deposit inside today's caps earns, against after they fill.
@@ -701,7 +701,7 @@ function paint() {
   $('sfc-mine').hidden = !S.address;
   $('sfc-how').hidden = !(t === 'deposit' && S.asset.id === 1);
   card.querySelectorAll('[data-how]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.how === 'wsteth') === S.yield)));
-  $('sfc-rate').textContent = S.rate ? `1 wstETH = ${formatValue(S.rate / 10n ** 10n, 4)} ETH · Lido + pool fees` : 'Lido staking + pool fees';
+  $('sfc-rate').textContent = 'Lido staking + pool fees';
   $('sfc-pay').hidden = !canSwap();
   if (canSwap()) {
     // Until the person picks, pay with ETH when the wallet holds none of the token: the deposit then just works.
