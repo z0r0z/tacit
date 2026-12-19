@@ -44,7 +44,7 @@ import { poolMovedAck, splitByPool } from './lib/reserves-precheck.js';
 import { bondBlocker } from './lib/farm-bond-precheck.js';
 import { renewStaleMint } from './lib/bridge-mint-renew.js';
 import { settleWallet, settleWallets, relayWallet, publicClient, ethUsdPrice, POOL, POOL_ABI, ROUTER } from './lib/chain.js';
-import { ledger } from './lib/income-ledger.js';
+import { ETH, ledger } from './lib/income-ledger.js';
 import { makeBooksRestorer } from './lib/ledger-restore.js';
 import { ROUTER_EXIT_ABI, recipeArgs, exitCheck, activationCover } from './lib/exit-activate.js';
 import { makeAbandonedSettles } from './lib/abandoned-settles.js';
@@ -58,18 +58,26 @@ import { feeCapFor } from './lib/fee-cap.js';
 import { SETTLE_TIP_MIN_TOTAL_WEI, SETTLE_TIP_CAP_WEI, CAP_MULT_MAX, CAP_MULT_MIN, settleFundsNeed } from './lib/settle-fees.js';
 import { safeErr } from './lib/safe-err.js';
 import { revertSelector, opExpiry } from './lib/revert-data.js';
-import { encodeFunctionData } from 'viem';
+import { encodeFunctionData, keccak256, toHex } from 'viem';
 
 const log = (...a) => console.log(`[settle ${new Date().toISOString()}]`, ...a);
 
-// The books (lib/income-ledger.js): a settled job's fee and its share of the settle's gas, read from the receipt. Run after the ack, never
-// awaited by the loop, and it cannot throw into it: a settle is never held up for its own bookkeeping.
-function bookSettled(jobs, txHash) {
-  publicClient.getTransactionReceipt({ hash: txHash })
-    .then((r) => BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice))
-    .catch(() => 0n)
-    .then((cost) => { const each = cost / BigInt(Math.max(1, jobs.length)); for (const j of jobs) ledger.settled(j, { txCostWei: each }); })
-    .catch(() => {});
+// A direct settle pays the sender. Another sender can finish a job without earning us the fee.
+// The receipt reader can only check the books. It never submits, acknowledges or activates a job.
+function receiptOptions({ client = publicClient, sender = settleWallet?.account?.address, price = ethUsdPrice, sleep, schedule, log: report = log }) {
+  const scope = keccak256(toHex([CFG.network, CFG.chainId, POOL, sender].join(':').toLowerCase()));
+  return { client, sender, pool: POOL, scope, price, sleep, schedule, log: report, cron: CFG.runMode === 'cron' };
+}
+export async function bookSettled(jobs, txHash, { books = ledger, receipt, ...options } = {}) {
+  try {
+    await books.receipts.book(jobs, txHash, receiptOptions(options), receipt);
+  } catch { log('could not record settle receipt, check relay books'); }
+}
+export function restoreSettlements({ books = ledger, fetchBooks = relayBooks, ...options } = {}) {
+  const opts = receiptOptions(options);
+  // Keep new fees out of the buyback base until we know which transactions were already included.
+  books.receipts.hold(opts);
+  return makeBooksRestorer({ ledger: books, fetchBooks, log, onReady: () => books.receipts.resume(opts) });
 }
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 // Idle, the relay waits on the API's wake (a job accepted wakes it at once) rather than a fixed pause, for up to SETTLE_WAKE_SECS; an API
@@ -199,7 +207,7 @@ async function liveGasGwei() {
 // members split it; it also means a settle transaction stops mapping to a single user. Returns true when it
 // handled work. Anything that isn't batchable falls through to the single-job path untouched.
 // Build, price and submit a settle. Shared by the single and batched paths so both get identical fee
-// pricing and the same endpoint fall-through. Returns the tx hash; throws if every endpoint refused.
+// pricing and the same endpoint fall-through. Keep the receipt that established inclusion for the books.
 async function submitSettle(proof, memos, label, { competitive = false, jobs = [] } = {}) {
   // The memos shipped with the settle must be the ones the proof commits to; the pool rejects any other set, so
   // a divergence is caught here before a settle is paid for.
@@ -211,9 +219,26 @@ async function submitSettle(proof, memos, label, { competitive = false, jobs = [
   // pool's logs show what ran, and they carry the memos, not the public values: those are looked for second.
   const fromBlock = (await publicClient.getBlockNumber()) - LANDED_MARGIN_BLOCKS;
   const logged = (memos || []).filter((m) => String(m || '').replace(/^0x/i, '').length >= 64);
-  const landed = async () => (await findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock }))
-    || (logged.length ? findCarrier({ client: publicClient, pool: POOL, needles: logged, fromBlock }) : null);
-  return submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed, competitive });
+  let receipt;
+  const getReceipt = async (hash) => {
+    const r = await publicClient.getTransactionReceipt({ hash });
+    if (r?.status === 'success') receipt = r;
+    return r;
+  };
+  const client = { ...publicClient, getTransactionReceipt: ({ hash }) => getReceipt(hash) };
+  const landed = async () => (await findCarrier({ client, pool: POOL, needles: [proof.publicValues], fromBlock }))
+    || (logged.length ? findCarrier({ client, pool: POOL, needles: logged, fromBlock }) : null);
+  let txHash;
+  try {
+    txHash = await submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed, competitive, getReceipt });
+  } catch (e) {
+    // Both batch paths fall back to individual jobs. A broadcast may still land.
+    // Watch its candidates as one fee, without another ack or send.
+    if (jobs.length > 1 && e.broadcastHashes?.length) bookSettled(jobs, e.broadcastHashes);
+    throw e;
+  }
+  if (jobs.length) bookSettled(jobs, txHash, { receipt });
+  return { txHash, receipt };
 }
 
 // Wait for a broadcast to land — or for it to become impossible to land.
@@ -262,7 +287,7 @@ export async function awaitInclusion({
 // inclusion, so the next send sees the nonce this one used. Proving is not inside it and overlaps freely.
 const walletTurn = makeSerial();
 function submitCall(base, label, opts = {}) { return walletTurn.run(() => sendCall(base, label, opts)); }
-async function sendCall(base, label, { gasLimit = null, landed = null, competitive = false } = {}) {
+async function sendCall(base, label, { gasLimit = null, landed = null, competitive = false, getReceipt = (hash) => publicClient.getTransactionReceipt({ hash }) } = {}) {
   // Price + estimate on the PUBLIC client, never the private endpoint. Left to itself viem derives the fee
   // cap (and nonce/gas) through the settle transport, and a cap taken from a lagging view of the base fee
   // gets the tx rejected outright as unincludable. Base fee can also climb between pricing and inclusion, so
@@ -334,7 +359,7 @@ async function sendCall(base, label, { gasLimit = null, landed = null, competiti
   // One of our own broadcasts that landed: its hash, or a thrown revert. Null while none has a receipt.
   const ownReceipt = async () => {
     for (const h of seen) {
-      const r = await publicClient.getTransactionReceipt({ hash: h }).catch(() => null);
+      const r = await getReceipt(h).catch(() => null);
       if (!r) continue;
       if (r.status !== 'success') return finishReverted(h);
       return h;
@@ -472,7 +497,7 @@ async function sendCall(base, label, { gasLimit = null, landed = null, competiti
     if (txHash && !taken) {
       const res = await awaitInclusion({
         hashes: seen, nonce, waitMs: RECEIPT_WAIT_MS,
-        getReceipt: (h) => publicClient.getTransactionReceipt({ hash: h }),
+        getReceipt,
         getConfirmedNonce: () => publicClient.getTransactionCount({ address: settleWallet.account.address, blockTag: 'latest' }),
       });
       if (res.state === 'landed') { const f = tipFloor.record(round === 0); log(`${label} landed in round ${round + 1}; the tip floor is now ${f} wei in total`); return res.hash; }
@@ -523,7 +548,7 @@ async function sendCall(base, label, { gasLimit = null, landed = null, competiti
     log(`${label} accepted but not yet included — waiting up to ${LATE_WAIT_MS}ms more before calling it failed`);
     const more = await awaitInclusion({
       hashes: seen, nonce, waitMs: LATE_WAIT_MS,
-      getReceipt: (h) => publicClient.getTransactionReceipt({ hash: h }),
+      getReceipt,
       getConfirmedNonce: () => publicClient.getTransactionCount({ address: settleWallet.account.address, blockTag: 'latest' }),
     });
     if (more.state === 'landed') { log(`${label} landed as ${more.hash} in the extra wait`); return more.hash; }
@@ -687,10 +712,9 @@ async function settleOne(j) {
   try {
     const proof = await beating(`proving ${j.jobId} ${j.type}`, () => withStageReport(stageReport([j.jobId]), () => proveSettle({ type: j.type, op: j.op, memos: j.memos || [], timeoutMs: CFG.settleJobTimeoutSecs * 1000 })))
       .catch(async (e) => { await pauseOn(e); throw e; });
-    const txHash = await submitSettle(proof, j.memos || [], `job ${j.jobId}`, { jobs: [j] });
+    const { txHash } = await submitSettle(proof, j.memos || [], `job ${j.jobId}`, { jobs: [j] });
     await confidentialAck({ jobId: j.jobId, txHash, lane: proof.lane });
     log(`settled: job=${j.jobId} tx=${txHash}`);
-    bookSettled([j], txHash);
     await activateRelayedExit(j, txHash);
   } catch (e) {
     log(`job ${j.jobId} failed: ${e.message}`);
@@ -702,7 +726,7 @@ async function settleOne(j) {
     // The revert's selector, in the "(0x…)" form the pages turn into words, as the other two settle paths carry it (a refusal here said only "for an unknown reason").
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId: j.jobId, error: `${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
-    abandoned.remember(j, e.broadcastHashes);
+    await abandoned.remember(j, e.broadcastHashes);
   }
 }
 
@@ -819,10 +843,9 @@ async function batchCycle() {
       return true;
     }
     try {
-      const txHash = await submitSettle(proof, memos, `batch(${jobs.length})`, { jobs });
+      const { txHash } = await submitSettle(proof, memos, `batch(${jobs.length})`, { jobs });
       for (const id of ids) await confidentialAck({ jobId: id, txHash, lane: proof.lane });
       log(`batch settled: n=${jobs.length} tx=${txHash}`);
-      bookSettled(jobs, txHash);
     } catch (e) {
       log(`batch settle failed, settling members one by one: ${e.message}`);
       for (const j of jobs) await settleOne(j);
@@ -873,10 +896,9 @@ async function settleMixedBatch(jobs) {
     return true;
   }
   try {
-    const txHash = await submitSettle(proof, memos, `batch(${jobs.length})`, { jobs });
+    const { txHash } = await submitSettle(proof, memos, `batch(${jobs.length})`, { jobs });
     for (const id of ids) await confidentialAck({ jobId: id, txHash, lane: proof.lane });
     log(`mixed batch settled: n=${jobs.length} tx=${txHash}${proof.private === false ? ' (public input)' : ''}`);
-    bookSettled(jobs, txHash);
   } catch (e) {
     log(`mixed batch settle failed, settling members one by one: ${e.message}`);
     for (const j of jobs) await settleOne(j);
@@ -890,20 +912,23 @@ async function settleMixedBatch(jobs) {
 export const SEALED_FEELESS = ['wrap', 'cbtcmint', 'farmbond', 'adaptorlock', 'adaptorclaim', 'cdptopup', 'stealthlock', 'bridgestealthmint'];
 // What a sealed proof pays the relay, read from its public values: each fee leg against the API's published floor for its asset
 // (worker-client.js quoteAsset; the same floor the pages quote). → { ok, feeUsd, feeToken, legs, reason }.
-async function sealedFee(publicValues, ethPx) {
+export async function sealedFee(publicValues, ethPx, quote = quoteAsset) {
   let legs;
   try { legs = pvFees(publicValues); } catch (e) { return { ok: false, feeUsd: null, feeToken: null, legs: [], reason: `fee legs unreadable: ${e.message}` }; }
   if (!legs.length) return { ok: false, feeUsd: null, feeToken: null, legs, reason: 'no fee leg' };
-  let ok = false, feeUsd = null, feeToken = null;
+  let ok = false, ethWei = 0n;
+  const ethId = CFG.ethAssetId.toLowerCase();
   const said = [];
   for (const leg of legs) {
-    const q = await quoteAsset(leg.assetId);
+    const q = await quote(leg.assetId);
     if (!q) { said.push(`${leg.assetId.slice(0, 10)}…: not priced`); continue; }
     said.push(`${leg.value} ${q.ticker} (floor ${q.floorUnits})`);
-    if (leg.value >= q.floorUnits) { ok = true; feeToken ||= q.ticker; }
-    if (q.ticker === 'cETH' && ethPx) feeUsd = (feeUsd || 0) + (Number(leg.value * BigInt(CFG.ethUnitScale)) / 1e18) * Number(ethPx);
+    if (leg.value >= q.floorUnits) ok = true;
+    if (leg.assetId === ethId) ethWei += leg.value * CFG.ethUnitScale;
   }
-  return { ok, feeUsd, feeToken, legs, reason: said.join(', ') };
+  // Any quoted leg can meet the floor. The books price only native ETH, even when another asset met it first.
+  const feeUsd = ethWei > 0n && Number.isFinite(ethPx) && ethPx > 0 ? (Number(ethWei) / 1e18) * ethPx : null;
+  return { ok, feeUsd, feeToken: ethWei > 0n ? ETH : null, legs, reason: said.join(', ') };
 }
 // A job sealed to one board worker (its witness never readable here): proved there or failed with the reason; the fee it
 // binds is read from the proof's own legs and held to the API's floor for each asset; then sent as any settle.
@@ -932,11 +957,10 @@ async function settleSealed(job, memos) {
   }
   if (!fee.ok) log(`UNPAID: job type=${type} (sealed) carries no fee leg — relaying at our own expense`);
   else log(`job ${jobId} type=${type} (sealed) fee ${fee.reason}`);
-  if (fee.feeUsd != null) job = { ...job, feeUsd: fee.feeUsd, feeToken: fee.feeToken };
-  else if (fee.feeToken) job = { ...job, feeToken: fee.feeToken };
-  let txHash;
+  job = { ...job, feeUsd: fee.feeUsd, feeToken: fee.feeToken };
+  let txHash, receipt;
   try {
-    txHash = await submitSettle(proof, memos, `job ${jobId}`);
+    ({ txHash, receipt } = await submitSettle(proof, memos, `job ${jobId}`));
   } catch (e) {
     log(`job ${jobId} (sealed) settle failed: ${e.message}`);
     const tries = transientHold(jobId, e);
@@ -948,13 +972,13 @@ async function settleSealed(job, memos) {
     const pending = Array.isArray(e.broadcastHashes) && e.broadcastHashes.length ? ` — broadcast and possibly still pending: ${e.broadcastHashes.join(', ')}` : '';
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
-    abandoned.remember(job, e.broadcastHashes);
+    await abandoned.remember(job, e.broadcastHashes);
     return true;
   }
   log(`settled: job=${jobId} tx=${txHash} (board, sealed)`);
   transientDone(jobId);
+  bookSettled([job], txHash, { receipt });
   await confidentialAck({ jobId, txHash, lane: 'board' });
-  bookSettled([job], txHash);
   await beat(`settled ${jobId}`);
   return true;
 }
@@ -1173,9 +1197,9 @@ async function openCycle() {
   const onBoard = pick.openSince ? Math.max(0, Math.round((Date.now() - Number(pick.openSince)) / 1000)) : null;
   log(`job ${jobId} type=${type} — sending its proof from the open board${job.posted ? ' (posted by its holder)' : ''}${onBoard != null ? `, ${onBoard} s on the board` : ''}`);
   await beat(`sending ${jobId} ${type}`);
-  let txHash;
+  let txHash, receipt;
   try {
-    txHash = await submitSettle({ publicValues: job.publicValues, proof: job.proof }, job.memos || [], `job ${jobId}`, { competitive: true });   // on the open board: another sender may land it first
+    ({ txHash, receipt } = await submitSettle({ publicValues: job.publicValues, proof: job.proof }, job.memos || [], `job ${jobId}`, { competitive: true }));   // on the open board: another sender may land it first
   } catch (e) {
     log(`job ${jobId} open settle failed: ${e.message}`);
     const tries = transientHold(jobId, e);
@@ -1190,23 +1214,29 @@ async function openCycle() {
     const requeue = !job.posted && !!job.op && STALE_PROOF_SELECTORS.includes(e.revertSelector || '');
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 180 - sel.length)}${sel}`, broadcastHashes: e.broadcastHashes, requeue });
-    abandoned.remember(job, e.broadcastHashes);
+    await abandoned.remember(job, e.broadcastHashes, postedFeeWei(job));
     return true;
   }
   log(`settled from the open board: job=${jobId} tx=${txHash}`);
   transientDone(jobId);
+  const booking = bookLanded({ ...job, postedWei: postedFeeWei(job) }, txHash, receipt);
   await confidentialAck({ jobId, txHash });
   // an exit proved on its holder's machine and posted with its recipe: run the recipe as a relayed exit's is
   if (job.exit) await activateRelayedExit(job, txHash);
-  // A posted proof carries no fee the API priced; its tETH legs are what this settle earned, at today's ETH price.
-  if (job.posted && job.feeUsd == null) {
-    const wei = ethFeeWei(job.publicValues, { ethAssetId: CFG.ethAssetId, ethUnitScale: CFG.ethUnitScale });
-    const ethUsd = wei > 0n ? await ethUsdPrice().catch(() => null) : null;
-    if (wei > 0n && ethUsd) Object.assign(job, { feeUsd: (Number(wei) / 1e18) * Number(ethUsd), feeAsset: '0x0000000000000000000000000000000000000000' });
-  }
-  bookSettled([job], txHash);
+  await booking;
   await beat(`settled ${jobId}`);
   return true;
+}
+
+// Posted proofs carry no API valuation. The same pricing applies when one lands late.
+const postedFeeWei = (job) => job.posted && job.feeUsd == null
+  ? ethFeeWei(job.publicValues, { ethAssetId: CFG.ethAssetId, ethUnitScale: CFG.ethUnitScale }) : 0n;
+async function bookLanded(fee, hash, receipt) {
+  if (fee.postedWei > 0n) {
+    const px = await ethUsdPrice().catch(() => null);
+    if (px) fee = { feeUsd: (Number(fee.postedWei) / 1e18) * px, feeToken: ETH };
+  }
+  return bookSettled([fee], hash, { receipt });
 }
 
 // What a free prove-only job is told when the credit is kept back. Public (the job's status carries it), so it says what to do and
@@ -1350,9 +1380,9 @@ async function cycle() {
     return true;
   }
 
-  let txHash;
+  let txHash, receipt;
   try {
-    txHash = await submitSettle(proof, memos, `job ${jobId}`);
+    ({ txHash, receipt } = await submitSettle(proof, memos, `job ${jobId}`));
   } catch (e) {
     // A revert is typically a lost-ack re-serve of an already-applied op (nullifier spent).
     log(`job ${jobId} settle failed: ${e.message}`);
@@ -1374,14 +1404,14 @@ async function cycle() {
     // The revert's selector, in the "(0x…)" form the pages turn into words (see lib/revert-data.js).
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
-    abandoned.remember(job, e.broadcastHashes);
+    await abandoned.remember(job, e.broadcastHashes);
     return true;
   }
 
   log(`settled: job=${jobId} tx=${txHash}${proof.lane ? ` (${proof.lane})` : ''}`);
   transientDone(jobId);
+  bookSettled([job], txHash, { receipt });
   await confidentialAck({ jobId, txHash, lane: proof.lane });
-  bookSettled([job], txHash);
   await activateRelayedExit(job, txHash);
   await beat(`settled ${jobId}`);
   return true;
@@ -1405,6 +1435,11 @@ const transientDone = (jobId) => { transientTries.delete(jobId); };
 // relayed exit that lands late is activated as one that settled in time.
 const abandoned = makeAbandonedSettles({
   getReceipt: (hash) => publicClient.getTransactionReceipt({ hash }),
+  onPending: async (fee, hashes) => {
+    await bookSettled([fee], hashes);
+    await beat('checking a late confirmation');
+  },
+  onLanded: bookLanded,
   ack: confidentialAck,
   activate: activateRelayedExit,
   log,
@@ -1492,7 +1527,7 @@ async function main() {
       buybackSurplusBps: CFG.buybackShareBps, splitter: CFG.splitterAddr || null, buyback: CFG.buybackAddr || null, replenishMin: CFG.replenishIntervalMin,
     });
     // The books a restart would lose are taken back from the API first; until it has answered, no heartbeat carries the ledger.
-    const books = makeBooksRestorer({ ledger, fetchBooks: relayBooks, log });
+    const books = restoreSettlements();
     setHeartbeatLedger(() => (books.ready() ? ledger.snapshot() : null));
     await books.start();
   } catch (e) { log(`ledger setup failed (settling continues): ${e?.message || e}`); }

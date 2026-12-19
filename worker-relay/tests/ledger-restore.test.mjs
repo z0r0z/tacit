@@ -17,7 +17,7 @@ test('the books come back on the first answer, and the heartbeat may then carry 
   assert.equal(ledger.snapshot().days['2026-10-15'].settled, 4);
 });
 
-test('nothing stored, or a worker without the route, counts as answered', async () => {
+test('an explicit empty response counts as answered', async () => {
   const ledger = makeLedger({ now: () => T0 });
   const r = makeBooksRestorer({ ledger, fetchBooks: async () => ({}), ...quick });
   assert.equal(await r.start(), true);
@@ -43,4 +43,20 @@ test('a fetch that throws is the same as one that could not be asked, and nothin
   const r = makeBooksRestorer({ ledger, fetchBooks: async () => { throw new Error('boom'); }, ...quick, schedule: () => {} });
   assert.equal(await r.start(), false);
   assert.equal(r.ready(), false);
+});
+
+test('an error response or invalid saved books cannot release the restore barrier', async () => {
+  for (const response of [{ error: 'unavailable' }, { ledger: null }, { ledger: {} }, { ledger: { receipts: {} } }]) {
+    const ledger = makeLedger({ now: () => T0 });
+    let later, opened = 0, answer = response;
+    const restorer = makeBooksRestorer({ ledger, fetchBooks: async () => answer, ...quick,
+      schedule: (fn) => { later = fn; }, onReady: () => { opened++; } });
+    assert.equal(await restorer.start(), false);
+    assert.equal(opened, 0);
+    answer = { ledger: { ...books, pendingUsd: 4 } };
+    await later();
+    assert.equal(opened, 1);
+    assert.equal(ledger.peekBuybackBase(), 4);
+    assert.equal(ledger.snapshot().days['2026-10-15'].settled, 4);
+  }
 });

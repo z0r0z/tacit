@@ -115,6 +115,42 @@ const reflect = await beat({ kind: 'reflection', ledger: { ...ledger, owedWei: '
 r = await asBox('/confidential/ledger'); j = await r.json();
 ok(j.ledger.owedWei === '12300000000000000', 'only the settle relay\'s beat writes the books');
 
+// Two settle loops can race. Only the authenticated checkpoint carries replay state,
+// and a delayed heartbeat must not put an already consumed buyback base back.
+const H = '0x' + 'ab'.repeat(32);
+const receipts = { scope: '0x' + '12'.repeat(32), seq: 2, through: 0, seen: [[H, 123]], pending: [] };
+const latest = { ...ledger, owedWei: '9', pendingUsd: 0, receipts };
+await beat({ ledger: latest });
+await beat({ ledger: { ...latest, days: {}, pendingUsd: 3, receipts: { ...receipts, seq: 1, seen: [] } } });
+j = await (await asBox('/confidential/ledger')).json();
+ok(j.ledger.pendingUsd === 0 && j.ledger.receipts.seen[0][0] === H, 'a stale heartbeat cannot roll back a receipt or the buyback base');
+j = await (await call('/relay/economics')).json();
+ok(j.ledger.week.settled === 12 && !JSON.stringify(j).includes(H) && !j.ledger.receipts, 'the public totals stay current without receipt data');
+ok(!JSON.stringify(await (await call('/prover-health')).json()).includes(H), 'no receipt hashes in health');
+ok((await beat({ ledger: { ...latest, receipts: { ...receipts, seen: [null] } } })).status === 400, 'an invalid checkpoint is rejected');
+for (const since of ['2026-10-15', '2026-10-15T00:00:00+00:00']) {
+  ok((await beat({ ledger: { ...latest, since, receipts: { ...receipts, seq: 3 } } })).status === 400, 'a date that would be dropped is rejected');
+}
+ok((await (await asBox('/confidential/ledger')).json()).ledger.receipts.seq === 2, 'invalid writes leave the previous checkpoint intact');
+const hbKey = 'prover:heartbeat:mainnet:settle';
+const old = JSON.parse(await env.REGISTRY_KV.get(hbKey));
+await env.REGISTRY_KV.put(hbKey, JSON.stringify({ ...old, ts: Date.now() - 12 * 60e3 }));
+await beat();
+j = await (await call('/relay/economics')).json();
+ok(j.ledger?.week.settled === 12 && j.ledger.stale, 'a heartbeat during restore preserves the last totals without making them fresh');
+const put = env.REGISTRY_KV.put;
+env.REGISTRY_KV.put = async (k, v) => { if (k === hbKey) throw Error('down'); return put(k, v); };
+const newer = { ...latest, receipts: { ...receipts, seq: 3 } };
+ok((await beat({ ledger: newer })).status === 503, 'a failed public write can be retried');
+env.REGISTRY_KV.put = put;
+await beat({ ledger: newer });
+j = await (await call('/relay/economics')).json();
+ok(j.ledger?.week.settled === 12 && !j.ledger.stale, 'retrying the same checkpoint repairs a failed public write');
+const read = env.REGISTRY_KV.get;
+env.REGISTRY_KV.get = async () => { throw Error('unavailable'); };
+ok((await asBox('/confidential/ledger')).status === 503, 'unavailable storage is not an empty ledger');
+env.REGISTRY_KV.get = read;
+
 globalThis.fetch = realFetch;
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
