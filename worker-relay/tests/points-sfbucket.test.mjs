@@ -30,8 +30,10 @@ function world(over = {}) {
   const path = join(dir, 'points.db'), store = over.store ?? openStore(path);
   const make = (extra = {}) => createSfBucket({
     store,
-    rows: over.rows ?? (async (day) => { asked.push(day); if (state.rowsError) throw state.rowsError; return days[day] ?? []; }),
-    ready: over.ready ?? (async () => state.ready),
+    ...(over.ledger ? { ledger: over.ledger } : {
+      rows: over.rows ?? (async (day) => { asked.push(day); if (state.rowsError) throw state.rowsError; return days[day] ?? []; }),
+      ready: over.ready ?? (async () => state.ready),
+    }),
     budgetFor: over.budgetFor ?? (() => 1111n * WAD), graceSecs: 1800, nowSec: () => clock.t, log: (...x) => said.push(x.join(' ')),
     fundingInputs: over.fundingInputs ?? (async () => ({ heldWei: 100_000n * WAD, claimedWei: 0n, nextDay: D0 + 1 })),
     cfg: { schedule: parseLpSchedule(`${D0}:daily=222.22,cap=0.02`), pocketWei: 20_000n * WAD, endSec: T(D0 + 90), minDay: D0, ...over.cfg, ...extra.cfg },
@@ -355,6 +357,13 @@ test('off unless a ledger, a schedule, a pocket and an end are all set, and then
     const on = createSfBucket({ ...base, cfg });
     assert.equal(on.enabled, true);
     assert.equal(store.db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'sfb_days'`).get().n, 1);
+    // a ledger alone is enough, and it is asked: one that has read nothing holds every day. Rows given on their own are used in place of it.
+    const ledger = { events: () => ({ deposits: [], blocks: [] }), params: {}, excluded: new Set(), cursor: () => ({ block: 0, time: 0 }) };
+    const alone = createSfBucket({ ...base, rows: undefined, cfg, ledger });
+    assert.equal(alone.enabled, true);
+    await alone.cycle();
+    assert.equal(alone.credited(), 0n, 'the ledger has read nothing, so no day is paid');
+    assert.equal(createSfBucket({ ...base, cfg, ledger }).enabled, true, 'rows and a ledger together: on');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -382,7 +391,7 @@ test('over the real Starfish rules: each day pays what dayRows says, an excluded
   const events = { deposits: [a, b, c, a2], blocks: [boot(), land([a, b], { day: D0 - 2 }), land([c], { day: D0 }), land([a2], { day: D0 + 1 })] };
   const schedule = parseLpSchedule(`${D0}:daily=1.5,cap=0.5`);
   const run = async (ledger) => {
-    const w = world({ cfg: { schedule }, rows: async (day) => starfishDayRows(ledger, day), ready: async (day) => starfishReady(ledger, day) });
+    const w = world({ cfg: { schedule }, ledger });
     w.clock.t = T(D0 + 4, 1);
     await w.s.cycle();
     return w;
@@ -431,7 +440,7 @@ test('a day is paid only on rows read through the day: the ledger\'s cursor, and
   assert.match(starfishReady(ledgerOf({ ...events, caps: [] }), D0), /cap changes/);
   assert.equal(starfishReady(ledgerOf({ ...events, caps: [caps] }), D0), null);
   assert.equal(starfishReady(ledgerOf(events), D0), null, 'a ledger without them (before the rounds) is not held for them');
-  const w = world({ rows: async (day) => starfishDayRows(ledgerOf({ ...events, caps: [] }), day), ready: async (day) => starfishReady(ledgerOf({ ...events, caps: [] }), day) });
+  const w = world({ ledger: ledgerOf({ ...events, caps: [] }) });
   try { await w.s.cycle(); assert.deepEqual(w.credits(), []); assert.ok(w.said.some((x) => /cap changes/.test(x))); } finally { w.done(); }
 });
 
@@ -522,7 +531,7 @@ test('over the real Starfish service: its params and exclusions, the rows it mak
     for (const acc of shown) assert.ok(Math.abs(acc.points - sum.get(acc.address)) < 0.011, `${acc.address}: the bucket's rows add up to the ledger's ${acc.points} points (${sum.get(acc.address)})`);
     assert.ok(!sum.has(B));
     // the bucket over that service: each day from D0 (by hand: A 100 points a day from D0-1, C 33.333333 from D0+1)
-    const w = world({ cfg: { schedule: parseLpSchedule(`${D0}:daily=1.5,cap=0.5`) }, rows: async (day) => starfishDayRows(svc, day), ready: async (day) => starfishReady(svc, day) });
+    const w = world({ cfg: { schedule: parseLpSchedule(`${D0}:daily=1.5,cap=0.5`) }, ledger: svc });
     try {
       w.clock.t = T(D0 + 6, 1);
       await w.s.cycle();

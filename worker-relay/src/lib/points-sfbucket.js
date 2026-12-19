@@ -19,8 +19,9 @@
 // Box deposit that is credited to an address after the day was paid does not change it.
 //
 // deps: store, cfg { schedule (lib/points-lp.js parseLpSchedule: daily, and cap as the most TAC one point earns), pocketWei, endSec, minDay?, reserveDays? },
-// rows(day) -> [{ address, points, ethWei }] (the ledger's dayRows), ready(day) -> null, or why the ledger cannot answer for the day yet,
-// fundingInputs() -> { heldWei, claimedWei, nextDay } | null, budgetFor(day), graceSecs, nowSec, log.
+// ledger (the Starfish service, createStarfish), or in its place rows(day) -> [{ address, points, ethWei }] (the ledger's dayRows) and ready(day) -> null,
+// or why the ledger cannot answer for the day yet; fundingInputs() -> { heldWei, claimedWei, nextDay } | null, budgetFor(day), graceSecs, nowSec, log.
+// With neither a ledger nor rows it is off.
 import { DAY, dayRows } from './points-starfish.js';
 import { fundingStatus } from './points-funding.js';
 import { lpTermsForDay, nextLpTerms, holdReason, reserveFor, dayOf, dayIsDone } from './points-lp.js';
@@ -84,7 +85,10 @@ export function starfishReady(ledger, day) {
   return null;
 }
 
-export function createSfBucket({ store, cfg, rows, ready = () => null, fundingInputs, budgetFor, graceSecs = 0, nowSec = () => Math.floor(Date.now() / 1000), log = () => {} }) {
+export function createSfBucket({
+  store, cfg, ledger = null, rows = ledger && ((day) => starfishDayRows(ledger, day)), ready = ledger ? (day) => starfishReady(ledger, day) : () => null,
+  fundingInputs, budgetFor, graceSecs = 0, nowSec = () => Math.floor(Date.now() / 1000), log = () => {},
+}) {
   const NAME = 'starfish', LABEL = 'Starfish bucket', TABLE = 'sfb_days';
   const enabled = typeof rows === 'function' && cfg.pocketWei > 0n && cfg.endSec > 0 && (cfg.schedule ?? []).length > 0;
   const reserveDays = cfg.reserveDays ?? 2, minDay = cfg.minDay ?? 0;
