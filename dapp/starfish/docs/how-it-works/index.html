@@ -301,7 +301,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="quantum" aria-labelledby="h-quantum">
           <p class="label">06 / Under the hood</p>
           <h2 id="h-quantum">How it works, and why it's post-quantum.</h2>
-          <p class="intro">When you spend, your wallet makes a zero-knowledge proof that the money is yours, hasn't been spent and adds up. A leader batches spends into a block. Two proof systems, Ziren and SP1, each prove the whole block, and Ethereum checks both before it accepts it.</p>
+          <p class="intro">When you spend, your wallet makes a zero-knowledge proof that the money is yours, hasn't been spent and adds up. A leader batches spends into a block. Two proof systems, Ziren and SP1, each prove the whole block, and Ethereum checks both before it accepts it. What a machine has checked about this, and what it has not, is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
           <p class="intro">Most private payment systems depend on elliptic curves, which a big enough quantum computer would break, and anything on a blockchain can be saved now and attacked later. Ziren's proof is a STARK, built from hash functions, with no known efficient quantum attack. Payment details are encrypted with ML-KEM-768, the NIST post-quantum standard, combined with secp256k1, so reading them means breaking both.</p>
           <p class="intro">When better cryptography comes along, the chain can hand over to a new one and notes can move across privately. That's where the starfish comes from: it can regrow.</p>
         </section>

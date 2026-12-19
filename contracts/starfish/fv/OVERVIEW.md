@@ -58,8 +58,11 @@ The full index, one plain-English line and a pinned source link per theorem, is 
 From [`lean/LIMITATIONS.md`](lean/LIMITATIONS.md) and [`lean/REMAINING.md`](lean/REMAINING.md):
 
 - The Rust and Solidity code themselves, the compilers and the EVM: matched by hand and by tests, not by proof.
-- Soundness or zero-knowledge of the proof systems, the Ziren and SP1 verifiers, and Poseidon2 and SHA-256 (treated as abstract).
-- Privacy and quantum security: no theorem states either.
+- Soundness of the proof systems, the Ziren and SP1 verifiers, and Poseidon2 and SHA-256 (treated as abstract). Hiding
+  (zero-knowledge) is covered separately and only in part, in `contracts/starfish/fv/privacy` (its README section 6 lists what it
+  does not cover).
+- Privacy and quantum security: no theorem in `lean/` states either. The separate hiding package checks only parts of the
+  zero-knowledge question, in a stated model, and is not a proof of privacy.
 - Networking, censorship resistance, gas and liveness beyond the conditional settlement theorems.
 - Token behaviour beyond exact transfers, price or incentive models, and the honesty of the governance multisig.
 - Deployment identity: the Lean checks that one observed entry-code pin equals a file; it does not tie the theorems to the

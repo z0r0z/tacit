@@ -279,7 +279,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
             <li><h3>Deposit</h3><p>You send assets to the contract and your wallet gets a private note for them.</p></li>
             <li><h3>Spend</h3><p>Your wallet proves you own the notes, makes the new ones and encrypts a memo for the recipient.</p></li>
             <li><h3>Batch</h3><p>The leader puts spends, deposits, queued entries and exits into one block.</p></li>
-            <li><h3>Prove</h3><p>Ziren and SP1 each prove the block. The Ziren proof is zero knowledge, and only a small final proof is posted.</p></li>
+            <li><h3>Prove</h3><p>Ziren and SP1 each prove the block. For Ziren the block is first proven inside a zero-knowledge wrap, and only a small final proof of that is posted: zero knowledge inside, plain outside.</p></li>
             <li><h3>Land</h3><p>The Ziren proof settles on Ethereum in two transactions. Then <code>land</code> checks both proofs and updates the roots and pools.</p></li>
           </ol>
         </section>
