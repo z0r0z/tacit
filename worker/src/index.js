@@ -737,12 +737,26 @@ function jsonResponse(obj, status, headers) {
 // tacit-points ever moves; proxying it here means an integrator only ever needs api.tacit.finance, and
 // inherits the same repointability/fallback story every other endpoint already has.
 const POINTS_API_BASE = 'https://tacit-points.onrender.com';
-async function handlePointsProxy(pathname, search, cors) {
+// A second points service, for the next season: another instance of the same indexer with its own database and distributor. Its reads are
+// served under /s2/ (the prefix is dropped before the request goes on). Its host is this default, or env.POINTS_S2_API_BASE when that is set.
+const POINTS_S2_API_BASE = 'https://tacit-points-s2.onrender.com';
+// The reads either service is asked for: the board, the feed, an address's points and its days, and its claim proof. One pattern for both
+// seasons, so a route opened for the second is the first's and nothing else.
+const POINTS_READ_PATH = /^\/(?:leaderboard|recent|points\/0x[0-9a-fA-F]{40}(?:\/days)?|claim\/0x[0-9a-fA-F]{40})$/;
+// { path, prefix, base } for a path the points proxy forwards (path: what the service is asked for), or null for any other.
+function pointsProxyRoute(pathname, env) {
+  const s2 = /^\/s2(\/.*)$/.exec(pathname);
+  if (!POINTS_READ_PATH.test(s2 ? s2[1] : pathname)) return null;
+  if (!s2) return { path: pathname, prefix: '', base: POINTS_API_BASE };
+  return { path: s2[1], prefix: '/s2', base: String(env?.POINTS_S2_API_BASE || POINTS_S2_API_BASE).replace(/\/+$/, '') };
+}
+async function handlePointsProxy(pathname, search, cors, { prefix = '', base = POINTS_API_BASE } = {}) {
   let upstream;
   try {
-    // Identical reads in flight together share one request to the service.
-    upstream = await _swrDedupedKick(`points-proxy:${pathname}${search}`, async () => {
-      const r = await fetch(`${POINTS_API_BASE}${pathname}${search}`, { signal: AbortSignal.timeout(15000) });
+    // Identical reads in flight together share one request to the service. The key carries the season's prefix: the same path is a different
+    // answer from each service, and two seasons' reads in flight together must never be handed one reply.
+    upstream = await _swrDedupedKick(`points-proxy:${prefix}${pathname}${search}`, async () => {
+      const r = await fetch(`${base}${pathname}${search}`, { signal: AbortSignal.timeout(15000) });
       return { status: r.status, body: await r.text() };
     });
   } catch {
@@ -30722,8 +30736,10 @@ async function _routeFetch(req, env, ctx) {
     }
     // /points/0x…(/days) and /claim/0x… carry the address as a path segment, not a query param like every other
     // OPEN_ORIGIN_PATHS entry, so a plain Set.has() can't match them — check the prefix instead.
+    // The second season's copies of those reads (/s2/…) are open the same way, and only those: an /s2/ path that is not one of them is not.
     const openOrigin = OPEN_ORIGIN_PATHS.has(url.pathname)
-      || url.pathname === '/leaderboard' || url.pathname === '/recent' || url.pathname.startsWith('/points/') || url.pathname.startsWith('/claim/') || url.pathname.startsWith('/pool/snapshot/block/');
+      || url.pathname === '/leaderboard' || url.pathname === '/recent' || url.pathname.startsWith('/points/') || url.pathname.startsWith('/claim/') || url.pathname.startsWith('/pool/snapshot/block/')
+      || pointsProxyRoute(url.pathname, env) !== null;
     const cors = corsHeaders(env, req.headers.get('Origin') || '', openOrigin);
     // The proof pool (worker/src/proof-pool.js) is open to anyone: pages post wraps, miners lease and prove them.
     if (url.pathname === '/prover/pool' || url.pathname.startsWith('/prover/pool/')) return handleProofPool(req, env, url, cors);
@@ -30786,8 +30802,9 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/prover-heartbeat' && req.method === 'POST') return handleProverHeartbeat(req, env, cors);
     if (url.pathname === '/prover-health' && req.method === 'GET') return handleProverHealth(env, cors, url, checkConfidentialAuth(req, env));
 
-    if (req.method === 'GET' && (url.pathname === '/leaderboard' || url.pathname === '/recent' || /^\/(points\/0x[0-9a-fA-F]{40}(\/days)?|claim\/0x[0-9a-fA-F]{40})$/.test(url.pathname))) {
-      return handlePointsProxy(url.pathname, url.search, cors);
+    if (req.method === 'GET') {
+      const pointsRoute = pointsProxyRoute(url.pathname, env);
+      if (pointsRoute) return handlePointsProxy(pointsRoute.path, url.search, cors, pointsRoute);
     }
 
     // Reflection relay (the relayer polls these — see worker-relay/src/reflection-folder.js).

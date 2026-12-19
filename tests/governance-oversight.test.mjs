@@ -14,12 +14,19 @@ const w = (v) => '0x' + BigInt(v).toString(16).padStart(64, '0');
 const aw = (a) => '0x' + a.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const OPS = '0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2';
 const OTHER = '0x1111111111111111111111111111111111111111';
+const POINTS_S1 = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', POINTS_S2 = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0';
 const RAY = 10n ** 27n;
 
-function setup({ engineOwner = OPS, queued = [] } = {}) {
+// balances: TAC balanceOf by address (lower case) for the wallets a test cares about, every other holding 1,000,000 TAC; unreadable: addresses whose balance read fails
+function setup({ engineOwner = OPS, queued = [], balances = {}, unreadable = [] } = {}) {
   const calls = { eth: 0 };
   const byTarget = (to, data) => {
     const s = data.slice(0, 10);
+    if (s === sel('balanceOf(address)')) {
+      const who = '0x' + data.slice(-40).toLowerCase();
+      if (unreadable.map((a) => a.toLowerCase()).includes(who)) return '0x';
+      if (balances[who] !== undefined) return w(balances[who]);
+    }
     const m = {
       [sel('owner()')]: aw(engineOwner), [sel('escrowRatioBps()')]: w(15000), [sel('cdpRatioBps()')]: w(15000),
       [sel('liqRatioBps()')]: w(13000), [sel('stabilityFeePerSecond()')]: w(RAY + 1547125956n * 10n ** 9n), // ~5% a year
@@ -115,4 +122,33 @@ test('flows: buybacks and relay TAC to the reserve, all time and the last 7 days
   assert.equal(v('Relay fees paid in TAC, to the reserve'), '527 TAC');
   assert.equal(v('Back to the reserve, last 7 days'), '567 TAC');
   assert.equal(flows.informational, true);
+});
+
+test('points rewards held for claims is the sum of both seasons\' distributors, each shown with its own address', async () => {
+  const TAC = (n) => BigInt(n) * 10n ** 18n;
+  const { o } = setup({ balances: { [POINTS_S1.toLowerCase()]: TAC(28_254) + 123n, [POINTS_S2.toLowerCase()]: TAC(32_746) + 456n } });
+  const { body } = await o.handle(req, {}, url('/governance/oversight'), 'mainnet', {});
+  const items = body.sections.find((x) => x.id === 'treasury').items;
+  const row = (label) => items.find((i) => i.label === label);
+  assert.equal(row('Points rewards held for claims').value, '61,000 TAC', 'the sum of the two balances');
+  assert.equal(row('Points rewards held for claims').address, undefined, 'no single address beside a sum of two');
+  assert.deepEqual([row('Points season 1 distributor').value, row('Points season 1 distributor').address], ['28,254 TAC', POINTS_S1]);
+  assert.deepEqual([row('Points season 2 distributor').value, row('Points season 2 distributor').address], ['32,746 TAC', POINTS_S2]);
+  assert.equal(o.MAINNET.pointsDistributor, POINTS_S1, 'the first distributor is as before, to the byte');
+  assert.equal(o.MAINNET.pointsDistributorS2, POINTS_S2, 'the second is the deployed one, to the byte');
+  assert.equal(row('TAC held').value, '1,000,000 TAC', 'the treasury\'s own balance is read as before');
+});
+
+test('a distributor whose balance cannot be read makes the sum unknown, never a part of it', async () => {
+  const TAC = (n) => BigInt(n) * 10n ** 18n;
+  for (const [broken, label] of [[POINTS_S2, 'season 2'], [POINTS_S1, 'season 1']]) {
+    const { o } = setup({ balances: { [POINTS_S1.toLowerCase()]: TAC(10), [POINTS_S2.toLowerCase()]: TAC(20) }, unreadable: [broken] });
+    const { body } = await o.handle(req, {}, url('/governance/oversight'), 'mainnet', {});
+    const items = body.sections.find((x) => x.id === 'treasury').items;
+    const row = (l) => items.find((i) => i.label === l);
+    assert.equal(row('Points rewards held for claims').value, null, `${label} unreadable: the sum is unknown`);
+    assert.equal(row(`Points ${label} distributor`).value, null, `and its own row is unknown`);
+    const other = broken === POINTS_S2 ? 'season 1' : 'season 2';
+    assert.equal(row(`Points ${other} distributor`).value, broken === POINTS_S2 ? '10 TAC' : '20 TAC', 'while the other reads');
+  }
 });
