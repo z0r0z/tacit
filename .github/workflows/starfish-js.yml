@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths: &starfish
       - 'tests/starfish-*.test.mjs'
+      - 'tests/esplora-route.test.mjs'
+      - 'tests/route-api.test.mjs'
+      - 'tests/tacit-chain-reads-route.test.mjs'
+      - 'tests/wallet-prompts.test.mjs'
+      - 'tests/starfish-balance.browser.mjs'
       - 'tests/lib/**'
       - 'tests/_jsdom.mjs'
       - 'tests/package.json'
@@ -55,5 +60,30 @@ jobs:
       # The tracker DOM test uses the Node 20 compatible jsdom pinned in tests.
       - run: npm ci --prefix tests --ignore-scripts --no-audit --no-fund
       # Explicit filenames bypass the runner's default worker/relay selection.
-      # Browser and live fork scripts use separate names and stay manual.
-      - run: node tools/run-js-suites.mjs --offline --jobs 2 --retries 0 tests/starfish-*.test.mjs
+      - name: Run Starfish, routing and wallet prompt suites
+        run: >-
+          node tools/run-js-suites.mjs --offline --jobs 2 --retries 0
+          tests/starfish-*.test.mjs
+          tests/esplora-route.test.mjs
+          tests/route-api.test.mjs
+          tests/tacit-chain-reads-route.test.mjs
+          tests/wallet-prompts.test.mjs
+      # The balance UI and its browser test arrive together in #411.
+      # Keep local-stack and live-fork scripts outside this offline job.
+      - name: Check balance and wallet sessions in Chrome
+        shell: bash
+        run: |
+          suite=tests/starfish-balance.browser.mjs
+          if [[ ! -f "$suite" ]]; then
+            if [[ ! -s dapp/starfish/index.html ]] || grep -q 'id="sfc-read-state"' dapp/starfish/index.html; then
+              echo "::error::Missing $suite for the Starfish balance UI"
+              exit 1
+            fi
+            echo "Balance UI and browser suite are absent on this branch."
+            exit 0
+          fi
+          test -s "$suite"
+          # Keep root dev dependencies out of the Node suites above.
+          # Use the locked Playwright client with the runner's installed Chrome.
+          npm ci --include=dev --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT=playwright-core node --require ./tools/noweb.cjs "$suite"
