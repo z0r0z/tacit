@@ -1,7 +1,7 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
-import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
+import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=e4d25326';
@@ -474,10 +474,38 @@ const fmt = (units) => formatValue(units, 6);
 const feeText = (units) => formatValue(units, 8);
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
+// Display only. Use one /fee snapshot, never the pool from a different /state read.
+// Mirror AssetTerms.bought, feeForTip and paidOut without loading wallet WASM before Connect.
+function depositEstimate(amount, f) {
+  const virtual = VIRTUAL[Number(f?.asset) - 1];
+  const valid = x => (typeof x === 'string' || Number.isSafeInteger(x)) &&
+    /^[0-9]{1,20}$/.test(x) && BigInt(x) < (1n << 64n);
+  if (!virtual || typeof amount !== 'bigint' || amount <= 0n || amount >= (1n << 64n) ||
+      !valid(f.pool) || !valid(f.shares) || !valid(f.tip)) return null;
+  const p = BigInt(f.pool) + virtual, s = BigInt(f.shares) + virtual;
+  if (p < s || amount * s >= (1n << 128n)) return null;
+  const most = amount * s / p;
+  const bought = most - most * 25n / 10_000n; // the wallet reserves 25 bps of shares
+  // The least shares paying the tip after the 0.1% exit fee, rounded up.
+  const fee = (BigInt(f.tip) * s * 1000n + 999n * p - 1n) / (999n * p);
+  if (fee >= (1n << 64n) || fee * p >= (1n << 128n)) return null;
+  if (f.depositFee != null && (!valid(f.depositFee) || BigInt(f.depositFee) !== fee)) return null;
+  if (bought <= fee) return 0n;
+  return (bought - fee) * p * 999n / (1000n * s);
+}
+function privateValue(amount, f, symbol, receive = false) {
+  const value = depositEstimate(amount, f);
+  if (value == null) return 'Private value estimate unavailable';
+  if (!value) return 'Amount too small to show a private balance';
+  return `≈ ${formatValue(value, value < 100n ? 8 : 6)} ${symbol} private value${receive ? ' before any relay tip' : ''}\nValue shown after the 0.1% exit fee`;
+}
 function line() {
   if (S.tab === 'receive') {
     const f = S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), v = feeShown(f, 'deposit');
-    return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private\nf` : 'F'}ee ${feeText(v)} ${S.asset.symbol} · ${WAIT}`;
+    if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1);
+    const units = box()?.units, symbol = S.asset.symbol;
+    const quote = units ? `${privateValue(units, f, symbol, true)}\n` : '';
+    return `${quote}Node fee ${feeText(v)} ${symbol} · ${WAIT}`;
   }
   const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id), v = feeShown(f, S.tab === 'deposit' ? 'deposit' : 'send');
   if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1) + (swapping() ? `\n${swapLine()}` : '');
@@ -488,10 +516,10 @@ function line() {
   if (S.tab === 'deposit' && !swapping() && available() != null && typed() > available()) return `That is more than the ${fmt(available())} ${S.asset.symbol} in your wallet`;
   if (S.tab === 'deposit') {
     // The fee quote does not include the room for a change in the share price.
-    const change = `Pool rates can change. When your deposit lands, any unused ${a.symbol} goes back to your Ethereum address as a refund or credit.`;
+    const change = `A small reserve covers pool rate changes. When your deposit lands, any unused ${a.symbol} goes back to your Ethereum address as a refund or credit.`;
     if (swapping()) return `${fmt(n)} ${a.symbol} lands private\n${feePart}, added on top · ${WAIT}\n${swapLine()}\n${change}`;
     if (n <= v) return `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
-    return `≈ ${fmt(n - v)} ${a.symbol} lands private\n${feePart} · ${WAIT}\n${change}`;
+    return `${privateValue(n, f, a.symbol)}\nNode ${feePart} · ${WAIT}\n${change}`;
   }
   const have = available();
   if (have != null && n + v > have) return `That is more than your private balance\n${fmt(have)} ${a.symbol}, and the fee is ${feeText(v)}`;
