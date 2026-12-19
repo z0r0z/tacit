@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress } from 'viem';
 import { readJson } from './http-json.js';
-import { DAY, BUILTIN_EXCLUDED, attribute, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
+import { DAY, BUILTIN_EXCLUDED, attribute, extraAt, nextCurve, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
 
 const DEPOSITED = parseAbiItem('event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from)');
 const PUBLISHED = parseAbiItem('event Published(uint256 indexed height, bytes publicValues, (bytes leaves, bytes memos, bytes32[] nullifiers, bytes32[] anchors, bytes deposits, bytes exits, address[] refunds, bytes migrations, bytes migrationTotals) lists)');
@@ -80,7 +80,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     setMeta('cursor', `${block}:${time}`);
   });
   const events = () => ({
-    deposits: db.prepare(`SELECT block, log_index AS logIndex, time, key, asset, shares, amount, refund, payer, price_wei AS priceWei FROM sf_deposits`).all(),
+    deposits: db.prepare(`SELECT block, log_index AS logIndex, time, key, asset, shares, amount, refund, payer, why, price_wei AS priceWei FROM sf_deposits`).all(),
     blocks: db.prepare('SELECT * FROM sf_blocks').all().map((r) => ({ block: r.block, logIndex: r.log_index, time: r.time, chain: r.chain, keys: JSON.parse(r.keys_json), exits: JSON.parse(r.exits_json), pools: JSON.parse(r.pools_json) })),
   });
   const cursor = () => {
@@ -112,8 +112,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
         const tx = await client.getTransaction({ hash });
         const receipt = from_ === p.zap.toLowerCase() ? await client.getTransactionReceipt({ hash }) : null;
         const who = attribute({ from: from_, asset, amount: d.amount, logIndex, refund: d.refund }, tx, receipt?.logs ?? [], p);
-        // Only a deposit somebody can be credited for needs a price.
-        const price = who.payer && !excluded.has(who.payer) ? await priceWeiAt(client, asset, block, p) : 0n;
+        // Only a deposit somebody can be credited for needs a price, and a Box deposit (it moves the bonus along, credited or not).
+        const price = (who.payer && !excluded.has(who.payer)) || who.why === 'box' ? await priceWeiAt(client, asset, block, p) : 0n;
         deps.push({ block, logIndex, time: await timeOf(block), txHash: hash, key: depositKey(d), asset, shares: d.shares, amount: d.amount, refund: d.refund, payer: who.payer, why: who.why, priceWei: price.toString() });
       }
     }
@@ -132,7 +132,14 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     for (let day = p.startDay; day <= through; day++) {
       for (const r of dayRows({ ...ev, params: p, excluded, day })) of(r.address).points += r.points;
     }
-    const { lots } = replay({ ...ev, params: p, excluded });
+    const { lots, counted, curve: last, step } = replay({ ...ev, params: p, excluded });
+    // The bonus a deposit landing now would start at, with any boostFrom step that has begun since the last deposit.
+    let curve = last;
+    for (const s of p.boostFrom.slice(step)) if (s.day <= Math.floor(nowSec() / DAY)) curve = nextCurve(curve, counted, s);
+    const r4 = (x) => Math.round(x * 1e4) / 1e4;
+    const boost = { now: r4(1 + extraAt(curve, counted)), counted: r4(counted), startedAt: 1 + p.bonusScale,
+      curve: { c0: r4(curve.c0), e0: curve.e0, halfEth: curve.h, floor: 1 + Math.min(curve.f, curve.e0) },
+      upcoming: p.boostFrom.filter((s) => s.day > Math.floor(nowSec() / DAY)) };
     let eth = 0;
     for (const lot of lots) {
       eth += lot.eth;
@@ -146,7 +153,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     const sum = (k) => round(accounts.reduce((s, a) => s + a[k], 0));
     snap = {
       enabled: true, chain, scannedToBlock: c.block, day: through,
-      terms: { startDay: p.startDay, pointsPerEth: p.pointsPerEth, bonusScale: p.bonusScale, bonusHalfEth: p.bonusHalfEth, unlockDays: p.unlockDays, capEth: p.capEth, minEth: p.minEth, lookbackDays: p.lookbackDays },
+      terms: { startDay: p.startDay, pointsPerEth: p.pointsPerEth, bonusScale: p.bonusScale, bonusHalfEth: p.bonusHalfEth, unlockDays: p.unlockDays, capEth: p.capEth, minEth: p.minEth, lookbackDays: p.lookbackDays, boost },
       totals: { points: sum('points'), unlocking: sum('unlocking'), addresses: accounts.length, deposits: lots.length, eth: Math.round(eth * 1e4) / 1e4 },
       accounts,
     };
@@ -162,6 +169,10 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     const open = db.prepare(`SELECT block, log_index AS logIndex, asset, refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL`).all();
     const upd = db.prepare('UPDATE sf_deposits SET payer = ?, why = ?, price_wei = ? WHERE block = ? AND log_index = ?');
     let changed = 0;
+    // A Box deposit from boxCurveDay on moves the bonus along when it lands, so it needs its price even before anyone is credited for it.
+    const unpriced = db.prepare(`SELECT block, log_index AS logIndex, asset FROM sf_deposits WHERE why = 'box' AND payer IS NULL AND price_wei = '0' AND time >= ?`).all(p.boxCurveDay * DAY);
+    const setPrice = db.prepare('UPDATE sf_deposits SET price_wei = ? WHERE block = ? AND log_index = ?');
+    for (const d of unpriced) { setPrice.run((await priceWeiAt(client, d.asset, d.block, p)).toString(), d.block, d.logIndex); changed++; }
     for (const d of open) {
       const payer = boxPayer(d.refund);
       if (!payer || excluded.has(payer)) continue;
@@ -226,9 +237,22 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       try {
         const r = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=${refund}&startblock=0&endblock=99999999&sort=asc&apikey=${key}`)).json();
         const list = Array.isArray(r?.result) ? r.result.filter((t) => String(t.to).toLowerCase() === refund && t.isError === '0' && BigInt(t.value) > 0n) : [];
-        const senders = new Set(list.map((t) => String(t.from).toLowerCase()));
-        if (senders.size !== 1) continue;
-        const t = list[0];
+        let senders = new Set(list.map((t) => String(t.from).toLowerCase())), t = list[0];
+        if (!list.length) {
+          // A box funded with a token (TAC, DAI, wstETH): the transfers into it, credited when one ordinary account sent them all and
+          // signed the transaction itself (a contract's transfer, a router's or a pool's, is never credited this way).
+          await new Promise((r) => setTimeout(r, 250));
+          const tr = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&address=${refund}&startblock=0&endblock=99999999&sort=asc&apikey=${key}`)).json();
+          const tokens = new Set(Object.values(p.tokens).map((a) => a.toLowerCase()));
+          const into = Array.isArray(tr?.result) ? tr.result.filter((x) => String(x.to).toLowerCase() === refund && tokens.has(String(x.contractAddress).toLowerCase()) && BigInt(x.value) > 0n) : [];
+          senders = new Set(into.map((x) => String(x.from).toLowerCase()));
+          if (senders.size !== 1) continue;
+          t = into[0];
+          const from = String(t.from).toLowerCase();
+          const [tx, code] = await Promise.all([client.getTransaction({ hash: t.hash }), client.getCode({ address: from })]);
+          if (String(tx?.from).toLowerCase() !== from || (code && code !== '0x')) continue;
+        }
+        if (senders.size !== 1 || excluded.has(String(t.from).toLowerCase())) continue;
         db.prepare('INSERT OR IGNORE INTO sf_claims VALUES (?, ?, ?, ?, ?)').run(String(t.hash).toLowerCase(), refund, String(t.from).toLowerCase(), 'explorer', nowSec());
       } catch { /* looked at again next cycle */ }
       await new Promise((r) => setTimeout(r, 250));

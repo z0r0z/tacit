@@ -15,7 +15,7 @@ let amount = 50000000000n;
 const { line, paintActs } = runInNewContext(part('const KINDS =', 'function balanceRow(') +
   part('const fmt =', 'function feeStop(') + ';({ line, paintActs })', {
   S, VIRTUAL, V2_ASSETS, feeShown, formatValue, document, $: id => document.getElementById(id),
-  setInterval() {}, WAIT: 'usual wait', typed: () => amount, available: () => null,
+  setInterval() {}, WAIT: 'usual wait', AFTER: '\nUsual wait', typed: () => amount, available: () => null,
   zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote',
   landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
 });
@@ -36,7 +36,13 @@ for (const asset of V2_ASSETS) {
   assert.match(text, /If the transfer fails, the contract records a credit/);
 }
 const tac = fee.assets[1];
+// Round only the displayed fee, keeping the wait on a separate line.
 S.asset = V2_ASSETS[1];
+fee.assets[1] = { ...tac, tip: '20221212', depositFee: undefined };
+for (S.tab of ['deposit', 'receive']) {
+  assert.match(line(), /Node fee 0\.202 TAC\nUsual wait/);
+}
+fee.assets[1] = tac;
 for (S.tab of ['deposit', 'receive']) {
   amount = 10035099n; // one share remains, but its exit value rounds down to zero
   assert.match(line(), /^Amount too small to show a private balance/);
@@ -50,7 +56,7 @@ for (S.tab of ['deposit', 'receive']) {
 }
 S.tab = 'receive';
 amount = 0n;
-assert.equal(line(), 'Node fee 0.1 TAC · usual wait');
+assert.equal(line(), 'Node fee 0.1 TAC\nUsual wait');
 S.tab = 'deposit';
 amount = 500000000n;
 S.rate = 125n * 10n ** 16n; // 5 ETH buys 4 wstETH before fees
@@ -62,7 +68,7 @@ S.yield = false;
 amount = 50000000000n;
 S.asset = V2_ASSETS[1];
 S.swap = true;
-assert.match(line(), /500 TAC lands private\nfee 0.1 TAC, added on top.*\nETH quote\n.*unused TAC/);
+assert.match(line(), /500 TAC lands private\nfee 0.1 TAC, added on top\nUsual wait\nETH quote\n.*unused TAC/);
 S.swap = false;
 amount = 1n;
 assert.doesNotMatch(line(), /refund/);
