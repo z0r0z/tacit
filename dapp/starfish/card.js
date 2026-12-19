@@ -339,22 +339,50 @@ function yours(a) {
   const held = S.root ? BigInt(S.balances?.[a.id] ?? 0) : 0n;
   if (held <= 0n) return '';
   const e = BigInt(S.view?.earned?.[a.id] ?? 0);
-  const up = e > 0n && held > e ? ` \u00b7 <em>+${formatValue(e, 8)} earned (+${pct(Number(e * 100_000_000n / (held - e)) / 1e6)})</em>` : '';
-  return `<small>You hold ${fmt(held)}${up}</small>`;
+  return e > 0n && held > e ? `<small>You've earned <em>+${formatValue(e, 8)} ${a.symbol}</em> on ${fmt(held)}</small>` : `<small>You hold ${fmt(held)}</small>`;
 }
+// Each asset: the yield since launch, large; in words, where it comes from; and what this wallet has earned. The share price it is
+// worked out from is kept in the row's title, for whoever wants to check it.
 function paintEarn() {
   $('sfc-earn').hidden = !S.pools;
   if (!S.pools) return;
   $('sfc-earn-rows').innerHTML = V2_ASSETS.map((a) => {
-    const p = S.pools.find((x) => Number(x.asset) === a.id), staked = a.id === 4 ? ' + Lido' : '';
-    let worth = a.id === 4 ? 'Lido staking + fees' : 'no deposits yet', gain = '';
+    const p = S.pools.find((x) => Number(x.asset) === a.id);
+    let from = a.id === 4 ? 'Lido staking + pool fees' : 'from pool fees', gain = '', title = '';
     if (p && BigInt(p.shares || 0) > 0n) {
       const price = sharePrice(p.pool, p.shares, a.id - 1), g = (price - 1) * 100;
-      worth = `${price.toFixed(4)} per share${staked}`;
-      gain = g > 0 ? `+${pct(g)} from fees` : '';
-    }
-    return `<li><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg>${a.symbol}<span>${worth}</span><b${gain ? ' data-up' : ''}>${gain}</b>${yours(a)}</li>`;
+      title = ` title="${price.toFixed(6)} ${a.symbol} per share"`;
+      gain = g > 0 ? `+${pct(g)}` : '0%';
+    } else from = 'no deposits yet';
+    return `<li${title}><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><div><strong>${a.symbol}</strong><small>${from}</small>${yours(a)}</div><b${gain && gain !== '0%' ? ' data-up' : ''}>${gain || '\u2013'}</b></li>`;
   }).join('');
+  paintPoints();
+  if (S.address) readPoints();
+}
+
+// This wallet's Starfish points. The whole public list is read and the wallet found in it here, as the rewards page does, so no
+// address is sent to look it up. Read at most once a minute.
+const POINTS_LIST = 'https://tacit-points.onrender.com/starfish';
+let pts = null, ptsAt = 0, ptsLoad = null;
+function readPoints() {
+  if (ptsLoad || Date.now() - ptsAt < 60_000) return;
+  ptsLoad = fetch(POINTS_LIST, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+    ptsLoad = null; ptsAt = Date.now();
+    if (j?.enabled && Array.isArray(j.accounts)) pts = { accounts: j.accounts, total: j.accounts.length, unlockDays: Number(j.terms?.unlockDays) || 30 };
+    paintPoints();
+  });
+}
+const ptsN = (n) => (n < 10 ? n.toFixed(2) : Math.round(n).toLocaleString('en-US'));
+function paintPoints() {
+  const el = $('sfc-pts');
+  if (!el) return;
+  const who = S.address?.toLowerCase();
+  el.hidden = !who || !pts;
+  if (el.hidden) return;
+  const i = pts.accounts.findIndex((a) => String(a?.address).toLowerCase() === who), m = pts.accounts[i];
+  el.innerHTML = m
+    ? `<b>${ptsN(m.points)}</b> Starfish points${m.unlocking > 0 ? ` · ${ptsN(m.unlocking)} more unlocking over ${pts.unlockDays} days` : ''} · #${i + 1} of ${pts.total} · <a href="/rewards/">Rewards →</a>`
+    : `Deposits you make from this wallet earn Starfish points, unlocking daily over ${pts.unlockDays} days · <a href="/rewards/">Rewards →</a>`;
 }
 
 // What the amount can be taken from: the connected wallet's own balance when depositing, the private balance when sending or withdrawing.
