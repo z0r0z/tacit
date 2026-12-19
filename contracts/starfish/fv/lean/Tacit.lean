@@ -36,5 +36,9 @@ import Tacit.HouseTransfer
 import Tacit.ForcedQueue
 import Tacit.LandAdmission
 import Tacit.SeatsStakes
+import Tacit.SeatsTable
+import Tacit.SeatsElection
+import Tacit.SeatsTerms
+import Tacit.SeatsContract
 
 /-! Entry point for the Tacit V2 proof package. -/
