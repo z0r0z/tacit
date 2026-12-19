@@ -163,7 +163,7 @@ test('the deposit count under the card is the tracker\'s: announced only when ev
     { height: '138', deposits: '1.5' }, { height: '138', deposits: '1e3' }, { height: '138', deposits: '0x10' }, { height: '138', deposits: ' 7' }, { height: '138', deposits: '9'.repeat(16) }]) assert.equal(C.depositsRead(bad), null, JSON.stringify(bad));
   // the page wiring: the tracker writes it beside the headline figures, and the card reads it from there and no longer downloads the node's block lists to count deposits
   const trackerJs = readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8'), cardJs = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
-  assert.ok(/notes: wait \|\| !d\.totals \? '' : d\.totals\.notes, deposits: depositsAnnounced\(d\)/.test(trackerJs));
+  assert.ok(/notes: wait \|\| !d\.totals \|\| d\.indexing \? '' : d\.totals\.notes, deposits: depositsAnnounced\(d\)/.test(trackerJs));
   assert.ok(/depositsRead\(tracker\?\.dataset\)/.test(cardJs) && /tracker\?\.addEventListener\('sf-view', depth\)/.test(cardJs));
   assert.ok(!/readV2Blocks/.test(cardJs), 'the card must not read the node\'s block lists to count deposits');
 });
@@ -426,11 +426,16 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
-// Only the two beta source tags and the backup manifest from docs/REPRODUCE-BETA.md.
+// Pin the beta source tags, independent review links and both manifests in docs/REPRODUCE-BETA.md.
 const betaSources = new Set([
   'https://github.com/z0r0z/Ziren/tree/starfish-beta',
   'https://github.com/z0r0z/OPSuccinct/tree/starfish-beta',
+  'https://github.com/z0r0z/starfish-beta/',
+  'https://github.com/z0r0z/starfish-beta/tree/main/review/jadeward',
+  'https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf',
+  'https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Beta-Pre-Deploy-Review.pdf',
   'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr',
+  'https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682',
 ]);
 
 function allowedDocsLink(href) {
@@ -438,12 +443,16 @@ function allowedDocsLink(href) {
     /^(\/(?!\/)|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(href);
 }
 
-test('the docs allow only the exact beta source tags and IPFS manifest', () => {
+test('the docs allow only the exact beta sources, review links and IPFS manifests', () => {
   for (const url of betaSources) {
     assert.ok(allowedDocsLink(url));
     for (const suffix of ['-other', '/extra', '?other']) assert.ok(!allowedDocsLink(url + suffix), url + suffix);
   }
   for (const href of [
+    'https://github.com/z0r0z/starfish-beta/tree/main/review/other',
+    'https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/other.pdf',
+    'https://github.com/other/starfish-beta/',
+    'https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ683',
     'https://github.com/other/Ziren/tree/starfish-beta',
     'https://github.com/z0r0z/OPSuccinct/tree/main',
     'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkx',

@@ -436,7 +436,8 @@ moves past it.
 
 ## The spend relation (`contracts/starfish/spend`)
 
-One Plonky3 AIR over KoalaBear, proven with a hiding FRI commitment (zero-knowledge). Every row is one Poseidon2 permutation
+One Plonky3 AIR over KoalaBear, proven with a hiding FRI commitment (the zero-knowledge design; what is checked about it is in the
+[Lean package README](../contracts/starfish/fv/privacy/README.md)). Every row is one Poseidon2 permutation
 (Plonky3's own Poseidon2 AIR); fixed columns pin each row's role: per input, the nullifier key from the spend key, the owner key,
 the salted owner, the leaf, 32 Merkle steps, the nullifier (37 rows); per output, its leaf. `compress(a, b)` is the first half of the
 permutation of a ‖ b with the input's first half added back (prefix8(P(x) + x)). The nullifier key is `compress(spend, [3, 0..])`,

@@ -82,3 +82,15 @@
 }
 
 .v2-mode[hidden] { display: none; }
+/* the serif's 1 reads as an l: V1 in the mono face */
+#move h2 .v1 { font: 500 .72em/1 var(--mono); letter-spacing: .02em; vertical-align: .08em; }
+/* every control answers: a hover where there is a pointer, a press, and a ring for the keyboard */
+.v2-mode button, .v2-assets button, .v2-go, .v2-link, .v2-info, .v2-nudge button, .v2-account-actions button { transition: color .15s ease, background-color .15s ease, border-color .15s ease, transform .1s ease; -webkit-tap-highlight-color: transparent; }
+.v2-mode button:not(:disabled):active, .v2-assets button:not(:disabled):active, .v2-info:active { transform: scale(.96); }
+.v2-go:not(:disabled):active { transform: scale(.99); }
+@media (hover: hover) {
+  .v2-mode button:not([aria-selected="true"]):hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .v2-link:hover, .v2-nudge button:hover, .v2-account-actions button:hover { color: var(--kem); }
+  .v2-info:hover { color: var(--ink); border-color: var(--kem); }
+}
+.v2-mode button:focus-visible, .v2-assets button:focus-visible, .v2-go:focus-visible, .v2-link:focus-visible, .v2-info:focus-visible { outline: 2px solid var(--kem); outline-offset: 2px; }
