@@ -211,8 +211,8 @@ proofs.
 
 **Formal verification:** Lean proofs about models of the block program and the contract, symbolic checks and fuzzing on the compiled
 contract, and planted bugs that the tests catch. Each report states its scope, in
-[`fv/RESULTS.md`](https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md). These results are for the contract as
-of 8 to 10 December; the beta contract of 16 December changed after them and is not covered by them.
+[`fv/RESULTS.md`](https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md). These results are for the beta contract
+deployed on 16 December.
 
 **For reviewers:** start with the [auditors' guide](https://github.com/z0r0z/tacit/blob/main/docs/V2-AUDIT-GUIDE.md) and
 [`docs/REPRODUCE-BETA.md`](https://github.com/z0r0z/tacit/blob/main/docs/REPRODUCE-BETA.md), which rebuilds the proof program and

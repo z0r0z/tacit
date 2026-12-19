@@ -1,74 +1,6 @@
 RUN: ~/.cargo/bin/cargo run --locked --release --manifest-path ./contracts/starfish/fv/lean/harnesses/codec/Cargo.toml
 CONFIG:
 config|32|4|14|11,8,6
-   Compiling proc-macro2 v1.0.107
-   Compiling quote v1.0.47
-   Compiling unicode-ident v1.0.27
-   Compiling autocfg v1.5.1
-   Compiling serde_core v1.0.229
-   Compiling cfg-if v1.0.5
-   Compiling serde v1.0.229
-   Compiling rand_core v0.10.1
-   Compiling paste v1.0.15
-   Compiling pin-project-lite v0.2.19
-   Compiling chacha20 v0.10.2
-   Compiling p3-maybe-rayon v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling either v1.19.0
-   Compiling thiserror v2.0.21
-   Compiling num-traits v0.2.19
-   Compiling tracing-core v0.1.36
-   Compiling itertools v0.15.0
-   Compiling rand v0.10.4
-   Compiling scopeguard v1.2.0
-   Compiling lock_api v0.4.14
-   Compiling version_check v0.9.5
-   Compiling spin v0.12.3
-   Compiling crunchy v0.2.4
-   Compiling tiny-keccak v2.0.2
-   Compiling generic-array v0.14.7
-   Compiling allocator-api2 v0.2.22
-   Compiling equivalent v1.0.3
-   Compiling foldhash v0.2.0
-   Compiling typenum v1.20.1
-   Compiling hashbrown v0.17.2
-   Compiling libc v0.2.191
-   Compiling syn v3.0.10
-   Compiling syn v2.0.119
-   Compiling num-integer v0.1.47
-   Compiling libm v0.2.16
-   Compiling num-bigint v0.5.1
-   Compiling crypto-common v0.1.7
-   Compiling block-buffer v0.10.4
-   Compiling digest v0.10.7
-   Compiling cpufeatures v0.2.17
-   Compiling sha2 v0.10.9
-   Compiling tacit-block-v2 v0.1.0 (./contracts/starfish/block)
-   Compiling serde_derive v1.0.229
-   Compiling thiserror-impl v2.0.21
-   Compiling cobs v0.3.0
-   Compiling tracing-attributes v0.1.31
-   Compiling tracing v0.1.44
-   Compiling p3-util v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling postcard v1.2.0
-   Compiling p3-field v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-matrix v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-symmetric v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-keccak v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-challenger v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-dft v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-mds v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-commit v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-poseidon2 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-poseidon1 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-monty-31 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-merkle-tree v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-security v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-poseidon2-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-koala-bear v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling p3-uni-stark v0.8.0 (./contracts/starfish/vendor/p3-uni-stark)
-   Compiling p3-fri v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
-   Compiling tacit-spend-v2 v0.1.0 (./contracts/starfish/spend)
 warning: unused import: `prove_with_preprocessed`
   --> ./contracts/starfish/spend/src/lib.rs:55:20
    |
@@ -158,8 +90,7 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib) generated 14 warnings (run `cargo fix --lib -p tacit-spend-v2` to apply 1 suggestion)
-   Compiling tacit-codec-check v0.1.0 (./contracts/starfish/fv/lean/harnesses/codec)
-    Finished `release` profile [optimized] target(s) in 45.55s
+    Finished `release` profile [optimized] target(s) in 1.00s
      Running `.lake/codec-target/release/tacit-codec-check`
 
 CORPUS:
@@ -252,7 +183,7 @@ warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::
     |                               ^^^
 
 warning: `tacit-spend-v2` (lib) generated 14 warnings (run `cargo fix --lib -p tacit-spend-v2` to apply 1 suggestion)
-    Finished `release` profile [optimized] target(s) in 0.62s
+    Finished `release` profile [optimized] target(s) in 0.32s
      Running `.lake/codec-target/release/tacit-codec-check`
 
 EXIT: 0

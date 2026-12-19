@@ -2,10 +2,10 @@
 # Runs the Ziren shrink verifier checks on a box that has the generator (OPSuccinct tune tree), its venv, foundry, the exporter
 # and a streaming build with its fixture. Every process runs niced; anvil gets its own port and is stopped by pid.
 #
-#   OP=/root/rec-pipe-op VENV=/root/rec-pipe-venv FOUNDRY=/root/rec-pipe-foundry/bin \
-#   EXP=/root/rec-pipe-op-target/release/examples/export_fixture \
-#   BUILD=/root/rec-pipe-gen-real/build FX=/root/rec-pipe-gen-real/proof WORK=/root/fvz/run PORT=18911 \
-#   [SOLC=/root/rec-pipe-solc] ./run.sh diff|fuzz|mut|pins [args...]
+#   OP=/path/to/opsuccinct VENV=/path/to/venv FOUNDRY=/path/to/foundry/bin \
+#   EXP=/path/to/opsuccinct-target/release/examples/export_fixture \
+#   BUILD=/path/to/generated/build FX=/path/to/generated/proof WORK=/path/to/work PORT=18911 \
+#   [SOLC=/path/to/solc] ./run.sh diff|fuzz|mut|pins [args...]
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 : "${OP:?}" "${VENV:?}" "${FOUNDRY:?}" "${EXP:?}" "${BUILD:?}" "${FX:?}" "${WORK:?}" "${PORT:?}"
