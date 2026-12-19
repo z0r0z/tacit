@@ -182,4 +182,37 @@ theorem map_unif_pi_affine (L : ∀ c, V →+ W c) (hL : ∀ c, Function.Surject
 
 end Pi
 
+section Prod
+
+variable (A B : Type*) [Fintype A] [Nonempty A] [Fintype B] [Nonempty B]
+
+/-- Sampling a pair uniformly is sampling the two components independently and uniformly. -/
+theorem unif_prod : unif (A × B) = (unif A).bind (fun a => (unif B).map (Prod.mk a)) := by
+  classical
+  ext ⟨a, b⟩
+  rw [PMF.bind_apply, tsum_fintype]
+  have hfib : ∀ a' : A, (Finset.univ.filter (fun b' : B => Prod.mk a' b' = (a, b))).card
+      = if a' = a then 1 else 0 := by
+    intro a'
+    by_cases h : a' = a
+    · subst h
+      rw [if_pos rfl, Finset.card_eq_one]
+      exact ⟨b, by ext b'; simp⟩
+    · simp [h]
+  have hterm : ∀ a' : A, (unif A) a' * ((unif B).map (Prod.mk a')) (a, b)
+      = if a' = a then ((Fintype.card A : ℝ≥0∞)⁻¹ * (Fintype.card B : ℝ≥0∞)⁻¹) else 0 := by
+    intro a'
+    rw [map_unif_apply, hfib a', PMF.uniformOfFintype_apply]
+    by_cases h : a' = a
+    · simp [h, div_eq_mul_inv]
+    · simp [h]
+  simp only [hterm]
+  rw [Finset.sum_ite_eq' (Finset.univ) a (fun _ => ((Fintype.card A : ℝ≥0∞)⁻¹ * (Fintype.card B : ℝ≥0∞)⁻¹))]
+  simp only [Finset.mem_univ, if_true]
+  rw [PMF.uniformOfFintype_apply, Fintype.card_prod]
+  push_cast
+  rw [ENNReal.mul_inv (Or.inl (by simp)) (Or.inl (by simp))]
+
+end Prod
+
 end TacitPrivacy

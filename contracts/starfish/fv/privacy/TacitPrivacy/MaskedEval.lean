@@ -225,24 +225,38 @@ theorem masked_column_uniform {N : ℕ} {ι : Type*} [Fintype ι] [DecidableEq �
     (unif (Fin N → F)).map (fun r => maskMap N m x zx ξ zξ r + a) = unif ((ι → F) × (Fin m → E)) :=
   map_unif_affine _ (maskMap_surjective x zx ξ zξ hx hzx hzξ hgen hcop hout hN) a
 
-/-- **Independent columns.**  A whole matrix of independently masked columns (the same revealed
-points, a different witness part for each column) is jointly uniform. -/
+/-- **Independent columns.**  A whole matrix of independently masked columns is jointly uniform.
+Each column has its own vanishing-polynomial values (`zx c`, `zξ c`, nonzero) and its own witness part
+(`a c`); the revealed points are shared. -/
 theorem masked_columns_uniform {N : ℕ} {ι : Type*} [Fintype ι] [DecidableEq ι] {m : ℕ}
     {Cols : Type*} [Fintype Cols] [DecidableEq Cols]
-    (x zx : ι → F) (ξ zξ : Fin m → E) (hx : Function.Injective x) (hzx : ∀ j, zx j ≠ 0)
-    (hzξ : ∀ i, zξ i ≠ 0)
+    (x : ι → F) (zx : Cols → ι → F) (ξ : Fin m → E) (zξ : Cols → Fin m → E)
+    (hx : Function.Injective x) (hzx : ∀ c j, zx c j ≠ 0)
+    (hzξ : ∀ c i, zξ c i ≠ 0)
     (hgen : ∀ i, Function.Surjective (aeval (ξ i) : F[X] →ₐ[F] E))
     (hcop : ∀ i j, i ≠ j → IsCoprime (minpoly F (ξ i)) (minpoly F (ξ j)))
     (hout : ∀ i j, ξ i ≠ algebraMap F E (x j))
     (hN : Fintype.card ι + ∑ i, (minpoly F (ξ i)).natDegree ≤ N)
     (a : Cols → (ι → F) × (Fin m → E)) :
     (unif (Cols → Fin N → F)).map
-        (fun rs c => maskMap N m x zx ξ zξ (rs c) + a c)
+        (fun rs c => maskMap N m x (zx c) ξ (zξ c) (rs c) + a c)
       = unif (Cols → (ι → F) × (Fin m → E)) :=
-  map_unif_pi_affine (fun _ => maskMap N m x zx ξ zξ)
-    (fun _ => maskMap_surjective x zx ξ zξ hx hzx hzξ hgen hcop hout hN) a
+  map_unif_pi_affine (fun c => maskMap N m x (zx c) ξ (zξ c))
+    (fun c => maskMap_surjective x (zx c) ξ (zξ c) hx (hzx c) (hzξ c) hgen hcop hout hN) a
 
 end Uniform
+
+/-- The mask budget in terms of the extension degree: `m` extension points cost at most
+`m * [E : F]` base-field functionals. -/
+theorem budget_of_finrank {ι : Type*} [Fintype ι] {m N : ℕ} (ξ : Fin m → E)
+    (h : Fintype.card ι + m * Module.finrank F E ≤ N) :
+    Fintype.card ι + ∑ i, (minpoly F (ξ i)).natDegree ≤ N := by
+  have h1 : ∀ i, (minpoly F (ξ i)).natDegree ≤ Module.finrank F E := fun i => minpoly.natDegree_le _
+  have h2 : ∑ i, (minpoly F (ξ i)).natDegree ≤ m * Module.finrank F E := by
+    calc ∑ i, (minpoly F (ξ i)).natDegree ≤ ∑ _i : Fin m, Module.finrank F E :=
+          Finset.sum_le_sum (fun i _ => h1 i)
+      _ = m * Module.finrank F E := by simp
+  omega
 
 end MaskMap
 
