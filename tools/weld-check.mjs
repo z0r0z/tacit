@@ -5647,6 +5647,147 @@ await step('ptsclaim', async () => {
     await rpc('evm_revert', [snap]);
   }
 });
+// Season 2 on the main app's Points sheet, against the deployed season 2 PointsDistributor on the fork. Its service is stubbed (so the proof and what it says are known); the
+// distributor is the real contract, given a root the way its root setter gives one (impersonated) and TAC from the ops multisig (impersonated), so a claim is the real contract
+// accepting or refusing the proof the page sends. Season 2 never holds season 1 up (a slow or failing service leaves season 1's card as it was); before a first list is out the card
+// says points are still being counted; a proof that is not the account's, and a service that names another distributor, send nothing; the proof that is, is claimed from season 2's
+// distributor and from no other, the sums that say what is waiting include it, and season 1's distributor is left as it was.
+await step('ptsseason2', async () => {
+  const { build: buildPointsTree } = await import('../worker-relay/src/lib/points-merkle.js');
+  const D1 = '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', D2 = '0x6b310f010041d0865dc9b1babf83f8cf6ba6eae0', OPS = '0x006cd14f36f65ecbb29b2519ccbe63a0dc8549f2';
+  const sel = (sig) => Buffer.from(keccak_256(Buffer.from(sig))).toString('hex').slice(0, 8);
+  const callOn = (to, sig, ...args) => rpc('eth_call', [{ to, data: '0x' + sel(sig) + args.join('') }, 'latest']);
+  const send = async (from, to, sig, ...args) => {
+    await rpc('anvil_impersonateAccount', [from]); await rpc('anvil_setBalance', [from, '0x' + (10n ** 18n).toString(16)]);
+    try {
+      const hash = await rpc('eth_sendTransaction', [{ from, to, data: '0x' + sel(sig) + args.join('') }]);
+      let rc = null;
+      for (let i = 0; i < 240 && !(rc = await rpc('eth_getTransactionReceipt', [hash])); i++) await sleep(250);
+      if (!rc || rc.status !== '0x1') throw new Error(`${sig} ${rc ? 'reverted' : 'was not mined'} on the fork`);
+    } finally { await rpc('anvil_stopImpersonatingAccount', [from]); }
+  };
+  const E18 = 10n ** 18n, tree = buildPointsTree([{ address: A0, cumulativeAmountWei: 5n * E18 }, { address: '0x' + 'cd'.repeat(20), cumulativeAmountWei: 3n * E18 }]), mine = tree.claims[A0];
+  ok(mine && mine.proof.length === 1 && BigInt(mine.cumulativeAmount) === 5n * E18, 'ptsseason2: a two-leaf list gives the account a one-hash proof');
+  const D2_CASED = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', D1_CASED = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
+  const body = (over = {}) => ({ address: A0, distributor: D2_CASED, cumulativeAmount: mine.cumulativeAmount, claimedWei: '0', unclaimedWei: mine.cumulativeAmount, proof: mine.proof, ...over });
+  const s2 = { body: null, hold: 0, status: 200 }, seen = [];
+  const stubs = async (ctx) => {   // season 1's service answers as a service with a point and nothing to claim; season 2's is what s2 says
+    await ctx.route(/api\.tacit\.finance\/(points|claim)\/0x/, (route) => {
+      const u = route.request().url();
+      if (/\/days$/.test(u)) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
+      return json(route, /\/claim\//.test(u) ? { cumulativeAmount: '0', claimedWei: '0', unclaimedWei: '0', proof: null } : { address: A0.toLowerCase(), points: 1234.5, deposit_count: 0, deposits: [], today: null });
+    });
+    await ctx.route(/api\.tacit\.finance\/leaderboard/, (route) => json(route, []));
+    await ctx.route(/api\.tacit\.finance\/s2\/(points|claim)\/0x/, async (route) => {
+      const r = route.request(); seen.push({ url: r.url(), method: r.method(), headers: r.headers() });
+      if (s2.hold) await sleep(s2.hold);
+      if (s2.status !== 200) return route.fulfill({ status: s2.status, headers: { 'access-control-allow-origin': '*' }, body: '' });
+      return json(route, /\/claim\//.test(r.url()) ? s2.body : { points: 0, deposit_count: 0, deposits: [] });
+    });
+  };
+  const open = async (opts = {}) => {
+    const n = await openPage({ account: A0, viewport: { width: 1000, height: 900 } });
+    await n.ctx.clock.setFixedTime(new Date(opts.at || '2026-12-23T00:10:00Z'));                  // after season 2's first day, before its first list is out
+    await stubs(n.ctx);
+    await n.page.goto(n.url + '#pts');
+    await n.page.click('#pts-connect');
+    await until(n.page, () => /1,235\s*points/.test(document.querySelector('#pts-body .pt')?.textContent || ''), null, 120000);
+    return n;
+  };
+  const card = (n) => text(n.page, '#pts-body .pt').then((t) => t.replace(/\s+/g, ' ').trim());
+  const snap = await rpc('evm_snapshot');
+  try {
+    // 1. Season 2 held up and then failing: season 1's card is there at once and is what it is; season 2 says nothing until it has answered, then a quiet line.
+    ok(BigInt(await callOn(D2, 'root()')) === 0n, 'ptsseason2: the deployed season 2 distributor has no root yet');
+    s2.hold = 4000; s2.status = 502; s2.body = null;
+    {
+      const n = await open();
+      try {
+        const t0 = await card(n);
+        ok(/1,235\s*points · Wallet/.test(t0) && !/Season 2/.test(t0), `ptsseason2: season 1's card is drawn while season 2 is still being waited for, with nothing of season 2 in it (${t0.slice(0, 120)})`);
+        await until(n.page, () => /Season 2 has started\. Points are still being counted\./.test(document.querySelector('#pts-body .pt')?.textContent || ''), null, 30000);
+        const t1 = await card(n);
+        ok(/1,235\s*points · Wallet/.test(t1) && !/could not|error|unavailable|failed/i.test(t1), `ptsseason2: a service that answers 502 leaves season 1's card as it was, and season 2's line is a quiet one (${t1.slice(0, 200)})`);
+        ok(!(await n.page.$('#pts-body [data-claim2]')) && !(await n.page.$('#pts-body [data-claim]')), 'ptsseason2: and there is nothing to press');
+        if (n.errors.length) { fails++; console.log('FAIL ptsseason2 page errors: ' + n.errors.slice(0, 3).join(' | ')); }
+      } finally { await n.browser.close(); }
+    }
+    s2.hold = 0; s2.status = 200;
+    // 2. Before a first list: the service is up and has nothing for the account, and the contract has no root yet.
+    s2.body = body({ cumulativeAmount: '0', unclaimedWei: '0', proof: null });
+    {
+      const n = await open();
+      try {
+        await until(n.page, () => /Season 2/.test(document.querySelector('#pts-body .pt')?.textContent || ''), null, 30000);
+        const t = await card(n);
+        ok(/Season 2\s*0 TAC\s*Points are still being counted\./.test(t) && !(await n.page.$('#pts-body [data-claim2]')), `ptsseason2: before a first list the card says 0 TAC and that points are still being counted, with nothing to press (${t.slice(0, 200)})`);
+      } finally { await n.browser.close(); }
+    }
+    {
+      const n = await open({ at: '2026-12-21T23:00:00Z' });
+      try {
+        await until(n.page, () => /Season 2/.test(document.querySelector('#pts-body .pt')?.textContent || ''), null, 30000);
+        const t = await card(n);
+        ok(/Season 2 starts December 22/.test(t) && !/still being counted/.test(t), `ptsseason2: on the day before its first day the card says when it starts (${t.slice(0, 200)})`);
+      } finally { await n.browser.close(); }
+    }
+    // 3. The first list is out: TAC into the distributor from the ops multisig, then the root from its root setter.
+    const rootSetter = '0x' + (await callOn(D2, 'rootSetter()')).slice(-40), total = BigInt(tree.totalWei);
+    await send(OPS, TAC, 'transfer(address,uint256)', addrWord(D2), word(total));
+    await send(rootSetter, D2, 'updateRoot(bytes32,uint256)', tree.root.replace(/^0x/, ''), word(total));
+    ok(BigInt(await callOn(D2, 'totalAllocated()')) === total, 'ptsseason2: the list is in the real distributor, funded');
+    // 4. A proof that is not the account's: the real contract refuses it in the page's check, and nothing is sent.
+    const flip = (h) => h.slice(0, -1) + (h.endsWith('0') ? '1' : '0');
+    s2.body = body({ proof: [flip(mine.proof[0])] });
+    {
+      const n = await open();
+      try {
+        const sent = walletTxs.length, before = await tacOf(A0);
+        await n.page.waitForSelector('#pts-body [data-claim2]', { timeout: 60000 });
+        await n.page.click('#pts-body [data-claim2]');
+        await until(n.page, () => /did not check out|Nothing to claim|refuse|Could not/i.test(document.querySelector('#pts-status')?.textContent || ''), null, 120000);
+        ok(walletTxs.length === sent && (await tacOf(A0)) === before, `ptsseason2: a proof that is not the account's is refused before anything is sent (${(await text(n.page, '#pts-status')).replace(/\s+/g, ' ').trim()})`);
+      } finally { await n.browser.close(); }
+    }
+    // 5. A service that names another distributor, or none: no button, a quiet line, nothing sent.
+    for (const named of [D1_CASED, null]) {
+      s2.body = body({ distributor: named });
+      const n = await open();
+      try {
+        await until(n.page, () => /Season 2/.test(document.querySelector('#pts-body .pt')?.textContent || ''), null, 30000);
+        const t = await card(n), sent = walletTxs.length;
+        const quiet = named ? /Season 2: claiming is not available right now\./.test(t) : /Season 2 has started\. Points are still being counted\./.test(t);
+        ok(quiet && !(await n.page.$('#pts-body [data-claim2]')) && walletTxs.length === sent, `ptsseason2: a service that names ${named ? 'season 1\'s distributor' : 'no distributor'} shows no claim (${t.slice(0, 200)})`);
+      } finally { await n.browser.close(); }
+    }
+    // 6. The account's own proof: the button says what is left, then one transaction, to season 2's distributor, with this list's total and proof; season 1's distributor is left as it was.
+    s2.body = body();
+    {
+      const n = await open();
+      try {
+        await n.page.waitForSelector('#pts-body [data-claim2]', { timeout: 60000 });
+        const label = (await text(n.page, '#pts-body [data-claim2]')).trim();
+        ok(label === 'Claim 5 TAC, season 2', `ptsseason2: the button says what is left (${label})`);
+        const sent = walletTxs.length, before = await tacOf(A0), d1Before = await callOn(D1, 'claimed(address)', addrWord(A0));
+        await n.page.click('#pts-body [data-claim2]');
+        await until(n.page, () => /Claimed\./.test(document.querySelector('#pts-status')?.textContent || '') || /err/.test(document.querySelector('#pts-status')?.innerHTML || ''), null, 180000);
+        const tx = walletTxs[walletTxs.length - 1], want = '0x' + sel('claim(uint256,bytes32[])') + word(5n * E18) + word(64) + word(1) + mine.proof[0].replace(/^0x/, '');
+        ok(walletTxs.length === sent + 1 && String(tx.to).toLowerCase() === D2 && String(tx.from).toLowerCase() === A0.toLowerCase(), `ptsseason2: the claim is one transaction to season 2's distributor, from the account (${tx?.to})`);
+        ok(String(tx.data).toLowerCase() === want, 'ptsseason2: carrying this list\'s total and the account\'s proof, as claim(uint256,bytes32[]) takes them');
+        ok((await tacOf(A0)) - before === 5n * E18 && BigInt(await callOn(D2, 'claimed(address)', addrWord(A0))) === 5n * E18, 'ptsseason2: the 5 TAC arrive and season 2\'s distributor says they are claimed');
+        ok((await callOn(D1, 'claimed(address)', addrWord(A0))) === d1Before, 'ptsseason2: season 1\'s distributor is left as it was');
+        await until(n.page, () => /Season 2 claimed so far\s*5 TAC/.test((document.querySelector('#pts-body .pt')?.textContent || '').replace(/\s+/g, ' ')) && !document.querySelector('#pts-body [data-claim2]'), null, 60000)
+          .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | card: ${await card(n)}`); });
+        ok(true, 'ptsseason2: the card reads season 2 again and says 5 TAC claimed, with nothing left to press');
+        if (n.errors.length) { fails++; console.log('FAIL ptsseason2 page errors: ' + n.errors.slice(0, 3).join(' | ')); }
+      } finally { await n.browser.close(); }
+    }
+    // 7. What was asked of season 2's service: plain GETs, no cookies, no custom headers, only its claim route.
+    const odd = seen.filter((r) => r.method !== 'GET' || 'cookie' in r.headers || 'authorization' in r.headers || Object.keys(r.headers).some((k) => k.startsWith('x-')));
+    ok(seen.length > 0 && odd.length === 0 && seen.every((r) => new URL(r.url).pathname.startsWith('/s2/claim/')), `ptsseason2: season 2's service was asked with plain GETs and nothing else (${seen.length} requests, ${odd.length} odd)`);
+  } finally { await rpc('evm_revert', [snap]); }
+});
+
 // The rewards page: one bar that takes an address or a .eth, .wei or .gwei name and answers with that account's airdrop and points. The points
 // service is stubbed (so its numbers are known, and its calls can be counted and slowed); the names and the airdrop contract are read from the
 // fork. z0r0z.wei points to an address the airdrop lists. A lookup starts on its own once what is typed can be one, each card draws as its own
