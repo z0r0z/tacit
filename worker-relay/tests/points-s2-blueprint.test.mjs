@@ -40,11 +40,42 @@ test('no secret has a value in the blueprint, and none of tacit-points\' own cor
   assert.ok(!/0x[0-9a-fA-F]{64}\b/.test(block), 'no 32-byte 0x value (a key) in the block');
 });
 
-test('every bonus pocket\'s size, end and schedule is left to the dashboard: tacit-points\' sizes are never carried', () => {
-  const own = /^POINTS_(MINE|CEREMONY|TETHBTC|TETHBTC_LP|TOKPOOL|LP)_(POCKET_WEI|END_SEC|SCHEDULE)$/;
-  const names = S2.keys.filter((k) => own.test(k));
-  assert.ok(names.length >= 16, `the pocket settings are all declared (${names.length})`);
-  for (const k of names) assert.ok(S2.dashboard.includes(k) && !(k in S2.env), `${k} is sync: false`);
+// z's decision of 2026-12-19: the six pockets at tacit-points' original sizes (27,500 TAC), each over the program's 90 days, ended with it. The literals are written out here on purpose:
+// the blueprint is checked against them, not against the code that wrote it.
+const END = '1805673600';
+const DECIDED = {
+  POINTS_MINE_SCHEDULE: '20809:daily=157.77,cap=0.004', POINTS_MINE_POCKET_WEI: '14200000000000000000000', POINTS_MINE_END_SEC: END,
+  POINTS_CEREMONY_SCHEDULE: '20809:daily=17.22,cap=0.0333', POINTS_CEREMONY_POCKET_WEI: '1550000000000000000000', POINTS_CEREMONY_END_SEC: END,
+  POINTS_TETHBTC_SCHEDULE: '20809:daily=13.88,cap=0.01', POINTS_TETHBTC_POCKET_WEI: '1250000000000000000000', POINTS_TETHBTC_END_SEC: END,
+  POINTS_TETHBTC_LP_SCHEDULE: '20809:daily=11.11,cap=0.015', POINTS_TETHBTC_LP_POCKET_WEI: '1000000000000000000000',
+  POINTS_TOKPOOL_SCHEDULE: '20809:daily=38.88,cap=0.006', POINTS_TOKPOOL_POCKET_WEI: '3500000000000000000000', POINTS_TOKPOOL_END_SEC: END,
+  POINTS_LP_SCHEDULE: '20809:daily=66.66,create=0,cap=0.05', POINTS_LP_POCKET_WEI: '6000000000000000000000', POINTS_LP_END_SEC: END,
+};
+test('the six bonus pockets are the ones z decided: original sizes, 27,500 TAC, each paid over 90 days from day 20809, none able to overspend', () => {
+  for (const [k, v] of Object.entries(DECIDED)) assert.equal(S2.env[k], v, k);
+  const pocketKeys = S2.keys.filter((k) => /^POINTS_(MINE|CEREMONY|TETHBTC|TETHBTC_LP|TOKPOOL|LP)_(POCKET_WEI|END_SEC|SCHEDULE)$/.test(k));
+  assert.deepEqual(pocketKeys.sort(), Object.keys(DECIDED).sort(), 'no other pocket setting, and the tETH pool has no end of its own');
+  let total = 0n, dailies = 0n;
+  for (const prefix of ['MINE', 'CEREMONY', 'TETHBTC', 'TETHBTC_LP', 'TOKPOOL', 'LP']) {
+    const wei = BigInt(S2.env[`POINTS_${prefix}_POCKET_WEI`]), warn = [], sched = parseLpSchedule(S2.env[`POINTS_${prefix}_SCHEDULE`], (m) => warn.push(m));
+    assert.deepEqual(warn, [], prefix);
+    assert.equal(sched.length, 1, `${prefix}: one entry`);
+    assert.equal(sched[0].fromDay, FIRST_DAY, `${prefix}: keyed from the program's first day`);
+    assert.ok(sched[0].dailyWei * 90n <= wei, `${prefix}: 90 days of its daily amount never pass the pocket`);
+    assert.ok(wei - sched[0].dailyWei * 90n < 90n * 10n ** 16n, `${prefix}: and fall short of it by under a cent a day`);
+    total += wei; dailies += sched[0].dailyWei;
+  }
+  assert.equal(total, 27_500n * WAD);
+  assert.equal(dailies, 30552n * 10n ** 16n, 'the six dailies add up to 305.52 TAC');
+  assert.equal(parseLpSchedule(S2.env.POINTS_LP_SCHEDULE)[0].createWei, 0n, 'the liquidity campaign pays no opening bonus');
+  // every end is the program's: the start of the day after its last day, 2027-03-22T00:00:00Z
+  assert.equal(Number(END), (FIRST_DAY + 90) * 86400);
+  assert.ok(!('POINTS_TETHBTC_BACK' in S2.env) && !S2.dashboard.includes('POINTS_TETHBTC_BACK'), 'the back payment is not carried');
+  // tacit-points' own schedules keyed before the program are not here, and the pool and scan settings tacit-points keeps in its dashboard are asked for
+  assert.ok(!/20751:|20781:|20789:|20754:|20782:daily|20799:daily/.test(Object.values(DECIDED).join(';')));
+  for (const k of ['POINTS_LP_POOLS', 'POINTS_LP_FROM_BLOCK']) assert.ok(S2.dashboard.includes(k), `${k} is copied from tacit-points' dashboard`);
+  assert.equal(S2.env.POINTS_TOKPOOL_FROM_BLOCK, '26264000');
+  assert.ok(S2.env.POINTS_TOKPOOL_POOLS.split(',').length === 3 && S2.env.POINTS_MINE_FEED.split(',').length === 4 && S2.env.POINTS_CEREMONY_FEED.split(',').length === 3, 'the feeds and pools are carried');
   // every TODO(z) marks a setting that has no value here
   const lines = block.split('\n');
   lines.forEach((l, i) => {
@@ -53,6 +84,12 @@ test('every bonus pocket\'s size, end and schedule is left to the dashboard: tac
     const name = /key: (\w+)/.exec(next)[1];
     assert.ok(S2.dashboard.includes(name), `TODO(z) is followed by ${name}, which has a value`);
   });
+});
+test('Starfish: no setting of it is written with a value, so none is frozen before its rules change', () => {
+  const names = S2.keys.filter((k) => /^POINTS_STARFISH/.test(k));
+  assert.deepEqual(names.sort(), ['POINTS_STARFISH', 'POINTS_STARFISH_ETHERSCAN_KEY', 'POINTS_STARFISH_EXCLUDE_FILE', 'POINTS_STARFISH_PARAMS', 'POINTS_STARFISH_SWAP_ZAPS']);
+  for (const k of names) assert.ok(S2.dashboard.includes(k) && !(k in S2.env), `${k} is sync: false`);
+  assert.ok(!/minEth|bonusScale|bonusHalfEth|boostFrom/.test(block), 'no part of the Starfish parameters is in the block');
 });
 
 test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot of 100,000 TAC, the second distributor', () => {
@@ -63,11 +100,12 @@ test('the program: 90 days from 2026-12-22T00:00:00Z (UTC day 20809), a base pot
   assert.equal(S2.env.POINTS_PROGRAM_TOTAL_WEI, String(100_000n * WAD));
   assert.equal(S2.env.POINTS_DISTRIBUTOR_ADDR, '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0');
   assert.notEqual(S1.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase(), S2.env.POINTS_DISTRIBUTOR_ADDR.toLowerCase());
-  assert.ok(S2.dashboard.includes('POINTS_START_BLOCK'), 'the start block is the deployer\'s to set');
+  assert.equal(S2.env.POINTS_START_BLOCK, '26039038', 'the early-adopter count carries on from tacit-points\' start block (the default; z has not decided otherwise)');
+  assert.equal(S2.env.POINTS_START_BLOCK, S1.env.POINTS_START_BLOCK);
 });
 
 test('what the blueprint gives tacit-points is given here unless it must differ, and what tacit-points leaves to the dashboard is left to it here too', () => {
-  const mustDiffer = new Set(['POINTS_DB_PATH', 'POINTS_PROGRAM_START_SEC', 'POINTS_DISTRIBUTOR_ADDR', 'POINTS_START_BLOCK']);
+  const mustDiffer = new Set(['POINTS_DB_PATH', 'POINTS_PROGRAM_START_SEC', 'POINTS_DISTRIBUTOR_ADDR']);
   for (const [k, v] of Object.entries(S1.env)) {
     if (mustDiffer.has(k)) { assert.notEqual(S2.env[k], v, `${k} must differ`); continue; }
     assert.equal(S2.env[k], v, `${k} is the same as tacit-points'`);
@@ -93,6 +131,9 @@ const LIST = `# list
 - \`POINTS_ADDRESS_DAY_CAPS\` = \`20741:off;20796:wrap=2\`
 - \`POINTS_EXCLUDE_ADDRESSES\` = \`20785:0x9cbd4bfa7dbd659bd4c442a951e4ff749642d1f1\`
 - \`POINTS_STARFISH_PARAMS\` = \`{"minEth":0.001,"bonusScale":4}\`
+- \`POINTS_STARFISH\` = \`1\`
+- \`POINTS_STARFISH_EXCLUDE_FILE\` = \`/etc/secrets/x.txt\`
+- \`SOME_JSON_SETTING\` = \`{"a":1,"b":"x y"}\`
 - \`EVM_POOL_POINTS_START_BLOCK_1\` = \`26069692\`
 - \`TAC_BOOST_START_BLOCK\` = \`26061220\`
 - \`POINTS_TOKPOOL_POOLS\` = \`0x6C0be904750Fe1b50cd7207cc94731642d99e908/0xe77D82b9A7B686ADc5F31F4cb83286981AC55FE4=usd\`
@@ -100,7 +141,8 @@ const LIST = `# list
 - \`SOME_NEW_SETTING\` = \`7\`
 ## B. Program settings
 - \`POINTS_PROGRAM_START_SEC\` = \`1790121600\`
-- \`POINTS_MINE_POCKET_WEI\` = \`14200000000000000000000\`
+- \`POINTS_MINE_POCKET_WEI\` = \`99\`
+- \`POINTS_MINE_SCHEDULE\` = \`20751:daily=400,cap=0.01\`
 - \`POINTS_MINE_FEED\` = \`url host: api.tacit.finance\`
 ## C. Season 1 only
 - \`POINTS_LEDGER_ADJUSTMENTS\`: 4194 characters; season 1 only
@@ -118,12 +160,17 @@ test('generator: a value cut short is never written, secrets and the exclusion l
   assert.ok(/TODO\(z\): copy tacit-points' value \(500 characters; only the first \d+ were available/.test(out));
   assert.ok(!out.includes('stay=holding@0.25/0.02'), 'no part of the cut-off value appears');
   assert.equal(env.env.POINTS_ADDRESS_DAY_CAPS, '20741:off;20796:wrap=2');
-  assert.equal(env.env.POINTS_STARFISH_PARAMS, '{"minEth":0.001,"bonusScale":4}', 'JSON survives the quoting');
-  for (const k of ['POINTS_EXCLUDE_ADDRESSES', 'RPC_URL', 'POINTS_ROOT_SETTER_KEY', 'EVM_POOL_POINTS_START_BLOCK_1', 'POINTS_TOKPOOL_FROM_BLOCK']) assert.ok(env.dashboard.includes(k) && !(k in env.env), `${k} is left to the dashboard`);
+  assert.equal(env.env.SOME_JSON_SETTING, '{"a":1,"b":"x y"}', 'JSON survives the quoting');
+  for (const k of ['POINTS_EXCLUDE_ADDRESSES', 'RPC_URL', 'POINTS_ROOT_SETTER_KEY', 'EVM_POOL_POINTS_START_BLOCK_1', 'POINTS_STARFISH', 'POINTS_STARFISH_PARAMS', 'POINTS_STARFISH_EXCLUDE_FILE']) assert.ok(env.dashboard.includes(k) && !(k in env.env), `${k} is left to the dashboard`);
+  assert.ok(!out.includes('minEth') && !out.includes('/etc/secrets/x.txt'), 'no Starfish value is frozen, whatever the list says');
+  assert.ok(/TODO\(z\): the whole value from tacit-points right before this service is created/.test(out));
+  assert.equal(env.env.POINTS_TOKPOOL_FROM_BLOCK, '26264000', 'the token pool scan starts where tacit-points\' does');
   assert.ok(!out.includes('0x9cbd4bfa'), 'the exclusion list is not copied');
   assert.equal(env.env.TAC_BOOST_START_BLOCK, '26061220', 'the TAC boost start block stays tacit-points\'');
   assert.equal(env.env.POINTS_MINE_FEED, 'https://a.example/credits,https://b.example/credits', 'the feeds come from the public view');
-  assert.ok(env.dashboard.includes('POINTS_MINE_POCKET_WEI') && !('POINTS_MINE_POCKET_WEI' in env.env), 'a pocket size is never carried, whatever the list says');
+  assert.equal(env.env.POINTS_MINE_POCKET_WEI, '14200000000000000000000', 'a pocket\'s size and schedule are z\'s decision, whatever the list says');
+  assert.equal(env.env.POINTS_MINE_SCHEDULE, '20809:daily=157.77,cap=0.004');
+  assert.ok(!out.includes('20751:daily=400'), 'tacit-points\' schedule is not carried');
   assert.ok(!/POINTS_PROGRAM_START_SEC|POINTS_LEDGER_ADJUSTMENTS|POINTS_VOID_TXS/.test(out), 'program settings and corrections are not this tool\'s');
   assert.equal(env.env.SOME_NEW_SETTING, '7', 'a setting nobody planned for is written, not dropped');
   assert.equal(generate(parseSettings(LIST), { views: {} }).includes('TODO(z): copy tacit-points\' POINTS_MINE_FEED'), true, 'without the public view the feed is left to the dashboard');
@@ -186,6 +233,26 @@ test('a bonus campaign pays from the later of the day it first ran and its sched
   assert.deepEqual(reKeyed.record, [20809], 'a schedule that starts on day 20809 pays only from it');
   assert.deepEqual(reKeyed.asked, [20809], 'and the feed is not even asked about the days before');
   assert.deepEqual(reKeyed.paid, [reKeyed.miners[20809]]);
+  const decided = await run(S2.env.POINTS_MINE_SCHEDULE);
+  assert.deepEqual(decided.record, [20809], 'the blueprint\'s own mining schedule, on a service first run on day 20807, pays from day 20809 only');
+  assert.deepEqual(decided.paid, [decided.miners[20809]]);
+});
+test('the pockets\' end, 1805673600, with the real campaign code: mining is paid through day 20899 (a day is asked of its start) and day 20900 is held as ended', async () => {
+  const DAY = 86400, t = (day, h = 0, m = 0) => day * DAY + h * 3600 + m * 60;
+  const dir = mkdtempSync(join(tmpdir(), 'pocket-end-')), store = openStore(join(dir, 'p.db'));
+  const clock = { now: t(20897, 12) }, said = [];
+  const mine = createMine({
+    store, nowSec: () => clock.now, graceSecs: 1800, log: (m) => said.push(m),
+    cfg: { schedule: parseLpSchedule(S2.env.POINTS_MINE_SCHEDULE), feedUrl: ['https://feed.example/credits'], pocketWei: BigInt(S2.env.POINTS_MINE_POCKET_WEI), endSec: Number(S2.env.POINTS_MINE_END_SEC) },
+    fetchJson: async (url) => { const day = Number(/day=(\d+)/.exec(url)[1]); return { day, over: true, miners: [{ miner: '0x' + (day % 200 + 16).toString(16).repeat(20), proofs: 1, points: 100 }] }; },
+    fundingInputs: async () => ({ heldWei: 10n ** 30n, claimedWei: 0n, nextDay: 20897 }), budgetFor: () => 1111n * WAD,
+  });
+  await mine.cycle();
+  clock.now = t(20901, 0, 40);                             // days 20897 to 20900 are all over
+  await mine.cycle();
+  assert.deepEqual([20896, 20897, 20898, 20899, 20900].filter((d) => mine.dayRecord(d)), [20897, 20898, 20899]);
+  assert.ok(said.some((m) => /ended/.test(m)), `day 20900 is held for the campaign having ended: ${said.join(' | ')}`);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM reward_adjustments WHERE id LIKE 'pm:day:20900:%'").get().n, 0);
 });
 test('the terms check names every tacit-points pocket schedule that would pay before the program or nothing at all', async () => {
   const rows = await pocketRows({

@@ -111,6 +111,18 @@ async function main() {
     }
   }
 
+  {
+    const strings = {};
+    for (const [k, v] of Object.entries(env)) if (/^POINTS_(MINE|CEREMONY|TETHBTC|TETHBTC_LP|TOKPOOL|LP)_SCHEDULE$/.test(k)) strings[k] = v;
+    const enabledDay = Math.min(...days) - 1;
+    console.log(`\nbonus-pocket schedules of this blueprint (a campaign started on day ${enabledDay}):`);
+    for (const r of await pocketRows(strings, days, enabledDay)) {
+      const bad1 = r.firstPaidDay == null || r.firstPaidDay < FIRST || days.filter((d) => d >= FIRST).some((d) => r.at[d] === 'off') || days.filter((d) => d < FIRST).some((d) => r.at[d] !== 'off');
+      if (bad1) bad++;
+      console.log(`- ${r.name}: keyed ${r.entries.join(', ')}; ${days.map((d) => `${d}: ${r.at[d]}`).join(' | ')}; first paid day ${r.firstPaidDay}${bad1 ? ' (WRONG: pays before the program, or nothing in it)' : ''}`);
+    }
+  }
+
   if (opt('--live')) {
     const live = JSON.parse(readFileSync(opt('--live'), 'utf8')).program;
     const P = await import(LIB('points-program.js')), T = await import(LIB('tac-holder-boost.js')), by = Object.fromEntries(schedules.map((s) => [s.name, s.parsed]));
