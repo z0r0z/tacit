@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RENDER_YAML, readBlueprint, writeBlueprint, spliceRegion, readRegion, blueprintEnv } from './points-s2-lib.mjs';
-import { POCKETS as DECIDED, settingsOf } from './points-s2-pockets.mjs';
+import { POCKETS as DECIDED, settingsOf, endSecOf, hoursText, END_SEC } from './points-s2-pockets.mjs';
 
 export const SERVICE = 'tacit-points-s2';
 export const REGION = 'generated settings';
@@ -155,7 +155,8 @@ export function generate(settings, { views = {}, extra = new Map() } = {}) {
     for (const [k, v] of settingsOf(p)) {
       if (endWritten.has(k)) continue;
       if (k === p.endEnv) endWritten.add(k);
-      entry(k, v, k === settingsOf(p)[0][0] ? 'decided by z (see the table)' : undefined);
+      const later = k === p.endEnv && endSecOf(p) !== END_SEC;      // a pocket whose end is not the program's says so
+      entry(k, v, k === settingsOf(p)[0][0] ? 'decided by z (see the table)' : later ? `the program's end (${END_SEC}) plus ${hoursText(endSecOf(p) - END_SEC)}: this campaign asks its end of the time a day is paid, and its last day is paid about 30 minutes after it ends (see the table)` : undefined);
     }
   }
   return `${lines.join('\n')}\n`;

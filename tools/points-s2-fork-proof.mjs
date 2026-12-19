@@ -632,6 +632,8 @@ async function main() {
       const headTs = Number(BigInt((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp));
       const shift = headTs < (D0real - 2) * 86400 + 7 * 3600 ? 0 : Math.floor(headTs / 86400) + 3 - (D0real - 2);
       const D0 = D0real + shift, END = shift ? (D0 + 90) * 86400 : Number(bp.POINTS_MINE_END_SEC);
+      const LP_LATER = Number(bp.POINTS_LP_END_SEC) - Number(bp.POINTS_MINE_END_SEC);      // the liquidity campaign's end is later than the others': it asks it of the time a day is paid
+      const endOf = (p) => END + (p.id === 'lp' ? LP_LATER : 0);
       if (shift) note(`the fork's head (${new Date(headTs * 1000).toISOString()}) is already past the program's eve: the whole scenario is moved ${shift} days later (program from day ${D0}); the checks are the same, the dates are not the real ones`);
       const at = (day, h = 0, m = 0) => day * 86400 + h * 3600 + m * 60;
       const clockFile = join(work, 'season-start.clock');
@@ -659,7 +661,7 @@ async function main() {
       const LP_POOLS = '0xdfee03499f65e56d54aceeedc6f41a09fbeb94b3=1,0x867918fd7b6d4f13a20048485147867b9a597534=0.5,0x386627b60cd2a11365e653f0382d92421fddf7a1=1,0xe1e317700589f3eafca20ac9408c97fe700fc1c1=0.5';   // tacit-points' four public pools
       const shifted = shift ? {
         ...Object.fromEntries(POCKETS.map((p) => [`POINTS_${p.env}_SCHEDULE`, bp[`POINTS_${p.env}_SCHEDULE`].replace(/^20809:/, `${D0}:`)])),
-        ...Object.fromEntries(['MINE', 'CEREMONY', 'TETHBTC', 'TOKPOOL', 'LP'].map((n) => [`POINTS_${n}_END_SEC`, String(END)])),
+        ...Object.fromEntries(['MINE', 'CEREMONY', 'TETHBTC', 'TOKPOOL', 'LP'].map((n) => [`POINTS_${n}_END_SEC`, String(END + (n === 'LP' ? LP_LATER : 0))])),
       } : {};
       const db = join(work, 'season-start', 'points.db');
       await jumpTo(at(D0 - 2, 8));
@@ -681,7 +683,7 @@ async function main() {
       let v = await readViews();
       check(POCKETS.every((p) => v[p.id].enabled === true), 'all six campaigns are on in the service', POCKETS.map((p) => `${p.id}:${v[p.id].enabled}`).join(' '));
       check(POCKETS.every((p) => v[p.id].pocket?.totalWei === String(p.tac * TAC)), 'each pocket is the size z decided', POCKETS.map((p) => `${p.id}:${v[p.id].pocket ? Number(BigInt(v[p.id].pocket.totalWei) / TAC) : 'none'}`).join(' '));
-      check(POCKETS.every((p) => Number(v[p.id].endSec) === END), `each ends with the program (${END})`, POCKETS.map((p) => v[p.id].endSec).join(' '));
+      check(LP_LATER === 6 * 3600 && POCKETS.every((p) => Number(v[p.id].endSec) === endOf(p)), `each ends with the program (${END}), the liquidity campaign ${LP_LATER / 3600} hours later (${END + LP_LATER}), as the blueprint has them`, POCKETS.map((p) => v[p.id].endSec).join(' '));
       check(POCKETS.every((p) => v[p.id].terms === null && v[p.id].next?.fromDay === D0 && String(v[p.id].next?.dailyWei) === p.daily), `on day ${D0 - 2} none of them pays: no terms in force, the first entry is day ${D0} with the decided daily amount`, POCKETS.map((p) => `${p.id}:${dailyOf(v[p.id].next?.dailyWei)}`).join(' '));
 
       // tacit-points' second last day: a wrap and a mining feed day are read and earn nothing
@@ -701,16 +703,23 @@ async function main() {
       note(`/points: the wrap on day ${D0} has ${pts} points, the one on day ${D0 - 2} has ${pts1} (read and recorded; the second is not rewarded)`);
       check(Math.abs(Number(pts) - 100 * (1 + 4 / (1 + 2 / 200)) * 1.25) < 0.01, 'the early-adopter count carried on from the start block: the third wrap counts as the third, 0.1 ETH x 1000 x (1 + 4 / (1 + 2 / 200)) x 1.25', `${pts} points`);
 
-      // the first root: day D0 is over
+      // the first roots: day D0 is over. The wrap's day settles once the scanners have read past its end; the mining and ceremony credits of the same day need only their feeds. Either can reach a
+      // root first (a run on a loaded machine had the two credits first, the wrap a moment later; others the reverse), so what is asked is that every root is a part of the final one (the wrap,
+      // the mining credit, the ceremony credit), each larger than the one before, and that the last holds all three.
       const mark = svc.lines.length;
       await jumpTo(at(D0 + 1, 0, 45));
-      const line = await svc.waitFor(/published points root/, 300_000, mark);
-      const m = publishedRoot(line);
-      check(Boolean(m) && m[3] === '1', `the service published its first root after day ${D0}, for the wrap alone: ${line.replace(/^\[points [^\]]+\] /, '').slice(0, 130)}`);
-      // the mining and ceremony credits of the same day are applied right after it, in the same cycle, and ride the next root
-      const line2 = await svc.waitFor(/published points root/, 120_000, svc.lines.indexOf(line) + 1);
-      const m2 = publishedRoot(line2);
-      check(Boolean(m2) && m2[3] === '3' && m2[1] !== m[1], `a second root a moment later adds the mining and ceremony credits of day ${D0}: ${line2.replace(/^\[points [^\]]+\] /, '').slice(0, 130)}`);
+      const roots = [];
+      for (let from = mark; ;) {
+        const l = await svc.waitFor(/published points root/, roots.length ? 120_000 : 300_000, from);
+        const r = publishedRoot(l);
+        roots.push({ line: l, tac: r?.[2], n: r?.[3] });
+        from = svc.lines.indexOf(l) + 1;
+        if (!r || r[3] === '3' || roots.length >= 4) break;
+      }
+      const PARTS = new Set(['18.60148515/1', '0.4/1', '3.33/1', '19.00148515/2', '21.93148515/2', '3.73/2', '22.33148515/3']);      // the parts of {the wrap, the mining credit, the ceremony credit}
+      check(roots.every((r) => PARTS.has(`${r.tac}/${r.n}`)) && roots.every((r, i) => i === 0 || Number(r.tac) > Number(roots[i - 1].tac)), `every root published after day ${D0} is a part of the final one, each larger than the one before: ${roots.map((r) => `${r.tac} TAC across ${r.n}`).join(', then ')}`);
+      const lastLine = roots[roots.length - 1].line, m2 = publishedRoot(lastLine);
+      check(Boolean(m2) && m2[3] === '3' && m2[2] === '22.33148515', `the last of them holds the three leaves of day ${D0} (the wrapper's, the miner's, the ceremony address's): ${lastLine.replace(/^\[points [^\]]+\] /, '').slice(0, 130)}`);
       const rewards = await svc.get('/rewards');
       check(rewards.programStartDay === D0 && rewards.lastSettledDay === D0, `/rewards: the program starts on day ${D0} and the last settled day is ${D0}, no day before it`, `programStartDay ${rewards.programStartDay}, lastSettledDay ${rewards.lastSettledDay}`);
       const claimOf = (r) => svc.get(`/claim/${R[r].account.address}`);
