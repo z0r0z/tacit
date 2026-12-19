@@ -2,7 +2,7 @@
 // sprite whose columns each ride at the height of the surface there, so waves and a rising level
 // move smoothly instead of a row at a time.
 
-import { clamp01, grain, TAU, DH } from "/starfish/glyph/engine.js?cb=86470b7a";
+import { clamp01, grain, TAU, DH } from "/starfish/glyph/engine.js?cb=dfbe91db";
 
 let shift = new Float32Array(0);
 

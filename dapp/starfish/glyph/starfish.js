@@ -4,7 +4,7 @@
 //
 // Units: a 512 box, centred, y up, z towards the viewer.
 
-import { clamp01, mix, TAU, rotX, rotY, rotZ, mul, grain, project } from "/starfish/glyph/engine.js?cb=86470b7a";
+import { clamp01, mix, TAU, rotX, rotY, rotZ, mul, grain, project } from "/starfish/glyph/engine.js?cb=dfbe91db";
 
 export const ARMS = 5;
 export const REACH = 208;        // centre to the tip of a full arm
@@ -160,8 +160,10 @@ export function createStarfish(G, accent) {
       const beside = Math.exp(-Math.pow(Math.abs(across) - 17, 2) / 30) * (0.5 + 0.5 * Math.cos(along * 0.38 + Math.PI)) * clamp01(1.4 - along / 110);
       light += (0.3 * ridge + 0.16 * beside) * clamp01(s.nz * 1.4);
     }
-    // the accent belongs to the arm itself, fading out where it joins the body
-    const own = clamp01((along - 6) / 44) * clamp01(1 - hit.armDist / 14);
+    // the accent belongs to the arm itself, fading out where it joins the body: over a long stretch,
+    // and where the skin's own grain says, so it ends unevenly (a short even fade, on an arm that
+    // points straight up, ended along one row of glyphs and read as a line ruled across the animal)
+    const own = clamp01((along - 4 + 40 * (skin - 0.5)) / 70) * clamp01(1 - hit.armDist / 14);
     const tone = A.tone * own;
     if (A.glow > 0) {
       const ex = s.px - A.tipx, ey = s.py - A.tipy, d = Math.sqrt(ex * ex + ey * ey);
