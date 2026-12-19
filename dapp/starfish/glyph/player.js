@@ -13,9 +13,9 @@
 // Every clip is drawn exactly as in the film, on the fine glyph cell it was made for, on every
 // machine: the glyphs are never widened to save work. A clip that takes too long for 60 frames a
 // second here is drawn 30 times a second instead.
-import { createStage } from "/starfish/glyph/engine.js?cb=86470b7a";
-import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=a194de3a";
-import { story } from "/starfish/glyph/story.js?cb=63fdd017";
+import { createStage } from "/starfish/glyph/engine.js?cb=e3684813";
+import { feed, FEED_CROP } from "/starfish/glyph/feed.js?cb=36f92d66";
+import { story } from "/starfish/glyph/story.js?cb=265a4bdf";
 
 const ACCENT = "155,208,176";                 // the tracker's sage
 const CARD = [120, 0, 720, 540];              // the middle of the stage, 4 : 3: a clip on a narrow screen
@@ -80,27 +80,43 @@ function build(p) {
   p.stale = false; p.frames = 0; p.drawn = 0;
   if (p.snap) { p.phase = p.auto && !still ? 0 : goal(p); p.snap = false; }
 }
-function paint(p) {
+// A clip that plays by itself loops, and is the same picture at the same moment each time round: its clock
+// is read in sixtieths of a second (at most 8 ms off), so each of those moments is traced once and kept
+// by the stage (engine.js, memo) and every later time round only lays its glyphs. A moment already on the
+// canvas is not drawn again, however often the screen refreshes.
+const TICK = 60;
+function paint(p, fresh = false) {
   const from = now();
-  p.stage.render(p.scene, Math.min(p.T - 0.001, Math.max(0, p.phase)), {});
+  if (p.auto && !still && !fresh) {
+    const n = Math.max(1, Math.floor(p.T * TICK)), k = ((Math.round(p.phase * TICK) % n) + n) % n;
+    p.stage.render(p.scene, k / TICK, { memo: k });
+    p.shownTick = k;
+  } else {
+    p.stage.render(p.scene, Math.min(p.T - 0.001, Math.max(0, p.phase)), {});
+    p.shownTick = -1;
+  }
   p.shown = p.phase;
   return now() - from;
 }
+/** Whether a looping clip's clock has reached a moment the canvas is not already showing. */
+const moved = (p) => { const n = Math.max(1, Math.floor(p.T * TICK)); return ((Math.round(p.phase * TICK) % n) + n) % n !== p.shownTick; };
 /** The beat a clip keeps while it moves: every frame if it is quick, at most 60 a second if not, and 30 if a frame of it takes nearly all of a sixtieth of a second. */
 function beat(p) { const cost = known[p.name].cost; p.pace = cost > 16 ? 31.5 : cost > 7 ? 15 : 0; }
 /** How long a frame of a clip takes here. Done once for each clip, the first time it moves. */
 function time(p) {
   const k = known[p.name];
   k.timed = true;
-  if (!warm) { paint(p); paint(p); warm = true; }           // the first frames of all only teach the machine the engine
-  paint(p); paint(p); paint(p);                               // and a clip's own first frames, its own code
-  k.cost = Math.min(paint(p), paint(p), paint(p), paint(p));
+  // timed as traced afresh, not as kept (a kept moment would time as nearly free)
+  if (!warm) { paint(p, true); paint(p, true); warm = true; }   // the first frames of all only teach the machine the engine
+  paint(p, true); paint(p, true); paint(p, true);               // and a clip's own first frames, its own code
+  k.cost = Math.min(paint(p, true), paint(p, true), paint(p, true), paint(p, true));
   beat(p);
 }
 /** Draws a picture as it stands. A moving one keeps its beat, and the cost of a frame is watched as it moves. */
 function show(p, ms, moving) {
-  if (p.stale || !p.scene) build(p);
+  if (p.stale || !p.scene) { build(p); p.shownTick = -1; }
   if (moving && ms - p.drawn < p.pace) return;
+  if (moving && p.auto && !still && !moved(p)) return;
   const took = paint(p);
   p.drawn = ms;
   if (p.changed) { p.changed = false; notify({ type: "shown", id: p.id, clip: p.name }); }
