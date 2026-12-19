@@ -70,14 +70,14 @@ await check('with no API gateway named the page reads as it did', async () => {
   } finally { ROUTE.api = saved; }
 });
 
-await check('a broadcast: with the road down (here the sealed module cannot load) the person is asked once, a "no" sends nothing and says so, a "yes" sends it to the API and never to an explorer', async () => {
+await check('a broadcast: with the road down (here the sealed module cannot load) the person is asked once, a "no" blocks a direct API call, a "yes" sends it to the API and never to an explorer', async () => {
   const hex = 'ab'.repeat(70);
   opened.length = 0; let asked = 0;
   const no = esploraBroadcaster({ ask: () => { asked++; return false; } });
   await assert.rejects(no(hex), (e) => e.message === API_DIRECT_NO);
   await assert.rejects(no(hex), (e) => e.message === API_DIRECT_NO);
   assert.equal(asked, 1, 'asked once');
-  assert.deepEqual(opened, [], 'a "no" sent nothing to anyone');
+  assert.deepEqual(opened, [], 'a "no" prevented the direct fallback');
   const yes = esploraBroadcaster({ ask: () => true });
   await yes(hex);
   assert.deepEqual(opened, [`${ROUTE.api.url}/chain/main/broadcast`], 'a "yes" goes to the API, and the explorers are not asked');
@@ -91,7 +91,7 @@ await check('a broadcast: with the road down (here the sealed module cannot load
   assert.equal(esploraBtcRoute.read('/blocks/tip/height'), null, 'what names no one is not the route\'s');
 });
 
-await check('a broadcast whose call to the API fails too (no answer, a 429, a 5xx) asks a second time; a "yes" gives null (the caller sends it to the explorers), a "no" throws and sends nothing', async () => {
+await check('a broadcast whose call to the API fails too (no answer, a 429, a 5xx) asks a second time; a "yes" gives null (the caller sends it to the explorers), a "no" prevents a direct explorer submission', async () => {
   const hex = 'ab'.repeat(70), api = `${ROUTE.api.url}/chain/main/broadcast`;
   for (const [name, bad] of [['no answer', async () => { throw new TypeError('Failed to fetch'); }], ['429', async () => new Response('slow down', { status: 429 })], ['502', async () => new Response('no explorer answered', { status: 502 })], ['503', async () => new Response('', { status: 503 })]]) {
     // yes, yes
@@ -100,13 +100,23 @@ await check('a broadcast whose call to the API fails too (no answer, a 429, a 5x
     assert.equal(await both(hex), null, `${name}: the person agreed to the explorers, so the caller sends it`);
     assert.equal(prompts.length, 2, `${name}: asked twice`);
     assert.match(prompts[0], /relay/); assert.match(prompts[1], /public Bitcoin explorers/); assert.match(prompts[1], /IP address/);
+    assert.match(prompts[1], /did not confirm/);
     assert.deepEqual(opened, [api], `${name}: only the API was called here, and once; no explorer`);
     // yes, no
     opened.length = 0; let k = 0;
     const second = esploraBroadcaster({ ask: () => ++k === 1, fetchImpl: async (u) => { opened.push(String(u)); return bad(); } });
-    await assert.rejects(second(hex), (e) => e.message === API_DIRECT_NO, `${name}: a second "no" sends nothing`);
+    const declined = (e) => {
+      assert.notEqual(e.message, API_DIRECT_NO);
+      assert.match(e.message, /tried the relay directly/i);
+      assert.match(e.message, /may have seen your IP address/);
+      assert.match(e.message, /broadcast is unconfirmed/i);
+      assert.match(e.message, /did not send it directly to public explorers/i);
+      return true;
+    };
+    await assert.rejects(second(hex), declined, name);
     assert.deepEqual(opened, [api]);
-    await assert.rejects(second(hex), (e) => e.message === API_DIRECT_NO, `${name}: and is not asked again at once`);
+    await assert.rejects(second(hex), declined, name);
+    assert.deepEqual(opened, [api, api], 'only the previously approved relay is retried');
     assert.equal(k, 2, 'asked twice in all (the second "no" is remembered)');
   }
   // an answer of the API's own (a refusal of the transaction, a 200) is an answer: no second question

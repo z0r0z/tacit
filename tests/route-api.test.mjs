@@ -22,7 +22,7 @@ const source = readFileSync(new URL('../dapp/private-route.js', import.meta.url)
   .replace(/(from\s*)'\.\/([\w./-]+\.js)'/g, (m, f, p) => `${f}'${pathToFileURL(new URL(`../dapp/${p}`, import.meta.url).pathname).href}'`);      // (its relative imports, ./evm-pool-relays.js and any later one, are dapp/'s)
 const dir = mkdtempSync(join(tmpdir(), 'route-api-'));
 writeFileSync(join(dir, 'private-route.mjs'), source);
-const { ROUTE, apiFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
+const { ROUTE, apiFetch, btcPoolFetch, esploraFetch, esploraCarries, ESPLORA_DOWN, API_DIRECT_NO } = await import(pathToFileURL(join(dir, 'private-route.mjs')).href);
 
 // the API: a real server harness with the gateway in front, and a worker that records what it was asked and who it counted it under
 const apiKey = newGatewayKey(), PUB = Buffer.from(gatewayKeys(apiKey).pub).toString('hex');
@@ -38,16 +38,23 @@ const API_DIRECT = `http://127.0.0.1:${srv.address().port}`;
 // a forwarder in front of it, with the sender key
 const SECRET = 'c'.repeat(64);
 const fwd = makeForwarder({ gateways: { a: `${API_DIRECT}/sealed` }, senderSecret: SECRET, senderIds: ['a'], ratePerMin: 600 });
-let callerIp = '203.0.113.7', forwarderUp = true, forwarderDelay = 0; const direct = [];
+let callerIp = '203.0.113.7', forwarderUp = true, forwarderDelay = 0, dropReply = false, outageGate = null, blocked = 0; const direct = [];
+// A read timeout leaves the sealed request in flight. Drain it before resetting the worker log.
+let delayedForward;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
+  if (u === 'https://f1.test/f/b') { blocked++; await outageGate; throw new Error('Bitcoin forwarder unavailable'); }
   if (u === 'https://f1.test/f/a') {
-    if (!forwarderUp) throw new Error('connection refused');
-    if (forwarderDelay) await new Promise((r) => setTimeout(r, forwarderDelay));
+    if (!forwarderUp) { blocked++; if (outageGate) await outageGate; throw new Error('connection refused'); }
+    let finished;
+    if (forwarderDelay) {
+      delayedForward = new Promise(resolve => { finished = resolve; });
+      await new Promise(r => setTimeout(r, forwarderDelay));
+    }
     const bytes = Buffer.from(init.body);
     const req = Readable.from([bytes]); req.method = 'POST'; req.url = '/f/a'; req.headers = { 'content-length': String(bytes.length), 'x-forwarded-for': callerIp, origin: 'https://tacit.finance' }; req.socket = { remoteAddress: callerIp };
-    return new Promise((resolve) => { const chunks = []; let status = 200; fwd(req, { headersSent: false, setHeader() {}, writeHead(c) { status = c; }, write(d) { chunks.push(Buffer.from(d)); }, end(d) { if (d) chunks.push(Buffer.from(d)); resolve(new Response(Buffer.concat(chunks), { status })); } }); });
+    return new Promise((resolve, reject) => { const chunks = []; let status = 200; fwd(req, { headersSent: false, setHeader() {}, writeHead(c) { status = c; }, write(d) { chunks.push(Buffer.from(d)); }, end(d) { finished?.(); if (dropReply) { reject(new Error('response lost after API accepted request')); return; } if (d) chunks.push(Buffer.from(d)); resolve(new Response(Buffer.concat(chunks), { status })); } }); });
   }
   if (u.startsWith('https://api.test') || u.startsWith('https://other.test')) { direct.push(u); return new Response('{"direct":true}', { status: 200, headers: { 'content-type': 'application/json' } }); }
   return realFetch(url, init);
@@ -203,13 +210,14 @@ await check('a Bitcoin read slower than the wait fails without resting the road 
   await g(`https://api.test/chain/main/tx/${t}`);   // (the road's keys and modules are made by the first read)
   forwarderDelay = 600;
   await assert.rejects(g(`https://api.test/chain/main/tx/${t}`), (e) => e.message === ESPLORA_DOWN, 'the slow read fails');
-  forwarderDelay = 0; await new Promise((r) => setTimeout(r, 700));   // (the slow answer arrives and is dropped)
+  forwarderDelay = 0; await delayedForward;   // (the slow answer arrives and is dropped)
   const r = await g(`https://api.test/chain/main/scripthash/${h}/txs`);   // the same clock: the road is not resting
   assert.equal(r.status, 200); assert.equal(direct.length, 0, 'nothing went direct');
   // an API read that is slow still rests the road, as before
   reset(); const a = apiFetch({ now: () => clock, readWait: 150 }); forwarderDelay = 600;
   await a('https://api.test/confidential/relay'); assert.equal(direct.length, 1, 'the slow API read went direct');
   forwarderDelay = 0; await a('https://api.test/confidential/relay'); assert.equal(direct.length, 2, 'and the road rests');
+  await delayedForward;
   reset();
   await assert.rejects(f()(`https://api.test/chain/main/tx/${t}`), /esploraFetch/);
   assert.equal(direct.length, 0); assert.equal(worker.length, 0);
@@ -261,8 +269,15 @@ await check('a broadcast goes through the road as a POST: it is a write, so when
   await assert.rejects(no(url, init), (e) => e.message === API_DIRECT_NO);
   await assert.rejects(no(url, init), (e) => e.message === API_DIRECT_NO);
   assert.equal(asked, 1); assert.equal(direct.length, 0, 'a "no" sent nothing'); assert.equal(worker.length, 0);
-  const yes = await g(true)(url, init);
+  const accepted = g(true);
+  const yes = await accepted(url, init);
   assert.deepEqual(await yes.json(), { direct: true }); assert.equal(direct.length, 1, 'a "yes" sends it to the API'); assert.equal(direct[0], url);
+  // A broadcast decision must never override the Bitcoin reader's privacy setting.
+  const read = 'https://api.test/chain/main/tx/' + 'ab'.repeat(32);
+  await assert.rejects(accepted(read), e => e.message === ESPLORA_DOWN);
+  clock += 61_000;
+  await assert.rejects(accepted(read), e => e.message === ESPLORA_DOWN);
+  assert.deepEqual(direct, [url], 'only the approved broadcast used the direct route');
   forwarderUp = true; clock += 61_000;
   // a gateway that does not carry it yet is a road that failed: asked, and a "no" sends nothing
   reset(); asked = 0; const saved = API_CARRIED.splice(API_CARRIED.findIndex(([m, re]) => m === 'POST' && re.test('/chain/main/broadcast')), 1);
@@ -295,6 +310,111 @@ await check('a gateway that does not carry a path yet is a road that failed: a w
     await assert.rejects(f({ ask: (t) => { asked.push(t); return false; } })('https://api.test/governance/proposals?network=mainnet', { method: 'POST', body: '{}' }), (e) => e.message === API_DIRECT_NO);
     assert.equal(asked.length, 1); assert.equal(direct.length, 0); assert.equal(worker.length, 0);
   } finally { API_CARRIED.push(...saved); }
+});
+
+for (const answer of [true, false]) await check(`simultaneous failures share the default confirmation: answer=${answer}`, async () => {
+  reset(); forwarderUp = false; blocked = 0;
+  let release; outageGate = new Promise(resolve => { release = resolve; });
+  const savedConfirm = globalThis.confirm; let prompts = 0;
+  // Exercise the default synchronous browserAsk adapter; the native dialog itself is not rendered here.
+  globalThis.confirm = () => { prompts++; return answer; };
+  try {
+    const g = apiFetch({ now: () => clock });
+    const results = Promise.allSettled([1, 2].map(i => g('https://api.test/confidential/submit', { method: 'POST', body: JSON.stringify({ i }) })));
+    while (blocked < 2) await new Promise(resolve => setImmediate(resolve));
+    release();
+    const out = await results;
+    assert.equal(prompts, 1, 'one shared consent decision');
+    assert.ok(out.every(r => r.status === (answer ? 'fulfilled' : 'rejected')));
+    assert.equal(direct.length, answer ? 2 : 0);
+  } finally { globalThis.confirm = savedConfirm; outageGate = null; forwarderUp = true; }
+});
+
+await check('Bitcoin quote and submit share a decision independent of API consent', async () => {
+  reset(); forwarderUp = false;
+  const saved = ROUTE.btcPool;
+  ROUTE.btcPool = { url: 'https://other.test', id: 'b', gateway: PUB };
+  try {
+    const api = f({ ask: () => true });
+    const submit = 'https://api.test/confidential/submit';
+    await api(submit, { method: 'POST', body: '{}' });
+    let prompts = 0, release;
+    blocked = 0;
+    outageGate = new Promise(resolve => { release = resolve; });
+    const pool = btcPoolFetch({ now: () => clock, ask: () => { prompts++; return false; } });
+    const pending = Promise.allSettled(['quote', 'submit'].map(path =>
+      pool('https://other.test/btc-pool/relay/' + path, { method: 'POST', body: '{}' })));
+    while (blocked < 2) await new Promise(resolve => setImmediate(resolve));
+    release();
+    const results = await pending;
+    assert.equal(prompts, 1);
+    assert.ok(results.every(r => r.status === 'rejected' && r.reason.message === API_DIRECT_NO));
+    assert.deepEqual(direct, [submit], 'only the API was allowed to go direct');
+  } finally { ROUTE.btcPool = saved; forwarderUp = true; outageGate = null; }
+});
+
+await check('cancelling a consent waiter rejects promptly without cancelling the other request', async () => {
+  reset(); forwarderUp = false; blocked = 0;
+  let decide, prompts = 0;
+  const decision = new Promise(resolve => { decide = resolve; });
+  const g = f({ ask: () => { prompts++; return decision; } }), ctl = new AbortController();
+  const a = g('https://api.test/confidential/submit', { method: 'POST', body: '{"id":1}', signal: ctl.signal });
+  const rejected = assert.rejects(a, e => e.name === 'AbortError');
+  const b = g('https://api.test/confidential/submit', { method: 'POST', body: '{"id":2}' });
+  while (blocked < 2 || prompts < 1) await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  ctl.abort();
+  await rejected;
+  assert.equal(direct.length, 0, 'no fallback while decision is pending');
+  decide(true); await b;
+  assert.equal(prompts, 1); assert.equal(direct.length, 1, 'only the live request falls back');
+  forwarderUp = true;
+});
+
+await check('an already-cancelled request does not use remembered consent', async () => {
+  reset(); forwarderUp = false;
+  const g = f({ ask: () => true });
+  await g('https://api.test/confidential/submit', { method: 'POST', body: '{}' });
+  const before = blocked, ctl = new AbortController(); ctl.abort();
+  await assert.rejects(g('https://api.test/confidential/submit', { method: 'POST', body: '{}', signal: ctl.signal }), e => e.name === 'AbortError');
+  assert.equal(direct.length, 1); assert.equal(blocked, before, 'no private attempt either');
+  forwarderUp = true;
+});
+
+await check('failed writes extend a refusal cooldown, and a quiet minute allows another prompt', async () => {
+  reset(); forwarderUp = false; let prompts = 0;
+  const start = clock, g = f({ ask: () => { prompts++; return false; } });
+  const submit = () => g('https://api.test/confidential/submit', { method: 'POST', body: '{}' });
+  try {
+    for (const seconds of [0, 50, 70, 120]) {
+      clock = start + seconds * 1000;
+      await assert.rejects(submit(), e => e.message === API_DIRECT_NO);
+      assert.equal(prompts, 1, `no repeated prompt at ${seconds}s during continuing failures`);
+    }
+    clock = start + 181_000;
+    await assert.rejects(submit(), e => e.message === API_DIRECT_NO);
+    assert.equal(prompts, 2, 'a quiet minute permits a new decision');
+    assert.equal(direct.length, 0, 'refusal never permits a direct retry');
+  } finally { forwarderUp = true; }
+});
+
+await check('a recovered private route is used after consent was declined', async () => {
+  reset(); forwarderUp = false; let prompts = 0;
+  const g = f({ ask: () => { prompts++; return false; } });
+  await assert.rejects(g('https://api.test/confidential/submit', { method: 'POST', body: '{}' }));
+  forwarderUp = true;
+  await g('https://api.test/confidential/submit', { method: 'POST', body: '{}' });
+  assert.equal(worker.length, 1); assert.equal(direct.length, 0); assert.equal(prompts, 1);
+});
+
+await check('an uncertain response does not claim the private request was never sent', async () => {
+  reset(); forwarderUp = true; dropReply = true;
+  try {
+    await assert.rejects(f({ ask: () => false })('https://api.test/confidential/submit', { method: 'POST', body: '{"type":"swap"}' }), e => e.message === API_DIRECT_NO);
+    assert.equal(worker.length, 1, 'the API received the private submission before its response was lost');
+    assert.equal(direct.length, 0, 'refusal prevents a direct retry');
+    assert.doesNotMatch(API_DIRECT_NO, /nothing was sent/, 'we cannot promise no submission took place');
+  } finally { dropReply = false; }
 });
 
 await check('with no API gateway named the page is as it was', async () => {

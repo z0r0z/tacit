@@ -4,7 +4,7 @@ import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
 import { keccak_256, sha256, hmac, secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
+import { walletRpcFetch, apiFetch } from '/private-route.js?cb=132edec5';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=b7e87f98';
 import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=b89252c2';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
@@ -97,7 +97,7 @@ function paint() {
   ui.render({ root: $('card'), accountRoot: $('acct') });
   if (!V2_ALPHA && moveOpen()) {
     $('move').hidden = false;
-    (moveMod ||= import('/starfish/wallet/move.js?cb=818f2308')).then((m) => m.mountMove($('move-flow'), {
+    (moveMod ||= import('/starfish/wallet/move.js?cb=6bf6210a')).then((m) => m.mountMove($('move-flow'), {
       wallet: () => (S.key?.v2Root ? globalThis.__tacitV2Wallet.forRoot(S.key.v2Root) : null),
       address: () => S.address, read, rpc, sendTx, connect: () => (S.address ? open().then(paint, (e) => say(e?.message || String(e))) : connect()),
     }));

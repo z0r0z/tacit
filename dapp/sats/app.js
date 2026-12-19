@@ -1,8 +1,8 @@
 import { declinedWords } from '../wallet-prompts.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '../tab-key.js';
 
-const TACIT_URL = '/tacit.js?cb=9096fee2';
-const SECRET_URL = '/sats/secret.js?cb=ed623f63';
+const TACIT_URL = '/tacit.js?cb=91184d79';
+const SECRET_URL = '/sats/secret.js?cb=73f63e63';
 const ETH_URL = '/sats/eth.js?cb=10eb1231';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
