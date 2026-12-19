@@ -31,7 +31,7 @@
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file: 8 min to encode the statement, 24 min to encrypt and write", "state": "done", "src": "log", "dur": 1931.7 },
         { "label": "Bitcoin output funded", "note": "700 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f", "block": 980808 }, "at": "2026-12-19T14:41:22Z" },
-        { "label": "Ethereum condition met", "note": "the address holds 0.003453 ETH (threshold 0.001), from block 26,664,925", "state": "done", "src": "chain", "eth": { "address": "0x57b2632A0B312F584A4a00D7d404eF375afCe8b2", "block": 26664925 }, "at": "2026-12-19T14:11:47Z" },
+        { "label": "Ethereum condition met", "note": "the address held 0.001773 ETH from block 26,664,910, already over the threshold of 0.001, and 0.003453 ETH from block 26,664,925", "state": "done", "src": "chain", "eth": { "address": "0x57b2632A0B312F584A4a00D7d404eF375afCe8b2", "block": 26664910 }, "at": "2026-12-19T14:08:47Z" },
         { "label": "Proof made", "note": "11.5 min on a dedicated box; the Groth16 step itself 14.6 s", "state": "done", "src": "log", "dur": 689 },
         { "label": "Lock opened", "note": "about 21 min after the proof; the key's public point equals the lock's", "state": "done", "src": "log", "dur": 1240.5 },
         { "label": "Spent on Bitcoin", "note": "550 sats back to the funder; one 64-byte signature on the key path", "state": "done", "src": "chain", "btc": { "tx": "b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea", "block": 980811 }, "at": "2026-12-19T15:06:45Z" }
@@ -84,20 +84,20 @@
       "route": "Bitcoin to Bitcoin",
       "title": "Tripwire lock",
       "tag": "a spent coin opens it",
-      "status": "running",
-      "statusText": "Running now",
+      "status": "done",
+      "statusText": "Done",
       "date": "2026-12-19",
       "summary": "A lock on Bitcoin that opens only after one named Bitcoin coin is spent, with 2 confirmations. The coin's owner takes no part and need not know the lock exists. Script cannot express this. In this run the coin is ours, so we spend it ourselves.",
       "shows": "A lock that waits for another coin to move, with no part for that coin's owner. Because the coin is ours, it shows the mechanism, not an independent event.",
       "steps": [
-        { "label": "Lock written", "note": "31 GB lock file; statement of 167 bytes", "state": "done", "src": "log" },
-        { "label": "Bitcoin output funded", "note": "1,000 sats to the lock", "state": "pending", "src": "chain", "watch": "funding" },
-        { "label": "Trigger coin spent", "note": "our own coin, 738 sats; the spend must reach 2 confirmations", "state": "pending", "src": "chain", "watch": "trigger" },
-        { "label": "Proof made", "state": "pending", "src": "log" },
-        { "label": "Lock opened", "state": "pending", "src": "log" },
-        { "label": "Spent on Bitcoin", "state": "pending", "src": "chain", "watch": "sweep" }
+        { "label": "Lock written", "note": "31 GB lock file; statement of 167 bytes: 8 min to encode the statement, 24 min to encrypt and write", "state": "done", "src": "log", "dur": 1928.8 },
+        { "label": "Bitcoin output funded", "note": "1,000 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef", "block": 980834 }, "at": "2026-12-19T19:53:58Z" },
+        { "label": "Trigger coin spent", "note": "our own coin, 738 sats; second confirmation in block 980,836", "state": "done", "src": "chain", "btc": { "tx": "892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4", "block": 980835 }, "at": "2026-12-19T20:00:11Z" },
+        { "label": "Proof made", "note": "3 min 22 s on 128 cores; 1,469,357 cycles; the Groth16 step itself 12.3 s", "state": "done", "src": "log", "dur": 202 },
+        { "label": "Lock opened", "note": "about 21 min after the proof; the key's public point equals the lock's", "state": "done", "src": "log", "dur": 1254.4 },
+        { "label": "Spent on Bitcoin", "note": "850 sats out of 1,000; one 64-byte signature on the key path", "state": "done", "src": "chain", "btc": { "tx": "90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7", "block": 980841 }, "at": "2026-12-19T20:32:44Z" }
       ],
-      "headline": "",
+      "headline": "31 minutes from the trigger's second confirmation (block 980,836) to the block holding the spend.",
       "facts": [
         { "k": "Lock output", "v": "bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc", "addr": "bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc" },
         { "k": "Trigger coin", "v": "5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa, output 2", "btcTx": "5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa" },
@@ -105,18 +105,9 @@
         { "k": "Window", "v": "headers accepted only inside the checkpoint's 2016-block epoch, which ends at block 981,792: the coin must be spent in block 981,790 or earlier, and after that only the refund leaf (after block 981,950) can spend the output" },
         { "k": "Confirmations", "v": "2" },
         { "k": "Statement", "v": "167 bytes, tag tacit-praxis-demo-trip-v1 (decode it in the lab below)" },
-        { "k": "Reviewed", "v": "tests and a run of the real program in the SP1 executor; no independent review" }
-      ],
-      "watch": {
-        "lockAddress": "bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc",
-        "fundingTxid": "ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef",
-        "coin": { "txid": "5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa", "vout": 2 },
-        "triggerTxid": "892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4",
-        "fundingVout": 0,
-        "minConfs": 2,
-        "windowEndsBlock": 981790,
-        "refundAfterBlock": 981950
-      }
+        { "k": "Reviewed", "v": "tests and a run of the real program in the SP1 executor; no independent review" },
+        { "k": "Timings", "v": "from our run logs, not from the chain, except the block times above" }
+      ]
     }
   ],
   "life": {
@@ -127,7 +118,7 @@
         "stages": {
           "statement": { "text": "the 152-byte statement is fixed and hashed" },
           "lock": { "sec": 1931.7, "src": "log", "note": "encode 8 min, encrypt and write 24 min" },
-          "event": { "text": "0.003453 ETH arrives; Ethereum finalizes it about 13 minutes later", "src": "chain" },
+          "event": { "text": "0.003453 ETH arrives in two steps (blocks 26,664,910 and 26,664,925); Ethereum finalizes it about 13 minutes later", "src": "chain" },
           "proof": { "sec": 689, "src": "log", "note": "11.5 min; the Groth16 step 14.6 s" },
           "open": { "sec": 1240.5, "src": "log", "note": "encode the proof 8 min, decrypt 12.5 min (reading the file, 5.5 min, overlapped the proof)" },
           "sweep": { "text": "one transaction; confirmed in block 980,811 at 15:06 UTC", "src": "chain" }
@@ -150,9 +141,15 @@
       {
         "id": "tripwire",
         "label": "Tripwire (spent coin opens it)",
-        "pending": true,
-        "stages": {},
-        "total": "Timings appear here when the run finishes."
+        "stages": {
+          "statement": { "text": "the 167-byte statement is fixed and hashed" },
+          "lock": { "sec": 1928.8, "src": "log", "note": "encode 8 min, encrypt and write 24 min" },
+          "event": { "text": "the trigger coin is spent in block 980,835 at 20:00 UTC; the second confirmation came with block 980,836 at 20:01 UTC", "src": "chain" },
+          "proof": { "sec": 202, "src": "log", "note": "3 min 22 s on 128 cores; the Groth16 step 12.3 s" },
+          "open": { "sec": 1254.4, "src": "log", "note": "encode the proof 8 min, decrypt 12.7 min (reading the file, 5.5 min, was done before the proof existed)" },
+          "sweep": { "text": "one transaction; confirmed in block 980,841 at 20:32 UTC", "src": "chain" }
+        },
+        "total": "31 minutes from the second confirmation to the block holding the spend"
       }
     ]
   }

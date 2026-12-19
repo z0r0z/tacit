@@ -25,7 +25,26 @@ const dom = () => new JSDOM(PAGE);
 const doc = () => dom().window.document;
 const sha256 = (x) => createHash('sha256').update(x).digest('hex');
 const demo = (id) => DATA.demos.find((d) => d.id === id);
-const W = demo('tripwire').watch;
+// What the tripwire card watched while its run was under way. The finished card carries none of it (a finished demo has nothing to watch), so the live check is
+// tested on RUNNING: the same data with the tripwire put back as it stood before anything was sent.
+const W = { lockAddress: 'bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc', fundingTxid: 'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef',
+  coin: { txid: '5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa', vout: 2 }, triggerTxid: '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4',
+  fundingVout: 0, minConfs: 2, windowEndsBlock: 981790, refundAfterBlock: 981950 };
+const RUNNING = (() => {
+  const d = structuredClone(DATA), t = d.demos.find((x) => x.id === 'tripwire');
+  t.status = 'running'; t.statusText = 'Running now'; t.headline = ''; t.watch = structuredClone(W);
+  t.steps = [
+    { label: 'Lock written', note: '31 GB lock file; statement of 167 bytes', state: 'done', src: 'log' },
+    { label: 'Bitcoin output funded', note: '1,000 sats to the lock', state: 'pending', src: 'chain', watch: 'funding' },
+    { label: 'Trigger coin spent', note: 'our own coin, 738 sats; the spend must reach 2 confirmations', state: 'pending', src: 'chain', watch: 'trigger' },
+    { label: 'Proof made', state: 'pending', src: 'log' },
+    { label: 'Lock opened', state: 'pending', src: 'log' },
+    { label: 'Spent on Bitcoin', state: 'pending', src: 'chain', watch: 'sweep' },
+  ];
+  d.life.runs[2] = { id: 'tripwire', label: 'Tripwire (spent coin opens it)', pending: true, stages: {}, total: 'Timings appear here when the run finishes.' };
+  return d;
+})();
+const running = RUNNING.demos.find((x) => x.id === 'tripwire');
 const POOL = '0x000000000000001a8f86d612db457d7c0252a282';
 const txt = (e) => e.textContent.replace(/\s+/g, ' ').trim();
 
@@ -192,7 +211,7 @@ const hrefs = (e) => [...e.querySelectorAll('a')].map((a) => a.getAttribute('hre
 test('demo cards: three, in order, from the data file; done ones link their txids and blocks to the explorer', () => {
   const { cards } = cardsOf();
   assert.deepEqual(cards.map((c) => c.id), ['demo-eth-canary', 'demo-vending', 'demo-tripwire']);
-  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'running']);
+  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'done']);
   const vend = hrefs(cards[1]);
   for (const [tx, block] of [['915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664', 980821], ['d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899', 980823], ['97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175', 980826]]) {
     assert.ok(vend.includes(`https://mempool.space/tx/${tx}`), `vending links tx ${tx.slice(0, 8)}`);
@@ -202,12 +221,17 @@ test('demo cards: three, in order, from the data file; done ones link their txid
   assert.ok(canary.includes('https://mempool.space/block/980808')); assert.ok(canary.includes('https://mempool.space/block/980811'));
   assert.ok(canary.some((h) => h.startsWith('https://etherscan.io/block/266649')), 'the canary names the Ethereum block the balance arrived in');
   for (const c of cards) for (const a of c.querySelectorAll('a')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); assert.match(a.href, /^https:\/\//); }
-  assert.equal(cards[0].querySelectorAll('ol.steps li.s.done').length, 6); assert.equal(cards[1].querySelectorAll('ol.steps li.s.done').length, 6);
-  assert.ok(!cards[0].querySelector('.live-box') && !cards[1].querySelector('.live-box'), 'a finished demo has no live check');
+  const trip = hrefs(cards[2]);
+  for (const [tx, block] of [['ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef', 980834], ['892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4', 980835], ['90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7', 980841]]) {
+    assert.ok(trip.includes(`https://mempool.space/tx/${tx}`), `tripwire links tx ${tx.slice(0, 8)}`);
+    assert.ok(trip.includes(`https://mempool.space/block/${block}`), `tripwire links block ${block}`);
+  }
+  for (const c of cards) assert.equal(c.querySelectorAll('ol.steps li.s.done').length, 6, c.id);
+  assert.ok(cards.every((c) => !c.querySelector('.live-box')), 'a finished demo has no live check');
 });
 
-test('demo cards: the tripwire card is running, with a live box, and its pending steps show no facts or links', () => {
-  const [, , card] = cardsOf().cards;
+test('demo cards: a running tripwire card has a live box, and its pending steps show no facts or links', () => {
+  const [, , card] = cardsOf(RUNNING).cards;
   assert.equal(txt(card.querySelector('.demo-h .chip.live')), 'Running now');
   assert.ok(card.querySelector('.live-box'));
   const li = [...card.querySelectorAll('ol.steps > li')];
@@ -262,7 +286,7 @@ const trigTx = (o = {}, coin = W.coin) => txOf(W.triggerTxid, { vin: [{ txid: co
 const COIN = `/tx/${W.coin.txid}/outspend/${W.coin.vout}`, FUND = `/tx/${W.fundingTxid}`, TRIG = `/tx/${W.triggerTxid}`;
 // as the chain stood when this was written: funded and waiting in the mempool; the coin unspent; the trigger not sent. The relay answers {"confirmed":false} on /status even for a txid it has never seen.
 const WAITING = { [FUND]: fundTx(), [`${FUND}/status`]: { confirmed: false }, [`${FUND}/outspend/0`]: { spent: false }, [COIN]: { spent: false }, [`${TRIG}/status`]: { confirmed: false } };
-const rowsOf = async (map, w = W) => { const r = await live.checkWatch(fakeGet(map), w, () => NOW); return { r, rows: Object.fromEntries(live.watchRows(r, w).map((x) => [x.key, x])), steps: live.overlay(demo('tripwire').steps, r, w) }; };
+const rowsOf = async (map, w = W) => { const r = await live.checkWatch(fakeGet(map), w, () => NOW); return { r, rows: Object.fromEntries(live.watchRows(r, w).map((x) => [x.key, x])), steps: live.overlay(running.steps, r, w) }; };
 const stepState = (steps, watch) => steps.find((s) => s.watch === watch);
 
 test('live check: funded and waiting in the mempool, coin unspent, trigger not sent: and a txid the relay has never seen is "not sent", not "in the mempool"', async () => {
@@ -316,7 +340,7 @@ test('live check: a read that fails is "could not be read", never a guess; a dat
   const { rows, steps } = await rowsOf({ [FUND]: down, [COIN]: down, [TRIG]: down });
   for (const k of ['funding', 'coin', 'trigger']) assert.equal(rows[k].text, 'could not be read right now', k);
   assert.equal(rows.sweep.text, 'after the lock is funded');
-  assert.ok(steps.every((s, i) => s.state === demo('tripwire').steps[i].state), 'no step moves on a failed read');
+  assert.ok(steps.every((s, i) => s.state === running.steps[i].state), 'no step moves on a failed read');
   const unset = await rowsOf({}, { lockAddress: W.lockAddress });
   for (const k of ['funding', 'coin', 'trigger']) assert.equal(unset.rows[k].text, 'not set yet', k);
   const garbage = await rowsOf({ [FUND]: 'not json', [COIN]: { spent: false } });
@@ -325,7 +349,7 @@ test('live check: a read that fails is "could not be read", never a guess; a dat
 
 test('live check: the card paints the rows with explorer links and a time, marks the steps it read as live, and says when it cannot check', async () => {
   const d = doc();
-  const h = ui.demoCard(d, demo('tripwire'), DATA.links);
+  const h = ui.demoCard(d, running, DATA.links);
   const r = await live.checkWatch(fakeGet({ ...WAITING, [FUND]: fundTx({ confirmed: true, block: 980_900 }) }), W, () => NOW);
   h.setLive(r);
   const rows = [...h.card.querySelectorAll('.live-row')];
@@ -340,7 +364,7 @@ test('live check: the card paints the rows with explorer links and a time, marks
 test('live check: the same answer again does not redraw the card (a screen reader is not read it again); a changed answer does; only the live rows are a live region', async () => {
   const d = doc();
   assert.ok(!d.getElementById('demo-list').hasAttribute('aria-live'), 'the whole list is not a live region');
-  const h = ui.demoCard(d, demo('tripwire'), DATA.links);
+  const h = ui.demoCard(d, running, DATA.links);
   assert.equal(h.card.querySelector('.live-box').hasAttribute('aria-live'), false); assert.equal(h.card.querySelector('.live-box > div[aria-live="polite"]') != null, true);
   const same = await live.checkWatch(fakeGet(WAITING), W, () => NOW);
   h.setLive(same);
@@ -385,9 +409,9 @@ test('step-through: Play steps on by itself, stops at the end and offers Replay;
 });
 
 test('step-through: a run still pending shows its words and no timings; no runs at all say so', () => {
-  const l = life();
+  const l = life(RUNNING.life.runs);
   l.root.querySelector('[data-run="2"]').click();
-  assert.ok(l.body().includes(DATA.life.runs[2].total)); assert.ok(!l.body().includes('This run:')); assert.equal(l.root.querySelectorAll('.scale i').length, 0);
+  assert.ok(l.body().includes(RUNNING.life.runs[2].total)); assert.ok(!l.body().includes('This run:')); assert.equal(l.root.querySelectorAll('.scale i').length, 0);
   const none = life([]); assert.match(txt(none.root), /^No runs to show yet\.$/); assert.equal(none.h, null);
 });
 
@@ -471,11 +495,11 @@ test('decoder: a public input pasted later is compared at once, without decoding
   await until(() => x.d.querySelector('#dec-res .res.bad'));
 });
 
-test('commands: seven, each copies a single line, says Copied, and says what to do when the browser refuses', async () => {
+test('commands: nine, each copies a single line, says Copied, and says what to do when the browser refuses', async () => {
   const d = doc(), copied = [];
   ui.mountCommands({ root: d.getElementById('cmds'), writeText: async (t) => { copied.push(t); } });
   const items = [...d.querySelectorAll('#cmds > li')];
-  assert.equal(items.length, ui.COMMANDS.length); assert.equal(items.length, 7);
+  assert.equal(items.length, ui.COMMANDS.length); assert.equal(items.length, 9);
   const b = items[0].querySelector('button.copy'); b.click(); await until(() => b.textContent === 'Copied');
   assert.equal(copied.length, 1); assert.ok(copied[0].startsWith('curl -s https://mempool.space/api/tx/')); assert.ok(!copied[0].includes('\n') && !copied[0].includes('\\'));
   const d2 = doc(); ui.mountCommands({ root: d2.getElementById('cmds'), writeText: async () => { throw new Error('denied'); } });
@@ -520,11 +544,14 @@ test('data file: the finished demos carry the txids and blocks read from the cha
   const at = (id) => demo(id).steps.filter((s) => s.btc?.tx).map((s) => [s.btc.block, s.btc.tx]);
   assert.deepEqual(at('eth-canary'), [[980808, 'b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f'], [980811, 'b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea']]);
   assert.deepEqual(at('vending'), [[980821, '915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664'], [980823, 'd421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899'], [980826, '97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175']]);
+  assert.deepEqual(at('tripwire'), [[980834, 'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef'], [980835, '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4'], [980841, '90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7']]);
 });
 
-test('data file: the running demo has what its live check needs, and a refund that comes after its window', () => {
-  const t = demo('tripwire');
+test('live check data: a running demo has what its live check needs, and a refund that comes after its window; the finished tripwire names the same txids', () => {
+  const t = running;
   assert.equal(t.status, 'running'); assert.ok(t.watch);
+  const fin = demo('tripwire').steps; assert.equal(fin[1].btc.tx, W.fundingTxid); assert.equal(fin[2].btc.tx, W.triggerTxid);
+  assert.ok(demo('tripwire').facts.some((f) => f.btcTx === W.coin.txid), 'the finished card names the trigger coin');
   assert.match(W.lockAddress, /^bc1p[0-9a-z]{58}$/); for (const id of [W.fundingTxid, W.coin.txid, W.triggerTxid]) assert.match(id, HEX64);
   assert.ok(Number.isInteger(W.coin.vout) && W.coin.vout >= 0); assert.equal(W.minConfs, 2); assert.equal(W.fundingVout, 0);
   assert.ok(W.refundAfterBlock > W.windowEndsBlock && W.windowEndsBlock > 980_000);
@@ -538,7 +565,8 @@ test('data file: the runs of the step-through have only the six steps, measured 
     for (const [k, s] of Object.entries(r.stages)) { assert.ok(ids.has(k), `${r.id}: ${k}`); if (s.sec != null) assert.ok(s.sec > 0 && ['log', 'chain'].includes(s.src), `${r.id} ${k}`); }
     if (r.pending) assert.ok(Object.values(r.stages).every((s) => s.sec == null)); else assert.ok(r.total, `${r.id} has a total`);
   }
-  assert.deepEqual(DATA.life.runs.map((r) => r.pending === true), [false, false, true]);
+  assert.deepEqual(DATA.life.runs.map((r) => r.pending === true), [false, false, false]);
+  assert.deepEqual(RUNNING.life.runs.map((r) => r.pending === true), [false, false, true], 'a run not finished is marked so');
 });
 
 // ---- the rules the page keeps ------------------------------------------------------------------------------------------------------------------------------
@@ -569,6 +597,7 @@ const PUBLIC_HEX = new Set([
   '5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa',
   '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4',
   '903a3a298ec6029681c769fc760f59f793541995f55cd6eba7269cc450be8fb8',
+  '90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7',
   '915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664',
   '97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175',
   '9f7774c7db11dbf262f2920493202820a027a28da7527f1d064b134507abc592',

@@ -18,8 +18,26 @@ const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const SHOTS = process.env.SHOTS || null;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-const DATA = JSON.parse(readFileSync(join(DAPP, 'taxis/demos.json'), 'utf8'));
-const W = DATA.demos.find((d) => d.id === 'tripwire').watch;
+const REAL = JSON.parse(readFileSync(join(DAPP, 'taxis/demos.json'), 'utf8'));
+// The data file now holds the finished tripwire (nothing to watch). The live check is seen on the same data with the tripwire put back as it stood before anything was sent,
+// which is what every page below is served unless a check hands it other data; the finished file is checked once, as it is.
+const W = { lockAddress: 'bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc', fundingTxid: 'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef',
+  coin: { txid: '5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa', vout: 2 }, triggerTxid: '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4',
+  fundingVout: 0, minConfs: 2, windowEndsBlock: 981790, refundAfterBlock: 981950 };
+const DATA = (() => {
+  const d = JSON.parse(JSON.stringify(REAL)), t = d.demos.find((x) => x.id === 'tripwire');
+  t.status = 'running'; t.statusText = 'Running now'; t.headline = ''; t.watch = JSON.parse(JSON.stringify(W));
+  t.steps = [
+    { label: 'Lock written', note: '31 GB lock file; statement of 167 bytes', state: 'done', src: 'log' },
+    { label: 'Bitcoin output funded', note: '1,000 sats to the lock', state: 'pending', src: 'chain', watch: 'funding' },
+    { label: 'Trigger coin spent', note: 'our own coin, 738 sats; the spend must reach 2 confirmations', state: 'pending', src: 'chain', watch: 'trigger' },
+    { label: 'Proof made', state: 'pending', src: 'log' },
+    { label: 'Lock opened', state: 'pending', src: 'log' },
+    { label: 'Spent on Bitcoin', state: 'pending', src: 'chain', watch: 'sweep' },
+  ];
+  d.life.runs[2] = { id: 'tripwire', label: 'Tripwire (spent coin opens it)', pending: true, stages: {}, total: 'Timings appear here when the run finishes.' };
+  return d;
+})();
 
 const server = createServer((req, res) => {
   let p = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -63,7 +81,7 @@ const swept = (witness) => ({
 });
 
 // a page with the stand-ins in place. Every request outside the page's own origin is recorded (there should be none: the stand-ins answer for the two route modules).
-async function open({ eth = pool(61n * E18), btc = WAITING, ethDown = false, btcDown = false, scheme = 'light', width = 1100, data = null, wait = '#tk[data-state]:not([data-state="loading"])' } = {}) {
+async function open({ eth = pool(61n * E18), btc = WAITING, ethDown = false, btcDown = false, scheme = 'light', width = 1100, data = DATA, wait = '#tk[data-state]:not([data-state="loading"])' } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
   const page = await ctx.newPage();
   const problems = [], outside = [];
@@ -88,6 +106,16 @@ async function open({ eth = pool(61n * E18), btc = WAITING, ethDown = false, btc
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `taxis-${name}.png`), fullPage: true }); };
 const noScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 const clean = (p) => { assert.deepEqual(p.problems, [], 'console errors'); assert.deepEqual(p.outside, [], 'requests outside the page'); };
+
+await check('the finished tripwire: the data file as it is shows three finished cards, links the three Bitcoin transactions, and has no live check', async () => {
+  const p = await open({ data: REAL });
+  assert.equal(await p.page.locator('#demo-list > article[data-status="done"]').count(), 3);
+  assert.equal(await p.page.locator('#demo-tripwire ol.steps > li.done').count(), 6);
+  assert.equal(await p.page.locator('#demo-tripwire .live-box').count(), 0);
+  for (const id of ['ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef', '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4', '90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7']) assert.ok(await p.page.locator(`#demo-tripwire a[href$="${id}"]`).count() >= 1, `linked ${id.slice(0, 8)}`);
+  assert.match(await p.text('#demo-tripwire'), /31 minutes from the trigger/);
+  await shot(p.page, 'tripwire-finished'); clean(p); await p.ctx.close();
+});
 
 await check('below the line: the figures, the way in to Starfish, the three cards, the waiting tripwire; no console error and nothing requested outside the page', async () => {
   const p = await open({});
@@ -173,7 +201,7 @@ await check('the lab: the vending statement is read and its digest matches; a ch
   await p.page.click('#life .life-ctl button:nth-child(2)'); assert.equal(await p.text('#life .life-ctl button:nth-child(2)'), 'Play');   // paused
   await p.page.click('#life .track li[data-i="5"] button'); assert.match(await p.text('#life .life-body h4'), /^6\. Sweep/); assert.equal(await p.text('#life .life-ctl button:nth-child(2)'), 'Replay');
   await p.page.click('#t-compare'); assert.ok(await p.page.locator('#tab-compare table').isVisible()); assert.ok(await p.page.locator('#tab-compare tbody tr').count() >= 5);
-  await p.page.click('#t-verify'); assert.equal(await p.page.locator('#cmds > li').count(), 7);
+  await p.page.click('#t-verify'); assert.equal(await p.page.locator('#cmds > li').count(), 9);
   await shot(p.page, 'lab'); clean(p); await p.ctx.close();
 });
 await check('the sources link stays hidden until a URL is set, and no link goes to a private gist', async () => {
