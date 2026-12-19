@@ -1254,12 +1254,19 @@ contract BridgeGateTest is Test {
         assertEq(gate.crossOutCount(), 3);
     }
 
-    /// Until the lane has attested once there is nothing to be stale against: deposits are taken (the lane is new, not dead).
-    function test_crossOutIsOpenBeforeTheFirstAttestation() public {
-        assertEq(gate.lastAttestBlock(), 0);
-        vm.roll(block.number + 10 * gate.MAX_LANE_STALE());
+    /// The lane's clock starts at deployment: deposits are taken for MAX_LANE_STALE blocks while no proof has landed, then refused
+    /// (a lane whose first proof never comes must not keep taking value it can never reflect); one attestation reopens them.
+    function test_crossOutIsOpenBeforeTheFirstAttestationOnlyUntilTheBound() public {
+        uint256 deployed = gate.lastAttestBlock(); // the clock started at deployment (before the dwell _settle rolled past)
+        assertGt(deployed, 0);
+        vm.roll(deployed + gate.MAX_LANE_STALE());
         _out(ETH, 11, 1e8);
         assertEq(gate.crossOutCount(), 1);
+        vm.roll(deployed + gate.MAX_LANE_STALE() + 1);
+        ShieldedPoolV2.Transaction memory t = _tx(ETH, 12, 1e8, DEST);
+        vm.prank(alice);
+        vm.expectRevert(BridgeGate.LaneStale.selector);
+        gate.crossOut(t);
     }
 
     // ───────── fee recipient binding ─────────

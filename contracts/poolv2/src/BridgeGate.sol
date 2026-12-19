@@ -237,6 +237,10 @@ contract BridgeGate {
         settledAnchor = genesisAnchor_;
         // The lane never goes back past its own genesis: a first batch whose tip sits below the genesis anchor is stale.
         lastRelayHeight = uint64(headerRelay_.blockHeight(genesisAnchor_));
+        // The lane's clock starts at deployment: a lane whose FIRST proof never comes (an unbuildable guest, an outage, a chain the
+        // Ethereum-reflection guest cannot read) stops taking cross-outs MAX_LANE_STALE blocks after deployment, as one that
+        // stopped later does. Zero used to mean "never attested, always open".
+        lastAttestBlock = uint64(block.number);
     }
 
     /// The pool pays this gate an ETH exit only inside `crossOut`; any other ETH is refused, so none can be stranded.
@@ -273,7 +277,7 @@ contract BridgeGate {
     ///         fork the Ethereum-reflection guest cannot read) would hold it for ever. Anyone can attest to reopen it.
     function crossOut(ShieldedPoolV2.Transaction calldata t) external locked returns (bytes32 claimId) {
         if (t.recipient != address(this) || t.caller != address(this)) revert NotForThisGate();
-        if (lastAttestBlock != 0 && block.number > uint256(lastAttestBlock) + MAX_LANE_STALE) revert LaneStale();
+        if (block.number > uint256(lastAttestBlock) + MAX_LANE_STALE) revert LaneStale();
         if (t.exit == 0) revert ZeroUnits();
         if (t.exitData.length != 32) revert BadDestination();
         bytes32 destCommitment = abi.decode(t.exitData, (bytes32));
