@@ -1,7 +1,7 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
-import { checkedPrompt } from '/wallet-prompts.js';
+import * as walletPrompts from '/wallet-prompts.js';
 import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
@@ -25,6 +25,13 @@ const say = (text, { bad = false, wallet = false } = {}) => {
   if (text && wallet) { const a = document.createElement('a'); a.href = '/starfish/wallet/'; a.textContent = 'Open wallet'; el.append(' ', a); }
 };
 
+// The unversioned prompt module may still be cached from a previous release.
+function requirePromptGuard() {
+  if (typeof walletPrompts.checkedPrompt !== 'function') {
+    throw Object.assign(new Error('Reload this page to update the wallet connection.'), { code: 4100 });
+  }
+}
+
 // An account change can end the session during either provider prompt, even
 // if the same account reconnects before the request resolves.
 function sessionProvider(p) {
@@ -35,11 +42,12 @@ function sessionProvider(p) {
       throw Object.assign(new Error('Wallet changed. Please try again.'), { code: 4100 });
     }
   }
+  requirePromptGuard();
   return {
     from,
     request(args, beforeSend) {
       check();
-      return checkedPrompt(p, args, () => {
+      return walletPrompts.checkedPrompt(p, args, () => {
         check();
         beforeSend?.();
       });
@@ -784,6 +792,7 @@ async function go() {
   const free = () => { if (flowDone || mine !== flow) return; flowDone = true; S.busy = false; S.lock = false; paint(); };
   try {
     if (!S.root) { await connect(); return; }
+    if (S.tab === 'deposit') requirePromptGuard();
     S.lock = true;   // the tab and the token stay as they are until this is sent or has failed: the confirmation reads them
     const t = S.tab;
     if (t === 'receive') { await goReceive(stale, free); return; }

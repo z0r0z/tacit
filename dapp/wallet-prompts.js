@@ -24,7 +24,7 @@ export async function checkedPrompt(provider, args, beforeAsk) {
   const wrapper = wrappers.get(provider);
   // A different version may have installed a queue without per-attempt checks.
   if ((guarded.has(provider) && !wrapper) || (wrapper && provider.request !== wrapper.request)) {
-    throw Object.assign(new Error('Wallet provider changed. Please reconnect.'), { code: 4100 });
+    throw Object.assign(new Error('Wallet provider changed. Reload this page.'), { code: 4100 });
   }
   if (wrapper?.dispatch) return wrapper.dispatch(args, beforeAsk);
   // Read-only providers have no prompt queue.

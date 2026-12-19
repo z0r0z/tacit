@@ -338,6 +338,22 @@ try {
     await disconnect();
     assert.match(await resume(), /wallet changed/i);
     assert.deepEqual(await methods(), [chain]);
+    // A cached module has the original exports, without checkedPrompt.
+    await page.route('https://test.invalid/wallet-prompts.js', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: "export { guardProvider, declinedWords, stillWaiting, promptOpen, QUIET_MS, RETRY_QUIET_MS, QUICK_MS, SLOW_MS } from '/wallet-prompts.js?second';",
+    }));
+    await page.reload();
+    await page.waitForFunction(() => window.reads?.length === 1);
+    await finish(0, 4);
+    assert.equal(await balance(), '4');
+    await amount.fill('0.1');
+    await page.click('#sfc-go');
+    assert.match(await notice(), /Reload this page/);
+    assert.equal(await page.evaluate(() => deposits.length), 0);
+    await start(null, '0x1');
+    assert.match(await page.evaluate(() => window.result), /Reload this page/);
+    assert.deepEqual(await methods(), []);
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Balance refresh passed at width', width);
