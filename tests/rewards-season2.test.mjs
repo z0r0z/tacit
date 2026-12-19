@@ -63,6 +63,25 @@ test('season 2 has nothing yet: no answer is not remembered, an empty answer is 
   assert.deepEqual(w.calls, [], 'nothing was read from the chain for any of it');
 });
 
+test('season 2 before and after its first day: the neutral line says when it starts, and from the first day a quiet "points are still being counted", with a total of 0 once the service answers', async () => {
+  const m = mod();
+  const before = Date.parse('2026-12-21T23:59:59Z'), first = Date.parse('2026-12-22T00:00:00Z');
+  w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };                                  // the service is up, names its distributor, has nothing published yet
+  const zero = await m.readSeason2(USER);
+  assert.deepEqual(zero, { state: 'live', earned: 0n, claimed: 0n, owed: 0n, unread: false });
+  for (const s of [null, { state: 'off' }, zero]) assert.equal(norm(m.season2Row(s, USER, before)), '<div class="rw none"><h3>Points, season 2</h3><p class="st mute">Season 2 starts December 22</p></div>', 'before the first day: when it starts');
+  for (const s of [null, { state: 'off' }]) assert.equal(norm(m.season2Row(s, USER, first)), '<div class="rw none"><h3>Points, season 2</h3><p class="st mute">Season 2 has started. Points are still being counted.</p></div>', 'from the first day, with no answer');
+  const html = norm(m.season2Row(zero, USER, first));
+  assert.match(html, /^<div class="rw"><h3>Points, season 2<\/h3><p class="fig num"><span class="cu" data-to="0" data-text="0">0<\/span><small>TAC<\/small><\/p><p class="st mute">Points are still being counted\.<\/p><\/div>$/);
+  assert.doesNotMatch(html, /button|<a |warn|could not|error|unavailable|starts December/i);
+  assert.equal(m.owed2(zero), 0n); assert.equal(m.claimed2(zero), 0n);
+  const wrong = norm(m.season2Row({ state: 'wrong' }, USER, first));
+  assert.match(wrong, /Claiming is not available right now\./); assert.doesNotMatch(wrong, /counted/);
+  w.s2.claim = live(); m.kept.clear();
+  const reward = norm(m.season2Row(await m.readSeason2(USER), USER, first));
+  assert.match(reward, /Claim 7 TAC/); assert.doesNotMatch(reward, /counted/, 'a reward on show is not "still being counted"');
+});
+
 test('a service that is down does not stay "off": once it answers, the next look shows it', async () => {
   const m = mod();
   w.s2.claim = { status: 502 };

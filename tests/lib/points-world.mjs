@@ -5,6 +5,7 @@
 //   w.s2.claim = { body: {...} };            // or { status: 502 }, { hang: true }, { throws: true }, { empty: true }, { defer }
 //   ...call the page...
 //   w.log                                    // every request: { url, init }
+//   w.at('2026-12-22T00:00:00Z')            // the clock (Date.now) stands still at that time; the world starts on 2026-12-20, before season 2
 //   w.restore()
 import { JSDOM } from '../_jsdom.mjs';
 
@@ -46,7 +47,7 @@ export function world() {
     revert: null,                      // (call) => a revert selector (without 0x) to answer an eth_call with, or null
     timeoutMs: 40,                     // what AbortSignal.timeout(n) is cut to, so a hanging service is given up on quickly
   };
-  const realFetch = globalThis.fetch, realTimeout = AbortSignal.timeout;
+  const realFetch = globalThis.fetch, realTimeout = AbortSignal.timeout, realNow = Date.now;
   AbortSignal.timeout = (ms) => realTimeout.call(AbortSignal, Math.min(ms, w.timeoutMs));
   globalThis.fetch = async (url, init = {}) => {
     url = String(url);
@@ -88,7 +89,10 @@ export function world() {
     if (bad) throw Object.assign(new Error('execution reverted'), { code: 3, data: '0x' + bad });
     return '0x';
   };
-  w.restore = () => { globalThis.fetch = realFetch; AbortSignal.timeout = realTimeout; };
+  // the clock the pages read: held still, by default on a day before season 2 starts (2026-12-22 00:00 UTC), so no test depends on the day it is run
+  w.at = (when) => { const ms = typeof when === 'number' ? when : Date.parse(when); Date.now = () => ms; };
+  w.at('2026-12-20T12:00:00Z');
+  w.restore = () => { globalThis.fetch = realFetch; AbortSignal.timeout = realTimeout; Date.now = realNow; };
   w.eth = {
     address: () => USER,
     connect: async () => USER,

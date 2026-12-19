@@ -17,7 +17,8 @@ const POINTS_DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9';
 const POINTS_BASE = 'https://tacit-points.onrender.com';
 const SEASON2_DISTRIBUTOR = '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0';
 const SEASON2_BASE = 'https://api.tacit.finance/s2';
-const SEASON2_SOON = 'Season 2 starts December 22.';   // the one line shown while season 2's service has nothing to say
+const SEASON2_START = Date.UTC(2026, 11, 22);   // season 2's first day, 2026-12-22 00:00 UTC (UTC day 20809)
+const SEASON2_SOON = 'Season 2 starts December 22.', SEASON2_COUNTING = 'Points are still being counted.';   // the lines shown while season 2 has no reward to show yet
 const TAB_BODY_ID = 'points-body';
 const SEL_CLAIM = '2f52ebb7'; // claim(uint256,bytes32[]) — confirmed against the deployed PointsDistributor's own dispatcher
 
@@ -211,13 +212,17 @@ function readSeason2Claim(c) {
   const total = weiOf(c.cumulativeAmount), claimed = weiOf(c.claimedWei), unclaimed = weiOf(c.unclaimedWei);
   return { state: 'live', total, claimed, unclaimed, canClaim: unclaimed > 0n && total > 0n && proofOk(c.proof) };
 }
-function renderSeason2(r) {
-  if (r.state === 'off') return SEASON2_SOON ? `<div class="muted" style="margin-top:14px;">${esc(SEASON2_SOON)}</div>` : '';
+// Before season 2's first day it says when it starts; from then on, with nothing to show yet (the service has said nothing, or has nothing for this
+// address in a published list yet), that points are still being counted: a quiet line, or a total of 0, never an error.
+function renderSeason2(r, now = Date.now()) {
+  const started = now >= SEASON2_START;
+  if (r.state === 'off' || (r.state === 'live' && !started && r.total === 0n)) return `<div class="muted" style="margin-top:14px;">${esc(started ? `Season 2 has started. ${SEASON2_COUNTING}` : SEASON2_SOON)}</div>`;
   const inner = r.state === 'wrong'
     ? '<div class="muted">Claiming is not available right now.</div>'
     : `<div>Running total: <strong>${esc(fmtWei(String(r.total)))} TAC</strong></div>
         ${r.claimed > 0n ? `<div class="muted" style="margin-top:4px;">Claimed: ${esc(fmtWei(String(r.claimed)))} TAC.</div>` : ''}
         <div class="muted" style="margin-top:4px;">Unclaimed: ${esc(fmtWei(String(r.unclaimed)))} TAC.</div>
+        ${r.total === 0n ? `<div class="muted" style="margin-top:4px;">${esc(SEASON2_COUNTING)}</div>` : ''}
         ${r.canClaim ? `
           <button type="button" data-points-claim-s2 class="primary" style="margin-top:10px;">Claim ${esc(fmtWei(String(r.unclaimed)))} TAC</button>
           <div data-points-claim-status-s2 class="muted" style="margin-top:6px;"></div>` : ''}`;

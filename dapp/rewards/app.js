@@ -18,7 +18,8 @@ const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937
 // Two seasons, each paid by its own distributor (fixed here: a claim is sent to it and to nothing a service names) and read from its own points service. Season 1's is
 // the service at the root of the API, as it always was; season 2's is a second one behind /s2/. Their numbers are never mixed.
 const SEASON1 = { n: 1, distributor: DISTRIBUTOR, path: '' }, SEASON2 = { n: 2, distributor: '0x6B310f010041d0865DC9b1bAbF83F8Cf6bA6eAe0', path: 's2/', named: true };   // (named: its service must name that distributor, or its numbers are not used)
-const SOON2 = 'Season 2 starts December 22';   // the one line shown while season 2's service has nothing to say
+const START2 = Date.UTC(2026, 11, 22);   // season 2's first day, 2026-12-22 00:00 UTC (UTC day 20809)
+const SOON2 = 'Season 2 starts December 22', COUNTING2 = 'Points are still being counted.';   // the lines shown while season 2 has no reward to show yet
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -155,11 +156,15 @@ function readSeason2(address, signal) {
 }
 const owed2 = (s) => (s?.state === 'live' ? s.owed : 0n);
 const claimed2 = (s) => (s?.state === 'live' && s.claimed > 0n ? s.claimed : 0n);
-// (the same words as season 1's row: earned from finished days, claimed, to claim)
-function season2Row(s, address) {
-  if (!s || s.state === 'off') return SOON2 ? lone('Points, season 2', SOON2) : '';
+// Before season 2's first day the row says when it starts; from then on, with nothing to show yet (its service has said nothing, or has nothing for this address
+// in a published list yet), it says points are still being counted, with a total of 0 when the service answered: a quiet line, never an error.
+function season2Row(s, address, now = Date.now()) {
+  const started = now >= START2;
+  if (!s || s.state === 'off') return lone('Points, season 2', started ? `Season 2 has started. ${COUNTING2}` : SOON2);
   if (s.state === 'wrong') return lone('Points, season 2', 'Claiming is not available right now.');
-  const kv = s.earned > 0n ? `<div class="x"><dl class="kv"><div><dt>Earned from finished days</dt><dd class="num">${tac(s.earned)} TAC</dd></div><div><dt>Claimed</dt><dd class="num">${tac(s.claimed)} TAC</dd></div><div><dt>To claim</dt><dd class="num">${s.unread ? 'unavailable' : `${tac(s.owed)} TAC`}</dd></div></dl></div>` : '';
+  if (!(s.earned > 0n)) return started ? `<div class="rw"><h3>Points, season 2</h3>${figure(0, '0', 'TAC')}<p class="st mute">${COUNTING2}</p></div>` : lone('Points, season 2', SOON2);
+  // (the same words as season 1's row: earned from finished days, claimed, to claim)
+  const kv = `<div class="x"><dl class="kv"><div><dt>Earned from finished days</dt><dd class="num">${tac(s.earned)} TAC</dd></div><div><dt>Claimed</dt><dd class="num">${tac(s.claimed)} TAC</dd></div><div><dt>To claim</dt><dd class="num">${s.unread ? 'unavailable' : `${tac(s.owed)} TAC`}</dd></div></dl></div>`;
   const act = s.owed <= 0n ? '' : s.unread ? '<button class="act" type="button" data-again="2">Check again</button>' : wallet.available().length ? claimUi('points2', `Claim ${tac(s.owed)} TAC`, address, '/#points', tac(s.owed), s.owed) : '';
   return `<div class="rw"><h3>Points, season 2</h3>${figure(Number(s.owed > 0n ? s.owed : s.earned) / 1e18, tac(s.owed > 0n ? s.owed : s.earned), 'TAC')}${kv}${act}</div>`;
 }

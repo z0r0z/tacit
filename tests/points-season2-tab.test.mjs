@@ -28,6 +28,8 @@ const draw = () => tab.renderPointsTab({}, { eth: w.eth });
 const drawn = async () => { await draw(); for (let i = 0; i < 200 && !norm(s2Host()?.innerHTML || ''); i++) await sleep(5); return norm(s2Host()?.innerHTML || ''); };
 const live2 = (over = {}) => ({ body: claimBody(D2, 7n * E18, 1n * E18, [A, B], USER), ...over });
 const neutral = /Season 2 starts December 22\./;
+const counting = /Season 2 has started\. Points are still being counted\./;
+const FIRST_DAY = '2026-12-22T00:00:00Z';                                           // season 2's first day (UTC day 20809)
 
 test('season 1 is drawn exactly as before, whatever season 2 says', async () => {
   for (const spec of [{ body: null }, { status: 502 }, live2(), { body: claimBody(D1, 9n * E18, 0n, [ONE]) }]) {
@@ -201,4 +203,54 @@ test('a tab drawn again while season 2 is still being asked is not painted over 
   await sleep(30);
   assert.equal(norm(old.innerHTML), '', 'the older draw\'s host stays empty');
   assert.match(norm(s2Host().innerHTML), neutral);
+});
+
+test('before season 2\'s first day the line says when it starts, whatever its service says', async () => {
+  w.at('2026-12-21T23:59:59Z');
+  for (const spec of [{ status: 502 }, { body: null }, { body: claimBody(D2, 0n, 0n, null) }]) {
+    page = mount(); w.s2.claim = spec;
+    const html = await drawn();
+    assert.match(html, neutral, JSON.stringify(spec));
+    assert.doesNotMatch(html, /counted|button|Running total/);
+  }
+});
+
+test('from season 2\'s first day, before its first list is out: a total of 0 and "points are still being counted", never an error, and season 1 beside it as it was', async () => {
+  w.at(FIRST_DAY);
+  w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };                                  // the service is up, names its distributor, has nothing published yet
+  let html = await drawn();
+  assert.match(html, /TAC reward · Season 2/); assert.match(html, /Running total: <strong>0 TAC<\/strong>/); assert.match(html, /Unclaimed: 0 TAC\./);
+  assert.match(html, /Points are still being counted\./);
+  assert.doesNotMatch(html, /button|failed|error|could not|unavailable|starts December/i);
+  assert.equal(page.body.querySelector('[data-points-claim-s2]'), null, 'nothing to press');
+  assert.equal(s1Only(), S1_HTML, 'season 1 is as it was');
+  // the service says nothing usable: down, slow, empty, or not wired to a distributor yet
+  for (const spec of [{ status: 502 }, { throws: true }, { empty: true }, { hang: true }, { body: null }, { body: { address: USER, distributor: null, cumulativeAmount: '0', claimedWei: '0', unclaimedWei: '0', proof: null } }]) {
+    page = mount(); w.s2.claim = spec;
+    html = await drawn();
+    assert.match(html, counting, JSON.stringify(spec));
+    assert.doesNotMatch(html, /button|failed|error|could not|unavailable|starts December/i);
+    assert.equal(s1Only(), S1_HTML);
+  }
+});
+
+test('with a first list out, an account that has nothing in it still says a total of 0, and one that has a reward shows it and its button', async () => {
+  w.at('2026-12-24T09:00:00Z');
+  w.s2.claim = { body: claimBody(D2, 0n, 0n, null) };
+  assert.match(await drawn(), /Running total: <strong>0 TAC<\/strong>/);
+  page = mount(); w.s2.claim = live2();
+  const html = await drawn();
+  assert.match(html, /Running total: <strong>7 TAC<\/strong>/); assert.match(html, /Claim 6 TAC/);
+  assert.doesNotMatch(html, /counted/, 'a reward on show is not "still being counted"');
+});
+
+test('both seasons claimable together (the week they overlap): each row has its own button and amount, and neither claim reaches the other\'s distributor', async () => {
+  w.at('2026-12-25T12:00:00Z');
+  w.s1.claim = { body: claimBody(D1, 5n * E18, 3n * E18, [ONE]) }; w.s2.claim = live2();
+  const html = await drawn();
+  assert.match(norm(page.body.textContent), /Unclaimed: 2 TAC\./); assert.ok(page.body.querySelector('[data-points-claim]'), 'season 1\'s button');
+  assert.match(html, /Claim 6 TAC/);
+  page.body.querySelector('[data-points-claim-s2]').onclick();
+  for (let i = 0; i < 200 && !w.sent.length; i++) await sleep(5);
+  assert.deepEqual(w.sent.map((t) => t.to), [D2], 'season 2\'s press sends to season 2\'s distributor only');
 });
