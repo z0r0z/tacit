@@ -66,6 +66,14 @@ for (const f of assets) {
     S.asset = V2_ASSETS[0]; S.yield = true; S.rate = 2n * 10n ** 18n;
     check(2n * hi - 1n, true);
     check(2n * hi, false);
+    check(1n, true); // less than one wstETH unit after conversion
+    assert.equal($('sfc-go').textContent, 'Increase deposit amount');
+    S.fee = { assets: [{ asset: 4, tip: '100' }] };
+    check(100n, true);
+    assert.equal($('sfc-go').textContent, 'Minimum 0.0000021 ETH');
+    S.rate = null;
+    check(100n, false);
+    S.fee = { assets };
     S.yield = false;
   }
   terms.free();
@@ -84,8 +92,14 @@ S.fee = { assets: [{ asset: 2, tip: '1' }] };
 check(small, false);
 check(1n, true);
 S.fee = null;
+// A fresh quote can arrive after the last paint. Block and repaint on submit.
 check(small, false);
 S.fee = { assets };
+const before = calls;
+$('sfc-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+assert.equal(calls, before);
+assert.equal($('sfc-go').disabled, true);
+assert.equal($('sfc-go').textContent, 'Increase deposit amount');
 check(small, true);
 cap = 'Pool full';
 paint();
