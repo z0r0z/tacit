@@ -237,12 +237,13 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-earn { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); font-size: 12px; }
 .sfc-earn h3 { margin: 0 0 6px; font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
 .sfc-earn ul { margin: 0; padding: 0; list-style: none; }
-.sfc-earn li { display: grid; grid-template-columns: 18px 4.6em minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 0; }
+.sfc-earn li { display: grid; grid-template-columns: 18px 4.6em minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 9px 0; }
+.sfc-earn li + li { border-top: 1px solid var(--hair); }
 .sfc-earn svg { width: 18px; height: 18px; }
 .sfc-earn span { color: var(--mute); min-width: 0; }
 .sfc-earn b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
 .sfc-earn b[data-up] { color: var(--kem); }
-.sfc-earn small { grid-column: 2 / -1; margin-top: -4px; font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sfc-earn small { grid-column: 2 / -1; margin-top: 0; font-size: 11px; line-height: 1.5; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .sfc-earn small em { font-style: normal; color: var(--kem); }
 .sfc-go { display: block; width: 100%; min-height: 54px; margin: 12px 0 0; padding: 10px 16px; font: 500 15px/1.3 var(--mono); color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 16px; cursor: pointer; transition: opacity .2s ease, box-shadow .15s ease, transform .1s ease; }
 .sfc-go:not(:disabled):hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); }
@@ -358,8 +359,10 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   .page:has(> .sfc:not([hidden])) > * { grid-column: 1 / -1; }
   .page:has(> .sfc:not([hidden])) > .hero { grid-column: 1; grid-row: 1; grid-template-columns: minmax(0, 1fr); gap: 26px; }
   .page:has(> .sfc:not([hidden])) > .sfc { grid-column: 2; grid-row: 1; margin: 0; }
-  .page:has(> .sfc:not([hidden])) .hero-art { justify-self: start; width: 100%; max-width: 500px; }
-  .page:has(> .sfc:not([hidden])) .hero-art canvas { max-width: 290px; }
+  /* the card runs longer than the words beside it: the left side stays in view while the card is read, and the starfish fills its column, not a corner of it */
+  .page:has(> .sfc:not([hidden])) > .hero { position: sticky; top: 24px; align-self: start; }
+  .page:has(> .sfc:not([hidden])) .hero-art { justify-self: center; width: 100%; max-width: 500px; }
+  .page:has(> .sfc:not([hidden])) .hero-art canvas { max-width: 380px; }
   .page:has(> .sfc:not([hidden])) .down { display: none; }
 }
 /* Card finish */
@@ -384,7 +387,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=4452d892">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=a75cd945">
+<link rel="modulepreload" href="/starfish/card.js?cb=b16aa9a9">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
@@ -562,7 +565,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=adc9a75e"></script>
-<script type="module" src="/starfish/card.js?cb=a75cd945"></script>
+<script type="module" src="/starfish/card.js?cb=b16aa9a9"></script>
 <script type="module" src="/starfish/glyphs.js?cb=78b94583"></script>
 </body>
 </html>
