@@ -117,7 +117,7 @@ limit. These are measured numbers, from mainnet: the block at height 141 took 12
 
 Ziren is ZKM's zero-knowledge virtual machine, but the compact proof it ships is not zero-knowledge. Posted on chain, it could show
 how a block's spends fit together: which deposit funded which outputs, which spend paid which exit, and the amounts. It never shows
-keys, note secrets, balances or memos, because every spend proof is zero-knowledge on its own.
+keys, note secrets, balances or memos, because every spend proof is built to be zero-knowledge on its own.
 
 Tacit closes that gap with recursion: zero-knowledge inside, plain outside. The block is proven with a zero-knowledge Ziren proof, a
 recursion program checks that proof in full, and only a plain proof of the recursion program goes on chain. What's posted is meant

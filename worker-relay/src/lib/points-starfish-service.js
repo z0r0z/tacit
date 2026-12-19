@@ -7,11 +7,12 @@ import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { parseAbi, parseAbiItem, toEventSelector, recoverMessageAddress } from 'viem';
 import { readJson } from './http-json.js';
-import { DAY, BUILTIN_EXCLUDED, attribute, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
+import { DAY, BUILTIN_EXCLUDED, attribute, extraAt, nextCurve, decodeCaps, dayRows, decodePublished, unitsAt, depositKey, parseAddressList, parseParams, replay, tacPrice } from './points-starfish.js';
 
 const DEPOSITED = parseAbiItem('event Deposited(bytes32 indexed asset, uint256 shares, uint256 amount, bytes32 body, address refund, address indexed from)');
 const PUBLISHED = parseAbiItem('event Published(uint256 indexed height, bytes publicValues, (bytes leaves, bytes memos, bytes32[] nullifiers, bytes32[] anchors, bytes deposits, bytes exits, address[] refunds, bytes migrations, bytes migrationTotals) lists)');
 const PUBLISHED_TOPIC = toEventSelector(PUBLISHED);
+const CAPS_TOPIC = toEventSelector(parseAbiItem('event CapsSet(bytes32 caps, uint256 from)'));
 const ORACLE_ABI = parseAbi(['function spot() view returns (uint256)']);
 const FEED_ABI = parseAbi(['function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)']);
 const WSTETH_ABI = parseAbi(['function getStETHByWstETH(uint256) view returns (uint256)']);
@@ -67,6 +68,10 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       keys_json TEXT NOT NULL, exits_json TEXT NOT NULL, pools_json TEXT NOT NULL,
       PRIMARY KEY (block, log_index)
     );
+    CREATE TABLE IF NOT EXISTS sf_caps (
+      block INTEGER NOT NULL, log_index INTEGER NOT NULL, time INTEGER NOT NULL, caps_json TEXT NOT NULL, prices_json TEXT NOT NULL,
+      PRIMARY KEY (block, log_index)
+    );
     CREATE TABLE IF NOT EXISTS sf_binds (box TEXT PRIMARY KEY, address TEXT NOT NULL, signature TEXT NOT NULL, time INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sf_claims (tx_hash TEXT PRIMARY KEY, box TEXT NOT NULL, payer TEXT NOT NULL, source TEXT NOT NULL, time INTEGER NOT NULL);
   `);
@@ -80,7 +85,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     setMeta('cursor', `${block}:${time}`);
   });
   const events = () => ({
-    deposits: db.prepare(`SELECT block, log_index AS logIndex, time, key, asset, shares, amount, refund, payer, price_wei AS priceWei FROM sf_deposits`).all(),
+    deposits: db.prepare(`SELECT block, log_index AS logIndex, time, key, asset, shares, amount, refund, payer, why, price_wei AS priceWei FROM sf_deposits`).all(),
+    caps: db.prepare('SELECT * FROM sf_caps').all().map((r) => ({ block: r.block, logIndex: r.log_index, time: r.time, caps: JSON.parse(r.caps_json), priceWei: JSON.parse(r.prices_json) })),
     blocks: db.prepare('SELECT * FROM sf_blocks').all().map((r) => ({ block: r.block, logIndex: r.log_index, time: r.time, chain: r.chain, keys: JSON.parse(r.keys_json), exits: JSON.parse(r.exits_json), pools: JSON.parse(r.pools_json) })),
   });
   const cursor = () => {
@@ -90,8 +96,29 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     return { block, time };
   };
 
+  // A cap change on this chain, with each asset's price at its block (a cap round's room is valued at them).
+  const insCaps = db.prepare('INSERT OR IGNORE INTO sf_caps VALUES (?, ?, ?, ?, ?)');
+  async function recordCaps(l, time) {
+    const caps = decodeCaps(`0x${l.data.slice(2, 66)}`), block = Number(l.blockNumber);
+    const prices = [];
+    for (let a = 1; a <= 4; a++) prices.push(caps[a - 1] === null ? '0' : (await priceWeiAt(client, a, block, p)).toString());
+    insCaps.run(block, Number(l.logIndex), time, JSON.stringify(caps), JSON.stringify(prices));
+  }
+  // The cap changes before the scan began (the chain's first caps are set when it is deployed), read once.
+  async function backfillCaps() {
+    if (getMeta('caps_backfill')) return;
+    const end = cursor().block;
+    for (let from = Math.min(p.startBlock, p.exitStartBlock); from <= end; from += chunk) {
+      const to = Math.min(from + chunk - 1, end);
+      const logs = await client.request({ method: 'eth_getLogs', params: [{ address: p.chain, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}`, topics: [[CAPS_TOPIC]] }] });
+      for (const l of logs) await recordCaps(l, Number((await client.getBlock({ blockNumber: BigInt(l.blockNumber) })).timestamp));
+    }
+    setMeta('caps_backfill', String(end));
+    snapKey = '';
+  }
+
   async function scanChunk(from, to) {
-    const logs = await client.request({ method: 'eth_getLogs', params: [{ address: addresses, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}`, topics: [[toEventSelector(DEPOSITED), PUBLISHED_TOPIC]] }] });
+    const logs = await client.request({ method: 'eth_getLogs', params: [{ address: addresses, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}`, topics: [[toEventSelector(DEPOSITED), PUBLISHED_TOPIC, CAPS_TOPIC]] }] });
     const times = new Map();
     const timeOf = async (n) => {
       if (!times.has(n)) times.set(n, Number((await client.getBlock({ blockNumber: BigInt(n) })).timestamp));
@@ -101,7 +128,9 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     for (const l of logs) {
       if (l.removed) throw new Error('a removed log in a confirmed range');
       const block = Number(l.blockNumber), logIndex = Number(l.logIndex), emitter = l.address.toLowerCase();
-      if (l.topics[0] === PUBLISHED_TOPIC) {
+      if (l.topics[0] === CAPS_TOPIC) {
+        if (emitter === chain) await recordCaps(l, await timeOf(block));
+      } else if (l.topics[0] === PUBLISHED_TOPIC) {
         const b = decodePublished(l.data);
         blks.push({ block, logIndex, time: await timeOf(block), chain: emitter, keys: JSON.stringify(b.keys), exits: JSON.stringify(b.exits), pools: JSON.stringify(b.pools) });
       } else if (emitter === chain && block >= p.startBlock) {
@@ -112,8 +141,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
         const tx = await client.getTransaction({ hash });
         const receipt = from_ === p.zap.toLowerCase() ? await client.getTransactionReceipt({ hash }) : null;
         const who = attribute({ from: from_, asset, amount: d.amount, logIndex, refund: d.refund }, tx, receipt?.logs ?? [], p);
-        // Only a deposit somebody can be credited for needs a price.
-        const price = who.payer && !excluded.has(who.payer) ? await priceWeiAt(client, asset, block, p) : 0n;
+        // Only a deposit somebody can be credited for needs a price, and a Box deposit (it moves the bonus along, credited or not).
+        const price = (who.payer && !excluded.has(who.payer)) || who.why === 'box' ? await priceWeiAt(client, asset, block, p) : 0n;
         deps.push({ block, logIndex, time: await timeOf(block), txHash: hash, key: depositKey(d), asset, shares: d.shares, amount: d.amount, refund: d.refund, payer: who.payer, why: who.why, priceWei: price.toString() });
       }
     }
@@ -132,10 +161,26 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     for (let day = p.startDay; day <= through; day++) {
       for (const r of dayRows({ ...ev, params: p, excluded, day })) of(r.address).points += r.points;
     }
-    const { lots } = replay({ ...ev, params: p, excluded });
-    let eth = 0;
+    const { lots, counted, curve: last, step, round: rnd, level } = replay({ ...ev, params: p, excluded, now: nowSec() });
+    // The bonus a deposit landing now would start at, with any boostFrom step that has begun since the last deposit.
+    let curve = last;
+    for (const s of p.boostFrom.slice(step)) if (s.day <= Math.floor(nowSec() / DAY)) curve = nextCurve(curve, counted, s);
+    const r4 = (x) => Math.round(x * 1e4) / 1e4;
+    const boost = { now: r4(1 + extraAt(curve, counted)), counted: r4(counted), startedAt: 1 + p.bonusScale,
+      curve: { c0: r4(curve.c0), e0: curve.e0, halfEth: curve.h, floor: 1 + Math.min(curve.f, curve.e0) },
+      upcoming: p.boostFrom.filter((s) => s.day > Math.floor(nowSec() / DAY)) };
+    if (p.rounds) {
+      // Cap rounds: the round in force (number 2 is the first: the launch curve was round 1), what it slides down to as the room the caps
+      // had left when it opened fills, and the ladder of later rounds.
+      boost.rounds = { day: p.rounds.day, ladder: p.rounds.ladder };
+      if (rnd) {
+        boost.now = r4(level);
+        boost.round = { number: rnd.index + 2, opened: rnd.opened, start: r4(rnd.start), end: r4(rnd.end), roomEth: r4(rnd.room), filledEth: r4(Math.min(rnd.room, Math.max(0, counted - rnd.c0))) };
+      }
+    }
+    let eth = 0, deposits = 0;
     for (const lot of lots) {
-      eth += lot.eth;
+      eth += lot.eth; if (!lot.topUp) deposits++;
       const land = Math.floor(lot.landed / DAY), days = Math.max(0, land + p.unlockDays - Math.max(through, land));
       of(lot.address).unlocking += (lot.points / p.unlockDays) * days * (Number(unitsAt(lot, Infinity)) / Number(lot.units));
     }
@@ -146,8 +191,8 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     const sum = (k) => round(accounts.reduce((s, a) => s + a[k], 0));
     snap = {
       enabled: true, chain, scannedToBlock: c.block, day: through,
-      terms: { startDay: p.startDay, pointsPerEth: p.pointsPerEth, bonusScale: p.bonusScale, bonusHalfEth: p.bonusHalfEth, unlockDays: p.unlockDays, capEth: p.capEth, minEth: p.minEth, lookbackDays: p.lookbackDays },
-      totals: { points: sum('points'), unlocking: sum('unlocking'), addresses: accounts.length, deposits: lots.length, eth: Math.round(eth * 1e4) / 1e4 },
+      terms: { startDay: p.startDay, pointsPerEth: p.pointsPerEth, bonusScale: p.bonusScale, bonusHalfEth: p.bonusHalfEth, unlockDays: p.unlockDays, capEth: p.capEth, minEth: p.minEth, lookbackDays: p.lookbackDays, boost },
+      totals: { points: sum('points'), unlocking: sum('unlocking'), addresses: accounts.length, deposits, eth: Math.round(eth * 1e4) / 1e4 },
       accounts,
     };
     snapKey = key;
@@ -162,6 +207,10 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
     const open = db.prepare(`SELECT block, log_index AS logIndex, asset, refund FROM sf_deposits WHERE why = 'box' AND payer IS NULL`).all();
     const upd = db.prepare('UPDATE sf_deposits SET payer = ?, why = ?, price_wei = ? WHERE block = ? AND log_index = ?');
     let changed = 0;
+    // A Box deposit from boxCurveDay on moves the bonus along when it lands, so it needs its price even before anyone is credited for it.
+    const unpriced = db.prepare(`SELECT block, log_index AS logIndex, asset FROM sf_deposits WHERE why = 'box' AND payer IS NULL AND price_wei = '0' AND time >= ?`).all(p.boxCurveDay * DAY);
+    const setPrice = db.prepare('UPDATE sf_deposits SET price_wei = ? WHERE block = ? AND log_index = ?');
+    for (const d of unpriced) { setPrice.run((await priceWeiAt(client, d.asset, d.block, p)).toString(), d.block, d.logIndex); changed++; }
     for (const d of open) {
       const payer = boxPayer(d.refund);
       if (!payer || excluded.has(payer)) continue;
@@ -226,9 +275,22 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       try {
         const r = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=${refund}&startblock=0&endblock=99999999&sort=asc&apikey=${key}`)).json();
         const list = Array.isArray(r?.result) ? r.result.filter((t) => String(t.to).toLowerCase() === refund && t.isError === '0' && BigInt(t.value) > 0n) : [];
-        const senders = new Set(list.map((t) => String(t.from).toLowerCase()));
-        if (senders.size !== 1) continue;
-        const t = list[0];
+        let senders = new Set(list.map((t) => String(t.from).toLowerCase())), t = list[0];
+        if (!list.length) {
+          // A box funded with a token (TAC, DAI, wstETH): the transfers into it, credited when one ordinary account sent them all and
+          // signed the transaction itself (a contract's transfer, a router's or a pool's, is never credited this way).
+          await new Promise((r) => setTimeout(r, 250));
+          const tr = await (await fetchImpl(`https://api.etherscan.io/v2/api?chainid=1&module=account&action=tokentx&address=${refund}&startblock=0&endblock=99999999&sort=asc&apikey=${key}`)).json();
+          const tokens = new Set(Object.values(p.tokens).map((a) => a.toLowerCase()));
+          const into = Array.isArray(tr?.result) ? tr.result.filter((x) => String(x.to).toLowerCase() === refund && tokens.has(String(x.contractAddress).toLowerCase()) && BigInt(x.value) > 0n) : [];
+          senders = new Set(into.map((x) => String(x.from).toLowerCase()));
+          if (senders.size !== 1) continue;
+          t = into[0];
+          const from = String(t.from).toLowerCase();
+          const [tx, code] = await Promise.all([client.getTransaction({ hash: t.hash }), client.getCode({ address: from })]);
+          if (String(tx?.from).toLowerCase() !== from || (code && code !== '0x')) continue;
+        }
+        if (senders.size !== 1 || excluded.has(String(t.from).toLowerCase())) continue;
         db.prepare('INSERT OR IGNORE INTO sf_claims VALUES (?, ?, ?, ?, ?)').run(String(t.hash).toLowerCase(), refund, String(t.from).toLowerCase(), 'explorer', nowSec());
       } catch { /* looked at again next cycle */ }
       await new Promise((r) => setTimeout(r, 250));
@@ -243,6 +305,7 @@ export function createStarfish({ db, client, params, excluded, chunk = 2000, max
       await scanChunk(from, to);
       from = to + 1;
     }
+    await backfillCaps().catch((err) => log('Starfish caps backfill failed:', err?.shortMessage || err?.message || err));
     if (explorerKey) await fromExplorer(explorerKey).catch(() => {});
     await resolveBoxes();
     refresh();

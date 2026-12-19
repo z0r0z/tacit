@@ -37,5 +37,15 @@ import Tacit.ForcedQueue
 import Tacit.ForcedEscrow
 import Tacit.LandAdmission
 import Tacit.SeatsStakes
+import Tacit.BlockWords
+import Tacit.BlockReader
+import Tacit.BlockRecords
+import Tacit.GovernanceCaps
+import Tacit.VerifierDrop
+import Tacit.GovernanceHelpers
+import Tacit.SeatsTable
+import Tacit.SeatsElection
+import Tacit.SeatsTerms
+import Tacit.SeatsContract
 
 /-! Entry point for the Tacit V2 proof package. -/
