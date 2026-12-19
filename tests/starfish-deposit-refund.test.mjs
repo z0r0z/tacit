@@ -1,0 +1,91 @@
+// Exercise the card quote, verified activity and full wallet without a provider.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { JSDOM } from './_jsdom.mjs';
+import { VIRTUAL } from '../dapp/starfish/tracker-core.js';
+import { createV2Ui, feeShown, formatValue, V2_ASSETS } from '../dapp/starfish/wallet/starfish-v2.js';
+
+const src = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+const part = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+const { document } = new JSDOM('<ul id="sfc-acts"></ul><main></main>').window;
+const fee = { assets: V2_ASSETS.map(a => ({ asset: a.id, pool: '250000000000', shares: '250000000000', depositFee: '10010011', least: '1000', tip: '10000000', fee: '10000000' })) };
+const S = { tab: 'deposit', root: {}, fee, asset: V2_ASSETS[1], rate: 10n ** 18n };
+let amount = 50000000000n;
+const { line, paintActs } = runInNewContext(part('const KINDS =', 'function balanceRow(') +
+  part('const fmt =', 'function feeStop(') + ';({ line, paintActs })', {
+  S, VIRTUAL, V2_ASSETS, feeShown, formatValue, document, $: id => document.getElementById(id),
+  setInterval() {}, WAIT: 'usual wait', AFTER: '\nUsual wait', typed: () => amount, available: () => null,
+  zapping: () => S.yield, swapping: () => S.swap, swapLine: () => 'ETH quote',
+  landing: () => S.yield ? V2_ASSETS[3] : S.asset, box: () => ({ units: amount }),
+});
+const root = document.querySelector('main');
+const ui = createV2Ui();
+ui.state.fee = fee;
+for (const asset of V2_ASSETS) {
+  S.asset = ui.state.asset = asset;
+  assert.ok(line().startsWith(`≈ 498.151249 ${asset.symbol} private value\nValue shown after the 0.1% exit fee\nNode fee 0.1 ${asset.symbol}`));
+  assert.ok(line().includes(`unused ${asset.symbol} goes back to your Ethereum address as a refund or credit`));
+  S.tab = 'receive';
+  assert.ok(line().startsWith(`≈ 498.151249 ${asset.symbol} private value before any relay tip`));
+  assert.match(line(), /Node fee 0\.1 /);
+  S.tab = 'deposit';
+  ui.render({ root });
+  const text = root.querySelector('.v2-fee').textContent;
+  assert.ok(text.includes(`refunds any unused ${asset.symbol} to your Ethereum address`));
+  assert.match(text, /If the transfer fails, the contract records a credit/);
+}
+const tac = fee.assets[1];
+// Round only the displayed fee, keeping the wait on a separate line.
+S.asset = V2_ASSETS[1];
+fee.assets[1] = { ...tac, tip: '20221212', depositFee: undefined };
+for (S.tab of ['deposit', 'receive']) {
+  assert.match(line(), /Node fee 0\.202 TAC\nUsual wait/);
+}
+fee.assets[1] = tac;
+for (S.tab of ['deposit', 'receive']) {
+  amount = 10035099n; // one share remains, but its exit value rounds down to zero
+  assert.match(line(), /^Amount too small to show a private balance/);
+  amount = 10035100n;
+  assert.match(line(), /^≈ 0\.00000001 TAC private value/);
+  amount = 10000000000n;
+  assert.match(line(), /^≈ 99\.550249 TAC/);
+  fee.assets[1] = { ...tac, shares: undefined };
+  assert.match(line(), /^Private value estimate unavailable/);
+  fee.assets[1] = tac;
+}
+S.tab = 'receive';
+amount = 0n;
+assert.equal(line(), 'Node fee 0.1 TAC\nUsual wait');
+S.tab = 'deposit';
+amount = 500000000n;
+S.rate = 125n * 10n ** 16n; // 5 ETH buys 4 wstETH before fees
+S.asset = V2_ASSETS[0];
+S.yield = true;
+assert.match(line(), /^≈ 3\.886009 wstETH private value/);
+assert.match(line(), /unused wstETH/);
+S.yield = false;
+amount = 50000000000n;
+S.asset = V2_ASSETS[1];
+S.swap = true;
+assert.match(line(), /500 TAC lands private\nfee 0.1 TAC, added on top\nUsual wait\nETH quote\n.*unused TAC/);
+S.swap = false;
+amount = 1n;
+assert.doesNotMatch(line(), /refund/);
+amount = 50000000000n;
+for (S.tab of ['receive', 'send', 'withdraw']) assert.doesNotMatch(line(), /refund/);
+ui.state.mode = 'send';
+ui.state.asset = V2_ASSETS[1];
+ui.render();
+assert.match(root.querySelector('.v2-fee b').textContent, /0\.10001 TAC/);
+assert.doesNotMatch(root.textContent, /refund/);
+
+const list = document.getElementById('sfc-acts');
+for (const [kind, state] of [['deposit', 'landed'], ['deposit', 'waiting'], ['deposit', 'reclaimable'], ['send', 'landed']]) {
+  S.view = { rows: [{ id: 'x', asset: 2, units: '1', kind, state }] };
+  paintActs();
+  if (kind === 'deposit' && state === 'landed') {
+    assert.match(list.textContent, /Done.*TAC payment can be change.*refund address.*records a credit there/);
+    assert.doesNotMatch(list.textContent, /your Ethereum address/);
+  } else assert.doesNotMatch(list.textContent, /refund address/);
+}
