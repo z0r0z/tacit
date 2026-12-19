@@ -356,8 +356,27 @@ function paintEarn() {
     } else from = 'no deposits yet';
     return `<li${title}><svg aria-hidden="true"><use href="#tk-${a.key}"/></svg><div><strong>${a.symbol}</strong><small>${from}</small>${yours(a)}</div><b${gain && gain !== '0%' ? ' data-up' : ''}>${gain || '\u2013'}</b></li>`;
   }).join('');
-  paintPoints();
-  if (S.address) readPoints();
+  paintPoints(); paintBoost();
+  readPoints();
+}
+
+// The early depositor boost, as the points service counts it (worker-relay/src/lib/points-starfish.js): ETH deposited now earns
+// pointsPerEth x (1 + bonusScale x bonusHalfEth / (bonusHalfEth + counted)), where counted is the ETH every depositor has counted so far.
+// So the boost steps down as Starfish fills, smoothly: shown here is where it stands, and how far the next round step down is.
+const STEPS = [4, 3, 2.5, 2, 1.75, 1.5, 1.25, 1.1];
+const ethN = (n) => (n < 100 ? n.toFixed(1) : Math.round(n).toLocaleString('en-US'));
+function paintBoost() {
+  const el = $('sfc-boost'), t = pts?.terms, x = pts?.counted;
+  if (!el || !t || !Number.isFinite(x)) return;
+  const S0 = Number(t.bonusScale), H = Number(t.bonusHalfEth), per = Number(t.pointsPerEth);
+  if (!(S0 > 0 && H > 0 && per > 0)) return;
+  const at = (c) => 1 + (S0 * H) / (H + c), m = at(x);
+  const next = STEPS.find((s) => s < m && s > 1), to = next ? (S0 * H) / (next - 1) - H : null;
+  const from = (() => { const prev = [...STEPS].reverse().find((s) => s > m); return prev && prev <= 1 + S0 ? (S0 * H) / (prev - 1) - H : 0; })();
+  const fill = to ? Math.max(0, Math.min(100, ((x - from) / (to - from)) * 100)) : 100;
+  el.innerHTML = `<b>Early depositor boost</b><span class="bx"><strong>${m.toFixed(2)}\u00d7</strong><span>points now · 1 ETH earns about ${Math.round(per * m).toLocaleString('en-US')}</span></span>`
+    + (to ? `<span class="bar" role="img" aria-label="${Math.round(fill)} percent of the way to ${next} times"><i style="width:${fill.toFixed(1)}%"></i></span><small>${ethN(x)} of ${ethN(to)} ETH counted · ${next}\u00d7 next, ${ethN(to - x)} ETH to go</small>` : `<small>${ethN(x)} ETH counted for points so far</small>`)
+    + `<small>Started at ${1 + S0}\u00d7 and steps down as Starfish fills. Sooner earns more.</small>`;
 }
 
 // This wallet's Starfish points. The whole public list is read and the wallet found in it here, as the rewards page does, so no
@@ -368,8 +387,8 @@ function readPoints() {
   if (ptsLoad || Date.now() - ptsAt < 60_000) return;
   ptsLoad = fetch(POINTS_LIST, { signal: AbortSignal.timeout(8e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
     ptsLoad = null; ptsAt = Date.now();
-    if (j?.enabled && Array.isArray(j.accounts)) pts = { accounts: j.accounts, total: j.accounts.length, unlockDays: Number(j.terms?.unlockDays) || 30 };
-    paintPoints();
+    if (j?.enabled && Array.isArray(j.accounts)) pts = { accounts: j.accounts, total: j.accounts.length, unlockDays: Number(j.terms?.unlockDays) || 30, terms: j.terms || {}, counted: Number(j.totals?.eth) };
+    paintPoints(); paintBoost();
   });
 }
 const ptsN = (n) => (n < 10 ? n.toFixed(2) : Math.round(n).toLocaleString('en-US'));
