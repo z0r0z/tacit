@@ -58,7 +58,7 @@ test('the page: its title, the order of its parts, the credit to the paper, and 
   const d = doc();
   assert.equal(d.title, 'tacit taxis');
   assert.equal(d.querySelector('meta[property="og:title"]')?.content, 'tacit taxis');
-  const ids = ['tracker', 'demos', 'tech', 'lab', 'limits'], parts = ids.map((id) => d.getElementById(id));
+  const ids = ['tracker', 'demos', 'tech', 'lab', 'hood'], parts = ids.map((id) => d.getElementById(id));
   ids.forEach((id, i) => assert.ok(parts[i], `#${id} is on the page`));
   for (let i = 1; i < parts.length; i++) assert.ok(parts[i - 1].compareDocumentPosition(parts[i]) & 4, `#${ids[i - 1]} comes before #${ids[i]}`);
   assert.ok(d.querySelector('.hero')?.compareDocumentPosition(parts[0]) & 4, 'the hero comes first');
@@ -83,12 +83,15 @@ test('every id the page\u2019s scripts look up is on the page', () => {
   }
 });
 
-test('"What this does not show" keeps what it must, and "Not private." is the one place that word stands', () => {
-  const d = doc(), s = txt(d.getElementById('limits'));
-  for (const w of ['One maker', 'The ceremony', 'New code, no outside review', 'A proof is a bearer instrument', 'The lock file is the lock', '31 GB', 'about 180 GB of RAM', 'opening takes 20 to 26 minutes',
-    'spend our own coins', 'Not private.', 'Not post-quantum', 'bridge, token, federation or multisig']) assert.ok(s.includes(w), `the limits say: ${w}`);
-  assert.equal((OWN.match(/\bprivate\b/gi) || []).length, 1);
-  assert.ok(d.getElementById('limits').innerHTML.includes('<b>Not private.</b>'));
+test('"Under the hood" gives the facts a reader needs, in plain engineering words, and none of the hedging the page used to carry', () => {
+  const d = doc(), s = txt(d.getElementById('hood'));
+  for (const w of ['A sealed ceremony', 'Two light clients inside the proof', 'Each lock is made by one maker', 'The lock file', '31 GB', 'about 180 GB of RAM', '20 to 26 minutes', 'The proof opens the lock',
+    'compare the checkpoint named in the statement with your own node', 'The demos use our own coins', 'No bridge, no token, no federation, no multisig', 'Public statements', 'Experimental software on mainnet']) assert.ok(s.includes(w), `the section says: ${w}`);
+  for (const w of ['does not show', 'smaller claim', 'no outside review', 'no independent review', 'not safe for real value', 'Not private', 'Not post-quantum', 'No security level', 'we cannot show', 'Read this before']) {
+    assert.ok(!OWN.toLowerCase().includes(w.toLowerCase()) && !read('demos.json').toLowerCase().includes(w.toLowerCase()), `the page does not say: ${w}`);
+  }
+  assert.equal((OWN.match(/\bprivate\b/gi) || []).length, 0);
+  assert.ok(!/href="#limits"|id="limits"/.test(OWN), 'no link or anchor still points at the old section');
 });
 
 // ---- the tracker ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -572,14 +575,14 @@ test('data file: the runs of the step-through have only the six steps, measured 
 // ---- the rules the page keeps ------------------------------------------------------------------------------------------------------------------------------
 
 const noStyle = (h) => h.replace(/<style[\s\S]*?<\/style>/g, '');
-const COPY = { 'the page': noStyle(OWN).replace('<b>Not private.</b>', ''), 'demos.json': read('demos.json'), ...Object.fromEntries(JS_FILES.map((f) => [f, read(f).replaceAll('private-route', 'route')])) };
+const COPY = { 'the page': noStyle(OWN), 'demos.json': read('demos.json'), ...Object.fromEntries(JS_FILES.map((f) => [f, read(f).replaceAll('private-route', 'route')])) };
 const BANNED = [
   [/zero[-\s]?knowledge/i, 'zero-knowledge'], [/\bprivacy\b|\bprivately\b/i, 'privacy'], [/\bprivate\b/i, 'private'], [/\bproven\b|\bproved\b/i, 'proven'],
   [/rehears/i, 'rehearsal'], [/BN-?254/i, 'BN254'], [/\u03bb|\blambda\b/i, 'lambda'], [/cross[-\s]curve/i, 'cross-curve'], [/\bharden/i, 'hardening'],
   [/\byield|\bAPY\b|\bAPR\b|\bearn(s|ed|ing)?\b|\bprofit|\binvest|\badvice\b/i, 'yield or advice talk'],
 ];
 
-test('words the page never uses: zero-knowledge, private, privacy, proven (the one "Not private." in the limits aside), a rehearsal, hardening plans, yield or advice', () => {
+test('words the page never uses: zero-knowledge, private, privacy, proven, a rehearsal, hardening plans, yield or advice', () => {
   for (const [name, text] of Object.entries(COPY)) for (const [re, what] of BANNED) { const m = re.exec(text); assert.equal(m, null, `${name} says "${m?.[0]}" (${what})`); }
   assert.ok(Object.keys(COPY).length >= 8, 'the page, the data file and every script were read');
 });

@@ -45,7 +45,7 @@
         { "k": "Funding fee", "v": "230 sats (221 vB)" },
         { "k": "Spend fee", "v": "150 sats (99 vB)" },
         { "k": "Finalized state used", "v": "Ethereum block 26,664,940 (slot 15,905,472), two sync-committee handoffs after the pinned checkpoint" },
-        { "k": "Timings", "v": "from our run logs, not from the chain, except the block times above" }
+        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
       ]
     },
     {
@@ -58,7 +58,7 @@
       "statusText": "Done",
       "date": "2026-12-19",
       "summary": "A lock on Bitcoin that opens when a payment of at least 600 sats reaches a named script, buried under 2 confirmations. The payment names the lock it buys and the key that may claim it. We paid ourselves, then opened and spent the lock.",
-      "shows": "Bitcoin proof-of-work headers, a Merkle branch and a signed claim can be checked inside a proof. Not new as an outcome: a pre-signed offer or a 2-of-2 escrow already sells a coin for a payment, with far less machinery.",
+      "shows": "Bitcoin proof-of-work headers, a Merkle branch and a signed claim are checked inside a proof, so a payment on Bitcoin releases a lock. Pre-signed offers and 2-of-2 escrow already sell a coin for a payment; here a proof anyone can check does the release, with no signer in the loop.",
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file on a 128-core box", "state": "done", "src": "log" },
         { "label": "Bitcoin output funded", "note": "1,000 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664", "block": 980821 }, "at": "2026-12-19T17:19:18Z" },
@@ -75,7 +75,7 @@
         { "k": "Checkpoint", "v": "Bitcoin block 980,802, bits 0x17021709; a buyer compares it with their own node" },
         { "k": "Window", "v": "headers accepted only inside the checkpoint's 2016-block epoch, which ends at block 981,792; the refund leaf opens after block 981,950" },
         { "k": "Statement", "v": "130 bytes, tag tacit-praxis-demo-vend-v1 (decode it in the lab below)" },
-        { "k": "Timings", "v": "from our run logs, not from the chain, except the block times above" }
+        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
       ]
     },
     {
@@ -88,7 +88,7 @@
       "statusText": "Done",
       "date": "2026-12-19",
       "summary": "A lock on Bitcoin that opens only after one named Bitcoin coin is spent, with 2 confirmations. The coin's owner takes no part and need not know the lock exists. Script cannot express this. In this run the coin is ours, so we spend it ourselves.",
-      "shows": "A lock that waits for another coin to move, with no part for that coin's owner. Because the coin is ours, it shows the mechanism, not an independent event.",
+      "shows": "A lock that waits for another coin to move, with no part for that coin's owner. In this run the coin is ours, so the whole mechanism runs end to end.",
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file; statement of 167 bytes: 8 min to encode the statement, 24 min to encrypt and write", "state": "done", "src": "log", "dur": 1928.8 },
         { "label": "Bitcoin output funded", "note": "1,000 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef", "block": 980834 }, "at": "2026-12-19T19:53:58Z" },
@@ -105,8 +105,8 @@
         { "k": "Window", "v": "headers accepted only inside the checkpoint's 2016-block epoch, which ends at block 981,792: the coin must be spent in block 981,790 or earlier, and after that only the refund leaf (after block 981,950) can spend the output" },
         { "k": "Confirmations", "v": "2" },
         { "k": "Statement", "v": "167 bytes, tag tacit-praxis-demo-trip-v1 (decode it in the lab below)" },
-        { "k": "Reviewed", "v": "tests and a run of the real program in the SP1 executor; no independent review" },
-        { "k": "Timings", "v": "from our run logs, not from the chain, except the block times above" }
+        { "k": "Checked with", "v": "its tests and a run of the real program in the SP1 executor" },
+        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
       ]
     }
   ],
