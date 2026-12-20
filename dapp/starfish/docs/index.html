@@ -406,7 +406,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <h2 id="h-checked">How it is checked.</h2>
           <p class="intro">We wrote machine-checked Lean proofs about models of the block program and the contract. We also ran symbolic checks and fuzzing on the compiled contract, and planted bugs to make sure the tests catch them. Every external state-changing function of the core contract (17 of 17) and of the seats contract (9 of 9) has its Lean model and theorems in a function-by-function map. Each report states its scope. The results below are for the beta contract deployed on 16 December (block 26,645,808).</p>
           <dl class="tally">
-            <div><dt>Lean theorems</dt><dd>1,263<small>kernel-checked, no <code>sorry</code></small></dd></div>
+            <div><dt>Lean theorems</dt><dd>1,455<small>kernel-checked, no <code>sorry</code></small></dd></div>
             <div><dt>Axioms</dt><dd>3<small>Lean's standard ones only</small></dd></div>
             <div><dt>Symbolic checks</dt><dd>28 / 28<small>Halmos, on the compiled contract</small></dd></div>
             <div><dt>Fuzzed calls</dt><dd>12,000,000<small>calls on the chain contract, attacker picks every proof answer</small></dd></div>
@@ -414,10 +414,10 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           </dl>
           <div class="tablewrap">
             <table class="stack">
-              <caption>What the 1,263 Lean theorems cover</caption>
+              <caption>What the 1,455 Lean theorems cover</caption>
               <thead><tr><th scope="col">Area</th><th scope="col">Theorems</th><th scope="col">What is shown</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">271</td><td>Deposit cost, refunds, fees, tips and exits add up; every asset stays solvent over any sequence of contract calls; exodus payouts stay within what is held; forced-entry escrow, stake claims and the house transfer.</td></tr>
+                <tr><th scope="row">Funds and accounting</th><td data-k="theorems" class="n">463</td><td>The models track deposits, refunds, fees, tips and exits, including payments and credits per recipient. Under the stated assumptions, each asset stays solvent and recovery payouts stay within the funds held. The proofs also cover forced-entry escrow, stake claims and the house transfer.</td></tr>
                 <tr><th scope="row">What a block may do</th><td data-k="theorems" class="n">117</td><td>Spend order, cap and conflict rejection, queue order, the checks made before a proof is verified, a block's effects and the encoding of its 18 public words.</td></tr>
                 <tr><th scope="row">Block words and records</th><td data-k="theorems" class="n">116</td><td>How the block program builds the bytes the contract reads and hashes: words, fixed-width records, hash domains, tagged hashes and list digests, and that the 18-word statement binds its seven lists.</td></tr>
                 <tr><th scope="row">Landing and liveness</th><td data-k="theorems" class="n">62</td><td>Settlement clears before it advances, rolls back on failure and refuses replays; under stated fairness premises, a block that can land eventually does.</td></tr>
@@ -434,9 +434,9 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
             <div class="panel"><h3>How to read a theorem</h3><ul><li>Each Lean model is transcribed by hand from the Rust block program or the Solidity contract, with line references. For pricing (156,751 comparisons with no mismatch), statements, nullifiers, codecs, spend layout and block selection, differential tests also run the real code against the model. The newest models (block words and records, governance and seats: 341 theorems) rest on the transcription and the source hash alone; their differential tests are listed as remaining work.</li><li>Every assumption, such as a hash having no collision, is a named premise of the theorem, listed in one file.</li><li>Source files are pinned by hash, so a changed input shows up.</li></ul></div>
             <div class="panel"><h3>Scope</h3><ul><li>The proofs and test suites are for the beta contracts deployed on 16 December, at the commits pinned in the Lean source lock.</li><li>The theorems take the soundness of Ziren, SP1 and their hashes as given.</li><li>Quantum security is in the <a href="https://github.com/z0r0z/tacit/blob/main/docs/QUANTUM-STATUS.md">quantum status note</a>.</li></ul></div>
           </div>
-          <p class="fine">Privacy: hiding lemmas for the spend proof and the block wrap, 333 declarations in a separate Lean package, not part of the 1,263. It checks a model, not the running system; its scope is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
+          <p class="fine">The total excludes 333 declarations in a separate Lean package for privacy. Its hiding lemmas cover models of the spend proof and the block wrap. See the limits of those models on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
           <p class="fine">Outside review: JadeWard, an independent security reviewer, reviewed the contracts, the block program, the spend relation, the leader and the Ziren verifier leg in five reviews, December 8 to 17. The summary and the last report are under <a href="#researchers">For researchers</a>.</p>
-          <p class="more"><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,263 theorems</a></p>
+          <p class="more"><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/RESULTS.md">Every tool result</a><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,455 theorems</a></p>
         </section>
         <section id="status" aria-labelledby="h-status">
           <p class="label">10 / Status</p>
@@ -473,7 +473,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
           <p class="intro">Compare the rebuilt Ziren program key with the release pin and check the deployed contracts against the source. Rebuild the verifier from the sample proof or make your own proof, then compare the runtime code hash with the one on Ethereum. The formal-verification results can be re-run from the same repository. JadeWard conducted five independent reviews from December 8 to 17.</p>
           <dl class="tally">
             <div><dt>Independent reviews</dt><dd>5<small>JadeWard, December 8 to 17; no Critical or High finding open at the last review of each part</small></dd></div>
-            <div><dt>Lean theorems</dt><dd>1,263<small>each with a plain-English statement and a pinned source link</small></dd></div>
+            <div><dt>Lean theorems</dt><dd>1,455<small>each with a plain-English statement and a pinned source link</small></dd></div>
             <div><dt>Functions mapped</dt><dd>26 of 26<small>external state-changing functions, 17 core and 9 seats, each with a Lean model and theorems</small></dd></div>
             <div><dt>Privacy package</dt><dd>333<small>declarations in a separate Lean package; it checks a model and says what it leaves out</small></dd></div>
             <div><dt>CI re-run</dt><dd>&lt; 5 min<small>the Lean check, on a public GitHub workflow</small></dd></div>
@@ -505,7 +505,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
             <div class="shelfcol">
             <div class="shelfgroup"><h3>Check the Lean proofs</h3><ul class="links">
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/CONTRACT.md">Function-by-function map: each contract function, its Lean model and its theorems</a></li>
-              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,263 theorems, each with a plain-English statement and a pinned source link</a></li>
+              <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/README.md">Index of all 1,455 theorems, each with a plain-English statement and a pinned source link</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/AXIOMS.md">Axioms and named premises</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/lean/LIMITATIONS.md">What the Lean proofs do not cover</a></li>
               <li><a href="https://github.com/z0r0z/tacit/blob/main/contracts/starfish/fv/OVERVIEW.md">The formal verification in plain words</a></li>
