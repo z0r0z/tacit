@@ -18,7 +18,8 @@ export function el(doc, tag, attrs = {}, ...kids) {
 }
 const n = (x) => Number(x).toLocaleString('en-US');
 export const short = (s, a = 8, b = 6) => (String(s).length > a + b + 1 ? `${String(s).slice(0, a)}\u2026${String(s).slice(-b)}` : String(s));
-const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
+// "20 Dec 14:27 UTC": the day is shown because a lock's steps can fall on different days
+const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${d.getUTCDate()} ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
 
 const SHAPES = {
   btcTx: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
@@ -36,13 +37,16 @@ function ext(doc, href, text, attrs = {}) {
 // ---- the tracker ---------------------------------------------------------------------------------------------------------------------------------------------
 
 const CTA = 'Add ETH on Starfish to help it cross';
-const stateTexts = (th) => ({
-  loading: 'Reading Ethereum', error: 'Cannot read Ethereum right now', below: `Below ${th} ETH`, reached: `${th} ETH reached, not final yet`, final: 'Final: a proof can be made',
+// `opened` is set once the lock has been spent: the panel then says where the pool stands now, not what a proof could do
+const stateTexts = (th, opened) => ({
+  loading: 'Reading Ethereum', error: 'Cannot read Ethereum right now', below: `Below ${th} ETH`,
+  reached: opened ? `${th} ETH or more` : `${th} ETH reached, not final yet`, final: opened ? `${th} ETH or more` : 'Final: a proof can be made',
 });
-export function mountTracker({ root, threshold, thresholdText, every = 45, read, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, hidden = () => (root.ownerDocument || root).hidden }) {
+export function mountTracker({ root, threshold, thresholdText, every = 45, read, opened = null, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, hidden = () => (root.ownerDocument || root).hidden }) {
   const doc = root.ownerDocument || root, $ = (id) => doc.getElementById(id);
   const S = { latest: null, finalized: null, read: null, error: false, busy: false, timer: null };
-  const chip = $('tk-state'), msg = $('tk-msg'), bar = $('tk-bar'), panel = $('tk'), STATE_TEXT = stateTexts(thresholdText);
+  const chip = $('tk-state'), msg = $('tk-msg'), bar = $('tk-bar'), panel = $('tk'), STATE_TEXT = stateTexts(thresholdText, !!opened);
+  if (opened) { const h = $('tk-now'), tg = $('tk-togo')?.parentElement; if (h) h.hidden = false; if (tg) tg.hidden = true; }   // "to go" means nothing once the lock is spent
   const text = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };   // only a changed text is written: a live region is not read out again for the same figure
   const say = (t) => { if (msg.textContent !== t) msg.textContent = t; };
   const fill = (w) => { const e = $('st-fill'); if (e && e.style.width !== w) e.style.width = w; };   // the live tile in the hero shows the same bar
@@ -52,7 +56,7 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
     const v = trackerView({ threshold, latest: S.latest, finalized: S.finalized, error: S.error });
     panel.dataset.state = v.state; panel.classList.toggle('skel', v.state === 'loading' || v.state === 'error');
     chip.textContent = v.stale && v.state !== 'error' ? `${STATE_TEXT[v.state]} \u00b7 last read` : STATE_TEXT[v.state];
-    chip.classList.toggle('live', v.state === 'loading' || v.state === 'reached' || v.state === 'final');
+    chip.classList.toggle('live', v.state === 'loading' || (!opened && (v.state === 'reached' || v.state === 'final')));
     msg.classList.toggle('err', v.state === 'error' || !!v.stale);
     if (v.state === 'loading' || v.state === 'error') {
       text('tk-eth', '\u2013'); text('tk-togo', '\u2013'); text('tk-final', '\u2013'); text('tk-upd', '\u2013'); text('tk-blk', '\u00a0'); text('tk-pct', '\u00a0');
@@ -61,7 +65,7 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
       return v;
     }
     text('tk-eth', v.latestText); text('tk-togo', v.toGoText); text('tk-final', v.finalText ?? 'not read'); text('tk-pct', v.pctText);
-    text('tk-cta-t', v.atLine ? 'See Starfish' : CTA);   // once the pool has crossed the line there is nothing left to help it cross
+    text('tk-cta-t', opened || v.atLine ? 'See Starfish' : CTA);   // once the pool has crossed the line (or the lock is spent) there is nothing left to help it cross
     $('tk-fill').style.width = `${v.pct}%`; text('st-eth', v.latestText); fill(`${v.pct}%`);
     bar.setAttribute('aria-valuenow', String(Math.floor(v.pct))); bar.setAttribute('aria-valuetext', `${v.latestText} of ${thresholdText} ETH, ${v.pctText}`);
     const r = S.read;
@@ -71,6 +75,7 @@ export function mountTracker({ root, threshold, thresholdText, every = 45, read,
       text('tk-blk', r.block ? `Ethereum block ${n(r.block)}` : '\u00a0');
     }
     say(v.stale ? 'The last read failed; this is the previous figure.'
+      : opened ? opened.line
       : v.state === 'below' ? `${v.toGoText} ETH more would reach ${thresholdText} ETH.`
       : v.state === 'reached' ? `The pool holds ${thresholdText} ETH or more. The lock counts a finalized balance, which takes about 13 minutes.`
       : `A finalized Ethereum state holds ${thresholdText} ETH or more: a proof of it can now be made.`);
@@ -119,7 +124,8 @@ const durText = (sec) => (sec < 60 ? `${Math.round(sec * 10) / 10} s` : sec < 60
 
 function factDd(doc, f, links) {
   const dd = el(doc, 'dd', {});
-  const href = (f.eth && explorer(links, 'ethAddress', f.eth)) || (f.addr && explorer(links, 'btcAddress', f.addr)) || (f.btcTx && explorer(links, 'btcTx', f.btcTx));
+  const href = (f.eth && explorer(links, 'ethAddress', f.eth)) || (f.addr && explorer(links, 'btcAddress', f.addr)) || (f.btcTx && explorer(links, 'btcTx', f.btcTx))
+    || (f.ethBlock && explorer(links, 'ethBlock', f.ethBlock)) || (f.btcBlock && explorer(links, 'btcBlock', f.btcBlock));
   dd.append(href ? ext(doc, href, f.v) : f.v);
   return dd;
 }
@@ -180,6 +186,17 @@ export function renderStrip(root, data) {
   if (!root) return;
   const doc = root.ownerDocument || root;
   for (const old of [...root.querySelectorAll('[data-demo]')]) old.remove();
+  // the tile for the 75 ETH lock is in the page itself, with a live bar; once the lock is spent it says so, like the other tiles
+  const res = data.tracker?.result, tile = root.querySelector('#st-live');
+  if (tile && res?.status === 'done' && Array.isArray(res.steps) && res.steps.length) {
+    const last = [...res.steps].reverse().find((s) => s.state === 'done' && s.btc?.block);
+    const chip = tile.querySelector('.chip');
+    tile.classList.remove('live');
+    if (chip) { chip.classList.remove('live'); chip.textContent = 'Done'; }
+    for (const part of tile.querySelectorAll('.fig, .bar')) part.hidden = true;
+    for (const old of [...tile.querySelectorAll('.m')]) old.remove();
+    if (last) tile.append(el(doc, 'span', { class: 'm' }, `${last.label} \u00b7 block ${n(last.btc.block)}`));
+  }
   for (const d of data.demos || []) {
     const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
     const last = [...(d.steps || [])].reverse().find((s) => s.state === 'done' && s.btc?.block);
@@ -190,13 +207,20 @@ export function renderStrip(root, data) {
   }
 }
 
-// the result block under the tracker, filled by the data file when the production lock has an outcome to show (steps like a demo's); empty until then
+// the result block above the tracker, filled by the data file when the production lock has an outcome to show (a sentence, steps like a demo's, a headline and the facts); empty until then
 export function renderResult(doc, host, result, links) {
   host.replaceChildren();
   if (!result || !Array.isArray(result.steps) || !result.steps.length) { host.hidden = true; return; }
   const ol = el(doc, 'ol', { class: 'steps' });
   ol.replaceChildren(...result.steps.map((s) => stepLi(doc, s, links)));
-  host.append(el(doc, 'h3', { class: 'k' }, result.title || 'Result'), ol);
+  const facts = el(doc, 'dl', { class: 'facts' });
+  for (const f of result.facts || []) facts.append(el(doc, 'dt', {}, f.k), factDd(doc, f, links));
+  host.append(
+    el(doc, 'h3', { class: 'k' }, result.title || 'Result'),
+    result.summary ? el(doc, 'p', { class: 'sum' }, result.summary) : null,
+    ol,
+    result.headline ? el(doc, 'p', { class: 'headline' }, result.headline) : null,
+    facts.childNodes.length ? el(doc, 'details', {}, el(doc, 'summary', {}, 'Details'), el(doc, 'div', { class: 'more-body' }, facts)) : null);
   host.hidden = false;
 }
 

@@ -20,12 +20,13 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const REAL = JSON.parse(readFileSync(join(DAPP, 'taxis/demos.json'), 'utf8'));
 // The data file now holds the finished tripwire (nothing to watch). The live check is seen on the same data with the tripwire put back as it stood before anything was sent,
-// which is what every page below is served unless a check hands it other data; the finished file is checked once, as it is.
+// which is what every page below is served unless a check hands it other data; the finished file is checked as it is (the 75 ETH lock's result is in it).
 const W = { lockAddress: 'bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc', fundingTxid: 'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef',
   coin: { txid: '5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa', vout: 2 }, triggerTxid: '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4',
   fundingVout: 0, minConfs: 2, windowEndsBlock: 981790, refundAfterBlock: 981950 };
 const DATA = (() => {
   const d = JSON.parse(JSON.stringify(REAL)), t = d.demos.find((x) => x.id === 'tripwire');
+  d.tracker.result = null;   // the 75 ETH lock as it stood before it opened: the tracker counts toward the line
   t.status = 'running'; t.statusText = 'Running now'; t.headline = ''; t.watch = JSON.parse(JSON.stringify(W));
   t.steps = [
     { label: 'Lock written', note: '31 GB lock file; statement of 167 bytes', state: 'done', src: 'log' },
@@ -115,6 +116,26 @@ await check('the finished tripwire: the data file as it is shows three finished 
   for (const id of ['ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef', '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4', '90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7']) assert.ok(await p.page.locator(`#demo-tripwire a[href$="${id}"]`).count() >= 1, `linked ${id.slice(0, 8)}`);
   assert.match(await p.text('#demo-tripwire'), /31 minutes from the trigger/);
   await shot(p.page, 'tripwire-finished'); clean(p); await p.ctx.close();
+});
+
+const LOCK75 = { funding: '4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682', sweep: 'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513' };
+await check('the 75 ETH lock opened: the result is above the panel with its six steps and links, the hero tile says Done, and the panel says where the pool stands now', async () => {
+  const p = await open({ data: REAL, eth: pool(76n * E18 + 243_800_000_000_000_000n) });
+  assert.equal(await p.page.locator('#tk-result').isVisible(), true);
+  assert.equal(await p.text('#tk-result h3'), 'What happened');
+  assert.equal(await p.page.locator('#tk-result ol.steps > li.done').count(), 6);
+  for (const href of [`https://mempool.space/tx/${LOCK75.funding}`, `https://mempool.space/tx/${LOCK75.sweep}`, 'https://mempool.space/block/980811', 'https://mempool.space/block/980938', 'https://etherscan.io/block/26671834']) assert.ok(await p.page.locator(`#tk-result a[href="${href}"]`).count() >= 1, `links ${href.slice(0, 48)}`);
+  assert.match(await p.text('#tk-result .headline'), /^57 minutes from the start of the proof to the block holding the spend\./);
+  const above = await p.page.evaluate(() => document.getElementById('tk-result').getBoundingClientRect().bottom <= document.getElementById('tk').getBoundingClientRect().top + 1);
+  assert.equal(above, true, 'the result sits above the live panel');
+  assert.equal(await p.text('#tk-now'), 'The pool now'); assert.equal(await p.text('#tk-eth'), '76.2438');
+  assert.equal(await p.plain('#tk-state'), '75 ETH or more'); assert.match(await p.text('#tk-msg'), /^Opened on 20 December; the coins are spent\./);
+  assert.match(await p.text('#tk-cta'), /^See Starfish/); assert.equal(await p.page.locator('#tk-togo').isVisible(), false, '"to go" is not shown once the lock is spent');
+  assert.equal(await p.plain('#st-live .chip'), 'Done'); assert.equal(await p.text('#st-live .m'), 'Spent on Bitcoin \u00b7 block 980,938'); assert.equal(await p.page.locator('#st-live .bar').isVisible(), false);
+  await p.page.locator('#tk-result details > summary').click();
+  assert.match(await p.text('#tk-result details'), /76\.24385364 ETH at Ethereum block 26,671,834/);
+  assert.equal(await p.page.locator('#demo-list > article[data-status="done"]').count(), 3);
+  await shot(p.page, 'opened'); clean(p); await p.ctx.close();
 });
 
 await check('below the line: the figures, the way in to Starfish, the three cards, the waiting tripwire; no console error and nothing requested outside the page', async () => {

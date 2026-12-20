@@ -22,8 +22,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=db596370">
-<link rel="modulepreload" href="/taxis/ui.js?cb=a16c0e48">
+<link rel="modulepreload" href="/taxis/app.js?cb=88ae263c">
+<link rel="modulepreload" href="/taxis/ui.js?cb=f3fdafdc">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=fe8c3213">
 <link rel="modulepreload" href="/taxis/btc-live.js?cb=2c31bae8">
 <link rel="modulepreload" href="/taxis/life.js?cb=fcd73c2c">
@@ -72,6 +72,8 @@ button, select, input, textarea { font: inherit; color: inherit; letter-spacing:
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .tk { width: 28px; height: 28px; display: block; flex: none; border-radius: 50%; }
 .shell { max-width: 1040px; margin: 0 auto; padding-bottom: 72px; }
+/* the page reads as one left-aligned column under the site's header */
+main { max-width: 760px; }
 
 /* header (the site's chrome adds the rest) */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
@@ -79,155 +81,151 @@ button, select, input, textarea { font: inherit; color: inherit; letter-spacing:
 .brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 
-/* shared pieces */
-.k { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.sec { margin: 72px 0 0; }
-.sec > h2 { font: 400 clamp(30px, 5vw, 44px)/1.02 var(--serif); letter-spacing: -.02em; margin: 0 0 10px; }
-.sec > .lead { margin: 0 0 24px; color: var(--mute); max-width: 62ch; font-size: 13.5px; }
-.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 20px; padding: 26px; min-width: 0; }
-@media (max-width: 520px) { .panel { padding: 20px 16px; border-radius: 18px; } }
+/* shared pieces: rules and type, no boxes */
+.sec { margin: 88px 0 0; padding-top: 22px; border-top: 1px solid var(--hair-2); }
+.sec > h2 { font: 400 clamp(32px, 5vw, 42px)/1 var(--serif); letter-spacing: -.02em; margin: 0 0 12px; }
+.sec > .lead { margin: 0 0 30px; color: var(--mute); max-width: 58ch; font-size: 13.5px; }
+.panel { min-width: 0; }
 code, .hex { font: 12px/1.5 var(--mono); }
-code { background: var(--field); border: 1px solid var(--hair); border-radius: 6px; padding: 1px 5px; overflow-wrap: anywhere; }
+code { background: var(--field); border: 1px solid var(--hair); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
 .hex { overflow-wrap: anywhere; word-break: break-all; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tap); padding: 0 22px; border-radius: 12px; border: 1px solid var(--orange); background: var(--orange); color: var(--on-orange); font-weight: 500; text-decoration: none; cursor: pointer; transition: transform .2s, filter .15s; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tap); padding: 0 22px; border-radius: 10px; border: 1px solid var(--orange); background: var(--orange); color: var(--on-orange); font-weight: 500; font-size: 13.5px; text-decoration: none; cursor: pointer; transition: filter .15s, transform .15s; }
 .btn:hover { filter: brightness(1.06); text-decoration: none; }
 .btn:active { transform: scale(.97); }
 .btn:focus-visible { outline-color: var(--ink); }
-.btn.ghost { background: transparent; color: var(--ink); border-color: var(--hair-2); min-height: 38px; padding: 0 14px; font-weight: 400; font-size: 12.5px; border-radius: 10px; }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--hair-2); min-height: 38px; padding: 0 14px; font-weight: 400; font-size: 12.5px; border-radius: 8px; }
 .btn.ghost:hover { border-color: var(--ink); filter: none; }
 .btn.small { min-height: 34px; padding: 0 12px; font-size: 12px; }
-details > summary { cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; padding: 6px 0; min-height: 32px; display: flex; align-items: center; gap: 8px; width: fit-content; }
+details > summary { cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; padding: 4px 0; min-height: 30px; display: flex; align-items: center; gap: 8px; width: fit-content; }
 details > summary::-webkit-details-marker { display: none; }
-details > summary::before { content: '+'; display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--hair-2); border-radius: 50%; font-size: 13px; line-height: 1; color: var(--mute); flex: none; }
+details > summary::before { content: '+'; display: inline-block; width: 12px; text-align: center; font-size: 15px; line-height: 1; color: var(--mute); flex: none; }
 details[open] > summary::before { content: '\2212'; }
 details > summary:hover { color: var(--ink); }
-details > .more-body { padding: 6px 0 4px 26px; }
+details > .more-body { padding: 6px 0 4px 20px; }
 details p, details li, details dd { font-size: 13px; max-width: 70ch; }
 details ul { margin: 6px 0; padding-left: 18px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); border: 1px solid var(--hair-2); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+/* a status is a word, not a badge: the orange dot says "live" */
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute); white-space: nowrap; }
 .chip.live::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); animation: pulse 2.4s ease-in-out infinite; }
-.chip.live { color: var(--ink); border-color: var(--orange); }
+.chip.live { color: var(--ink); }
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* the head of the page */
-.hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 36px 56px; align-items: center; padding: 44px 0 4px; }
-@media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding-top: 28px; } }
-.hero h1 { font: 400 clamp(46px, 8vw, 84px)/.94 var(--serif); letter-spacing: -.03em; margin: 0 0 18px; }
+.hero { padding: 64px 0 0; }
+.hero h1 { font: 400 clamp(50px, 9vw, 92px)/.92 var(--serif); letter-spacing: -.035em; margin: 0 0 26px; text-wrap: balance; }
 .hero h1 em { font-style: italic; }
-.hero .lede { margin: 0; font-size: 15px; line-height: 1.65; max-width: 46ch; }
-.credit { margin: 22px 0 0; font-size: 12.5px; line-height: 1.6; max-width: 56ch; color: var(--mute); }
+.hero .lede { margin: 0; font-size: 15px; line-height: 1.65; max-width: 50ch; }
+.credit { margin: 18px 0 0; font-size: 12.5px; line-height: 1.6; max-width: 62ch; color: var(--mute); }
 .credit a { color: var(--ink); text-decoration-thickness: 1.5px; }
-.jump { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 20px 0 0; font-size: 12.5px; }
-.jump a { color: var(--mute); text-decoration: none; padding: 4px 0; min-height: 28px; }
-.jump a:hover { color: var(--ink); text-decoration: underline; }
-.flow { width: 100%; max-width: 340px; height: auto; display: block; margin: 0 auto; overflow: visible; }
-.flow .ln { stroke: var(--hair-2); stroke-width: 1.5; fill: none; }
-.flow .nd { fill: var(--card); stroke: var(--ink); stroke-width: 1.5; }
-.flow .nn { font: 500 12px var(--mono); fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
-.flow .tt { font: 500 14px var(--mono); fill: var(--ink); }
-.flow .cc { font: 400 11px var(--mono); fill: var(--mute); }
-.flow .dot { fill: var(--orange); animation: ride 10s linear infinite; }
-.flow .nd { animation: lit 10s ease-in-out infinite; animation-delay: calc(var(--i) * 1.667s); }
-@keyframes ride { 0% { transform: translateY(0); opacity: 0; } 4% { opacity: 1; } 94% { opacity: 1; } 100% { transform: translateY(310px); opacity: 0; } }
-@keyframes lit { 0%, 14%, 100% { fill: var(--card); } 4%, 9% { fill: var(--orange); } }
-.why { margin: 22px 0 0; max-width: 62ch; }
-.why summary { color: var(--ink); }
+.more { margin: 12px 0 0; font-size: 12.5px; }
+.more a { color: var(--mute); }
+.more a:hover { color: var(--ink); }
+
+/* the demos at a glance: a ruled list, one line each */
+.strip { margin: 48px 0 0; border-top: 1px solid var(--hair-2); }
+.st { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 2px 24px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--hair); color: var(--ink); text-decoration: none; }
+.st b { order: 1; font: 400 21px/1.15 var(--serif); letter-spacing: -.01em; }
+.st .r { order: 2; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--mute); }
+.st .m, .st .fig { order: 3; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.st .fig i { font-style: normal; }
+.st .bar { order: 4; grid-column: 1 / -1; margin-top: 8px; }
+.st:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (hover: hover) { .st:hover b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; } }
+@media (max-width: 640px) { .st { grid-template-columns: 1fr; gap: 3px; padding: 14px 0 16px; } .st b, .st .r, .st .m, .st .fig { order: 0; } .st .r { order: 1; } .st b { order: 0; } .st .m, .st .fig { order: 2; } .st .bar { order: 3; } }
 
 /* the live tracker */
-.tkp { display: grid; gap: 22px; }
-.tk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.tk-big { display: flex; align-items: baseline; gap: 10px 14px; flex-wrap: wrap; margin: 0; }
-.tk-big .n { font: 400 clamp(52px, 11vw, 96px)/.95 var(--serif); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.tkp { display: grid; gap: 14px; }
+.tk-big { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; margin: 0; }
+.tk-big .n { font: 400 clamp(56px, 12vw, 104px)/.92 var(--serif); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .tk-big .u { font: 400 clamp(20px, 3vw, 28px)/1 var(--serif); color: var(--mute); }
 .tk-big .of { font-size: 13px; color: var(--mute); margin-left: auto; }
 @media (max-width: 520px) { .tk-big .of { margin-left: 0; width: 100%; } }
-.bar { position: relative; height: 16px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
+.bar { position: relative; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
 .bar i { position: absolute; inset: 0 auto 0 0; width: 0; min-width: 3px; border-radius: inherit; background: var(--orange); transition: width .9s cubic-bezier(.2,.7,.2,1); }
-.bar-l { display: flex; justify-content: space-between; margin: 6px 2px 0; font-size: 11px; color: var(--mute); }
-.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
-@media (max-width: 640px) { .tiles { grid-template-columns: 1fr; gap: 8px; } }
-.tile { border: 1px solid var(--hair); border-radius: 14px; padding: 12px 14px; background: var(--field); min-width: 0; }
-.tile dt { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.tile dd { margin: 2px 0 0; font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.tile dd small { display: block; font-size: 11.5px; color: var(--mute); }
-.tk-act { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; }
-.tk-act .btn:not(.ghost) { padding-block: 8px; text-align: left; }
-.tk-act .btn:not(.ghost) > span:first-child { text-wrap: balance; }   /* on a phone the long label breaks in two even halves, not one word on a line of its own */
-.tk-note { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 60ch; }
-.tk-msg { margin: 0; font-size: 12.5px; color: var(--mute); min-height: 1.4em; }
+.tk-line { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; margin: 0; font-size: 13px; }
+.tk-msg { color: var(--mute); min-height: 1.4em; }
 .tk-msg.err { color: var(--err); }
+.tk-meta { display: flex; flex-wrap: wrap; gap: 2px 22px; margin: 0; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.tk-meta b { font-weight: 400; color: var(--ink); }
+.tk-act { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; margin-top: 4px; }
+.tk-act .btn { padding-block: 8px; text-align: left; }
+.tk-note { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 60ch; }
 .tkp .rule { margin: 0; font-size: 13.5px; }
 .tkp .rule b { font-weight: 500; }
 .skel .n { opacity: .25; }
 .skel .bar i { visibility: hidden; }
 
-/* the three demos */
-.demos { display: grid; gap: 18px; }
-.demo { display: grid; gap: 14px; }
-.demo-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.demo h3 { font: 400 clamp(26px, 4vw, 34px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0; }
+/* the demos: a title, a sentence, then the steps as a ruled ledger */
+.demos { display: grid; }
+.demo { display: block; padding: 34px 0 32px; border-top: 1px solid var(--hair); }
+.demo:first-child { border-top: 0; padding-top: 6px; }
+.demo-h { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin: 0 0 10px; }
+.demo h3 { font: 400 clamp(28px, 4.5vw, 38px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 12px; }
 .demo h3 em { font-style: italic; color: var(--mute); }
-.demo .sum { margin: 0; font-size: 13.5px; max-width: 70ch; }
-.steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 0; }
-.s { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; padding: 0 0 14px; }
-.s:last-child { padding-bottom: 0; }
-.s::before { content: ''; position: absolute; left: 10px; top: 20px; bottom: 0; width: 1px; background: var(--hair-2); }
-.s:last-child::before { display: none; }
-.s > i { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--hair-2); background: var(--card); margin-top: 1px; position: relative; }
+.demo .sum { margin: 0 0 22px; font-size: 13.5px; max-width: 62ch; }
+.steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
+.s { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 16px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
+.s > i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--hair-2); margin-top: .62em; }
 .s.done > i { background: var(--ink); border-color: var(--ink); }
-.s.done > i::after { content: ''; position: absolute; left: 6px; top: 3px; width: 5px; height: 9px; border: solid var(--card); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .s.active > i { background: var(--orange); border-color: var(--orange); box-shadow: 0 0 0 4px color-mix(in srgb, var(--orange) 24%, transparent); animation: halo 2.6s ease-in-out infinite; }
 @keyframes halo { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--orange) 8%, transparent); } }
-.s b { font-weight: 500; font-size: 13.5px; }
+.s > div { display: grid; grid-template-columns: 11.5em minmax(0, 1fr); gap: 1px 24px; min-width: 0; }
+.s b { grid-column: 1; grid-row: 1 / span 3; font-weight: 500; font-size: 13px; }
 .s.pending b { color: var(--mute); font-weight: 400; }
-.s .note { display: block; font-size: 12.5px; color: var(--mute); max-width: 66ch; }
-.s .refs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 2px; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.s .note, .s .refs { grid-column: 2; }
+.s .note { display: block; font-size: 12.5px; color: var(--mute); max-width: 64ch; }
+.s .refs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .s .refs a { color: var(--ink); }
-.src { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; border: 1px solid var(--hair); border-radius: 999px; padding: 0 7px; color: var(--mute); }
-.headline { margin: 2px 0 0; font: italic 400 20px/1.25 var(--serif); }
+.src { font-size: 11.5px; color: var(--mute); font-style: italic; }
+@media (max-width: 640px) { .s > div { grid-template-columns: 1fr; } .s b { grid-row: auto; } .s .note, .s .refs { grid-column: 1; } }
+.headline { margin: 18px 0 0; font: italic 400 22px/1.25 var(--serif); }
+.demo details { margin-top: 10px; }
 .demo .shows { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
 .demo .shows b { color: var(--ink); font-weight: 500; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin: 6px 0 0; font-size: 12.5px; }
 .facts dt { color: var(--mute); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .facts { grid-template-columns: 1fr; gap: 0; } .facts dd { margin-bottom: 8px; } }
-.live-box { border: 1px dashed var(--hair-2); border-radius: 14px; padding: 12px 14px; display: grid; gap: 4px; background: color-mix(in srgb, var(--field) 60%, transparent); }
-.live-box h4 { margin: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 400; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.live-box { margin: 0 0 18px; padding: 4px 0 4px 14px; border-left: 2px solid var(--orange); display: grid; gap: 4px; }
+.live-box h4 { margin: 0; font-size: 12px; color: var(--mute); font-weight: 400; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .live-row { display: grid; grid-template-columns: 10.5em minmax(0, 1fr); gap: 2px 12px; font-size: 12.5px; }
 .live-row > span:first-child { color: var(--mute); }
 @media (max-width: 520px) { .live-row { grid-template-columns: 1fr; margin-bottom: 4px; } }
+#tk-result { margin: 6px 0 44px; }
+#tk-result .k, .tkp .k { margin: 0 0 8px; font: 400 22px/1.1 var(--serif); }
+#tk-result .sum { margin: 0 0 22px; font-size: 13.5px; max-width: 62ch; }
+#tk-result details { margin-top: 10px; }
 
-/* the technology */
-.tech { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-@media (max-width: 900px) { .tech { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .tech { grid-template-columns: 1fr; } }
-.card { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.card h3 { margin: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 400; color: var(--mute); }
-.card .big { margin: 0; font: 400 27px/1.05 var(--serif); letter-spacing: -.015em; }
-.card .one { margin: 2px 0 6px; font-size: 13px; }
-.card details { margin-top: auto; }
+/* the technology: a spec sheet, a term and its line */
+.tech { display: grid; border-top: 1px solid var(--hair); }
+.card { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 2px 24px; padding: 20px 0; border-bottom: 1px solid var(--hair); min-width: 0; }
+.card h3 { grid-column: 1; grid-row: 1 / span 4; margin: 0; padding-top: .5em; font-size: 12px; font-weight: 400; color: var(--mute); }
+.card > :not(h3) { grid-column: 2; min-width: 0; }
+.card .big { margin: 0; font: 400 27px/1.1 var(--serif); letter-spacing: -.015em; }
+.card .one { margin: 4px 0 6px; font-size: 13px; max-width: 62ch; }
 .card .hashes { display: grid; gap: 10px; margin: 8px 0 0; }
 .card .hashes p { margin: 0; font-size: 12px; }
 .card .hashes b { font-weight: 500; display: block; font-size: 12.5px; }
 .card dl.facts { margin-top: 2px; }
+@media (max-width: 640px) { .card { grid-template-columns: 1fr; } .card h3 { grid-row: auto; padding-top: 0; } .card > :not(h3) { grid-column: 1; } }
 
 /* the lab */
-.tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--hair); border-radius: 14px; background: var(--field); width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; margin: 0 0 20px; }
+.tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--hair-2); margin: 0 0 24px; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
-@media (max-width: 560px) { .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; overflow: visible; } .tabs button { padding: 0 8px; } }
-.tabs button { flex: none; min-height: 38px; padding: 0 16px; border: 0; border-radius: 10px; background: none; color: var(--mute); cursor: pointer; font-size: 13px; }
-.tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 16%, transparent); }
+.tabs button { flex: none; min-height: 40px; padding: 0 0 8px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 0; background: none; color: var(--mute); cursor: pointer; font-size: 13px; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
 @media (hover: hover) { .tabs button:hover { color: var(--ink); } }
 @media (pointer: coarse) { .tabs button { min-height: var(--tap); } }
+@media (max-width: 560px) { .tabs { gap: 18px; } }
 .tab h3 { font: 400 26px/1.1 var(--serif); margin: 0 0 6px; letter-spacing: -.01em; }
 .tab > p { font-size: 13px; max-width: 66ch; margin: 0 0 14px; }
 .field { display: grid; gap: 6px; margin: 0 0 14px; }
-.field label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-textarea, input[type="text"] { width: 100%; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; padding: 10px 12px; font: 12px/1.5 var(--mono); resize: vertical; min-height: 44px; }
+.field label { font-size: 12px; color: var(--mute); }
+textarea, input[type="text"] { width: 100%; background: var(--field); border: 1px solid var(--hair-2); border-radius: 8px; padding: 10px 12px; font: 12px/1.5 var(--mono); resize: vertical; min-height: 44px; }
 textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); outline-offset: 1px; border-color: var(--orange); }
 .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; align-items: center; }
 .pick > span { font-size: 12px; color: var(--mute); }
-.hexmap { display: block; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 12px; background: var(--field); font: 12px/1.9 var(--mono); overflow-wrap: anywhere; word-break: break-all; margin: 0 0 12px; }
+.hexmap { display: block; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 8px; background: var(--field); font: 12px/1.9 var(--mono); overflow-wrap: anywhere; word-break: break-all; margin: 0 0 12px; }
 .hexmap span { border-radius: 4px; padding: 1px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .hexmap span:nth-child(odd) { background: color-mix(in srgb, var(--orange) 24%, transparent); }
 .hexmap span:nth-child(even) { background: color-mix(in srgb, var(--orange) 9%, transparent); }
@@ -235,7 +233,7 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .kind { margin: 0 0 8px; font-size: 13px; }
 .kind b { font-weight: 500; }
 .fl { list-style: none; margin: 0; padding: 0; display: grid; font-size: 12.5px; }
-.fl li { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr) 6.5em; gap: 4px 16px; padding: 9px 8px; margin: 0 -8px; border-bottom: 1px solid var(--hair); border-radius: 8px; align-items: baseline; }
+.fl li { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr) 6.5em; gap: 4px 16px; padding: 9px 8px; margin: 0 -8px; border-bottom: 1px solid var(--hair); border-radius: 6px; align-items: baseline; }
 .fl li:last-child { border-bottom: 0; }
 .fl li b { font-weight: 500; }
 .fl li small { display: block; color: var(--mute); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
@@ -243,7 +241,7 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .fl li.on, .fl li:focus-visible { background: color-mix(in srgb, var(--orange) 14%, transparent); outline-offset: -2px; }
 @media (max-width: 640px) { .fl li { grid-template-columns: 1fr; gap: 2px; } .fl .rg { text-align: left; } }
 .scroll { overflow-x: auto; margin: 0 -2px; padding: 0 2px; }
-.res { margin: 12px 0 0; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--hair-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.res { margin: 12px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--hair-2); font-size: 12.5px; overflow-wrap: anywhere; }
 .res.good { border-color: var(--ink); background: color-mix(in srgb, var(--orange) 14%, transparent); }
 .res.bad { border-color: var(--err); color: var(--err); }
 .res .hex { display: block; color: var(--ink); margin-top: 2px; }
@@ -252,19 +250,19 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .life-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .life-pick button[aria-pressed="true"], .pick button[aria-pressed="true"] { border-color: var(--ink); background: var(--hair); }
 .track { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
-.track button { width: 100%; height: 100%; text-align: left; border: 1px solid var(--hair); border-radius: 12px; padding: 8px 10px; background: var(--field); cursor: pointer; display: grid; gap: 2px; align-content: start; min-height: 64px; transition: border-color .15s, background-color .2s; }
+.track button { width: 100%; height: 100%; text-align: left; border: 1px solid var(--hair); border-radius: 8px; padding: 8px 10px; background: var(--field); cursor: pointer; display: grid; gap: 2px; align-content: start; min-height: 64px; transition: border-color .15s, background-color .2s; }
 .track button b { font-weight: 500; font-size: 12.5px; }
 .track button small { font-size: 11px; color: var(--mute); line-height: 1.3; }
 .track button .num { font-size: 11px; color: var(--mute); }
 .track li.past button { border-color: var(--hair-2); }
 .track li.now button { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, var(--field)); }
 @media (max-width: 760px) { .track { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.life-body { border: 1px solid var(--hair); border-radius: 14px; padding: 14px 16px; background: var(--field); min-height: 120px; }
+.life-body { border: 1px solid var(--hair); border-radius: 8px; padding: 14px 16px; background: var(--field); min-height: 120px; }
 .life-body h4 { margin: 0 0 4px; font: 400 22px/1.1 var(--serif); }
 .life-body p { margin: 0 0 6px; font-size: 13px; max-width: 66ch; }
 .life-body .tm { font-size: 12.5px; color: var(--mute); }
 .life-body .tm b { color: var(--ink); font-weight: 500; }
-.scale { display: flex; height: 12px; border-radius: 8px; overflow: hidden; margin: 12px 0 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); gap: 2px; }
+.scale { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 12px 0 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); gap: 2px; }
 .scale i { display: block; background: color-mix(in srgb, var(--ink) 30%, transparent); transition: background-color .3s; min-width: 3px; }
 .scale i.now { background: var(--orange); }
 .scale-l { font-size: 11px; color: var(--mute); margin: 0; }
@@ -272,7 +270,7 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .life-ctl .tot { margin-left: auto; font-size: 12px; color: var(--mute); }
 
 .cmp { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.cmp th { text-align: left; font-weight: 400; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); padding: 0 14px 8px 0; border-bottom: 1px solid var(--hair); }
+.cmp th { text-align: left; font-weight: 400; font-size: 12px; color: var(--mute); padding: 0 14px 8px 0; border-bottom: 1px solid var(--hair); }
 .cmp td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--hair); vertical-align: top; }
 .cmp tr:last-child td { border-bottom: 0; }
 .cmp td:first-child { font-weight: 500; white-space: nowrap; }
@@ -282,9 +280,9 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
   .cmp thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .cmp tr { padding: 10px 0; border-bottom: 1px solid var(--hair); }
   .cmp td { border: 0; padding: 2px 0; }
-  .cmp td[data-l]::before { content: attr(data-l); display: block; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+  .cmp td[data-l]::before { content: attr(data-l); display: block; font-size: 11px; color: var(--mute); }
   .cmp td:first-child { white-space: normal; font-size: 14px; }
-  .cmp tr.us { padding: 10px 8px; border-radius: 10px; background: color-mix(in srgb, var(--orange) 12%, transparent); }
+  .cmp tr.us { padding: 10px 8px; border-radius: 8px; background: color-mix(in srgb, var(--orange) 12%, transparent); }
   .cmp tr.us td { background: none; }
 }
 .where { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 12.5px; }
@@ -294,34 +292,11 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .cmds li { min-width: 0; }
 .cmds li > p { margin: 0 0 6px; font-size: 13px; }
 .cmd { position: relative; min-width: 0; }
-.cmd pre { margin: 0; padding: 12px 14px; padding-right: 74px; border: 1px solid var(--hair); border-radius: 12px; background: var(--field); font: 12px/1.55 var(--mono); overflow-x: auto; white-space: pre; }
+.cmd pre { margin: 0; padding: 12px 14px; padding-right: 74px; border: 1px solid var(--hair); border-radius: 8px; background: var(--field); font: 12px/1.55 var(--mono); overflow-x: auto; white-space: pre; }
 .cmd pre.exp { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; color: var(--mute); }
 .cmd .copy { position: absolute; top: 8px; right: 8px; }
-.cmd .copy + pre.exp { }
 
-/* the demos at a glance, under the hero */
-.strip { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
-@media (max-width: 860px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 440px) { .strip { grid-template-columns: 1fr; } }
-@media (max-width: 860px) { .hero > .strip { order: 1; } .hero > .flow { order: 2; } }   /* one column: the demos come before the picture */
-.st { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 14px 16px 16px; border: 1px solid var(--hair); border-radius: 16px; background: var(--card); color: var(--ink); text-decoration: none; }
-.st.live { border-color: color-mix(in srgb, var(--orange) 55%, var(--hair)); }
-.st .r { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.st b { font: 400 18px/1.2 var(--serif); letter-spacing: -.01em; }
-.st .m { font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.st .fig { font-size: 13px; font-variant-numeric: tabular-nums; }
-.st .fig i { font-style: normal; color: var(--mute); }
-.st .bar { height: 8px; }
-.st:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (hover: hover) { .st:hover { border-color: var(--mute); } }
-/* a demo card on a wide screen: the story on the left, the steps on the right */
-@media (min-width: 900px) {
-  .demo { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: repeat(6, auto) 1fr; column-gap: 44px; align-items: start; }
-  .demo > * { grid-column: 1; }
-  .demo > .steps { grid-column: 2; grid-row: 1 / -1; margin-top: 0; }
-}
-
-.credits { margin: 72px 0 0; padding: 22px 0 0; border-top: 1px solid var(--hair); font-size: 12.5px; color: var(--mute); display: grid; gap: 8px; max-width: 76ch; }
+.credits { margin: 88px 0 0; padding: 22px 0 0; border-top: 1px solid var(--hair-2); font-size: 12.5px; color: var(--mute); display: grid; gap: 8px; max-width: 76ch; }
 .credits p { margin: 0; }
 .credits a { color: var(--ink); }
 
@@ -329,7 +304,6 @@ noscript .panel { margin: 16px 0 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
-  .flow .dot { display: none; }
 }
 </style>
 <!-- chrome:head:begin inline -->
@@ -692,105 +666,60 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
     <section class="hero" aria-labelledby="h">
-      <div>
-        <p class="k">Taxis · mainnet demos and a research corner</p>
-        <h1 id="h">Bitcoin that opens on a <em>proof</em>.</h1>
-        <p class="lede">A Taxis lock is a Bitcoin coin that opens only when a program accepts a proof of a fact on Ethereum or on Bitcoin itself. The program is the contract.</p>
-        <p class="credit">Taxis applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template.</p>
-        <details class="why">
-          <summary>Why Bitcoin Script can&rsquo;t do this, and what exists today</summary>
-          <div class="more-body">
-            <p>Script sees a signature, a hash, a height or time, and the transaction that spends the coin. It never sees another coin, another chain, or whether some other output was spent. So &ldquo;open this coin when X happens elsewhere&rdquo; has needed someone to watch and sign.</p>
-            <ul>
-              <li><b>Hash locks and timelocks (HTLC)</b>: the condition is a secret, or the clock.</li>
-              <li><b>Multisig and escrow</b>: someone signs, and decides.</li>
-              <li><b>DLC oracles</b>: an oracle signs an outcome.</li>
-              <li><b>BitVM</b>: a proof is checked by pre-signed transactions and a challenge game, with bonded operators.</li>
-              <li><b>Covenant proposals</b> (CTV, APO, CAT, TXHASH): constrain the spending transaction; none reads another coin or chain.</li>
-            </ul>
-            <p>A Taxis lock replaces the signer with a proof: no oracle, no signer set, no bond, no dispute game. Trust moves into a sealed ceremony and two light clients, laid out in <a href="#tech">the tech</a>, and the <a href="#lab" data-tab-link="compare">lab</a> puts the two designs side by side.</p>
-          </div>
-        </details>
-        <nav class="jump" aria-label="On this page"><a href="#tracker">Live tracker</a><a href="#demos">Demos</a><a href="#tech">The tech</a><a href="#lab">Lab</a></nav>
-      </div>
-      <svg class="flow" viewBox="0 0 320 372" role="img" aria-labelledby="flow-t flow-d">
-        <title id="flow-t">How a Taxis lock lives</title>
-        <desc id="flow-d">Six steps: write the statement, write the lock, an event happens on another chain, a proof of the event is made, the lock opens, and the coin is spent on Bitcoin.</desc>
-        <path class="ln" d="M28 46V324"/>
-        <g>
-          <circle class="nd" style="--i:0" cx="28" cy="30" r="15"/><text class="nn" x="28" y="30">1</text><text class="tt" x="58" y="26">Statement</text><text class="cc" x="58" y="43">write the terms down</text>
-          <circle class="nd" style="--i:1" cx="28" cy="92" r="15"/><text class="nn" x="28" y="92">2</text><text class="tt" x="58" y="88">Lock</text><text class="cc" x="58" y="105">encrypt a key to them</text>
-          <circle class="nd" style="--i:2" cx="28" cy="154" r="15"/><text class="nn" x="28" y="154">3</text><text class="tt" x="58" y="150">Event</text><text class="cc" x="58" y="167">it happens on another chain</text>
-          <circle class="nd" style="--i:3" cx="28" cy="216" r="15"/><text class="nn" x="28" y="216">4</text><text class="tt" x="58" y="212">Proof</text><text class="cc" x="58" y="229">a SNARK that it happened</text>
-          <circle class="nd" style="--i:4" cx="28" cy="278" r="15"/><text class="nn" x="28" y="278">5</text><text class="tt" x="58" y="274">Open</text><text class="cc" x="58" y="291">the secret key comes out</text>
-          <circle class="nd" style="--i:5" cx="28" cy="340" r="15"/><text class="nn" x="28" y="340">6</text><text class="tt" x="58" y="336">Sweep</text><text class="cc" x="58" y="353">spend it on Bitcoin</text>
-        </g>
-        <circle class="dot" cx="28" cy="30" r="4"/>
-      </svg>
+      <h1 id="h">Bitcoin that opens on a <em>proof</em>.</h1>
+      <p class="lede">A Taxis lock is a Bitcoin coin that opens only when a program accepts a proof of a fact on Ethereum or on Bitcoin itself. The program is the contract.</p>
+      <p class="credit">Taxis applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template.</p>
+      <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
       <div class="strip" id="strip" aria-label="The demos at a glance">
         <a class="st live" id="st-live" href="#tracker">
           <span class="r"><span>Ethereum to Bitcoin</span><span class="chip live">Live</span></span>
           <b>The 75 ETH lock</b>
-          <span class="fig"><span id="st-eth">&ndash;</span> <i>of <span id="st-of">75</span> ETH in the Starfish pool</i></span>
+          <span class="fig"><span id="st-eth">&ndash;</span> <i>of <span id="st-of">75</span> ETH</i></span>
           <div class="bar" aria-hidden="true"><i id="st-fill"></i></div>
         </a>
       </div>
     </section>
 
     <section class="sec" id="tracker" aria-labelledby="tk-h">
-      <p class="k">Live tracker</p>
-      <h2 id="tk-h">Will the Starfish pool reach 75&nbsp;ETH?</h2>
-      <p class="lead">One of our Ethereum-balance locks opens when <span id="tk-name">the Starfish beta pool</span> holds <b>75 ETH or more</b> (not exactly 75). This reads the pool&rsquo;s balance straight from Ethereum.</p>
-      <div class="panel tkp skel" id="tk" data-state="loading">
-        <div class="tk-head">
-          <span class="chip live" id="tk-state">Reading Ethereum</span>
-          <span class="chip" id="tk-chain">Ethereum mainnet</span>
-        </div>
+      <h2 id="tk-h">The 75&nbsp;ETH lock</h2>
+      <p class="lead">Opens when <span id="tk-name">the Starfish beta pool</span> holds <b>75 ETH or more</b> (not exactly 75), read straight from Ethereum.</p>
+      <div id="tk-result" hidden></div>
+      <div class="tkp skel" id="tk" data-state="loading">
+        <h3 class="k" id="tk-now" hidden>The pool now</h3>
         <p class="tk-big" aria-live="polite"><span class="n" id="tk-eth">&ndash;</span><span class="u">ETH</span><span class="of">of <span id="tk-of">75</span> ETH</span></p>
-        <div>
-          <div class="bar" id="tk-bar" role="progressbar" aria-label="Pool balance against the 75 ETH threshold" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Loading"><i id="tk-fill"></i></div>
-          <div class="bar-l"><span>0</span><span id="tk-pct">&nbsp;</span><span id="tk-of2">75 ETH</span></div>
-        </div>
-        <dl class="tiles">
-          <div class="tile"><dt>Still to go</dt><dd><span id="tk-togo">&ndash;</span> ETH</dd></div>
-          <div class="tile"><dt>Final balance</dt><dd><span id="tk-final">&ndash;</span> ETH<small>the figure the lock counts</small></dd></div>
-          <div class="tile"><dt>Updated</dt><dd><span id="tk-upd">&ndash;</span><small id="tk-blk">&nbsp;</small></dd></div>
-        </dl>
-        <p class="tk-msg" id="tk-msg" role="status"></p>
+        <div class="bar" id="tk-bar" role="progressbar" aria-label="Pool balance against the 75 ETH threshold" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Loading"><i id="tk-fill"></i></div>
+        <p class="tk-line"><span class="chip live" id="tk-state">Reading Ethereum</span><span class="tk-msg" id="tk-msg" role="status"></span></p>
+        <p class="tk-meta"><span>final <b id="tk-final">&ndash;</b> ETH</span><span>to go <b id="tk-togo">&ndash;</b> ETH</span><span><b id="tk-pct">&nbsp;</b> of <b id="tk-of2">75 ETH</b></span><span id="tk-blk">&nbsp;</span><span id="tk-upd">&ndash;</span></p>
         <div class="tk-act">
           <a class="btn" id="tk-cta" href="/starfish/"><span id="tk-cta-t">Add ETH on Starfish to help it cross</span><span aria-hidden="true">&nbsp;&rarr;</span></a>
           <button class="btn ghost" id="tk-refresh" type="button">Refresh now</button>
         </div>
-        <p class="tk-note">Starfish is a beta. Deposit caps apply and rise over time; caps never limit withdrawals. See the caps and what Starfish is on <a href="/starfish/">its own page</a>. Taxis never holds or moves ETH: this page only reads the balance.</p>
+        <p class="tk-note">This page only reads the balance; it never holds or moves ETH.</p>
         <details>
           <summary>How this is counted</summary>
           <div class="more-body">
             <p class="rule">The rule is <b>75 ETH or more</b>, not exactly 75. The lock opens for a proof that this address held at least 75 ETH in a <b>finalized</b> Ethereum state; Ethereum finalizes a block about 13 minutes after it lands, so a balance that has just crossed is shown as reached, then as final.</p>
             <p>The address is <a id="tk-addr" href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282" target="_blank" rel="noopener noreferrer"><code>0x000000000000001a8f86d612db457d7c0252a282</code></a>, the Starfish beta&rsquo;s chain contract, where its deposits are held. Deposits add to this balance and withdrawals take from it, so it can also fall; the lock needs one finalized moment at or above 75 ETH.</p>
-            <p>The figure is read from public Ethereum nodes through the site&rsquo;s own route, about every <span id="tk-every">45</span> seconds while this tab is open. A research demo; nothing here is an offer or a recommendation.</p>
+            <p>The figure is read from public Ethereum nodes through the site&rsquo;s own route, about every <span id="tk-every">45</span> seconds while this tab is open.</p>
           </div>
         </details>
-        <div id="tk-result" hidden></div>
       </div>
       <noscript><div class="panel"><p>The live tracker needs JavaScript. The rule: the lock opens when 0x000000000000001a8f86d612db457d7c0252a282 holds 75 ETH or more.</p></div></noscript>
     </section>
 
     <section class="sec" id="demos" aria-labelledby="dm-h">
-      <p class="k">On mainnet so far</p>
-      <h2 id="dm-h">Three demos</h2>
-      <p class="lead">Small amounts of our own coins on mainnet, run on our own boxes. Experimental software. Block links go to a public explorer, and each step says whether it was read from the chain or taken from our run log.</p>
+      <h2 id="dm-h">Mainnet demos</h2>
+      <p class="lead">Small amounts of our own coins on mainnet, run on our own boxes. Experimental software. Each step is marked chain (read from the chain) or log (from our run log).</p>
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo cards need JavaScript: they are drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
     </section>
 
     <section class="sec" id="tech" aria-labelledby="te-h">
-      <p class="k">The tech</p>
-      <h2 id="te-h">What it is made of</h2>
-      <p class="lead">Six parts. Each is one sentence; open Details for the numbers.</p>
+      <h2 id="te-h">The tech</h2>
       <div class="tech">
 
         <article class="card">
-          <h3>The curve</h3>
+          <h3>Curve</h3>
           <p class="big">BLS12-381</p>
           <p class="one">A pairing-friendly curve, the one Ethereum&rsquo;s validators sign with. The proofs and the lock live on it.</p>
           <details>
@@ -804,7 +733,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The proofs</h3>
+          <h3>Proofs</h3>
           <p class="big">SP1 + Groth16</p>
           <p class="one">One small Rust program per demo runs in the SP1 zkVM; its run is wrapped in a Groth16 proof.</p>
           <details>
@@ -822,7 +751,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The ceremony</h3>
+          <h3>Ceremony</h3>
           <p class="big">31 contributions</p>
           <p class="one">The proving keys come from a sealed two-phase setup; one honest contributor in each phase is enough.</p>
           <details>
@@ -841,7 +770,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The lock</h3>
+          <h3>Lock</h3>
           <p class="big">Praxis</p>
           <p class="one">Witness encryption: a Bitcoin secret key encrypted so that only an accepting proof brings it out.</p>
           <details>
@@ -855,7 +784,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The Bitcoin side</h3>
+          <h3>Bitcoin side</h3>
           <p class="big">Plain Taproot</p>
           <p class="one">One Taproot output with a timelocked refund leaf. On chain it looks like any other payment.</p>
           <details>
@@ -868,7 +797,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The light clients</h3>
+          <h3>Light clients</h3>
           <p class="big">Ethereum and Bitcoin</p>
           <p class="one">Two light clients inside the proof: Ethereum&rsquo;s sync committee for the balance demo, and Bitcoin&rsquo;s header chain for the other two.</p>
           <details>
@@ -885,8 +814,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </section>
 
     <section class="sec" id="lab" aria-labelledby="lab-h">
-      <p class="k">Research corner</p>
-      <h2 id="lab-h">The lab</h2>
+      <h2 id="lab-h">Lab</h2>
       <p class="lead">Everything runs in your browser. Nothing you paste is sent anywhere.</p>
       <div class="panel">
         <div class="tabs" role="tablist" aria-label="Lab tools" id="lab-tabs">
@@ -926,7 +854,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                 <tr><td data-l="Tool">DLC</td><td data-l="A coin opens when">an oracle signs an outcome</td><td data-l="What it needs or costs">A trusted oracle.</td></tr>
                 <tr><td data-l="Tool">BitVM, BitVM2</td><td data-l="A coin opens when">a computation, even a SNARK verifier, survives a challenge game</td><td data-l="What it needs or costs">Pre-signed transaction graphs; BitVM2 bridges add bonded operators and a committee of pre-signers; the cost lands on chain when someone disputes.</td></tr>
                 <tr><td data-l="Tool">Covenant proposals (CTV, APO, CAT+CSFS, TXHASH)</td><td data-l="A coin opens when">the spending transaction has the shape the coin demands</td><td data-l="What it needs or costs">New opcodes, so a soft fork. They constrain the spend; they do not read another coin or another chain.</td></tr>
-                <tr class="us"><td data-l="Tool">Taxis lock</td><td data-l="A coin opens when">a program accepts a proof of a fact on another chain or about another coin</td><td data-l="What it needs or costs">No oracle, signer set, bond or dispute game. New cryptography, a 31 GB lock file, about 180 GB of RAM to open, an early scheme, and one maker to trust.</td></tr>
+                <tr class="us"><td data-l="Tool">Taxis lock</td><td data-l="A coin opens when">a program accepts a proof of a fact on another chain or about another coin</td><td data-l="What it needs or costs">No oracle, signer set, bond or dispute game. What it asks for: a 31 GB lock file, about 180 GB of RAM to open, and one maker who writes the lock.</td></tr>
               </tbody>
             </table>
           </div>
@@ -947,7 +875,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </section>
 
     <section class="credits" aria-label="Credits">
-      <p><b>Taxis</b> is our name for these locks: a pun on Tacit and Praxis (<i>taxis</i> is also Greek for an arrangement). Built on the Praxis witness-encryption scheme of Tse, Vanjani and Vesely (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>) and Hair and Sahai&rsquo;s rank-gap template; proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
+      <p><b>Taxis</b> is our name for these locks, a pun on Tacit and Praxis. Built on the Praxis witness-encryption scheme of Tse, Vanjani and Vesely (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>) and Hair and Sahai&rsquo;s rank-gap template; proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
       <p>Every figure here is read from a chain or a run log, and each step says which. The demo data is one file: <a href="/taxis/demos.json">demos.json</a>.</p>
       <p data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></p>
     </section>
@@ -979,6 +907,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=db596370"></script>
+<script type="module" src="/taxis/app.js?cb=88ae263c"></script>
 </body>
 </html>

@@ -14,7 +14,33 @@
     "name": "the Starfish beta pool",
     "thresholdEth": "75",
     "refreshSeconds": 45,
-    "result": null
+    "result": {
+      "status": "done",
+      "statusText": "Opened",
+      "line": "Opened on 20 December; the coins are spent. This is the pool's balance now.",
+      "title": "What happened",
+      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. Nobody signed for it: no oracle, signer set or bridge.",
+      "steps": [
+        { "label": "Lock written", "note": "31 GB lock file, written on 19 December", "state": "done", "src": "log" },
+        { "label": "Bitcoin output funded", "note": "7,000 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682", "block": 980811 }, "at": "2026-12-19T15:06:45Z" },
+        { "label": "Ethereum condition met", "note": "the pool held 76.2438 ETH in a finalized state, over the threshold of 75", "state": "done", "src": "chain", "eth": { "address": "0x000000000000001a8f86d612db457d7c0252a282", "block": 26671834 }, "at": "2026-12-20T13:17:11Z" },
+        { "label": "Proof made", "note": "on a rented box; the Groth16 step itself 15.1 s", "state": "done", "src": "log", "dur": 991 },
+        { "label": "Lock opened", "note": "about 21 min after the proof; the key's public point equals the lock's", "state": "done", "src": "log", "dur": 1230.8 },
+        { "label": "Spent on Bitcoin", "note": "6,850 sats back to the funder; one 64-byte signature on the key path", "state": "done", "src": "chain", "btc": { "tx": "e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513", "block": 980938 }, "at": "2026-12-20T14:27:38Z" }
+      ],
+      "headline": "57 minutes from the start of the proof to the block holding the spend.",
+      "facts": [
+        { "k": "Pool", "v": "0x000000000000001a8f86d612db457d7c0252a282", "eth": "0x000000000000001a8f86d612db457d7c0252a282" },
+        { "k": "Rule", "v": "holds at least 75 ETH in a finalized state (chain id 1)" },
+        { "k": "Balance used", "v": "76.24385364 ETH at Ethereum block 26,671,834", "ethBlock": 26671834 },
+        { "k": "Lock output", "v": "bc1pfkxcx6m2kmhgtcpd8p6qlggs7zrfrwf30hty6uhj87d532hc85tq2vqhpf", "addr": "bc1pfkxcx6m2kmhgtcpd8p6qlggs7zrfrwf30hty6uhj87d532hc85tq2vqhpf" },
+        { "k": "Funding fee", "v": "170 sats (153 vB)" },
+        { "k": "Spend fee", "v": "150 sats (99 vB)" },
+        { "k": "Finalized state used", "v": "Ethereum block 26,671,834 (slot 15,912,384), three sync-committee handoffs after the pinned checkpoint" },
+        { "k": "Gate", "v": "the same balance gate as the Ethereum balance canary" },
+        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
+      ]
+    }
   },
   "demos": [
     {
@@ -153,6 +179,19 @@
           "sweep": { "text": "one transaction; confirmed in block 980,841 at 20:32 UTC", "src": "chain" }
         },
         "total": "31 minutes from the second confirmation to the block holding the spend"
+      },
+      {
+        "id": "eth75",
+        "label": "Ethereum balance (the 75 ETH lock)",
+        "stages": {
+          "statement": { "text": "the statement is fixed and hashed: the pool, the chain and 75 ETH" },
+          "lock": { "text": "a 31 GB lock file, written on 19 December", "src": "log" },
+          "event": { "text": "the pool holds 76.2438 ETH in a finalized state at block 26,671,834 (13:17 UTC on 20 December)", "src": "chain" },
+          "proof": { "sec": 991, "src": "log", "note": "the Groth16 step 15.1 s" },
+          "open": { "sec": 1230.8, "src": "log", "note": "encode the proof 8 min, decrypt 12.3 min (reading the file, 6 min, was done before the proof existed)" },
+          "sweep": { "text": "one transaction; confirmed in block 980,938 at 14:27 UTC", "src": "chain" }
+        },
+        "total": "57 minutes from the start of the proof to the block holding the spend"
       }
     ]
   }
