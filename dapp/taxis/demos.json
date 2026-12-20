@@ -7,7 +7,8 @@
     "btcBlock": "https://mempool.space/block/{id}",
     "btcAddress": "https://mempool.space/address/{id}",
     "ethAddress": "https://etherscan.io/address/{id}",
-    "ethBlock": "https://etherscan.io/block/{id}"
+    "ethBlock": "https://etherscan.io/block/{id}",
+    "gist": "https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76#{id}"
   },
   "tracker": {
     "chainId": 1,
@@ -54,7 +55,9 @@
         { "k": "Funding fee", "v": "170 sats (153 vB)" },
         { "k": "Spend fee", "v": "150 sats (99 vB)" },
         { "k": "Finalized state used", "v": "Ethereum block 26,671,834 (slot 15,912,384), three light-client updates after the pinned checkpoint" },
-        { "k": "Gate", "v": "the balance gate, as in the first run" }
+        { "k": "Gate", "v": "the balance gate, as in the first run" },
+        { "k": "Verify", "v": "the statement, proof, key and lock file are public, with the scripts that check them", "gist": "file-3-verify-md" },
+        { "k": "Open the lock", "v": "download the lock file and open it with the lock tool", "gist": "file-8-lock-tool-md" }
       ]
     },
     {
@@ -128,7 +131,8 @@
         { "k": "Checkpoint", "v": "Bitcoin block 980,802, bits 0x17021709; a buyer compares it with their own node" },
         { "k": "Window", "v": "headers accepted only inside the checkpoint's 2016-block epoch, which ends with block 981,791; the refund leaf opens after block 981,950" },
         { "k": "Statement", "v": "130 bytes, tag tacit-praxis-demo-vend-v1 (decode it in the lab below)" },
-        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
+        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" },
+        { "k": "Verify", "v": "the statement, proof, key and lock file are public, with the scripts that check them", "gist": "file-3-verify-md" }
       ]
     },
     {
@@ -165,7 +169,9 @@
         { "k": "Confirmations", "v": "2" },
         { "k": "Statement", "v": "167 bytes, tag tacit-praxis-demo-trip-v1 (decode it in the lab below)" },
         { "k": "Checked with", "v": "its tests and a run of the real program in the SP1 executor" },
-        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
+        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" },
+        { "k": "Verify", "v": "the statement, proof, key and lock file are public, with the scripts that check them", "gist": "file-3-verify-md" },
+        { "k": "Open the lock", "v": "download the lock file and open it with the lock tool", "gist": "file-8-lock-tool-md" }
       ]
     }
   ],

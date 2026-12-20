@@ -109,7 +109,8 @@ await check('the page as it stands: the title, a short top with three nodes, thr
   assert.equal(inARow(await heroAt(p.page, '#build ol.four > li')), true, 'the four steps of the build section sit in a row on a wide screen');
   assert.deepEqual(await p.page.locator('#build ul.gates').first().locator('li .gn').allInnerTexts(), ['Balance', 'Payment', 'Spent coin']);
   assert.equal(await p.page.locator('#build ul.gates li:visible').count(), 6, 'three gates on mainnet and three next');
-  assert.equal(await p.page.locator('#build [data-sources]:visible').count(), 0, 'the sources row stays out of sight until the sources are published');
+  assert.equal(await p.page.locator('#build [data-sources]:visible').count(), 4, 'the gates row and the lock tool row show, each with its link');
+  assert.deepEqual(await p.page.locator('#build [data-sources-link]').evaluateAll((as) => as.map((a) => a.getAttribute('href'))), ['https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76', 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76#file-8-lock-tool-md']);
   assert.equal(await p.page.locator('#build pre.gate-code').isVisible(), true);
   for (const href of ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']) assert.equal(await p.page.locator(`#demo-list ${href}`).count(), 1, `${href} is on the page for the build section to point at`);
   for (const id of Object.keys(PROOF)) {
@@ -227,12 +228,14 @@ await check('the lab: the vending statement is read and its digest matches; a ch
   await shot(p.page, 'lab'); clean(p); await p.ctx.close();
 });
 
-await check('the credits name the paper; the sources link stays hidden until a URL is set, and no link goes to a private gist', async () => {
+await check('the credits name the paper; the gist links show, open the public gist only and name its pages by anchor; nothing else goes to a gist', async () => {
   const p = await open({});
-  const shown = await p.page.evaluate(() => [...document.querySelectorAll('[data-sources],[data-sources-link]')].filter((e) => !e.hidden && e.offsetParent !== null).length);
-  assert.equal(shown, 0);
+  const GIST = 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76';
+  const shown = await p.page.evaluate(() => [...document.querySelectorAll('[data-sources-link]')].filter((e) => e.offsetParent !== null || e.closest('details') ).length);
+  assert.ok(shown >= 6, `gist links on the page: ${shown}`);
   const hrefs = await p.page.evaluate(() => [...document.querySelectorAll('a[href]')].map((a) => a.href));
-  assert.deepEqual(hrefs.filter((h) => /gist\.github/.test(h)), []);
+  const gists = hrefs.filter((h) => /gist\.github/.test(h));
+  assert.ok(gists.length >= 6); assert.ok(gists.every((h) => h === GIST || h.startsWith(`${GIST}#file-`)), 'every gist link is the public gist or one of its pages');
   assert.ok(hrefs.some((h) => h.startsWith('https://eprint.iacr.org/2026/2971')), 'the Praxis paper is credited and linked');
   assert.match(await p.plain('.credits'), /David Tse, Nikhil Vanjani and Psi Vesely/);
   await p.ctx.close();

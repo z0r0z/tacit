@@ -6,8 +6,8 @@ import { fmtEth } from '/taxis/tracker.js?cb=4af59123';
 import { STAGES, runView } from '/taxis/life.js?cb=2e86a5e6';
 import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9978c37e';
 
-// A link to the sources (the gate programs, the checker scripts and the rebuild script). Empty: nothing that names it is shown. Set it when they are published.
-export const SOURCES_URL = '';
+// The public gist of the runs: the gate sources, the checker scripts, the lock tool, and every run's statement, proof, key and lock file. Empty: nothing that names it is shown.
+export const SOURCES_URL = 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76';
 
 export function el(doc, tag, attrs = {}, ...kids) {
   const e = doc.createElement(tag);
@@ -22,6 +22,7 @@ const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime())
 
 const SHAPES = {
   btcTx: /^[0-9a-f]{64}$/, btcTxScan: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
+  gist: /^[a-z0-9_-]{1,80}$/,
 };
 // the explorer address of an id, or null when the template is not an https one or the id does not have the shape it should
 export function explorer(links, kind, id) {
@@ -59,7 +60,7 @@ const durText = (sec) => (sec < 60 ? `${Math.round(sec * 10) / 10} s` : sec < 60
 function factDd(doc, f, links) {
   const dd = el(doc, 'dd', {});
   const href = (f.eth && explorer(links, 'ethAddress', f.eth)) || (f.addr && explorer(links, 'btcAddress', f.addr)) || (f.btcTx && explorer(links, 'btcTx', f.btcTx))
-    || (f.ethBlock && explorer(links, 'ethBlock', f.ethBlock)) || (f.btcBlock && explorer(links, 'btcBlock', f.btcBlock));
+    || (f.ethBlock && explorer(links, 'ethBlock', f.ethBlock)) || (f.btcBlock && explorer(links, 'btcBlock', f.btcBlock)) || (f.gist && explorer(links, 'gist', f.gist));
   dd.append(href ? ext(doc, href, f.v) : f.v);
   return dd;
 }
@@ -413,7 +414,8 @@ export function mountCommands({ root, commands = COMMANDS, writeText = (t) => na
 export function showSources(doc, url = SOURCES_URL) {
   if (!/^https:\/\//.test(url)) return false;
   for (const e of doc.querySelectorAll('[data-sources]')) e.hidden = false;
-  for (const a of doc.querySelectorAll('[data-sources-link]')) a.setAttribute('href', url);
+  // a link may name a page of the gist (`data-sources-link="file-3-verify-md"`); a name of any other shape opens the gist itself
+  for (const a of doc.querySelectorAll('[data-sources-link]')) { const at = a.getAttribute('data-sources-link') || ''; a.setAttribute('href', /^[a-z0-9_-]{1,80}$/.test(at) ? `${url}#${at}` : url); }
   return true;
 }
 

@@ -28,6 +28,7 @@ const demo = (id) => DATA.demos.find((d) => d.id === id);
 const PENDING_RUNS = structuredClone(DATA.life.runs);
 PENDING_RUNS[2] = { id: 'tripwire', label: 'Tripwire (spent coin opens it)', pending: true, stages: {}, total: 'Timings appear here when the run finishes.' };
 const POOL = '0x000000000000001a8f86d612db457d7c0252a282';
+const GIST = 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76';
 // the 75 ETH lock's two Bitcoin transactions, both public now: the funding of the lock output and the spend that opened it
 const FUNDING = '4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682', SWEEP = 'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513';
 const txt = (e) => e.textContent.replace(/\s+/g, ' ').trim();
@@ -422,14 +423,42 @@ test('commands: twelve, each copies a single line, says Copied, and says what to
   for (const c of ui.COMMANDS.filter((c) => c.cmd.includes('.vin['))) assert.ok(!c.cmd.includes('scriptpubkey_address') && !c.out.includes('bc1'), 'a spend command does not print an address');
 });
 
-test('sources: nothing that names them shows until SOURCES_URL is set to an https address', () => {
-  assert.equal(ui.SOURCES_URL, '');
+test('sources: the links to the gist of the runs show once SOURCES_URL is an https address, and name a page of it only by a safe anchor', () => {
+  assert.equal(ui.SOURCES_URL, GIST);
   const d = doc(), els = [...d.querySelectorAll('[data-sources]')];
-  assert.ok(els.length >= 2 && els.every((e) => e.hidden));
-  assert.equal(ui.showSources(d), false); assert.equal(ui.showSources(d, 'http://example.org/s'), false); assert.equal(ui.showSources(d, 'javascript:alert(1)'), false);
+  assert.ok(els.length >= 6 && els.every((e) => e.hidden), 'the page ships them hidden');
+  assert.equal(ui.showSources(d, ''), false); assert.equal(ui.showSources(d, 'http://example.org/s'), false); assert.equal(ui.showSources(d, 'javascript:alert(1)'), false);
   assert.ok(els.every((e) => e.hidden));
   assert.equal(ui.showSources(d, 'https://example.org/sources'), true);
-  assert.ok(els.every((e) => !e.hidden)); assert.ok([...d.querySelectorAll('[data-sources-link]')].every((a) => a.getAttribute('href') === 'https://example.org/sources'));
+  assert.ok(els.every((e) => !e.hidden));
+  const links = [...d.querySelectorAll('[data-sources-link]')];
+  assert.ok(links.length >= 7);
+  for (const a of links) { const at = a.getAttribute('data-sources-link'); assert.equal(a.getAttribute('href'), at ? `https://example.org/sources#${at}` : 'https://example.org/sources'); }
+  assert.deepEqual([...new Set(links.map((a) => a.getAttribute('data-sources-link')).filter(Boolean))].sort(), ['file-3-verify-md', 'file-7-downloads-md', 'file-8-lock-tool-md']);
+  // a name that is not a plain anchor does not reach the address
+  const bad = d.createElement('a'); d.body.append(bad);
+  for (const at of ['a b', '../x', 'x?y=1', 'A', 'x'.repeat(81), 'javascript:alert(1)']) { bad.setAttribute('data-sources-link', at); ui.showSources(d, 'https://example.org/sources'); assert.equal(bad.getAttribute('href'), 'https://example.org/sources', at); }
+  // the default shows the gist itself
+  const e = doc(); assert.equal(ui.showSources(e), true);
+  assert.ok([...e.querySelectorAll('[data-sources-link]')].every((a) => a.getAttribute('href').startsWith(`${GIST}`)));
+});
+
+test('the cards link the gist: Verify on each run that has data there, Open the lock where its lock file is hosted, by a safe anchor', () => {
+  assert.equal(ui.explorer(DATA.links, 'gist', 'file-3-verify-md'), `${GIST}#file-3-verify-md`);
+  assert.equal(ui.explorer(DATA.links, 'gist', 'file-8-lock-tool-md'), `${GIST}#file-8-lock-tool-md`);
+  for (const bad of ['../x', 'a b', 'x?y=1', '', 'A', 'x'.repeat(81), '#x']) assert.equal(ui.explorer(DATA.links, 'gist', bad), null, JSON.stringify(bad));
+  const want = { 'eth-75': ['Verify', 'Open the lock'], vending: ['Verify'], tripwire: ['Verify', 'Open the lock'] };
+  for (const [id, labels] of Object.entries(want)) {
+    const c = ui.demoCard(doc(), demo(id), DATA.links).card;
+    const dts = [...c.querySelectorAll('dl.facts dt')], dds = [...c.querySelectorAll('dl.facts dd')];
+    const seen = dts.map((dt, i) => [txt(dt), dds[i].querySelector('a')?.href]).filter(([k]) => labels.includes(k));
+    assert.deepEqual(seen.map(([k]) => k), labels, `${id}: facts`);
+    for (const [k, href] of seen) { assert.equal(href, `${GIST}#${k === 'Verify' ? 'file-3-verify-md' : 'file-8-lock-tool-md'}`, `${id}: ${k}`); }
+    for (const a of c.querySelectorAll('dl.facts a[href^="https://gist."]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
+  }
+  // a fact that names an anchor of the wrong shape links nothing
+  const evil = ui.demoCard(doc(), { id: 'x', title: 'X', facts: [{ k: 'Verify', v: 'v', gist: '../../x' }] }, DATA.links).card;
+  assert.equal(evil.querySelectorAll('dl.facts a').length, 0);
 });
 
 test('build with Taxis: four steps, the gates that ran on mainnet each linking its demo, the entry point of a real gate, what a builder needs and what is next', () => {
@@ -457,7 +486,7 @@ test('build with Taxis: four steps, the gates that ran on mainnet each linking i
   // what a builder needs: five rows, each outside link opens in a new tab, and the sources row waits for SOURCES_URL
   const needs = b.querySelector('dl.needs');
   assert.deepEqual([...needs.querySelectorAll('dt')].filter((e) => !e.hidden).map(txt), ['Prover', 'Ethereum', 'Lock', 'Keys', 'Bitcoin']);
-  assert.ok([...needs.querySelectorAll('[data-sources]')].length === 2 && [...needs.querySelectorAll('[data-sources]')].every((e) => e.hidden), 'the sources row stays hidden');
+  assert.ok([...needs.querySelectorAll('[data-sources]')].length === 4 && [...needs.querySelectorAll('[data-sources]')].every((e) => e.hidden), 'the sources and lock tool rows wait for ui.showSources');
   assert.deepEqual([...needs.querySelectorAll('a[href^="https://"]')].map((a) => a.href), ['https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/tree/0.12.1', 'https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean',
     'https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki'], 'the places a builder is sent to, in order');
   for (const a of b.querySelectorAll('a[href^="https://"]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }

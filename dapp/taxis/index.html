@@ -22,8 +22,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=3083d17e">
-<link rel="modulepreload" href="/taxis/ui.js?cb=26a8091a">
+<link rel="modulepreload" href="/taxis/app.js?cb=4cc498a1">
+<link rel="modulepreload" href="/taxis/ui.js?cb=0cbc5b0e">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=4af59123">
 <link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
 <link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
@@ -787,6 +787,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <dt>Keys</dt><dd>The sealed BLS12-381 <a href="#ceremony">ceremony</a>, with a <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> that re-derives the keys</dd>
         <dt>Bitcoin</dt><dd>One Taproot output, opened by a key-path spend (<a href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki" target="_blank" rel="noopener noreferrer">BIP-341</a>)</dd>
         <dt data-sources hidden>Gates</dt><dd data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></dd>
+        <dt data-sources hidden>Lock tool</dt><dd data-sources hidden><a data-sources-link="file-8-lock-tool-md" href="#" target="_blank" rel="noopener noreferrer">Build it and open a lock</a></dd>
       </dl>
 
       <h3 class="gh">Coming</h3>
@@ -861,7 +862,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                 <dt>Phase 2</dt><dd>The chain for the wrap circuit, &ldquo;Tacit phase 2: Praxis lock keys&rdquo;: 31 contributions, each with a receipt signed by the coordinator, 15 Dec 23:28 UTC to 16 Dec 18:39 UTC.</dd>
                 <dt>Sealed</dt><dd>The end was mixed with a Bitcoin block and a drand round named before the close (announced 18:40 UTC). The close was signed at 19:01 UTC. Drand quicknet round 34,881,827 came at 19:20 UTC and Bitcoin block 980,451 (<span class="hex">000000000000000000004a1df58240e4930aa917d8476f58b83f078ab87ed1b5</span>) was mined at 20:04 UTC, so neither was known when the chain closed.</dd>
                 <dt>Files</dt><dd>closed head <code>phase2-31</code>, 1,562,102,779 bytes, sha256 <span class="hex">903a3a298ec6029681c769fc760f59f793541995f55cd6eba7269cc450be8fb8</span>; base <span class="hex">bcd6e839f326f9c6bc9e308f3020384c082a3bdd6853eb85877ed8c91b078632</span>; proving key sha256 <span class="hex">e1d73f59bfb73b37983f70e61993b5572ed6bc804a96588b0a48eb43269460e1</span>; verifying key (732 bytes) sha256 <span class="hex">bee8798789a88ad622117d9732f976b22cb4518ca2effcbbdc3a447648c0d850</span>.</dd>
-                <dt>Download</dt><dd>Every chain file is on IPFS: the <a href="https://ipfs.filebase.io/ipfs/QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2" target="_blank" rel="noopener noreferrer">phase 1</a> and <a href="https://ipfs.filebase.io/ipfs/QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9" target="_blank" rel="noopener noreferrer">phase 2</a> manifests list each file&rsquo;s size, sha256 and CID. The wrap circuit the tool reads as its R1CS, <a href="https://ipfs.filebase.io/ipfs/QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc" target="_blank" rel="noopener noreferrer"><code>groth16_circuit.bin</code></a>, is 1,545,308,789 bytes, sha256 <span class="hex">0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78</span>. The files run 1.5 to 9.7&nbsp;GB, and <code>curl -C - -O</code> resumes a cut download.</dd>
+                <dt>Download</dt><dd>Every chain file is on IPFS: the <a href="https://ipfs.filebase.io/ipfs/QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2" target="_blank" rel="noopener noreferrer">phase 1</a> and <a href="https://ipfs.filebase.io/ipfs/QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9" target="_blank" rel="noopener noreferrer">phase 2</a> manifests list each file&rsquo;s size, sha256 and CID. The wrap circuit the tool reads as its R1CS, <a href="https://ipfs.filebase.io/ipfs/QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc" target="_blank" rel="noopener noreferrer"><code>groth16_circuit.bin</code></a>, is 1,545,308,789 bytes, sha256 <span class="hex">0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78</span>. The files run 1.5 to 9.7&nbsp;GB, and <code>curl -C - -O</code> resumes a cut download.<span data-sources hidden> <a data-sources-link="file-7-downloads-md" href="#" target="_blank" rel="noopener noreferrer">The downloads page</a> lists the proving key, the verifying key, the circuit and the lock files with their sizes, hashes and CIDs.</span></dd>
                 <dt>Check it</dt><dd>Both transcripts are public: <a href="https://tacit-p2-wrap.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 2</a> (its <a href="https://tacit-p2-wrap.onrender.com/api/head" target="_blank" rel="noopener noreferrer">head</a> says closed, index 31) and <a href="https://tacit-p1-ceremony.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 1</a>. The <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> and its <a href="https://github.com/z0r0z/tacit/blob/main/ceremony-bls-phase2/verify-ceremony.sh" target="_blank" rel="noopener noreferrer">verify-ceremony.sh</a> re-derive the keys from both.</dd>
               </dl>
               <p>It holds if at least one contributor in each phase discarded their secret.</p>
@@ -969,7 +970,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <h3>Verify it yourself</h3>
           <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Each command shows what it returned.</p>
           <ol class="cmds" id="cmds"></ol>
-          <p class="mute" data-sources hidden>The gate sources, checker scripts and a rebuild script for the three guest programs are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published here</a>.</p>
+          <p class="mute" data-sources hidden>Every run's statement, proof, key and lock file, the gate sources, the checker scripts and the lock tool are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published in one gist</a>: <a data-sources-link="file-3-verify-md" href="#" target="_blank" rel="noopener noreferrer">the checks and their output</a>, <a data-sources-link="file-7-downloads-md" href="#" target="_blank" rel="noopener noreferrer">the downloads</a> and <a data-sources-link="file-8-lock-tool-md" href="#" target="_blank" rel="noopener noreferrer">the lock tool</a>.</p>
         </div>
       </div>
     </section>
@@ -1009,6 +1010,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=3083d17e"></script>
+<script type="module" src="/taxis/app.js?cb=4cc498a1"></script>
 </body>
 </html>
