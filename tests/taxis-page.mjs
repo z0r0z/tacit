@@ -62,7 +62,7 @@ const E18 = 10n ** 18n;
 const pool = (latest, finalized = latest) => ({ latest: String(latest), finalized: String(finalized) });
 
 // a page with the stand-in in place. Every request outside the page's own origin is recorded (there should be none: the stand-in answers for the route module).
-async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown = false, scheme = 'light', width = 1100, data = null, hash = '', wait = '#demo-list > article' } = {}) {
+async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown = false, scheme = 'light', width = 1100, data = null, hash = '', wait = '#demo-list > article', delay = 0, init = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
   const page = await ctx.newPage();
   const problems = [], outside = [], asked = [];
@@ -70,7 +70,12 @@ async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown 
   page.on('pageerror', (e) => problems.push(String(e)));
   page.on('request', (r) => { asked.push(r.url()); if (!r.url().startsWith(base) && !r.url().startsWith('data:')) outside.push(r.url()); });
   await page.route(/\/private-route\.js/, (r) => r.fulfill({ contentType: 'text/javascript', body: STUB_ROUTE }));
-  if (data) await page.route('**/taxis/demos.json', (r) => (data === 404 ? r.fulfill({ status: 404, body: 'no' }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })));
+  // `delay`: the data file arrives late, as it does on the live site, after the browser has followed a link in the address
+  if (data || delay) await page.route('**/taxis/demos.json', async (r) => {
+    if (delay) await new Promise((res) => setTimeout(res, delay));
+    return data === 404 ? r.fulfill({ status: 404, body: 'no' }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify(data || REAL) });
+  });
+  if (init) await page.addInitScript(init);
   await page.addInitScript(({ eth, ethDown }) => {
     const L = BigInt(eth.latest), F = BigInt(eth.finalized);
     window.__ethDown = ethDown;
@@ -197,6 +202,45 @@ await check('"The tech and the lab" is closed until asked for: its summary, the 
   await r.page.click('#demos .more a[data-tab-link="compare"]');
   assert.equal(await r.page.locator('#deep').evaluate((d) => d.open), true, 'the compare link opens it');
   assert.equal(await r.page.locator('#t-compare').getAttribute('aria-selected'), 'true'); assert.equal(await r.page.locator('#tab-compare table').isVisible(), true);
+  clean(r); await r.ctx.close();
+});
+
+await check('a link to a part of the page lands on it, though the demo list is drawn from data after the page has loaded and moves what is below it', async () => {
+  const lands = { '#demos': '#demos', '#build': '#build', '#demo-eth-75': '#demo-eth-75', '#demo-vending': '#demo-vending', '#demo-tripwire': '#demo-tripwire', '#verify': '#lab', '#compare': '#lab' };
+  for (const [hash, sel] of Object.entries(lands)) {
+    const p = await open({ hash, delay: 700 });
+    await p.page.waitForTimeout(900);   // the list is in, and the page has had time to land
+    const top = await p.page.locator(sel).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    assert.ok(top >= -2 && top <= 160, `${hash}: its top is ${top}px from the top of the window`);
+    clean(p); await p.ctx.close();
+  }
+  // a row behind "All steps": the fold opens and the row is whole, in the window
+  for (const [hash, card] of [['#demo-eth-75-verify', 'eth-75'], ['#demo-eth-75-open-the-lock', 'eth-75'], ['#demo-vending-verify', 'vending'], ['#demo-tripwire-open-the-lock', 'tripwire']]) {
+    const p = await open({ hash, delay: 700 }); await p.page.waitForTimeout(900);
+    assert.equal(await p.page.locator(`#demo-${card} details`).evaluate((d) => d.open), true, `${hash} opens "All steps"`);
+    const r = await p.page.locator(hash).evaluate((e) => { const b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), vh: innerHeight }; });
+    assert.ok(r.top >= 0 && r.bottom <= r.vh, `${hash} is in the window: ${JSON.stringify(r)}`);
+    clean(p); await p.ctx.close();
+  }
+  const v = await open({ hash: '#verify', delay: 700 }); await v.page.waitForTimeout(900);
+  assert.equal(await v.page.locator('#tab-verify').isVisible(), true); assert.equal(await v.page.locator('#t-verify').getAttribute('aria-selected'), 'true');
+  clean(v); await v.ctx.close();
+});
+
+await check('the tabs put their name in the address; a reader who has already scrolled is not pulled back when the list comes in', async () => {
+  const p = await open({});
+  await p.page.click('#deep > summary'); await p.page.click('#t-life');
+  assert.equal(await p.page.evaluate(() => location.hash), '#life'); await p.page.click('#t-verify'); assert.equal(await p.page.evaluate(() => location.hash), '#verify');
+  clean(p); await p.ctx.close();
+  const spy = () => { window.__scrolls = []; const o = Element.prototype.scrollIntoView; Element.prototype.scrollIntoView = function (...a) { window.__scrolls.push(this.id); return o.apply(this, a); }; };
+  const q = await open({ hash: '#build', delay: 1500, wait: '#build', init: spy });
+  assert.deepEqual(await q.page.evaluate(() => window.__scrolls), ['build'], 'it followed the link at the start');
+  await q.page.mouse.move(200, 300); await q.page.mouse.wheel(0, 200);
+  await q.page.waitForSelector('#demo-list > article', { state: 'attached', timeout: 15000 }); await q.page.waitForTimeout(400);
+  assert.deepEqual(await q.page.evaluate(() => window.__scrolls), ['build'], 'and did not do it again once the reader had moved');
+  clean(q); await q.ctx.close();
+  const r = await open({ hash: '#build', delay: 700, init: spy }); await r.page.waitForTimeout(900);
+  assert.deepEqual(await r.page.evaluate(() => window.__scrolls), ['build', 'build'], 'a reader who has not moved lands on it again when the list is in');
   clean(r); await r.ctx.close();
 });
 

@@ -259,7 +259,7 @@ test('demo rows: a node whose step has not happened is dimmed and links nothing,
   const empty = ui.renderDemos(d.getElementById('demo-list'), { demos: [] });
   assert.deepEqual(empty, {}); assert.match(txt(d.getElementById('demo-list')), /^No demos are listed yet\.$/);
   const noLinks = cardsOf({ ...DATA, links: undefined });
-  assert.equal(noLinks.cards[1].querySelectorAll('a').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
+  assert.equal(noLinks.cards[1].querySelectorAll('a:not(.self)').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
   assert.match(txt(noLinks.cards[1]), /915b3c59/);
 });
 
@@ -269,7 +269,7 @@ test('demo rows: what the data file says is text, never markup; a link is built 
   const h = ui.demoCard(d, { id: 'z', route: evil, title: evil, plain: evil, summary: evil, status: 'done', statusText: evil, date: evil, headline: evil, shows: evil, chains: ['btc', evil],
     flow: [{ chain: evil, label: evil, fig: evil, step: 0, badge: evil }], live: { label: evil, href: 'https://evil.example/', cta: evil },
     steps: [{ label: evil, note: evil, state: 'done', btc: { tx: evil, block: evil }, eth: { address: evil, block: evil } }], facts: [{ k: evil, v: evil, btcTx: evil }] }, DATA.links);
-  assert.equal(h.card.querySelector('img'), null); assert.equal(h.card.querySelectorAll('a').length, 0, 'no link from an id of the wrong shape, nor from a path off the site');
+  assert.equal(h.card.querySelector('img'), null); assert.equal(h.card.querySelectorAll('a:not(.self)').length, 0, 'no link from an id of the wrong shape, nor from a path off the site');
   assert.ok(txt(h.card).includes(evil));
   assert.equal(h.card.querySelectorAll('.badge').length, 0, 'an unknown badge is not drawn');
   assert.equal(ui.explorer(DATA.links, 'btcTx', '../../x'), null); assert.equal(ui.explorer(DATA.links, 'btcTx', 'ab'.repeat(32)), `https://mempool.space/tx/${'ab'.repeat(32)}`);
@@ -277,7 +277,7 @@ test('demo rows: what the data file says is text, never markup; a link is built 
   assert.equal(ui.explorer({ btcTx: 'http://x.org/{id}' }, 'btcTx', 'ab'.repeat(32)), null);
   assert.equal(ui.explorer({ btcTx: 'https://x.org/tx' }, 'btcTx', 'ab'.repeat(32)), null);
   assert.equal(ui.explorer(DATA.links, 'ethAddress', '0x12'), null); assert.equal(ui.explorer(DATA.links, 'ethBlock', '26664925'), 'https://etherscan.io/block/26664925');
-  for (const href of ['//evil.example/x', '/a b', '/x?y=1', 'javascript:alert(1)', '']) assert.equal(ui.demoCard(d, { id: 'q', title: 'Q', live: { label: 'L', href } }, DATA.links).card.querySelectorAll('a').length, 0, `the pool link is not made from ${JSON.stringify(href)}`);
+  for (const href of ['//evil.example/x', '/a b', '/x?y=1', 'javascript:alert(1)', '']) assert.equal(ui.demoCard(d, { id: 'q', title: 'Q', live: { label: 'L', href } }, DATA.links).card.querySelectorAll('a:not(.self)').length, 0, `the pool link is not made from ${JSON.stringify(href)}`);
 });
 
 test('the tech and the lab open when the address or a link points into them, and stay closed otherwise', () => {
@@ -288,6 +288,81 @@ test('the tech and the lab open when the address or a link points into them, and
   const x = at(''); x.d.querySelector('[data-tab-link="compare"]').click(); assert.equal(x.open(), true, 'the link under the demos opens it before the browser follows it');
   const y = at(''); assert.equal(y.m.open('#lab'), true); assert.equal(y.m.open('#demos'), false);
   assert.equal(ui.mountDeep({ getElementById: () => null, defaultView: null }), null, 'a page without the section is left alone');
+});
+
+// ---- addresses: every part of the page can be linked to ------------------------------------------------------------------------------------------------------
+
+const AT = 'https://tacit.finance/taxis/';
+const withUrl = (hash = '') => { const d = new JSDOM(PAGE, { url: AT + hash }).window.document; ui.renderDemos(d.getElementById('demo-list'), DATA); return d; };
+
+test('every part of the page has an address: the sections, the cards, "All steps" and each row behind it; the titles link themselves', () => {
+  const d = withUrl();
+  const ids = [...d.querySelectorAll('[id]')].map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length, 'no address is used twice');
+  assert.equal(d.querySelector('#dm-h a.self').getAttribute('href'), '#demos'); assert.equal(d.querySelector('#bd-h a.self').getAttribute('href'), '#build');
+  assert.equal(txt(d.getElementById('dm-h')), 'Mainnet demos'); assert.equal(txt(d.getElementById('bd-h')), 'Build with Taxis');
+  for (const x of DATA.demos.filter((y) => !y.fold)) {
+    const card = d.getElementById(`demo-${x.id}`), h = card.querySelector('h3');
+    assert.equal(h.querySelector('a.self').getAttribute('href'), `#demo-${x.id}`, `${x.id}: the title links its card`); assert.equal(txt(h), x.title);
+    assert.equal(card.querySelector('summary').id, `demo-${x.id}-steps`, `${x.id}: "All steps" has an address`);
+    const rows = [...card.querySelectorAll('dl.facts dt')];
+    assert.deepEqual(rows.map((r) => txt(r)), x.facts.map((f) => f.k), `${x.id}: every row is there`);
+    for (const r of rows) assert.ok(/^demo-[a-z0-9-]+$/.test(r.id) && r.id.startsWith(`demo-${x.id}-`), `${x.id}: ${r.id}`);
+  }
+  for (const id of ['demo-eth-75-verify', 'demo-eth-75-open-the-lock', 'demo-vending-verify', 'demo-tripwire-verify', 'demo-tripwire-open-the-lock']) {
+    const r = d.getElementById(id); assert.ok(r && r.localName === 'dt' && r.closest('details'), `${id} is a row behind "All steps"`);
+    assert.ok(r.nextElementSibling.querySelector(`a[href^="${GIST}#file-"]`), `${id} links the gist`);
+  }
+  // two rows of one name do not share an address, a name with nothing to make an address from still gets one, and a demo whose own name could not be an address has no link to itself
+  const q = ui.demoCard(d, { id: 'q', title: 'Q', facts: [{ k: 'Same', v: 'a' }, { k: 'Same', v: 'b' }, { k: '###', v: 'c' }] }, DATA.links).card;
+  assert.deepEqual([...q.querySelectorAll('dt')].map((r) => r.id), ['demo-q-same', 'demo-q-same-2', 'demo-q-row']);
+  const odd = ui.demoCard(d, { id: 'a b"<', title: 'Odd' }, DATA.links).card; assert.equal(odd.querySelectorAll('h3 a').length, 0); assert.equal(txt(odd.querySelector('h3')), 'Odd');
+});
+
+test('a link to a part of the page lands on it and shows it: a row opens "All steps", a tab opens the lab, and a reader who has moved is left alone', () => {
+  const calls = [];
+  const at = (hash, opts, shown = () => false) => {
+    const d = withUrl(hash), win = d.defaultView; ui.mountTabs(d.getElementById('lab-tabs').parentElement);
+    win.Element.prototype.scrollIntoView = function (o) { calls.push([this.id, o && o.block, o && o.behavior]); };
+    win.Element.prototype.getClientRects = function () { return shown(this) ? [{}] : []; };
+    return { d, hit: ui.landOn(d, opts) };
+  };
+  const steps = (d, id = 'eth-75') => d.getElementById(`demo-${id}`).querySelector('details').open;
+  let r = at('#demo-eth-75-verify');
+  assert.equal(r.hit.id, 'demo-eth-75-verify'); assert.equal(steps(r.d), true, 'the row is behind "All steps": it opens'); assert.equal(r.d.getElementById('deep').open, false);
+  assert.deepEqual(calls.splice(0), [['demo-eth-75-verify', 'center', 'instant']]);
+  r = at('#demo-eth-75'); assert.equal(r.hit.id, 'demo-eth-75'); assert.equal(steps(r.d), false, 'a card does not open its steps'); assert.deepEqual(calls.splice(0), [['demo-eth-75', 'start', 'instant']]);
+  r = at('#demo-vending-steps'); assert.equal(steps(r.d, 'vending'), true); assert.deepEqual(calls.splice(0), [['demo-vending-steps', 'start', 'instant']]);
+  r = at('#build'); assert.equal(r.hit.id, 'build'); assert.deepEqual(calls.splice(0), [['build', 'start', 'instant']]);
+  r = at('#verify'); assert.equal(r.hit.id, 'lab'); assert.equal(r.d.getElementById('deep').open, true, 'a tab opens the lab');
+  assert.equal(r.d.getElementById('t-verify').getAttribute('aria-selected'), 'true'); assert.equal(r.d.getElementById('tab-verify').hidden, false); assert.deepEqual(calls.splice(0), [['lab', 'start', 'instant']]);
+  for (const h of ['', '#', '#nothing-by-this-name', '#%E0%A4%A']) { r = at(h); assert.equal(r.hit, null, JSON.stringify(h)); assert.deepEqual(calls.splice(0), []); }
+  // a reader who has already scrolled is not pulled back
+  r = at('#demo-eth-75-verify', { moved: () => true }); assert.equal(r.hit, null); assert.equal(steps(r.d), false); assert.deepEqual(calls.splice(0), []);
+  // a link the browser has followed itself (its target was on screen) is not scrolled to again; one it could not reach (behind a fold) is, smoothly
+  r = at('#demo-eth-75', { force: false }, (e) => e.id === 'demo-eth-75'); assert.equal(r.hit.id, 'demo-eth-75'); assert.deepEqual(calls.splice(0), [], 'the browser got there itself');
+  r = at('#demo-eth-75-verify', { force: false }); assert.deepEqual(calls.splice(0), [['demo-eth-75-verify', 'center', 'smooth']]);
+  r = at('#verify', { force: false }, () => true); assert.deepEqual(calls.splice(0), [['lab', 'start', 'smooth']], 'a tab has no address of its own: always');
+});
+
+test('the address changing on the page lands on its target too', async () => {
+  const d = withUrl(), win = d.defaultView, calls = []; ui.mountTabs(d.getElementById('lab-tabs').parentElement);
+  win.Element.prototype.scrollIntoView = function (o) { calls.push([this.id, o && o.behavior]); };
+  const land = ui.mountLanding(d); assert.equal(land(), null, 'no address: nothing to land on');
+  win.location.hash = '#demo-tripwire-open-the-lock';
+  for (let i = 0; i < 100 && !calls.length; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls, [['demo-tripwire-open-the-lock', 'smooth']]); assert.equal(d.getElementById('demo-tripwire').querySelector('details').open, true);
+  assert.equal(ui.mountLanding({ defaultView: null })(), null, 'a page without a window is left alone');
+});
+
+test('the tabs put their name in the address, so the address always links to what is on screen', () => {
+  const w = new JSDOM(PAGE, { url: AT }).window, d = w.document, root = d.getElementById('lab-tabs').parentElement, tabs = ui.mountTabs(root);
+  d.getElementById('t-life').click(); assert.equal(w.location.hash, '#life');
+  d.getElementById('t-life').focus(); root.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); assert.equal(w.location.hash, '#compare');
+  tabs.select('verify'); assert.equal(w.location.hash, '#compare', 'a tab chosen by the page itself is not written');
+  const e = new JSDOM(PAGE, { url: AT }).window; e.history.replaceState = () => { throw new Error('no'); };
+  ui.mountTabs(e.document.getElementById('lab-tabs').parentElement); e.document.getElementById('t-compare').click();
+  assert.equal(e.document.getElementById('t-compare').getAttribute('aria-selected'), 'true', 'a page that cannot change its address still switches');
 });
 
 // ---- the step-through ----------------------------------------------------------------------------------------------------------------------------------------

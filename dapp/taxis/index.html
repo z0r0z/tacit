@@ -22,8 +22,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=4cc498a1">
-<link rel="modulepreload" href="/taxis/ui.js?cb=0cbc5b0e">
+<link rel="modulepreload" href="/taxis/app.js?cb=e83c6d4a">
+<link rel="modulepreload" href="/taxis/ui.js?cb=2a87d302">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=4af59123">
 <link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
 <link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
@@ -64,6 +64,8 @@ body {
 }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
+.self { text-decoration: none; }
+.self:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
 button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -723,7 +725,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </section>
 
     <section class="sec" id="demos" aria-labelledby="dm-h">
-      <h2 id="dm-h">Mainnet demos</h2>
+      <h2 id="dm-h"><a class="self" href="#demos">Mainnet demos</a></h2>
       <p class="lead">Small amounts of our own coins, on mainnet. Experimental software. Every link is the proof.<span data-sources hidden> <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Every file and check, in one place</a>.</span></p>
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
@@ -731,7 +733,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </section>
 
     <section class="sec" id="build" aria-labelledby="bd-h">
-      <h2 id="bd-h">Build with Taxis</h2>
+      <h2 id="bd-h"><a class="self" href="#build">Build with Taxis</a></h2>
       <p class="lead">A gate is a small Rust program that checks one fact a light client can prove. Sats locked to its statement open for a proof that it accepted.</p>
       <ol class="nodes flow four" aria-label="How to build a Taxis lock">
         <li>
@@ -1011,6 +1013,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=4cc498a1"></script>
+<script type="module" src="/taxis/app.js?cb=e83c6d4a"></script>
 </body>
 </html>
