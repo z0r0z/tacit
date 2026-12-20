@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=e825a8ff';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, NORMIES, WNS, GNS, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText, compactCards, cardsScan, validCardsScan, SCAN_API } from '/shop/cards.js?cb=6223144b';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=1bfc040c';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=21d160ab';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
-import { mountMarket } from '/shop/market.js?cb=f8db62a4';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=ecd94be7';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -28,9 +28,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const SUB = { addresses: null, cards: 'Buy and sell NFTs with TAC or ETH, one transaction, the card straight from the seller. Or pay privately from your shielded balance, and nobody can tie the purchase to it.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
-  // a vanity-address card is named by its address (read from the market once the picture is drawn): the shortened address, not the 77-digit token id
+  // a vanity-address card is named by its address (read from the market once the picture is drawn): the shortened address, not the 77-digit token id; a .wei or .gwei name by the
+  // name its tokenURI gives (the id is a 77-digit hash)
   const cardName = (collection, id) => {
-    const m = kindOf(collection, id) === 'vanity' ? art.get(keyOf(collection, id)) : null;
+    const m = ['vanity', 'wns', 'gns'].includes(kindOf(collection, id)) ? art.get(keyOf(collection, id)) : null;
     return m && m !== 'wait' && m.name ? m.name : cardNameBase(collection, id);
   };
   const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
@@ -688,8 +689,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // a fixed, known-good card from each collection, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned from the
   // shelf (which may have none of a kind for sale right now) and never fetched more than once
   const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n], milady: [MILADY, 1n], aeon: [AEON, 1n], face: [FACE, 1n] };
-  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, vanity: VANITY_MARKET };
+  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, vanity: VANITY_MARKET, normies: NORMIES, wns: WNS, gns: GNS };
+  // the newer collections' chips are a static 64 px picture of one real card (dapp/shop/chips/, about half a kilobyte each, rendered from the card's own on-chain art): nothing is asked of
+  // the server or the chain for a chip, the picture is in the page's own files and cached with them
+  const CHIP_STATIC = { normies: ['/shop/chips/normies.webp', 'Normie #1'], wns: ['/shop/chips/wns.webp', 'x.wei'], gns: ['/shop/chips/gns.webp', 'ai.gwei'] };
   const chipThumb = (kind) => {
+    const st = CHIP_STATIC[kind];
+    if (st) return `<span class="kcthumb"><img class="art" src="${st[0]}" width="20" height="20" alt="" title="${esc(st[1])}" loading="lazy" decoding="async"></span>`;
     const c = CHIP_CARD[kind];
     if (!c) return '';
     setTimeout(() => wantArt(c[0], c[1]), 2500);        // after the cards: a 22 px circle must not take a slot from a card's picture
@@ -924,7 +930,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const status = shut ? '<p class="cm-meta">Selling this collection here opens soon.</p>' : l ? `<div class="cprices">${l.listing.priceTac > 0n ? priceLine(l.listing.priceTac, false) : ''}${l.listing.priceEth > 0n ? priceLine(l.listing.priceEth, true) : ''}</div><p class="cm-meta">On sale · ${esc(untilText(l.listing.expiry))}</p>` : '<p class="cm-meta">In your wallet, not on sale.</p>';
     return `<div class="cm">${headHtml(m.collection, m.tokenId)}
         <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>
-          ${kindOf(m.collection, m.tokenId) === 'vanity' ? '' : `<button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`}</div>
+          ${['vanity', 'wns', 'gns'].includes(kindOf(m.collection, m.tokenId)) ? '' : `<button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`}</div>
         ${offersHtml(m.collection, m.tokenId, true)}
         ${aboutHtml(m.collection, m.tokenId)}
         ${historyHtml(m.collection, m.tokenId)}
@@ -1372,15 +1378,17 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       return cards.filter((c, i) => sameAddress(decodeAddress(out[i]), who));
     } catch { return null; }
   }
-  // A wallet's vanity tokens: Blockscout lists them by holder (public, no key), then each is checked against the market's own ownerOf. Only when the shop sells the collection.
-  async function vanityMine(who) {
-    if (C.open[lcAddr(VANITY_MARKET)] === false) return [];
+  // A wallet's tokens of the collections that are not scanned by id (vanity addresses, Normies, .wei and .gwei names): Blockscout lists them by holder (public, no key), then each is checked
+  // against the collection's own ownerOf. Only for a collection the shop sells; one that fails to answer leaves only its own cards out.
+  const vanityMine = async (who) => (await Promise.all(WIDE.map((col) => wideMine(who, col.address)))).flat();
+  async function wideMine(who, collection) {
+    if (C.open[lcAddr(collection)] === false) return [];
     try {
       const out = [];
       let next = '';
       for (let page = 0; page < 5; page++) {
-        const j = await (await fetch(`https://eth.blockscout.com/api/v2/tokens/${VANITY_MARKET}/instances?holder_address_hash=${who}${next}`, { signal: AbortSignal.timeout(10000) })).json();
-        for (const x of Array.isArray(j?.items) ? j.items : []) if (/^\d{1,78}$/.test(String(x.id))) out.push({ collection: VANITY_MARKET, tokenId: BigInt(x.id) });
+        const j = await (await fetch(`https://eth.blockscout.com/api/v2/tokens/${collection}/instances?holder_address_hash=${who}${next}`, { signal: AbortSignal.timeout(10000) })).json();
+        for (const x of Array.isArray(j?.items) ? j.items : []) if (/^\d{1,78}$/.test(String(x.id))) out.push({ collection, tokenId: BigInt(x.id) });
         const np = j?.next_page_params;
         if (!np) break;
         next = '&' + new URLSearchParams(Object.entries(np).map(([k, v]) => [k, String(v)])).toString();
