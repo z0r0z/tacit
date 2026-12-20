@@ -43,8 +43,9 @@ The properties (S1, B1 to B6, C1 to C13) are stated in `docs/V2-FV-BRIEF.md`.
   passed, 0 failed, 5 skipped), and on forge 1.10.1 (40 suites: 469 passed, 0 failed, 5 skipped). The 5 skipped are the five mainnet-fork suites (one test each), which skip themselves when
   no fork is given; they were not run. The five adversarial suites run inside `forge test` on 1.5.1 only (at forge's default invariant size), which
   is the difference in the counts.
-- **Not covered, not run:** `TacitV2Calls`, `TacitV2Lens`, `ZirenStreamGate`, `TacitSeatsV2`, `TacitV2Hasher`, `FixedTurns` and
-  `SP1VerifierPraxis` have no tool run beyond their unit suites and Slither. Kontrol, Certora, solc's SMTChecker, Aderyn, the Apalache
+- **Not covered, not run:** `TacitV2Calls`, `TacitV2Lens`, `ZirenStreamGate`, `TacitV2Hasher`, `FixedTurns` and
+  `SP1VerifierPraxis` have no tool run beyond their unit suites and Slither. `TacitSeatsV2` has no Halmos, fuzz or mutation harness either
+  (unit suites and Slither), but all 9 of its external state-changing functions have Lean models and theorems (`lean/CONTRACT.md`). Kontrol, Certora, solc's SMTChecker, Aderyn, the Apalache
   timing model and the differential suite were not run. S1 does not cover Poseidon2's own constraints or the FRI/STARK soundness. See
   "Not covered, not run".
 
@@ -477,7 +478,8 @@ None is a defect. The Low and Informational results were not triaged one by one.
 ## Not covered, not run
 
 - Contracts with no harness: `TacitV2Calls`, `TacitV2Lens`, `ZirenStreamGate`, `TacitSeatsV2`, `TacitV2Hasher`, `FixedTurns`, `SP1VerifierPraxis`:
-  unit suites (`forge test`) and Slither only. The generated Ziren verifier behind `ZirenBlockVerifier`'s pinned entry is outside these runs; its
+  unit suites (`forge test`) and Slither only; of these, `TacitSeatsV2` also has Lean models and theorems for all 9 of its external
+  state-changing functions (`lean/CONTRACT.md`). The generated Ziren verifier behind `ZirenBlockVerifier`'s pinned entry is outside these runs; its
   code hash is checked by `script/verify-pins.sh`.
 - Properties without a proof tool: C2, C5 (but for `force`'s escrow and size), C9, C10, C12 (but for `withdraw`) and C13 (but for the freeze
   rule, the lag and the set-aside) are fuzzed; B1, B4 and B6 are tested; none is called proven.
