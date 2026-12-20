@@ -1,4 +1,4 @@
-import { mountTracker, renderDemos, renderStrip, renderResult, mountDecoder, mountLife, mountTabs, mountCommands, showSources, el } from '/taxis/ui.js?cb=61f5298a';
+import { mountTracker, renderDemos, renderStrip, renderResult, mountDecoder, mountLife, mountTabs, mountCommands, showSources, el } from '/taxis/ui.js?cb=3aee435c';
 import { makeRpc, readPool, ethToWei } from '/taxis/tracker.js?cb=05c7521e';
 import { checkWatch } from '/taxis/btc-live.js?cb=2c31bae8';
 
@@ -61,7 +61,10 @@ function main() {
     const rule = { ...RULE, ...(data.tracker || {}) };
     const threshold = ethToWei(rule.thresholdEth) ?? ethToWei(RULE.thresholdEth);
     const tn = $('tk-name'); if (tn && rule.name) tn.textContent = rule.name;
-    const t = mountTracker({ root: $('tk'), threshold, thresholdText: rule.thresholdEth, every: Math.max(20, Math.min(300, Number(rule.refreshSeconds) || 45)), read: readEth(rule.address) });
+    // once the lock is spent the data file carries its result: the panel then reports where the pool stands now
+    const res = rule.result, spent = res?.status === 'done' && Array.isArray(res.steps) && res.steps.length > 0;
+    const opened = spent ? { text: res.statusText || 'Opened', line: res.line || 'The lock has opened.' } : null;
+    const t = mountTracker({ root: $('tk'), threshold, thresholdText: rule.thresholdEth, every: Math.max(20, Math.min(300, Number(rule.refreshSeconds) || 45)), read: readEth(rule.address), opened });
     t.start();
     if (data.error) {
       const why = el(document, 'p', { class: 'mute' }, 'The demo list could not be loaded just now. It is one file, ', el(document, 'a', { href: '/taxis/demos.json' }, 'demos.json'), '; reload to try again.');
