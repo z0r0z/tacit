@@ -1,5 +1,5 @@
 // The /taxis/ page on its own HTML and its real data file (dapp/taxis/demos.json), with no network:
-//   the page's order, its credit and a short head; the demo rows (four finished locks, three nodes each, a link to each proof) and the pool line of the 75 ETH lock (its balance
+//   the page's order, its credit and a short head; the demo rows (three finished locks and the first run inside the 75 ETH one, three nodes each, a link to each proof) and the pool line of the 75 ETH lock (its balance
 //   read from Ethereum, hidden until read, the last figure kept when a read fails); the tech and the lab in one closed section that opens when something points into it;
 //   the step-through, the tabs and the statement decoder; and the rules the page keeps: where it reads from, the words it never uses, and what must never be on it
 //   (the production lock's facts: a new long hex string, address or storage id fails here until someone says it is public).
@@ -42,7 +42,7 @@ test('the page: its title, the order of its parts, the credit to the paper, and 
   const d = doc();
   assert.equal(d.title, 'tacit taxis');
   assert.equal(d.querySelector('meta[property="og:title"]')?.content, 'tacit taxis');
-  const ids = ['demos', 'deep', 'tech', 'lab'], parts = ids.map((id) => d.getElementById(id));
+  const ids = ['demos', 'build', 'deep', 'tech', 'lab'], parts = ids.map((id) => d.getElementById(id));
   ids.forEach((id, i) => assert.ok(parts[i], `#${id} is on the page`));
   for (let i = 1; i < parts.length; i++) assert.ok(parts[i - 1].compareDocumentPosition(parts[i]) & 4, `#${ids[i - 1]} comes before #${ids[i]}`);
   assert.ok(d.querySelector('.hero')?.compareDocumentPosition(parts[0]) & 4, 'the hero comes first');
@@ -73,10 +73,10 @@ test('every id the page\u2019s scripts look up is on the page', () => {
 test('the tech section and the demos intro give the facts a reader needs, in plain engineering words, and none of the hedging the page used to carry', () => {
   const d = doc(), tech = txt(d.getElementById('tech')), lead = txt(d.querySelector('#demos .lead'));
   for (const w of ['sealed two-phase setup', 'Two light clients inside the proof', 'One maker ran that process', '31,440,932,032 bytes', 'about 180 GB of RAM', 'about 20 minutes after the proof',
-    'a proof is a bearer instrument', '11 to 22 minutes', '2016-block epoch', 'compare the checkpoint named in the statement with your own node', 'they hide nothing', 'Plain Taproot']) assert.ok(tech.includes(w), `the tech section says: ${w}`);
+    'a proof is a bearer instrument', 'Making a proof takes minutes on a 128-core machine', '2016-block epoch', 'compare the checkpoint named in the statement with your own node', 're-derived for BLS12-381', 'Each light-client update costs about 22 million cycles', 'Plain Taproot']) assert.ok(tech.includes(w), `the tech section says: ${w}`);
   assert.ok(lead.includes('Experimental software') && lead.includes('our own'), 'the demos intro names the status and whose coins these are');
   assert.ok(!d.getElementById('hood') && !/under the hood/i.test(OWN), 'the old section is gone and nothing points at it');
-  for (const w of ['does not show', 'smaller claim', 'no outside review', 'no independent review', 'not safe for real value', 'Not private', 'Not post-quantum', 'No security level', 'we cannot show', 'Read this before', 'are theirs', 'are ours', 'mistakes in', 'separate from it', 'on purpose', 'carrier around']) {
+  for (const w of ['does not show', 'smaller claim', 'no outside review', 'no independent review', 'not safe for real value', 'Not private', 'Not post-quantum', 'No security level', 'we cannot show', 'Read this before', 'are theirs', 'are ours', 'mistakes in', 'separate from it', 'on purpose', 'carrier around', 'opened itself', '11 to 22 minutes', 'hide nothing', 'handoff', 'buried under 2', '981,792', 'eth canary']) {
     assert.ok(!OWN.toLowerCase().includes(w.toLowerCase()) && !read('demos.json').toLowerCase().includes(w.toLowerCase()), `the page does not say: ${w}`);
   }
   assert.equal((OWN.match(/\bprivate\b/gi) || []).length, 0);
@@ -175,22 +175,22 @@ test('pool read: asks the latest and the finalized balance and block, falls back
 const cardsOf = (data = DATA) => { const d = doc(); const handles = ui.renderDemos(d.getElementById('demo-list'), data); return { d, handles, cards: [...d.querySelectorAll('#demo-list > article')] }; };
 const hrefs = (e) => [...e.querySelectorAll('a')].map((a) => a.getAttribute('href'));
 
-test('demo rows: four, in order, from the data file; each has its route, a plain sentence, three nodes and a status with its day, and says little before "All steps"', () => {
+test('demo rows: three, in order, from the data file, with the first run as a line inside the first; each has its route, a plain sentence, three nodes and a status with its day, and says little before "All steps"', () => {
   const { cards, handles } = cardsOf();
-  assert.deepEqual(cards.map((c) => c.id), ['demo-eth-75', 'demo-eth-canary', 'demo-vending', 'demo-tripwire']);
-  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'done', 'done']);
-  assert.deepEqual(cards.map((c) => txt(c.querySelector('h3'))), ['The 75 ETH lock', 'Ethereum balance lock', 'Vending lock', 'Tripwire lock']);
-  assert.deepEqual(cards.map((c) => txt(c.querySelector('.chip'))), ['Done \u00b7 20 Dec', 'Done \u00b7 19 Dec', 'Done \u00b7 19 Dec', 'Done \u00b7 19 Dec']);
-  assert.deepEqual(cards.map((c) => txt(c.querySelector('.plain'))), DATA.demos.map((d) => d.plain));
-  assert.deepEqual(cards.map((c) => txt(c.querySelector('.route'))), ['Ethereum to Bitcoin', 'Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin']);
+  assert.deepEqual(cards.map((c) => c.id), ['demo-eth-75', 'demo-vending', 'demo-tripwire']);
+  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'done']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('h3'))), ['The 75 ETH lock', 'Vending lock', 'Tripwire lock']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.chip'))), ['Done \u00b7 20 Dec', 'Done \u00b7 19 Dec', 'Done \u00b7 19 Dec']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.plain'))), DATA.demos.filter((d) => !d.fold).map((d) => d.plain));
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.route'))), ['Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin']);
   for (const c of cards) assert.equal(c.querySelectorAll('.rail > li').length, 3, c.id);
-  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.route use')].map((u) => u.getAttribute('href'))), [['#tk-eth', '#tk-btc'], ['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
+  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.route use')].map((u) => u.getAttribute('href'))), [['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
   assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li')].map((li) => li.querySelector('.ic use').getAttribute('href'))),
-    [['#tk-btc', '#tk-eth', '#tk-btc'], ['#tk-btc', '#tk-eth', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc']], 'each node wears the logo of the chain it happened on');
+    [['#tk-btc', '#tk-eth', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc']], 'each node wears the logo of the chain it happened on');
   assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li .badge use')].map((u) => u.getAttribute('href'))), cards.map(() => ['#i-lock', '#i-unlock']), 'the coin that is locked and the coin that moves');
-  assert.deepEqual(Object.keys(handles), ['eth-75', 'eth-canary', 'vending', 'tripwire']);
-  assert.ok(handles['eth-75'].pool && !handles['eth-canary'].pool && !handles.vending.pool && !handles.tripwire.pool, 'only the 75 ETH lock has a pool line');
-  for (const c of cards) { const clone = c.cloneNode(true); clone.querySelector('details').remove(); assert.ok(txt(clone).length < 320, `${c.id}: a row says little before "All steps" (${txt(clone).length} characters)`); assert.ok(c.querySelector('details').open === false); }
+  assert.deepEqual(Object.keys(handles), ['eth-75', 'vending', 'tripwire']);
+  assert.ok(handles['eth-75'].pool && !handles.vending.pool && !handles.tripwire.pool, 'only the 75 ETH lock has a pool line');
+  for (const c of cards) { const clone = c.cloneNode(true); clone.querySelector('details').remove(); assert.ok(txt(clone).length < (c.querySelector('p.first') ? 560 : 320), `${c.id}: a row says little before "All steps" (${txt(clone).length} characters)`); assert.ok(c.querySelector('details').open === false); }
 });
 
 test('demo rows: each node links its proof, the Bitcoin transaction or the Ethereum block, and every link out opens safely', () => {
@@ -198,11 +198,11 @@ test('demo rows: each node links its proof, the Bitcoin transaction or the Ether
   const proofs = (c) => [...c.querySelectorAll('.rail .pf a')].map((a) => a.getAttribute('href'));
   const tx = (id) => `https://mempool.space/tx/${id}`;
   assert.deepEqual(proofs(cards[0]), [tx(FUNDING), 'https://etherscan.io/block/26671834', tx(SWEEP)]);
-  assert.deepEqual(proofs(cards[1]), [tx('b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f'), 'https://etherscan.io/block/26664910', tx('b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea')]);
-  assert.deepEqual(proofs(cards[2]), [tx('915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664'), tx('d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899'), tx('97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175')]);
-  assert.deepEqual(proofs(cards[3]), [tx('ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef'), tx('892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4'), tx('90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7')]);
+  assert.deepEqual([...cards[0].querySelectorAll('p.first a')].map((a) => a.getAttribute('href')), [tx('b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f'), 'https://etherscan.io/block/26664910', tx('b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea')]);
+  assert.deepEqual(proofs(cards[1]), [tx('915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664'), tx('d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899'), tx('97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175')]);
+  assert.deepEqual(proofs(cards[2]), [tx('ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef'), tx('892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4'), tx('90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7')]);
   assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li .fig')].map((e) => txt(e))),
-    [['7,000 sats', '76.24 ETH', '6,850 sats'], ['700 sats', '0.003453 ETH', '550 sats'], ['1,000 sats', '600 sats', '850 sats'], ['1,000 sats', '738 sats', '850 sats']]);
+    [['7,000 sats', '76.24 ETH', '6,850 sats'], ['1,000 sats', '600 sats', '850 sats'], ['1,000 sats', '738 sats', '850 sats']]);
   for (const c of cards) for (const a of c.querySelectorAll('a[href^="https://"]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
 });
 
@@ -213,16 +213,31 @@ test('demo rows: "All steps" holds the sentence, the six steps with their blocks
   assert.equal(c.querySelectorAll('ol.steps li.s.done').length, 6);
   assert.match(txt(c.querySelector('.sum')), /^On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH/);
   const links = [...det.querySelectorAll('a')].map((a) => a.href);
-  for (const [t, block] of [[FUNDING, 980811], [SWEEP, 980938]]) { assert.ok(links.includes(`https://mempool.space/tx/${t}`), `tx ${t.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); }
+  for (const [t, block] of [[FUNDING, 980811], [SWEEP, 980938]]) { assert.ok(links.includes(`https://mempool.space/tx/${t}`), `tx ${t.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); assert.ok(links.includes(`https://tacitscan.io/tx/${t}`), `tacitscan ${t.slice(0, 8)}`); }
   assert.ok(links.includes('https://etherscan.io/block/26671834'), 'the Ethereum block the balance was read at');
   assert.ok(links.includes(`https://etherscan.io/address/${POOL}`), 'the pool');
-  assert.match(txt(c.querySelector('.headline')), /^57 minutes from the start of the proof to the block holding the spend\.$/);
+  assert.equal(txt(c.querySelector('.headline')), 'Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.');
   const refs = [...c.querySelectorAll('.refs')].map((r) => txt(r)).join(' | ');
   for (const t of ['19 Dec 15:06 UTC', '20 Dec 13:17 UTC', '20 Dec 14:27 UTC']) assert.ok(refs.includes(t), `a step shows ${t}`);
   const facts = txt(c.querySelector('dl.facts'));
   for (const w of ['76.24385364 ETH', '26,671,834', 'Lock output', 'Funding fee', 'Spend fee']) assert.ok(facts.includes(w), `the facts say ${w}`);
   assert.ok([...c.querySelectorAll('dl.facts a')].map((a) => a.href).includes('https://mempool.space/address/bc1pfkxcx6m2kmhgtcpd8p6qlggs7zrfrwf30hty6uhj87d532hc85tq2vqhpf'), 'the lock output links to its address');
   assert.ok(!c.querySelector('script, img, iframe'), 'text only');
+});
+
+test('demo rows: the first run is one line inside the 75 ETH card, with its id and a link to each proof; a demo whose parent is not on the page is a card of its own', () => {
+  const { cards, d } = cardsOf();
+  const line = cards[0].querySelector('p.first');
+  assert.ok(line, 'the 75 ETH card has the line'); assert.equal(line.id, 'demo-eth-canary'); assert.equal(d.querySelectorAll('#demo-eth-canary').length, 1);
+  assert.ok(cards[0].querySelector('details').compareDocumentPosition(line) & 2, 'it is shown before "All steps", not inside it');
+  assert.match(txt(line), /^First run\. On a fresh Ethereum address that held 0 ETH, the statement .this address holds at least 0\.001 ETH. was fixed\. Then 0\.003453 ETH arrived, and a proof of that balance opened a 700-sat lock on Bitcoin\./);
+  assert.deepEqual([...line.querySelectorAll('.pf a')].map(txt), ['Lock funded \u2197', 'Ethereum block \u2197', 'Spent \u2197']);
+  for (const a of line.querySelectorAll('a')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
+  assert.ok(!line.querySelector('script, img, iframe'), 'text only');
+  const orphan = { ...DATA, demos: DATA.demos.filter((x) => x.id !== 'eth-75') };
+  assert.deepEqual(cardsOf(orphan).cards.map((c) => c.id), ['demo-eth-canary', 'demo-vending', 'demo-tripwire'], 'without its parent it is drawn on its own');
+  const self = { ...DATA, demos: DATA.demos.map((x) => (x.id === 'eth-canary' ? { ...x, fold: 'eth-canary' } : x)) };
+  assert.equal(cardsOf(self).cards.length, 4, 'a demo cannot sit inside itself');
 });
 
 test('demo rows: a node whose step has not happened is dimmed and links nothing, an active one is shown plainly; an unknown status is "planned"; a list with nothing says so', () => {
@@ -237,14 +252,14 @@ test('demo rows: a node whose step has not happened is dimmed and links nothing,
   assert.equal(lis[2].querySelector('.lbl .sr').textContent, 'Not yet: '); assert.equal(lis[0].querySelector('.lbl .sr'), null);
   assert.equal(txt(h.card.querySelector('.chip')), 'running \u00b7 21 Dec'); assert.ok(h.card.querySelector('.chip.live'), 'a demo under way has the live mark');
   assert.equal(h.card.querySelectorAll('.route use').length, 1, 'two Bitcoin ends are one logo');
-  assert.equal(h.card.querySelectorAll('ol.steps > li').length, 3); assert.deepEqual([...h.card.querySelectorAll('ol.steps > li')].map((li) => li.querySelectorAll('a').length), [2, 1, 0], 'the ledger links the block and the tx of a done step, the tx of an active one, and nothing for the pending step');
+  assert.equal(h.card.querySelectorAll('ol.steps > li').length, 3); assert.deepEqual([...h.card.querySelectorAll('ol.steps > li')].map((li) => li.querySelectorAll('a').length), [3, 2, 0], 'the ledger links the block, the tx and its tacitscan page for a done step, the tx and its page for an active one, and nothing for the pending step');
   const bare = ui.demoCard(d, { id: 'y', route: '', title: 'B', status: 'weird' }, DATA.links);
   assert.equal(bare.card.dataset.status, 'planned'); assert.equal(bare.card.querySelector('.rail'), null); assert.equal(bare.pool, null); assert.ok(bare.card.querySelector('summary'));
   const empty = ui.renderDemos(d.getElementById('demo-list'), { demos: [] });
   assert.deepEqual(empty, {}); assert.match(txt(d.getElementById('demo-list')), /^No demos are listed yet\.$/);
   const noLinks = cardsOf({ ...DATA, links: undefined });
-  assert.equal(noLinks.cards[2].querySelectorAll('a').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
-  assert.match(txt(noLinks.cards[2]), /915b3c59/);
+  assert.equal(noLinks.cards[1].querySelectorAll('a').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
+  assert.match(txt(noLinks.cards[1]), /915b3c59/);
 });
 
 test('demo rows: what the data file says is text, never markup; a link is built only from an id of the right shape; the pool link only from a path on the site', () => {
@@ -394,12 +409,12 @@ test('decoder: a public input pasted later is compared at once, without decoding
   await until(() => x.d.querySelector('#dec-res .res.bad'));
 });
 
-test('commands: nine, each copies a single line, says Copied, and says what to do when the browser refuses', async () => {
+test('commands: twelve, each copies a single line, says Copied, and says what to do when the browser refuses', async () => {
   const d = doc(), copied = [];
   ui.mountCommands({ root: d.getElementById('cmds'), writeText: async (t) => { copied.push(t); } });
   const items = [...d.querySelectorAll('#cmds > li')];
-  assert.equal(items.length, ui.COMMANDS.length); assert.equal(items.length, 9);
-  const b = items[0].querySelector('button.copy'); b.click(); await until(() => b.textContent === 'Copied');
+  assert.equal(items.length, ui.COMMANDS.length); assert.equal(items.length, 12);
+  const b = items[1].querySelector('button.copy'); b.click(); await until(() => b.textContent === 'Copied');
   assert.equal(copied.length, 1); assert.ok(copied[0].startsWith('curl -s https://mempool.space/api/tx/')); assert.ok(!copied[0].includes('\n') && !copied[0].includes('\\'));
   const d2 = doc(); ui.mountCommands({ root: d2.getElementById('cmds'), writeText: async () => { throw new Error('denied'); } });
   const b2 = d2.querySelector('#cmds button.copy'); b2.click(); await until(() => b2.textContent === 'Select and copy');
@@ -417,12 +432,48 @@ test('sources: nothing that names them shows until SOURCES_URL is set to an http
   assert.ok(els.every((e) => !e.hidden)); assert.ok([...d.querySelectorAll('[data-sources-link]')].every((a) => a.getAttribute('href') === 'https://example.org/sources'));
 });
 
+test('build with Taxis: four steps, the gates that ran on mainnet each linking its demo, the entry point of a real gate, what a builder needs and what is next', () => {
+  const d = doc(), b = d.getElementById('build'), deep = d.getElementById('deep');
+  assert.ok(b, 'the section is on the page'); assert.equal(b.getAttribute('aria-labelledby'), 'bd-h'); assert.equal(txt(d.getElementById('bd-h')), 'Build with Taxis');
+  assert.ok(d.getElementById('demos').compareDocumentPosition(b) & 4, 'it follows the demos'); assert.ok(b.compareDocumentPosition(deep) & 4, 'and comes before the tech');
+  assert.equal(deep.contains(b), false, 'it is not folded away');
+  assert.deepEqual([...d.querySelectorAll('.hero a[href="#build"]')].map((a) => txt(a)), ['Build your own'], 'the top points at it');
+  const steps = b.querySelector('ol.four');
+  assert.deepEqual([...steps.querySelectorAll('.lbl')].map(txt), ['Write a gate', 'Name a statement', 'Lock the sats', 'Open with a proof']);
+  assert.deepEqual([...steps.querySelectorAll('use')].map((u) => u.getAttribute('href')), ['#i-code', '#tk-eth', '#tk-btc', '#tk-btc', '#i-lock', '#tk-btc', '#i-unlock']);
+  // the gates that ran on mainnet: one row each, and between them a link to every demo card, by the id the data file gives it
+  const [onMainnet, next] = b.querySelectorAll('ul.gates');
+  assert.deepEqual([...onMainnet.querySelectorAll('.gn')].map(txt), ['Balance', 'Payment', 'Spent coin']);
+  const linked = [...onMainnet.querySelectorAll('.pf a')].map((a) => a.getAttribute('href'));
+  assert.deepEqual(linked, ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']);
+  for (const x of DATA.demos) assert.ok(linked.includes(`#demo-${x.id}`), `${x.id} is reachable from its gate`);
+  for (const h of linked) assert.ok(DATA.demos.some((x) => `#demo-${x.id}` === h), `${h} names a demo in the data file`);
+  assert.deepEqual([...next.querySelectorAll('.gn')].map(txt), ['Storage gate', 'txBTC', 'Tacit V2']);
+  assert.deepEqual([...next.querySelectorAll('.pf')].map(txt), ['Next', 'In development', 'Deployment pending']);
+  // the entry point shown is the whole `main` of a gate: read the input, run the checks, commit exactly the statement
+  const code = b.querySelector('pre.gate-code').textContent;
+  assert.equal(code.split('\n').length, 5); assert.match(code, /^pub fn main\(\) \{\n[\s\S]*\n\}$/);
+  assert.match(code, /io::read_vec\(\)/); assert.match(code, /io::commit_slice\(&s\)/);
+  // what a builder needs: five rows, each outside link opens in a new tab, and the sources row waits for SOURCES_URL
+  const needs = b.querySelector('dl.needs');
+  assert.deepEqual([...needs.querySelectorAll('dt')].filter((e) => !e.hidden).map(txt), ['Prover', 'Ethereum', 'Lock', 'Keys', 'Bitcoin']);
+  assert.ok([...needs.querySelectorAll('[data-sources]')].length === 2 && [...needs.querySelectorAll('[data-sources]')].every((e) => e.hidden), 'the sources row stays hidden');
+  assert.deepEqual([...needs.querySelectorAll('a[href^="https://"]')].map((a) => a.href), ['https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/tree/0.12.1', 'https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean',
+    'https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki'], 'the places a builder is sent to, in order');
+  for (const a of b.querySelectorAll('a[href^="https://"]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
+  // the ceremony link lands on the Ceremony card inside the tech, which opens for it; the decode link selects its lab tab
+  assert.ok(needs.querySelector('a[href="#ceremony"]')); assert.ok(deep.contains(d.getElementById('ceremony')));
+  assert.equal(ui.mountDeep(d, { hash: () => '' }).open('#ceremony'), true); assert.equal(deep.open, true);
+  assert.equal(b.querySelector('a[data-tab-link="decode"]')?.getAttribute('href'), '#lab');
+  assert.ok(txt(b).length < 1800, `the section stays short (${txt(b).length} characters)`);
+});
+
 // ---- the data file ---------------------------------------------------------------------------------------------------------------------------------------------
 
 const HEX64 = /^[0-9a-f]{64}$/;
 test('data file: the account the pool line reads, unique demos, valid steps and flows, and ids that have the shape of ids', () => {
   assert.equal(DATA.version, 1);
-  for (const k of ['btcTx', 'btcBlock', 'btcAddress', 'ethAddress', 'ethBlock']) assert.match(DATA.links[k], /^https:\/\/[^/]+\/.*\{id\}$/, k);
+  for (const k of ['btcTx', 'btcTxScan', 'btcBlock', 'btcAddress', 'ethAddress', 'ethBlock']) assert.match(DATA.links[k], /^https:\/\/[^/]+\/.*\{id\}$/, k);
   const t = DATA.tracker;
   assert.deepEqual(Object.keys(t).sort(), ['address', 'chainId', 'refreshSeconds'], 'the rule of the 75 ETH lock is in its demo; this entry only says which account the pool line reads');
   assert.equal(t.chainId, 1); assert.equal(t.address, POOL); assert.ok(t.refreshSeconds >= 30 && t.refreshSeconds <= 60, 'refreshes about every 30 to 60 s');
@@ -458,12 +509,24 @@ test('data file: the 75 ETH lock carries the txids, blocks and times read from t
   const eth = r.steps.find((s) => s.eth);
   assert.equal(eth.eth.block, 26671834); assert.equal(eth.eth.address, POOL); assert.equal(eth.at, '2026-12-20T13:17:11Z');
   assert.deepEqual(r.flow.map((n) => [n.chain, n.label, n.fig, n.step]), [['btc', 'Locked', '7,000 sats', 1], ['eth', 'Pool reached 75 ETH', '76.24 ETH', 2], ['btc', 'Unlocked', '6,850 sats', 5]]);
-  // the proof began at 13:30:29 UTC and the block holding the spend came at 14:27:38 UTC
-  assert.equal(Math.round((Date.parse('2026-12-20T14:27:38Z') - Date.parse('2026-12-20T13:30:29Z')) / 60000), 57); assert.match(r.headline, /^57 minutes /);
+  // this lock's run is told by what it did, not by how long it took: no step carries a duration, and no text does
+  assert.equal(r.headline, 'Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.');
   assert.deepEqual(DATA.life.runs.map((x) => x.id), ['canary', 'vending', 'tripwire', 'eth75']);
-  assert.equal(DATA.life.runs[3].total, '57 minutes from the start of the proof to the block holding the spend');
-  assert.equal(DATA.life.runs[3].stages.proof.sec, 991); assert.equal(DATA.life.runs[3].stages.open.sec, 1230.8);
+  assert.equal(DATA.life.runs[3].total, 'Spent in Bitcoin block 980,938');
+  assert.ok(r.steps.every((s) => !('dur' in s)) && Object.values(DATA.life.runs[3].stages).every((x) => !('sec' in x)), 'no durations for the 75 ETH lock');
+  assert.ok(!/\bmin(ute)?s?\b|\bhours?\b|\d(\.\d+)? s\b/i.test(JSON.stringify([r, DATA.life.runs[3]])), 'no timings in its words either');
   for (const f of r.facts) assert.ok(f.k && f.v, 'every fact has a name and a value');
+});
+
+test('data file: the first run names its parent, and its steps are in the order they happened', () => {
+  const f = demo('eth-canary');
+  assert.equal(f.fold, 'eth-75'); assert.ok(DATA.demos.some((d) => d.id === f.fold), 'its parent is a demo in the file');
+  assert.deepEqual(DATA.demos.filter((d) => d.fold).map((d) => d.id), ['eth-canary'], 'only the first run sits inside another card');
+  assert.deepEqual(f.steps.map((s) => s.label), ['Lock written', 'Ethereum condition met', 'Bitcoin output funded', 'Proof made', 'Lock opened', 'Spent on Bitcoin']);
+  const when = f.steps.map((s) => s.at).filter(Boolean).map((t) => Date.parse(t));
+  assert.deepEqual(when, [...when].sort((a, b) => a - b), 'the dated steps run forward in time');
+  assert.match(f.summary, /held 0 ETH/); assert.match(f.summary, /0\.003453 ETH arrived/);
+  assert.deepEqual(f.flow.map((n) => f.steps[n.step].label), ['Bitcoin output funded', 'Ethereum condition met', 'Spent on Bitcoin'], 'each node points at the step it names');
 });
 
 test('data file: the finished demos carry the txids and blocks read from the chain', () => {
@@ -505,6 +568,7 @@ const PUBLIC_HEX = new Set([
   '000000000000000000004a1df58240e4930aa917d8476f58b83f078ab87ed1b5',
   '000000000000001a8f86d612db457d7c0252a282',
   '00d53c9814f755005ece54bfd66aa4fc72d5205b0c07a45ec4c037d285ae73aa',
+  '0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78',
   '00d5bca5ddc08db4657e43161753c12ea6053dde4fe599cf41cc9f5e0d4fa292',
   '00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7',
   '10fceddd456c68528087c3bee90f775e72e91b4af293621cc9f8cca66b12195d',
@@ -543,6 +607,8 @@ const PUBLIC_ADDRESSES = new Set([
   'bc1qw6llxtrzlp0y5uthc7529lsns5erv5jn34e2vk',
 ]);
 
+// the ceremony's two chain manifests and its circuit file: the only storage ids the page may name
+const PUBLIC_CIDS = new Set(['QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2', 'QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9', 'QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc']);
 test('nothing of the production lock is on the page: every long hex string, Bitcoin address and storage id is one of the public demos\u2019', () => {
   const DECIMAL = new Set(dec.EXAMPLES.map((e) => e.input));
   for (const [name, raw] of Object.entries({ 'the page': OWN, 'demos.json': read('demos.json'), ...Object.fromEntries(JS_FILES.map((f) => [f, read(f)])) })) {
@@ -554,7 +620,8 @@ test('nothing of the production lock is on the page: every long hex string, Bitc
       else assert.ok(h.length % 2 === 0 && h.length >= 200 && PUBLIC_STATEMENTS.has(sha256(Buffer.from(h, 'hex'))), `${name}: a long hex string that is not a demo statement: ${h.slice(0, 16)}\u2026`);
     }
     for (const m of t.matchAll(/\bbc1[0-9a-z]{20,90}\b/g)) assert.ok(PUBLIC_ADDRESSES.has(m[0]), `${name}: a Bitcoin address not on the public list: ${m[0]}`);
-    assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\bbaf[a-z0-9]{30,}\b|ipfs|filebase/i.test(t), `${name} names a storage id or an IPFS gateway`);
+    const rest = t.replace(/https:\/\/ipfs\.filebase\.io\/ipfs\/(Qm[1-9A-HJ-NP-Za-km-z]{44})/g, (m, c) => (PUBLIC_CIDS.has(c) ? '' : m));
+    assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\bbaf[a-z0-9]{30,}\b|\/ipfs\/|filebase/i.test(rest), `${name} names a storage id other than the ceremony files\u2019 three public ones`);
   }
 });
 
@@ -570,8 +637,8 @@ test('content security policy: scripts, fonts, images and styles from the site o
   for (const h of dir['connect-src']) assert.ok(h === "'self'" || ROUTE_HOSTS.includes(h), `connect-src names ${h}`);
 });
 
-test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the pool address and the site', () => {
-  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
+test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address and the site', () => {
+  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
   for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
   const d = new JSDOM(OWN).window.document;
   for (const e of d.querySelectorAll('[src]')) assert.match(e.getAttribute('src'), /^\/(?!\/)/, `${e.tagName} src is the site's own`);

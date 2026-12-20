@@ -6,27 +6,27 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit taxis</title>
-<meta name="description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos and a research corner.">
+<meta name="description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/taxis/">
 <meta property="og:url" content="https://tacit.finance/taxis/">
 <meta property="og:title" content="tacit taxis">
-<meta property="og:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos and a research corner.">
+<meta property="og:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="tacit taxis">
-<meta name="twitter:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos and a research corner.">
+<meta name="twitter:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=d3be2788">
-<link rel="modulepreload" href="/taxis/ui.js?cb=cdb61930">
+<link rel="modulepreload" href="/taxis/app.js?cb=67b40345">
+<link rel="modulepreload" href="/taxis/ui.js?cb=7ed64dba">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=d9ebaa06">
-<link rel="modulepreload" href="/taxis/life.js?cb=fcd73c2c">
-<link rel="modulepreload" href="/taxis/decode.js?cb=9a831591">
+<link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
+<link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -130,6 +130,26 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .flow { margin: 44px 0 0; }
 .flow .lbl { font: 400 24px/1.1 var(--serif); letter-spacing: -.01em; }
 .flow .sub { font-size: 12.5px; color: var(--mute); }
+
+/* build with Taxis: four steps, the gates that ran on mainnet, one gate's entry point, what a builder needs, what is next */
+.nodes.four { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 36px 0 0; }
+.nodes.four .lbl { font-size: 22px; }
+.gh { margin: 38px 0 8px; font: 400 12px/1.4 var(--mono); color: var(--mute); }
+.gates { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
+.gates li { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; align-items: center; gap: 2px 16px; padding: 14px 0; border-bottom: 1px solid var(--hair); min-width: 0; }
+.gates .ic .tk { width: 26px; height: 26px; }
+.gates .ic .tk + .tk { margin-left: -7px; box-shadow: 0 0 0 2px var(--paper); }
+.gates .gn { display: block; font: 400 22px/1.1 var(--serif); letter-spacing: -.01em; }
+.gates .gf { display: block; margin-top: 2px; font-size: 12.5px; color: var(--mute); max-width: 58ch; }
+.gates .pf { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 14px; font-size: 12px; color: var(--mute); text-align: right; }
+.gates .pf a { color: var(--ink); }
+.gate-code { margin: 0; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 8px; background: var(--field); font: 12px/1.6 var(--mono); overflow-x: auto; white-space: pre; }
+.gate-cap { margin: 10px 0 0; font-size: 12.5px; color: var(--mute); max-width: 62ch; }
+.needs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 22px; margin: 0; border-top: 1px solid var(--hair); font-size: 13px; }
+.needs dt, .needs dd { margin: 0; padding: 9px 0; border-bottom: 1px solid var(--hair); }
+.needs dt { color: var(--mute); }
+.needs dd { overflow-wrap: anywhere; }
+.needs a { color: var(--ink); }
 @media (max-width: 600px) {
   .nodes { grid-template-columns: minmax(0, 1fr); }
   .nodes li { grid-template-columns: 44px minmax(0, 1fr); column-gap: 16px; padding-bottom: 6px; }
@@ -139,6 +159,12 @@ details ul { margin: 6px 0; padding-left: 18px; }
   .nodes .txt { padding: 6px 0 14px; }
   .flow li { grid-template-columns: 70px minmax(0, 1fr); }
   .rail li { grid-template-columns: 44px minmax(0, 1fr); }
+  .nodes.four { grid-template-columns: minmax(0, 1fr); }
+  .gates li { grid-template-columns: 52px minmax(0, 1fr); }
+  .gates .pf { grid-column: 2; justify-content: flex-start; text-align: left; }
+  .needs { grid-template-columns: minmax(0, 1fr); }
+  .needs dt { border-bottom: 0; padding-bottom: 0; }
+  .needs dd { padding-top: 2px; }
 }
 
 /* the demos: a name, one sentence, the three nodes with a link to the proof of each, and every step behind a "+" */
@@ -151,7 +177,7 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .route .ic .tk + .tk { margin-left: -4px; box-shadow: 0 0 0 2px var(--paper); }
 .demo-h .chip { margin-left: auto; }
 .demo h3 { font: 400 clamp(30px, 4.8vw, 40px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 8px; }
-.demo .plain { margin: 0 0 26px; font-size: 14.5px; max-width: 54ch; }
+.demo .plain { margin: 0 0 26px; font-size: 14.5px; max-width: 62ch; }
 .rail .lbl { font-size: 13px; font-weight: 500; }
 .rail .fig { font: 400 26px/1.05 var(--serif); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .rail .pf { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--mute); }
@@ -163,6 +189,10 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .demo details { margin-top: 16px; }
 .demo .shows { margin: 0 0 10px; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
 .demo .shows b { color: var(--ink); font-weight: 500; }
+.demo .first { margin: 14px 0 0; font-size: 13px; color: var(--mute); max-width: 62ch; }
+.demo .first b { color: var(--ink); font-weight: 500; }
+.demo .first .pf { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 6px; }
+.demo .first .pf a { color: var(--ink); }
 .steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); max-width: 70ch; }
 .s { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 16px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
 .s > i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--hair-2); margin-top: .62em; }
@@ -622,6 +652,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <symbol id="i-proof" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="15.25"/><path d="M10 9.5A1.5 1.5 0 0 1 11.5 8H17l5 5v10.5a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M17 8v5h5"/><path d="M13.2 18.4l2.3 2.3 4-4.7"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
     <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-1.9"/></symbol>
+    <symbol id="i-code" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="15.25"/><path d="M13.2 11.5L8.7 16l4.5 4.5"/><path d="M18.8 11.5l4.5 4.5-4.5 4.5"/></symbol>
   </defs>
 </svg>
 <div class="shell">
@@ -672,7 +703,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <main>
     <section class="hero" aria-labelledby="h">
       <h1 id="h">Bitcoin that opens on a <em>proof</em>.</h1>
-      <p class="lede">Lock Bitcoin to a fact on Ethereum or on Bitcoin. When the fact is true, a proof opens the lock. No oracle, no signers, no bonds.</p>
+      <p class="lede">Lock Bitcoin to a fact on Ethereum or on Bitcoin. When the fact is true, a proof opens the lock. No oracle, no signer set, no bonds.</p>
       <ol class="nodes flow" aria-label="How a Taxis lock works">
         <li>
           <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span><span class="ln" aria-hidden="true"></span></div>
@@ -687,6 +718,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="txt"><b class="lbl">The lock opens</b><span class="sub">and the Bitcoin moves</span></div>
         </li>
       </ol>
+      <p class="more"><a href="#build">Build your own</a></p>
     </section>
 
     <section class="sec" id="demos" aria-labelledby="dm-h">
@@ -695,6 +727,87 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
       <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
+    </section>
+
+    <section class="sec" id="build" aria-labelledby="bd-h">
+      <h2 id="bd-h">Build with Taxis</h2>
+      <p class="lead">A gate is a small Rust program that checks one fact a light client can prove. Sats locked to its statement open for a proof that it accepted.</p>
+      <ol class="nodes flow four" aria-label="How to build a Taxis lock">
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#i-code"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">Write a gate</b><span class="sub">Rust, run in SP1</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">Name a statement</b><span class="sub">What must be true</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="badge line" aria-hidden="true"><use href="#i-lock"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">Lock the sats</b><span class="sub">One Taproot output</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="badge line" aria-hidden="true"><use href="#i-unlock"/></svg></span></div>
+          <div class="txt"><b class="lbl">Open with a proof</b><span class="sub">One signature spends it</span></div>
+        </li>
+      </ol>
+
+      <h3 class="gh">Gates on mainnet</h3>
+      <ul class="gates">
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">Balance</b><span class="gf">An Ethereum account holds at least an amount of ETH.</span></span>
+          <span class="pf"><a href="#demo-eth-75">75 ETH lock</a><a href="#demo-eth-canary">First run</a></span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">Payment</b><span class="gf">A Bitcoin payment of at least a price reaches a script.</span></span>
+          <span class="pf"><a href="#demo-vending">Vending lock</a></span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">Spent coin</b><span class="gf">A named Bitcoin coin is spent.</span></span>
+          <span class="pf"><a href="#demo-tripwire">Tripwire lock</a></span>
+        </li>
+      </ul>
+      <p class="gate-cap">Each gate also checks a signature by the claimant&rsquo;s key, so only the claimant can make the proof.</p>
+
+      <h3 class="gh">A gate</h3>
+      <pre class="gate-code">pub fn main() {
+    let input = TripInput::decode(&amp;sp1_zkvm::io::read_vec()).expect("the program's input");
+    let s = check_trip(&amp;input.terms, &amp;input.witness).expect("the tripwire gate does not open");
+    sp1_zkvm::io::commit_slice(&amp;s);
+}</pre>
+      <p class="gate-cap">The tripwire gate&rsquo;s entry point: read the input, run the checks, commit exactly the statement or stop.</p>
+
+      <h3 class="gh">What you need</h3>
+      <dl class="needs">
+        <dt>Prover</dt><dd><a href="https://github.com/succinctlabs/sp1" target="_blank" rel="noopener noreferrer">SP1</a> 6.2, the zkVM the gates run in</dd>
+        <dt>Ethereum</dt><dd><a href="https://github.com/a16z/helios/tree/0.12.1" target="_blank" rel="noopener noreferrer">Helios</a> 0.12.1, the light client that runs inside the proof</dd>
+        <dt>Lock</dt><dd>Praxis witness encryption: the <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">paper</a>, and <a href="https://github.com/psivesely/praxis-lean" target="_blank" rel="noopener noreferrer">praxis-lean</a>, its Lean 4 formalization</dd>
+        <dt>Keys</dt><dd>The sealed BLS12-381 <a href="#ceremony">ceremony</a>, with a <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> that re-derives the keys</dd>
+        <dt>Bitcoin</dt><dd>One Taproot output, opened by a key-path spend (<a href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki" target="_blank" rel="noopener noreferrer">BIP-341</a>)</dd>
+        <dt data-sources hidden>Gates</dt><dd data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></dd>
+      </dl>
+
+      <h3 class="gh">Coming</h3>
+      <ul class="gates">
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>
+          <span><b class="gn">Storage gate</b><span class="gf">One field of one contract&rsquo;s storage slot.</span></span>
+          <span class="pf">Next</span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">txBTC</b><span class="gf">Bitcoin as a token on Ethereum, backed by Taxis locks.</span></span>
+          <span class="pf">In development</span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></span>
+          <span><b class="gn">Tacit V2</b><span class="gf">The bridge between Ethereum and Bitcoin for tETH and ERC-20s, with adapters for Taxis assets like txBTC.</span></span>
+          <span class="pf">Deployment pending</span>
+        </li>
+      </ul>
+      <p class="more"><a href="#lab" data-tab-link="decode">Decode a statement in the lab</a></p>
     </section>
 
     <details class="deep" id="deep">
@@ -713,7 +826,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="more-body">
               <p>A Groth16 proof is checked with a pairing, so it needs a curve that has one. Ours are made on BLS12-381. A Praxis lock is a ciphertext for &ldquo;an accepting Groth16 proof exists&rdquo;, so the lock lives on the same curve.</p>
               <p>The Bitcoin side does not use it: a Taxis output is an ordinary Taproot output with secp256k1 Schnorr keys.</p>
-              <p>The lock&rsquo;s parameters follow the paper&rsquo;s encoding.</p>
+              <p>The lock&rsquo;s parameters are re-derived for BLS12-381 from the paper&rsquo;s conditions, and a test recomputes them.</p>
             </div>
           </details>
         </article>
@@ -721,11 +834,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <article class="card">
           <h3>Proofs</h3>
           <p class="big">SP1 + Groth16</p>
-          <p class="one">One small Rust program per demo runs in the SP1 zkVM; its run is wrapped in a Groth16 proof.</p>
+          <p class="one">A gate runs in the SP1 zkVM; its run is wrapped in a Groth16 proof.</p>
           <details>
             <summary>Details</summary>
             <div class="more-body">
-              <p>Each program (a &ldquo;gate&rdquo;) reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. Making one takes 11 to 22 minutes on 100+ cores. The proofs here are small and succinct; they hide nothing.</p>
+              <p>A gate reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. Making a proof takes minutes on a 128-core machine.</p>
               <div class="hashes">
                 <p><b>Balance gate</b>ELF 1,885,672 bytes, sha256<br><span class="hex">e96ff6a56bb0a0615011e62540bee9263abbc797c90aaa32bd3dbbab135dc1fd</span><br>program key <span class="hex">0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7</span></p>
                 <p><b>Vending gate</b>ELF 206,832 bytes, sha256<br><span class="hex">10fceddd456c68528087c3bee90f775e72e91b4af293621cc9f8cca66b12195d</span><br>program key <span class="hex">0x00d53c9814f755005ece54bfd66aa4fc72d5205b0c07a45ec4c037d285ae73aa</span></p>
@@ -736,7 +849,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           </details>
         </article>
 
-        <article class="card">
+        <article class="card" id="ceremony">
           <h3>Ceremony</h3>
           <p class="big">31 contributions</p>
           <p class="one">The proving keys come from a sealed two-phase setup; one honest contributor in each phase is enough.</p>
@@ -748,6 +861,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                 <dt>Phase 2</dt><dd>The chain for the wrap circuit, &ldquo;Tacit phase 2: Praxis lock keys&rdquo;: 31 contributions, each with a receipt signed by the coordinator, 15 Dec 23:28 UTC to 16 Dec 18:39 UTC.</dd>
                 <dt>Sealed</dt><dd>The end was mixed with a Bitcoin block and a drand round named before the close (announced 18:40 UTC). The close was signed at 19:01 UTC. Drand quicknet round 34,881,827 came at 19:20 UTC and Bitcoin block 980,451 (<span class="hex">000000000000000000004a1df58240e4930aa917d8476f58b83f078ab87ed1b5</span>) was mined at 20:04 UTC, so neither was known when the chain closed.</dd>
                 <dt>Files</dt><dd>closed head <code>phase2-31</code>, 1,562,102,779 bytes, sha256 <span class="hex">903a3a298ec6029681c769fc760f59f793541995f55cd6eba7269cc450be8fb8</span>; base <span class="hex">bcd6e839f326f9c6bc9e308f3020384c082a3bdd6853eb85877ed8c91b078632</span>; proving key sha256 <span class="hex">e1d73f59bfb73b37983f70e61993b5572ed6bc804a96588b0a48eb43269460e1</span>; verifying key (732 bytes) sha256 <span class="hex">bee8798789a88ad622117d9732f976b22cb4518ca2effcbbdc3a447648c0d850</span>.</dd>
+                <dt>Download</dt><dd>Every chain file is on IPFS: the <a href="https://ipfs.filebase.io/ipfs/QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2" target="_blank" rel="noopener noreferrer">phase 1</a> and <a href="https://ipfs.filebase.io/ipfs/QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9" target="_blank" rel="noopener noreferrer">phase 2</a> manifests list each file&rsquo;s size, sha256 and CID. The wrap circuit the tool reads as its R1CS, <a href="https://ipfs.filebase.io/ipfs/QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc" target="_blank" rel="noopener noreferrer"><code>groth16_circuit.bin</code></a>, is 1,545,308,789 bytes, sha256 <span class="hex">0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78</span>. The files run 1.5 to 9.7&nbsp;GB, and <code>curl -C - -O</code> resumes a cut download.</dd>
                 <dt>Check it</dt><dd>Both transcripts are public: <a href="https://tacit-p2-wrap.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 2</a> (its <a href="https://tacit-p2-wrap.onrender.com/api/head" target="_blank" rel="noopener noreferrer">head</a> says closed, index 31) and <a href="https://tacit-p1-ceremony.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 1</a>. The <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> and its <a href="https://github.com/z0r0z/tacit/blob/main/ceremony-bls-phase2/verify-ceremony.sh" target="_blank" rel="noopener noreferrer">verify-ceremony.sh</a> re-derive the keys from both.</dd>
               </dl>
               <p>It holds if at least one contributor in each phase discarded their secret.</p>
@@ -790,7 +904,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <summary>Details</summary>
             <div class="more-body">
               <p>The program starts from a pinned finalized checkpoint (epoch 496,889, slot 15,900,448, block root <span class="hex">0xa3dafdce30c0ecfa1a49309fa350b94b25a2deb1438874e6e874a4dda8e653df</span>; any beacon node will confirm it). It walks the sync committees forward, accepts a header only with a two-thirds committee signature on finality, then checks the account&rsquo;s balance against that header&rsquo;s state root.</p>
-              <p>It uses helios 0.12.1, with Ethereum&rsquo;s fork schedule pinned through Fulu. Each committee handoff costs about 22 million cycles, one every 27 hours or so, so waiting makes the proof heavier. The redeemer&rsquo;s signature is inside the proof: only the redeemer can make it.</p>
+              <p>It uses helios 0.12.1, with Ethereum&rsquo;s fork schedule pinned through Fulu. Each light-client update costs about 22 million cycles, and a new sync committee takes over about every 27 hours, so waiting makes the proof heavier. The redeemer&rsquo;s signature is inside the proof: only the redeemer can make it.</p>
               <p>The Bitcoin gates check proof-of-work headers from the checkpoint named in the statement and accept headers only inside that checkpoint&rsquo;s 2016-block epoch. Before you fund or pay, compare the checkpoint named in the statement with your own node.</p>
             </div>
           </details>
@@ -853,7 +967,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
         <div class="tab" role="tabpanel" id="tab-verify" aria-labelledby="t-verify" hidden>
           <h3>Verify it yourself</h3>
-          <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Output shown is what came back on 19 December 2026.</p>
+          <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Each command shows what it returned.</p>
           <ol class="cmds" id="cmds"></ol>
           <p class="mute" data-sources hidden>The gate sources, checker scripts and a rebuild script for the three guest programs are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published here</a>.</p>
         </div>
@@ -895,6 +1009,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=d3be2788"></script>
+<script type="module" src="/taxis/app.js?cb=67b40345"></script>
 </body>
 </html>
