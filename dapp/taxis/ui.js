@@ -1,9 +1,8 @@
-// The /taxis/ page's parts, drawn into the page's own HTML: the tracker, the demo cards (from demos.json), the statement decoder, the step-through, the tabs and the
+// The /taxis/ page's parts, drawn into the page's own HTML: the demo rows (from demos.json) and the pool line, the statement decoder, the step-through, the tabs and the
 // copy buttons. Every function takes the document it draws into and its data, so the page's logic runs without a network (tests/taxis-page.test.mjs). Every string from the
 // data file is written as text, never as markup, and a link is built only from an id that has the shape of one.
 
-import { view as trackerView } from '/taxis/tracker.js?cb=fe8c3213';
-import { watchRows, overlay } from '/taxis/btc-live.js?cb=2c31bae8';
+import { fmtEth } from '/taxis/tracker.js?cb=4af59123';
 import { STAGES, runView } from '/taxis/life.js?cb=fcd73c2c';
 import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9a831591';
 
@@ -34,73 +33,7 @@ function ext(doc, href, text, attrs = {}) {
   return href ? el(doc, 'a', { href, target: '_blank', rel: 'noopener noreferrer', ...attrs }, text) : el(doc, 'span', {}, text);
 }
 
-// ---- the tracker ---------------------------------------------------------------------------------------------------------------------------------------------
-
-const CTA = 'Add ETH on Starfish to help it cross';
-// `opened` is set once the lock has been spent: the panel then says where the pool stands now, not what a proof could do
-const stateTexts = (th, opened) => ({
-  loading: 'Reading Ethereum', error: 'Cannot read Ethereum right now', below: `Below ${th} ETH`,
-  reached: opened ? `${th} ETH or more` : `${th} ETH reached, not final yet`, final: opened ? `${th} ETH or more` : 'Final: a proof can be made',
-});
-export function mountTracker({ root, threshold, thresholdText, every = 45, read, opened = null, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, hidden = () => (root.ownerDocument || root).hidden }) {
-  const doc = root.ownerDocument || root, $ = (id) => doc.getElementById(id);
-  const S = { latest: null, finalized: null, read: null, error: false, busy: false, timer: null };
-  const chip = $('tk-state'), msg = $('tk-msg'), bar = $('tk-bar'), panel = $('tk'), STATE_TEXT = stateTexts(thresholdText, !!opened);
-  if (opened) { const h = $('tk-now'), tg = $('tk-togo')?.parentElement; if (h) h.hidden = false; if (tg) tg.hidden = true; }   // "to go" means nothing once the lock is spent
-  const text = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };   // only a changed text is written: a live region is not read out again for the same figure
-  const say = (t) => { if (msg.textContent !== t) msg.textContent = t; };
-  const fill = (w) => { const e = $('st-fill'); if (e && e.style.width !== w) e.style.width = w; };   // the live tile in the hero shows the same bar
-  text('tk-of', thresholdText); text('st-of', thresholdText); text('tk-of2', `${thresholdText} ETH`); text('tk-every', String(every));
-
-  function paint() {
-    const v = trackerView({ threshold, latest: S.latest, finalized: S.finalized, error: S.error });
-    panel.dataset.state = v.state; panel.classList.toggle('skel', v.state === 'loading' || v.state === 'error');
-    chip.textContent = v.stale && v.state !== 'error' ? `${STATE_TEXT[v.state]} \u00b7 last read` : STATE_TEXT[v.state];
-    chip.classList.toggle('live', v.state === 'loading' || (!opened && (v.state === 'reached' || v.state === 'final')));
-    msg.classList.toggle('err', v.state === 'error' || !!v.stale);
-    if (v.state === 'loading' || v.state === 'error') {
-      text('tk-eth', '\u2013'); text('tk-togo', '\u2013'); text('tk-final', '\u2013'); text('tk-upd', '\u2013'); text('tk-blk', '\u00a0'); text('tk-pct', '\u00a0');
-      bar.setAttribute('aria-valuenow', '0'); bar.setAttribute('aria-valuetext', v.state === 'loading' ? 'Loading' : 'Not available'); $('tk-fill').style.width = '0'; text('st-eth', '\u2013'); fill('0');
-      say(v.state === 'loading' ? '' : 'Ethereum could not be read just now. Trying again shortly; the Refresh button tries now.');
-      return v;
-    }
-    text('tk-eth', v.latestText); text('tk-togo', v.toGoText); text('tk-final', v.finalText ?? 'not read'); text('tk-pct', v.pctText);
-    text('tk-cta-t', opened || v.atLine ? 'See Starfish' : CTA);   // once the pool has crossed the line (or the lock is spent) there is nothing left to help it cross
-    $('tk-fill').style.width = `${v.pct}%`; text('st-eth', v.latestText); fill(`${v.pct}%`);
-    bar.setAttribute('aria-valuenow', String(Math.floor(v.pct))); bar.setAttribute('aria-valuetext', `${v.latestText} of ${thresholdText} ETH, ${v.pctText}`);
-    const r = S.read;
-    if (r) {
-      const t = new Date(r.at);
-      text('tk-upd', t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      text('tk-blk', r.block ? `Ethereum block ${n(r.block)}` : '\u00a0');
-    }
-    say(v.stale ? 'The last read failed; this is the previous figure.'
-      : opened ? opened.line
-      : v.state === 'below' ? `${v.toGoText} ETH more would reach ${thresholdText} ETH.`
-      : v.state === 'reached' ? `The pool holds ${thresholdText} ETH or more. The lock counts a finalized balance, which takes about 13 minutes.`
-      : `A finalized Ethereum state holds ${thresholdText} ETH or more: a proof of it can now be made.`);
-    return v;
-  }
-
-  async function refresh() {
-    if (S.busy) return;
-    S.busy = true; $('tk-refresh')?.setAttribute('aria-busy', 'true');
-    try { const r = await read(); S.read = r; S.latest = r.latest; S.finalized = r.finalized; S.error = false; }
-    catch { S.error = true; }
-    S.busy = false; $('tk-refresh')?.removeAttribute('aria-busy');
-    paint();
-  }
-  function schedule() {
-    clearTimer(S.timer);
-    S.timer = setTimer(async () => { if (!hidden()) await refresh(); schedule(); }, every * 1000);
-  }
-  $('tk-refresh')?.addEventListener('click', refresh);
-  doc.addEventListener?.('visibilitychange', () => { if (!doc.hidden && (!S.read || now() - S.read.at > every * 1000)) refresh(); });
-  paint();
-  return { refresh, start: async () => { await refresh(); schedule(); }, stop: () => clearTimer(S.timer), state: () => ({ ...S }) };
-}
-
-// ---- the demo cards ------------------------------------------------------------------------------------------------------------------------------------------
+// ---- the demos --------------------------------------------------------------------------------------------------------------------------------------------
 
 function stepLi(doc, s, links) {
   const refs = el(doc, 'span', { class: 'refs' });
@@ -130,46 +63,81 @@ function factDd(doc, f, links) {
   return dd;
 }
 
+// "2026-12-20" -> "20 Dec"
+const DAY = (iso) => {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? new Date(`${iso}T00:00:00Z`) : null;
+  return d && !Number.isNaN(d.getTime()) ? `${d.getUTCDate()} ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })}` : null;
+};
+
+// A logo or an icon from the page's own sprite, drawn as <svg><use href="#id"/></svg>: only an id the sprite has is ever used.
+const LOGO = { btc: 'tk-btc', eth: 'tk-eth' };
+const SPRITE = new Set(['tk-btc', 'tk-eth', 'i-lock', 'i-unlock', 'i-proof']);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function icon(doc, id, cls = 'tk') {
+  const s = doc.createElementNS(SVG_NS, 'svg'), u = doc.createElementNS(SVG_NS, 'use');
+  s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true');
+  u.setAttribute('href', `#${SPRITE.has(id) ? id : 'i-proof'}`);
+  s.append(u);
+  return s;
+}
+
+// The link to a step's proof: its Bitcoin transaction, or the Ethereum block whose state it read. Nothing for a step that has not happened.
+function proofLinks(doc, s, links) {
+  if (!s || s.state === 'pending') return [];
+  const out = [];
+  const tx = s.btc?.tx && explorer(links, 'btcTx', s.btc.tx);
+  if (tx) out.push(ext(doc, tx, 'Transaction \u2197', { title: s.btc.tx }));
+  const blk = s.eth?.block && explorer(links, 'ethBlock', s.eth.block);
+  if (blk) out.push(ext(doc, blk, 'Ethereum block \u2197'));
+  return out;
+}
+
+// One of the three nodes of a demo: the chain's logo (with a lock or an unlock on the Bitcoin that moves), what happened, the figure, and the link to its proof.
+function railNode(doc, n, steps, links, last) {
+  const s = steps[n.step], state = s?.state === 'done' || s?.state === 'active' ? s.state : 'pending';
+  const ic = el(doc, 'span', { class: 'ic' }, icon(doc, LOGO[n.chain === 'eth' ? 'eth' : 'btc']));
+  if (n.badge === 'lock' || n.badge === 'unlock') ic.append(icon(doc, `i-${n.badge}`, 'badge line'));
+  const pf = proofLinks(doc, s, links);
+  return el(doc, 'li', { class: state === 'done' ? null : state },
+    el(doc, 'div', { class: 'top' }, ic, last ? null : el(doc, 'span', { class: 'ln', 'aria-hidden': 'true' })),
+    el(doc, 'div', { class: 'txt' },
+      el(doc, 'b', { class: 'lbl' }, state === 'pending' ? el(doc, 'span', { class: 'sr' }, 'Not yet: ') : null, n.label),
+      n.fig ? el(doc, 'span', { class: 'fig' }, n.fig) : null,
+      pf.length ? el(doc, 'span', { class: 'pf' }, pf) : null));
+}
+
+// One demo: its route (the two chains' logos), its title and one plain sentence, the three nodes with a link to each proof, and every step behind "All steps".
+// A demo with a `live` entry (the 75 ETH lock) also has a line for the pool's balance now, which mountPool fills in and shows once it has read it.
 export function demoCard(doc, d, links) {
-  const steps = el(doc, 'ol', { class: 'steps' });
-  const paintSteps = (list) => steps.replaceChildren(...list.map((s) => stepLi(doc, s, links)));
-  paintSteps(d.steps || []);
   const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
-  const badge = el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, d.statusText || status);
+  const steps = Array.isArray(d.steps) ? d.steps : [];
+  const ledger = el(doc, 'ol', { class: 'steps' }, steps.map((s) => stepLi(doc, s, links)));
   const facts = el(doc, 'dl', { class: 'facts' });
   for (const f of d.facts || []) facts.append(el(doc, 'dt', {}, f.k), factDd(doc, f, links));
-  let live = null, liveRows = null, liveWhen = null, shown = '';
-  if (d.watch && status !== 'done') {
-    liveWhen = el(doc, 'span', {}, 'reading\u2026');
-    liveRows = el(doc, 'div', { 'aria-live': 'polite' });
-    live = el(doc, 'div', { class: 'live-box' }, el(doc, 'h4', {}, el(doc, 'span', {}, 'Live check on the Bitcoin chain'), liveWhen), liveRows);
+  const chains = [...new Set((Array.isArray(d.chains) ? d.chains : []).filter((c) => c === 'btc' || c === 'eth'))];
+  const flow = (Array.isArray(d.flow) ? d.flow : []).slice(0, 3);
+  const when = [d.statusText || status, DAY(d.date)].filter(Boolean).join(' \u00b7 ');
+  let pool = null;
+  if (d.live && typeof d.live === 'object') {
+    const href = typeof d.live.href === 'string' && /^\/[a-z0-9\/-]*$/i.test(d.live.href) ? d.live.href : null;
+    pool = el(doc, 'p', { class: 'pool', hidden: true }, el(doc, 'span', {}, d.live.label || 'Now'), ' ', el(doc, 'b', {}, '\u2013'), ' ', el(doc, 'span', {}, 'ETH'),
+      href ? [' ', el(doc, 'a', { href }, `${d.live.cta || 'See more'} \u2192`)] : null);
   }
-  const card = el(doc, 'article', { class: 'panel demo', id: `demo-${d.id}`, 'data-status': status, 'aria-labelledby': `demo-${d.id}-h` },
-    el(doc, 'div', { class: 'demo-h' }, el(doc, 'span', { class: 'chip' }, d.route), badge),
-    el(doc, 'h3', { id: `demo-${d.id}-h` }, d.title, d.tag ? ' ' : null, d.tag ? el(doc, 'em', {}, d.tag) : null),
-    d.summary ? el(doc, 'p', { class: 'sum' }, d.summary) : null,
-    live, steps,
-    d.headline ? el(doc, 'p', { class: 'headline' }, d.headline) : null,
-    el(doc, 'details', {}, el(doc, 'summary', {}, 'Details'), el(doc, 'div', { class: 'more-body' },
-      d.shows ? el(doc, 'p', { class: 'shows' }, el(doc, 'b', {}, 'What it shows. '), d.shows) : null, facts)));
-  return {
-    card,
-    // lay a live read over the steps and show it; `r` is btc-live.js checkWatch's answer
-    setLive(r) {
-      const steps = overlay(d.steps || [], r, d.watch), rows = watchRows(r, d.watch);
-      // the card is drawn again only when what it says has changed (a check every minute that finds the same would be read out again and again)
-      const key = JSON.stringify([rows.map((x) => [x.text, x.ref?.tx]), steps.map((s) => [s.state, s.note, s.btc?.tx, s.btc?.block])]);
-      if (key !== shown) {
-        shown = key;
-        paintSteps(steps);
-        if (live) liveRows.replaceChildren(...rows.map((row) => el(doc, 'div', { class: 'live-row' }, el(doc, 'span', {}, row.label),
-          el(doc, 'span', {}, row.text, row.ref?.tx ? ' ' : null, row.ref?.tx ? ext(doc, explorer(links, 'btcTx', row.ref.tx), `${short(row.ref.tx, 6, 4)} \u2197`, { title: row.ref.tx }) : null))));
-      }
-      if (live) liveWhen.textContent = `checked ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
-    },
-    setLiveDown() { if (live) liveWhen.textContent = 'cannot check right now'; },
-    hasLive: !!live,
-  };
+  const card = el(doc, 'article', { class: 'demo', id: `demo-${d.id}`, 'data-status': status, 'aria-labelledby': `demo-${d.id}-h` },
+    el(doc, 'div', { class: 'demo-h' },
+      el(doc, 'span', { class: 'route' }, chains.length ? el(doc, 'span', { class: 'ic' }, chains.map((c) => icon(doc, LOGO[c]))) : null, d.route || null),
+      el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, when)),
+    el(doc, 'h3', { id: `demo-${d.id}-h` }, d.title),
+    d.plain ? el(doc, 'p', { class: 'plain' }, d.plain) : null,
+    flow.length ? el(doc, 'ol', { class: 'nodes rail', 'aria-label': 'What happened' }, flow.map((n, i) => railNode(doc, n, steps, links, i === flow.length - 1))) : null,
+    pool,
+    el(doc, 'details', {}, el(doc, 'summary', {}, 'All steps'), el(doc, 'div', { class: 'more-body' },
+      d.summary ? el(doc, 'p', { class: 'sum' }, d.summary) : null,
+      ledger,
+      d.headline ? el(doc, 'p', { class: 'headline' }, d.headline) : null,
+      d.shows ? el(doc, 'p', { class: 'shows' }, el(doc, 'b', {}, 'What it shows. '), d.shows) : null,
+      facts.childNodes.length ? facts : null)));
+  return { card, pool };
 }
 
 export function renderDemos(root, data) {
@@ -181,47 +149,42 @@ export function renderDemos(root, data) {
   return handles;
 }
 
-// the strip under the hero: one tile per demo, drawn from the same data file as the cards (the live tile for the 75 ETH lock is in the page itself)
-export function renderStrip(root, data) {
-  if (!root) return;
-  const doc = root.ownerDocument || root;
-  for (const old of [...root.querySelectorAll('[data-demo]')]) old.remove();
-  // the tile for the 75 ETH lock is in the page itself, with a live bar; once the lock is spent it says so, like the other tiles
-  const res = data.tracker?.result, tile = root.querySelector('#st-live');
-  if (tile && res?.status === 'done' && Array.isArray(res.steps) && res.steps.length) {
-    const last = [...res.steps].reverse().find((s) => s.state === 'done' && s.btc?.block);
-    const chip = tile.querySelector('.chip');
-    tile.classList.remove('live');
-    if (chip) { chip.classList.remove('live'); chip.textContent = 'Done'; }
-    for (const part of tile.querySelectorAll('.fig, .bar')) part.hidden = true;
-    for (const old of [...tile.querySelectorAll('.m')]) old.remove();
-    if (last) tile.append(el(doc, 'span', { class: 'm' }, `${last.label} \u00b7 block ${n(last.btc.block)}`));
+// The pool line of the 75 ETH lock: the balance now, read from Ethereum about every `every` seconds while the tab is open and shown once there is a first reading.
+// Never two reads at once; none while the tab is hidden; a read that fails keeps the last figure and says so. `read` returns { latest } in wei (BigInt).
+export function mountPool({ box, read, every = 45, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, hidden = () => (box.ownerDocument || box).hidden }) {
+  const doc = box.ownerDocument || box, fig = box.querySelector('b');
+  const S = { at: null, busy: false, timer: null };
+  async function refresh() {
+    if (S.busy) return;
+    S.busy = true;
+    try {
+      const r = await read(), t = fmtEth(r.latest);
+      if (fig.textContent !== t) fig.textContent = t;   // only a changed figure is written
+      S.at = now(); box.hidden = false; box.removeAttribute('data-stale'); box.removeAttribute('title');
+    } catch {
+      if (S.at != null) { box.setAttribute('data-stale', 'true'); box.setAttribute('title', 'The last read failed; this is the previous figure.'); }
+    }
+    S.busy = false;
   }
-  for (const d of data.demos || []) {
-    const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
-    const last = [...(d.steps || [])].reverse().find((s) => s.state === 'done' && s.btc?.block);
-    root.append(el(doc, 'a', { class: 'st', href: `#demo-${d.id}`, 'data-demo': d.id },
-      el(doc, 'span', { class: 'r' }, el(doc, 'span', {}, d.route), el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, d.statusText || status)),
-      el(doc, 'b', {}, d.short || d.title),
-      last ? el(doc, 'span', { class: 'm' }, `${last.label} \u00b7 block ${n(last.btc.block)}`) : null));
+  function schedule() {
+    clearTimer(S.timer);
+    S.timer = setTimer(async () => { if (!hidden()) await refresh(); schedule(); }, every * 1000);
   }
+  doc.addEventListener?.('visibilitychange', () => { if (!doc.hidden && (S.at == null || now() - S.at > every * 1000)) refresh(); });
+  return { refresh, start: async () => { await refresh(); schedule(); }, stop: () => clearTimer(S.timer), state: () => ({ ...S }) };
 }
 
-// the result block above the tracker, filled by the data file when the production lock has an outcome to show (a sentence, steps like a demo's, a headline and the facts); empty until then
-export function renderResult(doc, host, result, links) {
-  host.replaceChildren();
-  if (!result || !Array.isArray(result.steps) || !result.steps.length) { host.hidden = true; return; }
-  const ol = el(doc, 'ol', { class: 'steps' });
-  ol.replaceChildren(...result.steps.map((s) => stepLi(doc, s, links)));
-  const facts = el(doc, 'dl', { class: 'facts' });
-  for (const f of result.facts || []) facts.append(el(doc, 'dt', {}, f.k), factDd(doc, f, links));
-  host.append(
-    el(doc, 'h3', { class: 'k' }, result.title || 'Result'),
-    result.summary ? el(doc, 'p', { class: 'sum' }, result.summary) : null,
-    ol,
-    result.headline ? el(doc, 'p', { class: 'headline' }, result.headline) : null,
-    facts.childNodes.length ? el(doc, 'details', {}, el(doc, 'summary', {}, 'Details'), el(doc, 'div', { class: 'more-body' }, facts)) : null);
-  host.hidden = false;
+// The tech and the lab sit in one closed section. It opens when the address, a link on the page, or a change of the address names something inside it.
+export function mountDeep(doc, { hash = () => doc.defaultView?.location?.hash || '' } = {}) {
+  const deep = doc.getElementById('deep');
+  if (!deep) return null;
+  const target = (h) => { let id = ''; try { id = decodeURIComponent(String(h).slice(1)); } catch { return null; } const e = id ? doc.getElementById(id) : null; return e && e !== deep && deep.contains(e) ? e : null; };
+  const open = (h) => { const e = target(h); if (e) deep.open = true; return e; };
+  const first = open(hash());
+  if (first) first.scrollIntoView?.();   // the browser could not scroll to it while it was closed
+  doc.defaultView?.addEventListener('hashchange', () => open(hash())?.scrollIntoView?.());
+  for (const a of doc.querySelectorAll('a[href^="#"]')) a.addEventListener('click', () => open(a.getAttribute('href')));   // opened before the browser follows the link
+  return { open: (h) => !!open(h) };
 }
 
 // ---- the decoder ---------------------------------------------------------------------------------------------------------------------------------------------

@@ -11,14 +11,29 @@
   "tracker": {
     "chainId": 1,
     "address": "0x000000000000001a8f86d612db457d7c0252a282",
-    "name": "the Starfish beta pool",
-    "thresholdEth": "75",
-    "refreshSeconds": 45,
-    "result": {
+    "refreshSeconds": 45
+  },
+  "demos": [
+    {
+      "id": "eth-75",
+      "kind": "balance",
+      "route": "Ethereum to Bitcoin",
+      "chains": ["eth", "btc"],
+      "title": "The 75 ETH lock",
+      "plain": "Bitcoin that opened itself when the Starfish pool reached 75 ETH.",
       "status": "done",
-      "statusText": "Opened",
-      "line": "Opened on 20 December; the coins are spent. This is the pool's balance now.",
-      "title": "What happened",
+      "statusText": "Done",
+      "date": "2026-12-20",
+      "flow": [
+        { "chain": "btc", "label": "Locked", "fig": "7,000 sats", "step": 1, "badge": "lock" },
+        { "chain": "eth", "label": "Pool reached 75 ETH", "fig": "76.24 ETH", "step": 2 },
+        { "chain": "btc", "label": "Unlocked", "fig": "6,850 sats", "step": 5, "badge": "unlock" }
+      ],
+      "live": {
+        "label": "Starfish pool now",
+        "href": "/starfish/",
+        "cta": "See Starfish"
+      },
       "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. Nobody signed for it: no oracle, signer set or bridge.",
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file, written on 19 December", "state": "done", "src": "log" },
@@ -40,19 +55,22 @@
         { "k": "Gate", "v": "the same balance gate as the Ethereum balance canary" },
         { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
       ]
-    }
-  },
-  "demos": [
+    },
     {
       "id": "eth-canary",
-      "short": "An Ethereum balance opens a Bitcoin lock",
       "kind": "balance",
       "route": "Ethereum to Bitcoin",
+      "chains": ["eth", "btc"],
       "title": "Ethereum balance lock",
-      "tag": "canary",
+      "plain": "Bitcoin that opened when an Ethereum address received ETH.",
       "status": "done",
       "statusText": "Done",
       "date": "2026-12-19",
+      "flow": [
+        { "chain": "btc", "label": "Locked", "fig": "700 sats", "step": 1, "badge": "lock" },
+        { "chain": "eth", "label": "Address reached 0.001 ETH", "fig": "0.003453 ETH", "step": 2 },
+        { "chain": "btc", "label": "Unlocked", "fig": "550 sats", "step": 5, "badge": "unlock" }
+      ],
       "summary": "A fresh Ethereum address held 0 ETH. We locked 700 sats on Bitcoin to the statement \"this address holds at least 0.001 ETH\". Once 0.003453 ETH arrived and was final, a proof opened the lock and the sats were spent.",
       "shows": "An Ethereum balance opened a Bitcoin coin with no signer, oracle or bridge.",
       "steps": [
@@ -77,14 +95,19 @@
     },
     {
       "id": "vending",
-      "short": "A Bitcoin payment opens a Bitcoin lock",
       "kind": "vending",
       "route": "Bitcoin to Bitcoin",
+      "chains": ["btc", "btc"],
       "title": "Vending lock",
-      "tag": "a payment opens it",
+      "plain": "Pay on Bitcoin, and a locked coin opens for you.",
       "status": "done",
       "statusText": "Done",
       "date": "2026-12-19",
+      "flow": [
+        { "chain": "btc", "label": "Locked", "fig": "1,000 sats", "step": 1, "badge": "lock" },
+        { "chain": "btc", "label": "Payment made", "fig": "600 sats", "step": 2 },
+        { "chain": "btc", "label": "Unlocked", "fig": "850 sats", "step": 5, "badge": "unlock" }
+      ],
       "summary": "A lock on Bitcoin that opens when a payment of at least 600 sats reaches a named script, buried under 2 confirmations. The payment names the lock it buys and the key that may claim it. We paid ourselves, then opened and spent the lock.",
       "shows": "Bitcoin proof-of-work headers, a Merkle branch and a signed claim are checked inside a proof, so a payment on Bitcoin releases a lock. Pre-signed offers and 2-of-2 escrow already sell a coin for a payment; here a proof anyone can check does the release, with no signer in the loop.",
       "steps": [
@@ -108,14 +131,19 @@
     },
     {
       "id": "tripwire",
-      "short": "A spent Bitcoin coin opens a Bitcoin lock",
       "kind": "tripwire",
       "route": "Bitcoin to Bitcoin",
+      "chains": ["btc", "btc"],
       "title": "Tripwire lock",
-      "tag": "a spent coin opens it",
+      "plain": "A locked coin that opens when another coin is spent.",
       "status": "done",
       "statusText": "Done",
       "date": "2026-12-19",
+      "flow": [
+        { "chain": "btc", "label": "Locked", "fig": "1,000 sats", "step": 1, "badge": "lock" },
+        { "chain": "btc", "label": "Coin spent", "fig": "738 sats", "step": 2 },
+        { "chain": "btc", "label": "Unlocked", "fig": "850 sats", "step": 5, "badge": "unlock" }
+      ],
       "summary": "A lock on Bitcoin that opens only after one named Bitcoin coin is spent, with 2 confirmations. The coin's owner takes no part and need not know the lock exists. Script cannot express this. In this run the coin is ours, so we spend it ourselves.",
       "shows": "A lock that waits for another coin to move, with no part for that coin's owner. In this run the coin is ours, so the whole mechanism runs end to end.",
       "steps": [

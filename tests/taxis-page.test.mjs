@@ -1,6 +1,6 @@
 // The /taxis/ page on its own HTML and its real data file (dapp/taxis/demos.json), with no network:
-//   the page's order and its credit; the tracker's states (below, reached, final, read failing) and its arithmetic, one wei short of the line included;
-//   the demo cards (done, running, pending, empty) and the tripwire card's live check against stand-in explorer answers, including the relay answer that once read as "in the mempool";
+//   the page's order, its credit and a short head; the demo rows (four finished locks, three nodes each, a link to each proof) and the pool line of the 75 ETH lock (its balance
+//   read from Ethereum, hidden until read, the last figure kept when a read fails); the tech and the lab in one closed section that opens when something points into it;
 //   the step-through, the tabs and the statement decoder; and the rules the page keeps: where it reads from, the words it never uses, and what must never be on it
 //   (the production lock's facts: a new long hex string, address or storage id fails here until someone says it is public).
 //   node --test tests/taxis-page.test.mjs
@@ -12,7 +12,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 const { JSDOM } = await import('./_jsdom.mjs');
 const ui = await import('../dapp/taxis/ui.js');
-const live = await import('../dapp/taxis/btc-live.js');
 const trk = await import('../dapp/taxis/tracker.js');
 const lf = await import('../dapp/taxis/life.js');
 const dec = await import('../dapp/taxis/decode.js');
@@ -25,26 +24,9 @@ const dom = () => new JSDOM(PAGE);
 const doc = () => dom().window.document;
 const sha256 = (x) => createHash('sha256').update(x).digest('hex');
 const demo = (id) => DATA.demos.find((d) => d.id === id);
-// What the tripwire card watched while its run was under way. The finished card carries none of it (a finished demo has nothing to watch), so the live check is
-// tested on RUNNING: the same data with the tripwire put back as it stood before anything was sent.
-const W = { lockAddress: 'bc1p8xefn0ep6rdaycchywzfmdpckjlz9h0z3acvmktlx26mpwvn2gyqvf5dkc', fundingTxid: 'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef',
-  coin: { txid: '5803b0e505a26f55772128925c6f5993798c5cb9b1971edd5408715c77eb25fa', vout: 2 }, triggerTxid: '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4',
-  fundingVout: 0, minConfs: 2, windowEndsBlock: 981790, refundAfterBlock: 981950 };
-const RUNNING = (() => {
-  const d = structuredClone(DATA), t = d.demos.find((x) => x.id === 'tripwire');
-  t.status = 'running'; t.statusText = 'Running now'; t.headline = ''; t.watch = structuredClone(W);
-  t.steps = [
-    { label: 'Lock written', note: '31 GB lock file; statement of 167 bytes', state: 'done', src: 'log' },
-    { label: 'Bitcoin output funded', note: '1,000 sats to the lock', state: 'pending', src: 'chain', watch: 'funding' },
-    { label: 'Trigger coin spent', note: 'our own coin, 738 sats; the spend must reach 2 confirmations', state: 'pending', src: 'chain', watch: 'trigger' },
-    { label: 'Proof made', state: 'pending', src: 'log' },
-    { label: 'Lock opened', state: 'pending', src: 'log' },
-    { label: 'Spent on Bitcoin', state: 'pending', src: 'chain', watch: 'sweep' },
-  ];
-  d.life.runs[2] = { id: 'tripwire', label: 'Tripwire (spent coin opens it)', pending: true, stages: {}, total: 'Timings appear here when the run finishes.' };
-  return d;
-})();
-const running = RUNNING.demos.find((x) => x.id === 'tripwire');
+// the step-through's runs with the tripwire not finished: a run still pending says so and shows no timings
+const PENDING_RUNS = structuredClone(DATA.life.runs);
+PENDING_RUNS[2] = { id: 'tripwire', label: 'Tripwire (spent coin opens it)', pending: true, stages: {}, total: 'Timings appear here when the run finishes.' };
 const POOL = '0x000000000000001a8f86d612db457d7c0252a282';
 // the 75 ETH lock's two Bitcoin transactions, both public now: the funding of the lock output and the spend that opened it
 const FUNDING = '4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682', SWEEP = 'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513';
@@ -56,25 +38,27 @@ const JS_FILES = readdirSync(new URL('../dapp/taxis/', import.meta.url)).filter(
 
 // ---- the page ------------------------------------------------------------------------------------------------------------------------------------------------
 
-test('the page: its title, the order of its parts, the credit to the paper, and the way into /starfish', () => {
+test('the page: its title, the order of its parts, the credit to the paper, and a head that stays short', () => {
   const d = doc();
   assert.equal(d.title, 'tacit taxis');
   assert.equal(d.querySelector('meta[property="og:title"]')?.content, 'tacit taxis');
-  const ids = ['tracker', 'demos', 'tech', 'lab'], parts = ids.map((id) => d.getElementById(id));
+  const ids = ['demos', 'deep', 'tech', 'lab'], parts = ids.map((id) => d.getElementById(id));
   ids.forEach((id, i) => assert.ok(parts[i], `#${id} is on the page`));
   for (let i = 1; i < parts.length; i++) assert.ok(parts[i - 1].compareDocumentPosition(parts[i]) & 4, `#${ids[i - 1]} comes before #${ids[i]}`);
   assert.ok(d.querySelector('.hero')?.compareDocumentPosition(parts[0]) & 4, 'the hero comes first');
+  const deep = d.getElementById('deep');
+  assert.ok(deep.contains(d.getElementById('tech')) && deep.contains(d.getElementById('lab')), 'the tech and the lab sit in the one section'); assert.equal(deep.open, false, 'which starts closed');
+  assert.ok(deep.compareDocumentPosition(d.querySelector('.credits')) & 4, 'the credits come last');
   assert.match(txt(d.querySelector('h1')), /Bitcoin that opens on a proof/);
-  const credit = txt(d.querySelector('.hero'));
-  for (const w of ['Practical Witness Encryption for NP', 'Tse', 'Vanjani', 'Vesely', '2026/2971', 'Hair and Sahai']) assert.ok(credit.includes(w), `the hero credits ${w}`);
-  assert.ok([...d.querySelectorAll('.hero a')].some((a) => a.href === 'https://eprint.iacr.org/2026/2971'), 'the credit links the ePrint');
-  const cta = d.getElementById('tk-cta');
-  assert.equal(cta.getAttribute('href'), '/starfish/');
-  assert.match(txt(cta), /^Add ETH on Starfish to help it cross/);
-  const tracker = txt(d.getElementById('tracker'));
-  assert.match(tracker, /75 ETH or more/); assert.match(tracker, /not exactly 75/);
-  assert.match(tracker, /This page only reads the balance; it never holds or moves ETH\./);
-  assert.ok(d.getElementById('tk-result').compareDocumentPosition(d.getElementById('tk')) & 4, 'the result comes before the live panel');
+  const credit = txt(d.querySelector('.credits'));
+  for (const w of ['Practical Witness Encryption for NP', 'Tse', 'Vanjani', 'Vesely', '2026/2971', 'Hair and Sahai']) assert.ok(credit.includes(w), `the credits name ${w}`);
+  assert.ok([...d.querySelectorAll('.credits a')].some((a) => a.href === 'https://eprint.iacr.org/2026/2971'), 'the credit links the ePrint');
+  const hero = d.querySelector('.hero');
+  assert.ok(txt(hero).length < 420, `the head of the page stays short (${txt(hero).length} characters)`);
+  assert.deepEqual([...hero.querySelectorAll('.flow li .lbl')].map((e) => txt(e)), ['A fact', 'A proof', 'The lock opens']);
+  assert.deepEqual([...hero.querySelectorAll('.flow use')].map((u) => u.getAttribute('href')), ['#tk-eth', '#tk-btc', '#i-proof', '#tk-btc', '#i-unlock']);
+  for (const id of new Set([...d.querySelectorAll('use')].map((u) => u.getAttribute('href').slice(1)))) assert.ok(d.getElementById(id), `#${id} is in the page's sprite`);
+  assert.ok(!d.getElementById('tracker') && !d.getElementById('strip'), 'the tracker section and the strip are gone: the pool line is in the 75 ETH row');
 });
 
 test('every id the page\u2019s scripts look up is on the page', () => {
@@ -99,106 +83,81 @@ test('the tech section and the demos intro give the facts a reader needs, in pla
   assert.ok(!/href="#(limits|hood)"|id="(limits|hood)"/.test(OWN), 'no link or anchor points at a removed section');
 });
 
-// ---- the tracker ---------------------------------------------------------------------------------------------------------------------------------------------
+// ---- the pool line -------------------------------------------------------------------------------------------------------------------------------------------
 
 const wei = trk.ethToWei;
-const poolRead = (latest, finalized, extra = {}) => async () => ({ latest: typeof latest === 'bigint' ? latest : wei(latest), finalized: finalized == null ? null : typeof finalized === 'bigint' ? finalized : wei(finalized), block: 26_666_590, time: 1, finalBlock: 26_666_500, at: NOW, ...extra });
-function tracker(read, { hidden = false, now = () => NOW, opened = null } = {}) {
-  const d = doc(), timers = [];
-  const t = ui.mountTracker({ root: d.getElementById('tk'), threshold: wei('75'), thresholdText: '75', every: 45, read, now, opened, hidden: () => hidden,
-    setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {} });
-  const $ = (id) => d.getElementById(id);
-  return { d, t, timers, $, panel: $('tk'), shown: () => ({ chip: txt($('tk-state')), eth: txt($('tk-eth')), togo: txt($('tk-togo')), fin: txt($('tk-final')), pct: txt($('tk-pct')), msg: txt($('tk-msg')), fill: $('tk-fill').style.width, now: $('tk-bar').getAttribute('aria-valuenow'), state: $('tk').dataset.state }) };
+const poolRead = (latest) => async () => ({ latest: typeof latest === 'bigint' ? latest : wei(latest), finalized: null, block: 26_666_590, time: 1_766_000_000, finalBlock: null, at: NOW });
+// the 75 ETH row drawn into the page, its pool line wired to a stand-in reader, a clock and a timer the test holds
+function pool(read, { hidden = false, now = () => NOW } = {}) {
+  const d = doc(), timers = [], h = ui.demoCard(d, demo('eth-75'), DATA.links);
+  d.getElementById('demo-list').replaceChildren(h.card);
+  const p = ui.mountPool({ box: h.pool, read, every: 45, now, hidden: () => hidden, setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {} });
+  return { d, p, timers, box: h.pool, fig: h.pool.querySelector('b') };
 }
 
-test('tracker: below the line it shows the balance, the amount still to go, the final figure and the way in', async () => {
-  const h = tracker(poolRead('61.3565', '61.3570'));
-  assert.equal(h.shown().state, 'loading'); assert.equal(h.shown().eth, '\u2013');
-  await h.t.refresh();
-  assert.deepEqual(h.shown(), { chip: 'Below 75 ETH', eth: '61.3565', togo: '13.6435', fin: '61.3570', pct: '81.8%', msg: '13.6435 ETH more would reach 75 ETH.', fill: '81.8%', now: '81', state: 'below' });
-  assert.match(txt(h.$('tk-blk')), /^Ethereum block 26,666,590$/);
-  assert.equal(h.$('tk-of').textContent, '75'); assert.equal(h.$('tk-of2').textContent, '75 ETH'); assert.equal(h.$('tk-every').textContent, '45');
-  assert.equal(h.$('tk-bar').getAttribute('aria-valuetext'), '61.3565 of 75 ETH, 81.8%');
-  assert.equal(h.$('tk-cta').getAttribute('href'), '/starfish/'); assert.match(txt(h.$('tk-cta')), /^Add ETH on Starfish to help it cross/);
+test('pool line: hidden until the first read, then the balance cut to four places, with the way in to Starfish', async () => {
+  const h = pool(poolRead('77.25139999'));
+  assert.equal(h.box.hidden, true); assert.equal(txt(h.fig), '\u2013');
+  await h.p.refresh();
+  assert.equal(h.box.hidden, false); assert.equal(txt(h.fig), '77.2513', 'cut, never rounded up');
+  assert.equal(txt(h.box), 'Starfish pool now 77.2513 ETH See Starfish \u2192');
+  const a = h.box.querySelector('a'); assert.equal(a.getAttribute('href'), '/starfish/'); assert.equal(a.hasAttribute('target'), false, 'a link into the site opens in the page');
+  assert.equal(h.box.hasAttribute('aria-live'), false, 'a figure that moves is not read out each time it does');
 });
 
-test('tracker: the same reading again writes nothing to the page (the figure is a live region, and would be read out every refresh); a new figure is written', async () => {
-  let latest = '61.3565';
-  const h = tracker(async () => poolRead(latest, '61.3570')());
-  await h.t.refresh();
+test('pool line: the same reading again writes nothing to the page; a new figure is written', async () => {
+  let latest = '77.2513';
+  const h = pool(async () => poolRead(latest)());
+  await h.p.refresh();
   const records = [], seen = new h.d.defaultView.MutationObserver((r) => records.push(...r));
-  for (const id of ['tk-eth', 'tk-togo', 'tk-final', 'tk-pct', 'tk-msg']) seen.observe(h.$(id), { childList: true, characterData: true, subtree: true });
-  await h.t.refresh(); await new Promise((r) => setTimeout(r, 5));
+  seen.observe(h.box, { childList: true, characterData: true, subtree: true, attributes: true });
+  await h.p.refresh(); await new Promise((r) => setTimeout(r, 5));
   assert.equal(records.length, 0, 'nothing changed, nothing was written');
-  latest = '62.0000'; await h.t.refresh(); await new Promise((r) => setTimeout(r, 5));
-  assert.ok(records.length > 0, 'the observer does see a write when there is one'); assert.equal(h.shown().eth, '62.0000'); assert.equal(h.shown().togo, '13.0000');
+  latest = '78.0000'; await h.p.refresh(); await new Promise((r) => setTimeout(r, 5));
+  assert.ok(records.length > 0, 'the observer does see a write when there is one'); assert.equal(txt(h.fig), '78.0000');
 });
 
-test('tracker: 75 ETH is the line, not above it; one wei short is still below and never reads 100%', async () => {
-  const at = tracker(poolRead('75', '74.9999'));
-  await at.t.refresh();
-  assert.equal(at.shown().state, 'reached'); assert.equal(at.shown().chip, '75 ETH reached, not final yet');
-  assert.equal(at.shown().togo, '0.0000'); assert.equal(at.shown().pct, '100.0%'); assert.match(at.shown().msg, /^The pool holds 75 ETH or more\. The lock counts a finalized balance/);
-  const short = tracker(poolRead(wei('75') - 1n, wei('75') - 1n));
-  await short.t.refresh();
-  assert.equal(short.shown().state, 'below'); assert.equal(short.shown().chip, 'Below 75 ETH');
-  assert.equal(short.shown().eth, '74.9999', 'the balance is cut, never rounded up to the line');
-  assert.equal(short.shown().togo, '0.0001', 'the amount to go is rounded up, never down');
-  assert.equal(short.shown().pct, '99.9%');
-  const fin = tracker(poolRead('75.0000001', '75'));
-  await fin.t.refresh();
-  assert.equal(fin.shown().state, 'final'); assert.equal(fin.shown().chip, 'Final: a proof can be made');
-  assert.match(fin.shown().msg, /^A finalized Ethereum state holds 75 ETH or more: a proof of it can now be made\.$/);
-  assert.equal(fin.shown().fill, '100%');
-  for (const h of [at, fin]) { assert.match(txt(h.$('tk-cta')), /^See Starfish/, 'past the line there is nothing left to help it cross'); assert.equal(h.$('tk-cta').getAttribute('href'), '/starfish/'); }
-  assert.match(txt(short.$('tk-cta')), /^Add ETH on Starfish to help it cross/, 'one wei short, it still asks for ETH');
-  let eth = '75.5'; const back = tracker(async () => poolRead(eth, eth)()); await back.t.refresh(); assert.match(txt(back.$('tk-cta')), /^See Starfish/);
-  eth = '60'; await back.t.refresh(); assert.match(txt(back.$('tk-cta')), /^Add ETH on Starfish to help it cross/, 'if the balance falls back under the line it asks for ETH again');
+test('pool line: a read that fails before any figure shows nothing; after a good read it keeps the figure, marks it as the last one, and clears the mark when a read works again', async () => {
+  const bad = pool(async () => { throw new Error('down'); });
+  await bad.p.refresh();
+  assert.equal(bad.box.hidden, true, 'no figure, no line'); assert.equal(bad.box.hasAttribute('data-stale'), false);
+  let ok = true;
+  const flaky = pool(async () => { if (!ok) throw new Error('down'); return poolRead('77.2513')(); });
+  await flaky.p.refresh(); ok = false; await flaky.p.refresh();
+  assert.equal(flaky.box.hidden, false); assert.equal(txt(flaky.fig), '77.2513');
+  assert.equal(flaky.box.getAttribute('data-stale'), 'true'); assert.equal(flaky.box.getAttribute('title'), 'The last read failed; this is the previous figure.');
+  ok = true; await flaky.p.refresh();
+  assert.equal(flaky.box.hasAttribute('data-stale'), false); assert.equal(flaky.box.hasAttribute('title'), false);
 });
 
-test('tracker: a read that fails says so; after a good read it keeps the figure and says it is the last one', async () => {
-  const bad = tracker(async () => { throw new Error('down'); });
-  await bad.t.refresh();
-  assert.equal(bad.shown().state, 'error'); assert.equal(bad.shown().chip, 'Cannot read Ethereum right now'); assert.equal(bad.shown().eth, '\u2013');
-  assert.match(bad.shown().msg, /could not be read just now/); assert.equal(bad.$('tk-bar').getAttribute('aria-valuetext'), 'Not available');
-  let n = 0;
-  const flaky = tracker(async () => { if (n++) throw new Error('down'); return poolRead('61.3565', '61.3565')(); });
-  await flaky.t.refresh(); await flaky.t.refresh();
-  assert.equal(flaky.shown().eth, '61.3565'); assert.equal(flaky.shown().chip, 'Below 75 ETH \u00b7 last read');
-  assert.equal(flaky.shown().msg, 'The last read failed; this is the previous figure.');
-});
-
-test('tracker: it refreshes about every 45 s, not while the tab is hidden, never two reads at once, and when the tab returns after a long while', async () => {
+test('pool line: it refreshes about every 45 s, not while the tab is hidden, never two reads at once, and when the tab returns after a long while', async () => {
   let reads = 0;
-  const read = async () => { reads++; return poolRead('61', '61')(); };
-  const h = tracker(read);
-  await h.t.start();
+  const read = async () => { reads++; return poolRead('77')(); };
+  const h = pool(read);
+  await h.p.start();
   assert.equal(reads, 1); assert.equal(h.timers.at(-1).ms, 45_000);
   await h.timers.at(-1).fn(); assert.equal(reads, 2); assert.equal(h.timers.length, 2, 'the next read is scheduled');
-  const hid = tracker(read, { hidden: true });
-  await hid.t.start(); const before = reads;
+  const hid = pool(read, { hidden: true });
+  await hid.p.start(); const before = reads;
   await hid.timers.at(-1).fn(); assert.equal(reads, before, 'a hidden tab does not read'); assert.equal(hid.timers.length, 2, 'it still keeps its schedule');
-  const p = tracker(read); const a = p.t.refresh(), b = p.t.refresh(); await Promise.all([a, b]);
+  const p = pool(read); const a = p.p.refresh(), b = p.p.refresh(); await Promise.all([a, b]);
   assert.equal(reads, before + 1, 'a second refresh while one is out does nothing');
-  let clock = NOW; const v = tracker(read, { now: () => clock }); await v.t.refresh(); const r0 = reads;
+  let clock = NOW; const v = pool(read, { now: () => clock }); await v.p.refresh(); const r0 = reads;
   Object.defineProperty(v.d, 'hidden', { get: () => false, configurable: true });
   clock += 10_000; v.d.dispatchEvent(new v.d.defaultView.Event('visibilitychange')); await new Promise((r) => setTimeout(r, 5)); assert.equal(reads, r0, 'a short while: no read');
   clock += 40_000; v.d.dispatchEvent(new v.d.defaultView.Event('visibilitychange')); await new Promise((r) => setTimeout(r, 5)); assert.equal(reads, r0 + 1, 'a long while: a read on return');
-  h.t.stop();
+  h.p.stop();
 });
 
-test('tracker arithmetic: exact wei, cut for the balance and rounded up for what is to go', () => {
+test('pool arithmetic: exact wei, cut for the balance and rounded up for what is to go', () => {
   assert.equal(trk.ethToWei('75'), 75n * 10n ** 18n); assert.equal(trk.ethToWei('74.5'), 745n * 10n ** 17n);
   for (const bad of ['', '75.', '.5', '-1', '1e3', '0x10', '75 ETH', null, undefined, '1.1234567890123456789']) assert.equal(trk.ethToWei(bad), null, String(bad));
   assert.equal(trk.fmtEth(wei('74.99999999')), '74.9999'); assert.equal(trk.fmtEth(wei('74.99999999'), 4, 'ceil'), '75.0000');
   assert.equal(trk.fmtEth(wei('1234.5')), '1,234.5000'); assert.equal(trk.fmtEth(0n), '0.0000');
   assert.equal(trk.hexWei('0xde0b6b3a7640000'), 10n ** 18n); for (const bad of ['0x', 'zz', 5, null, '0x' + '1'.repeat(65)]) assert.equal(trk.hexWei(bad), null);
-  const v = trk.view({ threshold: wei('75'), latest: wei('61.3565'), finalized: null });
-  assert.equal(v.state, 'below'); assert.equal(v.finalText, null);
-  assert.equal(trk.view({ threshold: wei('75') }).state, 'loading'); assert.equal(trk.view({ threshold: wei('75'), error: true }).state, 'error');
 });
 
-test('tracker read: asks the latest and the finalized balance and block, falls back call by call, and throws only when no balance came', async () => {
+test('pool read: asks the latest and the finalized balance and block, falls back call by call, and throws only when no balance came', async () => {
   const asked = [];
   const rpc = { batch: async (calls) => { asked.push(...calls); return ['0x' + wei('61.3565').toString(16), '0x' + wei('61.357').toString(16), { number: '0x196dfdd', timestamp: '0x69458e5f' }, { number: '0x196dfa0', timestamp: '0x69458b5f' }]; } };
   const r = await trk.readPool(rpc, POOL, () => 7);
@@ -211,243 +170,108 @@ test('tracker read: asks the latest and the finalized balance and block, falls b
   await assert.rejects(trk.readPool({ batch: async () => ['nonsense', '0x1', {}, {}] }, POOL));
 });
 
-// ---- the demo cards ------------------------------------------------------------------------------------------------------------------------------------------
+// ---- the demo rows ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 const cardsOf = (data = DATA) => { const d = doc(); const handles = ui.renderDemos(d.getElementById('demo-list'), data); return { d, handles, cards: [...d.querySelectorAll('#demo-list > article')] }; };
 const hrefs = (e) => [...e.querySelectorAll('a')].map((a) => a.getAttribute('href'));
 
-test('demo cards: three, in order, from the data file; done ones link their txids and blocks to the explorer', () => {
+test('demo rows: four, in order, from the data file; each has its route, a plain sentence, three nodes and a status with its day, and says little before "All steps"', () => {
+  const { cards, handles } = cardsOf();
+  assert.deepEqual(cards.map((c) => c.id), ['demo-eth-75', 'demo-eth-canary', 'demo-vending', 'demo-tripwire']);
+  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'done', 'done']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('h3'))), ['The 75 ETH lock', 'Ethereum balance lock', 'Vending lock', 'Tripwire lock']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.chip'))), ['Done \u00b7 20 Dec', 'Done \u00b7 19 Dec', 'Done \u00b7 19 Dec', 'Done \u00b7 19 Dec']);
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.plain'))), DATA.demos.map((d) => d.plain));
+  assert.deepEqual(cards.map((c) => txt(c.querySelector('.route'))), ['Ethereum to Bitcoin', 'Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin']);
+  for (const c of cards) assert.equal(c.querySelectorAll('.rail > li').length, 3, c.id);
+  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.route use')].map((u) => u.getAttribute('href'))), [['#tk-eth', '#tk-btc'], ['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
+  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li')].map((li) => li.querySelector('.ic use').getAttribute('href'))),
+    [['#tk-btc', '#tk-eth', '#tk-btc'], ['#tk-btc', '#tk-eth', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc'], ['#tk-btc', '#tk-btc', '#tk-btc']], 'each node wears the logo of the chain it happened on');
+  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li .badge use')].map((u) => u.getAttribute('href'))), cards.map(() => ['#i-lock', '#i-unlock']), 'the coin that is locked and the coin that moves');
+  assert.deepEqual(Object.keys(handles), ['eth-75', 'eth-canary', 'vending', 'tripwire']);
+  assert.ok(handles['eth-75'].pool && !handles['eth-canary'].pool && !handles.vending.pool && !handles.tripwire.pool, 'only the 75 ETH lock has a pool line');
+  for (const c of cards) { const clone = c.cloneNode(true); clone.querySelector('details').remove(); assert.ok(txt(clone).length < 320, `${c.id}: a row says little before "All steps" (${txt(clone).length} characters)`); assert.ok(c.querySelector('details').open === false); }
+});
+
+test('demo rows: each node links its proof, the Bitcoin transaction or the Ethereum block, and every link out opens safely', () => {
   const { cards } = cardsOf();
-  assert.deepEqual(cards.map((c) => c.id), ['demo-eth-canary', 'demo-vending', 'demo-tripwire']);
-  assert.deepEqual(cards.map((c) => c.dataset.status), ['done', 'done', 'done']);
-  const vend = hrefs(cards[1]);
-  for (const [tx, block] of [['915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664', 980821], ['d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899', 980823], ['97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175', 980826]]) {
-    assert.ok(vend.includes(`https://mempool.space/tx/${tx}`), `vending links tx ${tx.slice(0, 8)}`);
-    assert.ok(vend.includes(`https://mempool.space/block/${block}`), `vending links block ${block}`);
-  }
-  const canary = hrefs(cards[0]);
-  assert.ok(canary.includes('https://mempool.space/block/980808')); assert.ok(canary.includes('https://mempool.space/block/980811'));
-  assert.ok(canary.some((h) => h.startsWith('https://etherscan.io/block/266649')), 'the canary names the Ethereum block the balance arrived in');
-  for (const c of cards) for (const a of c.querySelectorAll('a')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); assert.match(a.href, /^https:\/\//); }
-  const trip = hrefs(cards[2]);
-  for (const [tx, block] of [['ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef', 980834], ['892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4', 980835], ['90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7', 980841]]) {
-    assert.ok(trip.includes(`https://mempool.space/tx/${tx}`), `tripwire links tx ${tx.slice(0, 8)}`);
-    assert.ok(trip.includes(`https://mempool.space/block/${block}`), `tripwire links block ${block}`);
-  }
-  for (const c of cards) assert.equal(c.querySelectorAll('ol.steps li.s.done').length, 6, c.id);
-  assert.ok(cards.every((c) => !c.querySelector('.live-box')), 'a finished demo has no live check');
+  const proofs = (c) => [...c.querySelectorAll('.rail .pf a')].map((a) => a.getAttribute('href'));
+  const tx = (id) => `https://mempool.space/tx/${id}`;
+  assert.deepEqual(proofs(cards[0]), [tx(FUNDING), 'https://etherscan.io/block/26671834', tx(SWEEP)]);
+  assert.deepEqual(proofs(cards[1]), [tx('b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f'), 'https://etherscan.io/block/26664910', tx('b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea')]);
+  assert.deepEqual(proofs(cards[2]), [tx('915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664'), tx('d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899'), tx('97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175')]);
+  assert.deepEqual(proofs(cards[3]), [tx('ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef'), tx('892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4'), tx('90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7')]);
+  assert.deepEqual(cards.map((c) => [...c.querySelectorAll('.rail > li .fig')].map((e) => txt(e))),
+    [['7,000 sats', '76.24 ETH', '6,850 sats'], ['700 sats', '0.003453 ETH', '550 sats'], ['1,000 sats', '600 sats', '850 sats'], ['1,000 sats', '738 sats', '850 sats']]);
+  for (const c of cards) for (const a of c.querySelectorAll('a[href^="https://"]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
 });
 
-test('demo cards: a running tripwire card has a live box, and its pending steps show no facts or links', () => {
-  const [, , card] = cardsOf(RUNNING).cards;
-  assert.equal(txt(card.querySelector('.demo-h .chip.live')), 'Running now');
-  assert.ok(card.querySelector('.live-box'));
-  const li = [...card.querySelectorAll('ol.steps > li')];
-  assert.equal(li.length, 6); assert.deepEqual(li.map((x) => x.className.replace('s ', '')), ['done', 'pending', 'pending', 'pending', 'pending', 'pending']);
-  for (const x of li.slice(1)) assert.equal(x.querySelectorAll('a').length, 0, 'a pending step links nothing');
-  assert.ok(li[1].querySelector('.sr').textContent === 'Not yet: ');
-  assert.equal(txt(card.querySelector('.live-box h4 span:last-child')), 'reading\u2026');
+test('demo rows: "All steps" holds the sentence, the six steps with their blocks, days and links, the headline and the facts', () => {
+  const { cards } = cardsOf(), c = cards[0];
+  const det = c.querySelector('details');
+  assert.equal(txt(det.querySelector('summary')), 'All steps');
+  assert.equal(c.querySelectorAll('ol.steps li.s.done').length, 6);
+  assert.match(txt(c.querySelector('.sum')), /^On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH/);
+  const links = [...det.querySelectorAll('a')].map((a) => a.href);
+  for (const [t, block] of [[FUNDING, 980811], [SWEEP, 980938]]) { assert.ok(links.includes(`https://mempool.space/tx/${t}`), `tx ${t.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); }
+  assert.ok(links.includes('https://etherscan.io/block/26671834'), 'the Ethereum block the balance was read at');
+  assert.ok(links.includes(`https://etherscan.io/address/${POOL}`), 'the pool');
+  assert.match(txt(c.querySelector('.headline')), /^57 minutes from the start of the proof to the block holding the spend\.$/);
+  const refs = [...c.querySelectorAll('.refs')].map((r) => txt(r)).join(' | ');
+  for (const t of ['19 Dec 15:06 UTC', '20 Dec 13:17 UTC', '20 Dec 14:27 UTC']) assert.ok(refs.includes(t), `a step shows ${t}`);
+  const facts = txt(c.querySelector('dl.facts'));
+  for (const w of ['76.24385364 ETH', '26,671,834', 'Lock output', 'Funding fee', 'Spend fee']) assert.ok(facts.includes(w), `the facts say ${w}`);
+  assert.ok([...c.querySelectorAll('dl.facts a')].map((a) => a.href).includes('https://mempool.space/address/bc1pfkxcx6m2kmhgtcpd8p6qlggs7zrfrwf30hty6uhj87d532hc85tq2vqhpf'), 'the lock output links to its address');
+  assert.ok(!c.querySelector('script, img, iframe'), 'text only');
 });
 
-test('demo cards: a pending step shows nothing it carries, an empty card draws, an unknown status is "planned", and a list with nothing says so', () => {
+test('demo rows: a node whose step has not happened is dimmed and links nothing, an active one is shown plainly; an unknown status is "planned"; a list with nothing says so', () => {
   const d = doc();
-  const h = ui.demoCard(d, { id: 'x', route: 'Bitcoin to Bitcoin', title: 'A', status: 'running', steps: [{ label: 'Funded', state: 'pending', btc: { tx: 'ab'.repeat(32), block: 5 }, eth: { block: 7 }, at: '2026-12-20T10:00:00Z', dur: 12, src: 'chain' }] }, DATA.links);
-  assert.equal(h.card.querySelectorAll('a').length, 0); assert.equal(h.card.querySelector('.refs'), null);
+  const run = { id: 'x', route: 'Bitcoin to Bitcoin', title: 'A', chains: ['btc', 'btc'], status: 'running', date: '2026-12-21',
+    flow: [{ chain: 'btc', label: 'Locked', fig: '1,000 sats', step: 0, badge: 'lock' }, { chain: 'btc', label: 'Paid', fig: '600 sats', step: 1 }, { chain: 'btc', label: 'Unlocked', fig: '850 sats', step: 2, badge: 'unlock' }],
+    steps: [{ label: 'Funded', state: 'done', btc: { tx: 'ab'.repeat(32), block: 980_000 }, src: 'chain' }, { label: 'Paid', state: 'active', btc: { tx: 'cd'.repeat(32) } }, { label: 'Spent', state: 'pending', btc: { tx: 'ef'.repeat(32) } }] };
+  const h = ui.demoCard(d, run, DATA.links);
+  const lis = [...h.card.querySelectorAll('.rail > li')];
+  assert.deepEqual(lis.map((li) => li.className), ['', 'active', 'pending']);
+  assert.deepEqual(lis.map((li) => li.querySelectorAll('.pf a').length), [1, 1, 0], 'a step that has not happened links nothing, whatever the data holds');
+  assert.equal(lis[2].querySelector('.lbl .sr').textContent, 'Not yet: '); assert.equal(lis[0].querySelector('.lbl .sr'), null);
+  assert.equal(txt(h.card.querySelector('.chip')), 'running \u00b7 21 Dec'); assert.ok(h.card.querySelector('.chip.live'), 'a demo under way has the live mark');
+  assert.equal(h.card.querySelectorAll('.route use').length, 1, 'two Bitcoin ends are one logo');
+  assert.equal(h.card.querySelectorAll('ol.steps > li').length, 3); assert.deepEqual([...h.card.querySelectorAll('ol.steps > li')].map((li) => li.querySelectorAll('a').length), [2, 1, 0], 'the ledger links the block and the tx of a done step, the tx of an active one, and nothing for the pending step');
   const bare = ui.demoCard(d, { id: 'y', route: '', title: 'B', status: 'weird' }, DATA.links);
-  assert.equal(bare.card.dataset.status, 'planned'); assert.ok(bare.card.querySelector('summary'));
-  assert.equal(bare.hasLive, false);
+  assert.equal(bare.card.dataset.status, 'planned'); assert.equal(bare.card.querySelector('.rail'), null); assert.equal(bare.pool, null); assert.ok(bare.card.querySelector('summary'));
   const empty = ui.renderDemos(d.getElementById('demo-list'), { demos: [] });
   assert.deepEqual(empty, {}); assert.match(txt(d.getElementById('demo-list')), /^No demos are listed yet\.$/);
   const noLinks = cardsOf({ ...DATA, links: undefined });
-  assert.equal(noLinks.cards[1].querySelectorAll('a').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
-  assert.match(txt(noLinks.cards[1]), /915b3c59/);
+  assert.equal(noLinks.cards[2].querySelectorAll('a').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
+  assert.match(txt(noLinks.cards[2]), /915b3c59/);
 });
 
-test('demo cards: what the data file says is text, never markup, and a link is built only from an id of the right shape', () => {
+test('demo rows: what the data file says is text, never markup; a link is built only from an id of the right shape; the pool link only from a path on the site', () => {
   const d = doc();
   const evil = '<img src=x onerror=alert(1)>';
-  const h = ui.demoCard(d, { id: 'z', route: evil, title: evil, tag: evil, summary: evil, status: 'done', statusText: evil, headline: evil, shows: evil,
+  const h = ui.demoCard(d, { id: 'z', route: evil, title: evil, plain: evil, summary: evil, status: 'done', statusText: evil, date: evil, headline: evil, shows: evil, chains: ['btc', evil],
+    flow: [{ chain: evil, label: evil, fig: evil, step: 0, badge: evil }], live: { label: evil, href: 'https://evil.example/', cta: evil },
     steps: [{ label: evil, note: evil, state: 'done', btc: { tx: evil, block: evil }, eth: { address: evil, block: evil } }], facts: [{ k: evil, v: evil, btcTx: evil }] }, DATA.links);
-  assert.equal(h.card.querySelector('img'), null); assert.equal(h.card.querySelectorAll('a').length, 0);
+  assert.equal(h.card.querySelector('img'), null); assert.equal(h.card.querySelectorAll('a').length, 0, 'no link from an id of the wrong shape, nor from a path off the site');
   assert.ok(txt(h.card).includes(evil));
+  assert.equal(h.card.querySelectorAll('.badge').length, 0, 'an unknown badge is not drawn');
   assert.equal(ui.explorer(DATA.links, 'btcTx', '../../x'), null); assert.equal(ui.explorer(DATA.links, 'btcTx', 'ab'.repeat(32)), `https://mempool.space/tx/${'ab'.repeat(32)}`);
   assert.equal(ui.explorer({ btcTx: 'javascript:alert({id})' }, 'btcTx', 'ab'.repeat(32)), null);
   assert.equal(ui.explorer({ btcTx: 'http://x.org/{id}' }, 'btcTx', 'ab'.repeat(32)), null);
   assert.equal(ui.explorer({ btcTx: 'https://x.org/tx' }, 'btcTx', 'ab'.repeat(32)), null);
   assert.equal(ui.explorer(DATA.links, 'ethAddress', '0x12'), null); assert.equal(ui.explorer(DATA.links, 'ethBlock', '26664925'), 'https://etherscan.io/block/26664925');
+  for (const href of ['//evil.example/x', '/a b', '/x?y=1', 'javascript:alert(1)', '']) assert.equal(ui.demoCard(d, { id: 'q', title: 'Q', live: { label: 'L', href } }, DATA.links).card.querySelectorAll('a').length, 0, `the pool link is not made from ${JSON.stringify(href)}`);
 });
 
-test('the result block under the tracker stays hidden until the data file has one', () => {
-  const d = doc(), host = d.getElementById('tk-result');
-  for (const none of [null, undefined, {}, { steps: [] }, { steps: 'x' }]) { ui.renderResult(d, host, none, DATA.links); assert.equal(host.hidden, true); assert.equal(host.childNodes.length, 0); }
-  ui.renderResult(d, host, { title: 'It opened', steps: [{ label: 'Opened', state: 'done', btc: { tx: 'ab'.repeat(32) }, src: 'chain' }] }, DATA.links);
-  assert.equal(host.hidden, false); assert.equal(txt(host.querySelector('h3')), 'It opened'); assert.equal(host.querySelectorAll('li.s.done').length, 1);
-});
-
-test('the result block: a sentence, the six steps with their Bitcoin and Ethereum links, the headline and the facts; each step shows its day', () => {
-  const d = doc(), host = d.getElementById('tk-result'), res = DATA.tracker.result;
-  assert.equal(res.status, 'done');
-  ui.renderResult(d, host, res, DATA.links);
-  assert.equal(host.hidden, false);
-  assert.equal(txt(host.querySelector('h3')), 'What happened');
-  assert.match(txt(host.querySelector('.sum')), /^On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH/);
-  assert.equal(host.querySelectorAll('ol.steps li.s.done').length, 6);
-  const links = [...host.querySelectorAll('a')].map((a) => a.href);
-  for (const [tx, block] of [[FUNDING, 980811], [SWEEP, 980938]]) { assert.ok(links.includes(`https://mempool.space/tx/${tx}`), `tx ${tx.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); }
-  assert.ok(links.includes('https://etherscan.io/block/26671834'), 'the Ethereum block the balance was read at');
-  assert.ok(links.includes(`https://etherscan.io/address/${POOL}`), 'the pool');
-  assert.match(txt(host.querySelector('.headline')), /^57 minutes from the start of the proof to the block holding the spend\.$/);
-  const refs = [...host.querySelectorAll('.refs')].map((r) => txt(r)).join(' | ');
-  for (const t of ['19 Dec 15:06 UTC', '20 Dec 13:17 UTC', '20 Dec 14:27 UTC']) assert.ok(refs.includes(t), `a step shows ${t}`);
-  const facts = txt(host.querySelector('details'));
-  for (const w of ['76.24385364 ETH', '26,671,834', 'Lock output', 'Funding fee', 'Spend fee']) assert.ok(facts.includes(w), `the facts say ${w}`);
-  assert.ok([...host.querySelectorAll('details a')].map((a) => a.href).includes('https://mempool.space/address/bc1pfkxcx6m2kmhgtcpd8p6qlggs7zrfrwf30hty6uhj87d532hc85tq2vqhpf'), 'the lock output links to its address');
-  for (const a of host.querySelectorAll('a')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); assert.match(a.href, /^https:\/\//); }
-  assert.ok(!host.querySelector('script, img, iframe'), 'text only');
-});
-
-test('data file: the 75 ETH lock result carries the txids, blocks and times read from the chain, and its run is the fourth of the step-through', () => {
-  const r = DATA.tracker.result;
-  assert.deepEqual(r.steps.map((s) => s.label), ['Lock written', 'Bitcoin output funded', 'Ethereum condition met', 'Proof made', 'Lock opened', 'Spent on Bitcoin']);
-  assert.ok(r.steps.every((s) => s.state === 'done'), 'a finished lock has finished steps');
-  assert.deepEqual(r.steps.filter((s) => s.btc?.tx).map((s) => [s.btc.block, s.btc.tx, s.at]), [[980811, FUNDING, '2026-12-19T15:06:45Z'], [980938, SWEEP, '2026-12-20T14:27:38Z']]);
-  const eth = r.steps.find((s) => s.eth);
-  assert.equal(eth.eth.block, 26671834); assert.equal(eth.eth.address, POOL); assert.equal(eth.at, '2026-12-20T13:17:11Z');
-  // the proof began at 13:30:29 UTC and the block holding the spend came at 14:27:38 UTC
-  assert.equal(Math.round((Date.parse('2026-12-20T14:27:38Z') - Date.parse('2026-12-20T13:30:29Z')) / 60000), 57); assert.match(r.headline, /^57 minutes /);
-  assert.deepEqual(DATA.life.runs.map((x) => x.id), ['canary', 'vending', 'tripwire', 'eth75']);
-  assert.equal(DATA.life.runs[3].total, '57 minutes from the start of the proof to the block holding the spend');
-  assert.equal(DATA.life.runs[3].stages.proof.sec, 991); assert.equal(DATA.life.runs[3].stages.open.sec, 1230.8);
-  for (const f of r.facts) assert.ok(f.k && f.v, 'every fact has a name and a value');
-});
-
-test('tracker once the lock is spent: it says where the pool stands now, hides "to go", and points at Starfish whatever the balance', async () => {
-  const opened = { text: 'Opened', line: DATA.tracker.result.line };
-  const low = tracker(poolRead('61.3565', '61.3570'), { opened });
-  assert.equal(low.$('tk-now').hidden, false); assert.equal(low.$('tk-togo').parentElement.hidden, true);
-  await low.t.refresh();
-  assert.equal(txt(low.$('tk-state')), 'Below 75 ETH'); assert.equal(txt(low.$('tk-msg')), opened.line); assert.equal(low.$('tk-state').classList.contains('live'), false);
-  assert.match(txt(low.$('tk-cta')), /^See Starfish/); assert.equal(low.$('tk-cta').getAttribute('href'), '/starfish/');
-  const up = tracker(poolRead('76.2438', '76.2438'), { opened }); await up.t.refresh();
-  assert.equal(txt(up.$('tk-state')), '75 ETH or more'); assert.equal(txt(up.$('tk-msg')), opened.line); assert.match(txt(up.$('tk-cta')), /^See Starfish/);
-  // the lock not spent yet: the panel keeps its own words, and the small heading stays hidden
-  const before = tracker(poolRead('76.2438', '76.2438')); await before.t.refresh();
-  assert.equal(txt(before.$('tk-state')), 'Final: a proof can be made'); assert.equal(before.$('tk-now').hidden, true); assert.equal(before.$('tk-togo').parentElement.hidden, false);
-  // a read that fails still says so
-  const down = tracker(async () => { throw new Error('down'); }, { opened }); await down.t.refresh();
-  assert.equal(txt(down.$('tk-state')), 'Cannot read Ethereum right now');
-});
-
-test('the strip: once the 75 ETH lock is spent its tile says Done and where, like the others, with no live figure; with no result it stays live', () => {
-  const d = doc(), strip = d.getElementById('strip');
-  ui.renderStrip(strip, DATA); ui.renderStrip(strip, DATA);
-  const tile = d.getElementById('st-live');
-  assert.equal(tile.classList.contains('live'), false); assert.equal(txt(tile.querySelector('.chip')), 'Done'); assert.equal(tile.querySelector('.chip').classList.contains('live'), false);
-  assert.equal(tile.querySelector('.fig').hidden, true); assert.equal(tile.querySelector('.bar').hidden, true);
-  assert.equal(tile.querySelectorAll('.m').length, 1, 'drawn twice, one line'); assert.equal(txt(tile.querySelector('.m')), 'Spent on Bitcoin \u00b7 block 980,938');
-  const none = structuredClone(DATA); none.tracker.result = null;
-  const d2 = doc(); ui.renderStrip(d2.getElementById('strip'), none);
-  const live2 = d2.getElementById('st-live');
-  assert.equal(live2.classList.contains('live'), true); assert.equal(live2.querySelector('.fig').hidden, false); assert.equal(live2.querySelector('.m'), null); assert.equal(txt(live2.querySelector('.chip')), 'Live');
-});
-
-// ---- the tripwire card's live check --------------------------------------------------------------------------------------------------------------------------
-
-const notFound = () => Object.assign(new Error('Transaction not found'), { status: 404 });
-const fakeGet = (map) => async (path) => { if (!(path in map)) throw notFound(); const v = map[path]; if (v instanceof Error) throw v; return { value: v }; };
-const txOf = (txid, { confirmed = false, block = null, vin = [], vout = [] } = {}) => ({ txid, status: confirmed ? { confirmed: true, block_height: block, block_time: 1_800_000_000 } : { confirmed: false }, vin, vout });
-const fundTx = (o = {}, pays = W.lockAddress) => txOf(W.fundingTxid, { vout: [{ scriptpubkey_address: pays, value: 1000 }, { scriptpubkey_address: 'bc1qchange', value: 1170 }], ...o });
-const trigTx = (o = {}, coin = W.coin) => txOf(W.triggerTxid, { vin: [{ txid: coin.txid, vout: coin.vout, witness: ['aa'.repeat(64)] }], vout: [{ value: 500 }], ...o });
-const COIN = `/tx/${W.coin.txid}/outspend/${W.coin.vout}`, FUND = `/tx/${W.fundingTxid}`, TRIG = `/tx/${W.triggerTxid}`;
-// as the chain stood when this was written: funded and waiting in the mempool; the coin unspent; the trigger not sent. The relay answers {"confirmed":false} on /status even for a txid it has never seen.
-const WAITING = { [FUND]: fundTx(), [`${FUND}/status`]: { confirmed: false }, [`${FUND}/outspend/0`]: { spent: false }, [COIN]: { spent: false }, [`${TRIG}/status`]: { confirmed: false } };
-const rowsOf = async (map, w = W) => { const r = await live.checkWatch(fakeGet(map), w, () => NOW); return { r, rows: Object.fromEntries(live.watchRows(r, w).map((x) => [x.key, x])), steps: live.overlay(running.steps, r, w) }; };
-const stepState = (steps, watch) => steps.find((s) => s.watch === watch);
-
-test('live check: funded and waiting in the mempool, coin unspent, trigger not sent: and a txid the relay has never seen is "not sent", not "in the mempool"', async () => {
-  const { rows, steps } = await rowsOf(WAITING);
-  assert.equal(rows.funding.text, 'funded, seen in the mempool: waiting for a block'); assert.equal(rows.funding.tone, 'active');
-  assert.equal(rows.coin.text, 'still unspent: waiting to be spent');
-  assert.equal(rows.trigger.text, 'not sent yet'); assert.equal(rows.trigger.tone, 'pending');
-  assert.equal(rows.sweep.text, 'not yet');
-  assert.equal(stepState(steps, 'funding').state, 'active'); assert.equal(stepState(steps, 'funding').live, true); assert.equal(stepState(steps, 'funding').btc.tx, W.fundingTxid);
-  assert.equal(stepState(steps, 'trigger').state, 'pending'); assert.ok(!stepState(steps, 'trigger').live);
-  assert.equal(stepState(steps, 'sweep').state, 'pending');
-});
-
-test('live check: confirmed funding shows its block; a transaction that does not pay the lock address is not taken for the funding', async () => {
-  const done = await rowsOf({ ...WAITING, [FUND]: fundTx({ confirmed: true, block: 980_900 }) });
-  assert.equal(done.rows.funding.text, 'funded, confirmed in block 980,900'); assert.equal(done.rows.funding.tone, 'done');
-  assert.deepEqual([stepState(done.steps, 'funding').state, stepState(done.steps, 'funding').btc.block], ['done', 980_900]);
-  const wrong = await rowsOf({ ...WAITING, [FUND]: fundTx({ confirmed: true, block: 980_900 }, 'bc1qsomewhereelse') });
-  assert.match(wrong.rows.funding.text, /does not pay the lock address: check the data file/);
-  assert.equal(stepState(wrong.steps, 'funding').state, 'pending', 'the step is left as the data file has it');
-});
-
-test('live check: a trigger in the mempool or a block follows the coin even when the explorers disagree, and one that does not spend the coin counts for nothing', async () => {
-  const seen = await rowsOf({ ...WAITING, [TRIG]: trigTx() });   // the coin's outspend still says unspent: one explorer lags the other
-  assert.equal(seen.rows.trigger.text, 'sent, seen in the mempool'); assert.equal(seen.rows.coin.text, 'spent, in the mempool');
-  assert.equal(stepState(seen.steps, 'trigger').state, 'active');
-  const conf = await rowsOf({ ...WAITING, [TRIG]: trigTx({ confirmed: true, block: 981_000 }), [COIN]: { spent: true, txid: W.triggerTxid, status: { confirmed: true, block_height: 981_000 } } });
-  assert.equal(conf.rows.trigger.text, 'confirmed in block 981,000; 2 confirmations are needed, the block and 1 after it'); assert.equal(conf.rows.coin.text, 'spent in block 981,000');
-  assert.deepEqual([stepState(conf.steps, 'trigger').state, stepState(conf.steps, 'trigger').btc.block], ['done', 981_000]);
-  const stranger = await rowsOf({ ...WAITING, [TRIG]: trigTx({}, { txid: 'cd'.repeat(32), vout: 0 }) });
-  assert.match(stranger.rows.trigger.text, /does not spend the trigger coin: check the data file/); assert.equal(stranger.rows.trigger.tone, 'pending');
-  assert.equal(stepState(stranger.steps, 'trigger').state, 'pending'); assert.equal(stranger.rows.coin.text, 'still unspent: waiting to be spent');
-  const other = await rowsOf({ ...WAITING, [COIN]: { spent: true, txid: 'ef'.repeat(32), status: { confirmed: false } } });
-  assert.match(other.rows.coin.text, /by a transaction that is not the planned one/);
-});
-
-test('live check: the lock output spent is told apart as opened (one 64-byte signature), refunded (the script path) or just spent', async () => {
-  const S = 'fe'.repeat(32), funded = { ...WAITING, [FUND]: fundTx({ confirmed: true, block: 980_900 }) };
-  const spend = (witness, confirmed = true) => ({ ...funded, [`${FUND}/outspend/0`]: { spent: true, txid: S, vin: 0, status: confirmed ? { confirmed: true, block_height: 981_020 } : { confirmed: false } }, [`/tx/${S}`]: txOf(S, { vin: [{ txid: W.fundingTxid, vout: 0, witness }] }) });
-  const opened = await rowsOf(spend(['aa'.repeat(64)]));
-  assert.equal(opened.rows.sweep.text, 'opened and swept in block 981,020'); assert.deepEqual([stepState(opened.steps, 'sweep').state, stepState(opened.steps, 'sweep').btc.tx], ['done', S]);
-  const refunded = await rowsOf(spend(['aa'.repeat(64), 'bb'.repeat(30), 'cc'.repeat(33)]));
-  assert.equal(refunded.rows.sweep.text, 'taken back through the refund leaf in block 981,020');
-  assert.equal((await rowsOf(spend([]))).rows.sweep.text, 'spent in block 981,020');
-  const pending = await rowsOf(spend(['aa'.repeat(64)], false));
-  assert.equal(pending.rows.sweep.text, 'opened and swept, in the mempool'); assert.equal(stepState(pending.steps, 'sweep').state, 'active');
-});
-
-test('live check: a read that fails is "could not be read", never a guess; a data file with no ids says "not set yet"', async () => {
-  const down = Object.assign(new Error('boom'), { status: 502 });
-  const { rows, steps } = await rowsOf({ [FUND]: down, [COIN]: down, [TRIG]: down });
-  for (const k of ['funding', 'coin', 'trigger']) assert.equal(rows[k].text, 'could not be read right now', k);
-  assert.equal(rows.sweep.text, 'after the lock is funded');
-  assert.ok(steps.every((s, i) => s.state === running.steps[i].state), 'no step moves on a failed read');
-  const unset = await rowsOf({}, { lockAddress: W.lockAddress });
-  for (const k of ['funding', 'coin', 'trigger']) assert.equal(unset.rows[k].text, 'not set yet', k);
-  const garbage = await rowsOf({ [FUND]: 'not json', [COIN]: { spent: false } });
-  assert.equal(garbage.rows.funding.text, 'could not be read right now');
-});
-
-test('live check: the card paints the rows with explorer links and a time, marks the steps it read as live, and says when it cannot check', async () => {
-  const d = doc();
-  const h = ui.demoCard(d, running, DATA.links);
-  const r = await live.checkWatch(fakeGet({ ...WAITING, [FUND]: fundTx({ confirmed: true, block: 980_900 }) }), W, () => NOW);
-  h.setLive(r);
-  const rows = [...h.card.querySelectorAll('.live-row')];
-  assert.equal(rows.length, 4); assert.match(txt(rows[0]), /^Lock output\s*funded, confirmed in block 980,900/);
-  assert.ok(hrefs(rows[0]).includes(`https://mempool.space/tx/${W.fundingTxid}`)); assert.ok(hrefs(rows[2]).includes(`https://mempool.space/tx/${W.triggerTxid}`));
-  assert.match(txt(h.card.querySelector('.live-box h4 span:last-child')), /^checked \d/);
-  const funded = h.card.querySelectorAll('ol.steps > li')[1];
-  assert.ok(funded.className.includes('done')); assert.ok(hrefs(funded).includes('https://mempool.space/block/980900')); assert.equal(txt(funded.querySelector('.src')), 'live chain');
-  h.setLiveDown(); assert.equal(txt(h.card.querySelector('.live-box h4 span:last-child')), 'cannot check right now');
-});
-
-test('live check: the same answer again does not redraw the card (a screen reader is not read it again); a changed answer does; only the live rows are a live region', async () => {
-  const d = doc();
-  assert.ok(!d.getElementById('demo-list').hasAttribute('aria-live'), 'the whole list is not a live region');
-  const h = ui.demoCard(d, running, DATA.links);
-  assert.equal(h.card.querySelector('.live-box').hasAttribute('aria-live'), false); assert.equal(h.card.querySelector('.live-box > div[aria-live="polite"]') != null, true);
-  const same = await live.checkWatch(fakeGet(WAITING), W, () => NOW);
-  h.setLive(same);
-  const before = h.card.querySelector('.live-row'), step = h.card.querySelector('ol.steps > li');
-  h.setLive({ ...same, at: NOW + 60_000 });
-  assert.equal(h.card.querySelector('.live-row'), before, 'the rows are the same nodes'); assert.equal(h.card.querySelector('ol.steps > li'), step, 'and so are the steps');
-  h.setLive(await live.checkWatch(fakeGet({ ...WAITING, [FUND]: fundTx({ confirmed: true, block: 980_900 }) }), W, () => NOW + 120_000));
-  assert.notEqual(h.card.querySelector('.live-row'), before, 'a changed answer redraws'); assert.match(txt(h.card.querySelector('.live-row')), /confirmed in block 980,900/);
+test('the tech and the lab open when the address or a link points into them, and stay closed otherwise', () => {
+  const at = (hash) => { const d = doc(); const m = ui.mountDeep(d, { hash: () => hash }); return { d, m, open: () => d.getElementById('deep').open }; };
+  assert.equal(at('').open(), false); assert.equal(at('#demos').open(), false, 'the demos are not inside it'); assert.equal(at('#nothing-by-this-name').open(), false);
+  for (const h of ['#lab', '#tech', '#tab-life', '#t-compare', '#cmds']) assert.equal(at(h).open(), true, `${h} is inside it`);
+  assert.equal(at('#deep').open(), false, 'the section itself is not inside itself'); assert.equal(at('#%E0%A4%A').open(), false, 'a malformed address does nothing');
+  const x = at(''); x.d.querySelector('[data-tab-link="compare"]').click(); assert.equal(x.open(), true, 'the link under the demos opens it before the browser follows it');
+  const y = at(''); assert.equal(y.m.open('#lab'), true); assert.equal(y.m.open('#demos'), false);
+  assert.equal(ui.mountDeep({ getElementById: () => null, defaultView: null }), null, 'a page without the section is left alone');
 });
 
 // ---- the step-through ----------------------------------------------------------------------------------------------------------------------------------------
@@ -484,9 +308,9 @@ test('step-through: Play steps on by itself, stops at the end and offers Replay;
 });
 
 test('step-through: a run still pending shows its words and no timings; no runs at all say so', () => {
-  const l = life(RUNNING.life.runs);
+  const l = life(PENDING_RUNS);
   l.root.querySelector('[data-run="2"]').click();
-  assert.ok(l.body().includes(RUNNING.life.runs[2].total)); assert.ok(!l.body().includes('This run:')); assert.equal(l.root.querySelectorAll('.scale i').length, 0);
+  assert.ok(l.body().includes(PENDING_RUNS[2].total)); assert.ok(!l.body().includes('This run:')); assert.equal(l.root.querySelectorAll('.scale i').length, 0);
   const none = life([]); assert.match(txt(none.root), /^No runs to show yet\.$/); assert.equal(none.h, null);
 });
 
@@ -596,42 +420,58 @@ test('sources: nothing that names them shows until SOURCES_URL is set to an http
 // ---- the data file ---------------------------------------------------------------------------------------------------------------------------------------------
 
 const HEX64 = /^[0-9a-f]{64}$/;
-test('data file: the rule the tracker follows, unique demos, valid steps, and ids that have the shape of ids', () => {
+test('data file: the account the pool line reads, unique demos, valid steps and flows, and ids that have the shape of ids', () => {
   assert.equal(DATA.version, 1);
   for (const k of ['btcTx', 'btcBlock', 'btcAddress', 'ethAddress', 'ethBlock']) assert.match(DATA.links[k], /^https:\/\/[^/]+\/.*\{id\}$/, k);
   const t = DATA.tracker;
-  assert.equal(t.chainId, 1); assert.equal(t.address, POOL); assert.equal(t.thresholdEth, '75'); assert.ok(t.refreshSeconds >= 30 && t.refreshSeconds <= 60, 'refreshes about every 30 to 60 s');
-  assert.ok(t.result === null || Array.isArray(t.result?.steps));
+  assert.deepEqual(Object.keys(t).sort(), ['address', 'chainId', 'refreshSeconds'], 'the rule of the 75 ETH lock is in its demo; this entry only says which account the pool line reads');
+  assert.equal(t.chainId, 1); assert.equal(t.address, POOL); assert.ok(t.refreshSeconds >= 30 && t.refreshSeconds <= 60, 'refreshes about every 30 to 60 s');
+  assert.deepEqual(DATA.demos.map((d) => d.id), ['eth-75', 'eth-canary', 'vending', 'tripwire']);
   assert.equal(new Set(DATA.demos.map((d) => d.id)).size, DATA.demos.length);
   for (const d of DATA.demos) {
-    assert.ok(['done', 'running', 'planned'].includes(d.status), d.id); assert.ok(d.title && d.route && d.summary, d.id);
+    assert.ok(['done', 'running', 'planned'].includes(d.status), d.id); assert.ok(d.title && d.route && d.summary && d.plain, d.id);
+    assert.ok(d.plain.length <= 80 && /\.$/.test(d.plain), `${d.id}: one short sentence (${d.plain.length} characters)`);
+    assert.match(d.date, /^\d{4}-\d{2}-\d{2}$/); assert.ok(Array.isArray(d.chains) && d.chains.length === 2 && d.chains.every((c) => c === 'btc' || c === 'eth'), `${d.id}: its two chains`);
+    assert.equal(d.flow.length, 3, `${d.id}: three nodes`); assert.deepEqual(d.flow.map((n) => n.badge || null), ['lock', null, 'unlock'], `${d.id}: the locked coin and the coin that moves`);
+    for (const [i, n] of d.flow.entries()) {
+      assert.ok(n.label && n.fig && ['btc', 'eth'].includes(n.chain), `${d.id} node ${i}`);
+      const s = d.steps[n.step]; assert.ok(s, `${d.id} node ${i} points at one of its steps`);
+      if (d.status === 'done') assert.ok(n.chain === 'eth' ? s.eth?.block : s.btc?.tx, `${d.id} node ${i}: its step carries the proof its link needs`);
+    }
     for (const s of d.steps) {
       assert.ok(['done', 'active', 'pending'].includes(s.state), `${d.id} ${s.label}`); assert.ok(!s.src || ['chain', 'log'].includes(s.src));
       if (s.btc?.tx) assert.match(s.btc.tx, HEX64); if (s.btc?.block) assert.ok(Number.isInteger(s.btc.block) && s.btc.block > 900_000, 'a Bitcoin block');
       if (s.eth?.block) assert.ok(Number.isInteger(s.eth.block)); if (s.at) assert.ok(!Number.isNaN(Date.parse(s.at)), `${d.id} ${s.label}: a date`);
       if (s.state === 'pending') assert.ok(!s.btc && !s.eth && !s.at, `${d.id} ${s.label}: a pending step carries no result`);
     }
-    if (d.status === 'done') { assert.ok(d.steps.every((s) => s.state === 'done'), `${d.id}: a finished demo has finished steps`); assert.ok(!d.watch, `${d.id}: and nothing to watch`); }
+    if (d.status === 'done') assert.ok(d.steps.every((s) => s.state === 'done'), `${d.id}: a finished demo has finished steps`);
   }
+  assert.deepEqual(DATA.demos.filter((d) => d.live).map((d) => [d.id, d.live]), [['eth-75', { label: 'Starfish pool now', href: '/starfish/', cta: 'See Starfish' }]], 'one demo has a pool line, and it points at Starfish');
+});
+
+test('data file: the 75 ETH lock carries the txids, blocks and times read from the chain, and its run is the fourth of the step-through', () => {
+  const r = demo('eth-75');
+  assert.equal(r.status, 'done'); assert.equal(r.date, '2026-12-20');
+  assert.deepEqual(r.steps.map((s) => s.label), ['Lock written', 'Bitcoin output funded', 'Ethereum condition met', 'Proof made', 'Lock opened', 'Spent on Bitcoin']);
+  assert.ok(r.steps.every((s) => s.state === 'done'), 'a finished lock has finished steps');
+  assert.deepEqual(r.steps.filter((s) => s.btc?.tx).map((s) => [s.btc.block, s.btc.tx, s.at]), [[980811, FUNDING, '2026-12-19T15:06:45Z'], [980938, SWEEP, '2026-12-20T14:27:38Z']]);
+  const eth = r.steps.find((s) => s.eth);
+  assert.equal(eth.eth.block, 26671834); assert.equal(eth.eth.address, POOL); assert.equal(eth.at, '2026-12-20T13:17:11Z');
+  assert.deepEqual(r.flow.map((n) => [n.chain, n.label, n.fig, n.step]), [['btc', 'Locked', '7,000 sats', 1], ['eth', 'Pool reached 75 ETH', '76.24 ETH', 2], ['btc', 'Unlocked', '6,850 sats', 5]]);
+  // the proof began at 13:30:29 UTC and the block holding the spend came at 14:27:38 UTC
+  assert.equal(Math.round((Date.parse('2026-12-20T14:27:38Z') - Date.parse('2026-12-20T13:30:29Z')) / 60000), 57); assert.match(r.headline, /^57 minutes /);
+  assert.deepEqual(DATA.life.runs.map((x) => x.id), ['canary', 'vending', 'tripwire', 'eth75']);
+  assert.equal(DATA.life.runs[3].total, '57 minutes from the start of the proof to the block holding the spend');
+  assert.equal(DATA.life.runs[3].stages.proof.sec, 991); assert.equal(DATA.life.runs[3].stages.open.sec, 1230.8);
+  for (const f of r.facts) assert.ok(f.k && f.v, 'every fact has a name and a value');
 });
 
 test('data file: the finished demos carry the txids and blocks read from the chain', () => {
   const at = (id) => demo(id).steps.filter((s) => s.btc?.tx).map((s) => [s.btc.block, s.btc.tx]);
+  assert.deepEqual(at('eth-75'), [[980811, FUNDING], [980938, SWEEP]]);
   assert.deepEqual(at('eth-canary'), [[980808, 'b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f'], [980811, 'b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea']]);
   assert.deepEqual(at('vending'), [[980821, '915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664'], [980823, 'd421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899'], [980826, '97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175']]);
   assert.deepEqual(at('tripwire'), [[980834, 'ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef'], [980835, '892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4'], [980841, '90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7']]);
-});
-
-test('live check data: a running demo has what its live check needs, and a refund that comes after its window; the finished tripwire names the same txids', () => {
-  const t = running;
-  assert.equal(t.status, 'running'); assert.ok(t.watch);
-  const fin = demo('tripwire').steps; assert.equal(fin[1].btc.tx, W.fundingTxid); assert.equal(fin[2].btc.tx, W.triggerTxid);
-  assert.ok(demo('tripwire').facts.some((f) => f.btcTx === W.coin.txid), 'the finished card names the trigger coin');
-  assert.match(W.lockAddress, /^bc1p[0-9a-z]{58}$/); for (const id of [W.fundingTxid, W.coin.txid, W.triggerTxid]) assert.match(id, HEX64);
-  assert.ok(Number.isInteger(W.coin.vout) && W.coin.vout >= 0); assert.equal(W.minConfs, 2); assert.equal(W.fundingVout, 0);
-  assert.ok(W.refundAfterBlock > W.windowEndsBlock && W.windowEndsBlock > 980_000);
-  for (const s of t.steps.filter((x) => x.watch)) assert.ok(['funding', 'trigger', 'sweep'].includes(s.watch));
-  assert.deepEqual(t.steps.filter((x) => x.watch).map((x) => x.watch), ['funding', 'trigger', 'sweep']);
 });
 
 test('data file: the runs of the step-through have only the six steps, measured in seconds, and a run not finished says so', () => {
@@ -641,7 +481,7 @@ test('data file: the runs of the step-through have only the six steps, measured 
     if (r.pending) assert.ok(Object.values(r.stages).every((s) => s.sec == null)); else assert.ok(r.total, `${r.id} has a total`);
   }
   assert.deepEqual(DATA.life.runs.map((r) => r.pending === true), [false, false, false, false]);
-  assert.deepEqual(RUNNING.life.runs.map((r) => r.pending === true), [false, false, true, false], 'a run not finished is marked so');
+  assert.deepEqual(PENDING_RUNS.map((r) => r.pending === true), [false, false, true, false], 'a run not finished is marked so');
 });
 
 // ---- the rules the page keeps ------------------------------------------------------------------------------------------------------------------------------
@@ -656,7 +496,8 @@ const BANNED = [
 
 test('words the page never uses: zero-knowledge, private, privacy, proven, a rehearsal, hardening plans, yield or advice', () => {
   for (const [name, text] of Object.entries(COPY)) for (const [re, what] of BANNED) { const m = re.exec(text); assert.equal(m, null, `${name} says "${m?.[0]}" (${what})`); }
-  assert.ok(Object.keys(COPY).length >= 8, 'the page, the data file and every script were read');
+  assert.deepEqual(Object.keys(COPY), ['the page', 'demos.json', ...JS_FILES], 'the page, the data file and every script were read');
+  assert.deepEqual([...JS_FILES].sort(), ['app.js', 'decode.js', 'life.js', 'tracker.js', 'ui.js'], 'a new script is a decision, made on purpose');
 });
 
 // generated from the files when this test was written; a new entry is a decision, made on purpose
@@ -739,7 +580,7 @@ test('the page loads nothing from a third party and links out only to the paper,
   assert.ok(!/@import|url\(\s*['"]?https?:/i.test(OWN), 'no stylesheet or font from elsewhere');
 });
 
-test('reads go the site\u2019s way: the one fetch is the data file; Ethereum through the wallet route, Bitcoin through the esplora route; no other way out', () => {
+test('reads go the site\u2019s way: the one fetch is the data file; Ethereum through the wallet route, no Bitcoin read of its own; no other way out', () => {
   const code = Object.fromEntries(JS_FILES.map((f) => [f, read(f)]));
   const fetches = [];
   for (const [f, s] of Object.entries(code)) for (const m of s.matchAll(/\bfetch\s*\(\s*([^,)]*)/g)) fetches.push(`${f}: ${m[1].trim()}`);
@@ -748,43 +589,14 @@ test('reads go the site\u2019s way: the one fetch is the data file; Ethereum thr
   const statics = [], dynamics = [];
   for (const [f, s] of Object.entries(code)) { for (const m of s.matchAll(/\bfrom\s+'([^']+)'/g)) statics.push([f, m[1]]); for (const m of s.matchAll(/\bimport\(\s*'([^']+)'\s*\)/g)) dynamics.push(m[1]); }
   for (const [f, spec] of statics) assert.match(spec, /^\/taxis\/[a-z-]+\.js\?cb=[0-9a-f]{8}$/, `${f} imports only the page's own modules`);
-  assert.deepEqual(dynamics.map((x) => x.replace(/\?cb=[0-9a-f]{8}$/, '')).sort(), ['/esplora-route.js', '/json-rpc.js', '/private-route.js']);
-  assert.match(code['tracker.js'], /jsonRpc\(urls, walletRpcFetch\(1\)\)/); assert.match(code['app.js'], /esploraGet\(path\)/);
+  assert.deepEqual(dynamics.map((x) => x.replace(/\?cb=[0-9a-f]{8}$/, '')).sort(), ['/json-rpc.js', '/private-route.js']);
+  assert.match(code['tracker.js'], /jsonRpc\(urls, walletRpcFetch\(1\)\)/); assert.ok(!/esplora/i.test(code['app.js']), 'the page reads no Bitcoin chain data of its own');
   assert.deepEqual(trk.RPC_URLS, ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth']);
   assert.match(code['app.js'], /credentials: 'omit'/);
 });
 
-// ---- the strip under the hero --------------------------------------------------------------------------------------------------------------------------------
-
-test('the strip under the hero: a live tile in the page and one tile per demo from the data file, each linking to its card; drawn again, not doubled', () => {
-  const d = doc(), strip = d.getElementById('strip');
-  assert.ok(strip && d.querySelector('.hero').contains(strip), 'the strip is in the hero');
-  for (const id of ['st-live', 'st-eth', 'st-fill', 'st-of']) assert.ok(d.getElementById(id), `the live tile has #${id}`);
-  assert.doesNotThrow(() => ui.renderStrip(null, DATA));
-  ui.renderStrip(strip, DATA); ui.renderStrip(strip, DATA);
-  const tiles = [...strip.querySelectorAll('a[data-demo]')];
-  assert.equal(strip.children.length, 4, 'one live tile and one tile per demo');
-  assert.deepEqual(tiles.map((a) => a.getAttribute('href')), ['#demo-eth-canary', '#demo-vending', '#demo-tripwire']);
-  assert.deepEqual(tiles.map((a) => txt(a.querySelector('.m'))), ['Spent on Bitcoin \u00b7 block 980,811', 'Spent on Bitcoin \u00b7 block 980,826', 'Spent on Bitcoin \u00b7 block 980,841']);
-  for (const [i, x] of DATA.demos.entries()) {
-    assert.ok(x.short && x.short.length < 60, `${x.id} has a short line`);
-    assert.ok(txt(tiles[i]).includes(x.route) && txt(tiles[i]).includes(x.short), `${x.id}: route and short line are on its tile`);
-    assert.equal(tiles[i].querySelectorAll('.chip').length, 1);
-  }
-  ui.renderDemos(d.getElementById('demo-list'), DATA);
-  for (const a of tiles) assert.ok(d.querySelector(a.getAttribute('href')), `${a.getAttribute('href')} is a card on the page`);
-  const running = structuredClone(DATA); running.demos[2].status = 'running'; running.demos[2].statusText = 'Running now'; running.demos[2].steps = running.demos[2].steps.map((s) => ({ ...s, state: 'pending' }));
-  ui.renderStrip(strip, running);
-  assert.equal(strip.querySelectorAll('a[data-demo]').length, 3); assert.ok(strip.querySelector('a[data-demo="tripwire"] .chip.live'), 'a running demo has a live chip');
-  assert.equal(strip.querySelector('a[data-demo="tripwire"] .m'), null, 'a demo with no spend yet shows no block');
-});
-
-test('tracker: the live tile in the hero shows the same figure and bar as the tracker, and an unreadable chain clears both', async () => {
-  const h = tracker(poolRead('61.3565', '61.3570'));
-  assert.equal(txt(h.$('st-eth')), '\u2013'); assert.equal(txt(h.$('st-of')), '75');
-  await h.t.refresh();
-  assert.equal(txt(h.$('st-eth')), '61.3565'); assert.equal(h.$('st-fill').style.width, '81.8%'); assert.equal(h.$('st-fill').style.width, h.$('tk-fill').style.width);
-  const down = tracker(async () => { throw new Error('down'); });
-  await down.t.refresh();
-  assert.equal(txt(down.$('st-eth')), '\u2013'); assert.match(down.$('st-fill').style.width, /^0(px)?$/);
+test('the build stamps every script of the page, and names no file that is gone', () => {
+  const b = readFileSync(new URL('../build/build.mjs', import.meta.url), 'utf8');
+  const listed = [...(/const TAXIS_CB_FILES = \[([^\]]*)\]/.exec(b)?.[1] || '').matchAll(/'taxis\/([a-z-]+\.js)'/g)].map((m) => m[1]).sort();
+  assert.deepEqual(listed, [...JS_FILES].sort());
 });
