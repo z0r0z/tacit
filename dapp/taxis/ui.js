@@ -3,7 +3,7 @@
 // data file is written as text, never as markup, and a link is built only from an id that has the shape of one.
 
 import { fmtEth } from '/taxis/tracker.js?cb=4af59123';
-import { STAGES, runView } from '/taxis/life.js?cb=fcd73c2c';
+import { STAGES, runView } from '/taxis/life.js?cb=2e86a5e6';
 import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9a831591';
 
 // A link to the sources (the gate programs, the checker scripts and the rebuild script). Empty: nothing that names it is shown. Set it when they are published.
@@ -21,7 +21,7 @@ export const short = (s, a = 8, b = 6) => (String(s).length > a + b + 1 ? `${Str
 const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${d.getUTCDate()} ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
 
 const SHAPES = {
-  btcTx: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
+  btcTx: /^[0-9a-f]{64}$/, btcTxScan: /^[0-9a-f]{64}$/, btcBlock: /^\d{1,8}$/, ethBlock: /^\d{1,10}$/, ethAddress: /^0x[0-9a-fA-F]{40}$/, btcAddress: /^bc1[0-9a-z]{20,90}$/i,
 };
 // the explorer address of an id, or null when the template is not an https one or the id does not have the shape it should
 export function explorer(links, kind, id) {
@@ -40,6 +40,7 @@ function stepLi(doc, s, links) {
   if (s.state !== 'pending') {
     if (s.btc?.block) refs.append(ext(doc, explorer(links, 'btcBlock', s.btc.block), `block ${n(s.btc.block)}`));
     if (s.btc?.tx) refs.append(ext(doc, explorer(links, 'btcTx', s.btc.tx), `tx ${short(s.btc.tx)}`, { title: s.btc.tx }));
+    if (s.btc?.tx) { const scan = explorer(links, 'btcTxScan', s.btc.tx); if (scan) refs.append(ext(doc, scan, 'on tacitscan', { title: 'What this transaction did, explained on tacitscan' })); }
     if (s.eth?.block) refs.append(ext(doc, explorer(links, 'ethBlock', s.eth.block), `Ethereum block ${n(s.eth.block)}`));
     if (s.eth?.address) refs.append(ext(doc, explorer(links, 'ethAddress', s.eth.address), short(s.eth.address, 6, 4), { title: s.eth.address }));
     const t = s.at && UTC(s.at); if (t) refs.append(el(doc, 'span', {}, t));

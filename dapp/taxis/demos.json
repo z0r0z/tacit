@@ -3,6 +3,7 @@
   "updated": "2026-12-20",
   "links": {
     "btcTx": "https://mempool.space/tx/{id}",
+    "btcTxScan": "https://tacitscan.io/tx/{id}",
     "btcBlock": "https://mempool.space/block/{id}",
     "btcAddress": "https://mempool.space/address/{id}",
     "ethAddress": "https://etherscan.io/address/{id}",
@@ -34,16 +35,16 @@
         "href": "/starfish/",
         "cta": "See Starfish"
       },
-      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. Nobody signed for it: no oracle, signer set or bridge.",
+      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. No oracle, signer set or bridge took part.",
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file, written on 19 December", "state": "done", "src": "log" },
         { "label": "Bitcoin output funded", "note": "7,000 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682", "block": 980811 }, "at": "2026-12-19T15:06:45Z" },
         { "label": "Ethereum condition met", "note": "the pool held 76.2438 ETH in a finalized state, over the threshold of 75", "state": "done", "src": "chain", "eth": { "address": "0x000000000000001a8f86d612db457d7c0252a282", "block": 26671834 }, "at": "2026-12-20T13:17:11Z" },
-        { "label": "Proof made", "note": "on a rented box; the Groth16 step itself 15.1 s", "state": "done", "src": "log", "dur": 991 },
-        { "label": "Lock opened", "note": "about 21 min after the proof; the key's public point equals the lock's", "state": "done", "src": "log", "dur": 1230.8 },
+        { "label": "Proof made", "note": "a Groth16 proof of the gate's run on Ethereum's light-client data", "state": "done", "src": "log" },
+        { "label": "Lock opened", "note": "the proof opened the lock file; the key that came out has the lock's public point", "state": "done", "src": "log" },
         { "label": "Spent on Bitcoin", "note": "6,850 sats back to the funder; one 64-byte signature on the key path", "state": "done", "src": "chain", "btc": { "tx": "e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513", "block": 980938 }, "at": "2026-12-20T14:27:38Z" }
       ],
-      "headline": "57 minutes from the start of the proof to the block holding the spend.",
+      "headline": "Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.",
       "facts": [
         { "k": "Pool", "v": "0x000000000000001a8f86d612db457d7c0252a282", "eth": "0x000000000000001a8f86d612db457d7c0252a282" },
         { "k": "Rule", "v": "holds at least 75 ETH in a finalized state (chain id 1)" },
@@ -72,7 +73,7 @@
         { "chain": "btc", "label": "Unlocked", "fig": "550 sats", "step": 5, "badge": "unlock" }
       ],
       "summary": "A fresh Ethereum address held 0 ETH. We locked 700 sats on Bitcoin to the statement \"this address holds at least 0.001 ETH\". Once 0.003453 ETH arrived and was final, a proof opened the lock and the sats were spent.",
-      "shows": "An Ethereum balance opened a Bitcoin coin with no signer, oracle or bridge.",
+      "shows": "An Ethereum balance opened a Bitcoin coin with no oracle, signer set or bridge.",
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file: 8 min to encode the statement, 24 min to encrypt and write", "state": "done", "src": "log", "dur": 1931.7 },
         { "label": "Bitcoin output funded", "note": "700 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f", "block": 980808 }, "at": "2026-12-19T14:41:22Z" },
@@ -109,7 +110,7 @@
         { "chain": "btc", "label": "Unlocked", "fig": "850 sats", "step": 5, "badge": "unlock" }
       ],
       "summary": "A lock on Bitcoin that opens when a payment of at least 600 sats reaches a named script, buried under 2 confirmations. The payment names the lock it buys and the key that may claim it. We paid ourselves, then opened and spent the lock.",
-      "shows": "Bitcoin proof-of-work headers, a Merkle branch and a signed claim are checked inside a proof, so a payment on Bitcoin releases a lock. Pre-signed offers and 2-of-2 escrow already sell a coin for a payment; here a proof anyone can check does the release, with no signer in the loop.",
+      "shows": "Bitcoin proof-of-work headers, a Merkle branch and a signed claim are checked inside a proof, so a payment on Bitcoin releases a lock. Pre-signed offers and 2-of-2 escrow already sell a coin for a payment; here a proof anyone can check does the release, with no third-party signer in the loop.",
       "steps": [
         { "label": "Lock written", "note": "31 GB lock file on a 128-core box", "state": "done", "src": "log" },
         { "label": "Bitcoin output funded", "note": "1,000 sats to the lock", "state": "done", "src": "chain", "btc": { "tx": "915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664", "block": 980821 }, "at": "2026-12-19T17:19:18Z" },
@@ -215,11 +216,11 @@
           "statement": { "text": "the statement is fixed and hashed: the pool, the chain and 75 ETH" },
           "lock": { "text": "a 31 GB lock file, written on 19 December", "src": "log" },
           "event": { "text": "the pool holds 76.2438 ETH in a finalized state at block 26,671,834 (13:17 UTC on 20 December)", "src": "chain" },
-          "proof": { "sec": 991, "src": "log", "note": "the Groth16 step 15.1 s" },
-          "open": { "sec": 1230.8, "src": "log", "note": "encode the proof 8 min, decrypt 12.3 min (reading the file, 6 min, was done before the proof existed)" },
+          "proof": { "src": "log", "text": "a Groth16 proof of the gate's run on Ethereum's light-client data, three sync-committee handoffs after the pinned checkpoint" },
+          "open": { "src": "log", "text": "the proof opened the lock file, and the key that came out has the lock's public point" },
           "sweep": { "text": "one transaction; confirmed in block 980,938 at 14:27 UTC", "src": "chain" }
         },
-        "total": "57 minutes from the start of the proof to the block holding the spend"
+        "total": "Spent in Bitcoin block 980,938"
       }
     ]
   }

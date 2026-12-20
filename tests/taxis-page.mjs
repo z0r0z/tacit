@@ -151,7 +151,7 @@ await check('"All steps" holds the ledger, the headline and the facts of the 75 
   assert.equal(await p.page.locator(`${card} ol.steps`).isVisible(), true);
   assert.equal(await p.page.locator(`${card} ol.steps > li.done`).count(), 6);
   for (const href of [tx('4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682'), tx('e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513'), 'https://mempool.space/block/980811', 'https://mempool.space/block/980938', blk(26671834)]) assert.ok(await p.page.locator(`${card} ol.steps a[href="${href}"]`).count() >= 1, href);
-  assert.match(await p.text(`${card} .headline`), /^57 minutes from the start of the proof to the block holding the spend\./);
+  assert.equal(await p.text(`${card} .headline`), 'Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.');
   assert.match(await p.text(`${card} dl.facts`), /76\.24385364 ETH at Ethereum block 26,671,834/);
   await shot(p.page, 'steps'); clean(p); await p.ctx.close();
 });

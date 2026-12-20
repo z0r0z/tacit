@@ -213,10 +213,10 @@ test('demo rows: "All steps" holds the sentence, the six steps with their blocks
   assert.equal(c.querySelectorAll('ol.steps li.s.done').length, 6);
   assert.match(txt(c.querySelector('.sum')), /^On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH/);
   const links = [...det.querySelectorAll('a')].map((a) => a.href);
-  for (const [t, block] of [[FUNDING, 980811], [SWEEP, 980938]]) { assert.ok(links.includes(`https://mempool.space/tx/${t}`), `tx ${t.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); }
+  for (const [t, block] of [[FUNDING, 980811], [SWEEP, 980938]]) { assert.ok(links.includes(`https://mempool.space/tx/${t}`), `tx ${t.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); assert.ok(links.includes(`https://tacitscan.io/tx/${t}`), `tacitscan ${t.slice(0, 8)}`); }
   assert.ok(links.includes('https://etherscan.io/block/26671834'), 'the Ethereum block the balance was read at');
   assert.ok(links.includes(`https://etherscan.io/address/${POOL}`), 'the pool');
-  assert.match(txt(c.querySelector('.headline')), /^57 minutes from the start of the proof to the block holding the spend\.$/);
+  assert.equal(txt(c.querySelector('.headline')), 'Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.');
   const refs = [...c.querySelectorAll('.refs')].map((r) => txt(r)).join(' | ');
   for (const t of ['19 Dec 15:06 UTC', '20 Dec 13:17 UTC', '20 Dec 14:27 UTC']) assert.ok(refs.includes(t), `a step shows ${t}`);
   const facts = txt(c.querySelector('dl.facts'));
@@ -237,7 +237,7 @@ test('demo rows: a node whose step has not happened is dimmed and links nothing,
   assert.equal(lis[2].querySelector('.lbl .sr').textContent, 'Not yet: '); assert.equal(lis[0].querySelector('.lbl .sr'), null);
   assert.equal(txt(h.card.querySelector('.chip')), 'running \u00b7 21 Dec'); assert.ok(h.card.querySelector('.chip.live'), 'a demo under way has the live mark');
   assert.equal(h.card.querySelectorAll('.route use').length, 1, 'two Bitcoin ends are one logo');
-  assert.equal(h.card.querySelectorAll('ol.steps > li').length, 3); assert.deepEqual([...h.card.querySelectorAll('ol.steps > li')].map((li) => li.querySelectorAll('a').length), [2, 1, 0], 'the ledger links the block and the tx of a done step, the tx of an active one, and nothing for the pending step');
+  assert.equal(h.card.querySelectorAll('ol.steps > li').length, 3); assert.deepEqual([...h.card.querySelectorAll('ol.steps > li')].map((li) => li.querySelectorAll('a').length), [3, 2, 0], 'the ledger links the block, the tx and its tacitscan page for a done step, the tx and its page for an active one, and nothing for the pending step');
   const bare = ui.demoCard(d, { id: 'y', route: '', title: 'B', status: 'weird' }, DATA.links);
   assert.equal(bare.card.dataset.status, 'planned'); assert.equal(bare.card.querySelector('.rail'), null); assert.equal(bare.pool, null); assert.ok(bare.card.querySelector('summary'));
   const empty = ui.renderDemos(d.getElementById('demo-list'), { demos: [] });
@@ -422,7 +422,7 @@ test('sources: nothing that names them shows until SOURCES_URL is set to an http
 const HEX64 = /^[0-9a-f]{64}$/;
 test('data file: the account the pool line reads, unique demos, valid steps and flows, and ids that have the shape of ids', () => {
   assert.equal(DATA.version, 1);
-  for (const k of ['btcTx', 'btcBlock', 'btcAddress', 'ethAddress', 'ethBlock']) assert.match(DATA.links[k], /^https:\/\/[^/]+\/.*\{id\}$/, k);
+  for (const k of ['btcTx', 'btcTxScan', 'btcBlock', 'btcAddress', 'ethAddress', 'ethBlock']) assert.match(DATA.links[k], /^https:\/\/[^/]+\/.*\{id\}$/, k);
   const t = DATA.tracker;
   assert.deepEqual(Object.keys(t).sort(), ['address', 'chainId', 'refreshSeconds'], 'the rule of the 75 ETH lock is in its demo; this entry only says which account the pool line reads');
   assert.equal(t.chainId, 1); assert.equal(t.address, POOL); assert.ok(t.refreshSeconds >= 30 && t.refreshSeconds <= 60, 'refreshes about every 30 to 60 s');
@@ -458,11 +458,12 @@ test('data file: the 75 ETH lock carries the txids, blocks and times read from t
   const eth = r.steps.find((s) => s.eth);
   assert.equal(eth.eth.block, 26671834); assert.equal(eth.eth.address, POOL); assert.equal(eth.at, '2026-12-20T13:17:11Z');
   assert.deepEqual(r.flow.map((n) => [n.chain, n.label, n.fig, n.step]), [['btc', 'Locked', '7,000 sats', 1], ['eth', 'Pool reached 75 ETH', '76.24 ETH', 2], ['btc', 'Unlocked', '6,850 sats', 5]]);
-  // the proof began at 13:30:29 UTC and the block holding the spend came at 14:27:38 UTC
-  assert.equal(Math.round((Date.parse('2026-12-20T14:27:38Z') - Date.parse('2026-12-20T13:30:29Z')) / 60000), 57); assert.match(r.headline, /^57 minutes /);
+  // this lock's run is told by what it did, not by how long it took: no step carries a duration, and no text does
+  assert.equal(r.headline, 'Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.');
   assert.deepEqual(DATA.life.runs.map((x) => x.id), ['canary', 'vending', 'tripwire', 'eth75']);
-  assert.equal(DATA.life.runs[3].total, '57 minutes from the start of the proof to the block holding the spend');
-  assert.equal(DATA.life.runs[3].stages.proof.sec, 991); assert.equal(DATA.life.runs[3].stages.open.sec, 1230.8);
+  assert.equal(DATA.life.runs[3].total, 'Spent in Bitcoin block 980,938');
+  assert.ok(r.steps.every((s) => !('dur' in s)) && Object.values(DATA.life.runs[3].stages).every((x) => !('sec' in x)), 'no durations for the 75 ETH lock');
+  assert.ok(!/\bmin(ute)?s?\b|\bhours?\b|\d(\.\d+)? s\b/i.test(JSON.stringify([r, DATA.life.runs[3]])), 'no timings in its words either');
   for (const f of r.facts) assert.ok(f.k && f.v, 'every fact has a name and a value');
 });
 
