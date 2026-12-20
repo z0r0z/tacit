@@ -200,7 +200,8 @@ function view(d) {            // d: the whole picture; pure drawing, textContent
   if (wait) d.assets = d.assets || ASSETS.map((n) => ({ name: n, inChain: 0n, cap: null }));
   status(d, wait);
   // the page's live strip and its block clip (glyphs.js) read the headline figures from here, and the card its deposit count (card.js, once every block is read)
-  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals ? '' : d.totals.notes, deposits: depositsAnnounced(d) });
+  // notes: while older blocks are still being read the count is partial, so the strip waits for the whole of it
+  Object.assign(root.dataset, { height: wait || !d.height ? '' : d.height, landed: wait || !d.lastLanded ? '' : d.lastLanded, notes: wait || !d.totals || d.indexing ? '' : d.totals.notes, deposits: depositsAnnounced(d) });
   root.dispatchEvent(new Event('sf-view'));
   const next = el('div');      // the new picture, built apart and laid over what is drawn: a section that did not change stays as it is (patchChildren)
   next.append(hero(d, wait));

@@ -221,7 +221,7 @@ function sync() {
   if (strip) {
     strip.dataset.state = height ? 'ok' : 'soon';
     $('sfl-height').textContent = height ? '#' + height : '--';
-    $('sfl-notes').textContent = d.notes || (height ? '0' : '--');
+    $('sfl-notes').textContent = d.notes || (height ? '\u2026' : '--');
     const age = $('sfl-age');
     if (since) age.dataset.since = since; else delete age.dataset.since;
     tick();

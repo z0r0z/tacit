@@ -2,7 +2,7 @@
 for (const u of ["/weld/stats/read.js?cb=b98861d7","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
-const WARM_MODULES = ["/confidential-pool-ux.js?cb=740782ad","/confidential-deployments.js","/confidential-deployments.generated.js","/json-rpc.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
+const WARM_MODULES = ["/confidential-pool-ux.js?cb=d6d19277","/confidential-deployments.js","/confidential-deployments.generated.js","/json-rpc.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-count.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
 // preload-intent:end
 import '/storage-fallback.js';
 import * as OWNNODE from '/own-node.js?cb=ed1de110';
@@ -37,7 +37,7 @@ import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly 
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
 import { recvLoad, recvSave, recvSee, recvRows, recvCsv } from '/chain-received.js';
-import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeldByFee, autoClaimFeeShare, AUTO_CLAIM_SHARE } from '/auto-claim.js?cb=85ec772b';
+import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeldByFee, autoClaimFeeShare, AUTO_CLAIM_SHARE } from '/auto-claim.js?cb=de78a4ba';
 import { rewardPop } from '/reward-pop.js?cb=88973dac';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { netPicker } from '/net-pick.js?cb=9229f173';
@@ -3720,7 +3720,7 @@ function wireSub(el, name, set) { $$(`[data-${name}]`, el).forEach((b) => b.oncl
 const warmPool = (() => { let on = false; return () => { if (on) return; on = true; for (const u of WARM_MODULES) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u })); }; })();
 const getUx = lazy(async () => {
   warmPool();
-  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=740782ad'), import('/confidential-deployments.js')]);
+  const [{ makeConfidentialPoolUx, setExternalTacHolders }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=d6d19277'), import('/confidential-deployments.js')]);
   dep.setActiveNetwork('mainnet');
   setExternalTacHolders(() => (S.wallet ? [S.wallet] : []));
   const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet' });
@@ -3817,13 +3817,17 @@ function lockLine(ls, kind) {
   const n = ls.length, what = lockWhat(ls), of = what ? ` of ${what}` : '';
   if (kind === 'claim') {
     const t = SP.ux, feeOfLock = (l) => LK.feeBy?.[String(l.leaf).toLowerCase()];
-    const held = autoClaimOff((k) => localStorage.getItem(k)) ? [] : ls.filter((l) => autoClaimHeldByFee(l.amount, feeOfLock(l)));
+    const off = autoClaimOff((k) => localStorage.getItem(k)), held = off ? [] : ls.filter((l) => l.spent !== null && autoClaimHeldByFee(l.amount, feeOfLock(l)));
+    const unread = ls.filter((l) => l.spent === null).length;
     const feeSays = (l) => `${t ? `${fmt(BigInt(feeOfLock(l)), lockDec(t, l.asset), 6)} ${unitOf(t, l.asset)}, ` : ''}${autoClaimFeeShare(l.amount, feeOfLock(l))}% of it`;
     const hold = !held.length ? ''
       : held.length > 1 ? ` ${held.length} of them have a relay fee over ${AUTO_CLAIM_SHARE}% of the payment, so they wait for your press.`
       : n === 1 ? ` The relay’s fee to claim it is ${feeSays(held[0])}: over the ${AUTO_CLAIM_SHARE}% that is claimed for you without a press, so press Claim to take it, or wait for the fee to fall.`
       : ` The relay’s fee for one of them is ${feeSays(held[0])}: over the ${AUTO_CLAIM_SHARE}% that is claimed for you without a press, so it waits for your press.`;
-    return `${n === 1 ? 'A private payment' : `${n} private payments`}${of} ${n === 1 ? 'was' : 'were'} sent to you. Claim ${n === 1 ? 'it' : 'them'} within ${inDays(Math.min(...ls.map((l) => Number(l.deadline))))}.${hold}`;
+    const ask = !unread ? ''
+      : unread > 1 ? ` Whether ${unread === n ? 'they' : `${unread} of them`} were already claimed could not be checked${off ? '' : ', so they wait for your press'}.`
+      : ` Whether ${n === 1 ? 'it' : 'one of them'} was already claimed could not be checked${off ? '' : ', so it waits for your press'}.`;
+    return `${n === 1 ? 'A private payment' : `${n} private payments`}${of} ${n === 1 ? 'was' : 'were'} sent to you. Claim ${n === 1 ? 'it' : 'them'} within ${inDays(Math.min(...ls.map((l) => Number(l.deadline))))}.${hold}${ask}`;
   }
   if (kind === 'small') {
     const t = SP.ux, by = dayFmt(Math.min(...ls.map((l) => Number(l.deadline)))), feeAt = (l) => (t ? ` (${fmt(BigInt(l.fee), lockDec(t, l.asset), 6)} ${unitOf(t, l.asset)})` : '');
@@ -15452,7 +15456,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=e5ad1db2').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=3395c3b8').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {

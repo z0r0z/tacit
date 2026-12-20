@@ -174,7 +174,9 @@ The SP1 guest rebuilds the same way with `bash programs/pins.sh sp1` (SP1 6.10 v
 
 The proofs and test suites behind the formal-verification claims on the Starfish docs page are in this repository under `contracts/starfish/fv`, and each result can be re-run.
 
-**Lean (922 theorems).** [`fv/lean/source-lock.json`](../contracts/starfish/fv/lean/source-lock.json) pins every file the Lean models are checked against (this repository's contracts, and the Ziren and Plonky3 sources) at a public commit, and the check fetches them itself. On Linux x86-64 you need Python 3.12 (standard library only), the Lean launcher `elan` v4.1.2 (it installs Lean 4.19.0 from `lean-toolchain`) and Rust 1.100.1. From a clone of this repository:
+**A fixed copy.** The Lean state is pinned by the tag `starfish-beta-fv-2026-12-20` (commit `76dc6f1c5180d59fddbeedd9d3337a6683fa402c`, where the Lean CI run is green). `git clone https://github.com/z0r0z/tacit && cd tacit && git checkout starfish-beta-fv-2026-12-20` gives exactly that state. The same snapshot, with the two CI logs, is also on IPFS (end of this guide).
+
+**Lean (1263 theorems).** [`fv/lean/source-lock.json`](../contracts/starfish/fv/lean/source-lock.json) pins every file the Lean models are checked against (this repository's contracts, and the Ziren and Plonky3 sources) at a public commit, and the check fetches them itself. On Linux x86-64 you need Python 3.12 (standard library only), the Lean launcher `elan` v4.1.2 (it installs Lean 4.19.0 from `lean-toolchain`) and Rust 1.100.1. From a clone of this repository:
 
 ```
 cd contracts/starfish/fv/lean
@@ -186,18 +188,50 @@ python3 scripts/validate.py --clean --fetch-external \
 
 It rebuilds every proof from scratch, audits the axioms (only Lean's three standard ones are used, and there is no `sorry`), checks the models against the pinned sources and ends with `PASS: all checks`. The workflow `.github/workflows/tacit-lean.yml` runs exactly these steps, in under five minutes.
 
+**What the theorems are about.** [`fv/lean/CONTRACT.md`](../contracts/starfish/fv/lean/CONTRACT.md) maps every external state-changing function of `TacitBlocksV2` (17 of 17) and of `TacitSeatsV2` (9 of 9), and the block program's words, records and list digests, to its Lean model and theorems, with the pinned source lines each row transcribes. [`fv/OVERVIEW.md`](../contracts/starfish/fv/OVERVIEW.md) summarizes the results in plain words, and [`fv/lean/README.md`](../contracts/starfish/fv/lean/README.md) indexes all 1263 theorems with a plain-English statement and a pinned source link for each. The newest models (block words and records, governance and seats) rest on that line-referenced transcription and the source hash; differential tests for them are listed as remaining work in [`fv/lean/REMAINING.md`](../contracts/starfish/fv/lean/REMAINING.md).
+
 **Halmos, fuzzing, mutation testing and Kani.** [`contracts/starfish/fv/RESULTS.md`](../contracts/starfish/fv/RESULTS.md) gives, for each tool, the pinned version, the command, the counts, and what is not covered. Halmos 0.3.3 needs the one-line fix in [`contracts/starfish/fv/halmos/halmos-0.3.3-sha256.patch`](../contracts/starfish/fv/halmos/halmos-0.3.3-sha256.patch): stock 0.3.3 stops with a sort-mismatch error (never a counterexample) on 11 of the 28 checks, as `RESULTS.md` explains. Run the Halmos checks on an otherwise idle machine.
+
+## 8. The privacy check (Lean)
+
+This is a second Lean package, separate from the 1263 theorems of section 7. It checks parts of the hiding (zero-knowledge) of the spend proof and of the block wrap, in a stated model. It checks a model, not the running system. [The privacy page](https://tacit.finance/starfish/docs/privacy/) says what it covers and what it leaves out. The package's own [`README.md`](../contracts/starfish/fv/privacy/README.md) has the theorem table (section 1), the status tables (section 4), the list of what it does not cover (section 6) and how to try to break it (section 10).
+
+**Re-run it.** The check reads constants from sources at exact public commits, so next to your clone of this repository you need the Ziren fork at `9dad0989406fb25943e8ffd2945a7abc8e5b321f` (the wrap constants; the commit of tag `starfish-beta`) and Plonky3 at `0d803737b681774186cd283b1fd2d8e493655c82` (the spend constants; the revision the spend crate pins). You also need git, Python 3 and the Lean launcher `elan`, which installs Lean 4.19.0 from the package's `lean-toolchain`. `lake exe cache get` downloads the prebuilt Mathlib so that `lake build` does not compile it. A shallow fetch of each commit is enough:
+
+```sh
+git init ziren-pin && cd ziren-pin
+git remote add origin https://github.com/z0r0z/Ziren.git
+git fetch --depth 1 origin 9dad0989406fb25943e8ffd2945a7abc8e5b321f
+export ZIREN_DIR="$PWD"; cd ..
+
+git init plonky3-pin && cd plonky3-pin
+git remote add origin https://github.com/Plonky3/Plonky3.git
+git fetch --depth 1 origin 0d803737b681774186cd283b1fd2d8e493655c82
+git checkout --detach FETCH_HEAD
+export PLONKY3_DIR="$PWD"; cd ..
+
+cd tacit/contracts/starfish/fv/privacy
+lake exe cache get
+lake build
+bash scripts/check_clean.sh
+```
+
+It ends with `check_clean: OK`. The script scans the Lean sources for `sorry` and the other banned forms, regenerates the bound constants from the sources and fails if they differ (57 constants and 24 structure fingerprints from the spend sources, 29 constants and 26 from the Ziren fork), runs `lake build`, and checks that all 333 declarations use only Lean's three standard axioms. The binding ties numbers and source-line shapes to the code; it does not prove that the code does what the model says (package README, section 5). The workflow `.github/workflows/tacit-lean-privacy.yml` runs these steps whenever the package, or a source file it reads, changes.
 
 ## Backup copy on IPFS
 
-If GitHub is unreachable, or a tag ever moves, the sources and the sample proof are also pinned on IPFS. Each file below is a plain file; fetch it from any gateway (`https://ipfs.filebase.io/ipfs/<CID>`) and check its SHA-256 against the manifest.
+If GitHub is unreachable, or a tag ever moves, the sources, the sample proof and the Lean proofs are also pinned on IPFS. Each file below is a plain file; fetch it from any gateway (`https://ipfs.filebase.io/ipfs/<CID>`) and check its SHA-256 against the manifest. The newest manifest lists every file here, including the first bundle (2026-12-18), which is unchanged.
 
 | File | CID |
 | --- | --- |
-| `MANIFEST.txt` (what each file is, its SHA-256 and the expected hashes) | `QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr` |
+| `MANIFEST-lean-2026-12-20.txt` (every file below with its SHA-256 and CID, what each is, and the checks the Lean CI runs print) | `QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682` |
+| `tacit-starfish-repro-76dc6f1c.tar.gz` (`contracts/starfish`, with the Lean and privacy packages, and these guides, at tag `starfish-beta-fv-2026-12-20`) | `QmVt1xs4E73WUTxLk5SQ3NfCssyfkHCueQdrHq6k3Mm8Hm` |
+| `logs/tacit-lean-ci-76dc6f1c5.log` (the green Lean CI run on that commit) | `QmYwKxdqLfZDDm7ZDvWSgi7R46hHsqGtRm4ghYn6ReEXum` |
+| `logs/tacit-lean-privacy-ci-0b1ebca4e.log` (the green privacy CI run) | `QmajMEDsrPQVnanLe75J4Ffdtbs4r9szUuX8uprUCL363K` |
+| `MANIFEST.txt` (the first bundle, 2026-12-18: what each of the files below is, its SHA-256 and the expected hashes) | `QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr` |
 | `ziren-starfish-beta-9dad0989.tar.gz` (Ziren fork, tag `starfish-beta`) | `QmdCvpXBYENtteSrTHHF94uBuW4eHTwfnYtY67vq7LetUJ` |
 | `opsuccinct-starfish-beta-1e2856b8.tar.gz` (prover generator, tag `starfish-beta`) | `QmaoDDKArbqQDrKubBSom6CtKZWZTnAngg5PdwuqwPVvZ8` |
-| `tacit-starfish-repro-50b2cf6a.tar.gz` (`contracts/starfish` and these guides) | `QmcRLJQ5sskrgFzpiA6fM6vrRc9gvxZTzN87pCpPm4tpii` |
+| `tacit-starfish-repro-50b2cf6a.tar.gz` (the earlier snapshot of `contracts/starfish` and these guides) | `QmcRLJQ5sskrgFzpiA6fM6vrRc9gvxZTzN87pCpPm4tpii` |
 | `ziren-beta-proof.tar.gz` (the sample proof) | `QmTDcqEy1H9uW9ZwshR6ZXvyFQDc1x6pFb87py2mzxpb82` |
 | `logs/ziren-proof-run.log` | `QmUGa4geQ3osFoEYh5J1d1rL68Gp1CRcqk9wm1yVdBQ1ar` |
 | `logs/ziren-entry-rebuild.log` | `QmYG6gBkHBvz4NhJYsSokDM83Mv4pCFM6xtZAk86gJ2JMX` |

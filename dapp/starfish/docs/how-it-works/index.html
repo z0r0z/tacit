@@ -285,6 +285,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
             <div class="panel"><h3>Hidden</h3><ul><li>Who owns a note</li><li>How much is in it</li><li>Who paid whom inside Starfish</li><li>Which deposit a withdrawal came from, on the chain</li></ul></div>
             <div class="panel"><h3>Visible</h3><ul><li>Deposits: your address, the asset and the amount</li><li>Withdrawals: the receiving address, the asset and the amount</li><li>Each pool's totals</li><li>To whoever proves a block: which parts of it belong to the same payment</li></ul></div>
           </div>
+          <p class="fine">How well this hides you depends on how many people use the pool at the same time. What is hidden, what is public and what a machine has checked is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
         </section>
 
         <section id="out" aria-labelledby="h-out">
@@ -301,7 +302,7 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="quantum" aria-labelledby="h-quantum">
           <p class="label">06 / Under the hood</p>
           <h2 id="h-quantum">How it works, and why it's post-quantum.</h2>
-          <p class="intro">When you spend, your wallet makes a zero-knowledge proof that the money is yours, hasn't been spent and adds up. A leader batches spends into a block. Two proof systems, Ziren and SP1, each prove the whole block, and Ethereum checks both before it accepts it.</p>
+          <p class="intro">When you spend, your wallet makes a zero-knowledge proof that the money is yours, hasn't been spent and adds up. A leader batches spends into a block. Two proof systems, Ziren and SP1, each prove the whole block, and Ethereum checks both before it accepts it. What a machine has checked about this, and what it has not, is on the <a href="/starfish/docs/privacy/">privacy page</a>.</p>
           <p class="intro">Most private payment systems depend on elliptic curves, which a big enough quantum computer would break, and anything on a blockchain can be saved now and attacked later. Ziren's proof is a STARK, built from hash functions, with no known efficient quantum attack. Payment details are encrypted with ML-KEM-768, the NIST post-quantum standard, combined with secp256k1, so reading them means breaking both.</p>
           <p class="intro">When better cryptography comes along, the chain can hand over to a new one and notes can move across privately. That's where the starfish comes from: it can regrow.</p>
         </section>
@@ -309,8 +310,8 @@ footer a { color: var(--mute); } footer a:hover { color: var(--ink); }
         <section id="checked" aria-labelledby="h-checked">
           <p class="label">07 / Read the code</p>
           <h2 id="h-checked">It's all public.</h2>
-          <p class="intro">Starfish is live on Ethereum mainnet. The code is open, the contracts are source-verified, and the chain contract has no owner and no upgrade path. We've written 922 machine-checked Lean theorems about models of the block program and the contract, and run symbolic checks and millions of fuzzed calls against the compiled contract. These results are for the beta contract deployed on 16 December.</p>
-          <p class="intro"><a href="/starfish/">Open Starfish</a> &nbsp;/&nbsp; <a href="/starfish/docs/">Full technical docs</a> &nbsp;/&nbsp; <a href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282" rel="noopener" target="_blank">Contract on Etherscan</a></p>
+          <p class="intro">Starfish is live on Ethereum mainnet. The code is open, the contracts are source-verified, and the chain contract has no owner and no upgrade path. We've written 1,263 machine-checked Lean theorems about models of the block program and the contract, and run symbolic checks and millions of fuzzed calls against the compiled contract. These results are for the beta contract deployed on 16 December. JadeWard, an independent security reviewer, has also reviewed it, in five reviews. The summary and the last report are public.</p>
+          <p class="intro"><a href="/starfish/">Open Starfish</a> &nbsp;/&nbsp; <a href="/starfish/docs/">Full technical docs</a> &nbsp;/&nbsp; <a href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282" rel="noopener" target="_blank">Contract on Etherscan</a> &nbsp;/&nbsp; <a href="https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf" rel="noopener" target="_blank">Independent review (PDF)</a></p>
         </section>
       </div>
     </div>
