@@ -111,11 +111,12 @@ $BTC fund --lock lock.json --key funding.key --utxo <txid:vout> --sats <sats> --
 
 ### 8. When the account holds the threshold: prove
 
-Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s proving key and circuit in SP1’s circuit directory, and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.
+Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s files in SP1’s circuit directory (fetch_ceremony.py, below, puts the five there and checks each against its published sha256), and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.
 
 ```sh
 git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1      # our SP1 build with the BLS12-381 wrap: the branch tip is commit b3baaf10
 SP1=$PWD/our-sp1
+python3 fetch_ceremony.py      # the ceremony files for the prover, 10.4 GB, into ~/.sp1/circuits/8023db1a697598a2-groth16-dev, each checked against its sha256; run it again to carry on after a stop
 (cd balance-gate/host && bash use-bls-sp1.sh $SP1 && cargo build --release)      # the host again, now with the prover
 ELF=/root/w/bg/balance-gate/program/target/elf-compilation/riscv64im-succinct-zkvm-elf/release/balance-gate      # bash rebuild_elf.sh balance builds it there
 export SP1_CIRCUIT_MODE=dev
@@ -196,6 +197,6 @@ python3 check_lock_key.py <lock file>.key <lock file>.share <btc-lock.json>
 ## Where things are
 
 - 0-README.md: the runs, with an explorer link for every transaction. 3-VERIFY.md: every check, with its command. 5-PINNED.md: hashes and constants. 6-COMPARED.md: how this compares with other Bitcoin designs.
-- 7-DOWNLOADS.md and downloads.json: the ceremony’s files and every lock file, with sizes, sha256 and IPFS ids (fetch with curl -C - in a loop). 8-LOCK-TOOL.md: build the lock tool and open the 75 ETH lock. MANIFEST.sha256: the hash of every file.
+- 7-DOWNLOADS.md and downloads.json: the ceremony’s files and every lock file, with sizes, sha256 and IPFS ids (fetch_ceremony.py fetches the five proof-system files and checks each sha256; the lock files come with curl -C - in a loop). 8-LOCK-TOOL.md: build the lock tool and open the 75 ETH lock. MANIFEST.sha256: the hash of every file.
 - sources__<path with / as __>: the gate crates and the lock tool. rebuild_elf.sh balance|vending|tripwire rebuilds a gate guest at the pinned path and compares its hash.
 - On the page: #quickstart, #qs-lock, #qs-gate, #qs-verify, #qs-open, #qs-agents, #demos, #build, #verify, #ceremony.
