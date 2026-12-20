@@ -53,8 +53,7 @@
         { "k": "Funding fee", "v": "170 sats (153 vB)" },
         { "k": "Spend fee", "v": "150 sats (99 vB)" },
         { "k": "Finalized state used", "v": "Ethereum block 26,671,834 (slot 15,912,384), three sync-committee handoffs after the pinned checkpoint" },
-        { "k": "Gate", "v": "the same balance gate as the Ethereum balance canary" },
-        { "k": "Timings", "v": "run times are from our logs; block times are from the chain" }
+        { "k": "Gate", "v": "the same balance gate as the Ethereum balance canary" }
       ]
     },
     {
