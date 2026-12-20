@@ -46,6 +46,14 @@ test('each payment is tried once a sitting, the most four are claimed, the soone
   assert.equal(autoClaimPick({ locks: [upper], fee: feeOf(0n), tried: new Set(['0x' + 'ab'.repeat(32)]) }).held[0].why, 'tried', 'a leaf is matched without its case');
 });
 
+test('a payment whose claimed flag could not be read is never claimed unasked, and is claimed once it reads unclaimed', () => {
+  const a = lock(1), unread = { ...a, spent: null }, open = { ...a, spent: false };
+  assert.deepEqual(autoClaimPick({ locks: [unread], fee: feeOf(0n) }), { claim: [], held: [{ lock: unread, why: 'unread' }] }, 'it may have been claimed already');
+  assert.deepEqual(autoClaimPick({ locks: [open], fee: feeOf(0n) }).claim, [open], 'read as unclaimed');
+  const b = { ...lock(2), spent: false };
+  assert.deepEqual(autoClaimPick({ locks: [unread, b], fee: feeOf(0n), max: 1 }).claim, [b], 'one that could not be read takes no place from the next');
+});
+
 test('the switch: off in this browser stops it, anything else leaves it on, a browser with no storage leaves it on', () => {
   assert.equal(AUTO_CLAIM_KEY, 'tacit-auto-claim-v1');
   assert.equal(autoClaimOff((k) => (k === AUTO_CLAIM_KEY ? 'off' : null)), true);
@@ -124,6 +132,15 @@ test('autoClaim: a token the relay takes no fee in (one anyone registered) is le
   const tac = harness({ ticker: 'cTAC', fee: 0n });
   await tac.autoClaim();
   assert.equal(tac.log.settle.length, 1, 'TAC, which the relay takes fees in, is still claimed');
+});
+
+test('autoClaim: a payment whose claimed flag could not be read is left alone, and claimed in the same sitting once it reads unclaimed', async () => {
+  const h = harness({ locks: [{ ...lock(1), spent: null }] });
+  await h.autoClaim();
+  assert.deepEqual([h.log.settle.length, h.log.runs.length, h.log.toasts.length, h.log.fails.length], [0, 0, 0, 0], 'nothing runs, nothing is said');
+  h.ctx.LK.mine[0].spent = false;
+  await h.autoClaim();
+  assert.equal(h.log.settle.length, 1, 'it was not counted as tried');
 });
 
 test('autoClaim: off in this browser, another wallet opened meanwhile, no key, or nothing waiting: nothing is claimed', async () => {
@@ -295,6 +312,15 @@ test('several payments: one held says its fee; more than one say how many', () =
   assert.equal(one, '2 private payments of 0.002 tETH and 0.0015 tETH were sent to you. Claim them within 91 days. The relay’s fee for one of them is 0.0003 tETH, 20% of it: over the 15% that is claimed for you without a press, so it waits for your press.');
   const two = banner({ feeBy: { [feeKey(a)]: 23000n, [feeKey(b)]: 30000n, [feeKey(c)]: 40000n } })([a, b, c], 'claim');
   assert.match(two, /^3 private payments of .* were sent to you\. Claim them within 91 days\. 2 of them have a relay fee over 15% of the payment, so they wait for your press\.$/);
+});
+
+test('a payment whose claimed flag could not be read says so, and not its fee', () => {
+  const a = { ...lock(1, 200000n), spent: null }, b = { ...lock(2, 150000n), spent: false }, c = { ...lock(3, 200000n), spent: null };
+  const one = 'A private payment of 0.002 tETH was sent to you. Claim it within 91 days. Whether it was already claimed could not be checked, so it waits for your press.';
+  assert.equal(banner()([a], 'claim'), one);
+  assert.equal(banner({ feeBy: { [feeKey(a)]: 40000n } })([a], 'claim'), one, 'its fee is not the reason it waits');
+  assert.match(banner()([a, b], 'claim'), /within 91 days\. Whether one of them was already claimed could not be checked, so it waits for your press\.$/);
+  assert.match(banner()([a, b, c], 'claim'), /within 91 days\. Whether 2 of them were already claimed could not be checked, so they wait for your press\.$/);
 });
 
 test('with the sheets not loaded yet the share is still said, without the amount', () => {
