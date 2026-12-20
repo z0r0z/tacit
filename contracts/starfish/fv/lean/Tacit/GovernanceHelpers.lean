@@ -472,8 +472,8 @@ theorem unread_balance_never_reads_as_zero (callOk : Bool) (len word : Nat)
     have hz : word = 0 := Option.some.inj zero
     exact ⟨by simpa using (not_or.mp h).1, Nat.not_lt.mp (not_or.mp h).2, hz⟩
 
-/-- `freeze` reads the four balances before it sets anything (:1368-1380): if any token's balance
-is unread the whole call reverts, to be sent again, and no asset's payout is fixed on a default. -/
+/-- This projection checks only whether all balances are available. In `freeze`, provisional
+writes precede token reads and an unreadable balance rolls them all back. See AtomicFreeze. -/
 def freezeReads : List (Option Nat) → Option (List Nat)
   | [] => some []
   | none :: _ => none

@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { keccak_256 as keccak } from '../dapp/vendor/tacit-deps.min.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,14 +28,12 @@ const lists = (n, d, e) => ({ leaves: 'ab'.repeat(32 * (n + 1)), memos: 'cd'.rep
 const pubLog = (h, pv, L, blk = 100 + h) => ({ topics: [C.TOPIC.Published, '0x' + w(h)], data: publishedData(pv, L), transactionHash: '0x' + w(h + 1000), blockNumber: blk });
 const landLog = (h, pv, blk = 100 + h) => ({ topics: [C.TOPIC.Landed, '0x' + w(h), '0x' + w(0xabc)], data: '0x' + w(1) + w(2) + createHash('sha256').update(Buffer.from(pv, 'hex')).digest('hex'), transactionHash: '0x' + w(h + 1000), blockNumber: blk });
 
-test('topics and selectors match the Solidity source', async () => {
-  let keccak; try { ({ keccak_256: keccak } = await import(existsSync(new URL('../build/node_modules/@noble/hashes/sha3.js', import.meta.url)) ? new URL('../build/node_modules/@noble/hashes/sha3.js', import.meta.url).href : '/Users/z/tacit/build/node_modules/@noble/hashes/sha3.js')); } catch { return; }
+test('topics and selectors match the Solidity source', () => {
   const k = (s) => Buffer.from(keccak(new TextEncoder().encode(s))).toString('hex');
-  // the Solidity source lives on the V2 PR branch; on a tree without it the signatures below are still checked against the tracker's constants
-  let src = null; try { src = readFileSync(new URL('../contracts/starfish/src/TacitBlocksV2.sol', import.meta.url), 'utf8'); } catch {}
-  if (src) assert.ok(/event Landed\(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by, bytes32 words\)/.test(src));
-  if (src) assert.ok(/event Published\(uint256 indexed height, bytes publicValues, Lists lists\)/.test(src));
-  if (src) assert.ok(/uint256 internal constant DEPOSIT_LEN = 128/.test(src) && /uint256 internal constant EXIT_LEN = 96/.test(src) && /PUBLIC_WORDS = 18/.test(src));
+  const src = readFileSync(new URL('../contracts/starfish/src/TacitBlocksV2.sol', import.meta.url), 'utf8');
+  assert.ok(/event Landed\(uint256 indexed height, bytes32 state, bytes32 noteRoot, address indexed by, bytes32 words\)/.test(src));
+  assert.ok(/event Published\(uint256 indexed height, bytes publicValues, Lists lists\)/.test(src));
+  assert.ok(/uint256 internal constant DEPOSIT_LEN = 128/.test(src) && /uint256 internal constant EXIT_LEN = 96/.test(src) && /PUBLIC_WORDS = 18/.test(src));
   assert.equal('0x' + k('Landed(uint256,bytes32,bytes32,address,bytes32)'), C.TOPIC.Landed);
   assert.equal('0x' + k('Published(uint256,bytes,(bytes,bytes,bytes32[],bytes32[],bytes,bytes,address[],bytes,bytes))'), C.TOPIC.Published);
   assert.equal('0x' + k('ExodusBegun(uint256,bytes32,bytes32)'), C.TOPIC.ExodusBegun);
@@ -427,6 +426,42 @@ test('the proof notes keep each claim to its own proof: hash-based core, SP1 as 
   assert.ok(!/sft-how|function how\(/.test(readFileSync(new URL('../dapp/starfish/tracker.js', import.meta.url), 'utf8')));
 });
 
+// Pin the beta source tags, independent review links and both manifests in docs/REPRODUCE-BETA.md.
+const betaSources = new Set([
+  'https://github.com/z0r0z/Ziren/tree/starfish-beta',
+  'https://github.com/z0r0z/OPSuccinct/tree/starfish-beta',
+  'https://github.com/z0r0z/starfish-beta/',
+  'https://github.com/z0r0z/starfish-beta/tree/main/review/jadeward',
+  'https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Review-Summary.pdf',
+  'https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/JadeWard-Tacit-Starfish-Beta-Pre-Deploy-Review.pdf',
+  'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr',
+  'https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682',
+]);
+
+function allowedDocsLink(href) {
+  return betaSources.has(href) ||
+    /^(\/(?!\/)|https:\/\/(github\.com\/z0r0z\/tacit|tacit\.finance)\/|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(href);
+}
+
+test('the docs allow only the exact beta sources, review links and IPFS manifests', () => {
+  for (const url of betaSources) {
+    assert.ok(allowedDocsLink(url));
+    for (const suffix of ['-other', '/extra', '?other']) assert.ok(!allowedDocsLink(url + suffix), url + suffix);
+  }
+  for (const href of [
+    'https://github.com/z0r0z/starfish-beta/tree/main/review/other',
+    'https://github.com/z0r0z/starfish-beta/blob/main/review/jadeward/other.pdf',
+    'https://github.com/other/starfish-beta/',
+    'https://ipfs.filebase.io/ipfs/QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ683',
+    'https://github.com/other/Ziren/tree/starfish-beta',
+    'https://github.com/z0r0z/OPSuccinct/tree/main',
+    'https://ipfs.filebase.io/ipfs/QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkx',
+    'https://example.org/', '//example.org/',
+  ]) {
+    assert.ok(!allowedDocsLink(href), href);
+  }
+});
+
 test('the docs page names the deployed chain and keeps to what the contracts do', async () => {
   const { TRACKER } = await import('../dapp/starfish/tracker-config.js');
   const docs = readFileSync(new URL('../dapp/starfish/docs/index.html', import.meta.url), 'utf8');
@@ -435,8 +470,7 @@ test('the docs page names the deployed chain and keeps to what the contracts do'
   // every page of the product speaks as the live chain it is: no waiting words, no pre-launch tag
   const page = readFileSync(new URL('../dapp/starfish/index.html', import.meta.url), 'utf8');
   for (const [name, text] of [['tracker page', page], ['docs page', docs]]) assert.ok(!/stalled|\bslow\b|pre-launch|not finished|Do not treat/i.test(text), name);
-  // the links the docs page offers point at the public repositories (this one, and the Ziren fork and prover generator the beta's proving guest is built from), the IPFS copy of the beta's source (one CID on the Filebase gateway), back into the app, or at a deployed contract on Etherscan or Sourcify
-  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(/^(\/|https:\/\/(github\.com\/z0r0z\/(tacit|Ziren|OPSuccinct)|tacit\.finance)\/|https:\/\/ipfs\.filebase\.io\/ipfs\/Qm[1-9A-HJ-NP-Za-km-z]{44}$|https:\/\/etherscan\.io\/address\/0x[0-9a-fA-F]{40}#code$|https:\/\/repo\.sourcify\.dev\/1\/0x[0-9a-fA-F]{40}$)/.test(m[1]), m[1]);
+  for (const m of docs.matchAll(/href="([^"#][^"]*)"/g)) assert.ok(allowedDocsLink(m[1]), m[1]);
   // every deployed contract in the docs is the one the tracker names, with both links
   for (const c of TRACKER.contracts) { assert.ok(docs.includes(`https://etherscan.io/address/${c.addr}#code`), c.name); assert.ok(docs.includes(`https://repo.sourcify.dev/1/${c.addr}`), c.name); }
 });
