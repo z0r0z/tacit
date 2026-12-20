@@ -45,7 +45,8 @@ export function autoClaimFeeShare(amount, fee, share = AUTO_CLAIM_SHARE) {
 // Which of `locks` ([{ leaf, amount, asset, deadline }], those offered to claim) to claim now.
 //   fee(lock)   the relay's fee for it in the lock's own units: 0n where the claim costs nothing, null where it is not known
 //   tried       leaves already tried in this sitting (a failed one is left to the Claim button, never run again unasked)
-// → { claim: [locks, the soonest to lapse first], held: [{ lock, why }] } with why 'tried' | 'unknown' | 'small' (the fee is the whole payment or more) | 'fee' (over the
+//   lock.spent  null where whether it was claimed already could not be read: the Claim button may still try it, the page does not
+// → { claim: [locks, the soonest to lapse first], held: [{ lock, why }] } with why 'tried' | 'unread' | 'unknown' | 'small' (the fee is the whole payment or more) | 'fee' (over the
 // share) | 'limit' (past the most one sitting claims).
 export function autoClaimPick({ locks, fee, tried = new Set(), max = AUTO_CLAIM_MAX, share = AUTO_CLAIM_SHARE }) {
   const claim = [], held = [];
@@ -53,6 +54,7 @@ export function autoClaimPick({ locks, fee, tried = new Set(), max = AUTO_CLAIM_
   for (const l of byDeadline) {
     const f = fee(l), amount = BigInt(l.amount);
     if (tried.has(key(l))) held.push({ lock: l, why: 'tried' });
+    else if (l.spent === null) held.push({ lock: l, why: 'unread' });
     else if (f == null) held.push({ lock: l, why: 'unknown' });
     else if (BigInt(f) >= amount) held.push({ lock: l, why: 'small' });
     else if (autoClaimHeldByFee(amount, f, share)) held.push({ lock: l, why: 'fee' });
