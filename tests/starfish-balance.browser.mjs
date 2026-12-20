@@ -91,6 +91,7 @@ try {
     const errors = [];
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
     let realBoxes = false;
+    await page.context().routeWebSocket('**/*', socket => socket.close());
     await page.route('**/*', route => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin !== 'https://test.invalid') return route.abort();
