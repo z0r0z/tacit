@@ -919,15 +919,19 @@ function depositRoomBps() {
 // `maxTip` (units, an object by asset number, or a function of the asset and the amount); an `options.maxTip` of one call beats both. The fee shows as
 // the 'fee' stage before anything is proven.
 const MAX_TIP_BPS = 500n, TIP_FLOOR = { 1: 500_000n, 2: 0n, 3: 2_000_000_000n, 4: 400_000n };
+function defaultFeeCap(asset, amount) {
+  const share = BigInt(amount) * MAX_TIP_BPS / 10_000n, floor = TIP_FLOOR[Number(asset)] ?? 0n;
+  return share > floor ? share : floor;
+}
 function checkFee(terms, asset, fee, amount, options = {}) {
   const units = BigInt(terms.paidOut(fee));
-  let cap;
-  const named = options.maxTip ?? (typeof cfg.maxTip === 'function' ? cfg.maxTip(Number(asset), amount) : cfg.maxTip?.[Number(asset)]);
-  if (named != null) cap = BigInt(named);
-  else { const share = BigInt(amount) * MAX_TIP_BPS / 10_000n, floor = TIP_FLOOR[Number(asset)] ?? 0n; cap = share > floor ? share : floor; }
+  const override = options.maxTip;
+  const dynamic = override == null && typeof cfg.maxTip === 'function';
+  const named = override ?? (dynamic ? cfg.maxTip(Number(asset), amount) : cfg.maxTip?.[Number(asset)]);
+  const cap = named == null ? defaultFeeCap(asset, amount) : BigInt(named);
   if (units > cap) throw new Error(`The node asks about ${units} units of its fee for this spend, more than this page pays (${cap}). Nothing was sent.`);
   options.onStage?.('fee', { asset: Number(asset), shares: String(fee), units: String(units), cap: String(cap) });
-  return units;
+  return { units, dynamic, useDefault: named == null };
 }
 // EIP-55 mixed-case form of an address (`cfg.keccak`): a typed exit address is shown, and held, to it.
 function checksumAddress(a) {
@@ -996,7 +1000,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   // a deposit must buy more than its fee (the wallet refuses one that does not): said before anything is asked of the user
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(asset)} node fee.`);
-  const feeUnits = checkFee(terms, asset, fee, value, options);
+  const { units: feeUnits } = checkFee(terms, asset, fee, value, options);
   // paying with ETH: priced before anything is proven, so the most it can cost is in what the user confirms
   let swapMax = null;
   if (isSwapKind(asset, kind)) swapMax = (await swapQuote(await initWallet(), Number(asset), value, BigInt(now() + 1800))).max;
@@ -1143,11 +1147,18 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const value = BigInt(amount);
   if (value <= 0n || value >= 1n << 64n) throw new Error('Enter an amount between zero and the largest this wallet can send.');
   const shares = terms.bought(value, 0n);
-  const feeUnits = checkFee(terms, asset, fee, value, options);
+  const { units: feeUnits, dynamic, useDefault } = checkFee(terms, asset, fee, value, options);
   const typed = /^0x[0-9a-f]{40}$/i.test(raw);
   if (typed) { checkTypedAddress(raw); await assertPayable(raw); }
   const capacity = spendCapacity(wallet, asset, terms, fee);
-  const note = `Maximum amount for one spend after the node fee: ${formatValue(capacity.send)} ${tokenName(asset)}.`;
+  // A host callback can set a different ceiling for every amount. Don't call it
+  // speculatively or recommend a different amount under that policy.
+  const note = dynamic ? 'One spend can use up to two notes.' : `Maximum amount for one spend after the node fee: ${formatValue(capacity.send)} ${tokenName(asset)}.`;
+  // The default cap only increases with the amount. If even the largest spend
+  // fails the fee check, no smaller amount can help at this quote.
+  if (!dynamic && useDefault && capacity.send > 0n && feeUnits > defaultFeeCap(asset, capacity.send)) {
+    throw said('The node fee is too high for any amount you can send in one payment. Try again when the fee is lower.');
+  }
   // Gift sweeps also recognise this refusal and can retry with a smaller amount.
   if (shares + fee > capacity.cover || value > capacity.send) throw said(`Not enough in two notes to cover this amount and the fee. ${note}`);
   await confirmSpend(options, {
@@ -1519,7 +1530,7 @@ async function completeBox(wallet, index, asset, amount, options = {}) {
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
   const shares = terms.bought(value, depositRoomBps());
   if (shares <= fee) throw said(`Deposit more than the ${formatValue(terms.paidOut(fee))} ${tokenName(id)} node fee.`);
-  const feeUnits = checkFee(terms, id, fee, value, options);
+  const { units: feeUnits } = checkFee(terms, id, fee, value, options);
   await confirmSpend(options, { kind: 'complete-box', asset: tokenName(id), amount: String(value), fee: String(feeUnits), tip: String(tip), refund: hex(refund) });
   const epoch = await boxEpoch(wallet, i, id, options.read);
   const validUntil = BigInt(now() + 1800);

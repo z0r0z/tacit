@@ -17,7 +17,7 @@ const { sweepGift } = await import('../dapp/starfish/wallet/gift.js');
 
 const word = n => BigInt(n).toString(16).padStart(64, '0');
 const priv = 'tacit2:' + 'a'.repeat(100), eth = '0x' + 'bb'.repeat(20);
-function fixture(pool = 100000000n, fee = 2000000n) {
+function fixture(pool = 100000000n, fee = 2000000n, asset = 3) {
   const calls = [], notes = [400000000, 600000000, 500000000, 0].map(value => ({ asset: 3, value }));
   notes.push({ asset: 3, value: 900000000, spent: 0 }, { asset: 1, value: 900000000 });
   const wallet = {
@@ -29,12 +29,13 @@ function fixture(pool = 100000000n, fee = 2000000n) {
   globalThis.__tacitV2 = { routeFetch: async url => {
     const path = new URL(url, 'https://offline.invalid').pathname.split('/').pop();
     calls.push(path);
-    const data = { state: { height: 0 }, fee: { assets: [{ asset: 3, fee: String(fee) }] },
+    const data = { state: { height: 0 }, fee: { assets: [{ asset, fee: String(fee) }] },
       deposits: { deposits: [] }, 'pending-notes': { leaves: [], memos: [] } };
     assert.ok(path in data, path);
     return { ok: true, json: async () => data[path] };
   } };
   W.configure({
+    maxTip: undefined,
     keccak: () => '0x' + word(1),
     read: async (_, data) => {
       if (!data.startsWith('0xb5217bb4')) return '0x' + word(1);
@@ -130,4 +131,53 @@ test('checked price overflow cannot make an oversized amount look affordable', a
   assert.equal((await W.sendable(wallet, 3)).send, 10n ** 16n);
   await assert.rejects(W.send(wallet, 3, last, priv, { confirm: () => false }), /Cancelled/);
   await assert.rejects(W.send(wallet, 3, last + 1n, priv), /Not enough in two notes/);
+});
+
+function tacFixture(total = 1000000000n) {
+  const f = fixture(100000000n, 100000000n, 2);
+  f.notes.splice(0, f.notes.length, { asset: 2, value: 400000000 }, { asset: 2, value: Number(total - 400000000n) });
+  return f;
+}
+
+for (const to of [priv, eth]) {
+  test((to === eth ? 'Exit' : 'Send') + ' never suggests a two-note maximum below the fee threshold', async () => {
+    const { wallet, calls } = tacFixture();
+    const stages = [];
+    await assert.rejects(W.send(wallet, 2, 10000000000n, to, {
+      confirm: () => assert.fail('unexpected confirmation'), onStage: stage => stages.push(stage),
+    }), e => {
+      assert.equal(e.said, true);
+      assert.match(e.message, /fee.*too high/i);
+      assert.doesNotMatch(e.message, /9 TAC|maximum/i);
+      return true;
+    });
+    assert.equal(stages.filter(s => s === 'fee').length, 1);
+    assert.equal(calls.filter(c => c === 'fee').length, 1);
+    assert.ok(!calls.some(Array.isArray));
+    await assert.rejects(W.send(wallet, 2, 900000000n, to), /more than this page pays/);
+  });
+}
+
+test('use the fee in value units and include the exact 5% boundary', async () => {
+  // One TAC in fee shares pays out 0.999 TAC. 19.98 TAC is the first amount that fits.
+  for (const delta of [-1n, 0n]) {
+    const { wallet } = tacFixture(2098000000n + delta);
+    await assert.rejects(W.send(wallet, 2, 10000000000n, priv), delta ? /fee.*too high/i : /19\.98 TAC/);
+    if (!delta) await assert.rejects(W.send(wallet, 2, 1998000000n, priv, { confirm: () => false }), /Cancelled/);
+  }
+});
+
+test('fixed overrides allow the maximum, dynamic policies are evaluated only for the requested amount', async () => {
+  const { wallet } = tacFixture();
+  const seen = [];
+  W.configure({ maxTip: (_, amount) => { seen.push(amount); return amount / 20n; } });
+  await assert.rejects(W.send(wallet, 2, 10000000000n, priv), e => {
+    assert.match(e.message, /not enough in two notes/i);
+    assert.doesNotMatch(e.message, /9 TAC|maximum/i);
+    return true;
+  });
+  await assert.rejects(W.send(wallet, 2, 10000000000n, priv, { maxTip: 100000000n }), /9 TAC/);
+  assert.deepEqual(seen, [10000000000n]);
+  W.configure({ maxTip: { 2: 100000000n } });
+  await assert.rejects(W.send(wallet, 2, 10000000000n, priv), /9 TAC/);
 });
