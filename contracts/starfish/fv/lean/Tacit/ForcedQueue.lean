@@ -12,11 +12,11 @@ passed-over position is never refunded either. Fees here are in base units (the 
 `forcedFee(i)` value units times UNIT).
 
 The aggregate `escrow` book of `CurrencySolvency` is unchanged by this: it counts every
-outstanding fee, paid-over ones included, so solvency and the freeze reserve stay as proved.
+outstanding fee, passed-over ones included, so solvency and the freeze reserve stay as proved.
 What these theorems add is the per-entry statement the aggregate cannot make. `covers`
 below is the model premise that the aggregate escrow holds at least the fees of every
 queue position from `queueDone` on (the source maintains `forcedEscrow` as the sum of the
-unpaid fees); it is not derived here.
+unpaid fees); ForcedEscrow.landing_covered derives it for tracked histories.
 -/
 namespace Tacit.ForcedQueue
 open Tacit.CurrencySolvency Tacit.EntryPoints

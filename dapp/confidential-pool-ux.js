@@ -3089,7 +3089,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   async function _mappingFlag(slot, key) {
     const k = _hex(keccak256(Uint8Array.from([..._b32b(key), ..._b32b('0x' + slot.toString(16))])));
     const v = await ownRpc('eth_getStorageAt', [cfg.pool, '0x' + k, 'latest']);
-    return BigInt(v || '0x0') !== 0n;
+    if (!v) throw new Error('the node gave no value for a storage read');
+    return BigInt(v) !== 0n;
   }
   async function _openSentLocks(walletPriv, { tree, lockLeaves, lockMemos, lockMemoCandidates }) {
     const opened = recovery().openSentLocks({ senderPriv: _bytesHex(identity(walletPriv).priv), lockLeaves, lockMemos, lockMemoCandidates });
