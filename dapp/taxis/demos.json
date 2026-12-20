@@ -132,7 +132,7 @@
         { "k": "Window", "v": "headers accepted only inside the checkpoint's 2016-block epoch, which ends with block 981,791; the refund leaf opens after block 981,950" },
         { "k": "Statement", "v": "130 bytes, tag tacit-praxis-demo-vend-v1 (decode it in the lab below)" },
         { "k": "Timings", "v": "run times are from our logs; block times are from the chain" },
-        { "k": "Verify", "v": "the statement, proof, key and lock file are public, with the scripts that check them", "gist": "file-3-verify-md" }
+        { "k": "Verify", "v": "The statement, proof, verification key and verification scripts are public. The original lock file was not retained.", "gist": "file-3-verify-md" }
       ]
     },
     {
