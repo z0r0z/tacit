@@ -174,6 +174,8 @@ The SP1 guest rebuilds the same way with `bash programs/pins.sh sp1` (SP1 6.10 v
 
 The proofs and test suites behind the formal-verification claims on the Starfish docs page are in this repository under `contracts/starfish/fv`, and each result can be re-run.
 
+**A fixed copy.** The Lean state is pinned by the tag `starfish-beta-fv-2026-12-20` (commit `76dc6f1c5180d59fddbeedd9d3337a6683fa402c`, where the Lean CI run is green). `git clone https://github.com/z0r0z/tacit && cd tacit && git checkout starfish-beta-fv-2026-12-20` gives exactly that state. The same snapshot, with the two CI logs, is also on IPFS (end of this guide).
+
 **Lean (1263 theorems).** [`fv/lean/source-lock.json`](../contracts/starfish/fv/lean/source-lock.json) pins every file the Lean models are checked against (this repository's contracts, and the Ziren and Plonky3 sources) at a public commit, and the check fetches them itself. On Linux x86-64 you need Python 3.12 (standard library only), the Lean launcher `elan` v4.1.2 (it installs Lean 4.19.0 from `lean-toolchain`) and Rust 1.100.1. From a clone of this repository:
 
 ```
@@ -218,14 +220,18 @@ It ends with `check_clean: OK`. The script scans the Lean sources for `sorry` an
 
 ## Backup copy on IPFS
 
-If GitHub is unreachable, or a tag ever moves, the sources and the sample proof are also pinned on IPFS. Each file below is a plain file; fetch it from any gateway (`https://ipfs.filebase.io/ipfs/<CID>`) and check its SHA-256 against the manifest.
+If GitHub is unreachable, or a tag ever moves, the sources, the sample proof and the Lean proofs are also pinned on IPFS. Each file below is a plain file; fetch it from any gateway (`https://ipfs.filebase.io/ipfs/<CID>`) and check its SHA-256 against the manifest. The newest manifest lists every file here, including the first bundle (2026-12-18), which is unchanged.
 
 | File | CID |
 | --- | --- |
-| `MANIFEST.txt` (what each file is, its SHA-256 and the expected hashes) | `QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr` |
+| `MANIFEST-lean-2026-12-20.txt` (every file below with its SHA-256 and CID, what each is, and the checks the Lean CI runs print) | `QmT8ssU2XujQyWkF6h4GbdqT1ZwyBxQgN1B22xDTGRQ682` |
+| `tacit-starfish-repro-76dc6f1c.tar.gz` (`contracts/starfish`, with the Lean and privacy packages, and these guides, at tag `starfish-beta-fv-2026-12-20`) | `QmVt1xs4E73WUTxLk5SQ3NfCssyfkHCueQdrHq6k3Mm8Hm` |
+| `logs/tacit-lean-ci-76dc6f1c5.log` (the green Lean CI run on that commit) | `QmYwKxdqLfZDDm7ZDvWSgi7R46hHsqGtRm4ghYn6ReEXum` |
+| `logs/tacit-lean-privacy-ci-0b1ebca4e.log` (the green privacy CI run) | `QmajMEDsrPQVnanLe75J4Ffdtbs4r9szUuX8uprUCL363K` |
+| `MANIFEST.txt` (the first bundle, 2026-12-18: what each of the files below is, its SHA-256 and the expected hashes) | `QmfXiT2RvidmuWrZ72y2889TpwuZF6AR6WMTKpHnv75rkr` |
 | `ziren-starfish-beta-9dad0989.tar.gz` (Ziren fork, tag `starfish-beta`) | `QmdCvpXBYENtteSrTHHF94uBuW4eHTwfnYtY67vq7LetUJ` |
 | `opsuccinct-starfish-beta-1e2856b8.tar.gz` (prover generator, tag `starfish-beta`) | `QmaoDDKArbqQDrKubBSom6CtKZWZTnAngg5PdwuqwPVvZ8` |
-| `tacit-starfish-repro-50b2cf6a.tar.gz` (`contracts/starfish` and these guides) | `QmcRLJQ5sskrgFzpiA6fM6vrRc9gvxZTzN87pCpPm4tpii` |
+| `tacit-starfish-repro-50b2cf6a.tar.gz` (the earlier snapshot of `contracts/starfish` and these guides) | `QmcRLJQ5sskrgFzpiA6fM6vrRc9gvxZTzN87pCpPm4tpii` |
 | `ziren-beta-proof.tar.gz` (the sample proof) | `QmTDcqEy1H9uW9ZwshR6ZXvyFQDc1x6pFb87py2mzxpb82` |
 | `logs/ziren-proof-run.log` | `QmUGa4geQ3osFoEYh5J1d1rL68Gp1CRcqk9wm1yVdBQ1ar` |
 | `logs/ziren-entry-rebuild.log` | `QmYG6gBkHBvz4NhJYsSokDM83Mv4pCFM6xtZAk86gJ2JMX` |
