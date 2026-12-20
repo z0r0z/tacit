@@ -175,12 +175,14 @@
   ]
  },
  {
-  "q": "Can the team change the airdrop's merkle root or upgrade the airdrop contract?",
+  "q": "Can the team change the airdrop's merkle root, upgrade the contract, or take the unclaimed TAC?",
   "src": "AIRDROP.md",
-  "a": "No. The token, merkle root, claim deadline, guardian, pool and pool asset id are fixed at deployment. There is no owner, no proxy and no upgrade path.",
+  "a": "The token, merkle root, claim deadline, guardian, pool and pool asset id are fixed at deployment, and there is no owner, no proxy and no upgrade path, so nobody can change who is owed what. But the guardian, the ops multisig, can pause claims and can sweep TAC out of the contract at any time, before or after the deadline. That is the recovery route if something is wrong, and how the remainder is collected afterwards. The multisig is two-of-five with a built-in one-hour delay, so a pause or a sweep takes at least an hour on the standard path.",
   "facts": [
-   "cannot be changed",
-   "no owner, no proxy and no upgrade path"
+   "no owner, no proxy and no upgrade path",
+   "pause / unpause claims",
+   "at any time, before or after the deadline",
+   "two-of-five with a built-in one-hour delay"
   ]
  },
  {
@@ -357,6 +359,40 @@
    "Deposit ETH, TAC, DAI or wstETH",
    "Each asset has its own pool",
    "your share is worth more as people use Starfish"
+  ]
+ },
+ {
+  "q": "How do I claim the TAC airdrop, and can I send it somewhere else?",
+  "src": "AIRDROP.md",
+  "a": "Use tacit.finance/rewards: look up any address or .eth, .wei or .gwei name and claim from the account itself. You can claim to the same address, use claimTo to send it to another address, or claimAndShield to deposit it straight into the confidential pool. Each allocation can be claimed once, for exactly its amount, and anyone can submit a claim for a recipient but the TAC always goes to the recipient's own address.",
+  "facts": [
+   "tacit.finance/rewards",
+   "claimTo",
+   "claimAndShield",
+   "the TAC always goes to the recipient's own address"
+  ]
+ },
+ {
+  "q": "When does the TAC airdrop claim window close?",
+  "src": [
+   "AIRDROP.md",
+   "DEPLOYMENTS.md"
+  ],
+  "a": "The deadline is fixed in the contract and cannot be changed: the claim deadline is 2026-12-20 21:50 UTC. It is the last second at which a claim is accepted; from the next second on every claim path reverts.",
+  "facts": [
+   "2026-12-20 21:50 UTC",
+   "from the next second on every claim path reverts"
+  ]
+ },
+ {
+  "q": "What are the TAC launch farms, and is there a lock?",
+  "src": "FARMS.md",
+  "a": "Liquidity providers on three confidential AMM pairs can bond their LP-share notes into one on-chain program and earn TAC for as long as the shares stay bonded. Epoch 1 was 99,700 TAC over 90 days from 2026-09-20 (UTC). There is no lock on any pool, so you can unbond at any time. Rewards come as wTAC, a 1:1 wrapper of TAC, and redeeming a wTAC note to plain TAC takes a few more steps.",
+  "facts": [
+   "99,700 TAC over 90 days from 2026-09-20",
+   "No lock on any pool",
+   "wTAC",
+   "a 1:1 ERC20 wrapper of TAC"
   ]
  }
 ]
