@@ -28,6 +28,7 @@ const demo = (id) => DATA.demos.find((d) => d.id === id);
 const PENDING_RUNS = structuredClone(DATA.life.runs);
 PENDING_RUNS[2] = { id: 'tripwire', label: 'Tripwire (spent coin opens it)', pending: true, stages: {}, total: 'Timings appear here when the run finishes.' };
 const POOL = '0x000000000000001a8f86d612db457d7c0252a282';
+const GIST = 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76';
 // the 75 ETH lock's two Bitcoin transactions, both public now: the funding of the lock output and the spend that opened it
 const FUNDING = '4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682', SWEEP = 'e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513';
 const txt = (e) => e.textContent.replace(/\s+/g, ' ').trim();
@@ -258,7 +259,7 @@ test('demo rows: a node whose step has not happened is dimmed and links nothing,
   const empty = ui.renderDemos(d.getElementById('demo-list'), { demos: [] });
   assert.deepEqual(empty, {}); assert.match(txt(d.getElementById('demo-list')), /^No demos are listed yet\.$/);
   const noLinks = cardsOf({ ...DATA, links: undefined });
-  assert.equal(noLinks.cards[1].querySelectorAll('a').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
+  assert.equal(noLinks.cards[1].querySelectorAll('a:not(.self)').length, 0, 'with no explorer templates nothing is linked, the ids stay as text');
   assert.match(txt(noLinks.cards[1]), /915b3c59/);
 });
 
@@ -268,7 +269,7 @@ test('demo rows: what the data file says is text, never markup; a link is built 
   const h = ui.demoCard(d, { id: 'z', route: evil, title: evil, plain: evil, summary: evil, status: 'done', statusText: evil, date: evil, headline: evil, shows: evil, chains: ['btc', evil],
     flow: [{ chain: evil, label: evil, fig: evil, step: 0, badge: evil }], live: { label: evil, href: 'https://evil.example/', cta: evil },
     steps: [{ label: evil, note: evil, state: 'done', btc: { tx: evil, block: evil }, eth: { address: evil, block: evil } }], facts: [{ k: evil, v: evil, btcTx: evil }] }, DATA.links);
-  assert.equal(h.card.querySelector('img'), null); assert.equal(h.card.querySelectorAll('a').length, 0, 'no link from an id of the wrong shape, nor from a path off the site');
+  assert.equal(h.card.querySelector('img'), null); assert.equal(h.card.querySelectorAll('a:not(.self)').length, 0, 'no link from an id of the wrong shape, nor from a path off the site');
   assert.ok(txt(h.card).includes(evil));
   assert.equal(h.card.querySelectorAll('.badge').length, 0, 'an unknown badge is not drawn');
   assert.equal(ui.explorer(DATA.links, 'btcTx', '../../x'), null); assert.equal(ui.explorer(DATA.links, 'btcTx', 'ab'.repeat(32)), `https://mempool.space/tx/${'ab'.repeat(32)}`);
@@ -276,7 +277,7 @@ test('demo rows: what the data file says is text, never markup; a link is built 
   assert.equal(ui.explorer({ btcTx: 'http://x.org/{id}' }, 'btcTx', 'ab'.repeat(32)), null);
   assert.equal(ui.explorer({ btcTx: 'https://x.org/tx' }, 'btcTx', 'ab'.repeat(32)), null);
   assert.equal(ui.explorer(DATA.links, 'ethAddress', '0x12'), null); assert.equal(ui.explorer(DATA.links, 'ethBlock', '26664925'), 'https://etherscan.io/block/26664925');
-  for (const href of ['//evil.example/x', '/a b', '/x?y=1', 'javascript:alert(1)', '']) assert.equal(ui.demoCard(d, { id: 'q', title: 'Q', live: { label: 'L', href } }, DATA.links).card.querySelectorAll('a').length, 0, `the pool link is not made from ${JSON.stringify(href)}`);
+  for (const href of ['//evil.example/x', '/a b', '/x?y=1', 'javascript:alert(1)', '']) assert.equal(ui.demoCard(d, { id: 'q', title: 'Q', live: { label: 'L', href } }, DATA.links).card.querySelectorAll('a:not(.self)').length, 0, `the pool link is not made from ${JSON.stringify(href)}`);
 });
 
 test('the tech and the lab open when the address or a link points into them, and stay closed otherwise', () => {
@@ -287,6 +288,81 @@ test('the tech and the lab open when the address or a link points into them, and
   const x = at(''); x.d.querySelector('[data-tab-link="compare"]').click(); assert.equal(x.open(), true, 'the link under the demos opens it before the browser follows it');
   const y = at(''); assert.equal(y.m.open('#lab'), true); assert.equal(y.m.open('#demos'), false);
   assert.equal(ui.mountDeep({ getElementById: () => null, defaultView: null }), null, 'a page without the section is left alone');
+});
+
+// ---- addresses: every part of the page can be linked to ------------------------------------------------------------------------------------------------------
+
+const AT = 'https://tacit.finance/taxis/';
+const withUrl = (hash = '') => { const d = new JSDOM(PAGE, { url: AT + hash }).window.document; ui.renderDemos(d.getElementById('demo-list'), DATA); return d; };
+
+test('every part of the page has an address: the sections, the cards, "All steps" and each row behind it; the titles link themselves', () => {
+  const d = withUrl();
+  const ids = [...d.querySelectorAll('[id]')].map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length, 'no address is used twice');
+  assert.equal(d.querySelector('#dm-h a.self').getAttribute('href'), '#demos'); assert.equal(d.querySelector('#bd-h a.self').getAttribute('href'), '#build');
+  assert.equal(txt(d.getElementById('dm-h')), 'Mainnet demos'); assert.equal(txt(d.getElementById('bd-h')), 'Build with Taxis');
+  for (const x of DATA.demos.filter((y) => !y.fold)) {
+    const card = d.getElementById(`demo-${x.id}`), h = card.querySelector('h3');
+    assert.equal(h.querySelector('a.self').getAttribute('href'), `#demo-${x.id}`, `${x.id}: the title links its card`); assert.equal(txt(h), x.title);
+    assert.equal(card.querySelector('summary').id, `demo-${x.id}-steps`, `${x.id}: "All steps" has an address`);
+    const rows = [...card.querySelectorAll('dl.facts dt')];
+    assert.deepEqual(rows.map((r) => txt(r)), x.facts.map((f) => f.k), `${x.id}: every row is there`);
+    for (const r of rows) assert.ok(/^demo-[a-z0-9-]+$/.test(r.id) && r.id.startsWith(`demo-${x.id}-`), `${x.id}: ${r.id}`);
+  }
+  for (const id of ['demo-eth-75-verify', 'demo-eth-75-open-the-lock', 'demo-vending-verify', 'demo-tripwire-verify', 'demo-tripwire-open-the-lock']) {
+    const r = d.getElementById(id); assert.ok(r && r.localName === 'dt' && r.closest('details'), `${id} is a row behind "All steps"`);
+    assert.ok(r.nextElementSibling.querySelector(`a[href^="${GIST}#file-"]`), `${id} links the gist`);
+  }
+  // two rows of one name do not share an address, a name with nothing to make an address from still gets one, and a demo whose own name could not be an address has no link to itself
+  const q = ui.demoCard(d, { id: 'q', title: 'Q', facts: [{ k: 'Same', v: 'a' }, { k: 'Same', v: 'b' }, { k: '###', v: 'c' }] }, DATA.links).card;
+  assert.deepEqual([...q.querySelectorAll('dt')].map((r) => r.id), ['demo-q-same', 'demo-q-same-2', 'demo-q-row']);
+  const odd = ui.demoCard(d, { id: 'a b"<', title: 'Odd' }, DATA.links).card; assert.equal(odd.querySelectorAll('h3 a').length, 0); assert.equal(txt(odd.querySelector('h3')), 'Odd');
+});
+
+test('a link to a part of the page lands on it and shows it: a row opens "All steps", a tab opens the lab, and a reader who has moved is left alone', () => {
+  const calls = [];
+  const at = (hash, opts, shown = () => false) => {
+    const d = withUrl(hash), win = d.defaultView; ui.mountTabs(d.getElementById('lab-tabs').parentElement);
+    win.Element.prototype.scrollIntoView = function (o) { calls.push([this.id, o && o.block, o && o.behavior]); };
+    win.Element.prototype.getClientRects = function () { return shown(this) ? [{}] : []; };
+    return { d, hit: ui.landOn(d, opts) };
+  };
+  const steps = (d, id = 'eth-75') => d.getElementById(`demo-${id}`).querySelector('details').open;
+  let r = at('#demo-eth-75-verify');
+  assert.equal(r.hit.id, 'demo-eth-75-verify'); assert.equal(steps(r.d), true, 'the row is behind "All steps": it opens'); assert.equal(r.d.getElementById('deep').open, false);
+  assert.deepEqual(calls.splice(0), [['demo-eth-75-verify', 'center', 'instant']]);
+  r = at('#demo-eth-75'); assert.equal(r.hit.id, 'demo-eth-75'); assert.equal(steps(r.d), false, 'a card does not open its steps'); assert.deepEqual(calls.splice(0), [['demo-eth-75', 'start', 'instant']]);
+  r = at('#demo-vending-steps'); assert.equal(steps(r.d, 'vending'), true); assert.deepEqual(calls.splice(0), [['demo-vending-steps', 'start', 'instant']]);
+  r = at('#build'); assert.equal(r.hit.id, 'build'); assert.deepEqual(calls.splice(0), [['build', 'start', 'instant']]);
+  r = at('#verify'); assert.equal(r.hit.id, 'lab'); assert.equal(r.d.getElementById('deep').open, true, 'a tab opens the lab');
+  assert.equal(r.d.getElementById('t-verify').getAttribute('aria-selected'), 'true'); assert.equal(r.d.getElementById('tab-verify').hidden, false); assert.deepEqual(calls.splice(0), [['lab', 'start', 'instant']]);
+  for (const h of ['', '#', '#nothing-by-this-name', '#%E0%A4%A']) { r = at(h); assert.equal(r.hit, null, JSON.stringify(h)); assert.deepEqual(calls.splice(0), []); }
+  // a reader who has already scrolled is not pulled back
+  r = at('#demo-eth-75-verify', { moved: () => true }); assert.equal(r.hit, null); assert.equal(steps(r.d), false); assert.deepEqual(calls.splice(0), []);
+  // a link the browser has followed itself (its target was on screen) is not scrolled to again; one it could not reach (behind a fold) is, smoothly
+  r = at('#demo-eth-75', { force: false }, (e) => e.id === 'demo-eth-75'); assert.equal(r.hit.id, 'demo-eth-75'); assert.deepEqual(calls.splice(0), [], 'the browser got there itself');
+  r = at('#demo-eth-75-verify', { force: false }); assert.deepEqual(calls.splice(0), [['demo-eth-75-verify', 'center', 'smooth']]);
+  r = at('#verify', { force: false }, () => true); assert.deepEqual(calls.splice(0), [['lab', 'start', 'smooth']], 'a tab has no address of its own: always');
+});
+
+test('the address changing on the page lands on its target too', async () => {
+  const d = withUrl(), win = d.defaultView, calls = []; ui.mountTabs(d.getElementById('lab-tabs').parentElement);
+  win.Element.prototype.scrollIntoView = function (o) { calls.push([this.id, o && o.behavior]); };
+  const land = ui.mountLanding(d); assert.equal(land(), null, 'no address: nothing to land on');
+  win.location.hash = '#demo-tripwire-open-the-lock';
+  for (let i = 0; i < 100 && !calls.length; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls, [['demo-tripwire-open-the-lock', 'smooth']]); assert.equal(d.getElementById('demo-tripwire').querySelector('details').open, true);
+  assert.equal(ui.mountLanding({ defaultView: null })(), null, 'a page without a window is left alone');
+});
+
+test('the tabs put their name in the address, so the address always links to what is on screen', () => {
+  const w = new JSDOM(PAGE, { url: AT }).window, d = w.document, root = d.getElementById('lab-tabs').parentElement, tabs = ui.mountTabs(root);
+  d.getElementById('t-life').click(); assert.equal(w.location.hash, '#life');
+  d.getElementById('t-life').focus(); root.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); assert.equal(w.location.hash, '#compare');
+  tabs.select('verify'); assert.equal(w.location.hash, '#compare', 'a tab chosen by the page itself is not written');
+  const e = new JSDOM(PAGE, { url: AT }).window; e.history.replaceState = () => { throw new Error('no'); };
+  ui.mountTabs(e.document.getElementById('lab-tabs').parentElement); e.document.getElementById('t-compare').click();
+  assert.equal(e.document.getElementById('t-compare').getAttribute('aria-selected'), 'true', 'a page that cannot change its address still switches');
 });
 
 // ---- the step-through ----------------------------------------------------------------------------------------------------------------------------------------
@@ -422,14 +498,49 @@ test('commands: twelve, each copies a single line, says Copied, and says what to
   for (const c of ui.COMMANDS.filter((c) => c.cmd.includes('.vin['))) assert.ok(!c.cmd.includes('scriptpubkey_address') && !c.out.includes('bc1'), 'a spend command does not print an address');
 });
 
-test('sources: nothing that names them shows until SOURCES_URL is set to an https address', () => {
-  assert.equal(ui.SOURCES_URL, '');
+test('sources: the links to the gist of the runs show once SOURCES_URL is an https address, and name a page of it only by a safe anchor', () => {
+  assert.equal(ui.SOURCES_URL, GIST);
   const d = doc(), els = [...d.querySelectorAll('[data-sources]')];
-  assert.ok(els.length >= 2 && els.every((e) => e.hidden));
-  assert.equal(ui.showSources(d), false); assert.equal(ui.showSources(d, 'http://example.org/s'), false); assert.equal(ui.showSources(d, 'javascript:alert(1)'), false);
+  assert.ok(els.length >= 6 && els.every((e) => e.hidden), 'the page ships them hidden');
+  assert.equal(ui.showSources(d, ''), false); assert.equal(ui.showSources(d, 'http://example.org/s'), false); assert.equal(ui.showSources(d, 'javascript:alert(1)'), false);
   assert.ok(els.every((e) => e.hidden));
   assert.equal(ui.showSources(d, 'https://example.org/sources'), true);
-  assert.ok(els.every((e) => !e.hidden)); assert.ok([...d.querySelectorAll('[data-sources-link]')].every((a) => a.getAttribute('href') === 'https://example.org/sources'));
+  assert.ok(els.every((e) => !e.hidden));
+  const links = [...d.querySelectorAll('[data-sources-link]')];
+  assert.ok(links.length >= 7);
+  for (const a of links) { const at = a.getAttribute('data-sources-link'); assert.equal(a.getAttribute('href'), at ? `https://example.org/sources#${at}` : 'https://example.org/sources'); }
+  assert.deepEqual([...new Set(links.map((a) => a.getAttribute('data-sources-link')).filter(Boolean))].sort(), ['file-3-verify-md', 'file-7-downloads-md', 'file-8-lock-tool-md']);
+  // a name that is not a plain anchor does not reach the address
+  const bad = d.createElement('a'); d.body.append(bad);
+  for (const at of ['a b', '../x', 'x?y=1', 'A', 'x'.repeat(81), 'javascript:alert(1)']) { bad.setAttribute('data-sources-link', at); ui.showSources(d, 'https://example.org/sources'); assert.equal(bad.getAttribute('href'), 'https://example.org/sources', at); }
+  // the default shows the gist itself
+  const e = doc(); assert.equal(ui.showSources(e), true);
+  assert.ok([...e.querySelectorAll('[data-sources-link]')].every((a) => a.getAttribute('href').startsWith(`${GIST}`)));
+  // the demos intro carries the one link to everything: the gist itself, hidden until the rest show
+  const f = doc(), intro = f.querySelector('#demos .lead [data-sources]');
+  assert.ok(intro && intro.hidden, 'the demos intro ships its link hidden');
+  assert.equal(ui.showSources(f), true);
+  const one = intro.querySelector('a[data-sources-link]');
+  assert.ok(!intro.hidden && one && one.getAttribute('href') === GIST && !one.getAttribute('data-sources-link') && /every file and check/i.test(one.textContent), 'one link, to the gist itself');
+  assert.equal(f.querySelectorAll('#demos [data-sources-link]').length, 1, 'and only one in the demos section');
+});
+
+test('the cards link the gist: Verify on each run that has data there, Open the lock where its lock file is hosted, by a safe anchor', () => {
+  assert.equal(ui.explorer(DATA.links, 'gist', 'file-3-verify-md'), `${GIST}#file-3-verify-md`);
+  assert.equal(ui.explorer(DATA.links, 'gist', 'file-8-lock-tool-md'), `${GIST}#file-8-lock-tool-md`);
+  for (const bad of ['../x', 'a b', 'x?y=1', '', 'A', 'x'.repeat(81), '#x']) assert.equal(ui.explorer(DATA.links, 'gist', bad), null, JSON.stringify(bad));
+  const want = { 'eth-75': ['Verify', 'Open the lock'], vending: ['Verify'], tripwire: ['Verify', 'Open the lock'] };
+  for (const [id, labels] of Object.entries(want)) {
+    const c = ui.demoCard(doc(), demo(id), DATA.links).card;
+    const dts = [...c.querySelectorAll('dl.facts dt')], dds = [...c.querySelectorAll('dl.facts dd')];
+    const seen = dts.map((dt, i) => [txt(dt), dds[i].querySelector('a')?.href]).filter(([k]) => labels.includes(k));
+    assert.deepEqual(seen.map(([k]) => k), labels, `${id}: facts`);
+    for (const [k, href] of seen) { assert.equal(href, `${GIST}#${k === 'Verify' ? 'file-3-verify-md' : 'file-8-lock-tool-md'}`, `${id}: ${k}`); }
+    for (const a of c.querySelectorAll('dl.facts a[href^="https://gist."]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
+  }
+  // a fact that names an anchor of the wrong shape links nothing
+  const evil = ui.demoCard(doc(), { id: 'x', title: 'X', facts: [{ k: 'Verify', v: 'v', gist: '../../x' }] }, DATA.links).card;
+  assert.equal(evil.querySelectorAll('dl.facts a').length, 0);
 });
 
 test('build with Taxis: four steps, the gates that ran on mainnet each linking its demo, the entry point of a real gate, what a builder needs and what is next', () => {
@@ -457,7 +568,7 @@ test('build with Taxis: four steps, the gates that ran on mainnet each linking i
   // what a builder needs: five rows, each outside link opens in a new tab, and the sources row waits for SOURCES_URL
   const needs = b.querySelector('dl.needs');
   assert.deepEqual([...needs.querySelectorAll('dt')].filter((e) => !e.hidden).map(txt), ['Prover', 'Ethereum', 'Lock', 'Keys', 'Bitcoin']);
-  assert.ok([...needs.querySelectorAll('[data-sources]')].length === 2 && [...needs.querySelectorAll('[data-sources]')].every((e) => e.hidden), 'the sources row stays hidden');
+  assert.ok([...needs.querySelectorAll('[data-sources]')].length === 4 && [...needs.querySelectorAll('[data-sources]')].every((e) => e.hidden), 'the sources and lock tool rows wait for ui.showSources');
   assert.deepEqual([...needs.querySelectorAll('a[href^="https://"]')].map((a) => a.href), ['https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/tree/0.12.1', 'https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean',
     'https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki'], 'the places a builder is sent to, in order');
   for (const a of b.querySelectorAll('a[href^="https://"]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
@@ -465,7 +576,9 @@ test('build with Taxis: four steps, the gates that ran on mainnet each linking i
   assert.ok(needs.querySelector('a[href="#ceremony"]')); assert.ok(deep.contains(d.getElementById('ceremony')));
   assert.equal(ui.mountDeep(d, { hash: () => '' }).open('#ceremony'), true); assert.equal(deep.open, true);
   assert.equal(b.querySelector('a[data-tab-link="decode"]')?.getAttribute('href'), '#lab');
-  assert.ok(txt(b).length < 1800, `the section stays short (${txt(b).length} characters)`);
+  const rest = b.cloneNode(true); rest.querySelector('#quickstart').remove();
+  assert.ok(txt(rest).length < 1800, `the section outside the quick start stays short (${txt(rest).length} characters)`);
+  assert.ok(txt(b.querySelector('#quickstart')).length < 9000, `the quick start stays within a page or two (${txt(b.querySelector('#quickstart')).length} characters)`);
 });
 
 // ---- the data file ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -638,7 +751,7 @@ test('content security policy: scripts, fonts, images and styles from the site o
 });
 
 test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address and the site', () => {
-  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
+  const OK = ['https://github.com/z0r0z/sp1', 'https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', 'https://ethereum-beacon-api.publicnode.com', ...ROUTE_HOSTS];
   for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
   const d = new JSDOM(OWN).window.document;
   for (const e of d.querySelectorAll('[src]')) assert.match(e.getAttribute('src'), /^\/(?!\/)/, `${e.tagName} src is the site's own`);
@@ -666,4 +779,91 @@ test('the build stamps every script of the page, and names no file that is gone'
   const b = readFileSync(new URL('../build/build.mjs', import.meta.url), 'utf8');
   const listed = [...(/const TAXIS_CB_FILES = \[([^\]]*)\]/.exec(b)?.[1] || '').matchAll(/'taxis\/([a-z-]+\.js)'/g)].map((m) => m[1]).sort();
   assert.deepEqual(listed, [...JS_FILES].sort());
+});
+
+// ---- the quick start -----------------------------------------------------------------------------------------------------------------------------------------
+
+const LLMS = read('llms.txt');
+const QS_PATHS = ['qs-lock', 'qs-gate', 'qs-verify', 'qs-open', 'qs-agents'];
+// the commands of the quick start as written in the page (the clone line is filled in by a script)
+const blocks = (d) => [...d.querySelectorAll('#quickstart .cmd code')].filter((c) => !c.hasAttribute('data-clone')).map((c) => c.textContent);
+
+test('quick start: one closed dropdown in the build section with five paths, the first open; every step has a title, a note and its commands', () => {
+  const d = doc(), q = d.getElementById('quickstart');
+  assert.equal(q.localName, 'details'); assert.equal(q.open, false); assert.ok(d.getElementById('build').contains(q), 'it sits in the build section');
+  const paths = [...q.querySelectorAll(':scope > .qs-body > details')];
+  assert.deepEqual(paths.map((x) => x.id), QS_PATHS); assert.deepEqual(paths.map((x) => x.open), [true, false, false, false, false]);
+  const steps = [...q.querySelectorAll('.qs-steps > li')];
+  assert.equal(steps.length, 14);
+  for (const li of steps) {
+    assert.match(li.id, /^qs-[a-z-]+$/); assert.ok(txt(li.querySelector('.qs-t')).length > 3 && txt(li.querySelector('.qs-n')).length > 20, `${li.id} has a title and a note`);
+    if (li.id !== 'qs-gate-edit') assert.ok(li.querySelectorAll('.cmd code').length >= 1, `${li.id} has a command`);
+  }
+  assert.deepEqual([...d.querySelectorAll('#qs-lock .qs-steps > li')].map((x) => x.id), ['qs-contract', 'qs-files', 'qs-tools', 'qs-terms', 'qs-inputs', 'qs-share', 'qs-bitcoin', 'qs-prove', 'qs-spend']);
+  assert.equal(d.querySelectorAll('#quickstart pre').length, d.querySelectorAll('#quickstart .cmd').length, 'every code block is a command box that gets a Copy button');
+});
+
+test('quick start: the commands carry what the runs showed they need, send no Bitcoin transaction and ask for no secret on a command line', () => {
+  const all = blocks(doc()).join('\n');
+  for (const must of ['--no-default-features --features mainnet', 'bash vendor-sp1.sh', 'cargo build --release --locked --features parallel --example balancestatement', '--seed 0x$SEED',
+    '--example balancestatement --example balancestatementfast', 'balancestatementfast data__75eth__export-proof.txt', 'statement.json 946275 8', 'praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER', '--nonce $NONCE --other-groth16-key',
+    'git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1', 'SP1=$PWD/our-sp1', 'bash use-bls-sp1.sh $SP1', 'forge create src/Pot.sol:Pot', '--account deployer --broadcast', 'pragma solidity ^0.8.30;', 'receive() external payable {}', 'umask 077',
+    'VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7']) assert.ok(all.includes(must), `a command has: ${must}`);
+  assert.ok(!/--send\b/.test(all), 'no command in the quick start sends a Bitcoin transaction');
+  assert.ok(!/--private-key|--mnemonic|PRIVATE_KEY/i.test(all), 'a key is never given on a command line');
+  assert.ok(!/\t/.test(all), 'no tab characters: they do not survive a paste');
+});
+
+test('quick start: the clone line gets the gist address, every command box a Copy button that copies its text, a refused copy says so, the agent prompt names llms.txt', async () => {
+  const d = withUrl(), copied = [], tick = () => new Promise((r) => setTimeout(r, 0));
+  assert.equal(ui.mountQuickstart(d, { url: GIST, writeText: async (t) => { copied.push(t); } }), true);
+  assert.equal(d.querySelector('#quickstart code[data-clone]').textContent, `git clone ${GIST}.git taxis && cd taxis`);
+  const boxes = [...d.querySelectorAll('#quickstart .cmd')];
+  assert.equal(boxes.length, d.querySelectorAll('#quickstart pre').length); assert.ok(boxes.length >= 14);
+  for (const b of boxes) assert.equal(b.querySelectorAll('button.copy').length, 1, 'one Copy button each');
+  const box = d.querySelector('#qs-terms .cmd'), btn = box.querySelector('button');
+  btn.click(); await tick();
+  assert.equal(copied.at(-1), box.querySelector('code').textContent); assert.equal(btn.textContent, 'Copied');
+  d.querySelector('[data-agent-prompt]').click(); await tick();
+  assert.equal(copied.at(-1), ui.agentPrompt('https://tacit.finance'));
+  assert.match(copied.at(-1), /^Read https:\/\/tacit\.finance\/taxis\/llms\.txt and follow it to help me lock sats/);
+  assert.match(copied.at(-1), /Do not read or send my key files, and show me each Bitcoin transaction before anything is sent\.$/);
+  assert.match(ui.agentPrompt('null'), /^Read https:\/\/tacit\.finance\/taxis\/llms\.txt /, 'a page opened from a file still names the site');
+  const d2 = withUrl(); ui.mountQuickstart(d2, { url: GIST, writeText: async () => { throw new Error('denied'); } });
+  const b2 = d2.querySelector('#qs-terms .cmd button'); b2.click(); await tick(); assert.equal(b2.textContent, 'Select and copy');
+  const d3 = withUrl(); ui.mountQuickstart(d3, { url: '' }); ui.mountQuickstart(d3, { url: '' });
+  assert.equal(d3.querySelector('code[data-clone]').textContent, '', 'with no gist to name the clone line stays empty');
+  assert.equal(d3.querySelectorAll('#qs-terms .cmd button').length, 1, 'mounted twice, still one button');
+  assert.equal(ui.mountQuickstart(new JSDOM('<p>no quick start here</p>').window.document), false);
+});
+
+test('quick start: a link into it opens what it points at: the dropdown, a path, or the path a step is in', () => {
+  const open = (hash) => { const d = withUrl(hash); ui.landOn(d); return (id) => d.getElementById(id).open; };
+  let o = open('#quickstart'); assert.equal(o('quickstart'), true); assert.equal(o('qs-gate'), false);
+  o = open('#qs-gate'); assert.equal(o('quickstart'), true); assert.equal(o('qs-gate'), true);
+  o = open('#qs-open-run'); assert.equal(o('quickstart'), true); assert.equal(o('qs-open'), true); assert.equal(o('qs-gate'), false);
+  o = open('#qs-spend'); assert.equal(o('quickstart'), true); assert.equal(o('qs-lock'), true);
+  assert.equal(open('#deep')('deep'), true, 'a link to the tech section opens it too');
+});
+
+test('llms.txt: the page links it twice, it holds every command box of the page word for word, and the rules an agent keeps', () => {
+  const d = doc();
+  assert.equal(d.querySelector('link[rel="alternate"][type="text/markdown"]').getAttribute('href'), '/taxis/llms.txt');
+  assert.equal(d.querySelector('#qs-agents a[href="/taxis/llms.txt"]')?.textContent, 'Open llms.txt');
+  const bs = blocks(d); assert.ok(bs.length >= 13);
+  for (const b of bs) assert.ok(LLMS.includes(b), `llms.txt has the command box: ${b.split('\n')[0].slice(0, 70)}`);
+  assert.ok(LLMS.includes(`git clone ${GIST}.git taxis && cd taxis`));
+  assert.match(LLMS, /^# Taxis\n\n> Bitcoin coins that open when a program accepts a proof about another chain\./); assert.match(LLMS, /Status: experimental\./);
+  for (const w of ['never print, paste or send a key file', 'sends nothing without --send', 'A proof is a bearer instrument', 'fresh random seed', 'Check the terms against your own node', 'ask the human before starting one'])
+    assert.ok(LLMS.includes(w), `a rule: ${w}`);
+  for (const p of d.querySelectorAll('#quickstart .qs-path > summary')) assert.ok(LLMS.includes(`## ${txt(p)}`), `llms.txt has the path: ${txt(p)}`);
+});
+
+test('llms.txt: none of the words the page never uses; the addresses, hex strings and storage ids in it are public ones', () => {
+  for (const [re, what] of BANNED) assert.equal(re.exec(LLMS), null, `llms.txt says "${re.exec(LLMS)?.[0]}" (${what})`);
+  const ok = ['https://tacit.finance/', GIST, 'https://ethereum-rpc.publicnode.com', 'https://ethereum-beacon-api.publicnode.com', 'https://github.com/z0r0z/sp1'];
+  for (const m of LLMS.matchAll(/https?:\/\/[^\s"'<>)`]+/g)) assert.ok(ok.some((p) => m[0].startsWith(p)), `an address llms.txt does not expect: ${m[0]}`);
+  for (const m of LLMS.matchAll(/(?<![0-9a-fA-F])[0-9a-fA-F]{40,}(?![0-9a-fA-F])/g)) assert.ok(PUBLIC_HEX.has(m[0].toLowerCase()), `llms.txt: a hex string not on the public list: ${m[0].slice(0, 16)}\u2026`);
+  assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\/ipfs\/|filebase/i.test(LLMS), 'no storage id: downloads.json in the gist has them');
+  assert.ok(!/\/Users\/|\.tacit|keychain/i.test(LLMS));
 });

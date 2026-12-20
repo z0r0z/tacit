@@ -18,7 +18,7 @@ try { ({ chromium } = require(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modul
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const SHOTS = process.env.SHOTS || null;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const REAL = JSON.parse(readFileSync(join(DAPP, 'taxis/demos.json'), 'utf8'));
 // the 75 ETH lock as it would look while under way: the condition seen, the proof not made yet
 const UNDER_WAY = (() => {
@@ -62,7 +62,7 @@ const E18 = 10n ** 18n;
 const pool = (latest, finalized = latest) => ({ latest: String(latest), finalized: String(finalized) });
 
 // a page with the stand-in in place. Every request outside the page's own origin is recorded (there should be none: the stand-in answers for the route module).
-async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown = false, scheme = 'light', width = 1100, data = null, hash = '', wait = '#demo-list > article' } = {}) {
+async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown = false, scheme = 'light', width = 1100, data = null, hash = '', wait = '#demo-list > article', delay = 0, init = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
   const page = await ctx.newPage();
   const problems = [], outside = [], asked = [];
@@ -70,7 +70,12 @@ async function open({ eth = pool(76n * E18 + 243_800_000_000_000_000n), ethDown 
   page.on('pageerror', (e) => problems.push(String(e)));
   page.on('request', (r) => { asked.push(r.url()); if (!r.url().startsWith(base) && !r.url().startsWith('data:')) outside.push(r.url()); });
   await page.route(/\/private-route\.js/, (r) => r.fulfill({ contentType: 'text/javascript', body: STUB_ROUTE }));
-  if (data) await page.route('**/taxis/demos.json', (r) => (data === 404 ? r.fulfill({ status: 404, body: 'no' }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })));
+  // `delay`: the data file arrives late, as it does on the live site, after the browser has followed a link in the address
+  if (data || delay) await page.route('**/taxis/demos.json', async (r) => {
+    if (delay) await new Promise((res) => setTimeout(res, delay));
+    return data === 404 ? r.fulfill({ status: 404, body: 'no' }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify(data || REAL) });
+  });
+  if (init) await page.addInitScript(init);
   await page.addInitScript(({ eth, ethDown }) => {
     const L = BigInt(eth.latest), F = BigInt(eth.finalized);
     window.__ethDown = ethDown;
@@ -109,7 +114,10 @@ await check('the page as it stands: the title, a short top with three nodes, thr
   assert.equal(inARow(await heroAt(p.page, '#build ol.four > li')), true, 'the four steps of the build section sit in a row on a wide screen');
   assert.deepEqual(await p.page.locator('#build ul.gates').first().locator('li .gn').allInnerTexts(), ['Balance', 'Payment', 'Spent coin']);
   assert.equal(await p.page.locator('#build ul.gates li:visible').count(), 6, 'three gates on mainnet and three next');
-  assert.equal(await p.page.locator('#build [data-sources]:visible').count(), 0, 'the sources row stays out of sight until the sources are published');
+  assert.equal(await p.page.locator('#build [data-sources]:visible').count(), 4, 'the gates row and the lock tool row show, each with its link');
+  assert.deepEqual(await p.page.locator('#build [data-sources-link]').evaluateAll((as) => as.map((a) => a.getAttribute('href'))), ['https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76', 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76#file-8-lock-tool-md']);
+  assert.equal(await p.page.locator('#demos .lead a[data-sources-link]:visible').count(), 1, 'the demos intro shows the one link to everything');
+  assert.equal(await p.page.locator('#demos .lead a[data-sources-link]').getAttribute('href'), 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76', 'it opens the gist itself');
   assert.equal(await p.page.locator('#build pre.gate-code').isVisible(), true);
   for (const href of ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']) assert.equal(await p.page.locator(`#demo-list ${href}`).count(), 1, `${href} is on the page for the build section to point at`);
   for (const id of Object.keys(PROOF)) {
@@ -197,6 +205,45 @@ await check('"The tech and the lab" is closed until asked for: its summary, the 
   clean(r); await r.ctx.close();
 });
 
+await check('a link to a part of the page lands on it, though the demo list is drawn from data after the page has loaded and moves what is below it', async () => {
+  const lands = { '#demos': '#demos', '#build': '#build', '#demo-eth-75': '#demo-eth-75', '#demo-vending': '#demo-vending', '#demo-tripwire': '#demo-tripwire', '#verify': '#lab', '#compare': '#lab' };
+  for (const [hash, sel] of Object.entries(lands)) {
+    const p = await open({ hash, delay: 700 });
+    await p.page.waitForTimeout(900);   // the list is in, and the page has had time to land
+    const top = await p.page.locator(sel).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    assert.ok(top >= -2 && top <= 160, `${hash}: its top is ${top}px from the top of the window`);
+    clean(p); await p.ctx.close();
+  }
+  // a row behind "All steps": the fold opens and the row is whole, in the window
+  for (const [hash, card] of [['#demo-eth-75-verify', 'eth-75'], ['#demo-eth-75-open-the-lock', 'eth-75'], ['#demo-vending-verify', 'vending'], ['#demo-tripwire-open-the-lock', 'tripwire']]) {
+    const p = await open({ hash, delay: 700 }); await p.page.waitForTimeout(900);
+    assert.equal(await p.page.locator(`#demo-${card} details`).evaluate((d) => d.open), true, `${hash} opens "All steps"`);
+    const r = await p.page.locator(hash).evaluate((e) => { const b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), vh: innerHeight }; });
+    assert.ok(r.top >= 0 && r.bottom <= r.vh, `${hash} is in the window: ${JSON.stringify(r)}`);
+    clean(p); await p.ctx.close();
+  }
+  const v = await open({ hash: '#verify', delay: 700 }); await v.page.waitForTimeout(900);
+  assert.equal(await v.page.locator('#tab-verify').isVisible(), true); assert.equal(await v.page.locator('#t-verify').getAttribute('aria-selected'), 'true');
+  clean(v); await v.ctx.close();
+});
+
+await check('the tabs put their name in the address; a reader who has already scrolled is not pulled back when the list comes in', async () => {
+  const p = await open({});
+  await p.page.click('#deep > summary'); await p.page.click('#t-life');
+  assert.equal(await p.page.evaluate(() => location.hash), '#life'); await p.page.click('#t-verify'); assert.equal(await p.page.evaluate(() => location.hash), '#verify');
+  clean(p); await p.ctx.close();
+  const spy = () => { window.__scrolls = []; const o = Element.prototype.scrollIntoView; Element.prototype.scrollIntoView = function (...a) { window.__scrolls.push(this.id); return o.apply(this, a); }; };
+  const q = await open({ hash: '#build', delay: 1500, wait: '#build', init: spy });
+  assert.deepEqual(await q.page.evaluate(() => window.__scrolls), ['build'], 'it followed the link at the start');
+  await q.page.mouse.move(200, 300); await q.page.mouse.wheel(0, 200);
+  await q.page.waitForSelector('#demo-list > article', { state: 'attached', timeout: 15000 }); await q.page.waitForTimeout(400);
+  assert.deepEqual(await q.page.evaluate(() => window.__scrolls), ['build'], 'and did not do it again once the reader had moved');
+  clean(q); await q.ctx.close();
+  const r = await open({ hash: '#build', delay: 700, init: spy }); await r.page.waitForTimeout(900);
+  assert.deepEqual(await r.page.evaluate(() => window.__scrolls), ['build', 'build'], 'a reader who has not moved lands on it again when the list is in');
+  clean(r); await r.ctx.close();
+});
+
 await check('the data file missing: the list says so, the step-through says so, the top and the tech are still there', async () => {
   const p = await open({ data: 404, wait: '#life .mute' });
   assert.match(await p.plain('#demo-list'), /could not be loaded just now/); assert.match(await p.plain('#life'), /could not be loaded just now/);
@@ -227,12 +274,14 @@ await check('the lab: the vending statement is read and its digest matches; a ch
   await shot(p.page, 'lab'); clean(p); await p.ctx.close();
 });
 
-await check('the credits name the paper; the sources link stays hidden until a URL is set, and no link goes to a private gist', async () => {
+await check('the credits name the paper; the gist links show, open the public gist only and name its pages by anchor; nothing else goes to a gist', async () => {
   const p = await open({});
-  const shown = await p.page.evaluate(() => [...document.querySelectorAll('[data-sources],[data-sources-link]')].filter((e) => !e.hidden && e.offsetParent !== null).length);
-  assert.equal(shown, 0);
+  const GIST = 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76';
+  const shown = await p.page.evaluate(() => [...document.querySelectorAll('[data-sources-link]')].filter((e) => e.offsetParent !== null || e.closest('details') ).length);
+  assert.ok(shown >= 6, `gist links on the page: ${shown}`);
   const hrefs = await p.page.evaluate(() => [...document.querySelectorAll('a[href]')].map((a) => a.href));
-  assert.deepEqual(hrefs.filter((h) => /gist\.github/.test(h)), []);
+  const gists = hrefs.filter((h) => /gist\.github/.test(h));
+  assert.ok(gists.length >= 6); assert.ok(gists.every((h) => h === GIST || h.startsWith(`${GIST}#file-`)), 'every gist link is the public gist or one of its pages');
   assert.ok(hrefs.some((h) => h.startsWith('https://eprint.iacr.org/2026/2971')), 'the Praxis paper is credited and linked');
   assert.match(await p.plain('.credits'), /David Tse, Nikhil Vanjani and Psi Vesely/);
   await p.ctx.close();
@@ -253,6 +302,31 @@ await check('the build section: a gate links its demo card, the ceremony link op
   assert.equal(await p.page.locator('#t-decode').getAttribute('aria-selected'), 'true');
   assert.equal(await p.page.locator('#tab-decode').isVisible(), true);
   await shot(p.page, 'build'); clean(p); await p.ctx.close();
+});
+
+await check('the quick start: closed at first; opens from its summary and from the page\u2019s hashes; Copy puts the command on the clipboard; the agent prompt names llms.txt; llms.txt is served', async () => {
+  const p = await open({});
+  await p.ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  assert.equal(await p.page.locator('#quickstart').evaluate((d) => d.open), false);
+  await p.page.click('#quickstart > summary');
+  assert.equal(await p.page.locator('#qs-lock').evaluate((d) => d.open), true, 'the first path is open');
+  assert.match(await p.plain('#qs-files code[data-clone]'), /^git clone https:\/\/gist\.github\.com\/z0r0z\/4d9c615db3ae77c13b03dfc939e6df76\.git taxis && cd taxis$/);
+  const want = await p.page.locator('#qs-terms code').first().evaluate((c) => c.textContent);
+  await p.page.click('#qs-terms .cmd .copy');
+  assert.equal(await p.page.evaluate(() => navigator.clipboard.readText()), want, 'what is copied is what is shown');
+  assert.equal(await p.text('#qs-terms .cmd .copy'), 'Copied');
+  await p.page.click('#qs-agents > summary'); await p.page.click('[data-agent-prompt]');
+  const prompt = await p.page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(prompt.startsWith(`Read ${base}/taxis/llms.txt and follow it to help me lock sats`), prompt);
+  const r = await p.page.request.get(`${base}/taxis/llms.txt`);
+  assert.equal(r.status(), 200); assert.match(r.headers()['content-type'], /^text\/plain/); assert.match(await r.text(), /^# Taxis\n/);
+  await shot(p.page, 'quickstart'); clean(p); await p.ctx.close();
+  for (const [hash, opened] of [['#quickstart', ['quickstart']], ['#qs-open-run', ['quickstart', 'qs-open']], ['#qs-gate-build', ['quickstart', 'qs-gate']], ['#qs-agents', ['quickstart', 'qs-agents']], ['#qs-spend', ['quickstart', 'qs-lock']]]) {
+    const q = await open({ hash });
+    await q.page.waitForFunction((h) => { const r = document.querySelector(h).getBoundingClientRect(); return r.top > -4 && r.top < innerHeight * 0.6; }, hash, { timeout: 8000 });
+    for (const id of opened) assert.equal(await q.page.locator(`#${id}`).evaluate((d) => d.open), true, `${hash} opens #${id}`);
+    clean(q); await q.ctx.close();
+  }
 });
 
 await check('dark scheme and phone widths: the nodes stack on a phone, no horizontal scroll with every part open, and the page still draws clean', async () => {
