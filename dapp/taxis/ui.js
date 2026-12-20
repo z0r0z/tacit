@@ -4,7 +4,7 @@
 
 import { fmtEth } from '/taxis/tracker.js?cb=4af59123';
 import { STAGES, runView } from '/taxis/life.js?cb=2e86a5e6';
-import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9a831591';
+import { TAGS, EXAMPLES, parseHex, parseInput, decodeStatement, statementDigest } from '/taxis/decode.js?cb=9978c37e';
 
 // A link to the sources (the gate programs, the checker scripts and the rebuild script). Empty: nothing that names it is shown. Set it when they are published.
 export const SOURCES_URL = '';
@@ -107,9 +107,21 @@ function railNode(doc, n, steps, links, last) {
       pf.length ? el(doc, 'span', { class: 'pf' }, pf) : null));
 }
 
+// A demo that sits inside another's card as one quiet line (the balance gate's first run sits in the 75 ETH lock's): its story, and a link to the proof of each node.
+function foldLine(doc, f, links) {
+  const steps = Array.isArray(f.steps) ? f.steps : [], flow = (Array.isArray(f.flow) ? f.flow : []).slice(0, 3);
+  const pf = el(doc, 'span', { class: 'pf' });
+  for (const node of flow) {
+    const word = node.badge === 'lock' ? 'Lock funded' : node.badge === 'unlock' ? 'Spent' : 'Ethereum block';
+    for (const a of proofLinks(doc, steps[node.step], links)) { a.textContent = `${word} \u2197`; pf.append(a); }
+  }
+  return el(doc, 'p', { class: 'first', id: `demo-${f.id}` }, el(doc, 'b', {}, 'First run. '), f.summary || f.plain || '', pf.childNodes.length ? [' ', pf] : null);
+}
+
 // One demo: its route (the two chains' logos), its title and one plain sentence, the three nodes with a link to each proof, and every step behind "All steps".
-// A demo with a `live` entry (the 75 ETH lock) also has a line for the pool's balance now, which mountPool fills in and shows once it has read it.
-export function demoCard(doc, d, links) {
+// A demo with a `live` entry (the 75 ETH lock) also has a line for the pool's balance now, which mountPool fills in and shows once it has read it. `inside` are the demos
+// that sit in this card as a line of their own.
+export function demoCard(doc, d, links, inside = []) {
   const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
   const steps = Array.isArray(d.steps) ? d.steps : [];
   const ledger = el(doc, 'ol', { class: 'steps' }, steps.map((s) => stepLi(doc, s, links)));
@@ -132,6 +144,7 @@ export function demoCard(doc, d, links) {
     d.plain ? el(doc, 'p', { class: 'plain' }, d.plain) : null,
     flow.length ? el(doc, 'ol', { class: 'nodes rail', 'aria-label': 'What happened' }, flow.map((n, i) => railNode(doc, n, steps, links, i === flow.length - 1))) : null,
     pool,
+    ...inside.map((f) => foldLine(doc, f, links)),
     el(doc, 'details', {}, el(doc, 'summary', {}, 'All steps'), el(doc, 'div', { class: 'more-body' },
       d.summary ? el(doc, 'p', { class: 'sum' }, d.summary) : null,
       ledger,
@@ -143,9 +156,14 @@ export function demoCard(doc, d, links) {
 
 export function renderDemos(root, data) {
   const doc = root.ownerDocument || root, list = root.id === 'demo-list' ? root : doc.getElementById('demo-list');
-  const handles = {};
+  const handles = {}, all = Array.isArray(data.demos) ? data.demos : [], ids = new Set(all.map((d) => d.id));
+  // a demo that names a parent (`fold`) which is on the page is drawn inside the parent's card; without its parent it is a card of its own
+  const inside = (d) => typeof d.fold === 'string' && d.fold !== d.id && ids.has(d.fold);
   list.replaceChildren();
-  for (const d of data.demos || []) { const h = demoCard(doc, d, data.links); handles[d.id] = h; list.append(h.card); }
+  for (const d of all) {
+    if (inside(d)) continue;
+    const h = demoCard(doc, d, data.links, all.filter((x) => inside(x) && x.fold === d.id)); handles[d.id] = h; list.append(h.card);
+  }
   if (!list.childNodes.length) list.append(el(doc, 'div', { class: 'panel' }, el(doc, 'p', { class: 'mute' }, 'No demos are listed yet.')));
   return handles;
 }
@@ -340,12 +358,24 @@ export function mountTabs(root) {
 }
 
 export const COMMANDS = [
-  { title: 'The canary\u2019s Bitcoin output exists, is a Taproot output, and pays the lock\u2019s address.',
+  { title: 'The pool held 76.24385364 ETH at Ethereum block 26,671,834, the state the 75 ETH proof read. A past block needs an archive node.',
+    cmd: 'cast balance 0x000000000000001a8f86d612db457d7c0252a282 --block 26671834 --rpc-url https://eth.drpc.org',
+    out: '76243853640000000000' },
+  { title: 'The 75 ETH lock\u2019s Bitcoin output exists, holds 7,000 sats and is a Taproot output.',
+    cmd: 'curl -s https://mempool.space/api/tx/4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682 \\\n | jq -c \'{block: .status.block_height, out0: (.vout[0] | {value, scriptpubkey_type})}\'',
+    out: '{"block":980811,"out0":{"value":7000,"scriptpubkey_type":"v1_p2tr"}}' },
+  { title: 'It was spent on the key path, by one 64-byte signature (a refund through the leaf would show three witness items).',
+    cmd: 'curl -s https://mempool.space/api/tx/e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513 \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
+    out: '{"block":980938,"spends":{"txid":"4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682","vout":0},"witness_item_bytes":[64],"out0":{"value":6850}}' },
+  { title: 'The first run\u2019s Bitcoin output exists, is a Taproot output, and pays the lock\u2019s address.',
     cmd: 'curl -s https://mempool.space/api/tx/b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f \\\n | jq -c \'{block: .status.block_height, out0: (.vout[0] | {value, scriptpubkey_address, scriptpubkey_type})}\'',
     out: '{"block":980808,"out0":{"value":700,"scriptpubkey_address":"bc1pqswn9wmk8u93ywd92tpth0quk46w3avnmc92yqlyqug4gk96fvvq99ctwx","scriptpubkey_type":"v1_p2tr"}}' },
-  { title: 'It was spent on the key path, by one 64-byte signature (a refund through the leaf would show three witness items).',
+  { title: 'The first run was spent the same way.',
     cmd: 'curl -s https://mempool.space/api/tx/b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
     out: '{"block":980811,"spends":{"txid":"b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f","vout":0},"witness_item_bytes":[64],"out0":{"value":550}}' },
+  { title: 'Its Ethereum condition still holds: the first run\u2019s account holds the 0.003453 ETH (threshold 0.001).',
+    cmd: 'cast balance 0x57b2632A0B312F584A4a00D7d404eF375afCe8b2 --rpc-url https://ethereum-rpc.publicnode.com',
+    out: '3453000000000000' },
   { title: 'The vending lock was swept the same way.',
     cmd: 'curl -s https://mempool.space/api/tx/97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175 \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
     out: '{"block":980826,"spends":{"txid":"915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664","vout":0},"witness_item_bytes":[64],"out0":{"value":850}}' },
@@ -355,9 +385,6 @@ export const COMMANDS = [
   { title: 'The tripwire lock was swept on the key path too.',
     cmd: 'curl -s https://mempool.space/api/tx/90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7 \\\n | jq -c \'{block: .status.block_height, spends: (.vin[0] | {txid, vout}), witness_item_bytes: [.vin[0].witness[] | length / 2], out0: (.vout[0] | {value})}\'',
     out: '{"block":980841,"spends":{"txid":"ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef","vout":0},"witness_item_bytes":[64],"out0":{"value":850}}' },
-  { title: 'The Ethereum condition holds: the canary account still holds the 0.003453 ETH (threshold 0.001).',
-    cmd: 'cast balance 0x57b2632A0B312F584A4a00D7d404eF375afCe8b2 --rpc-url https://ethereum-rpc.publicnode.com',
-    out: '3453000000000000' },
   { title: 'The light-client anchor is the real mainnet checkpoint: ask any beacon node for slot 15,900,448.',
     cmd: 'curl -s https://ethereum-beacon-api.publicnode.com/eth/v1/beacon/headers/15900448 \\\n | jq -c \'.data | {root, canonical, state_root: .header.message.state_root}\'',
     out: '{"root":"0xa3dafdce30c0ecfa1a49309fa350b94b25a2deb1438874e6e874a4dda8e653df","canonical":true,"state_root":"0x9f7774c7db11dbf262f2920493202820a027a28da7527f1d064b134507abc592"}' },

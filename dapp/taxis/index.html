@@ -22,11 +22,11 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=440a17ce">
-<link rel="modulepreload" href="/taxis/ui.js?cb=c3bbf375">
+<link rel="modulepreload" href="/taxis/app.js?cb=3083d17e">
+<link rel="modulepreload" href="/taxis/ui.js?cb=26a8091a">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=4af59123">
 <link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
-<link rel="modulepreload" href="/taxis/decode.js?cb=9a831591">
+<link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -177,7 +177,7 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .route .ic .tk + .tk { margin-left: -4px; box-shadow: 0 0 0 2px var(--paper); }
 .demo-h .chip { margin-left: auto; }
 .demo h3 { font: 400 clamp(30px, 4.8vw, 40px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 8px; }
-.demo .plain { margin: 0 0 26px; font-size: 14.5px; max-width: 54ch; }
+.demo .plain { margin: 0 0 26px; font-size: 14.5px; max-width: 62ch; }
 .rail .lbl { font-size: 13px; font-weight: 500; }
 .rail .fig { font: 400 26px/1.05 var(--serif); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .rail .pf { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--mute); }
@@ -189,6 +189,10 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .demo details { margin-top: 16px; }
 .demo .shows { margin: 0 0 10px; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
 .demo .shows b { color: var(--ink); font-weight: 500; }
+.demo .first { margin: 14px 0 0; font-size: 13px; color: var(--mute); max-width: 62ch; }
+.demo .first b { color: var(--ink); font-weight: 500; }
+.demo .first .pf { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 6px; }
+.demo .first .pf a { color: var(--ink); }
 .steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); max-width: 70ch; }
 .s { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 16px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
 .s > i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--hair-2); margin-top: .62em; }
@@ -727,7 +731,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec" id="build" aria-labelledby="bd-h">
       <h2 id="bd-h">Build with Taxis</h2>
-      <p class="lead">A gate is a small Rust program that checks one fact. Sats locked to its statement open for a proof that it accepted.</p>
+      <p class="lead">A gate is a small Rust program that checks one fact a light client can prove. Sats locked to its statement open for a proof that it accepted.</p>
       <ol class="nodes flow four" aria-label="How to build a Taxis lock">
         <li>
           <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#i-code"/></svg></span><span class="ln" aria-hidden="true"></span></div>
@@ -752,7 +756,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li>
           <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
           <span><b class="gn">Balance</b><span class="gf">An Ethereum account holds at least an amount of ETH.</span></span>
-          <span class="pf"><a href="#demo-eth-75">75 ETH lock</a><a href="#demo-eth-canary">ETH canary</a></span>
+          <span class="pf"><a href="#demo-eth-75">75 ETH lock</a><a href="#demo-eth-canary">First run</a></span>
         </li>
         <li>
           <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
@@ -822,7 +826,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="more-body">
               <p>A Groth16 proof is checked with a pairing, so it needs a curve that has one. Ours are made on BLS12-381. A Praxis lock is a ciphertext for &ldquo;an accepting Groth16 proof exists&rdquo;, so the lock lives on the same curve.</p>
               <p>The Bitcoin side does not use it: a Taxis output is an ordinary Taproot output with secp256k1 Schnorr keys.</p>
-              <p>The lock&rsquo;s parameters follow the paper&rsquo;s encoding.</p>
+              <p>The lock&rsquo;s parameters are re-derived for BLS12-381 from the paper&rsquo;s conditions, and a test recomputes them.</p>
             </div>
           </details>
         </article>
@@ -830,11 +834,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <article class="card">
           <h3>Proofs</h3>
           <p class="big">SP1 + Groth16</p>
-          <p class="one">One small Rust program per demo runs in the SP1 zkVM; its run is wrapped in a Groth16 proof.</p>
+          <p class="one">A gate runs in the SP1 zkVM; its run is wrapped in a Groth16 proof.</p>
           <details>
             <summary>Details</summary>
             <div class="more-body">
-              <p>Each program (a &ldquo;gate&rdquo;) reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. Making one takes 11 to 22 minutes on 100+ cores. The proofs here are small and succinct; they hide nothing.</p>
+              <p>A gate reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. Making a proof takes minutes on a 128-core machine.</p>
               <div class="hashes">
                 <p><b>Balance gate</b>ELF 1,885,672 bytes, sha256<br><span class="hex">e96ff6a56bb0a0615011e62540bee9263abbc797c90aaa32bd3dbbab135dc1fd</span><br>program key <span class="hex">0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7</span></p>
                 <p><b>Vending gate</b>ELF 206,832 bytes, sha256<br><span class="hex">10fceddd456c68528087c3bee90f775e72e91b4af293621cc9f8cca66b12195d</span><br>program key <span class="hex">0x00d53c9814f755005ece54bfd66aa4fc72d5205b0c07a45ec4c037d285ae73aa</span></p>
@@ -899,7 +903,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <summary>Details</summary>
             <div class="more-body">
               <p>The program starts from a pinned finalized checkpoint (epoch 496,889, slot 15,900,448, block root <span class="hex">0xa3dafdce30c0ecfa1a49309fa350b94b25a2deb1438874e6e874a4dda8e653df</span>; any beacon node will confirm it). It walks the sync committees forward, accepts a header only with a two-thirds committee signature on finality, then checks the account&rsquo;s balance against that header&rsquo;s state root.</p>
-              <p>It uses helios 0.12.1, with Ethereum&rsquo;s fork schedule pinned through Fulu. Each committee handoff costs about 22 million cycles, one every 27 hours or so, so waiting makes the proof heavier. The redeemer&rsquo;s signature is inside the proof: only the redeemer can make it.</p>
+              <p>It uses helios 0.12.1, with Ethereum&rsquo;s fork schedule pinned through Fulu. Each light-client update costs about 22 million cycles, and a new sync committee takes over about every 27 hours, so waiting makes the proof heavier. The redeemer&rsquo;s signature is inside the proof: only the redeemer can make it.</p>
               <p>The Bitcoin gates check proof-of-work headers from the checkpoint named in the statement and accept headers only inside that checkpoint&rsquo;s 2016-block epoch. Before you fund or pay, compare the checkpoint named in the statement with your own node.</p>
             </div>
           </details>
@@ -962,7 +966,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
         <div class="tab" role="tabpanel" id="tab-verify" aria-labelledby="t-verify" hidden>
           <h3>Verify it yourself</h3>
-          <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Output shown is what came back on 19 December 2026.</p>
+          <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Each command shows what it returned.</p>
           <ol class="cmds" id="cmds"></ol>
           <p class="mute" data-sources hidden>The gate sources, checker scripts and a rebuild script for the three guest programs are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published here</a>.</p>
         </div>
@@ -1004,6 +1008,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=440a17ce"></script>
+<script type="module" src="/taxis/app.js?cb=3083d17e"></script>
 </body>
 </html>
