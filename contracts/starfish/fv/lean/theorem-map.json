@@ -3400,7 +3400,7 @@
     "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.ForcedQueue.passed_over_escrow_stays": {
-    "statement": "When the held escrow covers every queued fee from queueDone, a landing pays the taken entries' fees and the passed-over entries' escrow is still held afterwards (it is paid to no one). The covering premise is a model assumption about the source's forcedEscrow bookkeeping.",
+    "statement": "A landing credits exactly the taken fees and retains the passed fees when escrow covers the read range. ForcedEscrow.landing_covered derives this premise for tracked histories.",
     "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
   },
   "Tacit.ForcedQueue.settled_entry_never_refundable": {
@@ -5050,5 +5050,773 @@
   "Tacit.SeatsTerms.join_requires_an_exact_stake": {
     "statement": "Model: `join` takes a seat only when the stake token's balance of the contract rose by exactly `SEAT`: a fee-on-transfer token, a token that sends more, or a balance that fell all revert.",
     "source": "[`join`](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitSeatsV2.sol#L139-L151)"
+  },
+  "Tacit.ForcedEscrow.write_outside": {
+    "statement": "Writing a fee outside a range leaves its ordered fees unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.clear_sum": {
+    "statement": "Clearing an indexed fee reduces the range sum by exactly its old value.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.post_balance": {
+    "statement": "Posting a whole number of fee units preserves the escrow decomposition in wei.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.landing_partition": {
+    "statement": "Escrow splits into retained fees, the next read range and the remaining suffix.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.refund_effect": {
+    "statement": "A successful frozen refund clears one outstanding fee and moves its value from escrow to owed.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.change_balance": {
+    "statement": "Every tracked change preserves the exact escrow decomposition and never reduces retained fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.change_solvent": {
+    "statement": "Tracked queue changes preserve aggregate currency solvency given a solvent starting book.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.history_balance": {
+    "statement": "Finite tracked histories preserve escrow balance, solvency and monotonic retained fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.from_genesis": {
+    "statement": "From an empty queue, escrow equals retained plus waiting fees and the ledger stays solvent.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.landing_covered": {
+    "statement": "From genesis, escrow covers the fees of any valid read prefix.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.clear_persists": {
+    "statement": "A cleared fee stays zero throughout any subsequent frozen history.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.no_second_refund": {
+    "statement": "After a successful refund, even after intervening tracked changes, the same index cannot refund again.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.refund_available": {
+    "statement": "Every positive outstanding fee in a balanced frozen queue can be refunded in the model.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.reachable_pass_over": {
+    "statement": "For a tracked history from genesis, a landing credits exactly the taken fees and retains the passed fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ForcedEscrow.reserve_covered": {
+    "statement": "With pending units scaled to wei, the freeze reserve leaves room for pending deposits, credits, retained fees and waiting fees.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.recipient_history": {
+    "statement": "For each recipient, paid plus outstanding credit grows by exactly the payouts addressed to them over a mixed history.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.successful_pull": {
+    "statement": "A backed successful withdrawal pays the entire credit once and clears it from both ledgers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.no_double_pull": {
+    "statement": "Immediately repeating a successful withdrawal leaves the books unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.failed_pull": {
+    "statement": "A dead endpoint or a failed withdrawal leaves the books unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.fallback": {
+    "statement": "A refused payout credits exactly the scheduled amount without moving cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.immediate": {
+    "statement": "An immediate funded transfer spends cash and leaves outstanding credits intact.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.absent": {
+    "statement": "Updating an address outside a roster leaves the sum over that roster unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.sum_change": {
+    "statement": "Updating a single roster address changes the total by exactly the change to its entry.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.backed_step": {
+    "statement": "One funded payout or withdrawal preserves the credit sum, budget and cumulative cash accounting.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.backed_history": {
+    "statement": "A funded history preserves aggregate credit, reserves and cash plus cumulative transfers for a fixed roster.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.other_recipient": {
+    "statement": "An operation cannot affect another recipient\u2019s credit or cumulative transfers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.zero_push": {
+    "statement": "A zero payout has no effect, regardless of transfer outcome.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.no_replay": {
+    "statement": "After withdrawal, a history with no new positive request for that address cannot pay the credit again.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.mixed_batch": {
+    "statement": "A mixed example checks repeated recipients, refusal, retry and an unpayable endpoint.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.deposit_budget": {
+    "statement": "The landing deposit loop keeps cash constant and credits precisely the unused funding.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.credit_budget": {
+    "statement": "Exit or migration credits increase owed by the list sum without moving cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.fee_cash": {
+    "statement": "Crediting the taken forced fees leaves cash unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.landing_budget": {
+    "statement": "An accepted landing before pushes adds exactly the scheduled base units to aggregate credit without changing cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.push_bridge": {
+    "statement": "Applying only successful nonzero pushes to the aggregate agrees with processing the full recipient list on cash and total credit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.scheduled_cost": {
+    "statement": "The cost of processing a list of pushes is the sum of its slot amounts.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.scheduled_landing": {
+    "statement": "For a matching schedule, a solvent landing funds the pushes and produces the same cash and aggregate credit as the recipient loop.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.pushes_preserve_old_credit": {
+    "statement": "A payout loop never consumes pre-existing recipient credit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.withdrawal_bridge": {
+    "statement": "A covered recipient withdrawal agrees with the aggregate call on cash and total credit, including rollback.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.roster_landing": {
+    "statement": "A solvent landing with matching slots preserves the roster sum, residual reserve and cumulative cash accounting.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.RecipientPayouts.mixed_landing": {
+    "statement": "An example checks exit, deposit excess, migration and lumped fees against both the canonical call and recipient books.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.amounts": {
+    "statement": "Attaching transfer outcomes preserves the ordered payment amounts.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.scaleFees": {
+    "statement": "Scaling a fee sum into base units agrees with scaling each fee before adding.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.ordered_amounts": {
+    "statement": "For each asset, the derived payout amounts match the exit, refund, migration and escrow schedule in order.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.select_sum": {
+    "statement": "Filtering by asset before summing agrees with counting only matching terms in the original list.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.requested_attach": {
+    "statement": "The requested amount for a recipient is independent of the attached transfer outcomes.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.due_append": {
+    "statement": "A recipient\u2019s amount due across two concatenated payment lists is the sum of the two amounts due.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.due_stash": {
+    "statement": "Zero padding preserves the amount due to each recipient.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.attributed": {
+    "statement": "Each recipient\u2019s requested total equals their obligations from typed exits, pending refunds, migrations and ETH escrow.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.history": {
+    "statement": "Each recipient\u2019s cumulative payments plus outstanding credit grow by the amount due from the typed records.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.landing": {
+    "statement": "For an accepted solvent landing with matching initial books, the derived payouts are funded, preserve solvency and account for each recipient\u2019s due amount.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.projection": {
+    "statement": "A mixed example checks asset selection, refund padding, skipped fees and the fallback escrow recipient.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.outcomes": {
+    "statement": "A mixed example checks paid and credited amounts across successful, failed and blocked transfers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.PayoutAttribution.substitution": {
+    "statement": "Changing a creditor in an example preserves the amount schedule but violates the obligations to both affected recipients.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.prefunded": {
+    "statement": "Before payment outcomes are known, cash covers old credits, all scheduled ETH and the remaining counted obligations.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.landing_budget": {
+    "statement": "Settlement splits the schedule between payment and new credit. Cash and backing decline by exactly the amount paid.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.freeze_cap": {
+    "statement": "The freeze uses the lesser of counted and reported units. Held ETH covers that count and leaves the other liabilities funded.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.exit_bound": {
+    "statement": "An exit cannot credit more than its face value under the freeze cap.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.preserves": {
+    "statement": "Every modeled aggregate ETH step preserves backing and snapshot bounds.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.cash_available": {
+    "statement": "Any covered pending amount and credit can be paid together.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.slack_preserved": {
+    "statement": "Surplus above counted obligations never decreases in a modeled ETH step.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.solvent": {
+    "statement": "From empty books, all reachable ETH states have enough cash for counted obligations.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.rounded": {
+    "statement": "A note\u2019s rounded payment times the pool is at most its units times the original reserve.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.allocation_history": {
+    "statement": "After freeze, cumulative proportional credits respect the weighted bound and the remaining allocation stays funded.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.exodus_solvency": {
+    "statement": "Issued credits never exceed held ETH. Pending deposits, escrow and outstanding credits remain covered alongside the unissued reserve.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.worked_history": {
+    "statement": "A concrete history combines deposits, forced fees, mixed settlement, freeze, reclaim, refund, withdrawal and note exit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.ledger_solvent": {
+    "statement": "A matching currency ledger at any reachable ETH state satisfies canonical solvency.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.snapshot_matches": {
+    "statement": "Resetting the ledger count at freeze gives the same financial fields as the aggregate snapshot.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.snapshot_fixed": {
+    "statement": "After freeze, every step retains the same pool and reserve and cannot reduce cumulative issuance.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.debit_matches": {
+    "statement": "A canonical exodus debit and credit match the aggregate note transition.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.unit_bound": {
+    "statement": "Comparison of unit amounts in wei implies the same order in whole units.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.one_exit": {
+    "statement": "One successful canonical note operation at the snapshot preserves the match, including duplicate skips.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.exit_batch": {
+    "statement": "An accepted canonical batch extends the reachable ETH history with the same pool and held amount.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.exit_call": {
+    "statement": "A canonical exit call at the fixed snapshot, including rollback, preserves counted solvency and remaining reserve coverage.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.EthSolvency.settlement_matches": {
+    "statement": "Applying the canonical ledger operations to the accepted ETH totals gives the same balances as aggregate settlement.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol)"
+  },
+  "Tacit.ExodusConservation.allocation_safe": {
+    "statement": "With non-note claims covered, the allocation fits both available cash and the face value of the pool.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1384)"
+  },
+  "Tacit.ExodusConservation.share_rounding": {
+    "statement": "The canonical share-to-unit conversion rounds down by less than one unit for a positive virtual balance.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.absent": {
+    "statement": "Updating an address outside the roster leaves the roster sum unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.sum_change": {
+    "statement": "A change to one address changes the roster sum by exactly that entry\u2019s delta.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.cap": {
+    "statement": "Cumulative exit credits never exceed the fixed reserve, including when the pool is zero.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.coverage": {
+    "statement": "Cash equals pending deposits, escrow, owed credits, the unused reserve and the initial excess.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.ledger_step": {
+    "statement": "Every modeled step preserves the equality of aggregate owed and the sum of roster credits.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.withdrawable": {
+    "statement": "An individual roster credit is at most the aggregate credit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1310-L1318)"
+  },
+  "Tacit.ExodusConservation.advance": {
+    "statement": "Each step preserves the exact cash balance and cumulative rounding remainder.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.conservation": {
+    "statement": "All finite histories preserve roster accounting and the same reserve and rounding identities.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.recipient": {
+    "statement": "A recipient\u2019s credit plus payments grows by exactly the credits added for that recipient.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.seen_stays": {
+    "statement": "A marked nullifier stays marked through all later tracked operations.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.no_reissue": {
+    "statement": "A used nullifier cannot issue another credit, even with different shares.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.full_withdrawal": {
+    "statement": "A successful withdrawal moves the full recipient credit to payments and clears the record. Repetition has no effect.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1310-L1318)"
+  },
+  "Tacit.ExodusConservation.from_freeze": {
+    "statement": "Starting with a funded freeze, the initial excess stays fixed and all later exit credits fit the reserve.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1384)"
+  },
+  "Tacit.ExodusConservation.full_rate": {
+    "statement": "A fully funded pool pays the full unit value for every admissible quantity.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.shortfall_example": {
+    "statement": "Two shortfall exits, a forced refund and withdrawals preserve pending funds and the unused reserve.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.freeze_allocation": {
+    "statement": "Scaling pending units to base units gives the canonical freeze allocation.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1384)"
+  },
+  "Tacit.ExodusConservation.initial_matches": {
+    "statement": "The initial recipient state matches the reset chain count and empty nullifier list.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1384)"
+  },
+  "Tacit.ExodusConservation.capture_start": {
+    "statement": "A canonical reserve and scaled chain count initialize both invariants without requiring full face-value coverage.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1384)"
+  },
+  "Tacit.ExodusConservation.issue_matches": {
+    "statement": "Crediting a fresh note matches the canonical exodus debit and nullifier insertion.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.one_note": {
+    "statement": "A fresh note adds the entire credit to the supplied destination. Duplicate skips leave credits unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.exit_batch": {
+    "statement": "A successful batch credits only the supplied destination and leaves all payments unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.exit_call": {
+    "statement": "Only the supplied destination receives the aggregate increase on success. A refused batch rolls back all credits and payments.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.withdrawal_call": {
+    "statement": "A funded pull matches canonical withdrawal including refusal and transfer rollback.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1310-L1318)"
+  },
+  "Tacit.ExodusConservation.refund_call": {
+    "statement": "A covered, eligible forced refund moves escrow into a recipient credit without moving cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1016-L1027)"
+  },
+  "Tacit.ExodusConservation.reclaim_call": {
+    "statement": "A successful covered reclaim reduces pending deposits and cash equally.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L816-L833)"
+  },
+  "Tacit.ExodusConservation.append_history": {
+    "statement": "Consecutive histories with the same snapshot compose.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.exit_conservation": {
+    "statement": "A canonical exit preserves the reserve, roster and exact rounding under shortfall. The destination receives the full increase in owed, other credits are unchanged and no payments move.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.ExodusConservation.canonical_shortfall": {
+    "statement": "A shortfall fixture checks duplicate skipping, floor remainders and rollback after an oversized final note.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1493)"
+  },
+  "Tacit.AtomicFreeze.classification": {
+    "statement": "An unreadable token reply is exactly one that yields no word.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.success": {
+    "statement": "Freeze emits an event exactly when the guards and all three token reads pass.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.rollback": {
+    "statement": "Any failed freeze restores the input store and emits no event.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.guard_failure": {
+    "statement": "An already frozen store, premature call, wrong length or wrong digest causes rollback.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.reply_failure": {
+    "statement": "A failed or short reply from any token prevents commitment.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.commit": {
+    "statement": "Passing every check publishes the complete freeze result.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.takenField": {
+    "statement": "Only a positive pool excess replaces the previous taken count.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.heldField": {
+    "statement": "Each final reserve uses that asset\u2019s observation and protected liabilities.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.fields": {
+    "statement": "Successful freeze preserves the prior data and fixes clocks, roots, pools, event, taken counts and reserves.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.firstWord": {
+    "statement": "A readable reply supplies its first word even with trailing data.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.late": {
+    "statement": "A failed wstETH read undoes provisional writes after readable TAC and DAI replies.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.Examples.tokenReadOrder": {
+    "statement": "TAC and DAI observers checking intermediate storage accept the modeled write order.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.Examples.matrix": {
+    "statement": "Each token rejects failed and short replies and accepts 32 or 33 bytes containing a zero first word.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.Examples.boundaries": {
+    "statement": "The deadline passes exactly on time in the fixture while invalid queue indices, lengths and digests fail.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.Examples.alternatives": {
+    "statement": "Lag, stalled landing and pass-over examples distinguish each eligibility boundary.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.Examples.prefixWrites": {
+    "statement": "A short final reply rolls back earlier reserves and provisional excess counts.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.AtomicFreeze.Examples.mixed": {
+    "statement": "A successful retry fixes the decoded pools and roots while retaining old counts where no excess is written.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1408)"
+  },
+  "Tacit.GlobalPayouts.provenance": {
+    "statement": "Buffer assets follow the source records with one final ETH position.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.unique_owner": {
+    "statement": "Every buffer entry in a canonical landing belongs to exactly one coin.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.exit_at": {
+    "statement": "Each exit occupies its original index with scaled output and recipient.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.refund_at": {
+    "statement": "Each deposit\u2019s refund position follows the exits in deposit order.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.migration_at": {
+    "statement": "Migration payouts follow all exits and deposits in migration order.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.fee_at": {
+    "statement": "The last slot carries the ETH fee and falls back to the lander for a zero payee.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.size": {
+    "statement": "Trace length counts all exits, deposits and migrations plus one fee slot.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.position": {
+    "statement": "Each entry keeps its global index and the outcome observed there.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.payment_projection": {
+    "statement": "Projecting the trace recovers the asset\u2019s ordered payments.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.slot_projection": {
+    "statement": "Projected slots use outcomes at the original global positions.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.execution": {
+    "statement": "Global execution and projected execution agree on books and successful transfers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.attribution": {
+    "statement": "For each recipient and asset the increase in paid plus credited equals the landing obligation.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.Example.mixed": {
+    "statement": "The mixed trace reproduces each coin\u2019s projected books and transfers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.Example.control": {
+    "statement": "Renumbering the DAI observations locally changes the payout result in a 17-slot landing.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.Example.refusal": {
+    "statement": "The refusal fixture checks balances, credits and payments across all four coins.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.GlobalPayouts.Example.zeros": {
+    "statement": "Zero amounts retain their positions in the buffer and affect which outcomes apply.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1099-L1229)"
+  },
+  "Tacit.JointLanding.canonical_iff": {
+    "statement": "The executable asset check accepts exactly canonical batches.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.pool_phase": {
+    "statement": "The tentative pool calculation agrees with the single-asset landing call.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.projection": {
+    "statement": "With matching source records each settled ledger equals its paid-call projection.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.success": {
+    "statement": "With matching source records success requires and suffices for canonical tags, passing guards and four successful projections.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.reject": {
+    "statement": "A bad tag, failed guard or failed projection restores the world and publishes no trace.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.writes": {
+    "statement": "Success publishes the settled world together with one global payout trace.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.shared": {
+    "statement": "Success advances the cursor, preserves fees and addresses, removes listed keys and updates migrations.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.inactive": {
+    "statement": "Balances at inactive addresses remain unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.legacy_fixed": {
+    "statement": "After a valid TAC switch the original token balance stays fixed.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.active": {
+    "statement": "Each distinct active address loses exactly the successful transfers for its coin.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.settlement": {
+    "statement": "Given source agreement and readiness a committed landing supplies a solvent ledger, exact balances, scaled counts and recipient accounting.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.consumed": {
+    "statement": "Each listed deposit had its recorded value before landing and is absent afterward.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.ready": {
+    "statement": "The example satisfies all readiness conditions for either TAC selection and every coin.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.fourth": {
+    "statement": "A fourth-asset count mismatch undoes provisional key and migration changes.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.early": {
+    "statement": "An early wstETH cap failure aborts the entire landing.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.invalid": {
+    "statement": "An unknown asset fails even when all four projections succeed.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.mixed": {
+    "statement": "A mixed landing updates the cursor, keys, migration records, liabilities and balances together.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.simultaneous": {
+    "statement": "With the original TAC selected the four assets settle together and leave replacement cash unchanged.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.failures": {
+    "statement": "Missing escrow, excess migration and a failed guard each prevent settlement.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.refused": {
+    "statement": "Refused pushes leave the corresponding credits and cash in the committed world.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.empty": {
+    "statement": "An empty batch retains the fee position and preserves the sampled pending record, escrow and credit.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.JointLanding.Example.alias": {
+    "statement": "Aliasing DAI with the replacement token violates address validity.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1229)"
+  },
+  "Tacit.RecoveryBridge.bridge": {
+    "statement": "An accepted landing and matching freeze give shared metadata and four initialized recovery ledgers.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
+  },
+  "Tacit.RecoveryBridge.recover": {
+    "statement": "Every modeled history preserves the reserve cap, cash equation and cumulative recipient accounting.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1494)"
+  },
+  "Tacit.RecoveryBridge.track": {
+    "statement": "The captured ledger starts a tracked history matching the external exit state.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1494)"
+  },
+  "Tacit.RecoveryBridge.exit": {
+    "statement": "Under the roster and positive-share premises an atomic exit batch preserves tracking including rollback.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1451-L1494)"
+  },
+  "Tacit.RecoveryBridge.withdraw": {
+    "statement": "Withdrawal of a roster member\u2019s credit preserves tracking on success and rollback.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1310-L1347)"
+  },
+  "Tacit.RecoveryBridge.refund": {
+    "statement": "A permitted refund within escrow moves its amount into a roster member\u2019s credit and preserves tracking.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1016-L1027)"
+  },
+  "Tacit.RecoveryBridge.reclaim": {
+    "statement": "A permitted reclaim within pending funds reduces cash and pending together while preserving tracking.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L816-L850)"
+  },
+  "Tacit.RecoveryBridge.Examples.virtualUnits": {
+    "statement": "The example fixes virtual units at 100000 for ETH and wstETH and 100000000 for TAC and DAI.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1494)"
+  },
+  "Tacit.RecoveryBridge.Examples.four": {
+    "statement": "The shared example establishes metadata and capture for all assets with concrete reserve and count checks.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1494)"
+  },
+  "Tacit.RecoveryBridge.Examples.dai": {
+    "statement": "The DAI exit and withdrawal reconcile earlier payments, issued credit, dust and remaining cash.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1494)"
+  },
+  "Tacit.RecoveryBridge.Examples.controls": {
+    "statement": "Passing freeze alone permits stale taken counts, dishonest token balances and insufficient ETH.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1359-L1494)"
+  },
+  "Tacit.SettlementFreeze.sumAt_eq": {
+    "statement": "The recovery and payout ledgers sum credits identically over any roster.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
+  },
+  "Tacit.SettlementFreeze.project": {
+    "statement": "A solvent paid landing with matching books and roster supplies the cash, credit, frame and scaling facts for capture.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
+  },
+  "Tacit.SettlementFreeze.landing_capture": {
+    "statement": "The ETH specialization initializes a balanced snapshot for arbitrary reported pool, shares and virtual units.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.encoding": {
+    "statement": "Each asset tag decodes correctly and the pricing index selects the right virtual units and base scale.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.disjoint": {
+    "statement": "Distinct coins have distinct tags, contract identifiers and pricing indices.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.coverage": {
+    "statement": "Each canonical record tag decodes to one unique coin.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.priced": {
+    "statement": "A matching successful cost calculation places the source-priced funded input in the projected list.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.identity": {
+    "statement": "The contract token lookup agrees with the chosen environment address.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.separate": {
+    "statement": "A valid environment gives distinct active addresses.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.legacy": {
+    "statement": "Switched TAC uses an address distinct from the original token.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.tokenFees": {
+    "statement": "Non-ETH projections have no forced fees or associated escrow payout.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.landing_capture": {
+    "statement": "Given exact projected transfers and valid inputs, capture preserves other assets and accounts for escrow, recipient credits and reserves.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.Example.initialized": {
+    "statement": "Each asset initializes recovery under either TAC selection for any reported pool.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.Example.mixed": {
+    "statement": "The mixed example checks distinct payment, credit, cash and escrow results by asset.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.Example.reports": {
+    "statement": "Four reported pools illustrate zero, lower, equal and higher reports and their reserve and chain limits.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.Example.rejected": {
+    "statement": "The controls reject a low cap, invalid tags, aliased addresses and token escrow.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.Example.invalidRecord": {
+    "statement": "A record tagged with asset five violates canonicality.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreezeAssets.Example.rounding": {
+    "statement": "Using the one-based asset identifier as a pricing index changes the rounded ETH cost.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L894-L1384)"
+  },
+  "Tacit.SettlementFreeze.Example.initialized": {
+    "statement": "The ETH example initializes recovery for every reported pool.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
+  },
+  "Tacit.SettlementFreeze.Example.mixed": {
+    "statement": "Two successful ETH pushes leave the expected cash, credit, pending, escrow and chain balances.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
+  },
+  "Tacit.SettlementFreeze.Example.reports": {
+    "statement": "Reports below, at and above the counted pool illustrate the ETH reserve and chain limits.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
+  },
+  "Tacit.SettlementFreeze.Example.rejected": {
+    "statement": "An incorrect expected chain count rolls back the ETH call.",
+    "source": "[TacitBlocksV2.sol](https://github.com/z0r0z/tacit/blob/58afa1ea8fbb4da9a515ae516618a1e7aa56cac9/contracts/starfish/src/TacitBlocksV2.sol#L1056-L1384)"
   }
 }
