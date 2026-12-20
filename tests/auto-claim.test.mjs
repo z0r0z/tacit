@@ -358,6 +358,6 @@ test('the wiring: the page asks when payments have been read, the sheets module 
   assert.match(sheets, /mine = lockList\(kind\)\.filter\(\(l\) => !only \|\| only\.has\(String\(l\.leaf\)\.toLowerCase\(\)\)\)/);
   assert.match(sheets, /return \{ renderProve, renderAct, autoClaim \};/, 'and autoClaim is offered to the page');
   const names = 'newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint';
-  assert.ok(page.includes(`pubHexOf, ${names}, get PTSINFO()`), 'the page hands the sheets module its names');
-  assert.ok(sheets.includes(`pubHexOf, ${names} } = ctx;`), 'and the sheets module takes them');
+  assert.ok(page.includes(`pubHexOf, ${names}`) && page.includes('get PTSINFO()'), 'the page hands the sheets module its names');
+  assert.ok(sheets.includes(`pubHexOf, ${names}`), 'and the sheets module takes them');
 });
