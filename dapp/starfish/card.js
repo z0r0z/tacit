@@ -1,10 +1,10 @@
 // The Starfish beta card at the top of /starfish/: deposit, send and withdraw with the wallet of /starfish/wallet/. Nothing of the wallet is
 // loaded until the reader presses Connect. Chain reads and the node go through the private route, as on the wallet page.
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=132edec5';
-import { sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
+import { VIRTUAL, sharePrice, depositsRead } from '/starfish/tracker-core.js?cb=5a513525';
 import { moveOpen, tornadoOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 import { keep, forget, recall } from '/starfish/wallet/remember.js?cb=fcfa700d';
-import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=3e4adc84';
+import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, VALUE_DECIMALS, assetOf, classifyRecipient, feeShown, formatValue, parseUnits, readV2Fee, readV2State } from '/starfish/wallet/starfish-v2.js?cb=b49bc17f';
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=d674efb3'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=571d667a'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -201,9 +201,12 @@ function paintActs() {
       : r.state === 'landed'
         ? '<div class="sfc-prog" data-done><b><i></i></b><p><span>Done</span><em></em></p></div>'
         : `<div class="sfc-prog" data-t0="${since(r)}"${r.state === 'sent' ? ' data-sent' : ''}><b><i></i></b><p><span></span><em></em></p></div>`;
+    // Box deposits can name the box itself as the refund address.
+    const change = r.kind === 'deposit' && r.state === 'landed'
+      ? `<p>A small ${a.symbol} payment can be change from this deposit. Starfish returns any amount above the final cost to the refund address, or records a credit there.</p>` : '';
     const tx = /^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? `<p><a href="https://etherscan.io/tx/${r.txHash}" target="_blank" rel="noopener noreferrer">View transaction</a></p>` : '';
     const x = r.state === 'sent' || r.state === 'waiting' || r.state === 'open' ? '' : `<button type="button" data-dismiss="${String(r.id).replace(/[^\w-]/g, '')}" aria-label="Dismiss">\u00d7</button>`;
-    return `<li data-state="${r.state}"><div><span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}</div>${body}${tx}</li>`;
+    return `<li data-state="${r.state}"><div><span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}</div>${body}${change}${tx}</li>`;
   }).join('');
   ul.hidden = !rows.length;
   if (ul.dataset.html !== html) { ul.dataset.html = html; ul.innerHTML = html; }
@@ -279,7 +282,7 @@ async function publishName() {
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.wei$/.test(name)) { say('Enter a name like alice.wei.', { bad: true }); return; }
   S.busy = true; say(''); paint();
   try {
-    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=3e4adc84'), import('/vendor/tacit-deps.min.js')]);
+    const [{ postV2Address }, d] = await Promise.all([import('/starfish/wallet/starfish-v2.js?cb=b49bc17f'), import('/vendor/tacit-deps.min.js')]);
     const w = wallet(), short = await w.shortAddress();
     await postV2Address(await w.address());
     const enc = new TextEncoder(), hx = (b) => d.bytesToHex(b);
@@ -320,8 +323,8 @@ async function goReceive() {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=0d0a6178'), import('/starfish/wallet/box-complete.js?cb=c1ffb6f6')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=b05f79b8').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=3296a587'), import('/starfish/wallet/box-complete.js?cb=c1ffb6f6')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=ab2c1e21').then((t) => t.ethRoom()).catch(() => null) : null;
     return completeEthBox({
       room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage, spend: confirmSpend,
       confirm: (text) => globalThis.confirm(text), say,
@@ -570,10 +573,55 @@ const fmt = (units) => formatValue(units, 6);
 const feeText = (units) => { const n = Number(formatValue(units, 18)); return n > 0 ? n.toLocaleString('en-US', { maximumSignificantDigits: 3, maximumFractionDigits: 18, useGrouping: false }) : formatValue(units, 8); };
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
+// Display only. Use one /fee snapshot, never the pool from a different /state read.
+// Mirror AssetTerms.bought, feeForTip and paidOut without loading wallet WASM before Connect.
+function depositEstimate(amount, f, stake = false) {
+  const virtual = VIRTUAL[Number(f?.asset) - 1];
+  const valid = x => (typeof x === 'string' || Number.isSafeInteger(x)) &&
+    /^[0-9]{1,20}$/.test(x) && BigInt(x) < (1n << 64n);
+  if (!virtual || typeof amount !== 'bigint' || amount <= 0n || amount >= (1n << 64n) ||
+      !valid(f.pool) || !valid(f.shares) || !valid(f.tip)) return null;
+  const p = BigInt(f.pool) + virtual, s = BigInt(f.shares) + virtual;
+  if (p < s || amount * s >= (1n << 128n)) return null;
+  // The least shares paying the tip after the 0.1% exit fee, rounded up.
+  const fee = (BigInt(f.tip) * s * 1000n + 999n * p - 1n) / (999n * p);
+  if (fee >= (1n << 64n) || fee * p >= (1n << 128n)) return null;
+  if (f.depositFee != null && (!valid(f.depositFee) || BigInt(f.depositFee) !== fee)) return null;
+  const paidOut = shares => shares * p * 999n / (1000n * s);
+  const value = units => {
+    if (units >= (1n << 64n) || units * s >= (1n << 128n)) return null;
+    const most = units * s / p;
+    const bought = most - most * 25n / 10_000n; // reserve for a rate change
+    return bought > fee ? paidOut(bought - fee) : 0n;
+  };
+  if (!stake) return value(amount);
+
+  // go() subtracts the tip after converting ETH. The legacy zap takes that
+  // amount as input. The swap zap targets it as output (wallet buildDeposit).
+  const want = amount - BigInt(f.tip);
+  if (want <= 0n) return 0n;
+  if (!V2_CONTRACTS.swapZap) return value(want);
+  let funded = want + paidOut(fee);
+  for (let k = 0; k < 8; k++) {
+    const got = value(funded);
+    if (got == null || got >= want) return got;
+    funded += want - got + 1n;
+  }
+  return value(funded);
+}
+function privateValue(amount, f, symbol, receive = false) {
+  const value = depositEstimate(amount, f, zapping());
+  if (value == null) return 'Private value estimate unavailable';
+  if (!value) return 'Amount too small to show a private balance';
+  return `≈ ${formatValue(value, value < 100n ? 8 : 6)} ${symbol} private value${receive ? ' before any relay tip' : ''}\nValue shown after the 0.1% exit fee`;
+}
 function line() {
   if (S.tab === 'receive') {
     const f = S.fee?.assets?.find((x) => Number(x.asset) === S.asset.id), v = feeShown(f, 'deposit');
-    return v == null ? WAIT[0].toUpperCase() + WAIT.slice(1) : `${box()?.units > v ? `${fmt(box().units - v)} ${S.asset.symbol} lands private\nf` : 'F'}ee ${feeText(v)} ${S.asset.symbol}${AFTER}`;
+    if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1);
+    const units = box()?.units, symbol = S.asset.symbol;
+    const quote = units ? `${privateValue(units, f, symbol, true)}\n` : '';
+    return `${quote}Node fee ${feeText(v)} ${symbol}${AFTER}`;
   }
   const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id), v = feeShown(f, S.tab === 'deposit' ? 'deposit' : 'send');
   if (v == null) return WAIT[0].toUpperCase() + WAIT.slice(1) + (swapping() ? `\n${swapLine()}` : '');
@@ -582,21 +630,33 @@ function line() {
   const feePart = `fee ${feeText(v)} ${a.symbol}`;
   if (!n) return `${feePart[0].toUpperCase()}${feePart.slice(1)}${AFTER}${swapping() ? `\n${swapLine()}` : ''}`;
   if (S.tab === 'deposit' && !swapping() && available() != null && typed() > available()) return `That is more than the ${fmt(available())} ${S.asset.symbol} in your wallet`;
-  if (swapping()) return `${fmt(n)} ${a.symbol} lands private\n${feePart}, added on top${AFTER}\n${swapLine()}`;
-  if (S.tab === 'deposit') return n > v ? `${zapping() ? '≈ ' : ''}${fmt(n - v)} ${a.symbol} lands private\n${feePart}${AFTER}${swapping() ? `\n${swapLine()}` : ''}` : `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
+  if (S.tab === 'deposit') {
+    // The fee quote does not include the room for a change in the share price.
+    const change = `A small reserve covers pool rate changes. When your deposit lands, any unused ${a.symbol} goes back to your Ethereum address as a refund or credit.`;
+    if (swapping()) return `${fmt(n)} ${a.symbol} lands private\n${feePart}, added on top${AFTER}\n${swapLine()}\n${change}`;
+    if (n <= v) return `${feePart[0].toUpperCase()}${feePart.slice(1)}, taken from the deposit`;
+    return `${privateValue(n, f, a.symbol)}\nNode ${feePart}${AFTER}\n${change}`;
+  }
   const have = available();
   if (have != null && n + v > have) return `That is more than your private balance\n${fmt(have)} ${a.symbol}, and the fee is ${feeText(v)}`;
   if (S.tab === 'send') return `They get ${fmt(n)} ${a.symbol}\n${feePart}${AFTER}`;
   return `≈ ${fmt(n - n / 1000n)} ${a.symbol} lands on Ethereum\n${feePart} + 0.1%${AFTER}`;
 }
 
-// A deposit no larger than its fee lands nothing: the button says the minimum instead of taking the click.
+// A positive amount can buy no spendable value even above the tip. Use the same
+// estimate as the preview. Unknown terms leave the original fee check in place.
 function feeStop() {
   if (S.tab !== 'deposit' || swapping()) return null;
-  const a = landing(), v = feeShown(S.fee?.assets?.find((x) => Number(x.asset) === a.id), 'deposit');
+  const a = landing(), f = S.fee?.assets?.find((x) => Number(x.asset) === a.id);
   let n = typed();
-  if (n != null && zapping()) n = S.rate ? n * 10n ** 18n / S.rate : null;
-  if (v == null || !n || n > v) return null;
+  if (!n) return null;
+  if (zapping()) {
+    if (!S.rate) return null;
+    n = n * 10n ** 18n / S.rate;
+  }
+  if (!n || depositEstimate(n, f, zapping()) === 0n) return 'Increase deposit amount';
+  const v = feeShown(f, 'deposit');
+  if (v == null || n > v) return null;
   const min = zapping() ? v * S.rate / 10n ** 18n : v, step = 10n ** BigInt(Math.max(0, String(min).length - 2));
   return `Minimum ${formatValue((min / step + 1n) * step, 8)} ${S.asset.symbol}`;
 }
@@ -616,7 +676,7 @@ function paintMoving() {
     $('sfc-amt-label').textContent = 'You move';
     $('sfc-who').textContent = S.address ? short(S.address) : '';
     card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=b05f79b8')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=ab2c1e21')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
@@ -626,7 +686,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=0d0a6178')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=3296a587')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
@@ -667,7 +727,7 @@ function paintGift() {
   if (on) card.dataset.gift = S.gift; else delete card.dataset.gift;
   $('sfc-giftlink').hidden = !(S.tab === 'send' && giftOpen() && !on);
   if (!on) { if (panel.firstChild) giftLoad?.then((m) => m.leaveGift(panel), () => {}); return; }
-  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=4a336330')).then((m) => {
+  (giftLoad ||= import('/starfish/wallet/gift-ui.js?cb=6f4d55c3')).then((m) => {
     if (!gifting()) return;
     if (S.gift === 'claim') m.mountClaimGift(panel, giftEnv(), location.hash); else m.mountMakeGift(panel, giftEnv());
   }, () => { giftLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
@@ -920,7 +980,11 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     clearTimeout(t);
     if (zapping() && !S.rate) t = setTimeout(() => rate().then(paint, () => {}), 300);
   });
-  $('sfc-form').addEventListener('submit', (e) => { e.preventDefault(); go(); });
+  $('sfc-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (S.root && feeStop()) { paint(); return; }
+    go();
+  });
   $('sfc-name')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); publishName(); } });
   window.addEventListener('tacit:evm-accounts', (e) => {
     const a = e.detail?.accounts?.[0];
