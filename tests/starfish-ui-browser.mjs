@@ -2,12 +2,8 @@
 // Signed-out smoke check. Run with installed Chrome and root dependencies:
 // node --require ./tools/noweb.cjs tests/starfish-ui-browser.mjs
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
-const origin = 'https://starfish.test';
-const dapp = fileURLToPath(new URL('../dapp/', import.meta.url));
 
 async function checkLayout(page, label) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
@@ -66,17 +62,10 @@ async function checkWallet(page) {
   await checkConnect(page, '#card [data-v2-go]');
 }
 
-const browser = await chromium.launch({ channel: process.env.CHANNEL || 'chrome' });
+const browser = await launchChrome();
 try {
-  for (const [width, height, phone] of [[390, 844, true], [1280, 900, false]]) {
-    const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
-    ctx.setDefaultTimeout(20_000);
-    await ctx.routeWebSocket('**/*', socket => socket.close());
-    await ctx.route('**/*', route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
-      return route.fulfill({ path: dapp + url.pathname.slice(1).replace(/\/$/, '/index.html') });
-    });
+  for (const width of [390, 1280]) {
+    const ctx = await offlineContext(browser, width, { reducedMotion: 'no-preference' });
     // Exercise the real chooser without any extension, account or signing request.
     await ctx.addInitScript(() => {
       addEventListener('eip6963:requestProvider', () => {

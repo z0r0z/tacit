@@ -3,12 +3,8 @@
 // Real compact card, quote, activity journal and polling. Stand-ins for the
 // account, deposit builder and chain observations. No proofs or transactions.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
-const origin = 'https://starfish.test';
-const dapp = fileURLToPath(new URL('../dapp/', import.meta.url));
 const hash = '0x' + '11'.repeat(32);
 // For 0.4 units at parity, reserve 0.001 for price movement and
 // 0.001 in shares for the 0.000999 tip, then apply the 0.1% exit fee to 0.398.
@@ -59,19 +55,8 @@ const mocks = {
 };
 
 async function journey(browser, width, asset, revert = false) {
-  const symbol = symbols[asset - 1], phone = width === 390;
-  const ctx = await browser.newContext({
-    viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
-    reducedMotion: 'reduce', serviceWorkers: 'block',
-  });
-  ctx.setDefaultTimeout(20_000);
-  await ctx.routeWebSocket('**/*', socket => socket.close());
-  await ctx.route('**/*', route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
-    if (Object.hasOwn(mocks, url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: mocks[url.pathname] });
-    return route.fulfill({ path: dapp + url.pathname.slice(1).replace(/\/$/, '/index.html') });
-  });
+  const symbol = symbols[asset - 1];
+  const ctx = await offlineContext(browser, width, { mocks });
   await ctx.addInitScript(symbols => {
     const assets = symbols.map((_, i) => ({ asset: i + 1, pool: '0', shares: '0', tip: '99900' }));
     window.__tacitV2 = { routeFetch: async url => Response.json(url.endsWith('/fee') ? { assets } : {}) };
@@ -150,7 +135,7 @@ async function journey(browser, width, asset, revert = false) {
   console.log(width, symbol, revert ? 'reverted' : 'landed');
 }
 
-const browser = await chromium.launch({ channel: process.env.CHANNEL || 'chrome' });
+const browser = await launchChrome();
 try {
   for (const width of [390, 1280]) {
     for (const asset of [1, 2, 3, 4]) {

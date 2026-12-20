@@ -3,12 +3,8 @@
 // Drive the real Receive card and box-complete.js up to the wallet handoff.
 // Each attempt sees the same funded box. No proof, signing or broadcast.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
-const origin = 'https://starfish.test';
-const dapp = fileURLToPath(new URL('../dapp/', import.meta.url));
 const relay = '0x' + '66'.repeat(20);
 const symbols = ['ETH', 'TAC', 'DAI', 'wstETH'];
 const one = 10n ** 18n, normal = one / 100n, limit = one / 20n;
@@ -72,21 +68,10 @@ const mocks = {
 };
 
 async function journey(browser, width, asset, legacy) {
-  const symbol = symbols[asset - 1], phone = width === 390;
+  const symbol = symbols[asset - 1];
   const box = '0x' + String(asset).repeat(40);
   const quote = '/starfish-move/quote' + ['-eth', '', '-dai', '-wsteth'][asset - 1];
-  const ctx = await browser.newContext({
-    viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
-    reducedMotion: 'reduce', serviceWorkers: 'block',
-  });
-  ctx.setDefaultTimeout(20_000);
-  await ctx.routeWebSocket('**/*', socket => socket.close());
-  await ctx.route('**/*', route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
-    if (Object.hasOwn(mocks, url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: mocks[url.pathname] });
-    return route.fulfill({ path: dapp + url.pathname.slice(1).replace(/\/$/, '/index.html') });
-  });
+  const ctx = await offlineContext(browser, width, { mocks });
   await ctx.addInitScript(({ asset, box, legacy }) => {
     const assets = [{ asset, pool: '0', shares: '0', tip: '99900' }];
     window.__tacitV2 = { routeFetch: async url => Response.json(url.endsWith('/fee') ? { assets } : {}) };
@@ -164,6 +149,9 @@ async function journey(browser, width, asset, legacy) {
     if (asset === 1) {
       await attempt({ room: one / 2n, stop: /room for 0.5 ETH/ });
       await attempt({ explicit: true, room: one / 2n, stop: /room for 0.5 ETH/ });
+    } else {
+      // The ETH pool's remaining room must not restrict token deposits.
+      await attempt({ room: 0n, units: 99_000_000n });
     }
     await attempt({ tip: limit, units: 95_000_000n });
     const high = { tip: limit + 1n, prompt: /Gas is high/ };
@@ -180,7 +168,7 @@ async function journey(browser, width, asset, legacy) {
   console.log(width, symbol, legacy ? 'legacy index absent' : 'receive');
 }
 
-const browser = await chromium.launch({ channel: process.env.CHANNEL || 'chrome' });
+const browser = await launchChrome();
 try {
   for (const width of [390, 1280]) {
     for (const asset of [1, 2, 3, 4]) {

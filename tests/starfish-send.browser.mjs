@@ -3,12 +3,8 @@
 // Real compact card, full wallet UI and activity journal. Stand-ins for the
 // account, spend builder and chain observations. No proofs or transactions.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { launchChrome, offlineContext, origin } from './lib/starfish-browser.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
-const origin = 'https://starfish.test';
-const dapp = fileURLToPath(new URL('../dapp/', import.meta.url));
 const mocks = {
   '/starfish/tracker.js': '',
   '/private-route.js': `
@@ -72,19 +68,7 @@ const trace = page => page.evaluate(() => ({
 }));
 
 async function journey(browser, width, full, withdraw, outcome) {
-  const phone = width === 390;
-  const ctx = await browser.newContext({
-    viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
-    reducedMotion: 'reduce', serviceWorkers: 'block',
-  });
-  ctx.setDefaultTimeout(20_000);
-  await ctx.routeWebSocket('**/*', socket => socket.close());
-  await ctx.route('**/*', route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
-    if (Object.hasOwn(mocks, url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: mocks[url.pathname] });
-    return route.fulfill({ path: dapp + url.pathname.slice(1).replace(/\/$/, '/index.html') });
-  });
+  const ctx = await offlineContext(browser, width, { mocks });
   const page = await ctx.newPage(), errors = [], dialogs = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', async dialog => {
@@ -193,7 +177,7 @@ async function journey(browser, width, full, withdraw, outcome) {
   console.log(width, full ? 'wallet' : 'card', withdraw ? 'withdraw' : 'send', outcome);
 }
 
-const browser = await chromium.launch({ channel: process.env.CHANNEL || 'chrome' });
+const browser = await launchChrome();
 try {
   for (const width of [390, 1280]) {
     for (const full of [false, true]) {
