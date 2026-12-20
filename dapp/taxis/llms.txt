@@ -114,7 +114,8 @@ $BTC fund --lock lock.json --key funding.key --utxo <txid:vout> --sats <sats> --
 Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s proving key and circuit in SP1’s circuit directory, and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.
 
 ```sh
-SP1=/path/to/our-sp1      # our SP1 build: branch bls12-port, commit b3baaf10
+git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1      # our SP1 build with the BLS12-381 wrap: the branch tip is commit b3baaf10
+SP1=$PWD/our-sp1
 (cd balance-gate/host && bash use-bls-sp1.sh $SP1 && cargo build --release)      # the host again, now with the prover
 ELF=/root/w/bg/balance-gate/program/target/elf-compilation/riscv64im-succinct-zkvm-elf/release/balance-gate      # bash rebuild_elf.sh balance builds it there
 export SP1_CIRCUIT_MODE=dev

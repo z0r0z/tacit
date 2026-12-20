@@ -751,7 +751,7 @@ test('content security policy: scripts, fonts, images and styles from the site o
 });
 
 test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address and the site', () => {
-  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', 'https://ethereum-beacon-api.publicnode.com', ...ROUTE_HOSTS];
+  const OK = ['https://github.com/z0r0z/sp1', 'https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', 'https://ethereum-beacon-api.publicnode.com', ...ROUTE_HOSTS];
   for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
   const d = new JSDOM(OWN).window.document;
   for (const e of d.querySelectorAll('[src]')) assert.match(e.getAttribute('src'), /^\/(?!\/)/, `${e.tagName} src is the site's own`);
@@ -807,7 +807,7 @@ test('quick start: the commands carry what the runs showed they need, send no Bi
   const all = blocks(doc()).join('\n');
   for (const must of ['--no-default-features --features mainnet', 'bash vendor-sp1.sh', 'cargo build --release --locked --features parallel --example balancestatement', '--seed 0x$SEED',
     '--example balancestatement --example balancestatementfast', 'balancestatementfast data__75eth__export-proof.txt', 'statement.json 946275 8', 'praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER', '--nonce $NONCE --other-groth16-key',
-    'bash use-bls-sp1.sh $SP1', 'forge create src/Pot.sol:Pot', '--account deployer --broadcast', 'pragma solidity ^0.8.30;', 'receive() external payable {}', 'umask 077',
+    'git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1', 'SP1=$PWD/our-sp1', 'bash use-bls-sp1.sh $SP1', 'forge create src/Pot.sol:Pot', '--account deployer --broadcast', 'pragma solidity ^0.8.30;', 'receive() external payable {}', 'umask 077',
     'VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7']) assert.ok(all.includes(must), `a command has: ${must}`);
   assert.ok(!/--send\b/.test(all), 'no command in the quick start sends a Bitcoin transaction');
   assert.ok(!/--private-key|--mnemonic|PRIVATE_KEY/i.test(all), 'a key is never given on a command line');
@@ -861,7 +861,7 @@ test('llms.txt: the page links it twice, it holds every command box of the page 
 
 test('llms.txt: none of the words the page never uses; the addresses, hex strings and storage ids in it are public ones', () => {
   for (const [re, what] of BANNED) assert.equal(re.exec(LLMS), null, `llms.txt says "${re.exec(LLMS)?.[0]}" (${what})`);
-  const ok = ['https://tacit.finance/', GIST, 'https://ethereum-rpc.publicnode.com', 'https://ethereum-beacon-api.publicnode.com'];
+  const ok = ['https://tacit.finance/', GIST, 'https://ethereum-rpc.publicnode.com', 'https://ethereum-beacon-api.publicnode.com', 'https://github.com/z0r0z/sp1'];
   for (const m of LLMS.matchAll(/https?:\/\/[^\s"'<>)`]+/g)) assert.ok(ok.some((p) => m[0].startsWith(p)), `an address llms.txt does not expect: ${m[0]}`);
   for (const m of LLMS.matchAll(/(?<![0-9a-fA-F])[0-9a-fA-F]{40,}(?![0-9a-fA-F])/g)) assert.ok(PUBLIC_HEX.has(m[0].toLowerCase()), `llms.txt: a hex string not on the public list: ${m[0].slice(0, 16)}\u2026`);
   assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\/ipfs\/|filebase/i.test(LLMS), 'no storage id: downloads.json in the gist has them');
