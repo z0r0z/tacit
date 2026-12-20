@@ -568,6 +568,7 @@ const PUBLIC_HEX = new Set([
   '000000000000000000004a1df58240e4930aa917d8476f58b83f078ab87ed1b5',
   '000000000000001a8f86d612db457d7c0252a282',
   '00d53c9814f755005ece54bfd66aa4fc72d5205b0c07a45ec4c037d285ae73aa',
+  '0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78',
   '00d5bca5ddc08db4657e43161753c12ea6053dde4fe599cf41cc9f5e0d4fa292',
   '00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7',
   '10fceddd456c68528087c3bee90f775e72e91b4af293621cc9f8cca66b12195d',
@@ -606,6 +607,8 @@ const PUBLIC_ADDRESSES = new Set([
   'bc1qw6llxtrzlp0y5uthc7529lsns5erv5jn34e2vk',
 ]);
 
+// the ceremony's two chain manifests and its circuit file: the only storage ids the page may name
+const PUBLIC_CIDS = new Set(['QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2', 'QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9', 'QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc']);
 test('nothing of the production lock is on the page: every long hex string, Bitcoin address and storage id is one of the public demos\u2019', () => {
   const DECIMAL = new Set(dec.EXAMPLES.map((e) => e.input));
   for (const [name, raw] of Object.entries({ 'the page': OWN, 'demos.json': read('demos.json'), ...Object.fromEntries(JS_FILES.map((f) => [f, read(f)])) })) {
@@ -617,7 +620,8 @@ test('nothing of the production lock is on the page: every long hex string, Bitc
       else assert.ok(h.length % 2 === 0 && h.length >= 200 && PUBLIC_STATEMENTS.has(sha256(Buffer.from(h, 'hex'))), `${name}: a long hex string that is not a demo statement: ${h.slice(0, 16)}\u2026`);
     }
     for (const m of t.matchAll(/\bbc1[0-9a-z]{20,90}\b/g)) assert.ok(PUBLIC_ADDRESSES.has(m[0]), `${name}: a Bitcoin address not on the public list: ${m[0]}`);
-    assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\bbaf[a-z0-9]{30,}\b|ipfs|filebase/i.test(t), `${name} names a storage id or an IPFS gateway`);
+    const rest = t.replace(/https:\/\/ipfs\.filebase\.io\/ipfs\/(Qm[1-9A-HJ-NP-Za-km-z]{44})/g, (m, c) => (PUBLIC_CIDS.has(c) ? '' : m));
+    assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\bbaf[a-z0-9]{30,}\b|\/ipfs\/|filebase/i.test(rest), `${name} names a storage id other than the ceremony files\u2019 three public ones`);
   }
 });
 
@@ -634,7 +638,7 @@ test('content security policy: scripts, fonts, images and styles from the site o
 });
 
 test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address and the site', () => {
-  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
+  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
   for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
   const d = new JSDOM(OWN).window.document;
   for (const e of d.querySelectorAll('[src]')) assert.match(e.getAttribute('src'), /^\/(?!\/)/, `${e.tagName} src is the site's own`);
