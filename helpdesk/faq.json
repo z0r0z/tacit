@@ -294,5 +294,69 @@
    "After an hour the wallet lets you send the withdrawal to the contract yourself",
    "reclaim it from the contract after 7 days"
   ]
+ },
+ {
+  "q": "What can I actually do with TAC?",
+  "src": "TAC.md",
+  "a": "TAC makes private payments on Bitcoin and on the Tacit chain on Ethereum, pays for gas on a public swap or pool entry instead of ETH, pays people who prove for the network, works as collateral to borrow TACD (a dollar) or TACE (ether) while you keep the TAC, lowers your relayed exit fee, boosts your points, and gives you a vote. You can also deposit it into Starfish, where it sits in its own pool.",
+  "facts": [
+   "Private payments, on Bitcoin and on Ethereum",
+   "Pays for gas",
+   "Pays for proofs",
+   "Borrow TACD (a dollar) or TACE (ether) against TAC",
+   "Cheaper exits",
+   "Boosted points",
+   "A vote"
+  ]
+ },
+ {
+  "q": "Can I pay gas in TAC instead of ETH?",
+  "src": "TAC.md",
+  "a": "Yes, for a public swap or pool entry. You sign one order and a solver submits it through TacitGasRelay, which pays the solver's fee in that same token. The contract is immutable and calls only the routers it was deployed with.",
+  "facts": [
+   "A public swap or pool entry can be paid in TAC",
+   "TacitGasRelay",
+   "The contract is immutable and calls only the routers it was deployed with"
+  ]
+ },
+ {
+  "q": "Can I borrow against my TAC without selling it?",
+  "src": "TAC.md",
+  "a": "Yes. You can borrow TACD (a dollar) or TACE (ether) against TAC and keep the TAC: there is no interest, one fee when you borrow, and prices move slowly. The fee goes to the reserve.",
+  "facts": [
+   "no interest, one fee when you borrow",
+   "prices that move slowly",
+   "The fee goes to the reserve"
+  ]
+ },
+ {
+  "q": "Can I earn TAC?",
+  "src": "TAC.md",
+  "a": "Yes. Anyone with a computer can prove for the network and earn TAC. The prove page at tacit.finance/prove explains what hardware you need.",
+  "facts": [
+   "Anyone with a computer can prove for the network and earn TAC",
+   "tacit.finance/prove"
+  ]
+ },
+ {
+  "q": "Does the project sell the TAC it collects in fees?",
+  "src": "TAC.md",
+  "a": "No. Fees paid in TAC are never sold: the relay moves the TAC it collects to the protocol reserve once it reaches 100 TAC, and the one-time fee on TACD and TACE loans goes to the reserve too. The reserve is not sold either: it is used for liquidity, rewards and grants. Separately, 10% of the relay's fee income goes to TacBuyback, which buys TAC for the reserve.",
+  "facts": [
+   "Fees paid in TAC are never sold",
+   "once it reaches 100 TAC",
+   "The reserve is not sold",
+   "10% of the relay's fee income goes to buybacks"
+  ]
+ },
+ {
+  "q": "Can I deposit TAC into Starfish, and does it earn?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "Yes. Starfish takes ETH, TAC, DAI and wstETH, and each asset has its own pool, so TAC sits in the TAC pool. Payments and withdrawals leave a fee in the pool, so your share is worth more as people use Starfish, and there is nothing to claim.",
+  "facts": [
+   "Deposit ETH, TAC, DAI or wstETH",
+   "Each asset has its own pool",
+   "your share is worth more as people use Starfish"
+  ]
  }
 ]
