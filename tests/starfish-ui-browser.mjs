@@ -1,51 +1,99 @@
 #!/usr/bin/env node
-// A small phone/desktop smoke check for the gated TacitBlocks v2 surface.
-// Run with: PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/starfish-ui-browser.mjs
+// Signed-out smoke check. Run with installed Chrome and root dependencies:
+// node --require ./tools/noweb.cjs tests/starfish-ui-browser.mjs
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import http from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
-const DAPP = new URL('../dapp/', import.meta.url).pathname;
-const PORT = 31000 + Math.floor(Math.random() * 900);
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
-const server = http.createServer((req, res) => {
-  let file = join(DAPP, decodeURIComponent(new URL(req.url, 'http://local').pathname));
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
-  if (!existsSync(file)) { res.writeHead(404); return res.end('not found'); }
-  res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-  res.end(readFileSync(file));
-}).listen(PORT);
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
+const origin = 'https://starfish.test';
+const dapp = fileURLToPath(new URL('../dapp/', import.meta.url));
 
-const browser = await chromium.launch();
+async function checkLayout(page, label) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+    `${page.viewportSize().width}px overflow on ${label}`);
+}
+
+async function checkConnect(page, button) {
+  await page.locator(button).click();
+  for (const name of ['Wallet A', 'Wallet B']) {
+    await page.getByRole('button', { name, exact: true }).waitFor();
+  }
+  await checkLayout(page, 'wallet picker');
+}
+
+async function checkCard(page) {
+  await page.goto(origin + '/starfish/');
+  await page.locator('.sfc-tabs [data-tab="deposit"][aria-selected="true"]').waitFor();
+  await checkLayout(page, 'initial card');
+  const recipient = page.locator('#sfc-to');
+  for (const tab of ['send', 'withdraw', 'receive', 'deposit']) {
+    const button = page.locator(`.sfc-tabs [data-tab="${tab}"]`);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-selected'), 'true', tab);
+    const needsRecipient = tab === 'send' || tab === 'withdraw';
+    assert.equal(await recipient.isVisible(), needsRecipient, tab);
+    if (needsRecipient) {
+      assert.match(await recipient.getAttribute('placeholder'), tab === 'send' ? /tacit2:/ : /0x/);
+    }
+    await checkLayout(page, tab);
+  }
+  await checkConnect(page, '#sfc-go');
+}
+
+async function checkWallet(page) {
+  await page.goto(origin + '/starfish/wallet/');
+  await page.locator('#card .v2-shell').waitFor();
+  await checkLayout(page, 'initial wallet');
+  await page.locator('#card [data-v2-mode="send"]').click();
+  const recipient = page.locator('#v2-recipient');
+  const note = page.locator('#v2-recipient-note');
+  for (const [value, guidance] of [
+    ['tacit2:' + 'ab'.repeat(32), /privately/i],
+    ['invalid', /not recognised/i],
+    ['0x' + '12'.repeat(20), /public/i],
+  ]) {
+    await recipient.fill(value);
+    await note.waitFor();
+    assert.match(await note.innerText(), guidance);
+    await checkLayout(page, value);
+  }
+  await page.locator('#card [data-v2-mode="deposit"]').click();
+  assert.equal(await recipient.isVisible(), false);
+  await checkLayout(page, 'wallet deposit');
+  await page.locator('#card [data-v2-mode="send"]').click();
+  await recipient.fill('tacit2:' + 'ab'.repeat(32));
+  await checkConnect(page, '#card [data-v2-go]');
+}
+
+const browser = await chromium.launch({ channel: process.env.CHANNEL || 'chrome' });
 try {
   for (const [width, height, phone] of [[390, 844, true], [1280, 900, false]]) {
     const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block' });
-    await ctx.route('**/*', async (route) => {
-      const u = new URL(route.request().url());
-      if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') return route.abort();
-      return route.continue();
+    ctx.setDefaultTimeout(20_000);
+    await ctx.routeWebSocket('**/*', socket => socket.close());
+    await ctx.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
+      return route.fulfill({ path: dapp + url.pathname.slice(1).replace(/\/$/, '/index.html') });
+    });
+    // Exercise the real chooser without any extension, account or signing request.
+    await ctx.addInitScript(() => {
+      addEventListener('eip6963:requestProvider', () => {
+        for (const name of ['Wallet A', 'Wallet B']) {
+          const detail = { info: { uuid: name, name }, provider: {} };
+          dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail }));
+        }
+      });
     });
     const page = await ctx.newPage(), errors = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
-    await page.goto(`http://127.0.0.1:${PORT}/?v2=1`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#hx .v2-shell', { timeout: 30000 });
-    assert.equal(await page.$eval('#hx .v2-head h2', (e) => e.textContent), 'New ETH goes here.');
-    assert.equal(await page.$eval('#hx .v2-mode', (e) => e.textContent.replace(/\s+/g, ' ').trim()), 'ShieldSendMove in');
-    await page.click('#hx [data-v2-mode="send"]');
-    await page.fill('#v2-recipient', `tacit2:${'ab'.repeat(32)}`);
-    assert.match(await page.$eval('#v2-recipient-note', (e) => e.textContent), /Fetch and check/);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-    // the main button, signed out: it opens the sign-in and throws nothing
-    await page.click('#hx [data-v2-go]');
-    await page.waitForTimeout(300);
-    assert.equal(errors.length, 0, `${phone ? 'phone' : 'desktop'} page errors: ${errors.join(' | ')}`);
+    page.on('pageerror', error => errors.push(String(error)));
+    await checkCard(page);
+    await checkWallet(page);
+    assert.deepEqual(errors, [], `page errors at ${width}px`);
     await ctx.close();
   }
   console.log('starfish UI browser: phone and desktop passed');
 } finally {
   await browser.close();
-  server.close();
 }
