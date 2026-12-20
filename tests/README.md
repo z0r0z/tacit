@@ -20,6 +20,36 @@ re-tests code a change never touched. Before a push run the change checker inste
 Files whose only change is what the build writes (cache-bust tokens, CSP hashes) are not counted as changed. `--list` shows the plan, `--no-tests` is the static checks
 alone, `--offline` cuts the network as CI does. What it cannot see is a behaviour change nothing names in a file everything imports: CI runs the full gate after the push.
 
+## Starfish wallet journeys
+
+Run each command from the repository root. The browser suites use installed Chrome and
+the root Playwright Core dependency. Each journey starts with fresh browser storage
+at 390 or 1280 px. The shared helper serves the dapp from disk, blocks service workers
+and closes WebSockets. The Node preload blocks external connections from the test process.
+
+| Suite under `tests/` | What it checks |
+| --- | --- |
+| `starfish-ui-browser.mjs` | Signed-out navigation, layout, recipient hints and wallet chooser |
+| `starfish-deposit.browser.mjs` | Four assets, fee changes, reload and reconnect, mined versus landed, reversion |
+| `starfish-send.browser.mjs` | Private ETH sends and withdrawals on both interfaces, cancellation, retry and refusal |
+| `starfish-receive.browser.mjs` | Four assets, relay tips, wallet consent, refund destination and missing box indices |
+| `starfish-box-persistence.test.mjs` | Real wallet WASM with simulated storage failures, interrupted writes and legacy records |
+
+```sh
+npm ci --include=dev --ignore-scripts --no-audit --no-fund
+node --require ./tools/noweb.cjs tests/starfish-ui-browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-deposit.browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-send.browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-receive.browser.mjs
+node --require ./tools/noweb.cjs tests/starfish-box-persistence.test.mjs
+```
+
+The browser workflow runs the first four suites. The Starfish JS workflow runs the
+persistence suite. Browser fixtures simulate accounts, wallet actions, relays and chain
+observations. These tests do not sign, generate proofs, verify live settlement or recover funds.
+The gift stack and Move fork suites have separate setup requirements.
+
+
 ## Setup
 
 ```sh
