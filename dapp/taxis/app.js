@@ -1,13 +1,11 @@
-import { mountTracker, renderDemos, renderStrip, renderResult, mountDecoder, mountLife, mountTabs, mountCommands, showSources, el } from '/taxis/ui.js?cb=a16c0e48';
-import { makeRpc, readPool, ethToWei } from '/taxis/tracker.js?cb=fe8c3213';
-import { checkWatch } from '/taxis/btc-live.js?cb=2c31bae8';
+import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountCommands, showSources, el } from '/taxis/ui.js?cb=26a8091a';
+import { makeRpc, readPool } from '/taxis/tracker.js?cb=4af59123';
 
-// The page wires real dependencies only: the data file, the Ethereum reader (the site's wallet route) and the Bitcoin reader (the site's esplora route). What each part draws and
-// how it behaves is in ui.js, tracker.js and btc-live.js, which the page's tests run without a network.
+// The page wires real dependencies only: the data file and the Ethereum reader (the site's wallet route). What each part draws and how it behaves is in ui.js and
+// tracker.js, which the page's tests run without a network.
 const $ = (id) => document.getElementById(id);
-// the tracker still works if the data file does not load: the rule it shows is this one
-const RULE = { chainId: 1, address: '0x000000000000001a8f86d612db457d7c0252a282', thresholdEth: '75', refreshSeconds: 45 };
-const LIVE_EVERY_MS = 60_000;
+// the pool line still reads the right account if the data file's own entry is missing or malformed
+const RULE = { chainId: 1, address: '0x000000000000001a8f86d612db457d7c0252a282', refreshSeconds: 45 };
 
 async function loadData() {
   const r = await fetch('/taxis/demos.json', { cache: 'no-cache', credentials: 'omit', signal: AbortSignal.timeout(15_000) });
@@ -21,59 +19,27 @@ async function loadData() {
 let rpc = null;
 const readEth = (address) => async () => readPool(rpc ||= await makeRpc(), address);
 
-// Bitcoin: the site's esplora route (carried through a forwarder like every other Bitcoin read; it never goes straight to an explorer)
-let btc = null;
-async function btcGet() {
-  btc ||= import('/esplora-route.js?cb=ae758e02');
-  const m = await btc;
-  return async (path) => {
-    const r = await m.esploraGet(path);
-    if (!r) throw new Error('the route does not reach this page');
-    return r;
-  };
-}
-
-function startLive(handles, demos) {
-  const running = demos.filter((d) => d.watch && d.status !== 'done' && handles[d.id]?.hasLive);
-  if (!running.length) return;
-  const pass = async () => {
-    if (document.hidden) return;
-    let get;
-    try { get = await btcGet(); } catch { for (const d of running) handles[d.id].setLiveDown(); return; }
-    for (const d of running) {
-      try { handles[d.id].setLive(await checkWatch(get, d.watch)); } catch { handles[d.id].setLiveDown(); }
-    }
-  };
-  pass();
-  setInterval(pass, LIVE_EVERY_MS);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pass(); });
-}
-
 function main() {
+  mountDeep(document);
   mountTabs($('lab-tabs').parentElement);
   mountCommands({ root: $('cmds') });
   mountDecoder({ root: document });
   showSources(document);
-  if (location.hash === '#lab' || /^#(decode|life|compare|verify)$/.test(location.hash)) $(`t-${location.hash.slice(1)}`)?.click();
+  if (/^#(decode|life|compare|verify)$/.test(location.hash)) { $('deep').open = true; $(`t-${location.hash.slice(1)}`)?.click(); $('lab').scrollIntoView(); }
 
-  const dataP = loadData().catch((e) => ({ error: e }));
-  dataP.then((data) => {
-    const rule = { ...RULE, ...(data.tracker || {}) };
-    const threshold = ethToWei(rule.thresholdEth) ?? ethToWei(RULE.thresholdEth);
-    const tn = $('tk-name'); if (tn && rule.name) tn.textContent = rule.name;
-    const t = mountTracker({ root: $('tk'), threshold, thresholdText: rule.thresholdEth, every: Math.max(20, Math.min(300, Number(rule.refreshSeconds) || 45)), read: readEth(rule.address) });
-    t.start();
+  loadData().catch((e) => ({ error: e })).then((data) => {
     if (data.error) {
       const why = el(document, 'p', { class: 'mute' }, 'The demo list could not be loaded just now. It is one file, ', el(document, 'a', { href: '/taxis/demos.json' }, 'demos.json'), '; reload to try again.');
       $('demo-list').replaceChildren(el(document, 'div', { class: 'panel' }, why));
       $('life').replaceChildren(el(document, 'p', { class: 'mute' }, 'The run data could not be loaded just now; reload to try again.'));
       return;
     }
-    renderResult(document, $('tk-result'), rule.result, data.links);
     const handles = renderDemos($('demo-list'), data);
-    renderStrip($('strip'), data);
+    const rule = { ...RULE, ...(data.tracker || {}) };
+    const address = /^0x[0-9a-fA-F]{40}$/.test(String(rule.address)) ? rule.address : RULE.address;
+    const every = Math.max(20, Math.min(300, Number(rule.refreshSeconds) || RULE.refreshSeconds));
+    for (const h of Object.values(handles)) if (h.pool) mountPool({ box: h.pool, read: readEth(address), every }).start();
     mountLife({ root: $('life'), runs: data.life?.runs });
-    startLive(handles, data.demos);
   });
 }
 main();
