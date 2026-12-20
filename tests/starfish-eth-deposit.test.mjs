@@ -30,7 +30,7 @@ function quote(asset, amount, max, sushi = false) {
   return { encoded, result: '0x' + [0, 0, 0, 0, 224, 0, max].map(word).join('') + encoded };
 }
 
-function setup(asset, { after = price, room = pool, disagree = false, loseSecond = false, cancel = false } = {}) {
+function setup(asset, { after = price, room = pool, disagree = false, loseSecond = false, cancel = false, switched = false } = {}) {
   const events = [], sent = [], quotes = [], storage = new Map();
   const info = { events, sent, quotes };
   globalThis.localStorage = {
@@ -55,7 +55,8 @@ function setup(asset, { after = price, room = pool, disagree = false, loseSecond
       const sel = data.slice(2, 10);
       const pair = x => [x, x, null];
       if (sel === 'b5217bb4') return pair('0x' + word(pool) + word(pool));
-      const token = { '60a0d00d': 2, e6fa71d8: 2, e0bab4c4: 3, d9fb643a: 4, '34ec6c91': 5 }[sel];
+      // tac() points to switchedTac() only after the token switch.
+      const token = { '60a0d00d': switched ? 6 : 2, e6fa71d8: 6, e0bab4c4: 3, d9fb643a: 4, '34ec6c91': 5 }[sel];
       if (token) return pair('0x' + word(token));
       if (loseSecond && info.proof) return [null, null, null];
       const max = info.proof ? after : price;
@@ -106,9 +107,10 @@ for (const [asset, symbol] of [[2, 'TAC'], [3, 'DAI'], [4, 'wstETH']]) {
     const [tx] = f.sent;
     const tac = asset === 2;
     assert.equal(tx.to, tac ? swapZapTac : swapZap);
-    // Both allow a 1% rise. TAC also adds 1% slippage to its raw cost.
-    assert.equal(tx.value, tac ? 10201000000000000n : 10100000000000000n);
-    assert.ok(f.review.note.includes(tac ? '0.010201 ETH' : '0.0101 ETH'));
+    // Both allow a 1% rise. TAC also adds 0.3% slippage to its raw cost.
+    assert.equal(tx.value, tac ? 10130300000000000n : 10100000000000000n);
+    // The confirmation rounds the maximum up to six decimal places.
+    assert.ok(f.review.note.includes('You pay at most ' + (tac ? '0.010131' : '0.0101') + ' ETH'));
     assert.equal(tx.data.slice(0, 10), '0xe6d51f19');
     assert.deepEqual([0, 1, 2, 3, 4].map(i => arg(tx.data, i)),
       [BigInt(asset), shares, amount, BigInt('0x' + '07'.repeat(32)), BigInt(owner)]);
@@ -121,6 +123,13 @@ for (const [asset, symbol] of [[2, 'TAC'], [3, 'DAI'], [4, 'wstETH']]) {
     assert.deepEqual(f.events, ['confirm', 'prove']);
   });
 }
+
+test('switched TAC refuses ETH funding before quoting or proving', async () => {
+  const f = setup(2, { switched: true });
+  await assert.rejects(f.run(), /Paying with ETH is not available for TAC since TAC switched/);
+  assert.deepEqual(f.quotes, []);
+  assert.deepEqual(f.events, []);
+});
 
 test('a cheaper second quote reduces the ETH sent', async () => {
   const f = setup(3, { after: price / 2n });
