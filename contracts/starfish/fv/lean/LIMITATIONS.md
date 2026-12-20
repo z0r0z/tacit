@@ -1,6 +1,6 @@
 # Limitations
 
-What the Lean development (`contracts/starfish/fv/lean`, 1263 theorems, Lean 4.19.0) does not prove. Read with `AXIOMS.md` (premises per theorem family), `CONTRACT.md` (contract functions to Lean) and `README.md` (theorem index).
+What the Lean development (`contracts/starfish/fv/lean`, 1455 theorems, Lean 4.19.0) does not prove. Read with `AXIOMS.md` (premises per theorem family), `CONTRACT.md` (contract functions to Lean) and `README.md` (theorem index).
 
 ## What is formalized
 
@@ -8,7 +8,7 @@ An accounting and refinement specification of TacitBlocks v2, hand-transcribed f
 
 - Deposits with the round-up pool cost (`Pool::cost`) and the refund credit: intake plus refund equals what was paid, each refund is credited once to its named address (`BlockRefinement`, `Conformance`, `Contract`).
 - Pricing, fee, tip, cover and pay arithmetic, with u64/u128 overflow guards (`Pricing`, `Conformance`).
-- Caps, masks, queue order, the queue guard with its open day, conflict rejection, settlement and per-currency solvency, payouts pushed or credited, and the exodus: its clock (lag, `STUCK_AFTER`, the pass-over run), its starting balance and its scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`, `ContractRefinement`, `EntryPoints`).
+- Caps, masks, queue order, the queue guard with its open day, conflict rejection, settlement and per-currency solvency, payouts pushed or credited, and the exodus: its clock (lag, `STUCK_AFTER`, the pass-over run), its starting balance and its scaling (`BlockControlFlow`, `Settlement`, `CurrencySolvency`, `Contract`, `ContractRefinement`, `EntryPoints`, `RecipientPayouts`).
 - The seats contract's stake claim and house transfer (`SeatsStakes`, `HouseTransfer`).
 - The seats contract's constructor, `stakeToken`, `_call`, `join`, `leave`, `announce`, `turn` and its leader election over the epoch-versioned seat table (`SeatsTable`, `SeatsElection`, `SeatsTerms`, `SeatsContract`): hand transcriptions of `TacitSeatsV2.sol` lines 117-337 at the pinned commit, with the hashes abstract. Shown, as statements about those models: when each call succeeds and what it then leaves; that the draw index is in range and `leaderAt` is HOUSE, no one or the holder of a seat of the epoch; that a slot has one leader and the leader reads only the epoch's view; what `turn` can write (one nonzero seed, once, in blocks 1 to 4 of an epoch with a nonempty draw); that no successful call changes the draw of the epoch it runs in; and that the four house calls are `HouseTransfer` steps.
 - Byte codecs and the spend relation's arithmetic, and conditional security-parameter calculations (`ByteCodec`, `SpendAir`, `StripeBounds`, `DKT26`, ...).
@@ -34,7 +34,7 @@ Nothing here establishes that the protocol, its privacy or its deployment is "fo
 ## Trust base
 
 - The Lean 4.19.0 kernel and correct hardware.
-- Exactly three standard axioms: `propext`, `Classical.choice`, `Quot.sound`. No project-defined axiom, no `sorry`/`sorryAx`, no `native_decide`, no `unsafe`. Closed certificates use kernel `decide`. `scripts/audit_axioms.py` asks Lean for the transitive axioms of every declaration; its output, `validation/axioms.txt`, has 1263 theorem lines, each listing only those three or none.
+- Exactly three standard axioms: `propext`, `Classical.choice`, `Quot.sound`. No project-defined axiom, no `sorry`/`sorryAx`, no `native_decide`, no `unsafe`. Closed certificates use kernel `decide`. `scripts/audit_axioms.py` asks Lean for the transitive axioms of every declaration; its output, `validation/axioms.txt`, has 1455 theorem lines, each listing only those three or none.
 - The premises M1-M21 in `AXIOMS.md` are theorem parameters, not axioms. The statements assume them; they are not proved here.
 
 ## Matched by hand versus extracted
@@ -49,6 +49,14 @@ The Lean is not extracted from the Rust or Solidity. Each Lean definition (`Conf
 
 - Natural numbers model u64/u128; overflow is handled by explicit guards in `cost`, `covers` and `pays`, not by machine semantics.
 - Block flows are successful-transition projections; the full note frontier, migration lists and complete `run`/`apply` state are not modeled.
+- `ForcedEscrow.History` tracks indexed ETH fees in wei. It assumes valid non-accounting guards, natural-number arithmetic and a faithful projection of the packed fee. Other ledger steps preserve the escrow field. Only this tracked history connects refund eligibility to the previous write. The aggregate `refundForcedCall` still takes a record check as input.
+- `RecipientPayouts` projects a validated list to one asset in base units. It assumes the slot addresses, dead-end tests and transfer outcomes. The amount order must match the landing inputs. The aggregate API alone still accepts an independent push list. Roster accounting requires a duplicate-free list covering initial credit and every destination. Mixed histories assume prefunding, exact transfers and a fixed token. They exclude unrelated credit writers, including forced refunds and exodus, and do not imply that pulls can interleave inside a landing.
+- `PayoutAttribution` derives those slots per asset from typed records in source order. It scales value units by 10^10, retains zero amounts for exact-cost refunds and reserves a final slot even when escrow is zero. Only ETH carries taken fees. A zero payee selects the lander. Outcomes are indexed within each projection.
+- The input type requires distinct pending keys, successful lookups, matching nonzero refund addresses, covered costs and ordered queue bounds. Refund attribution uses the address match. The proofs do not establish those input conditions, decoding, hash binding, storage updates, rounding, address validity, overflow safety, or correspondence with the mixed-asset EVM buffer. Transfer outcomes remain inputs. Initial agreement covers cash and aggregate credit only.
+- `EthSolvency` assumes decoded ETH totals, valid queue slices, representable arithmetic and exact net payments. It omits entry identity, recipient selection, callbacks and authorization. Aggregate refunds and pulls are bounded by the corresponding balances. The snapshot resets the counted chain amount before exit. The reported pool may exceed counted units, but the pre-freeze ledger must already cover its counted obligations. The exit result applies when callers reuse the snapshot pool and reserve. Share and virtual-unit parameters, note authentication and binding remain external inputs.
+- [Settlement through recovery](CONTRACT.md#from-settlement-to-recovery) assumes admitted records, correct pricing, destinations, fees and guards, authenticated bytes and decoding, representable arithmetic, sufficient resources and observations at the modeled positions. Successful transfers debit exactly their amount and refusals debit nothing. Callbacks, unrelated cash changes and donations after capture are outside this model. The address environment reserves distinct nonzero original and replacement TAC, DAI and wstETH addresses even before a switch.
+- The two transactions must agree on the stated fields. No reachability proof supplies this agreement. Recovery is per asset with a fixed surplus. Refunds are bounded by aggregate escrow and require separate entry eligibility, which passed-over entries can lack. The results do not establish cross-asset nullifier history, mixed-asset exit rollback, full redemption, liveness or EVM correspondence.
+- `ExodusConservation` starts at freeze for a single asset with covered pending deposits, forced escrow and credits. It assumes a duplicate-free roster covering the initial credit balance and all recipients, a fixed pool, share supply and virtual units, authenticated notes with computed nullifiers, the correct bound destination, exact transfers and representable arithmetic. Eligibility checks for reclaims and forced refunds are inputs. It excludes donations after freeze, cross-asset replay, token changes, callbacks and deployment equivalence. A credited recipient may be unable to receive payment.
 - A payout the contract pushes as a block lands is modeled as its credit followed at once by its withdrawal (`EntryPoints.landPushedCall_refines`); the passed-over escrow stays in the chain (`ForcedQueue.passed_over_escrow_stays`). Whether a given receiver accepts a push is an input.
 - The exodus clock reads the queue's posting times and lags as given; how a prover reads the queue, and so what lags arise, is outside the model. `EntryPoints.exodus_due_within_max_lag_of_well_lagged` bounds every deadline by `FORCE_DELAY + EXODUS_AFTER + MAX_LAG` for entries posted through `force`.
 - Several security figures are conservative or credited calculator results, not whole-protocol theorems. `README.md` lists the certified floors.
@@ -63,7 +71,7 @@ From `contracts/starfish/fv/lean`:
 lake build                              # every theorem is kernel-checked
 python3 scripts/audit_axioms.py         # axioms per declaration; fails on anything but the three
 python3 scripts/check_documentation.py  # every theorem has a plain-English entry and source link
-rg -c "depends on|does not depend" validation/axioms.txt   # 1263
+rg -c "depends on|does not depend" validation/axioms.txt   # 1455
 rg -n "sorry|native_decide|^axiom" Tacit            # no proof shortcut
 python3 scripts/differential.py         # re-runs the pricing differential (needs rustc)
 python3 scripts/validate.py --clean --fetch-external ...   # full source/Rust/solc/pin checks (Linux x86-64)

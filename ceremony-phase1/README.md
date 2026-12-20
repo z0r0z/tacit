@@ -25,6 +25,12 @@ The streamed contribution (stream.go) writes the file gnark's would, and its tes
 It joins the queue, waits for its turn, downloads the head, adds fresh randomness (kept only in memory, gone when the program ends), uploads, and checks the
 coordinator's signed receipt. Save the receipt and post your contribution hash somewhere public.
 
+For the standalone contributor, give `--workdir` the same private directory on each run to resume an interrupted head download. The client joins the queue again. Only an identical head index, size and SHA-256 can reuse partial input in `.tacit-p1-download`. The whole file is checked before use. A different head starts fresh. Switching to a single stream discards a segmented partial. Without this flag, downloads stay in a temporary session directory.
+
+If another client holds the download lock, the client downloads in its own session directory. If a resumed head fails the full SHA-256 check, the client discards the partial and tries one fresh download there. A failed hash on a fresh download stops the attempt. The queue position and slot deadline do not reset during fallback.
+
+The cache contains public input only. Each contribution starts with fresh randomness and output. Keep sufficient free space for a full run even when resuming. To discard saved segments, remove `.tacit-p1-download` only when no client is using that directory.
+
 ## Checking
 
     tacit-p1ceremony verify-chain [--gnark] <dir>               a closed chain: start to closed head, receipts and the signed close
