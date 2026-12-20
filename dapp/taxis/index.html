@@ -6,26 +6,25 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit taxis</title>
-<meta name="description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, a live tracker and a research corner.">
+<meta name="description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos and a research corner.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/taxis/">
 <meta property="og:url" content="https://tacit.finance/taxis/">
 <meta property="og:title" content="tacit taxis">
-<meta property="og:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, a live tracker and a research corner.">
+<meta property="og:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos and a research corner.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="tacit taxis">
-<meta name="twitter:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, a live tracker and a research corner.">
+<meta name="twitter:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos and a research corner.">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=32086c25">
-<link rel="modulepreload" href="/taxis/ui.js?cb=3aee435c">
-<link rel="modulepreload" href="/taxis/tracker.js?cb=05c7521e">
-<link rel="modulepreload" href="/taxis/btc-live.js?cb=2c31bae8">
+<link rel="modulepreload" href="/taxis/app.js?cb=d3be2788">
+<link rel="modulepreload" href="/taxis/ui.js?cb=cdb61930">
+<link rel="modulepreload" href="/taxis/tracker.js?cb=d9ebaa06">
 <link rel="modulepreload" href="/taxis/life.js?cb=fcd73c2c">
 <link rel="modulepreload" href="/taxis/decode.js?cb=9a831591">
 <!-- preload:end -->
@@ -115,55 +114,56 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .hero h1 { font: 400 clamp(50px, 9vw, 92px)/.92 var(--serif); letter-spacing: -.035em; margin: 0 0 26px; text-wrap: balance; }
 .hero h1 em { font-style: italic; }
 .hero .lede { margin: 0; font-size: 15px; line-height: 1.65; max-width: 50ch; }
-.credit { margin: 18px 0 0; font-size: 12.5px; line-height: 1.6; max-width: 62ch; color: var(--mute); }
-.credit a { color: var(--ink); text-decoration-thickness: 1.5px; }
-.more { margin: 12px 0 0; font-size: 12.5px; }
-.more a { color: var(--mute); }
-.more a:hover { color: var(--ink); }
 
-/* the demos at a glance: a ruled list, one line each */
-.strip { margin: 48px 0 0; border-top: 1px solid var(--hair-2); }
-.st { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 2px 24px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--hair); color: var(--ink); text-decoration: none; }
-.st b { order: 1; font: 400 21px/1.15 var(--serif); letter-spacing: -.01em; }
-.st .r { order: 2; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--mute); }
-.st .m, .st .fig { order: 3; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.st .fig i { font-style: normal; }
-.st .bar { order: 4; grid-column: 1 / -1; margin-top: 8px; }
-.st:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (hover: hover) { .st:hover b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; } }
-@media (max-width: 640px) { .st { grid-template-columns: 1fr; gap: 3px; padding: 14px 0 16px; } .st b, .st .r, .st .m, .st .fig { order: 0; } .st .r { order: 1; } .st b { order: 0; } .st .m, .st .fig { order: 2; } .st .bar { order: 3; } }
+/* three nodes joined by arrows: the idea in the head of the page, and the three steps of every demo */
+.nodes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.nodes li { display: grid; align-content: start; min-width: 0; }
+.nodes .top { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding-right: 10px; }
+.nodes .txt { display: grid; gap: 2px; align-content: start; min-width: 0; padding-right: 14px; }
+.nodes .ln { flex: 1; height: 1px; min-width: 14px; background: var(--hair-2); position: relative; }
+.nodes .ln::after { content: ''; position: absolute; right: 0; top: -3px; width: 6px; height: 6px; border-top: 1px solid var(--ink); border-right: 1px solid var(--ink); transform: rotate(45deg); opacity: .5; }
+.ic { position: relative; flex: none; display: inline-flex; align-items: center; }
+.ic .tk { width: 40px; height: 40px; }
+.ic .tk + .tk { margin-left: -12px; box-shadow: 0 0 0 3px var(--paper); }
+.ic .badge { position: absolute; right: -7px; bottom: -4px; width: 24px; height: 24px; padding: 5px; border-radius: 50%; background: var(--paper); border: 1px solid var(--hair-2); color: var(--ink); }
+.line { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.flow { margin: 44px 0 0; }
+.flow .lbl { font: 400 24px/1.1 var(--serif); letter-spacing: -.01em; }
+.flow .sub { font-size: 12.5px; color: var(--mute); }
+@media (max-width: 600px) {
+  .nodes { grid-template-columns: minmax(0, 1fr); }
+  .nodes li { grid-template-columns: 44px minmax(0, 1fr); column-gap: 16px; padding-bottom: 6px; }
+  .nodes .top { flex-direction: column; align-items: flex-start; margin: 0; padding: 0; gap: 4px; align-self: stretch; }
+  .nodes .ln { flex: 1; width: 1px; min-width: 1px; height: auto; min-height: 16px; margin-left: 19px; }
+  .nodes .ln::after { right: auto; left: -3px; top: auto; bottom: 0; transform: rotate(135deg); }
+  .nodes .txt { padding: 6px 0 14px; }
+  .flow li { grid-template-columns: 70px minmax(0, 1fr); }
+  .rail li { grid-template-columns: 44px minmax(0, 1fr); }
+}
 
-/* the live tracker */
-.tkp { display: grid; gap: 14px; }
-.tk-big { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; margin: 0; }
-.tk-big .n { font: 400 clamp(56px, 12vw, 104px)/.92 var(--serif); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
-.tk-big .u { font: 400 clamp(20px, 3vw, 28px)/1 var(--serif); color: var(--mute); }
-.tk-big .of { font-size: 13px; color: var(--mute); margin-left: auto; }
-@media (max-width: 520px) { .tk-big .of { margin-left: 0; width: 100%; } }
-.bar { position: relative; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
-.bar i { position: absolute; inset: 0 auto 0 0; width: 0; min-width: 3px; border-radius: inherit; background: var(--orange); transition: width .9s cubic-bezier(.2,.7,.2,1); }
-.tk-line { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; margin: 0; font-size: 13px; }
-.tk-msg { color: var(--mute); min-height: 1.4em; }
-.tk-msg.err { color: var(--err); }
-.tk-meta { display: flex; flex-wrap: wrap; gap: 2px 22px; margin: 0; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.tk-meta b { font-weight: 400; color: var(--ink); }
-.tk-act { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; margin-top: 4px; }
-.tk-act .btn { padding-block: 8px; text-align: left; }
-.tk-note { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 60ch; }
-.tkp .rule { margin: 0; font-size: 13.5px; }
-.tkp .rule b { font-weight: 500; }
-.skel .n { opacity: .25; }
-.skel .bar i { visibility: hidden; }
-
-/* the demos: a title, a sentence, then the steps as a ruled ledger */
+/* the demos: a name, one sentence, the three nodes with a link to the proof of each, and every step behind a "+" */
 .demos { display: grid; }
-.demo { display: block; padding: 34px 0 32px; border-top: 1px solid var(--hair); }
+.demo { display: block; padding: 36px 0 30px; border-top: 1px solid var(--hair); }
 .demo:first-child { border-top: 0; padding-top: 6px; }
-.demo-h { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin: 0 0 10px; }
-.demo h3 { font: 400 clamp(28px, 4.5vw, 38px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 12px; }
-.demo h3 em { font-style: italic; color: var(--mute); }
-.demo .sum { margin: 0 0 22px; font-size: 13.5px; max-width: 62ch; }
-.steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
+.demo-h { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; margin: 0 0 10px; }
+.route { display: inline-flex; align-items: center; gap: 9px; flex: none; color: var(--mute); font-size: 12.5px; }
+.route .ic .tk { width: 22px; height: 22px; }
+.route .ic .tk + .tk { margin-left: -4px; box-shadow: 0 0 0 2px var(--paper); }
+.demo-h .chip { margin-left: auto; }
+.demo h3 { font: 400 clamp(30px, 4.8vw, 40px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 8px; }
+.demo .plain { margin: 0 0 26px; font-size: 14.5px; max-width: 54ch; }
+.rail .lbl { font-size: 13px; font-weight: 500; }
+.rail .fig { font: 400 26px/1.05 var(--serif); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.rail .pf { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--mute); }
+.rail .pf a { color: var(--ink); }
+.rail li.pending { opacity: .45; }
+.pool { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 14px 0 0; font-size: 13px; color: var(--mute); }
+.pool b { font: 400 24px/1 var(--serif); color: var(--ink); font-variant-numeric: tabular-nums; }
+.pool a { color: var(--ink); margin-left: 4px; }
+.demo details { margin-top: 16px; }
+.demo .shows { margin: 0 0 10px; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
+.demo .shows b { color: var(--ink); font-weight: 500; }
+.steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); max-width: 70ch; }
 .s { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 16px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
 .s > i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--hair-2); margin-top: .62em; }
 .s.done > i { background: var(--ink); border-color: var(--ink); }
@@ -179,22 +179,22 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .src { font-size: 11.5px; color: var(--mute); font-style: italic; }
 @media (max-width: 640px) { .s > div { grid-template-columns: 1fr; } .s b { grid-row: auto; } .s .note, .s .refs { grid-column: 1; } }
 .headline { margin: 18px 0 0; font: italic 400 22px/1.25 var(--serif); }
-.demo details { margin-top: 10px; }
-.demo .shows { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
-.demo .shows b { color: var(--ink); font-weight: 500; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin: 6px 0 0; font-size: 12.5px; }
 .facts dt { color: var(--mute); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .facts { grid-template-columns: 1fr; gap: 0; } .facts dd { margin-bottom: 8px; } }
-.live-box { margin: 0 0 18px; padding: 4px 0 4px 14px; border-left: 2px solid var(--orange); display: grid; gap: 4px; }
-.live-box h4 { margin: 0; font-size: 12px; color: var(--mute); font-weight: 400; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.live-row { display: grid; grid-template-columns: 10.5em minmax(0, 1fr); gap: 2px 12px; font-size: 12.5px; }
-.live-row > span:first-child { color: var(--mute); }
-@media (max-width: 520px) { .live-row { grid-template-columns: 1fr; margin-bottom: 4px; } }
-#tk-result { margin: 6px 0 44px; }
-#tk-result .k, .tkp .k { margin: 0 0 8px; font: 400 22px/1.1 var(--serif); }
-#tk-result .sum { margin: 0 0 22px; font-size: 13.5px; max-width: 62ch; }
-#tk-result details { margin-top: 10px; }
+
+/* the tech and the lab stay one tap away, closed */
+.deep { margin: 72px 0 0; padding-top: 18px; border-top: 1px solid var(--hair-2); }
+.deep > summary { font: 400 clamp(26px, 4vw, 32px)/1.1 var(--serif); letter-spacing: -.015em; color: var(--ink); padding: 6px 0; }
+.deep > summary::before { font: 400 20px/1 var(--mono); width: 16px; }
+.more { margin: 26px 0 0; font-size: 12.5px; }
+.more a { color: var(--mute); }
+.more a:hover { color: var(--ink); }
+.deep > .sec { margin-top: 56px; }
+.deep > summary + .sec { border-top: 0; margin-top: 30px; padding-top: 0; }
+.deep + .credits { margin-top: 44px; }
+.demo:last-child { padding-bottom: 6px; }
 
 /* the technology: a spec sheet, a term and its line */
 .tech { display: grid; border-top: 1px solid var(--hair); }
@@ -617,6 +617,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#F7931A"/><path fill="#FFF" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
+    <symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol>
+    <symbol id="i-proof" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="15.25"/><path d="M10 9.5A1.5 1.5 0 0 1 11.5 8H17l5 5v10.5a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M17 8v5h5"/><path d="M13.2 18.4l2.3 2.3 4-4.7"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-1.9"/></symbol>
   </defs>
 </svg>
 <div class="shell">
@@ -667,52 +672,33 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <main>
     <section class="hero" aria-labelledby="h">
       <h1 id="h">Bitcoin that opens on a <em>proof</em>.</h1>
-      <p class="lede">A Taxis lock is a Bitcoin coin that opens only when a program accepts a proof of a fact on Ethereum or on Bitcoin itself. The program is the contract.</p>
-      <p class="credit">Taxis applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template.</p>
-      <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
-      <div class="strip" id="strip" aria-label="The demos at a glance">
-        <a class="st live" id="st-live" href="#tracker">
-          <span class="r"><span>Ethereum to Bitcoin</span><span class="chip live">Live</span></span>
-          <b>The 75 ETH lock</b>
-          <span class="fig"><span id="st-eth">&ndash;</span> <i>of <span id="st-of">75</span> ETH</i></span>
-          <div class="bar" aria-hidden="true"><i id="st-fill"></i></div>
-        </a>
-      </div>
-    </section>
-
-    <section class="sec" id="tracker" aria-labelledby="tk-h">
-      <h2 id="tk-h">The 75&nbsp;ETH lock</h2>
-      <p class="lead">Opens when <span id="tk-name">the Starfish beta pool</span> holds <b>75 ETH or more</b> (not exactly 75), read straight from Ethereum.</p>
-      <div id="tk-result" hidden></div>
-      <div class="tkp skel" id="tk" data-state="loading">
-        <h3 class="k" id="tk-now" hidden>The pool now</h3>
-        <p class="tk-big" aria-live="polite"><span class="n" id="tk-eth">&ndash;</span><span class="u">ETH</span><span class="of">of <span id="tk-of">75</span> ETH</span></p>
-        <div class="bar" id="tk-bar" role="progressbar" aria-label="Pool balance against the 75 ETH threshold" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Loading"><i id="tk-fill"></i></div>
-        <p class="tk-line"><span class="chip live" id="tk-state">Reading Ethereum</span><span class="tk-msg" id="tk-msg" role="status"></span></p>
-        <p class="tk-meta"><span>final <b id="tk-final">&ndash;</b> ETH</span><span>to go <b id="tk-togo">&ndash;</b> ETH</span><span><b id="tk-pct">&nbsp;</b> of <b id="tk-of2">75 ETH</b></span><span id="tk-blk">&nbsp;</span><span id="tk-upd">&ndash;</span></p>
-        <div class="tk-act">
-          <a class="btn" id="tk-cta" href="/starfish/"><span id="tk-cta-t">Add ETH on Starfish to help it cross</span><span aria-hidden="true">&nbsp;&rarr;</span></a>
-          <button class="btn ghost" id="tk-refresh" type="button">Refresh now</button>
-        </div>
-        <p class="tk-note">This page only reads the balance; it never holds or moves ETH.</p>
-        <details>
-          <summary>How this is counted</summary>
-          <div class="more-body">
-            <p class="rule">The rule is <b>75 ETH or more</b>, not exactly 75. The lock opens for a proof that this address held at least 75 ETH in a <b>finalized</b> Ethereum state; Ethereum finalizes a block about 13 minutes after it lands, so a balance that has just crossed is shown as reached, then as final.</p>
-            <p>The address is <a id="tk-addr" href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282" target="_blank" rel="noopener noreferrer"><code>0x000000000000001a8f86d612db457d7c0252a282</code></a>, the Starfish beta&rsquo;s chain contract, where its deposits are held. Deposits add to this balance and withdrawals take from it, so it can also fall; the lock needs one finalized moment at or above 75 ETH.</p>
-            <p>The figure is read from public Ethereum nodes through the site&rsquo;s own route, about every <span id="tk-every">45</span> seconds while this tab is open.</p>
-          </div>
-        </details>
-      </div>
-      <noscript><div class="panel"><p>The live tracker needs JavaScript. The rule: the lock opens when 0x000000000000001a8f86d612db457d7c0252a282 holds 75 ETH or more.</p></div></noscript>
+      <p class="lede">Lock Bitcoin to a fact on Ethereum or on Bitcoin. When the fact is true, a proof opens the lock. No oracle, no signers, no bonds.</p>
+      <ol class="nodes flow" aria-label="How a Taxis lock works">
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">A fact</b><span class="sub">on Ethereum or Bitcoin</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#i-proof"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">A proof</b><span class="sub">shows it is true</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="badge line" aria-hidden="true"><use href="#i-unlock"/></svg></span></div>
+          <div class="txt"><b class="lbl">The lock opens</b><span class="sub">and the Bitcoin moves</span></div>
+        </li>
+      </ol>
     </section>
 
     <section class="sec" id="demos" aria-labelledby="dm-h">
       <h2 id="dm-h">Mainnet demos</h2>
-      <p class="lead">Small amounts of our own coins on mainnet, run on our own boxes. Experimental software. Each step is marked chain (read from the chain) or log (from our run log).</p>
+      <p class="lead">Small amounts of our own coins, on mainnet. Experimental software. Every link is the proof.</p>
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
-      <noscript><div class="panel"><p>The demo cards need JavaScript: they are drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
+      <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
+      <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
     </section>
+
+    <details class="deep" id="deep">
+      <summary>The tech and the lab</summary>
 
     <section class="sec" id="tech" aria-labelledby="te-h">
       <h2 id="te-h">The tech</h2>
@@ -874,8 +860,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
     </section>
 
+    </details>
+
     <section class="credits" aria-label="Credits">
-      <p><b>Taxis</b> is our name for these locks, a pun on Tacit and Praxis. Built on the Praxis witness-encryption scheme of Tse, Vanjani and Vesely (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>) and Hair and Sahai&rsquo;s rank-gap template; proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
+      <p><b>Taxis</b> is our name for these locks, a pun on Tacit and Praxis. It applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template. Proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
       <p>Every figure here is read from a chain or a run log, and each step says which. The demo data is one file: <a href="/taxis/demos.json">demos.json</a>.</p>
       <p data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></p>
     </section>
@@ -907,6 +895,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=32086c25"></script>
+<script type="module" src="/taxis/app.js?cb=d3be2788"></script>
 </body>
 </html>

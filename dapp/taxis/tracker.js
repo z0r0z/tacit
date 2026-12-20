@@ -1,4 +1,4 @@
-// The /taxis/ tracker: the arithmetic (what is shown for a balance, with wei exact and nothing rounded in the page's favour) and the read of the pool's balance
+// The /taxis/ pool reader: the arithmetic (what is shown for a balance, with wei exact and nothing rounded in the page's favour) and the read of the pool's balance
 // from Ethereum. The read goes where /starfish reads Ethereum: the wallet route (private-route.js walletRpcFetch) over the same public nodes, never a fetch of its own.
 
 export const WEI = 10n ** 18n;
@@ -17,7 +17,7 @@ export function hexWei(x) {
   return typeof x === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(x) ? BigInt(x) : null;
 }
 
-// wei -> "61.2764": cut (floor) to `dp` places, or rounded up with 'ceil'. A balance one wei short of 75 never reads 75.0000, and an amount still to go never reads less than it is.
+// wei -> "61.2764": cut (floor) to `dp` places, or rounded up with 'ceil'. A balance one wei short of 75 never reads 75.0000.
 export function fmtEth(wei, dp = 4, mode = 'floor') {
   const unit = 10n ** BigInt(18 - dp);
   let q = wei / unit;
@@ -26,27 +26,7 @@ export function fmtEth(wei, dp = 4, mode = 'floor') {
   return `${group((q / base).toString())}.${(q % base).toString().padStart(dp, '0')}`;
 }
 
-// what the panel shows for what has been read. latest/finalized are wei (BigInt) or null; `error` is true when the last read failed.
-//   state: loading | error (nothing read yet) | below | reached (latest is at or over the line, the final state not yet) | final
-export function view({ threshold, latest = null, finalized = null, error = false }) {
-  if (latest == null) return { state: error ? 'error' : 'loading', stale: false };
-  const atLine = latest >= threshold, finalAt = finalized != null && finalized >= threshold;
-  const state = finalAt ? 'final' : atLine ? 'reached' : 'below';
-  let tenths = (latest * 1000n) / threshold;                       // tenths of a percent, cut
-  if (!atLine && tenths >= 1000n) tenths = 999n;                    // never 100% below the line
-  if (atLine) tenths = 1000n;
-  const toGo = atLine ? 0n : threshold - latest;
-  return {
-    state, stale: error,
-    pct: Number(tenths) / 10,
-    pctText: `${(Number(tenths) / 10).toFixed(1)}%`,
-    latestText: fmtEth(latest), toGoText: fmtEth(toGo, 4, 'ceil'),
-    finalText: finalized == null ? null : fmtEth(finalized),
-    toGo, atLine, finalAt,
-  };
-}
-
-// the reader: the route and the node list, loaded on first use (dynamic, so a failure to load stays inside the tracker)
+// the reader: the route and the node list, loaded on first use (dynamic, so a failure to load stays inside the reader)
 export async function makeRpc(urls = RPC_URLS) {
   const [{ walletRpcFetch }, { jsonRpc }] = await Promise.all([import('/private-route.js?cb=132edec5'), import('/json-rpc.js?cb=03f17406')]);
   return jsonRpc(urls, walletRpcFetch(1));
