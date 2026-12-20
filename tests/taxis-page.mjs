@@ -18,7 +18,7 @@ try { ({ chromium } = require(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modul
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
 const SHOTS = process.env.SHOTS || null;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const REAL = JSON.parse(readFileSync(join(DAPP, 'taxis/demos.json'), 'utf8'));
 // the 75 ETH lock as it would look while under way: the condition seen, the proof not made yet
 const UNDER_WAY = (() => {
@@ -302,6 +302,31 @@ await check('the build section: a gate links its demo card, the ceremony link op
   assert.equal(await p.page.locator('#t-decode').getAttribute('aria-selected'), 'true');
   assert.equal(await p.page.locator('#tab-decode').isVisible(), true);
   await shot(p.page, 'build'); clean(p); await p.ctx.close();
+});
+
+await check('the quick start: closed at first; opens from its summary and from the page\u2019s hashes; Copy puts the command on the clipboard; the agent prompt names llms.txt; llms.txt is served', async () => {
+  const p = await open({});
+  await p.ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  assert.equal(await p.page.locator('#quickstart').evaluate((d) => d.open), false);
+  await p.page.click('#quickstart > summary');
+  assert.equal(await p.page.locator('#qs-lock').evaluate((d) => d.open), true, 'the first path is open');
+  assert.match(await p.plain('#qs-files code[data-clone]'), /^git clone https:\/\/gist\.github\.com\/z0r0z\/4d9c615db3ae77c13b03dfc939e6df76\.git taxis && cd taxis$/);
+  const want = await p.page.locator('#qs-terms code').first().evaluate((c) => c.textContent);
+  await p.page.click('#qs-terms .cmd .copy');
+  assert.equal(await p.page.evaluate(() => navigator.clipboard.readText()), want, 'what is copied is what is shown');
+  assert.equal(await p.text('#qs-terms .cmd .copy'), 'Copied');
+  await p.page.click('#qs-agents > summary'); await p.page.click('[data-agent-prompt]');
+  const prompt = await p.page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(prompt.startsWith(`Read ${base}/taxis/llms.txt and follow it to help me lock sats`), prompt);
+  const r = await p.page.request.get(`${base}/taxis/llms.txt`);
+  assert.equal(r.status(), 200); assert.match(r.headers()['content-type'], /^text\/plain/); assert.match(await r.text(), /^# Taxis\n/);
+  await shot(p.page, 'quickstart'); clean(p); await p.ctx.close();
+  for (const [hash, opened] of [['#quickstart', ['quickstart']], ['#qs-open-run', ['quickstart', 'qs-open']], ['#qs-gate-build', ['quickstart', 'qs-gate']], ['#qs-agents', ['quickstart', 'qs-agents']], ['#qs-spend', ['quickstart', 'qs-lock']]]) {
+    const q = await open({ hash });
+    await q.page.waitForFunction((h) => { const r = document.querySelector(h).getBoundingClientRect(); return r.top > -4 && r.top < innerHeight * 0.6; }, hash, { timeout: 8000 });
+    for (const id of opened) assert.equal(await q.page.locator(`#${id}`).evaluate((d) => d.open), true, `${hash} opens #${id}`);
+    clean(q); await q.ctx.close();
+  }
 });
 
 await check('dark scheme and phone widths: the nodes stack on a phone, no horizontal scroll with every part open, and the page still draws clean', async () => {

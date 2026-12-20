@@ -576,7 +576,9 @@ test('build with Taxis: four steps, the gates that ran on mainnet each linking i
   assert.ok(needs.querySelector('a[href="#ceremony"]')); assert.ok(deep.contains(d.getElementById('ceremony')));
   assert.equal(ui.mountDeep(d, { hash: () => '' }).open('#ceremony'), true); assert.equal(deep.open, true);
   assert.equal(b.querySelector('a[data-tab-link="decode"]')?.getAttribute('href'), '#lab');
-  assert.ok(txt(b).length < 1800, `the section stays short (${txt(b).length} characters)`);
+  const rest = b.cloneNode(true); rest.querySelector('#quickstart').remove();
+  assert.ok(txt(rest).length < 1800, `the section outside the quick start stays short (${txt(rest).length} characters)`);
+  assert.ok(txt(b.querySelector('#quickstart')).length < 9000, `the quick start stays within a page or two (${txt(b.querySelector('#quickstart')).length} characters)`);
 });
 
 // ---- the data file ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -749,7 +751,7 @@ test('content security policy: scripts, fonts, images and styles from the site o
 });
 
 test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address and the site', () => {
-  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
+  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', 'https://ipfs.filebase.io/ipfs/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', 'https://ethereum-beacon-api.publicnode.com', ...ROUTE_HOSTS];
   for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
   const d = new JSDOM(OWN).window.document;
   for (const e of d.querySelectorAll('[src]')) assert.match(e.getAttribute('src'), /^\/(?!\/)/, `${e.tagName} src is the site's own`);
@@ -777,4 +779,91 @@ test('the build stamps every script of the page, and names no file that is gone'
   const b = readFileSync(new URL('../build/build.mjs', import.meta.url), 'utf8');
   const listed = [...(/const TAXIS_CB_FILES = \[([^\]]*)\]/.exec(b)?.[1] || '').matchAll(/'taxis\/([a-z-]+\.js)'/g)].map((m) => m[1]).sort();
   assert.deepEqual(listed, [...JS_FILES].sort());
+});
+
+// ---- the quick start -----------------------------------------------------------------------------------------------------------------------------------------
+
+const LLMS = read('llms.txt');
+const QS_PATHS = ['qs-lock', 'qs-gate', 'qs-verify', 'qs-open', 'qs-agents'];
+// the commands of the quick start as written in the page (the clone line is filled in by a script)
+const blocks = (d) => [...d.querySelectorAll('#quickstart .cmd code')].filter((c) => !c.hasAttribute('data-clone')).map((c) => c.textContent);
+
+test('quick start: one closed dropdown in the build section with five paths, the first open; every step has a title, a note and its commands', () => {
+  const d = doc(), q = d.getElementById('quickstart');
+  assert.equal(q.localName, 'details'); assert.equal(q.open, false); assert.ok(d.getElementById('build').contains(q), 'it sits in the build section');
+  const paths = [...q.querySelectorAll(':scope > .qs-body > details')];
+  assert.deepEqual(paths.map((x) => x.id), QS_PATHS); assert.deepEqual(paths.map((x) => x.open), [true, false, false, false, false]);
+  const steps = [...q.querySelectorAll('.qs-steps > li')];
+  assert.equal(steps.length, 14);
+  for (const li of steps) {
+    assert.match(li.id, /^qs-[a-z-]+$/); assert.ok(txt(li.querySelector('.qs-t')).length > 3 && txt(li.querySelector('.qs-n')).length > 20, `${li.id} has a title and a note`);
+    if (li.id !== 'qs-gate-edit') assert.ok(li.querySelectorAll('.cmd code').length >= 1, `${li.id} has a command`);
+  }
+  assert.deepEqual([...d.querySelectorAll('#qs-lock .qs-steps > li')].map((x) => x.id), ['qs-contract', 'qs-files', 'qs-tools', 'qs-terms', 'qs-inputs', 'qs-share', 'qs-bitcoin', 'qs-prove', 'qs-spend']);
+  assert.equal(d.querySelectorAll('#quickstart pre').length, d.querySelectorAll('#quickstart .cmd').length, 'every code block is a command box that gets a Copy button');
+});
+
+test('quick start: the commands carry what the runs showed they need, send no Bitcoin transaction and ask for no secret on a command line', () => {
+  const all = blocks(doc()).join('\n');
+  for (const must of ['--no-default-features --features mainnet', 'bash vendor-sp1.sh', 'cargo build --release --locked --features parallel --example balancestatement', '--seed 0x$SEED',
+    '--example balancestatement --example balancestatementfast', 'balancestatementfast data__75eth__export-proof.txt', 'statement.json 946275 8', 'praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER', '--nonce $NONCE --other-groth16-key',
+    'bash use-bls-sp1.sh $SP1', 'forge create src/Pot.sol:Pot', '--account deployer --broadcast', 'pragma solidity ^0.8.30;', 'receive() external payable {}', 'umask 077',
+    'VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7']) assert.ok(all.includes(must), `a command has: ${must}`);
+  assert.ok(!/--send\b/.test(all), 'no command in the quick start sends a Bitcoin transaction');
+  assert.ok(!/--private-key|--mnemonic|PRIVATE_KEY/i.test(all), 'a key is never given on a command line');
+  assert.ok(!/\t/.test(all), 'no tab characters: they do not survive a paste');
+});
+
+test('quick start: the clone line gets the gist address, every command box a Copy button that copies its text, a refused copy says so, the agent prompt names llms.txt', async () => {
+  const d = withUrl(), copied = [], tick = () => new Promise((r) => setTimeout(r, 0));
+  assert.equal(ui.mountQuickstart(d, { url: GIST, writeText: async (t) => { copied.push(t); } }), true);
+  assert.equal(d.querySelector('#quickstart code[data-clone]').textContent, `git clone ${GIST}.git taxis && cd taxis`);
+  const boxes = [...d.querySelectorAll('#quickstart .cmd')];
+  assert.equal(boxes.length, d.querySelectorAll('#quickstart pre').length); assert.ok(boxes.length >= 14);
+  for (const b of boxes) assert.equal(b.querySelectorAll('button.copy').length, 1, 'one Copy button each');
+  const box = d.querySelector('#qs-terms .cmd'), btn = box.querySelector('button');
+  btn.click(); await tick();
+  assert.equal(copied.at(-1), box.querySelector('code').textContent); assert.equal(btn.textContent, 'Copied');
+  d.querySelector('[data-agent-prompt]').click(); await tick();
+  assert.equal(copied.at(-1), ui.agentPrompt('https://tacit.finance'));
+  assert.match(copied.at(-1), /^Read https:\/\/tacit\.finance\/taxis\/llms\.txt and follow it to help me lock sats/);
+  assert.match(copied.at(-1), /Do not read or send my key files, and show me each Bitcoin transaction before anything is sent\.$/);
+  assert.match(ui.agentPrompt('null'), /^Read https:\/\/tacit\.finance\/taxis\/llms\.txt /, 'a page opened from a file still names the site');
+  const d2 = withUrl(); ui.mountQuickstart(d2, { url: GIST, writeText: async () => { throw new Error('denied'); } });
+  const b2 = d2.querySelector('#qs-terms .cmd button'); b2.click(); await tick(); assert.equal(b2.textContent, 'Select and copy');
+  const d3 = withUrl(); ui.mountQuickstart(d3, { url: '' }); ui.mountQuickstart(d3, { url: '' });
+  assert.equal(d3.querySelector('code[data-clone]').textContent, '', 'with no gist to name the clone line stays empty');
+  assert.equal(d3.querySelectorAll('#qs-terms .cmd button').length, 1, 'mounted twice, still one button');
+  assert.equal(ui.mountQuickstart(new JSDOM('<p>no quick start here</p>').window.document), false);
+});
+
+test('quick start: a link into it opens what it points at: the dropdown, a path, or the path a step is in', () => {
+  const open = (hash) => { const d = withUrl(hash); ui.landOn(d); return (id) => d.getElementById(id).open; };
+  let o = open('#quickstart'); assert.equal(o('quickstart'), true); assert.equal(o('qs-gate'), false);
+  o = open('#qs-gate'); assert.equal(o('quickstart'), true); assert.equal(o('qs-gate'), true);
+  o = open('#qs-open-run'); assert.equal(o('quickstart'), true); assert.equal(o('qs-open'), true); assert.equal(o('qs-gate'), false);
+  o = open('#qs-spend'); assert.equal(o('quickstart'), true); assert.equal(o('qs-lock'), true);
+  assert.equal(open('#deep')('deep'), true, 'a link to the tech section opens it too');
+});
+
+test('llms.txt: the page links it twice, it holds every command box of the page word for word, and the rules an agent keeps', () => {
+  const d = doc();
+  assert.equal(d.querySelector('link[rel="alternate"][type="text/markdown"]').getAttribute('href'), '/taxis/llms.txt');
+  assert.equal(d.querySelector('#qs-agents a[href="/taxis/llms.txt"]')?.textContent, 'Open llms.txt');
+  const bs = blocks(d); assert.ok(bs.length >= 13);
+  for (const b of bs) assert.ok(LLMS.includes(b), `llms.txt has the command box: ${b.split('\n')[0].slice(0, 70)}`);
+  assert.ok(LLMS.includes(`git clone ${GIST}.git taxis && cd taxis`));
+  assert.match(LLMS, /^# Taxis\n\n> Bitcoin coins that open when a program accepts a proof about another chain\./); assert.match(LLMS, /Status: experimental\./);
+  for (const w of ['never print, paste or send a key file', 'sends nothing without --send', 'A proof is a bearer instrument', 'fresh random seed', 'Check the terms against your own node', 'ask the human before starting one'])
+    assert.ok(LLMS.includes(w), `a rule: ${w}`);
+  for (const p of d.querySelectorAll('#quickstart .qs-path > summary')) assert.ok(LLMS.includes(`## ${txt(p)}`), `llms.txt has the path: ${txt(p)}`);
+});
+
+test('llms.txt: none of the words the page never uses; the addresses, hex strings and storage ids in it are public ones', () => {
+  for (const [re, what] of BANNED) assert.equal(re.exec(LLMS), null, `llms.txt says "${re.exec(LLMS)?.[0]}" (${what})`);
+  const ok = ['https://tacit.finance/', GIST, 'https://ethereum-rpc.publicnode.com', 'https://ethereum-beacon-api.publicnode.com'];
+  for (const m of LLMS.matchAll(/https?:\/\/[^\s"'<>)`]+/g)) assert.ok(ok.some((p) => m[0].startsWith(p)), `an address llms.txt does not expect: ${m[0]}`);
+  for (const m of LLMS.matchAll(/(?<![0-9a-fA-F])[0-9a-fA-F]{40,}(?![0-9a-fA-F])/g)) assert.ok(PUBLIC_HEX.has(m[0].toLowerCase()), `llms.txt: a hex string not on the public list: ${m[0].slice(0, 16)}\u2026`);
+  assert.ok(!/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b|\/ipfs\/|filebase/i.test(LLMS), 'no storage id: downloads.json in the gist has them');
+  assert.ok(!/\/Users\/|\.tacit|keychain/i.test(LLMS));
 });

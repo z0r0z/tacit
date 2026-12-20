@@ -226,6 +226,7 @@ export function landOn(doc, { moved = () => false, force = true } = {}) {
   const tab = TAB_HASH.test(id), e = doc.getElementById(tab ? 'lab' : id);
   if (!e) return null;
   const reachable = e.getClientRects().length > 0;
+  if (e.localName === 'details') e.open = true;
   for (let p = e.parentElement; p; p = p.parentElement) if (p.localName === 'details') p.open = true;
   if (tab) doc.getElementById(`t-${id}`)?.click();
   if (force || tab || !reachable) e.scrollIntoView?.({ block: e.localName === 'dt' ? 'center' : 'start', behavior: force ? 'instant' : 'smooth' });
@@ -440,6 +441,32 @@ export function mountCommands({ root, commands = COMMANDS, writeText = (t) => na
     });
     return el(doc, 'li', {}, el(doc, 'p', {}, c.title), el(doc, 'div', { class: 'cmd' }, btn, pre, c.out ? el(doc, 'pre', { class: 'exp' }, c.out) : null));
   }));
+}
+
+// the quick start: the gist's address into its clone line, a Copy button on every command block, and the prompt for an agent
+const AGENT_FILE = '/taxis/llms.txt';
+export function agentPrompt(origin) {
+  const o = /^https?:\/\//.test(origin || '') ? origin : 'https://tacit.finance';
+  return `Read ${o}${AGENT_FILE} and follow it to help me lock sats to an Ethereum balance with Taxis. Do not read or send my key files, and show me each Bitcoin transaction before anything is sent.`;
+}
+export function mountQuickstart(doc, { url = SOURCES_URL, writeText = (t) => navigator.clipboard?.writeText(t) } = {}) {
+  const root = doc.getElementById('quickstart');
+  if (!root) return false;
+  const ok = /^https:\/\//.test(url);
+  for (const c of root.querySelectorAll('code[data-clone]')) c.textContent = ok ? `git clone ${url}.git taxis && cd taxis` : '';
+  const press = (btn, label, text) => btn.addEventListener('click', async () => {
+    try { await writeText(text()); btn.textContent = 'Copied'; } catch { btn.textContent = 'Select and copy'; }
+    setTimeout(() => { btn.textContent = label; }, 1600);
+  });
+  for (const box of root.querySelectorAll('.cmd')) {
+    const code = box.querySelector('code');
+    if (!code || box.querySelector('button')) continue;
+    const btn = el(doc, 'button', { type: 'button', class: 'btn ghost small copy', 'aria-label': 'Copy this command' }, 'Copy');
+    press(btn, 'Copy', () => code.textContent);
+    box.prepend(btn);
+  }
+  for (const b of root.querySelectorAll('[data-agent-prompt]')) press(b, b.textContent, () => agentPrompt(doc.defaultView?.location?.origin));
+  return true;
 }
 
 // reveal whatever names the sources, once there is somewhere to send the reader

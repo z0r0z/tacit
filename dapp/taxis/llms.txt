@@ -1,0 +1,200 @@
+# Taxis
+
+> Bitcoin coins that open when a program accepts a proof about another chain. The sats are locked to a statement; a Groth16 proof that a gate program accepted it opens the lock. On mainnet a Starfish pool holding 75 ETH opened a Bitcoin lock, and a payment-gated lock and a spent-coin tripwire lock ran too. Status: experimental.
+
+Page: https://tacit.finance/taxis/
+Everything below is a file in one public gist: https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76
+Demos as data: https://tacit.finance/taxis/demos.json
+
+## Rules for an agent
+
+- Keys: never print, paste or send a key file. Keys are 32-byte secrets in hex; make them with umask 077 and leave them on the machine that owns them.
+- Bitcoin: every command prints the signed transaction and sends nothing without --send. Show the human the transaction and the amounts, and add --send only when they say go.
+- Use a fresh random seed for every lock and keep it: the statement and the lock file both carry it.
+- A proof is a bearer instrument: whoever holds it and the lock file can open the lock. Prove on the claimant’s machine and spend at once; never hand a proof to a service, a chat or a public file.
+- Check the terms against your own node before you fund: the guest cannot check the checkpoint or the account for you.
+- Heavy steps (writing or opening a lock file, proving) need a large machine; ask the human before starting one.
+
+## What is shipped
+
+- Gates on mainnet: balance (an Ethereum account holds at least an amount of ETH), payment (a Bitcoin payment of at least a price reaches a script), spent coin (a named Bitcoin coin is spent).
+- Next: a storage gate (one field of one contract’s storage slot). In development: txBTC. Deployment pending: the Tacit V2 bridge.
+
+## Lock sats to an Ethereum balance
+
+From a contract to sats you can spend. Writing the lock (step 6), proving (8) and opening it (9) need a large machine; the runs used 128 cores.
+
+Commands are for Linux or macOS with git, cargo, forge and python3.
+
+### 1. Deploy a contract that holds the ETH
+
+Its balance is the fact the lock reads: a crowdfund, a vault, a pool. Any account works, a contract or not.
+
+```solidity
+// src/Pot.sol
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+contract Pot { receive() external payable {} }
+```
+
+```sh
+export EXECUTION_RPC=https://ethereum-rpc.publicnode.com
+export CONSENSUS_RPC=https://ethereum-beacon-api.publicnode.com
+cast wallet import deployer --interactive      # once: asks for your key and stores it encrypted
+forge create src/Pot.sol:Pot --rpc-url $EXECUTION_RPC --account deployer --broadcast
+```
+
+### 2. Get the files
+
+One public gist holds the gate sources, the lock tool, the checkers and the data of every run.
+
+```sh
+git clone https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76.git taxis && cd taxis
+```
+
+### 3. Build the tools
+
+The lock tool, its statement example, the gate’s host without the prover, and the Bitcoin helper.
+
+```sh
+bash rebuild_lock.sh
+(cd praxis-lock && cargo build --release --locked --features parallel --example balancestatement --example balancestatementfast)
+for f in sources__balance-gate__*; do p=$(echo "${f#sources__}" | sed 's/__/\//g'); mkdir -p "$(dirname "$p")"; cp "$f" "$p"; done
+(cd balance-gate/host && bash vendor-sp1.sh && cargo build --release --no-default-features --features mainnet)
+(cd balance-gate/btc && cargo build --release)
+```
+
+### 4. Name the condition
+
+The statement is the exact fact: which account, how much, and whose key may claim. This prints the statement S, its digest and the claimant’s public key, and uses no network.
+
+```sh
+ACCOUNT=0xYourContract
+THRESHOLD_WEI=75000000000000000000        # 75 ETH
+SEED=$(openssl rand -hex 32)               # fresh for every lock; keep it
+(umask 077; openssl rand -hex 32 > redeemer.key)      # the claimant’s key: it stays with the claimant
+HOST=balance-gate/host/target/release/balance-gate-host
+$HOST statement --account $ACCOUNT --threshold-wei $THRESHOLD_WEI --seed 0x$SEED --key redeemer.key | tee statement.txt
+S=$(sed -n 's/^S //p' statement.txt)
+```
+
+### 5. Make the lock’s five public inputs
+
+They fix what the lock is encrypted to. 946275 and 8 are the size of the encoded system for this gate, and praxis share checks them before it writes anything. The slower balancestatement finds them itself, in about 16 minutes on a fast core.
+
+```sh
+VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7      # the published balance gate
+praxis-lock/target/release/examples/balancestatementfast data__75eth__export-proof.txt $VKEY $S $SEED statement.json 946275 8 | tee inputs.txt
+NONCE=$(sed -n 's/^NONCE //p' inputs.txt)
+```
+
+### 6. Write the lock file
+
+A 31 GB file on a large machine. MAKER is any 20 bytes; the runs used an Ethereum address.
+
+```sh
+MAKER=$(openssl rand -hex 20)
+praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER pot.lock
+head -1 pot.lock.share        # the lock’s point: the Bitcoin output’s internal key
+```
+
+### 7. Put the sats in
+
+Each command prints the signed transaction and sends nothing until you add --send. After the refund height the refund key can take the coins back, if the lock never opens.
+
+```sh
+BTC=balance-gate/btc/target/release/balance-gate-btc
+$BTC address --point $(head -1 pot.lock.share) --refund-key refund.key --refund-height <height> --out lock.json
+$BTC fund --lock lock.json --key funding.key --utxo <txid:vout> --sats <sats> --fee <sats>
+```
+
+### 8. When the account holds the threshold: prove
+
+Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s proving key and circuit in SP1’s circuit directory, and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.
+
+```sh
+SP1=/path/to/our-sp1      # our SP1 build: branch bls12-port, commit b3baaf10
+(cd balance-gate/host && bash use-bls-sp1.sh $SP1 && cargo build --release)      # the host again, now with the prover
+ELF=/root/w/bg/balance-gate/program/target/elf-compilation/riscv64im-succinct-zkvm-elf/release/balance-gate      # bash rebuild_elf.sh balance builds it there
+export SP1_CIRCUIT_MODE=dev
+$HOST groth16 --elf $ELF --consensus-rpc $CONSENSUS_RPC --execution-rpc $EXECUTION_RPC \
+  --account $ACCOUNT --threshold-wei $THRESHOLD_WEI --seed 0x$SEED --key redeemer.key --nonce $NONCE --other-groth16-key
+```
+
+### 9. Open the lock and spend
+
+The proof is a bearer instrument: open and spend on the same machine, at once. D is SP1’s circuit directory.
+
+```sh
+D=$HOME/.sp1/circuits/8023db1a697598a2-groth16-dev
+python3 -c "import json;g=json.load(open('gate-groth16.proof.json'))['proof']['Groth16'];open('gate-proof.json','w').write(json.dumps({'public_inputs':g['public_inputs']}));open('gate-raw.hex','w').write(g['raw_proof'])"
+(cd $SP1/crates/recursion/gnark-ffi/go && go build -o $OLDPWD/export ./export)
+./export $D/groth16_vk.bin gate-raw.hex > export-proof.txt
+praxis-lock/target/release/praxis open export-proof.txt gate-proof.json pot.lock --internal-key $(head -1 pot.lock.share | cut -c3-66)
+$BTC sweep --lock lock.json --opened pot.lock.key --utxo <txid:vout> --to <address> --fee <sats>
+```
+
+## Write your own gate
+
+A gate is three small crates: core (the check and the statement bytes), program (the SP1 guest) and host (fetches the data and proves). Copy one and change the check.
+
+### 1. Copy a gate and run its tests
+
+balance-gate, btc-gate (payment) and tripwire-gate are in the gist. The tests run the gate’s rules natively.
+
+```sh
+for f in sources__tripwire-gate__*; do p=$(echo "${f#sources__}" | sed 's/__/\//g'); mkdir -p "$(dirname "$p")"; cp "$f" "$p"; done
+(cd tripwire-gate/core && cargo test --release)
+```
+
+### 2. Change the check
+
+core/src/lib.rs holds the check and the statement layout: a tag, the terms, the seed last. program/src/main.rs reads the input, calls the check and commits exactly the statement. host/src/main.rs fetches what the check reads and runs it natively before it proves. Copy the matching examples/*statement.rs of the lock tool and set the tag and the length.
+
+### 3. Build the guest
+
+The ELF lands in target/elf-compilation/riscv64im-succinct-zkvm-elf/release/. Its path is part of its bytes, so rebuild_elf.sh builds at the pinned path. Never build a guest with the core’s testkit feature. The vkey that host vkey prints is the lock’s first public input: continue from step 4 of the first path with your host and vkey.
+
+```sh
+(cd tripwire-gate/program && cargo prove build --locked)
+```
+
+## Check a lock that exists
+
+Python 3 only, no packages. groth16_vk.bin is the ceremony’s verifying key (732 bytes, on the gist’s downloads page).
+
+### 1. Run the checkers on the 75 ETH run
+
+3-VERIFY.md explains each check and links every transaction.
+
+```sh
+python3 verify_groth16.py data__75eth__export-proof.txt data__75eth__public_inputs.json
+python3 check_vk.py data__75eth__export-proof.txt groth16_vk.bin
+python3 verify_public_inputs.py data__75eth__statement.json data__75eth__public_inputs.json
+python3 verify_btc_lock.py data__75eth__btc-lock.json
+```
+
+## Open a lock that exists
+
+A hosted lock opens on your own machine with the proof of its run: about 180 GB of RAM at the peak, 32 GB of disk.
+
+### 1. Open it and check the key
+
+8-LOCK-TOOL.md has the exact commands for the 75 ETH lock, with the file names and the download. The internal key is internal_key in the lock’s btc-lock.json.
+
+```sh
+praxis-lock/target/release/praxis open --internal-key <internal key> <export-proof.txt> <public_inputs.json> <lock file>
+python3 check_lock_key.py <lock file>.key <lock file>.share <btc-lock.json>
+```
+
+## Use an agent
+
+/taxis/llms.txt lists these steps with their commands and the rules an agent keeps: it never reads or sends your key files, and it shows you each Bitcoin transaction before anything is sent.
+
+## Where things are
+
+- 0-README.md: the runs, with an explorer link for every transaction. 3-VERIFY.md: every check, with its command. 5-PINNED.md: hashes and constants. 6-COMPARED.md: how this compares with other Bitcoin designs.
+- 7-DOWNLOADS.md and downloads.json: the ceremony’s files and every lock file, with sizes, sha256 and IPFS ids (fetch with curl -C - in a loop). 8-LOCK-TOOL.md: build the lock tool and open the 75 ETH lock. MANIFEST.sha256: the hash of every file.
+- sources__<path with / as __>: the gate crates and the lock tool. rebuild_elf.sh balance|vending|tripwire rebuilds a gate guest at the pinned path and compares its hash.
+- On the page: #quickstart, #qs-lock, #qs-gate, #qs-verify, #qs-open, #qs-agents, #demos, #build, #verify, #ceremony.

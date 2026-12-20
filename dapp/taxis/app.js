@@ -1,4 +1,4 @@
-import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountLanding, mountCommands, showSources, el } from '/taxis/ui.js?cb=2a87d302';
+import { renderDemos, mountPool, mountDecoder, mountLife, mountTabs, mountDeep, mountLanding, mountCommands, mountQuickstart, showSources, el } from '/taxis/ui.js?cb=86318ab4';
 import { makeRpc, readPool } from '/taxis/tracker.js?cb=4af59123';
 
 // The page wires real dependencies only: the data file and the Ethereum reader (the site's wallet route). What each part draws and how it behaves is in ui.js and
@@ -25,6 +25,7 @@ function main() {
   mountCommands({ root: $('cmds') });
   mountDecoder({ root: document });
   showSources(document);
+  mountQuickstart(document);
   // a link to a part of the page is followed now for what is already there and again once the demo list is in (it is drawn from data and moves what is below it), unless the
   // reader has moved by then (ui.js, landOn)
   const land = mountLanding(document);
