@@ -441,6 +441,13 @@ test('sources: the links to the gist of the runs show once SOURCES_URL is an htt
   // the default shows the gist itself
   const e = doc(); assert.equal(ui.showSources(e), true);
   assert.ok([...e.querySelectorAll('[data-sources-link]')].every((a) => a.getAttribute('href').startsWith(`${GIST}`)));
+  // the demos intro carries the one link to everything: the gist itself, hidden until the rest show
+  const f = doc(), intro = f.querySelector('#demos .lead [data-sources]');
+  assert.ok(intro && intro.hidden, 'the demos intro ships its link hidden');
+  assert.equal(ui.showSources(f), true);
+  const one = intro.querySelector('a[data-sources-link]');
+  assert.ok(!intro.hidden && one && one.getAttribute('href') === GIST && !one.getAttribute('data-sources-link') && /every file and check/i.test(one.textContent), 'one link, to the gist itself');
+  assert.equal(f.querySelectorAll('#demos [data-sources-link]').length, 1, 'and only one in the demos section');
 });
 
 test('the cards link the gist: Verify on each run that has data there, Open the lock where its lock file is hosted, by a safe anchor', () => {

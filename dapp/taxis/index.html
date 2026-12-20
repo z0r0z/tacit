@@ -84,6 +84,7 @@ main { max-width: 760px; }
 .sec { margin: 88px 0 0; padding-top: 22px; border-top: 1px solid var(--hair-2); }
 .sec > h2 { font: 400 clamp(32px, 5vw, 42px)/1 var(--serif); letter-spacing: -.02em; margin: 0 0 12px; }
 .sec > .lead { margin: 0 0 30px; color: var(--mute); max-width: 58ch; font-size: 13.5px; }
+.sec > .lead a { color: var(--ink); }
 .panel { min-width: 0; }
 code, .hex { font: 12px/1.5 var(--mono); }
 code { background: var(--field); border: 1px solid var(--hair); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
@@ -723,7 +724,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec" id="demos" aria-labelledby="dm-h">
       <h2 id="dm-h">Mainnet demos</h2>
-      <p class="lead">Small amounts of our own coins, on mainnet. Experimental software. Every link is the proof.</p>
+      <p class="lead">Small amounts of our own coins, on mainnet. Experimental software. Every link is the proof.<span data-sources hidden> <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Every file and check, in one place</a>.</span></p>
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
       <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>

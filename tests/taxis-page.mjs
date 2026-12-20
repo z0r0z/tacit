@@ -111,6 +111,8 @@ await check('the page as it stands: the title, a short top with three nodes, thr
   assert.equal(await p.page.locator('#build ul.gates li:visible').count(), 6, 'three gates on mainnet and three next');
   assert.equal(await p.page.locator('#build [data-sources]:visible').count(), 4, 'the gates row and the lock tool row show, each with its link');
   assert.deepEqual(await p.page.locator('#build [data-sources-link]').evaluateAll((as) => as.map((a) => a.getAttribute('href'))), ['https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76', 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76#file-8-lock-tool-md']);
+  assert.equal(await p.page.locator('#demos .lead a[data-sources-link]:visible').count(), 1, 'the demos intro shows the one link to everything');
+  assert.equal(await p.page.locator('#demos .lead a[data-sources-link]').getAttribute('href'), 'https://gist.github.com/z0r0z/4d9c615db3ae77c13b03dfc939e6df76', 'it opens the gist itself');
   assert.equal(await p.page.locator('#build pre.gate-code').isVisible(), true);
   for (const href of ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']) assert.equal(await p.page.locator(`#demo-list ${href}`).count(), 1, `${href} is on the page for the build section to point at`);
   for (const id of Object.keys(PROOF)) {
