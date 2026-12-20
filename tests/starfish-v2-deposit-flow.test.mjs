@@ -371,10 +371,16 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
 // Once the hash is back the row is certain, so a refresh may post a lost proof again.
 {
   reset(); receipts = [{ status: 'queued' }];
-  T.configure({ sendTx: async tx => { tx.onWalletPhase('submit'); return '0x' + 'ee'.repeat(32); } });
-  await run(300_000n, { timeoutMs: 1 });
-  const [row] = T.pendingRead(SHORT);
+  const clock = Date.now, told = [];
+  let row;
+  try {
+    T.configure({ sendTx: async tx => { tx.onWalletPhase('submit'); Date.now = () => clock() + 360_000; return '0x' + 'ee'.repeat(32); } });
+    await run(300_000n, { timeoutMs: 1, onStage: (stage, info) => { if (stage === 'accepted') told.push(info); } });
+    [row] = T.pendingRead(SHORT);
+  } finally { Date.now = clock; }
   assert.equal(row.uncertain, false);
+  assert.ok(row.sentAt - row.acceptedAt >= 360_000, 'the time in the wallet prompt is not time waiting to land');
+  assert.equal(told[0].sentAt, row.sentAt);
   assert.equal(row.reclaim.amount, '300000');
   receipts = [{ status: 'missing' }];
   await T.reconcilePending(wallet);
