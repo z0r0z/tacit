@@ -520,8 +520,6 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     assert.deepEqual(T.pendingRead(SHORT), [reviewed], 'submission alone does not prove a refund');
   }
 }
-console.log('starfish v2 deposit flow: ok');
-
 // Exercise the card's actual submit and balance refresh paths, without a browser.
 {
   const { runInNewContext } = await import('node:vm');
@@ -539,7 +537,7 @@ console.log('starfish v2 deposit flow: ok');
     value: '', set textContent(v) { this.text = v; this.link = null; },
     toggleAttribute(_, v) { this.bad = v; }, append(_, link) { this.link = link; },
   };
-  let rows = [], status = 'waiting';
+  let rows = [], status = 'waiting', depositError = null;
   const w = {
     view: async () => ({ rows }),
     deposit: async (_, __, { onStage }) => {
@@ -552,7 +550,8 @@ console.log('starfish v2 deposit flow: ok');
     part('let flow =', 'const waiting =') + part('async function go()', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
     S: { root: {}, tab: 'deposit', asset: { id: 1 } }, $: () => el, document: { createElement: () => ({}) },
     wallet: () => w, typed: () => 1n, zapping: noop, swapping: noop, paint: noop, cheer: noop,
-    setTimeout: f => f(), confirmSpend: noop, plain: e => { throw e; },
+    setTimeout: f => f(), confirmSpend: noop,
+    plain: e => { if (e !== depositError) throw e; return e.message; },
   });
   await card.go();
   assert.match(el.text, /Deposit sent/);
@@ -575,4 +574,20 @@ console.log('starfish v2 deposit flow: ok');
   status = 'landed';
   await card.go();
   assert.equal(el.text, '');
+
+  // A lost reply needs a wallet activity check. A cancelled prompt must clear that link.
+  w.deposit = async () => { throw depositError; };
+  depositError = Object.assign(new Error('Your deposit may have been sent.'), { uncertain: { id: ID } });
+  await card.go();
+  assert.match(el.text, /may have been sent/);
+  assert.equal(el.bad, true);
+  assert.equal(el.link?.textContent, 'Open wallet');
+  assert.equal(el.link.href, '/starfish/wallet/');
+
+  depositError = new Error('Cancelled. Nothing was sent.');
+  await card.go();
+  assert.equal(el.text, depositError.message);
+  assert.equal(el.link, null);
 }
+
+console.log('starfish v2 deposit flow: ok');
