@@ -306,6 +306,14 @@ test('a payment claimed for the key, or one with no fee known, or the key claimi
   assert.equal(banner({ feeBy: { [feeKey(a)]: 90000n }, off: true })([a], 'claim'), plain, 'with claiming switched off every payment waits for the press, so the share is not an explanation');
 });
 
+test('a claimed flag is read from the 32-byte word the node answers, and an empty answer is no answer', async () => {
+  const src = cut(readFileSync(new URL('../dapp/confidential-pool-ux.js', import.meta.url), 'utf8'), 'async function _mappingFlag(slot, key) {', 'async function _openSentLocks(');
+  const flag = (v) => new Function('_hex', 'keccak256', '_b32b', 'cfg', 'ownRpc', `${src}\nreturn _mappingFlag;`)(() => '00', (x) => x, () => [0], { pool: '0x00' }, async () => v)(119n, '0x00');
+  assert.equal(await flag('0x' + '0'.repeat(63) + '1'), true);
+  assert.equal(await flag('0x' + '0'.repeat(64)), false);
+  for (const v of [null, undefined, '', '0x']) await assert.rejects(flag(v), `${v} is not "unclaimed"`);
+});
+
 test('several payments: one held says its fee; more than one say how many', () => {
   const a = lock(1, 200000n), b = lock(2, 150000n), c = lock(3, 150000n);
   const one = banner({ feeBy: { [feeKey(a)]: 23000n, [feeKey(b)]: 30000n } })([a, b], 'claim');
@@ -319,6 +327,8 @@ test('a payment whose claimed flag could not be read says so, and not its fee', 
   const one = 'A private payment of 0.002 tETH was sent to you. Claim it within 91 days. Whether it was already claimed could not be checked, so it waits for your press.';
   assert.equal(banner()([a], 'claim'), one);
   assert.equal(banner({ feeBy: { [feeKey(a)]: 40000n } })([a], 'claim'), one, 'its fee is not the reason it waits');
+  assert.equal(banner({ off: true })([a], 'claim'), 'A private payment of 0.002 tETH was sent to you. Claim it within 91 days. Whether it was already claimed could not be checked.', 'with claiming switched off it waits for the press anyway');
+  assert.match(banner({ off: true })([a, c], 'claim'), /Whether they were already claimed could not be checked\.$/);
   assert.match(banner()([a, b], 'claim'), /within 91 days\. Whether one of them was already claimed could not be checked, so it waits for your press\.$/);
   assert.match(banner()([a, b, c], 'claim'), /within 91 days\. Whether 2 of them were already claimed could not be checked, so they wait for your press\.$/);
 });
