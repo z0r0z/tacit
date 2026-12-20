@@ -1146,8 +1146,12 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const feeUnits = checkFee(terms, asset, fee, value, options);
   const typed = /^0x[0-9a-f]{40}$/i.test(raw);
   if (typed) { checkTypedAddress(raw); await assertPayable(raw); }
+  const capacity = spendCapacity(wallet, asset, terms, fee);
+  const note = `Maximum amount for one spend after the node fee: ${formatValue(capacity.send)} ${tokenName(asset)}.`;
+  // Gift sweeps also recognise this refusal and can retry with a smaller amount.
+  if (shares + fee > capacity.cover || value > capacity.send) throw said(`Not enough in two notes to cover this amount and the fee. ${note}`);
   await confirmSpend(options, {
-    kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
+    kind: 'send', note, asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
     recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
     exit: typed,
     // Quote only this exit. The address may also collect an earlier refund.
@@ -1237,30 +1241,42 @@ async function balances(wallet) {
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
+// Last input that rounds down to at most `cover` shares. The full-range first probe (2^63)
+// safely buys positive shares for every pool. Above it a zero means checked
+// multiplication overflow in Pool::bought, not a cheaper amount.
+function unitsFor(terms, cover, hi = (1n << 64n) - 1n) {
+  let lo = 0n;
+  while (lo < hi) {
+    const mid = (lo + hi + 1n) >> 1n, bought = terms.bought(mid, 0n);
+    if (bought <= cover && (bought > 0n || mid < (1n << 63n))) lo = mid; else hi = mid - 1n;
+  }
+  return lo;
+}
+// Match Wallet::select and the checked addition of the fee, using the current scan.
+function spendCapacity(wallet, asset, terms, fee, ceiling) {
+  const shares = json(wallet.notes()).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+  const two = (shares[0] ?? 0n) + (shares[1] ?? 0n);
+  const cover = two < (1n << 64n) ? two : (1n << 64n) - 1n;
+  return { shares, cover, send: cover > fee ? unitsFor(terms, cover - fee, ceiling?.(cover - fee)) : 0n };
+}
 // What one spend of this wallet's notes of `asset` can send, in the value units `send` takes, at the pool's rate and the node's fee now. A spend takes up to two notes (the smallest
 // that covers it, else the two largest: Wallet::select), so a wallet in more than two notes moves less in one spend than it holds. `balances()` is what an EXIT of everything would pay,
 // 10 bps under its worth, and a send is not an exit: the most a send can move is the notes' worth less the fee, not the balance less the fee. Both are the wallet's own arithmetic
 // (`terms.bought` is what `send` calls), searched for the largest amount whose shares the notes cover, so nothing is proved or sent to find it.
 //   → { send: the most one spend can send (0 when the two largest notes do not cover the fee), gross: all the wallet's shares of the asset in units, partial: more than two notes }
-// Units are bounded at 1e16 (100 million ETH): the rate's arithmetic is checked, and under that bound it cannot overflow, so the search can trust it.
 async function sendable(wallet, asset) {
   await scanWallet(wallet);
   const { terms } = await poolTerms(wallet, Number(asset), 'spend');
   try {
     const fee = BigInt(feeEntry(await readV2Fee(), asset).fee ?? terms.leastFee());
-    const shares = json(wallet.notes()).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-    // the largest amount whose shares `cover` holds: `bought` only grows with the amount
-    const unitsFor = (cover) => {
-      let lo = 0n, hi = cover * 4n + 1_000n;
-      if (hi > 10n ** 16n) hi = 10n ** 16n;
-      while (lo < hi) {
-        const mid = (lo + hi + 1n) >> 1n;
-        if (BigInt(terms.bought(mid, 0n)) <= cover) lo = mid; else hi = mid - 1n;
-      }
-      return lo;
+    // Keep the existing bounds for Gift, which can sweep without a second prompt.
+    const ceiling = cover => {
+      const hi = cover * 4n + 1_000n;
+      return hi > 10n ** 16n ? 10n ** 16n : hi;
     };
-    const all = shares.reduce((a, b) => a + b, 0n), two = (shares[0] ?? 0n) + (shares[1] ?? 0n);
-    return { send: two > fee ? unitsFor(two - fee) : 0n, gross: unitsFor(all), partial: shares.length > 2 };
+    const { send, shares } = spendCapacity(wallet, asset, terms, fee, ceiling);
+    const all = shares.reduce((a, b) => a + b, 0n);
+    return { send, gross: unitsFor(terms, all, ceiling(all)), partial: shares.length > 2 };
   } finally { terms.free?.(); }
 }
 // What the card draws: the balances, what is on its way in or out, and what the holdings have earned, all from one scan. Everything that reads
@@ -1690,7 +1706,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, sendable, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

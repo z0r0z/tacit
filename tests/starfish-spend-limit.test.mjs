@@ -1,0 +1,133 @@
+// Offline adapter with synthetic notes and the shipped WASM pricing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
+
+const DAPP = new URL('../dapp/', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (s.startsWith('/') && s.includes('?cb=')) return { url: new URL('.' + s.split('?')[0], ${JSON.stringify(DAPP)}).href, format: 'module', shortCircuit: true };
+  const r = await next(s, c);
+  return r.url.startsWith(${JSON.stringify(DAPP)}) && r.url.endsWith('.js') ? { ...r, format: 'module' } : r;
+}`));
+const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+const { __test: W } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+const { sweepGift } = await import('../dapp/starfish/wallet/gift.js');
+
+const word = n => BigInt(n).toString(16).padStart(64, '0');
+const priv = 'tacit2:' + 'a'.repeat(100), eth = '0x' + 'bb'.repeat(20);
+function fixture(pool = 100000000n, fee = 2000000n) {
+  const calls = [], notes = [400000000, 600000000, 500000000, 0].map(value => ({ asset: 3, value }));
+  notes.push({ asset: 3, value: 900000000, spent: 0 }, { asset: 1, value: 900000000 });
+  const wallet = {
+    shortAddress: () => 'tacit2:test', height: () => 0n,
+    notes() { calls.push('notes'); return JSON.stringify(notes); },
+    send(...args) { calls.push(['send', ...args.slice(2)]); throw Error('stop at build'); },
+    exit(...args) { calls.push(['exit', ...args.slice(2)]); throw Error('stop at build'); },
+  };
+  globalThis.__tacitV2 = { routeFetch: async url => {
+    const path = new URL(url, 'https://offline.invalid').pathname.split('/').pop();
+    calls.push(path);
+    const data = { state: { height: 0 }, fee: { assets: [{ asset: 3, fee: String(fee) }] },
+      deposits: { deposits: [] }, 'pending-notes': { leaves: [], memos: [] } };
+    assert.ok(path in data, path);
+    return { ok: true, json: async () => data[path] };
+  } };
+  W.configure({
+    keccak: () => '0x' + word(1),
+    read: async (_, data) => {
+      if (!data.startsWith('0xb5217bb4')) return '0x' + word(1);
+      calls.push('pool');
+      return '0x' + word(pool) + word(100000000);
+    },
+  });
+  return { wallet, calls, notes };
+}
+
+for (const to of [priv, eth]) {
+  const exit = to === eth;
+  test((exit ? 'Exit' : 'Send') + ' checks the same two notes and fee before consent', async () => {
+    const { wallet, calls } = fixture();
+    const confirm = info => { calls.push('confirm'); return true; };
+    await assert.rejects(W.send(wallet, 3, 1098000001n, to, { confirm }), /Not enough in two notes.*10\.98 DAI/);
+    assert.deepEqual(calls.filter(x => ['state', 'fee', 'pool', 'notes', 'confirm'].includes(x) || Array.isArray(x)), ['state', 'pool', 'fee', 'notes']);
+    await assert.rejects(W.send(wallet, 3, 1098000000n, to, { confirm(info) {
+      assert.match(info.note, /10\.98 DAI/);
+      assert.equal(info.exit, exit);
+      assert.equal(info.exitProceeds, exit ? '1096902000' : undefined);
+      return confirm(info);
+    } }), /stop at build/);
+    assert.deepEqual(calls.slice(-2), ['confirm', [exit ? 'exit' : 'send', 1098000000n, 2000000n]]);
+    await assert.rejects(W.send(wallet, 3, 500000000n, to, { confirm: () => false }), /Cancelled/);
+  });
+}
+
+test('at 1.5 units per share the last rounded unit fits, the next does not', async () => {
+  const { wallet } = fixture(200000000n, 5000000n);
+  const { send, gross, partial } = await W.sendable(wallet, 3);
+  assert.deepEqual([send, gross, partial], [1642500001n, 2250000001n, true]);
+  await assert.rejects(W.send(wallet, 3, send + 1n, priv), /16\.42500001 DAI/);
+  await assert.rejects(W.send(wallet, 3, send, priv, { confirm: () => true }), /stop at build/);
+});
+
+test('Gift still retries a smaller amount when the quoted fee rises', async () => {
+  const { wallet, calls } = fixture();
+  const adapter = {
+    balances: async () => ({}), sendable: async () => ({ send: 1098000001n }),
+    send: (...args) => W.send(wallet, ...args),
+  };
+  await assert.rejects(sweepGift(adapter, { asset: 3, to: priv, feeUnits: 2000000n }), /stop at build/);
+  assert.equal(calls.filter(x => x === 'fee').length, 2);
+});
+
+test('card and wallet show the limit separately from the net exit quote', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const { formatValue } = await import('../dapp/starfish/wallet/starfish-v2.js');
+  const load = (file, name) => {
+    const src = readFileSync(new URL('../dapp/starfish/' + file, import.meta.url), 'utf8');
+    const start = src.indexOf('function ' + name + '(');
+    return runInNewContext('(' + src.slice(start, src.indexOf('\n}', start) + 2) + ')', { formatValue, confirm: text => text });
+  };
+  const card = load('card.js', 'confirmSpend'), plain = load('card.js', 'plain');
+  const walletConfirm = load('wallet/starfish-v2.js', 'confirmV2Spend');
+  const { wallet } = fixture();
+  await assert.rejects(W.send(wallet, 3, 1000000000n, eth, { confirm(info) {
+    for (const text of [card(info), walletConfirm(info)]) {
+      assert.match(text, /9\.99 DAI/);
+      assert.match(text, /Maximum amount for one spend after the node fee: 10\.98 DAI/);
+    }
+    return false;
+  } }), /Cancelled/);
+  await assert.rejects(W.send(wallet, 3, 1100000000n, eth), e => {
+    assert.match(plain(e), /10\.98 DAI/);
+    assert.equal(plain(e), e.message);
+    return true;
+  });
+});
+
+test('no usable notes beyond the fee means zero available', async () => {
+  const { wallet, notes } = fixture();
+  notes.splice(0, 3, { asset: 3, value: 2000000 });
+  assert.equal((await W.sendable(wallet, 3)).send, 0n);
+  await assert.rejects(W.send(wallet, 3, 100000000n, priv), /maximum .* 0 DAI/i);
+});
+
+test('high rates do not truncate the limit at four units per share', async () => {
+  const { wallet } = fixture(900000000n);
+  const max = 1098000000n * 5n + 4n;
+  assert.equal((await W.sendable(wallet, 3)).send, 1098000000n * 4n + 1000n, 'Gift keeps its original ceiling');
+  await assert.rejects(W.send(wallet, 3, max, priv, { confirm: () => false }), /Cancelled/);
+  await assert.rejects(W.send(wallet, 3, max + 1n, priv), /54\.90000004 DAI/);
+});
+
+test('checked price overflow cannot make an oversized amount look affordable', async () => {
+  const top = (1n << 64n) - 1n;
+  const { wallet, notes } = fixture(top);
+  notes.splice(0, notes.length, { asset: 3, value: String(top) });
+  W.configure({ read: async (_, data) => data.startsWith('0xb5217bb4') ? '0x' + word(top) + word(top) : '0x' + word(1) });
+  const last = ((1n << 128n) - 1n) / (top + 100000000n);
+  assert.equal((await W.sendable(wallet, 3)).send, 10n ** 16n);
+  await assert.rejects(W.send(wallet, 3, last, priv, { confirm: () => false }), /Cancelled/);
+  await assert.rejects(W.send(wallet, 3, last + 1n, priv), /Not enough in two notes/);
+});

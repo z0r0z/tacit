@@ -6,7 +6,7 @@ import { makeEvmWallet } from '/evm-wallet.js?cb=cd64dca0';
 import { jsonRpc } from '/json-rpc.js?cb=03f17406';
 import { walletRpcFetch, apiFetch } from '/private-route.js?cb=bb913964';
 import { createV2Ui, V2_ALPHA, V2_CONTRACTS, assetOf } from '/starfish/wallet/starfish-v2.js?cb=b49bc17f';
-import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=571d667a';
+import { configureV2Wallet } from '/starfish/wallet/starfish-v2-wallet.js?cb=271a1f4d';
 import { moveOpen } from '/starfish/wallet/config.js?cb=32e13e24';
 
 const $ = (id) => document.getElementById(id);
