@@ -265,5 +265,34 @@
    "Its ciphertext is 7.88 GiB at 100-bit security",
    "that setup is what this ceremony produces"
   ]
+ },
+ {
+  "q": "Can I earn on my TAC or ETH by putting it into Starfish?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "Yes. Each asset in Starfish (ETH, TAC, DAI and wstETH) has its own pool, and you own a share of it. Payments and withdrawals leave a fee in the pool, so your share is worth more as people use Starfish. There is nothing to claim: the gain is in the value of your balance.",
+  "facts": [
+   "Each asset has its own pool",
+   "your share is worth more as people use Starfish",
+   "There's nothing to claim"
+  ]
+ },
+ {
+  "q": "What does Earn as wstETH mean when I deposit ETH into Starfish?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "When you deposit ETH you can pick Earn as wstETH, which adds Lido staking on top of the pool fees. Keeping it as ETH earns the pool fees only.",
+  "facts": [
+   "Pick Earn as wstETH",
+   "Lido staking on top of the pool fees"
+  ]
+ },
+ {
+  "q": "Can I always get my money out of Starfish?",
+  "src": "dapp/starfish/docs/how-it-works/index.html",
+  "a": "Yes. Usually you press Withdraw and it goes out in an upcoming block. If you are being ignored, after an hour the wallet lets you send the withdrawal to the contract yourself (you pay the gas and an ETH escrow, and it is public). If a deposit is stuck you can reclaim it from the contract after 7 days.",
+  "facts": [
+   "You can always get your money out",
+   "After an hour the wallet lets you send the withdrawal to the contract yourself",
+   "reclaim it from the contract after 7 days"
+  ]
  }
 ]

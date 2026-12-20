@@ -147,7 +147,7 @@ export function makeLeases(opts = {}) {
     if (error || typeof text !== 'string' || !text.trim()) { m.errors++; log({ ev: 'error', miner: addr, why: String(error || 'empty').slice(0, 80) }); requeue(); return { ok: true, points: 0 }; }   // a proof starting is not misbehaviour
     if (job.kind === 'agent') {
       // an agent turn is a model's whole reply (words and/or tool calls) as JSON; it is not shown to anyone and not vetted like a visitor's answer, but it must have the shape asked for
-      const msg = agentMessage(text);
+      const msg = agentMessage(text, job.tools);
       if (job.canary) {   // a synthetic turn: pass or fail, nothing is paid and nobody is shown anything
         const pass = !!msg && (() => { try { return !!job.check(msg); } catch { return false; } })();
         if (!pass) { m.canaryFail++; strike(ck, 'agent canary'); log({ ev: 'agent-canary', miner: addr, pass: false }); return { ok: true, points: 0 }; }
@@ -245,7 +245,7 @@ export function makeLeases(opts = {}) {
 
 // An agent turn's reply, as a node sends it: JSON text of an assistant message, { content, tool_calls }. Returns the cleaned message or null. Tool calls are kept to
 // what a chat server returns (a name made of letters and underscores, arguments as a JSON string); nothing in it is run here.
-export function agentMessage(text) {
+export function agentMessage(text, offered) {
   let m; try { m = JSON.parse(String(text)); } catch { return null; }
   if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
   const content = typeof m.content === 'string' ? m.content.slice(0, 20000) : '';
@@ -254,6 +254,7 @@ export function agentMessage(text) {
     if (!Array.isArray(m.tool_calls) || m.tool_calls.length > 4) return null;
     for (const c of m.tool_calls) {
       const f = c && c.function; if (!f || typeof f.name !== 'string' || !/^[A-Za-z_]{1,40}$/.test(f.name)) return null;
+      if (Array.isArray(offered) && !offered.some((t) => (t?.function?.name ?? t?.name) === f.name)) return null;   // only a tool the request offered
       const args = typeof f.arguments === 'string' ? f.arguments : (f.arguments && typeof f.arguments === 'object' ? JSON.stringify(f.arguments) : '{}');
       if (args.length > 12000) return null;
       calls.push({ id: typeof c.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(c.id) ? c.id : 'call_' + randomBytes(6).toString('hex'), type: 'function', function: { name: f.name, arguments: args } });
