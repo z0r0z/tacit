@@ -869,7 +869,7 @@ async function step() {
   const early = await depositsGone(built.lists, now + RECLAIM_MARGIN);
   if (someGone(early)) return forget(early, height);
   if (!active.every(Boolean)) log({ legsDropped: [0, 1].filter((i) => !active[i]) });
-  const proofs = await proveBoth({ ziren: PROVER_ZIREN, sp1: PROVER_SP1, input: built.input, publicValues: pv, dir: PROVE_DIR, height, timeoutMs: PROVE_MS, env: PROVER_ENV, active });
+  const proofs = await proveBoth({ ziren: PROVER_ZIREN, sp1: PROVER_SP1, input: built.input, publicValues: pv, dir: PROVE_DIR, height, timeoutMs: PROVE_MS, env: PROVER_ENV, active, log });
   log({ proven: height });
   // (the settlement calls are read now: a later proving at this height writes its own in their place)
   const calls = ZIREN_LAND === 'builtin' && active[0] ? settlement(height, proofs[0], zirenDigest(pv)) : null;

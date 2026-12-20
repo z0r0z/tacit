@@ -9,6 +9,21 @@ SHA-256 of the file before it as its challenge and is checked against that file 
 The queue, the HTTP coordinator, the receipts and the beacon are `ceremony-phase1`'s (copied, not shared: the file-format parts
 differ), with the files named `phase2-<n>`.
 
+## Restarting an interrupted download
+
+Run `contribute` with the same `--workdir <private-directory>` each time. You rejoin the queue and get a new slot.
+If its index, size and SHA-256 still match, the client can reuse up to 75% of the public head. It fetches at least
+a quarter because the coordinator counts only bytes served during this turn. The usual deadlines still apply.
+On a resumed transfer, start uploading before the full-download deadline (default three hours), since the
+coordinator cannot count cached bytes. The client checks the entire SHA-256 before computing and retries from
+scratch once if a resumed file fails that check.
+
+Each format keeps at most one partial in `.tacit-p2-gnark-download` or `.tacit-p2-zkey-download` under that directory.
+The free-space check still requires room for both files in addition to any partial. You can remove these
+directories while the client is stopped. A concurrent client with a busy cache downloads
+privately. The cache never stores queue credentials, randomness or contribution output. Omitting `--workdir`
+keeps downloads temporary.
+
 ## The steps
 
     tacit-bls-p2ceremony init [--gnark] [--commons-sha256 <hex>] <dir> <commons> <circuit.r1cs> "<label>"   Initialize (every core)

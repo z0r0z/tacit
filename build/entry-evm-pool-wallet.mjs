@@ -31,7 +31,7 @@
 //                                     `behind` is null once the balance is whole, still set if that history could not be read
 //   await w.rescan()                → rebuilds the synced state from chain logs alone (no keeper feed)
 //   await w.setArtifacts({ wasm, zkey, vk }) → the proving files, if not given at open
-//   w.terminate()                   → stops the prove worker
+//   w.terminate()                   → stops the built-in prove worker; a `prove` you passed is left alone
 // Each action takes an optional last argument { via: 'self' | 'relay', maxFee, onStep(msg) }. Without `relay`
 // everything is proved here and submitted by `provider`; with it, send and withdraw go through that keeper unless
 // via: 'self', and confirmed history is read from the keeper's /events feed, checked against the pool before it is
@@ -47,6 +47,10 @@
 //              object), or an async function returning them, called the first time an action proves; or nothing,
 //              then w.setArtifacts(...) before proving. Address, balance and sync never need them. Each file is
 //              checked against PIN before use.
+// prove:       async (input) => ({ proof, publicSignals }), as snarkjs.groth16.fullProve answers: the caller's own prover, used
+//              instead of the worker, e.g. in Node, which has no Worker global. Leave out `artifacts` then. The caller checks
+//              its own proving files against PIN and verifies each proof: here only the proof's shape and its public signals
+//              are checked. Run the prover yourself: it sees which notes a spend uses, their amounts and their nullifier keys.
 // relay:       a keeper base, …/evm-pool/keeper.   rpc: URL or URLs to read from instead of the provider.
 // chainId:     1, 8453, 4663 or 4326 (MegaETH: the core pool only, no move to or from it with bridgeOut); another chain
 //              with the suite takes deployBlock (and logChunk, the block range of one log read, 5000 by default).
@@ -60,9 +64,9 @@ import { poseidon3 } from 'poseidon-lite/poseidon3';
 import { poseidon4 } from 'poseidon-lite/poseidon4';
 import { poseidon5 } from 'poseidon-lite/poseidon5';
 import { poseidon7 } from 'poseidon-lite/poseidon7';
-import { makeEvmPoolZk } from '../dapp/evm-pool-zk.js';
+import { makeEvmPoolZk, publicSignals as signalsOf } from '../dapp/evm-pool-zk.js';
 import { evmPoolKeys, makeEvmPoolWallet as makeCore, jsonRpc } from '../dapp/evm-pool-wallet.js';
-import { vkHash } from '../dapp/evm-pool-zk-prover.js';
+import { vkHash, encodeProof } from '../dapp/evm-pool-zk-prover.js';
 import WORKER_SRC from 'evm-pool-worker-source';
 
 export const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9';
@@ -107,9 +111,10 @@ function startProver(art) {
   };
 }
 
-export async function makeEvmPoolWallet({ provider = null, chainId, identityKey, artifacts = null, relay = null, rpc = null, store = null, confirmations = 3, deployBlock = null, logChunk = null, partial = false }) {
+export async function makeEvmPoolWallet({ provider = null, chainId, identityKey, artifacts = null, relay = null, rpc = null, store = null, confirmations = 3, deployBlock = null, logChunk = null, partial = false, prove = null }) {
   if (provider && !provider.request) throw new Error('provider must be an EIP-1193 provider');
   if (!provider && !rpc) throw new Error('give a provider, or rpc for a view-only wallet');
+  if (prove != null && typeof prove !== 'function') throw new Error('prove must be a function');
   const id = Number(chainId);
   const read = rpc ? jsonRpc(rpc) : (method, params = []) => provider.request({ method, params });
   if (Number(BigInt(await read('eth_chainId'))) !== id) throw new Error(`the RPC is not on chain ${id}`);
@@ -128,6 +133,15 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     }
     return (prover = startProver(art));
   };
+  const proveOwn = async (input) => {
+    // Read before the prover has the input: one that rewrote it could otherwise send a deposit to a note of its own.
+    const want = signalsOf(input);
+    const { proof, publicSignals } = (await prove(input)) ?? {};
+    const reads = (f) => { try { return f(); } catch { return false; } };
+    if (!Array.isArray(publicSignals) || !reads(() => encodeProof(proof))) throw new Error('prove must answer { proof, publicSignals } in the format of snarkjs');
+    if (publicSignals.length !== want.length || !reads(() => want.every((x, i) => BigInt(x) === BigInt(publicSignals[i])))) throw new Error('the prover answered for another statement');
+    return { proof, publicSignals: want };
+  };
 
   let from = null;
   const signer = provider && {
@@ -145,7 +159,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
 
   const keys = evmPoolKeys(zk, key);
   const w = makeCore({
-    zk, keys, keeper: relay, store, signer, partial, prove: async (input) => (await getProver()).prove(input),
+    zk, keys, keeper: relay, store, signer, partial, prove: prove ? proveOwn : async (input) => (await getProver()).prove(input),
     chain: { chainId: id, pool: POOL, router: ROUTER, rpc: read, deployBlock: deployBlock ?? CHAINS[id]?.deployBlock ?? 0, logChunk: logChunk ?? CHAINS[id]?.logChunk, confirmations },
   });
   let last = null;

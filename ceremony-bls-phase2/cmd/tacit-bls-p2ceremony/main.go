@@ -316,7 +316,7 @@ func checkMachine() error {
 
 func contribute(args []string) error {
 	fs, o, out := contributorFlags("contribute")
-	work := fs.String("workdir", "", "where to keep the head and the contribution while working (default: a temporary directory)")
+	work := fs.String("workdir", "", "private parent directory for session files and resumable head downloads (default: temporary, no cross-run resume)")
 	skip := fs.Bool("skip-machine-check", false, "start even if this machine looks too small or too slow for a turn (its memory and its cores)")
 	var cf communityFlags
 	cf.register(fs)
@@ -339,6 +339,7 @@ func contribute(args []string) error {
 		return err
 	}
 	o.Workdir = wd
+	o.DownloadDir = *work
 	defer os.RemoveAll(wd)
 	return session(o, func(ctx context.Context, c *ceremony.Client) error {
 		r, hash, err := c.Contribute(ctx)
