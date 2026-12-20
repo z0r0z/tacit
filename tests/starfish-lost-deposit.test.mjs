@@ -312,3 +312,39 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   assert.match(m.html(), /data-v2-reclaim="second"/);
   m.end();
 }
+
+// An older transaction reverted, but the later deposit landed after 72 minutes.
+{
+  const old = { id: 'old', kind: 'deposit', asset: 1, amount: '300000', acceptedAt: Date.now() - 1197 * 60000, status: 'queued', payload: '0xaa', reclaim: {} };
+  const later = { ...old, id: 'later', acceptedAt: Date.now() - 72 * 60000 };
+  let rows = [old, later];
+  const binding = {
+    pending: async ({ onStage }) => {
+      if (rows.length === 1) onStage('landed', { ...later, receipt: { id: later.id, status: 'landed', height: 123 } });
+      return rows;
+    },
+    reviewDeposit: async id => { assert.equal(id, old.id); rows = [{ ...rows[0], reviewed: true }]; },
+  };
+  const m = mount({ getWallet: () => ({ v2Root: new Uint8Array(32) }), getBinding: () => binding });
+  await m.ui.refresh();
+  assert.match(m.html(), /1197 min so far/);
+  rows = [{ ...old, revertedTx: '0x' + 'ab'.repeat(32) }];
+  let scrolls = 0;
+  m.root.querySelector = sel => sel === '#deposit-recovery' ? { scrollIntoView() { scrolls++; } } : null;
+  globalThis.location = { hash: '#deposit-recovery' };
+  try {
+    m.ui.state.readAt = 0; await m.ui.refresh();
+    m.ui.render();
+    assert.equal(scrolls, 1);
+    assert.match(m.html(), /id="deposit-recovery"/);
+  } finally { delete globalThis.location; }
+  assert.doesNotMatch(m.html(), /1197 min|Send it yourself|in the queue and safe/);
+  assert.match(m.html(), /Ethereum transaction reverted/);
+  assert.match(m.html(), /data-v2-review-deposit="old"/);
+  globalThis.confirm = () => true;
+  try { m.press('data-v2-review-deposit', { v2ReviewDeposit: 'old' }); await tick(); }
+  finally { delete globalThis.confirm; }
+  assert.doesNotMatch(m.html(), /data-v2-review-deposit="old"|Ethereum transaction reverted|1197 min/);
+  assert.match(m.html(), /data-v2-reclaim="old"/);
+  m.end();
+}

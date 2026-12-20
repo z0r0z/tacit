@@ -275,6 +275,11 @@ function depositRecovery(row) {
   const label = esc(`${formatValue(row.amount)} ${asset} · ${new Date(row.acceptedAt).toLocaleString()}`);
   const review = row.reviewed ? '' : `<button type="button" class="v2-link" data-v2-review-deposit="${id}">Dismiss warning after checking wallet</button>`;
   const reclaim = row.reclaim ? `<p>Check Ethereum first. If the deposit is still pending on chain, you can usually reclaim it after seven days from the Ethereum deposit. The contract checks eligibility. A transaction costs gas.</p><button type="button" class="v2-link v2-reclaim" data-v2-reclaim="${id}">Reclaim my deposit</button>` : '';
+  if (row.revertedTx) {
+    const hash = String(row.revertedTx);
+    const warning = row.reviewed ? '' : `<p>Ethereum transaction reverted. Check this attempt in your wallet before trying again.</p>${review}`;
+    return `<div class="v2-note">${warning}<details><summary>Deposit recovery · ${label} · ${esc(hash.slice(0, 10))}…${esc(hash.slice(-6))}</summary>${reclaim}</details></div>`;
+  }
   return `<details${row.reviewed ? '' : ' open'}><summary>Deposit recovery · ${label}</summary>${reclaim}${review}</details>`;
 }
 
@@ -293,7 +298,9 @@ function progressPanel(label, progress) {
   } else if (progress.stage === 'accepted') {
     const timing = acceptedTiming(progress);
     title = timing.title;
-    detail = (timing.pastEstimate ? 'Blocks land every 5 to 20 minutes and take the spends in line. Yours is in the queue and safe: you do not need to resend. ' : '') + 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
+    detail = progress.kind === 'deposit'
+      ? 'The node accepted the proof. Check your Ethereum wallet for the transaction status.' + (timing.pastEstimate ? ' While it is pending, you do not need to resend.' : '')
+      : (timing.pastEstimate ? 'Blocks land every 5 to 20 minutes and take the spends in line. Yours is in the queue and safe: you do not need to resend. ' : '') + 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {
@@ -343,6 +350,7 @@ export function confirmV2Spend(i) {
 
 export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
   const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0, depositIndex: '' };
+  let recoveryShown = false;
   let readPromise = null;
   let progressTimer = null;
   let retryTimer = null, retries = 0;
@@ -421,9 +429,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         // (a send that failed took its record away: a read that began before that must not bring its card back)
         ui.pending = pending.value.filter((x) => !ui.dropped.has(String(x.id)) && !ui.landed.has(String(x.id)));
         const current = ui.progress?.id && ui.pending.find((x) => String(x.id) === String(ui.progress.id));
-        const active = x => x && !(unsure(x) && x.reviewed);
+        const active = x => x && !x.revertedTx && !(unsure(x) && x.reviewed);
         const next = active(current) ? current : !ui.busy && ui.pending.find(active);
-        if (current?.reviewed && unsure(current) && !ui.busy && ui.progress.stage === 'uncertain') {
+        if (!ui.busy && (current?.revertedTx || (current?.reviewed && unsure(current) && ui.progress.stage === 'uncertain'))) {
           ui.progress = null;
           ui.status = '';
         }
@@ -515,15 +523,20 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const goLabel = !signed ? 'Connect wallet' : ui.mode === 'send' && rec.kind === 'ethereum' ? 'Withdraw' : action;
     // the progress card says these itself
     const echoed = ui.progress && (ui.status === 'info:' + WAITING || /^error:The node refused this submission/.test(ui.status));
-    const recoveries = ui.pending.filter(unsure);
+    const recoveries = ui.pending.filter(row => row.revertedTx || unsure(row));
     if (ui.progress?.stage === 'uncertain' && !recoveries.some(row => row.id === ui.progress.id)) recoveries.push(ui.progress);
     const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '')
       + (ui.mode === 'deposit' && signed && hasRoot() && coverage() ? `<p class="v2-note" data-coverage>${esc(coverage())}</p>` : '')
-      + recoveries.map(depositRecovery).join('');
+      + (recoveries.length ? `<div id="deposit-recovery">${recoveries.map(depositRecovery).join('')}</div>` : '');
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
     ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small>${change}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
+    // The recovery rows arrive after the page has already handled the URL fragment.
+    if (!recoveryShown && recoveries.length && globalThis.location?.hash === '#deposit-recovery') {
+      ui.root.querySelector?.('#deposit-recovery')?.scrollIntoView?.({ block: 'center' });
+      recoveryShown = true;
+    }
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
@@ -635,6 +648,10 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       const result = kind === 'deposit' ? await w.deposit?.(ui.asset.id, amount, options) : kind === 'send' ? await w.send?.(ui.asset.id, amount, ui.recipient, options) : await w.newBox?.(ui.asset.id);
       if (result == null) throw new Error('This wallet binding does not expose the Starfish action yet.');
       if (!live()) return;
+      if (result.receipt?.status === 'reverted') {
+        ui.readAt = 0;
+        return;
+      }
       if (result.receipt?.status === 'landed') onStage('landed', result.receipt);
       else if (result.receipt?.status === 'refused') {
         ui.progress = { ...(ui.progress || {}), ...(result.pending || {}), payload: result.payload, stage: 'refused', receipt: result.receipt };
