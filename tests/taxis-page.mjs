@@ -105,6 +105,14 @@ await check('the page as it stands: the title, a short top with three nodes, fou
   assert.deepEqual(await p.page.locator('#demo-list > article h3').allInnerTexts(), ['The 75 ETH lock', 'Ethereum balance lock', 'Vending lock', 'Tripwire lock']);
   assert.deepEqual(await p.page.locator('#demo-list > article .route').evaluateAll((r) => r.map((x) => x.textContent.replace(/\s+/g, ' ').trim())), ['Ethereum to Bitcoin', 'Ethereum to Bitcoin', 'Bitcoin to Bitcoin', 'Bitcoin to Bitcoin']);
   assert.deepEqual(await p.page.locator('#demo-list > article .route').evaluateAll((r) => r.map((x) => [...x.querySelectorAll('use')].map((u) => u.getAttribute('href')))), [['#tk-eth', '#tk-btc'], ['#tk-eth', '#tk-btc'], ['#tk-btc'], ['#tk-btc']]);
+  assert.equal(await p.text('#build h2'), 'Build with Taxis');
+  assert.equal(await p.page.locator('#build ol.four > li').count(), 4);
+  assert.equal(inARow(await heroAt(p.page, '#build ol.four > li')), true, 'the four steps of the build section sit in a row on a wide screen');
+  assert.deepEqual(await p.page.locator('#build ul.gates').first().locator('li .gn').allInnerTexts(), ['Balance', 'Payment', 'Spent coin']);
+  assert.equal(await p.page.locator('#build ul.gates li:visible').count(), 6, 'three gates on mainnet and three next');
+  assert.equal(await p.page.locator('#build [data-sources]:visible').count(), 0, 'the sources row stays out of sight until the sources are published');
+  assert.equal(await p.page.locator('#build pre.gate-code').isVisible(), true);
+  for (const href of ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']) assert.equal(await p.page.locator(`#demo-list ${href}`).count(), 1, `${href} is on the page for the build section to point at`);
   for (const id of Object.keys(PROOF)) {
     assert.equal(await p.page.locator(`#demo-${id} .rail > li`).count(), 3, `${id}: three nodes`);
     assert.equal(inARow(await heroAt(p.page, `#demo-${id} .rail > li`)), true, `${id}: the nodes sit in a row on a wide screen`);
@@ -229,12 +237,28 @@ await check('the credits name the paper; the sources link stays hidden until a U
   await p.ctx.close();
 });
 
+await check('the build section: a gate links its demo card, the ceremony link opens the tech and scrolls to the Ceremony card, the decode link opens its lab tab', async () => {
+  const p = await open({});
+  await p.page.click('#build a[href="#demo-vending"]');
+  assert.equal(await p.page.evaluate(() => location.hash), '#demo-vending');
+  await p.page.waitForFunction(() => { const r = document.getElementById('demo-vending').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }, null, { timeout: 8000 });   // the page scrolls smoothly: it takes a moment to arrive
+  assert.equal(await p.page.locator('#deep').evaluate((d) => d.open), false);
+  await p.page.click('#build a[href="#ceremony"]');
+  assert.equal(await p.page.locator('#deep').evaluate((d) => d.open), true, 'the tech opened');
+  await p.page.waitForFunction(() => { const r = document.getElementById('ceremony').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }, null, { timeout: 8000 });
+  await p.page.click('#build a[data-tab-link="decode"]');
+  assert.equal(await p.page.locator('#t-decode').getAttribute('aria-selected'), 'true');
+  assert.equal(await p.page.locator('#tab-decode').isVisible(), true);
+  await shot(p.page, 'build'); clean(p); await p.ctx.close();
+});
+
 await check('dark scheme and phone widths: the nodes stack on a phone, no horizontal scroll with every part open, and the page still draws clean', async () => {
   for (const [width, scheme] of [[1100, 'dark'], [390, 'light'], [320, 'dark']]) {
     const p = await open({ width, scheme });
-    const heroPts = await heroAt(p.page, '.hero .nodes > li'), railPts = await heroAt(p.page, '#demo-eth-75 .rail > li');
-    if (width >= 1000) { assert.equal(inARow(heroPts), true, `${width}px: the top in a row`); assert.equal(inARow(railPts), true, `${width}px: the rail in a row`); }
-    else { assert.equal(inAColumn(heroPts), true, `${width}px: the top stacked`); assert.equal(inAColumn(railPts), true, `${width}px: the rail stacked`); }
+    const heroPts = await heroAt(p.page, '.hero .nodes > li'), railPts = await heroAt(p.page, '#demo-eth-75 .rail > li'), buildPts = await heroAt(p.page, '#build ol.four > li');
+    if (width >= 1000) { assert.equal(inARow(heroPts), true, `${width}px: the top in a row`); assert.equal(inARow(railPts), true, `${width}px: the rail in a row`); assert.equal(inARow(buildPts), true, `${width}px: the build steps in a row`); }
+    else { assert.equal(inAColumn(heroPts), true, `${width}px: the top stacked`); assert.equal(inAColumn(railPts), true, `${width}px: the rail stacked`); assert.equal(inAColumn(buildPts), true, `${width}px: the build steps stacked`); }
+    assert.equal(await p.page.locator('#build').evaluate((e) => [...e.querySelectorAll('li, dd, pre')].every((x) => x.scrollWidth <= x.clientWidth + 1 || getComputedStyle(x).overflowX === 'auto')), true, `${width}px: nothing in the build section spills out of its box`);
     assert.ok(await noScroll(p.page), `${width}px ${scheme}: horizontal scroll on the page`);
     await p.page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; }));
     assert.ok(await noScroll(p.page), `${width}px ${scheme}: horizontal scroll with every part open`);

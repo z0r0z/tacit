@@ -42,7 +42,7 @@ test('the page: its title, the order of its parts, the credit to the paper, and 
   const d = doc();
   assert.equal(d.title, 'tacit taxis');
   assert.equal(d.querySelector('meta[property="og:title"]')?.content, 'tacit taxis');
-  const ids = ['demos', 'deep', 'tech', 'lab'], parts = ids.map((id) => d.getElementById(id));
+  const ids = ['demos', 'build', 'deep', 'tech', 'lab'], parts = ids.map((id) => d.getElementById(id));
   ids.forEach((id, i) => assert.ok(parts[i], `#${id} is on the page`));
   for (let i = 1; i < parts.length; i++) assert.ok(parts[i - 1].compareDocumentPosition(parts[i]) & 4, `#${ids[i - 1]} comes before #${ids[i]}`);
   assert.ok(d.querySelector('.hero')?.compareDocumentPosition(parts[0]) & 4, 'the hero comes first');
@@ -417,6 +417,42 @@ test('sources: nothing that names them shows until SOURCES_URL is set to an http
   assert.ok(els.every((e) => !e.hidden)); assert.ok([...d.querySelectorAll('[data-sources-link]')].every((a) => a.getAttribute('href') === 'https://example.org/sources'));
 });
 
+test('build with Taxis: four steps, the gates that ran on mainnet each linking its demo, the entry point of a real gate, what a builder needs and what is next', () => {
+  const d = doc(), b = d.getElementById('build'), deep = d.getElementById('deep');
+  assert.ok(b, 'the section is on the page'); assert.equal(b.getAttribute('aria-labelledby'), 'bd-h'); assert.equal(txt(d.getElementById('bd-h')), 'Build with Taxis');
+  assert.ok(d.getElementById('demos').compareDocumentPosition(b) & 4, 'it follows the demos'); assert.ok(b.compareDocumentPosition(deep) & 4, 'and comes before the tech');
+  assert.equal(deep.contains(b), false, 'it is not folded away');
+  assert.deepEqual([...d.querySelectorAll('.hero a[href="#build"]')].map((a) => txt(a)), ['Build your own'], 'the top points at it');
+  const steps = b.querySelector('ol.four');
+  assert.deepEqual([...steps.querySelectorAll('.lbl')].map(txt), ['Write a gate', 'Name a statement', 'Lock the sats', 'Open with a proof']);
+  assert.deepEqual([...steps.querySelectorAll('use')].map((u) => u.getAttribute('href')), ['#i-code', '#tk-eth', '#tk-btc', '#tk-btc', '#i-lock', '#tk-btc', '#i-unlock']);
+  // the gates that ran on mainnet: one row each, and between them a link to every demo card, by the id the data file gives it
+  const [onMainnet, next] = b.querySelectorAll('ul.gates');
+  assert.deepEqual([...onMainnet.querySelectorAll('.gn')].map(txt), ['Balance', 'Payment', 'Spent coin']);
+  const linked = [...onMainnet.querySelectorAll('.pf a')].map((a) => a.getAttribute('href'));
+  assert.deepEqual(linked, ['#demo-eth-75', '#demo-eth-canary', '#demo-vending', '#demo-tripwire']);
+  for (const x of DATA.demos) assert.ok(linked.includes(`#demo-${x.id}`), `${x.id} is reachable from its gate`);
+  for (const h of linked) assert.ok(DATA.demos.some((x) => `#demo-${x.id}` === h), `${h} names a demo in the data file`);
+  assert.deepEqual([...next.querySelectorAll('.gn')].map(txt), ['Storage gate', 'txBTC', 'Tacit V2']);
+  assert.deepEqual([...next.querySelectorAll('.pf')].map(txt), ['Next', 'In development', 'Deployment pending']);
+  // the entry point shown is the whole `main` of a gate: read the input, run the checks, commit exactly the statement
+  const code = b.querySelector('pre.gate-code').textContent;
+  assert.equal(code.split('\n').length, 5); assert.match(code, /^pub fn main\(\) \{\n[\s\S]*\n\}$/);
+  assert.match(code, /io::read_vec\(\)/); assert.match(code, /io::commit_slice\(&s\)/);
+  // what a builder needs: five rows, each outside link opens in a new tab, and the sources row waits for SOURCES_URL
+  const needs = b.querySelector('dl.needs');
+  assert.deepEqual([...needs.querySelectorAll('dt')].filter((e) => !e.hidden).map(txt), ['Prover', 'Ethereum', 'Lock', 'Keys', 'Bitcoin']);
+  assert.ok([...needs.querySelectorAll('[data-sources]')].length === 2 && [...needs.querySelectorAll('[data-sources]')].every((e) => e.hidden), 'the sources row stays hidden');
+  assert.deepEqual([...needs.querySelectorAll('a[href^="https://"]')].map((a) => a.href), ['https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/tree/0.12.1', 'https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean',
+    'https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki'], 'the places a builder is sent to, in order');
+  for (const a of b.querySelectorAll('a[href^="https://"]')) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener/); }
+  // the ceremony link lands on the Ceremony card inside the tech, which opens for it; the decode link selects its lab tab
+  assert.ok(needs.querySelector('a[href="#ceremony"]')); assert.ok(deep.contains(d.getElementById('ceremony')));
+  assert.equal(ui.mountDeep(d, { hash: () => '' }).open('#ceremony'), true); assert.equal(deep.open, true);
+  assert.equal(b.querySelector('a[data-tab-link="decode"]')?.getAttribute('href'), '#lab');
+  assert.ok(txt(b).length < 1800, `the section stays short (${txt(b).length} characters)`);
+});
+
 // ---- the data file ---------------------------------------------------------------------------------------------------------------------------------------------
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -571,8 +607,8 @@ test('content security policy: scripts, fonts, images and styles from the site o
   for (const h of dir['connect-src']) assert.ok(h === "'self'" || ROUTE_HOSTS.includes(h), `connect-src names ${h}`);
 });
 
-test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the pool address and the site', () => {
-  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
+test('the page loads nothing from a third party and links out only to the paper, the Lean repository, the ceremony, the zkVM, the light client, the Taproot BIP, the pool address and the site', () => {
+  const OK = ['https://eprint.iacr.org/2026/2971', 'https://github.com/psivesely/praxis-lean', 'https://github.com/z0r0z/tacit/', 'https://github.com/succinctlabs/sp1', 'https://github.com/a16z/helios/', 'https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki', 'https://tacit-p1-ceremony.onrender.com/', 'https://tacit-p2-wrap.onrender.com/', `https://etherscan.io/address/${POOL}`, 'https://tacit.finance/', ...ROUTE_HOSTS];
   for (const m of OWN.matchAll(/https?:\/\/[^\s"'<>)&;]+/g)) assert.ok(OK.some((p) => m[0].startsWith(p)), `an address the page does not expect: ${m[0]}`);
   const d = new JSDOM(OWN).window.document;
   for (const e of d.querySelectorAll('[src]')) assert.match(e.getAttribute('src'), /^\/(?!\/)/, `${e.tagName} src is the site's own`);
