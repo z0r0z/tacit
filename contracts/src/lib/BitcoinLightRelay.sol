@@ -567,8 +567,11 @@ contract BitcoinLightRelay is BitcoinLightRelayBase {
 
     /// Seals the proof-of-work check on the pool-critical path: `advanceTip` (which sets `blockTarget` /
     /// `knownBitcoinRoot`, the pool's mint authority) calls `_verifyPow`, so a non-virtual override here means
-    /// no `is BitcoinLightRelay` subclass can skip PoW. `verifyBlock` (base, virtual) is used only by the
-    /// out-of-scope mixer, never by the pool.
+    /// no `is BitcoinLightRelay` subclass can skip PoW. `verifyBlock` is NOT sealed: the base declares it `virtual`,
+    /// and it is called by contracts that trust the relay's answer (the mixer, and Praxis's `PraxisLocks.claim`
+    /// through `relay.verifyBlock`). A relay address is therefore only trustworthy if its verified source is
+    /// exactly `BitcoinLightRelay` (not a subclass that overrides `verifyBlock`); the deployed relay cannot change
+    /// after the fact, so this is checked once, at the address a consumer is deployed against.
     function _verifyPow(bytes32 bh, uint256 target) internal view override {
         super._verifyPow(bh, target);
     }

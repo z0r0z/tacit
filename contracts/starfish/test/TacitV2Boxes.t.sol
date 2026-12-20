@@ -13,9 +13,9 @@ import {TacitBlocksV2Base} from "./TacitBlocksV2.t.sol";
 abstract contract BoxSigning is Test {
     bytes32 internal constant DOMAIN_TYPEHASH = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 internal constant COMPLETE_TYPEHASH = keccak256(
-        "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil)"
+        "Complete(bytes32 asset,uint256 shares,uint256 amount,bytes32 body,address refund,uint256 tip,address tipTo,uint64 validUntil,uint256 epoch)"
     );
-    bytes32 internal constant RECLAIM_TYPEHASH = keccak256("Reclaim(bytes32 asset,address token,address to,uint64 validUntil)");
+    bytes32 internal constant RECLAIM_TYPEHASH = keccak256("Reclaim(bytes32 asset,address token,address to,uint64 validUntil,uint256 epoch)");
 
     /// A completion, and the owner whose box it is for (the signer, not part of the message).
     struct Completion {
@@ -43,12 +43,12 @@ abstract contract BoxSigning is Test {
         return keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("TacitV2Boxes"), keccak256("1"), chainId, boxes));
     }
 
-    function _completeHash(Completion memory c) internal pure returns (bytes32) {
-        return keccak256(abi.encode(COMPLETE_TYPEHASH, c.asset, c.shares, c.amount, c.body, c.refund, c.tip, c.tipTo, c.validUntil));
+    function _completeHash(Completion memory c, uint256 epoch) internal pure returns (bytes32) {
+        return keccak256(abi.encode(COMPLETE_TYPEHASH, c.asset, c.shares, c.amount, c.body, c.refund, c.tip, c.tipTo, c.validUntil, epoch));
     }
 
-    function _reclaimHash(Reclaim memory r) internal pure returns (bytes32) {
-        return keccak256(abi.encode(RECLAIM_TYPEHASH, r.asset, r.token, r.to, r.validUntil));
+    function _reclaimHash(Reclaim memory r, uint256 epoch) internal pure returns (bytes32) {
+        return keccak256(abi.encode(RECLAIM_TYPEHASH, r.asset, r.token, r.to, r.validUntil, epoch));
     }
 
     function _typed(bytes32 domain, bytes32 structHash) internal pure returns (bytes32) {
@@ -56,11 +56,11 @@ abstract contract BoxSigning is Test {
     }
 
     function _completeDigest(address boxes, Completion memory c) internal view returns (bytes32) {
-        return _typed(_domain(boxes, block.chainid), _completeHash(c));
+        return _typed(_domain(boxes, block.chainid), _completeHash(c, TacitV2Boxes(payable(boxes)).epoch(c.owner, c.asset)));
     }
 
     function _reclaimDigest(address boxes, Reclaim memory r) internal view returns (bytes32) {
-        return _typed(_domain(boxes, block.chainid), _reclaimHash(r));
+        return _typed(_domain(boxes, block.chainid), _reclaimHash(r, TacitV2Boxes(payable(boxes)).epoch(r.owner, r.asset)));
     }
 
     function _sig(uint256 pk, bytes32 digest) internal pure returns (bytes memory) {
@@ -155,8 +155,7 @@ contract TacitV2BoxesTest is BoxSigning {
         set[0] = address(new AcceptingVerifier());
         chain = new TacitBlocksV2(
             set, gov, bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(tac), address(dai), address(wst),
-            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0
-        );
+            bytes32(uint256(0xe0)), [NONE, NONE, NONE, NONE], bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 0);
         live = new MockLiveChain(address(tac));
         boxes = new TacitV2Boxes(chain, ILiveTacitChain(address(live)));
         v1 = new EthPayout();
@@ -207,11 +206,11 @@ contract TacitV2BoxesTest is BoxSigning {
     function test_theDigestsAreEip712s() public view {
         Completion memory c = _c(DAI, 4e9, 1e18, carol);
         assertEq(
-            boxes.completeDigest(c.asset, c.shares, c.amount, c.body, c.refund, c.tip, c.tipTo, c.validUntil),
+            boxes.completeDigest(c.owner, c.asset, c.shares, c.amount, c.body, c.refund, c.tip, c.tipTo, c.validUntil),
             _completeDigest(address(boxes), c)
         );
         Reclaim memory r = _r(ETH, address(dai), carol);
-        assertEq(boxes.reclaimDigest(r.asset, r.token, r.to, r.validUntil), _reclaimDigest(address(boxes), r));
+        assertEq(boxes.reclaimDigest(r.owner, r.asset, r.token, r.to, r.validUntil), _reclaimDigest(address(boxes), r));
         assertEq(boxes.DOMAIN_SEPARATOR(), _domain(address(boxes), block.chainid));
         assertEq(boxes.COMPLETE_TYPEHASH(), COMPLETE_TYPEHASH);
         assertEq(boxes.RECLAIM_TYPEHASH(), RECLAIM_TYPEHASH);
@@ -324,15 +323,16 @@ contract TacitV2BoxesTest is BoxSigning {
         assertEq(_pendingRefund(c), refund, "completed from what the box held");
         assertEq(tac.balanceOf(keeper), 2e18);
         assertEq(live.owed(box), 7e18, "the credit stays owed to the box");
-        // a reclaim while the live chain still cannot pay moves what the box holds (nothing here) and keeps the credit owed
+        // a reclaim while the live chain still cannot pay finds nothing in the box: it is refused, and the credit stays owed
         address to = makeAddr("reclaimed to");
         uint64 until = uint64(block.timestamp + 1 days);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerPk, boxes.reclaimDigest(TAC, address(tac), to, until));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerPk, boxes.reclaimDigest(owner, TAC, address(tac), to, until));
+        vm.expectRevert(TacitV2Boxes.Empty.selector);
         boxes.reclaim(TAC, owner, address(tac), to, until, abi.encodePacked(r, s, v));
         assertEq(live.owed(box), 7e18);
         // once it pays, the next reclaim collects the credit
         live.setBroke(false);
-        (v, r, s) = vm.sign(ownerPk, boxes.reclaimDigest(TAC, address(tac), to, until + 1));
+        (v, r, s) = vm.sign(ownerPk, boxes.reclaimDigest(owner, TAC, address(tac), to, until + 1));
         boxes.reclaim(TAC, owner, address(tac), to, until + 1, abi.encodePacked(r, s, v));
         assertEq(live.owed(box), 0);
         assertEq(tac.balanceOf(to), 7e18);
@@ -459,7 +459,7 @@ contract TacitV2BoxesTest is BoxSigning {
             vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
             _send(boxes, f, sig);
         }
-        bytes memory otherChain = _sig(ownerPk, _typed(_domain(address(boxes), 1), _completeHash(c)));
+        bytes memory otherChain = _sig(ownerPk, _typed(_domain(address(boxes), 1), _completeHash(c, boxes.epoch(c.owner, c.asset))));
         vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
         _send(boxes, c, otherChain);
         TacitV2Boxes elsewhere = new TacitV2Boxes(chain, ILiveTacitChain(address(live)));
@@ -489,22 +489,144 @@ contract TacitV2BoxesTest is BoxSigning {
         Completion memory c = _c(DAI, 4e9, 0, address(0));
         c.validUntil = uint64(T0 + 30 days);
         bytes memory sig = _signed(boxes, ownerPk, c);
+        bytes32 first = _completeDigest(address(boxes), c);
         _send(boxes, c, sig);
+        assertTrue(boxes.used(owner, first));
         vm.warp(T0 + 7 days);
         chain.reclaim(DAI, c.shares, c.amount, c.body, refund);
         assertEq(_pendingRefund(c), address(0), "no longer pending");
-        vm.expectRevert(TacitV2Boxes.Used.selector);
+        vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
         _send(boxes, c, sig);
+        bytes memory again = _signed(boxes, ownerPk, c);
+        vm.expectRevert(TacitV2Boxes.Used.selector);
+        _send(boxes, c, again);
         Reclaim memory r = Reclaim(DAI, owner, address(dai), carol, uint64(T0 + 8 days));
         bytes memory rsig = _signed(boxes, ownerPk, r);
+        first = _reclaimDigest(address(boxes), r);
         _send(boxes, r, rsig);
+        assertTrue(boxes.used(owner, first));
         assertEq(dai.balanceOf(carol), 4e9 * UNIT);
         dai.mint(box, 1e18);
-        vm.expectRevert(TacitV2Boxes.Used.selector);
+        vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
         _send(boxes, r, rsig);
         r.validUntil += 1;
         _send(boxes, r, _signed(boxes, ownerPk, r));
         assertEq(dai.balanceOf(carol), 4e9 * UNIT + 1e18);
+    }
+
+    /// Two signatures for one deposit (another tip, tip address or time) complete it once: after the first, the other is refused,
+    /// with the box funded again and the deposit no longer pending, and pays no second tip. Another body is another deposit.
+    function test_aSupersededCompletionDoesNotRunAfterItsDeposit() public {
+        address box = boxes.boxOf(DAI, owner);
+        dai.mint(box, 3 * 4e9 * UNIT);
+        Completion memory a = _c(DAI, 4e9, 1e18, address(0));
+        a.validUntil = uint64(T0 + 30 days);
+        Completion memory b = _c(DAI, 4e9, 1e18, address(0));
+        b.validUntil = a.validUntil;
+        b.tip = 2e18;
+        bytes memory sigA = _signed(boxes, ownerPk, a);
+        bytes memory sigB = _signed(boxes, ownerPk, b);
+        vm.prank(keeper);
+        _send(boxes, b, sigB);
+        assertEq(dai.balanceOf(keeper), 2e18);
+        assertTrue(boxes.used(owner, boxes.depositId(a.asset, a.body)));
+        vm.warp(T0 + 7 days);
+        chain.reclaim(DAI, b.shares, b.amount, b.body, refund);
+        assertEq(_pendingRefund(a), address(0), "no longer pending");
+        uint256 held = dai.balanceOf(box);
+        // the signature given before the first completion is of an earlier epoch
+        vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
+        vm.prank(keeper);
+        _send(boxes, a, sigA);
+        // and one given now, for the same spend, is refused by the spend's mark
+        sigA = _signed(boxes, ownerPk, a);
+        vm.expectRevert(TacitV2Boxes.Used.selector);
+        vm.prank(keeper);
+        _send(boxes, a, sigA);
+        a.tipTo = carol;
+        a.validUntil += 1;
+        bytes memory sigC = _signed(boxes, ownerPk, a);
+        vm.expectRevert(TacitV2Boxes.Used.selector);
+        _send(boxes, a, sigC);
+        assertFalse(boxes.used(owner, _completeDigest(address(boxes), a)), "a refused call takes no signature");
+        assertEq(dai.balanceOf(box), held, "nothing moved");
+        assertEq(dai.balanceOf(keeper), 2e18, "no second tip");
+        a.body = bytes32(uint256(0xf2e5));
+        _send(boxes, a, _signed(boxes, ownerPk, a));
+        assertEq(_pendingRefund(a), refund);
+    }
+
+    /// A reclaim that was sent while the box was empty is public and was not taken. Once anything has left the box it is dead, so it
+    /// cannot take the box's next payment.
+    function test_aStaleReclaimDoesNotTakeTheNextPayment() public {
+        address box = boxes.boxOf(ETH, owner);
+        Reclaim memory r1 = _r(ETH, address(0), carol);
+        Reclaim memory r2 = _r(ETH, address(0), carol);
+        r2.validUntil += 1;
+        bytes memory sig1 = _signed(boxes, ownerPk, r1);
+        bytes memory sig2 = _signed(boxes, ownerPk, r2);
+        v1.pay{value: 0.3 ether}(box);
+        _send(boxes, r2, sig2);
+        assertEq(boxes.epoch(owner, ETH), 1);
+        vm.expectRevert();
+        _send(boxes, r1, sig1);
+        v1.pay{value: 0.7 ether}(box);
+        vm.expectRevert(TacitV2Boxes.WrongSigner.selector);
+        vm.prank(keeper);
+        _send(boxes, r1, sig1);
+        assertEq(box.balance, 0.7 ether, "the new payment stays");
+        _send(boxes, r1, _signed(boxes, ownerPk, r1));
+        assertEq(box.balance, 0, "signed again, it goes");
+    }
+
+    /// A completion signed for a spend with one refund address does not run after the same spend completed with another.
+    function test_aCompletionWithAnotherRefundIsTheSameSpend() public {
+        address box = boxes.boxOf(DAI, owner);
+        dai.mint(box, 2 * 4e9 * UNIT + 4e18);
+        Completion memory a = _c(DAI, 4e9, 1e18, address(0));
+        Completion memory b = _c(DAI, 4e9, 1e18, address(0));
+        b.refund = carol;
+        _send(boxes, b, _signed(boxes, ownerPk, b));
+        uint256 held = dai.balanceOf(box);
+        bytes memory sigA = _signed(boxes, ownerPk, a);
+        vm.expectRevert(TacitV2Boxes.Used.selector);
+        vm.prank(keeper);
+        _send(boxes, a, sigA);
+        assertEq(dai.balanceOf(box), held, "nothing moved");
+    }
+
+    /// The deposit is marked for its owner alone: another owner completes the same terms from its own box.
+    function test_aCompletedDepositIsMarkedForItsOwnerAlone() public {
+        Completion memory c = _c(DAI, 4e9, 0, address(0));
+        dai.mint(boxes.boxOf(DAI, owner), 4e9 * UNIT);
+        _send(boxes, c, _signed(boxes, ownerPk, c));
+        bytes32 id = boxes.depositId(c.asset, c.body);
+        assertTrue(boxes.used(owner, id));
+        assertFalse(boxes.used(vm.addr(otherPk), id));
+    }
+
+    /// A reclaim that would move nothing is refused and takes no signature: once the box is paid, the same signature sweeps it. ETH
+    /// and a token alike, before the box exists and after.
+    function test_anEmptyReclaimTakesNoSignature() public {
+        address box = boxes.boxOf(ETH, owner);
+        Reclaim memory r = _r(ETH, address(0), carol);
+        bytes memory sig = _signed(boxes, ownerPk, r);
+        vm.expectRevert(TacitV2Boxes.Empty.selector);
+        vm.prank(keeper);
+        _send(boxes, r, sig);
+        assertFalse(boxes.used(owner, _reclaimDigest(address(boxes), r)));
+        assertEq(box.code.length, 0);
+        v1.pay{value: 0.3 ether}(box);
+        _send(boxes, r, sig);
+        assertEq(carol.balance, 0.3 ether);
+        Reclaim memory t = _r(ETH, address(dai), carol);
+        bytes memory tsig = _signed(boxes, ownerPk, t);
+        vm.expectRevert(TacitV2Boxes.Empty.selector);
+        _send(boxes, t, tsig);
+        assertFalse(boxes.used(owner, _reclaimDigest(address(boxes), t)));
+        dai.mint(box, 5e18);
+        _send(boxes, t, tsig);
+        assertEq(dai.balanceOf(carol), 5e18);
     }
 
     /// An owner withdraws a signature it gave and has not been sent (a reclaim that would sweep the box whenever it is sent): only
@@ -587,7 +709,7 @@ contract TacitV2BoxesTest is BoxSigning {
         _send(boxes, r, rsig);
         vm.warp(T0 + 1 days);
         _send(boxes, c, sig);
-        _send(boxes, r, rsig);
+        _send(boxes, r, _signed(boxes, ownerPk, r)); // the completion ended the first signature; the time is the same
         assertEq(carol.balance, 0.3 ether);
         assertEq(_pendingRefund(c), refund);
     }
@@ -711,7 +833,8 @@ contract TacitV2BoxesTest is BoxSigning {
     function test_onlyTheBoxesContractReleasesABox() public {
         address box = boxes.boxOf(ETH, owner);
         v1.pay{value: 1 ether}(box);
-        Reclaim memory r = _r(ETH, address(dai), carol); // a reclaim of a token it does not hold creates it
+        dai.mint(box, 1);
+        Reclaim memory r = _r(ETH, address(dai), carol); // a reclaim of another token creates it
         _send(boxes, r, _signed(boxes, ownerPk, r));
         assertGt(box.code.length, 0);
         vm.prank(owner);
@@ -737,7 +860,7 @@ contract TacitV2BoxesTest is BoxSigning {
         assertEq(bytes4(bad.reverted()), TacitV2Boxes.Reentered.selector);
         assertEq(bad.balanceOf(carol), 5e18);
         assertEq(box.balance, 1 ether, "the inner reclaim moved nothing");
-        _send(boxes, inner, innerSig);
+        _send(boxes, inner, _signed(boxes, ownerPk, inner));
         assertEq(keeper.balance, 1 ether);
     }
 }
@@ -835,12 +958,12 @@ contract TacitV2BoxesVectorsTest is Test {
     address constant OUT_TO = address(bytes20(hex"b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"));
     uint256 constant TIP = 100_000_000_000_000;
     uint64 constant VALID_UNTIL = 1_900_000_000;
-    bytes32 constant COMPLETE_DIGEST = 0xd112618492fc4b12409cdffa5e2405f30de2d25634339a33c51064d899aea9b1;
+    bytes32 constant COMPLETE_DIGEST = 0x91cbe9c827480ec45c0a53b5f38dfc4050282e077d4fad761915eb3d813fd8cb;
     bytes constant COMPLETE_SIG =
-        hex"bf7a540d7c885d592ff107124cbe430b308708a0a382c5e8aaf89feef9f4460051a986e46ef941fcf2033d666e396abaf7b62f4ed08eeaa4bfa44d3a6cc70d4c1c";
-    bytes32 constant RECLAIM_DIGEST = 0xf60c129019b5dba85d93affa6bc1386fa1765f227ab52c608c3e8be4f6e6accf;
+        hex"c5158b284873a5813ff5456d553f9db49502c7416b5e2cbada42c6466f46e53129bbdf486d74774ffbbee6fad8b6f09e13244f4d6d633df10a6b3e080ee759df1c";
+    bytes32 constant RECLAIM_DIGEST = 0x6af98d8699cd2b86ccd0b0d6c685c1b302d3abdbdb90f08b88dd9dea1a64bd6a;
     bytes constant RECLAIM_SIG =
-        hex"9cbefc0f2d9a779fb4cd35c6d1f1f834534b5b879248ddc700f4374e2f9f97122a477d3e2e1ed7fdf1986c9c009cc5b428e50b2241bde92211389f5b8988465d1b";
+        hex"2fbca84ff5730b14cf2098d08b9c43c5b0a2c2e21761073679445f172aae5f726a6779e22ec5ee7e1660cc6bbeddbfef0890a1661d51badb697288221bef0e1c1c";
 
     function _signer(bytes32 digest, bytes memory sig) internal pure returns (address) {
         (bytes32 r, bytes32 s) = abi.decode(sig, (bytes32, bytes32));
@@ -855,8 +978,7 @@ contract TacitV2BoxesVectorsTest is Test {
         TacitBlocksV2 chain = new TacitBlocksV2(
             set, address(0x60F), bytes32(uint256(0x5bd)), new NoTurns(), 600, 10 minutes, address(new PermitToken("TAC", "TAC")),
             address(new MockDai()), address(new MockWstEth()), bytes32(uint256(0xe0)), [type(uint256).max, type(uint256).max, type(uint256).max, type(uint256).max],
-            bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0
-        );
+            bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 0);
         deployCodeTo("TacitV2Boxes.sol:TacitV2Boxes", abi.encode(chain, address(0)), AT);
         TacitV2Boxes boxes = TacitV2Boxes(payable(AT));
         assertEq(boxes.DOMAIN_SEPARATOR(), DOMAIN, "the domain");
@@ -865,8 +987,7 @@ contract TacitV2BoxesVectorsTest is Test {
         assertEq(vm.computeCreate2Address(salt, STAND_IN_CODE_HASH, AT), BOX, "the box, by the wallet's rule");
         assertEq(boxes.boxOf(ETH, OWNER), vm.computeCreate2Address(salt, boxes.BOX_CODE_HASH(), AT), "the box, by the contract");
         // the digests, and the signatures name the owner
-        assertEq(boxes.completeDigest(ETH, 1_000, 1_000, BODY, REFUND, TIP, TIP_TO, VALID_UNTIL), COMPLETE_DIGEST, "the completion");
-        assertEq(boxes.reclaimDigest(ETH, address(0), OUT_TO, VALID_UNTIL), RECLAIM_DIGEST, "the reclaim");
+        assertEq(boxes.completeDigest(OWNER, ETH, 1_000, 1_000, BODY, REFUND, TIP, TIP_TO, VALID_UNTIL), COMPLETE_DIGEST, "the completion");
         assertEq(_signer(COMPLETE_DIGEST, COMPLETE_SIG), OWNER);
         assertEq(_signer(RECLAIM_DIGEST, RECLAIM_SIG), OWNER);
         // and the contract takes them
@@ -876,6 +997,7 @@ contract TacitV2BoxesVectorsTest is Test {
         (address r,,) = chain.pending(chain.depositKey(ETH, 1_000, 1_000, BODY, REFUND));
         assertEq(r, REFUND, "the deposit, pending");
         assertEq(TIP_TO.balance, TIP, "the tip");
+        assertEq(boxes.reclaimDigest(OWNER, ETH, address(0), OUT_TO, VALID_UNTIL), RECLAIM_DIGEST, "the reclaim, after the completion");
         boxes.reclaim(ETH, OWNER, address(0), OUT_TO, VALID_UNTIL, RECLAIM_SIG);
         assertEq(OUT_TO.balance, 5, "the rest, reclaimed");
         assertEq(box.balance, 0);

@@ -14,6 +14,7 @@
 //
 //   node tests/bridged-bound-send.test.mjs
 
+import './_no-route.mjs';   // these stand in for the public explorers: a page that names no API gateway (see _no-route.mjs)
 const store = new Map();
 const el = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : el()), apply: () => el(), set: () => true });
 globalThis.window = globalThis;

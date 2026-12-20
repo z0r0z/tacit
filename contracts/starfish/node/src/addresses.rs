@@ -3,7 +3,7 @@
 //!
 //! A lookup needs no trust in the node: the asker takes an address only if its hash is the short form's (the wallet's
 //! `shortAddressMatches`). So the book checks only what can be checked without the wallet's keys: an address's length, version and
-//! checksum. An address is SHA-256("tacit-v2-address-id" ‖ its 1,254 bytes) by hash, as the wallet's `Address::fingerprint`.
+//! checksum (an alpha address's: another deployment's checksum names its deployment, and the wallet that pays it checks it). An address is SHA-256("tacit-v2-address-id" ‖ its 1,254 bytes) by hash, as the wallet's `Address::fingerprint`.
 //!
 //! A registration is what `registerKeysOnBehalf(registrant, scheme, signature, hash)` takes, signed by the tacit1 key's Ethereum
 //! address (the registrant), with the whole address after the call's arguments as extra calldata, which the registry ignores. So the
@@ -17,7 +17,9 @@ use std::io::{BufRead, Write};
 
 /// version ‖ owner key ‖ scan key ‖ encapsulation key ‖ checksum, as the wallet's `ADDRESS_LEN`.
 pub const ADDRESS_LEN: usize = 1 + 32 + 33 + 1184 + 4;
+/// An alpha address, and an address of any other deployment (the wallet's `DEPLOYMENT_ADDRESS_VERSION`).
 const ADDRESS_VERSION: u8 = 1;
+const DEPLOYMENT_ADDRESS_VERSION: u8 = 2;
 const ADDRESS_DOMAIN: &[u8] = b"tacit-v2-address";
 const FINGERPRINT_DOMAIN: &[u8] = b"tacit-v2-address-id";
 pub const PREFIX: &str = "tacit2:";
@@ -50,11 +52,11 @@ pub fn fingerprint(bytes: &[u8]) -> Result<[u8; 32], &'static str> {
     if bytes.len() != ADDRESS_LEN {
         return Err("an address is 1,254 bytes");
     }
-    if bytes[0] != ADDRESS_VERSION {
+    if bytes[0] != ADDRESS_VERSION && bytes[0] != DEPLOYMENT_ADDRESS_VERSION {
         return Err("an address version this node does not read");
     }
     let (body, sum) = bytes.split_at(ADDRESS_LEN - 4);
-    if sha(&[ADDRESS_DOMAIN, body])[..4] != *sum {
+    if bytes[0] == ADDRESS_VERSION && sha(&[ADDRESS_DOMAIN, body])[..4] != *sum {
         return Err("the address's checksum does not match");
     }
     Ok(sha(&[FINGERPRINT_DOMAIN, bytes]))

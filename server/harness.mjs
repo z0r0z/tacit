@@ -14,9 +14,10 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
-import { makeGuard, isMicro, snapshot, replay } from './guard.mjs';
+import { makeGuard, isMicro, snapshot, replayConditional } from './guard.mjs';
 import { makeDiskGuard } from './disk-guard.mjs';
 import { ipBucket } from '../worker/src/ip-bucket.js';
+import { workerOf } from '../worker/src/prover-board.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_TOML = path.join(__dirname, '..', 'worker', 'wrangler.toml');
@@ -168,6 +169,19 @@ function carriesBoxToken(nodeReq, env) {
     .some((t) => typeof t === 'string' && t.length >= 16 && Buffer.byteLength(t) === a.length && crypto.timingSafeEqual(a, Buffer.from(t)));
 }
 
+// The secrets a caller can show as `Authorization: Bearer ...`: the boxes and the operator, the Discord bot, the executor of passed proposals, the two watchers.
+// (The prover workers' own tokens are a list in PROVER_WORKER_TOKENS.) Each of them is 16 characters or more where the worker takes it.
+const BEARER_SECRETS = ['CONFIDENTIAL_BOX_TOKEN', 'DEBUG_TOKEN', 'DISCORD_BOT_SECRET', 'GOV_EXEC_TOKEN', 'MOD_WATCH_SECRET', 'NUDGER_SECRET'];
+// Does this request carry one of them? A header alone is not enough: anyone can write `Authorization: x`. What the disk guard lets through is the caller that proves it is ours.
+export function carriesCredential(nodeReq, env) {
+  const m = String(nodeReq.headers.authorization || '').match(/^Bearer (.+)$/);
+  if (!m) return false;
+  const a = Buffer.from(m[1]);
+  const secret = (k) => env?.[k] ?? process.env[k];
+  const same = (t) => typeof t === 'string' && t.length >= 16 && Buffer.byteLength(t) === a.length && crypto.timingSafeEqual(a, Buffer.from(t));
+  return BEARER_SECRETS.some((k) => same(secret(k))) || !!workerOf(nodeReq.headers.authorization, secret('PROVER_WORKER_TOKENS'));
+}
+
 export function maxRequestBytes(env, nodeReq) {
   const full = sizeEnv(env, 'MAX_REQUEST_BYTES', DEFAULT_MAX_REQUEST_BYTES);
   if (!nodeReq || UPLOAD_PATH.test(nodeReq.url || '') || carriesBoxToken(nodeReq, env)) return full;
@@ -317,7 +331,7 @@ const memTraceBytes = (() => {
 const CORS_HEAD = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Expose-Headers': 'Retry-After' };
 
 // `v2`: the v2 node's proxy (server/v2-node.mjs), which answers every request under /v2/.
-export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null, v2 = null }) {
+export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null, kvStats = null, v2 = null, v2Beta = null, move = null }) {
   // `srv` is named so the handler can read `srv.memGuard`, which the caller attaches
   // after construction — the guard needs the shutdown routine, which needs
   // the server, so one of the two has to be wired up late.
@@ -354,8 +368,8 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
         return;
       }
       // a poll the service can do without while it is behind: told to come back later, ahead of any work
-      // an anonymous write that would grow a database near its disk is turned away, before any work (a request with an Authorization header is not anonymous)
-      const full = disk.check(nodeReq.method, nodeReq.url, { authed: !!nodeReq.headers.authorization });
+      // an anonymous write that would grow a database near its disk is turned away, before any work (a request that carries one of our secrets is not anonymous; the secrets are only compared once the disk is nearly full)
+      const full = disk.check(nodeReq.method, nodeReq.url, { authed: disk.state !== 'ok' && carriesCredential(nodeReq, env) });
       if (full) {
         nodeReq.resume();
         nodeRes.writeHead(full.status, { ...CORS_HEAD, 'Content-Type': 'application/json', 'Retry-After': String(full.retryAfter), 'Cache-Control': 'no-store' });
@@ -369,7 +383,9 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
         nodeRes.end(JSON.stringify({ error: 'busy: try again later', retryAfter: adm.retryAfter }));
         return;
       }
+      if (v2Beta && /^\/v2-beta\//.test(nodeReq.url)) { await v2Beta(nodeReq, nodeRes); return; }
       if (v2 && /^\/v2\//.test(nodeReq.url)) { await v2(nodeReq, nodeRes); return; }
+      if (move && /^\/starfish-move\//.test(nodeReq.url)) { await move(nodeReq, nodeRes); return; }
       // Reject an oversize body on its declared length, before a byte of it is
       // read — the streaming cap in `toWebRequest` is the backstop for a body
       // that arrives chunked or under-declares itself.
@@ -390,9 +406,10 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const before = memTraceBytes ? process.memoryUsage().heapUsed : 0;
       let resp;
       try {
-        resp = isMicro(nodeReq.method, nodeReq.url)
-          ? replay(await guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))))
-          : await workerModule.fetch(req, env, ctxFactory.makeCtx());
+        const serve = () => isMicro(nodeReq.method, nodeReq.url)
+          ? guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))).then((s) => replayConditional(s, nodeReq.headers['if-none-match']))
+          : workerModule.fetch(req, env, ctxFactory.makeCtx());
+        resp = await (kvStats ? kvStats.run(`${nodeReq.method} ${kvStats.shapeOfPath(nodeReq.url)}`, serve) : serve());
       } catch (e) {
         if (!overBody()) throw e;
         resp = null; // the streaming cap tripped mid-read; answered as 413 below
@@ -439,7 +456,7 @@ export const CRON_INTERVAL_MS = 5 * 60 * 1000;
 export const nextTickDelay = (now = Date.now(), interval = CRON_INTERVAL_MS) =>
   interval - (now % interval);
 
-export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = CRON_INTERVAL_MS }) {
+export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = CRON_INTERVAL_MS, kvStats = null }) {
   let timer = null;
   let running = false;
   let stopped = false;
@@ -455,7 +472,7 @@ export function startCron({ workerModule, env, driver, ctxFactory, intervalMs = 
     running = true;
     const ctx = ctxFactory.makeCtx();
     try {
-      await workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx);
+      await (kvStats ? kvStats.run('cron', () => workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx)) : workerModule.scheduled({ scheduledTime: Date.now(), cron: '*/5 * * * *' }, env, ctx));
       let drainTimer;
       const timedOut = await Promise.race([
         ctx._drain().then(() => false),

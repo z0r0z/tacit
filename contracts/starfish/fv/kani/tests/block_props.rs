@@ -98,6 +98,12 @@ fn spec(prev: &State, s: &Spend, d: &SpendData) -> Option<Fx> {
     }
     let [pin, pout] = d.amounts;
     let ok_in = (s.dep == 0 && pin == 0) || (s.dep > 0 && pin > 0 && pin as u128 * ss >= s.dep as u128 * pp);
+    // the pool takes in what the shares are worth at the rate before the block, rounded up (not what was paid: the rest is the
+    // depositor's again, credited by the landing contract); a cost past u64 refuses the spend
+    let cost = if s.dep > 0 { (s.dep as u128 * pp).div_ceil(ss) } else { 0 };
+    if cost > u64::MAX as u128 {
+        return None;
+    }
     let to_ok = match d.dest {
         Dest::None => None,
         Dest::Address(t) | Dest::Move { to: t, .. } => Some(t != [0u8; 20]),
@@ -107,7 +113,7 @@ fn spec(prev: &State, s: &Spend, d: &SpendData) -> Option<Fx> {
     if !ok_in || !ok_out || s.exit.checked_add(s.fee).is_none() {
         return None;
     }
-    Some(Fx { a, paid_in: pin as u128, paid_out: pout as u128, sh_in: s.dep as u128, sh_out: s.exit as u128 + s.fee as u128, tip })
+    Some(Fx { a, paid_in: cost, paid_out: pout as u128, sh_in: s.dep as u128, sh_out: s.exit as u128 + s.fee as u128, tip })
 }
 
 // ──────────────────── random spends ────────────────────
@@ -428,9 +434,8 @@ fn run_chain(seed: u64, blocks: usize, max_own: usize, max_queued: usize, capped
     Ok(())
 }
 
+// 256 random chains, or PROPTEST_CASES of them (proptest's own default reads that variable)
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
-
     #[test]
     fn b_blocks_match_the_specification(seed in any::<u64>(), blocks in 1usize..=6, own in 0usize..=8, queued in 0usize..=4, capped in any::<bool>()) {
         run_chain(seed, blocks, own, queued, capped, &mut Stats::default())?;

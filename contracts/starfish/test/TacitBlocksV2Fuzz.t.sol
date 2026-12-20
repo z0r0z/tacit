@@ -51,7 +51,7 @@ abstract contract V2Fixture is Test {
         address[] memory set = new address[](2);
         set[0] = address(v0);
         set[1] = address(v1);
-        return new TacitBlocksV2(set, gov, SPEND_VK, turns, WINDOW, FORCE_DELAY, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0);
+        return new TacitBlocksV2(set, gov, SPEND_VK, turns, WINDOW, FORCE_DELAY, address(tac), address(dai), address(wst), EMPTY_ROOT, caps, bytes32(0), ITacitV2Hasher(address(new TacitV2Hasher())), 0, 0);
     }
 
     function _token(bytes32 asset) internal view returns (TokenV2) {
@@ -252,12 +252,14 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         b.pool[0] = p0 + cost;
         b.shares[0] = s0 + shares;
         uint256 before = _balance(asset, address(chain));
+        uint256 aliceBefore = _balance(asset, alice);
         _land(b);
         assertEq(chain.inChain(asset), p0 + cost, "the pool takes in only the cost");
-        assertEq(chain.owed(asset, alice), (paid - cost) * UNIT, "the rest is the refund address's");
-        assertEq(chain.totalOwed(asset), (paid - cost) * UNIT);
+        assertEq(_balance(asset, alice) - aliceBefore, (paid - cost) * UNIT, "the rest is sent to the refund address as the block lands");
+        assertEq(chain.owed(asset, alice), 0);
+        assertEq(chain.totalOwed(asset), 0);
         assertEq(chain.pendingIn(asset), 0);
-        assertEq(_balance(asset, address(chain)), before, "the balance did not move: the credit is owed, not paid");
+        assertEq(before - _balance(asset, address(chain)), (paid - cost) * UNIT, "and leaves the chain");
         // a block that took the deposit in for the whole of what was paid does not match the pool its words state
         _depositAs(bob, asset, shares, paid, _body("again"), alice);
         Blk memory c = _still(T0);
@@ -540,14 +542,18 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bytes32 asset = bytes32(bound(assetN, 1, 4));
         assumeNotPrecompile(to);
         assumeNotForgeAddress(to);
-        vm.assume(to != address(0) && to.code.length == 0 && to != address(chain));
+        vm.assume(to != address(0) && to.code.length == 0 && to != address(chain) && to != chain.SWITCHED_TAC());
         _setPool(asset, 1e12, 1e12, T0);
         out = bound(out, 1, 1e12);
         second = bound(second, 0, 1e12 - out);
         Blk memory b = _still(T0);
         b.exits = second > 0 ? bytes.concat(_exit(asset, out, to), _exit(asset, second, to)) : _exit(asset, out, to);
         b.pool[uint256(asset) - 1] = 1e12 - out - second;
+        // a receiver that refuses the payout as the block lands is credited, and pulls it with `withdraw`
+        if (asset == ETH) vm.etch(to, hex"fe");
+        else _token(asset).setRefuses(to, true);
         _land(b);
+        if (asset != ETH) _token(asset).setRefuses(to, false);
         assertEq(chain.owed(asset, to), (out + second) * UNIT);
         assertEq(chain.totalOwed(asset), (out + second) * UNIT);
         uint256 before = _balance(asset, to);
@@ -563,6 +569,29 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             vm.expectRevert(abi.encodeWithSelector(TacitBlocksV2.BadAddress.selector, 0));
             chain.withdraw(asset, ends[k]);
         }
+    }
+
+    /// An exit is paid to its receiver as the block lands, in every asset, once, and nothing is credited: the pool, the chain's
+    /// holdings and the receiver's balance move by exactly what the block paid.
+    function testFuzz_exitsArePaidAsTheBlockLands(uint256 assetN, uint256 out, uint256 second, address to) public {
+        bytes32 asset = bytes32(bound(assetN, 1, 4));
+        assumeNotPrecompile(to);
+        assumeNotForgeAddress(to);
+        vm.assume(to != address(0) && to.code.length == 0 && to != address(chain) && to != address(tac) && to != address(dai) && to != address(wst) && to != chain.SWITCHED_TAC());
+        _setPool(asset, 1e12, 1e12, T0);
+        out = bound(out, 1, 1e12);
+        second = bound(second, 0, 1e12 - out);
+        Blk memory b = _still(T0);
+        b.exits = second > 0 ? bytes.concat(_exit(asset, out, to), _exit(asset, second, to)) : _exit(asset, out, to);
+        b.pool[uint256(asset) - 1] = 1e12 - out - second;
+        uint256 before = _balance(asset, to);
+        uint256 held = _balance(asset, address(chain));
+        _land(b);
+        assertEq(_balance(asset, to) - before, (out + second) * UNIT, "paid as it landed");
+        assertEq(held - _balance(asset, address(chain)), (out + second) * UNIT);
+        assertEq(chain.owed(asset, to), 0);
+        assertEq(chain.totalOwed(asset), 0);
+        assertEq(chain.inChain(asset), 1e12 - out - second);
     }
 
     /// An exit to a dead end (the landing contract itself or a token it holds) is credited and can never be withdrawn: the units
@@ -785,7 +814,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         bool badHash = wrongHash != bytes32(0) && wrongHash != w[11] && uint256(wrongHash) % 2 == 0;
         if (badHash) w[11] = wrongHash;
         if (done > n || badHash) vm.expectRevert(TacitBlocksV2.BadQueue.selector);
-        else if (done < n && judged >= chain.queuedAt(done) + FORCE_DELAY && done < 16) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
+        else if (done < n && judged >= chain.queuedAt(done) + FORCE_DELAY && done < chain.MAX_FORCED()) vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
         chain.land(abi.encode(w), _proofs(), _lists(b));
         // a block can never go back through the queue
         if (!(done > n || badHash) && done > 0 && chain.queueDone() == done) {
@@ -833,7 +862,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
                 t += c.midGap % 10 days;
                 vm.warp(t);
                 uint256 r = bound(c.midReach, 0, m);
-                if (r < m && t >= posted[r] + FORCE_DELAY && r < 16) r = m;
+                if (r < m && t >= posted[r] + FORCE_DELAY && r < chain.MAX_FORCED()) r = m;
                 Blk memory mb = _still(t);
                 (mb.upTo, mb.reach) = (true, r);
                 _land(mb);
@@ -856,7 +885,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
             && (skip > done - qd || time < landed + 7 days || time < posted[qd] + FORCE_DELAY + 7 days || time < posted[qd + skip - 1] + FORCE_DELAY);
         uint256 judged = lag > 10 minutes ? clock - 10 minutes : time;
         bool backlog = clock < landed + WINDOW && qd < n && clock >= posted[qd] + FORCE_DELAY + WINDOW;
-        bool overdue = !badSkip && ((done < n && judged >= posted[done] + FORCE_DELAY && done - qd - skip < 16) || (backlog && done == qd));
+        bool overdue = !badSkip && ((done < n && judged >= posted[done] + FORCE_DELAY && done - qd - skip < chain.MAX_FORCED()) || (backlog && done == qd));
         Blk memory b = _still(time);
         (b.upTo, b.reach) = (true, done);
         bytes32[18] memory w = _words(b);
@@ -997,18 +1026,18 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
 
     /// With entries overdue, a block that takes MAX_FORCED of them may leave the rest; one that takes fewer may not.
     function test_maxForcedAtItsEdge() public {
-        for (uint256 k; k < 17; ++k) {
+        for (uint256 k; k <= chain.MAX_FORCED(); ++k) {
             chain.force(abi.encodePacked(bytes32(0), ETH, uint8(0), abi.encode(k)));
         }
         vm.warp(T0 + FORCE_DELAY);
         Blk memory b = _still(T0 + FORCE_DELAY);
-        (b.upTo, b.reach) = (true, 15);
-        bytes memory fifteen = abi.encode(_words(b));
+        (b.upTo, b.reach) = (true, chain.MAX_FORCED() - 1);
+        bytes memory fewer = abi.encode(_words(b));
         vm.expectRevert(TacitBlocksV2.QueueOverdue.selector);
-        chain.land(fifteen, _proofs(), _lists(b));
-        b.reach = 16;
+        chain.land(fewer, _proofs(), _lists(b));
+        b.reach = chain.MAX_FORCED();
         _land(b);
-        assertEq(chain.queueDone(), 16);
+        assertEq(chain.queueDone(), chain.MAX_FORCED());
         assertTrue(chain.backlogged() == false, "the one left was posted FORCE_DELAY ago, not FORCE_DELAY + WINDOW");
     }
 
@@ -1181,7 +1210,9 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         Blk memory b = _still(T0);
         b.exits = _exit(TAC, 5e7, carol);
         b.pool[1] = 3e8 - 5e7;
+        tac.setRefuses(carol, true); // refused as the block lands: credited
         _land(b);
+        tac.setRefuses(carol, false);
         tac.mint(address(chain), 7); // sent outside a deposit
         vm.prank(gov);
         chain.switchTac();
@@ -1211,13 +1242,13 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
 
     /// `key`'s signature of a completion into the deposit (asset, amount, amount, body, refund) with `tip` to `tipTo`.
     function _completeSig(TacitV2Boxes boxes, uint256 key, bytes32 asset, uint256 amount, bytes32 body, address refund, uint256 tip, address tipTo, uint64 until) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, boxes.completeDigest(asset, amount, amount, body, refund, tip, tipTo, until));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, boxes.completeDigest(vm.addr(key), asset, amount, amount, body, refund, tip, tipTo, until));
         return abi.encodePacked(r, s, v);
     }
 
     /// `key`'s signature of a reclaim of all of `token` to `to`.
     function _reclaimSig(TacitV2Boxes boxes, uint256 key, bytes32 asset, address token, address to, uint64 until) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, boxes.reclaimDigest(asset, token, to, until));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, boxes.reclaimDigest(vm.addr(key), asset, token, to, until));
         return abi.encodePacked(r, s, v);
     }
 
@@ -1255,6 +1286,7 @@ contract TacitBlocksV2FuzzTest is V2Fixture {
         uint256 before = _balance(asset, carol);
         address token = asset == ETH ? address(0) : address(_token(asset));
         bytes memory back = _reclaimSig(boxes, BOX_KEY, asset, token, carol, uint64(T0 + later));
+        if (left == 0) vm.expectRevert(TacitV2Boxes.Empty.selector);
         boxes.reclaim(asset, owner, token, carol, uint64(T0 + later), back);
         assertEq(_balance(asset, carol) - before, left, "the whole balance goes where the owner says");
         assertEq(_balance(asset, box), 0);

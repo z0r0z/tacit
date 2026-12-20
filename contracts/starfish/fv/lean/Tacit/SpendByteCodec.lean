@@ -5,7 +5,7 @@ import Tacit.ByteCodec
 
 This explicit wire schema follows Proof/OpenedValuesRepr/FriProof field order,
 Postcard sequence lengths and option tags, and fixed Monty31/extension/hash
-widths. Full fixed-width payload bytes are retained. The old abstract
+widths. Full fixed-width payload bytes are retained. The abstract
 CodecAccounting length/uniqueness laws are derived for this wire model.
 Connecting Rust Serde's actual decoded Proof to this schema remains a source
 semantic obligation, not an assumption that bytes already equal their encoding.
@@ -154,7 +154,7 @@ def canonical (p : WireProof) : Bytes := encode p.atoms
 theorem canonical_size (p : WireProof) : (canonical p).length = encodedLen p.metadata := by
   exact (payload_length p.fits).trans (spend_layout_length p.metadata)
 
-/-- The previous abstract accounting interface is instantiated. Its two hard
+/-- The abstract accounting interface is instantiated. Its two hard
 laws come from the concrete unsigned parser and full payload composition;
 no uniqueness or padding law is supplied as a parameter. -/
 def codec : CodecAccounting WireProof Bytes where

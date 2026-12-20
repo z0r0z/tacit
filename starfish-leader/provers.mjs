@@ -45,21 +45,35 @@ export function proverEnv(env) {
   return out;
 }
 
+class CommandTimeout extends Error {}
+class CommandCancelled extends Error {}
+
 /// Runs `command` with `sh -c` in a process group of its own, its output to this process's; rejects when it exits other than 0 or runs past
 /// `timeoutMs` (the whole group is then killed). `signal` stops it: the group is killed, and it rejects once the command has exited.
 export function runCommand(command, { timeoutMs = 3600e3, env = process.env, signal = null } = {}) {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error('stopped before it began'));
+    if (signal?.aborted) return reject(new CommandCancelled('stopped before it began'));
     const p = spawn('sh', ['-c', command], { stdio: ['ignore', 'inherit', 'inherit'], env, detached: true });
     running.add(p.pid);
     const kill = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } } };
     let stopped = false;
     const stop = () => { stopped = true; kill(); };
     signal?.addEventListener('abort', stop, { once: true });
-    const t = setTimeout(() => { kill(); reject(new Error(`took over ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
+    const t = setTimeout(() => {
+      kill();
+      const reason = stopped ? CommandCancelled : CommandTimeout;
+      reject(new reason(`took over ${Math.round(timeoutMs / 1000)} s`));
+    }, timeoutMs);
     const end = () => { clearTimeout(t); running.delete(p.pid); signal?.removeEventListener('abort', stop); };
     p.on('error', (e) => { end(); reject(e); });
-    p.on('exit', (c, sig) => { end(); if (c === 0 && !stopped) resolve(); else reject(new Error(stopped ? 'stopped, the other leg having failed' : `exited ${c ?? sig}`)); });
+    p.on('exit', (c, sig) => {
+      end();
+      // A peer can request a stop after this command exited but before its exit event arrived.
+      if (c === 0) return resolve();
+      const cancelled = stopped && sig === 'SIGKILL';
+      const error = cancelled ? new CommandCancelled('stopped, the other leg having failed') : new Error(`exited ${c ?? sig}`);
+      reject(Object.assign(error, { code: c }));
+    });
   });
 }
 
@@ -79,7 +93,7 @@ export async function proveLeg(template, { leg, inputFile, publicValues, timeout
 /// `active` names the legs still in the verifier set ([hash leg, SP1 leg], from the contract's `disabled` mask): a dropped leg's prover is
 /// not started and its proof is '0x' (`land` skips a dropped verifier), so a retired service being offline neither costs the healthy leg
 /// its proof nor stops the block. At least one leg must be active.
-export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, timeoutMs, env, active = [true, true] }) {
+export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, timeoutMs, env, active = [true, true], log }) {
   if (!active[0] && !active[1]) throw new Error('no verifier is left to prove for');
   const inputFile = join(dir, `${height}.in`);
   // (what an earlier attempt at this height wrote is not this block's)
@@ -88,8 +102,28 @@ export async function proveBoth({ ziren, sp1, input, publicValues, dir, height, 
   const stop = new AbortController();
   const o = { inputFile, publicValues, timeoutMs, env, signal: stop.signal };
   let first = null;
-  const legs = [active[0] ? proveLeg(ziren, { ...o, leg: 'ziren' }) : Promise.resolve('0x'), active[1] ? proveLeg(sp1, { ...o, leg: 'sp1' }) : Promise.resolve('0x')].map((p) => p.catch((e) => { first ??= e; stop.abort(); throw e; }));
-  const done = await Promise.allSettled(legs);
+  const proverLegs = { ziren: null, sp1: null };
+  async function run(leg, template, enabled) {
+    if (!enabled || template === 'stub') {
+      proverLegs[leg] = { outcome: enabled ? 'stub' : 'disabled', ms: 0 };
+      return '0x';
+    }
+    const start = performance.now();
+    let outcome = 'success';
+    try {
+      return await proveLeg(template, { ...o, leg });
+    } catch (e) {
+      outcome = e instanceof CommandCancelled ? 'cancelled' : e instanceof CommandTimeout ? 'timeout' : 'failed';
+      first ??= e;
+      stop.abort();
+      throw e;
+    } finally {
+      proverLegs[leg] = { outcome, ms: Math.round(performance.now() - start) };
+    }
+  }
+  const done = await Promise.allSettled([run('ziren', ziren, active[0]), run('sp1', sp1, active[1])]);
+  // Keep retries at the same height distinct. Never include command output, errors or proof data.
+  try { log?.({ height, proverLegs }); } catch { /* reporting must not change the proof result */ }
   if (first) throw first;
   return done.map((r) => r.value);
 }

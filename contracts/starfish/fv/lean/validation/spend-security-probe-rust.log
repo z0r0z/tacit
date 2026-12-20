@@ -1,0 +1,158 @@
+ Downloading crates ...
+  Downloaded serde_json v1.0.156
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling autocfg v1.5.1
+   Compiling serde v1.0.229
+   Compiling rand_core v0.10.1
+   Compiling getrandom v0.4.3
+   Compiling paste v1.0.15
+   Compiling num-traits v0.2.19
+   Compiling chacha20 v0.10.2
+   Compiling either v1.19.0
+   Compiling thiserror v2.0.21
+   Compiling pin-project-lite v0.2.19
+   Compiling tracing-core v0.1.36
+   Compiling p3-maybe-rayon v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling itertools v0.15.0
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling spin v0.12.3
+   Compiling version_check v0.9.5
+   Compiling crunchy v0.2.4
+   Compiling generic-array v0.14.7
+   Compiling rand v0.10.4
+   Compiling allocator-api2 v0.2.22
+   Compiling num-integer v0.1.47
+   Compiling tiny-keccak v2.0.2
+   Compiling typenum v1.20.1
+   Compiling foldhash v0.2.0
+   Compiling num-bigint v0.5.1
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.2
+   Compiling libm v0.2.16
+   Compiling cpufeatures v0.2.17
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.156
+   Compiling memchr v2.8.4
+   Compiling itoa v1.0.19
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling digest v0.10.7
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling sha2 v0.10.9
+   Compiling tacit-block-v2 v0.1.0 (./contracts/starfish/block)
+   Compiling cobs v0.3.0
+   Compiling tracing-attributes v0.1.31
+   Compiling tracing v0.1.44
+   Compiling p3-util v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling postcard v1.2.0
+   Compiling p3-field v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-matrix v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-symmetric v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-keccak v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-challenger v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-dft v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-mds v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-commit v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon2 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon1 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-merkle-tree v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-monty-31 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-security v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon2-air v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-koala-bear v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-fri v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-uni-stark v0.8.0 (./contracts/starfish/vendor/p3-uni-stark)
+   Compiling tacit-spend-v2 v0.1.0 (<tmp>/tacit-spend-security-y_znm2l0/spend)
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:24
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:54
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                      ^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:64
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:78
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                              ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:52:93
+   |
+52 | use p3_poseidon2_air::{generate_trace_rows_for_perm, num_cols, Poseidon2Air, Poseidon2Cols, RoundConstants};
+   |                                                                                             ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Air`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:67:14
+   |
+67 | type P2Air = Poseidon2Air<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |              ^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::Poseidon2Cols`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:68:18
+   |
+68 | type P2Cols<T> = Poseidon2Cols<T, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                  ^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:69:17
+   |
+69 | type P2Consts = RoundConstants<F, 16, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>;
+   |                 ^^^^^^^^^^^^^^
+
+warning: use of deprecated struct `p3_poseidon2_air::RoundConstants`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:92:22
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                      ^^^^^^^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::num_cols`: p3-poseidon2-air is planned for removal in a future release.
+   --> src/lib.rs:251:24
+    |
+251 | const P2_COLS: usize = num_cols::<16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>();
+    |                        ^^^^^^^^
+
+warning: use of deprecated function `p3_poseidon2_air::generate_trace_rows_for_perm`: p3-poseidon2-air is planned for removal in a future release.
+   --> src/lib.rs:506:5
+    |
+506 |     generate_trace_rows_for_perm::<F, GenericPoseidon2LinearLayersKoalaBear, 16, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PAR...
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::RoundConstants::<F, WIDTH, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+  --> src/lib.rs:92:38
+   |
+92 |     C.get_or_init(|| RoundConstants::new(KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL, KOALABEAR_POSEIDON2_RC_16_INTERNAL, KOALABEAR_P...
+   |                                      ^^^
+
+warning: use of deprecated associated function `p3_poseidon2_air::Poseidon2Air::<F, LinearLayers, WIDTH, SBOX_DEGREE, SBOX_REGISTERS, HALF_FULL_ROUNDS, PARTIAL_ROUNDS>::new`: p3-poseidon2-air is planned for removal in a future release.
+   --> src/lib.rs:289:31
+    |
+289 |         SpendAir { p2: P2Air::new(round_constants().clone()) }
+    |                               ^^^
+
+warning: `tacit-spend-v2` (lib) generated 13 warnings
+    Finished `release` profile [optimized] target(s) in 47.10s
+     Running `./contracts/starfish/spend/target/release/examples/spend_security`

@@ -27,10 +27,8 @@
 //   # load the metadata object verbatim from a file instead of building it from flags:
 //     --in path/to/metadata.json
 //
-// Pinning (`--pin`): prefers local kubo (`ipfs add --cid-version=1`, deterministic raw codec);
-// falls back to Pinata pinFileToIPFS when PINATA_JWT is set (the result is verified to equal the
-// raw cid, and rejected if Pinata returned a non-raw CID). Without either, it prints the exact
-// command to pin the written file.
+// Pinning (`--pin`): uses local kubo (`ipfs add --cid-version=1`, deterministic raw codec).
+// Without kubo, it prints the exact command to pin the written file.
 
 import { createHash } from 'node:crypto';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
@@ -95,17 +93,6 @@ function tryKubo(fileArgs) {
   catch { return null; }
 }
 
-async function pinPinata(bytes, jwt) {
-  const fd = new FormData();
-  fd.append('file', new Blob([bytes]), 'metadata.json');
-  fd.append('pinataOptions', JSON.stringify({ cidVersion: 1 }));
-  const res = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
-    method: 'POST', headers: { Authorization: `Bearer ${jwt}` }, body: fd,
-  });
-  if (!res.ok) throw new Error(`Pinata ${res.status}: ${await res.text()}`);
-  return (await res.json()).IpfsHash;
-}
-
 async function main() {
   const args = parseArgs(process.argv);
   const symbol = args.symbol != null ? String(args.symbol) : null;
@@ -151,21 +138,12 @@ async function main() {
 
   // 5. pin (optional)
   if (args.pin) {
-    const jwt = process.env.PINATA_JWT;
     const localAdd = tryKubo(['add', '-Q', '--cid-version=1', file]); // pins to local node, deterministic raw codec
     if (localAdd) {
       if (localAdd !== ours32) throw new Error(`kubo pin returned ${localAdd}, expected ${ours32}`);
       console.log('  pinned (kubo):', localAdd);
-    } else if (jwt) {
-      const got = await pinPinata(bytes, jwt);
-      if (got !== ours32) {
-        console.error(`  ✗ Pinata returned ${got} (not the raw cid ${ours32}). The etched (raw) cid will`);
-        console.error(`    NOT resolve via this pin — pin the raw bytes with: ipfs add --cid-version=1 ${file}`);
-        process.exit(1);
-      }
-      console.log('  pinned (pinata):', got);
     } else {
-      console.log(`  (no kubo and no PINATA_JWT) pin the written bytes with: ipfs add --cid-version=1 ${file}`);
+      console.log(`  (no kubo) pin the written bytes with: ipfs add --cid-version=1 ${file}`);
     }
   }
 }

@@ -96,6 +96,8 @@ async function fresh(path = '/swap/', viewport = { width: 1100, height: 1000 }, 
   });
   await page.route(/^https:\/\/mempool\.space\/api\/tx\/[0-9a-f]{64}$/, (route) => route.fulfill({ status: MEMPOOL_STATUS ? 200 : 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(MEMPOOL_STATUS ? { status: MEMPOOL_STATUS } : { error: 'not found' }) }));
   await page.route(/\/trade\/btc\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: STUB }));
+  // the explorer read goes through the private route when the page names a gateway for it (dapp/esplora-route.js); this page has no forwarder to reach, so it names none and reads the explorer as it did
+  await page.route(/\/private-route\.js/, async (route) => { const r = await route.fetch(); route.fulfill({ response: r, body: (await r.text()).replace(/(api: \{ url: 'https:\/\/api\.tacit\.finance', id: 'a', gateway: ')[0-9a-f]+'/, "$1'") }); });
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#sw');
   return { page, errs, csp };
@@ -204,6 +206,7 @@ console.log('the bridged note');
 }
 {
   const { page } = await fresh('/swap/#bitcoin');
+  await page.waitForFunction(() => window.__stub);
   await page.evaluate(() => { window.__stub.sats = 1000; });
   await laneReady(page);
   await page.click('#b-go');
@@ -491,6 +494,7 @@ console.log('the other direction, and sats');
 }
 {
   const { page } = await fresh('/swap/#bitcoin');
+  await page.waitForFunction(() => window.__stub);
   await page.evaluate(() => { window.__stub.sats = 1000; });
   await laneReady(page);
   await page.click('#b-go');

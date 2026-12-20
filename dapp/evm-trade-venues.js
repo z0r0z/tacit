@@ -146,9 +146,10 @@ function encRoutable(pools) {
   return '0x' + SEL.routable + word(32) + word(pools.length) + pools.map(addrWord).join('');
 }
 function decRoutableAll(raw, n) {
-  if (!raw) return true;
+  // Fail closed: an unreadable or short answer is not permission (a flaky RPC only costs this one route).
+  if (!raw) return false;
   const h = strip0x(raw);
-  if (h.length < 128 + n * 64) return true;
+  if (h.length < 128 + n * 64) return false;
   for (let i = 0; i < n; i++) if (decWord(h, 2 + i) === 0n) return false;
   return true;
 }
@@ -198,6 +199,8 @@ async function quotePrecision({ ethCall, dir, amountIn, account, block, trust = 
   const [bestRaw, ...early] = await batch(ethCall, [{ to: PRECISION_LENS, data: encQuoteBest({ c0, c1, sender: account, tokenIn, amountIn }) }, ...guess], block);
   const best = decQuoteBest(bestRaw);
   if (!best) return null;
+  // Only the one TAC/ETH band this dapp pins is routed.
+  if (String(best.pool).toLowerCase() !== PRECISION_POOL.toLowerCase()) return null;
   if (trust && trust.pool === best.pool) return { venue: VENUES.PRECISION, amountIn, amountOut: best.amountOut, feeBps: trust.feeBps, pool: best.pool, tokenIn, tokenOut };
   const [feeRaw, routableRaw] = guess.length && String(best.pool).toLowerCase() === String(hint).toLowerCase() ? early : await batch(ethCall, poolCalls(best.pool), block);
   if (!decRoutableAll(routableRaw, 1)) return null;

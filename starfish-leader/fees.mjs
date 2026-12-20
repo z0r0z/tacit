@@ -14,6 +14,7 @@
 // A block that pays for itself is always built; one that does not draws on a daily budget of the leader's own money (blockPays, subsidyLedger:
 // SUBSIDY_BUDGET_WEI), and nothing is built below MIN_BALANCE_WEI or while the leader is paused (docs/V2-LAUNCH-SETTINGS.md).
 //   FEE_SPEND_GAS (60000)  FEE_BATCH (16)  FEE_MARGIN_BPS (2000)
+//   FEE_GAS_WINDOW_BLOCKS (0)  quote at the median base fee of this many recent blocks (300: about an hour); 0: at the latest block's
 //   FEE_BLOCK_GAS  what a block costs to land: with a landing step (ZIREN_LAND) the streaming settlement's and `land`'s gas (19,951,281 and
 //                  403,218 measured; default 20400000; with ZIREN_PROOF=zk the zero-knowledge shrink's settlement, estimated at 32,000,000 before
 //                  its verifier is measured, and `land`: default 32500000), else `land`'s alone (default 14500000)
@@ -52,6 +53,13 @@ function bps(env, k) {
   const v = BigInt(env[k] || 0);
   if (v < 0n || v > 10_000n) throw new Error(`${k} is 0 to 10000 basis points: ${env[k]}`);
   return v;
+}
+
+/// The base fee a quote is made at, from an `eth_feeHistory` answer: the median of its blocks' base fees, so a short spike or dip does not move what
+/// wallets are asked to tip. `live` when the answer holds none.
+export function medianBaseFee(history, live) {
+  const fees = (history?.baseFeePerGas || []).map(BigInt).filter((f) => f > 0n).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return fees.length ? fees[fees.length >> 1] : BigInt(live);
 }
 
 /// What POST /fee takes at a base fee and the tip the leader offers (wei): { feeTo, tips, floors, weights }, numbers as strings.

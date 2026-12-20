@@ -20,7 +20,7 @@ import { makeTokenBucket, clientKey } from './token-bucket.js';
 import { MAX_REQUEST } from '../../../dapp/sealed-request.js';
 import { relayOrigin } from './safe-https.js';
 
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' };
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', 'Access-Control-Expose-Headers': 'Date' };
 const MAX_ANSWER = 9 << 20;
 
 function readBody(req, max) {

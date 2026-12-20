@@ -1,4 +1,4 @@
-// How many accounts have a backup on the PQ recovery registry (ERC-8810, /pq/), counted from the registry's own events on the four chains it is on.
+// How many accounts have a backup on the PQ recovery registry (ERC-8543, /pq/), counted from the registry's own events on the four chains it is on.
 // The registry keeps no counter, but its first write for an account is final and emits one `Registered`, so the events are the count: an account is
 // counted once however many chains it is on. Each chain is read forward from where the last read stopped (the registry's first block to start with), a
 // few blocks behind the head so a reorg cannot take back a count, and the totals are kept in KV, so a read costs little and the first one catches up.
