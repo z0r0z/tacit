@@ -15,8 +15,8 @@ import (
 )
 
 // A long file is fetched in segments over several connections at once: one connection is what a long, lossy route throttles,
-// several are not throttled together. The segments that arrived are listed in a side file, so a dropped transfer, a restart
-// or a new run goes on with the rest. The whole file is still checked against the coordinator's SHA-256 by the caller.
+// several are not throttled together. The segments that arrived are listed in a side file, so a dropped transfer can resume.
+// Across CLI launches this requires the same explicit --workdir and identical head. The whole file is still checked against the coordinator's SHA-256 by the caller.
 var (
 	dlParallelMin int64 = 256 << 20 // smaller files stay on one connection
 	dlSegment     int64 = 32 << 20

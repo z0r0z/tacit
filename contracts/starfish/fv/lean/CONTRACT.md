@@ -13,16 +13,17 @@ The Lean files are hand transcriptions, not extractions. The contract's text is 
 | `_cost` (919-923) | `ContractDelta.sourceCost` | `sourceCost_uint256_safe`, `sourceCost_eq_ceilDiv`, `sourceCost_genesis_eq_shares`, `rust_cost_agrees_with_source`, `sourceCost_le_funded_iff`, `nonstale_exactly_covers_sourceCost`, `pricedInput_covers`, `pricedInput_refund_unit_exact` |
 | `force` (942-971) | `EntryPoints.forceCall`, `CurrencySolvency.force` | `forceCall_refines`, `failed_force_rolls_back`, `escrow_within_mask_fits_field` |
 | `_lag` (977-986), the packing of `forcedAt` (277-279, 967) | `EntryPoints.lagAt`, `post`, `QueueEntry`, `packForced` | `lagAt_first_entry`, `lagAt_le_max`, `lagAt_le_unread`, `lagAt_slow_posting_earns_nothing`, `lagAt_read_burst_earns_nothing`, `lagAt_fits_field`, `maxLag_fits_field`, `post_keeps_well_lagged`, `forcedAt_layout`, `forcedAt_roundtrip`, `packForced_is_the_source_or`, `field_masks_read_the_fields` |
-| `refundForced` (1016-1027) | `EntryPoints.refundForcedCall`, `ForcedQueue.refundRecordOK`, `CurrencySolvency.refundForced` | `refundForcedCall_refines`, `failed_refund_forced_rolls_back`, `settled_entry_never_refundable`, `refund_clears_only_the_fee` |
+| `refundForced` (1016-1027) | `EntryPoints.refundForcedCall`, `ForcedQueue.refundRecordOK`, `CurrencySolvency.refundForced` | `refundForcedCall_refines`, `failed_refund_forced_rolls_back`, `settled_entry_never_refundable`, `refund_clears_only_the_fee`, `ForcedEscrow.no_second_refund`, `ForcedEscrow.refund_available` |
 | `openUntil`, `backlogged` (1032-1039) | `Block.openUntil`, `Block.backlogged` | `open_day_is_never_backlogged`, `open_day_fits_third_pass_over_margin` |
 | `land`: guards before the verifiers (1056-1078) | `LandAdmission.landGuards`, `verifyFrom` | `too_many_spends_rejected_before_verification`, `within_cap_reaches_verification`, `verifyFrom_never_cap`, `cap_boundary`, `maxSpends_is_45` |
 | `_admit`: queue guard (1233-1273, guard at 1268-1271) | `Block.queueAccepts`, `maxForced` | `maxForced_is_four`, `queue_due_progress`, `queue_overdue_head_accepts_iff`, `queue_no_due_left_below_cap`, `queue_open_day_owes_nothing` |
 | `land`: the 18 public words and list hashes (1080-1098, `_checkOutputs` 1499-1529, `_listHash` 1531-1533) | `Statement` | the `Tacit.Statement` theorems in the README index |
 | `land`: deposits, exits, migrations, caps (1095-1151, `_migrate` 1279-1306) | `EntryPoints.landCall`, `landInputs`, `creditMany`, `ContractDelta.landOne`, `landKeyedInputs` | `landCall_refines`, `landCall_keeps_solvency`, `land_failure_rolls_back`, `landInputs_refines`, `creditMany_refines`, `landOne_refines`, `landOne_refund_exact`, `landOne_cannot_consume_twice`, `over_cap_land_rejects`, `duplicate_deposit_batch_rejects` |
 | `land`: the pass-over run (1159-1165) | `EntryPoints.passOver`, `Clocks` | `passOver_starts_a_run`, `passOver_run_at_most_three`, `first_pass_over_marks_run_start`, `later_pass_over_keeps_run_start` |
-| `land`: escrow of the entries taken (1166-1185) | `EntryPoints.pushMany`, `landPaidCall`, `ForcedQueue.takenFees`, `passedFees` | `pushMany_refines`, `landPaidCall_refines`, `landPaidCall_keeps_solvency`, `passed_over_escrow_stays`, `takenFees_ignores_passed_over`, `pure_pass_over_pays_nothing` |
-| `_stash`, `_payOrCredit`, the payout loop (1186-1229) | `EntryPoints.pushPayouts`, `landPushedCall` | `pushPayouts_refines`, `pushPayouts_keeps_solvency`, `pushPayouts_payable`, `push_keeps_backing_gap`, `landPushedCall_refines`, `landPushedCall_keeps_solvency`, `landPushedCall_failure_rolls_back` |
-| `withdraw` (1310-1318) | `EntryPoints.withdrawCall`, `CurrencySolvency.withdraw` | `withdrawCall_refines`, `solvent_withdraw_needs_no_extra_cash_guard`, `failed_transfer_rolls_back` |
+| `land`: escrow of the entries taken (1166-1185) | `EntryPoints.pushMany`, `landPaidCall`, `ForcedQueue.takenFees`, `passedFees` | `pushMany_refines`, `landPaidCall_refines`, `landPaidCall_keeps_solvency`, `passed_over_escrow_stays`, `ForcedEscrow.reachable_pass_over`, `takenFees_ignores_passed_over`, `pure_pass_over_pays_nothing` |
+| `land` payout construction and `_migrate` (1099–1185, 1294–1305) | `PayoutAttribution.payments`, `obligation` | `PayoutAttribution.ordered_amounts`, `attributed`, `history`, `landing` |
+| `_stash`, `_payOrCredit`, the payout loop (1186-1229) | `RecipientPayouts.schedule`, `EntryPoints.pushPayouts`, `landPushedCall` | `RecipientPayouts.scheduled_landing`, `RecipientPayouts.roster_landing`, `pushPayouts_refines`, `pushPayouts_keeps_solvency`, `pushPayouts_payable`, `push_keeps_backing_gap`, `landPushedCall_refines`, `landPushedCall_keeps_solvency`, `landPushedCall_failure_rolls_back` |
+| `withdraw` (1310-1318) | `EntryPoints.withdrawCall`, `CurrencySolvency.withdraw` | `RecipientPayouts.withdrawal_bridge`, `RecipientPayouts.no_replay`, `withdrawCall_refines`, `solvent_withdraw_needs_no_extra_cash_guard`, `failed_transfer_rolls_back` |
 | `stuck`, `skipWait`, `_skipRun` (669-690) | `ContractRefinement.stuck`, `skipWait`, `effectiveRun`, `stuckAfter`, `exodusAfter` | `stuck_has_demand_and_skip_age`, `capped_skip_waits`, `fourth_wait_after_exodus`, `stuckAfter_is_first_wait_and_a_day` |
 | `_exodusDue` (1391-1400), the gate of `freeze` | `EntryPoints.exodusDue`, `freezeEligible`, `Clocks` | `empty_queue_shuts_exodus`, `freeze_demands_unserved_queue_age`, `unserved_queue_age_necessary`, `unserved_queue_deadline_suffices`, `landing_preserves_unserved_exodus`, `later_landing_never_hastens_exodus`, `stuck_chain_freezes_at_age`, `pass_over_run_freezes_at_age`, `queued_before_the_run_keep_their_lag`, `exodus_due_within_max_lag`, `exodus_due_within_max_lag_of_well_lagged`, `recent_landing_can_remain_freezable`, `fourth_skip_wait_exceeds_exodus`, `landing_clock_exact` |
 | `freeze` (1359-1385), `inChain` (289-291) | `ContractRefinement.freezeHeld`, `takenAtFreeze`, `inChainAtFreeze` | `freezeHeld_bounds`, `freezeHeld_preserves_kept`, `freezeHeld_zero_escrow_is_unchanged`, `inChainAtFreeze_eq_min`, `inChainAtFreeze_le_pool`, `nothing_taken_when_pool_is_counted` |
@@ -33,6 +34,78 @@ The Lean files are hand transcriptions, not extractions. The contract's text is 
 | `verifierAt` (613-616), `_enabledCount` (618-622), `scheduleDrop` (625-632), `cancelDrop` (635-637), `_cancelDrop` (639-645), `drop` (650-661), the verifier list the constructor fixes (541-564), the cancel and the clock of `land` (1152-1153, 1174) | `VerifierDrop.verifierAt`, `enabledCount`, `scheduleDrop`, `cancelDrop`, `drop`, `landed`, `Step`, `Run`, `Inv` | `verifierGuard_iff`, `verifiers_are_distinct`, `scheduleDrop_needs_governance`, `cancelDrop_needs_governance`, `scheduleDrop_refuses_the_last_verifier`, `scheduleDrop_effect`, `scheduleDrop_forgets_the_prior_drop`, `drop_after_cancel_is_refused`, `drop_success_guards`, `drop_before_its_time_is_refused`, `drop_after_the_grace_is_refused`, `first_verifier_needs_a_stuck_retired_chain`, `landing_cancels_a_pending_first_verifier_drop`, `reachable_satisfies_the_invariant`, `one_verifier_always_stays`, `drop_waits_the_delay_and_expires`, `first_verifier_drop_follows_the_last_landing`, `run_never_re_enables_a_verifier`, `scheduled_verifier_is_the_one_dropped`, `scheduled_drop_is_made_inside_its_window` |
 | `retire` (726-733), `_deadEnd` (878-880), `_delegated` (883-886), `tokenOf` (894-900), the first guards of `deposit` (785-787) | `GovernanceHelpers.retire`, `deadEnd`, `delegated`, `tokenOf`, `depositGate` | `retire_needs_governance`, `retire_is_once`, `retire_success_guards`, `retire_names_a_live_successor`, `retired_chain_takes_no_deposit`, `deposit_gate_success`, `deadEnd_ignores_the_switch`, `delegation_designator_is_caught`, `tokenOf_answers_exactly_on_the_assets`, `tokenOf_is_one_to_one`, `switch_keeps_the_tokens_distinct` |
 | `_tryTransfer` (1321-1332), the decision of `_payOrCredit` (1215-1229), `_heldOf` (1404-1408) as `freeze` reads it (1368-1380) | `GovernanceHelpers.tryTransfer`, `payOrCredit`, `pushedAmounts`, `heldOf`, `freezeReads` | `tryTransfer_iff`, `failed_call_is_never_paid`, `empty_answer_needs_code`, `odd_answers_are_not_paid`, `dead_end_payout_is_credited`, `failed_push_is_credited`, `pushed_and_credited_cover_every_payout`, `selected_pushes_are_payable`, `selected_pushes_keep_solvency`, `unread_balance_never_reads_as_zero`, `freeze_reverts_if_a_balance_is_unread` |
+
+## From settlement to recovery
+
+### One payment list and one landing
+
+1. [SettlementFreeze](Tacit/SettlementFreeze.lean) proves the ledger calculation once for an arbitrary asset. Its ETH specialization allows any cap in base units and any virtual unit count. Given a solvent starting ledger, matching recipient books, whole pending units, a duplicate-free roster covering all slots and the correct credit sum, success of the paid call suffices. The proof derives success of the subsequent pushes for the supplied outcomes.
+2. [SettlementFreezeAssets](Tacit/SettlementFreezeAssets.lean) relates each one-based contract asset ID to its zero-based pricing index and active address (894–929). It adds canonical tags, complete credits, distinct addresses, ETH-only escrow and exact balance effects for a single projected call. The original TAC balance stays untouched after a switch. The pricing lemma requires a matching cost result.
+3. [GlobalPayouts](Tacit/GlobalPayouts.lean) follows exits, deposit refunds, migrations and the ETH fee in contract order (1099–1229). Even an exact-cost refund occupies a position. Outcomes attach before filtering. Token projections add a zero fee placeholder solely to match the per-asset schedule. In the 17-slot control, restarting observation indices at zero changes the DAI result.
+4. [JointLanding](Tacit/JointLanding.lean) commits one world (1056–1229). `Source` ties pending records, cursor and fees to it. The guards, canonical tags and all four projected settlements must pass. Failure publishes neither writes nor payments. Success consumes the listed keys and updates migrations, cursor, credits and balances together. `Ready` also requires valid addresses, matching token and cash, zero token escrow, solvency, consistent books and pending units, and a complete roster with the correct total, including zero slot destinations. The global cash equations then follow from execution.
+
+### What a token can see during freeze
+
+[AtomicFreeze](Tacit/AtomicFreeze.lean) models the guards, writes and reads in lines 1359–1408.
+The frozen flag and roots change first. The loop processes ETH, TAC, DAI and wstETH in order.
+It writes a positive excess before observing that asset’s balance, then writes its reserve.
+The old pool words remain visible until the loop finishes. In
+[`tokenReadOrder`](Tacit/AtomicFreezeExamples.lean), TAC and DAI refuse unless they see the expected
+intermediate fields, including earlier reserves and their own old reserve. A failed call or
+short reply rolls back every provisional write and suppresses the event. A readable reply
+uses its first word, even zero. The examples also test a late failure and retry.
+
+### Connecting two transactions
+
+[`RecoveryBridge.bridge`](Tacit/RecoveryBridge.lean) uses `JointLanding.settlement`,
+`AtomicFreeze.fields` and `ExodusConservation.capture_start`. The bridge uses
+`PayoutAttribution` and `RecipientPayouts` for settlement and `ExodusConservation` for recovery.
+The indexed fee history in `ForcedEscrow` and the independent ETH bounds in `EthSolvency`
+complement this argument. Neither theorem family is a premise. The payment model uses `ForcedQueue`.
+
+`Accepted` requires source agreement, a successful landing, readiness for each asset,
+a passing freeze and `Agreement`. The latter supplies the height, commitment, decoded image,
+clocks, truncated landing time and cursor. The address selection, ETH cash, pending amounts,
+escrow, owed totals, credits, payments and old pool counts must match the committed world.
+Pending and escrow must convert exactly to whole units and the counts must fit the old pool
+fields. Taken counts start at zero and the external exited list starts empty. Each active
+token must answer truthfully at its actual read point. The controls show that stale counts,
+a false DAI answer and too little ETH can all pass the freeze checks alone.
+
+With U = 10^10, reported and counted in pool units and protected amounts in base units,
+the proof derives coverage of pending, owed and escrow. Only ETH has escrow.
+
+```
+held = min(reported × U, cash − pending − owed − escrow)
+taken = max(reported − counted, 0)
+frozen chain = min(reported, counted) × U
+```
+
+`Captured` connects the stored reserves and counts to the recovery ledger, decoded pool
+and shares, and fixes virtual units at 100000 for ETH and wstETH and 100000000 for TAC and DAI.
+For every per-asset history, `recover` bounds issued exit credits by held and proves
+
+```
+cash = pending + escrow + outstanding credits + (held − issued) + fixed surplus
+recipient credit + recovery payments + committed payments
+  = pre-landing payments + pre-landing credit + landing obligation + recovery earnings
+```
+
+Recovery payments and earnings start at zero. Exits (1451–1494) and forced refunds
+(1016–1027) earn credit. Withdrawals (1310–1318) pay it. For zero credit, `_pay` (1334)
+returns before calling the token, so `transfer` means no transfer was needed or it succeeded.
+The accounting theorem covers either Boolean. Reclaims (816 onward) reduce pending and cash.
+To preserve agreement with the external ledger, start with `track` and apply the four call
+lemmas with their guards and bounds. An abstract history alone gives no such agreement.
+
+In the [DAI example](Tacit/RecoveryBridgeExamples.lean), recipient 7 starts with one unit of
+credit. Landing pays two units and leaves another unit unpaid. With eight units of cash,
+one pending and two owed, a reported pool of seven leaves five held (50,000,000,000 base units).
+The frozen pool has seven shares and the exit note holds three. Since the pool and share
+counts are equal, the note converts to three units. The exit issues
+`(3 × 50,000,000,000) ÷ 7` = 21,428,571,428 base units with remainder 4.
+Withdrawing the combined credit pays
+41,428,571,428 and leaves 38,571,428,572 in cash.
 
 ## TacitSeatsV2.sol
 
@@ -73,8 +146,12 @@ The Rust functions that build the bytes the contract reads and hashes (commit `0
 
 ## What the statements say about the beta
 
+- **ETH backing across calls.** `EthSolvency.settlement_matches` compares the sums of validated lists with ledger operations in wei. At freeze, `snapshotLedger` sets the flag and resets the remaining count to the lesser of reported and counted units. The aggregate freeze flag alone does not do this. `snapshot_fixed` keeps the original pool and held ETH unchanged. `exit_call` uses those arguments in the canonical exit loop and carries the result to the next call, including rollback.
+- **Two coverage bounds.** Cash covers pending deposits, forced escrow and owed credits plus the face value of remaining counted units. It also covers those same three claims plus the original reserve less all exit credits issued, including credits already withdrawn. These are alternative bounds on the same ETH.
+- **After freeze.** `ExodusConservation.capture_start` initializes the ledger from scaled pending and counted amounts. Cash must cover pending deposits, escrow and existing credits. The remaining cash may be less than the face value of the notes. The original reserve and the initial excess stay fixed throughout the history.
+- **Rounding and payouts.** `exit_conservation` extends that history through canonical exit batches and rollback. `CreditsOnly` assigns the entire increase in owed to the supplied destination. Every other credit and every cumulative payment stays unchanged. The caller supplies the authenticated binding. Issued credit times the pool plus accumulated remainders equals the newly taken units times the original reserve. Remainders are numerators with a common denominator, not spendable funds. Cash equals pending deposits plus escrow, outstanding credits, unused reserve and initial excess. `recipient` counts new credits, including forced refunds, against payments and credit still owed. `withdrawal_call`, `reclaim_call` and `refund_call` connect these updates to the ledger.
 - **The freeze.** `freeze(s, i)` is allowed once the judged entry (`i`, or the oldest unreached entry if `i` is behind it) was posted FORCE_DELAY + EXODUS_AFTER ago (30 days) and one of three clauses holds: the entry has also waited its own lag (the time the entries it was posted behind take at one every SERVICE_TIME, 450 s, at most MAX_LAG, 335 days); nothing has landed for STUCK_AFTER (8 days); or a pass-over run is on, every entry queued before the run has been reached, and the entry fell overdue within EXODUS_AFTER of the last pass-over. The last landing therefore enters only the STUCK_AFTER clause, and a later landing can only delay the freeze (`later_landing_never_hastens_exodus`). The deadline statements carry the lag (`unserved_queue_deadline_suffices`, `landing_preserves_unserved_exodus`, `exodus_due_within_max_lag`), and the age-only cases are `stuck_chain_freezes_at_age` and `pass_over_run_freezes_at_age`.
 - **The queue guard.** A landing must read at least MAX_FORCED (4) entries beyond its explicit skips whenever the next unreached entry is overdue, except inside the open day, the day after the last block that passed entries over landed (`openUntil`). Inside the open day the guard asks only that its counters are consistent (`queue_open_day_owes_nothing`) and nothing is `backlogged` (`open_day_is_never_backlogged`). The open day and the third pass-over's wait fit inside EXODUS_AFTER (`open_day_fits_third_pass_over_margin`).
 - **The exodus start.** The exits of an asset start from the lesser of the frozen state's pool and the chain's own count (`exodusTaken`, `inChain()`), so the bounds on what the exits pay (`aggregate_exodus_le_held`, `exodus_credits_keep_pending_and_owed`) are stated from any starting balance at most the frozen pool.
 - **Payouts.** `land` pays each exit, deposit refund, migration total and escrow by `_payOrCredit`: pushed with at most PUSH_GAS (10,000) of gas, or credited to `owed` for `withdraw` when the receiver cannot take it. The Lean accounting takes a push as the credit followed at once by its withdrawal (`landPushedCall_refines`) and keeps solvency for every mix of pushed and credited payouts.
-- **The forced escrow.** The escrow of an entry a block passed over stays in the chain, counted in `forcedEscrow` and paid to no one (`passed_over_escrow_stays`); `refundForced` only reaches entries at or after `queueDone` (`settled_entry_never_refundable`).
+- **The forced escrow.** `ForcedEscrow.from_genesis` tracks each fee from posting through landing and refund. The ledger escrow always equals retained fees plus the sum of waiting fees. A refund reads and clears its slot, so a later refund of the same position fails even when another fee could cover it. `reserve_covered` includes both parts of escrow in the freeze calculation. The escrow of an entry a block passed over stays in the chain, counted in `forcedEscrow` and paid to no one (`passed_over_escrow_stays`); `refundForced` only reaches entries at or after `queueDone` (`settled_entry_never_refundable`).
