@@ -142,7 +142,7 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
       const rows = stored.map(r => ({ ...r })); return gated ? new Promise(r => answers.push(() => r(rows))) : rows;
     },
     deposit: async (_, amount, options) => {
-      if (deposits++) return next();
+      if (deposits++) return next(options);
       await new Promise(r => { proved = r; });
       stored = [...stored, second];
       options.onStage('wallet', second);
@@ -263,5 +263,52 @@ for (const ends of ['during the prompt', 'after the hash', 'after the next depos
   next.landed(); await tick();
   answers[0](); await read; await tick();
   assert.match(m.html(), /Final on Ethereum in block 8/);
+  m.end();
+
+  // A refused deposit can still land (it may be posted to Ethereum directly).
+  for (const posted of [false, true]) {
+    m = await open([{ ...first, status: 'refused' }]);
+    assert.match(m.html(), /The node refused this submission/);
+    if (posted) m.ui.state.progress = { ...m.ui.state.progress, stage: 'forced' };
+    land = 'first'; await m.read();
+    assert.match(m.html(), /Final on Ethereum in block 7/, 'posted: ' + posted);
+    assert.doesNotMatch(m.html(), /refused/);
+    m.end();
+  }
+
+  // Seen to land during its own prompt. The wallet reports that once, so whichever way the prompt then ends, the card says it landed.
+  for (const lost of [true, false]) {
+    m = await open([]);
+    await m.go(); proved(); await tick();
+    land = 'second'; await m.read();
+    assert.match(m.html(), /Nothing moves until you do/);
+    if (lost) reply(); else accept();
+    await tick();
+    assert.match(m.html(), /Final on Ethereum in block 7/, 'reply lost: ' + lost);
+    assert.doesNotMatch(m.html(), /Accepted, (?:landing|waiting for a block)|Deposit unconfirmed|data-v2-reclaim="second"/, 'reply lost: ' + lost);
+    assert.ok(!m.goDisabled(), 'another deposit can be made');
+    m.end();
+  }
+
+  // An older deposit lands after a newer press took the card. A read that began before does not bring it back.
+  m = await open([]);
+  await m.go(); proved(); await tick(); accept(); await tick();
+  const { landed } = next;
+  gated = true; read = m.read(); await tick();
+  next = async () => { throw Object.assign(new Error('You cancelled.'), { said: true }); };
+  await m.go(); landed(); await tick();
+  answers[0](); await read; await tick();
+  assert.match(m.html(), /You cancelled/);
+  assert.doesNotMatch(m.html(), /Accepted, (?:landing|waiting for a block)/);
+  m.end();
+
+  // An older deposit's lost reply is listed, but does not take the card from a newer deposit.
+  m = await open([]);
+  await m.go(); m.press('data-v2-freeze'); await tick();
+  next = async options => { options.onStage('wallet', { ...second, id: 'third' }); return new Promise(() => {}); };
+  await m.go(); proved(); await tick(); reply(); await tick();
+  assert.match(m.html(), /Nothing moves until you do/);
+  assert.doesNotMatch(m.html(), /Deposit unconfirmed/);
+  assert.match(m.html(), /data-v2-reclaim="second"/);
   m.end();
 }

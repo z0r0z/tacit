@@ -10,7 +10,7 @@ import {
   V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=9761ab86';
+} from '/starfish/wallet/starfish-v2.js?cb=efcbf047';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -865,7 +865,7 @@ async function resumeWallet(wallet, mine, to) {
 }
 // Every block is fetched and checked against the chain BEFORE the wallet takes any of them: a failed check leaves the wallet as it was
 // (nothing is saved after a failed scan).
-async function scanOnce(wallet) {
+async function scanOnce(wallet, onDepositIndex) {
   const mine = scanOf(wallet);
   const state = await readV2State();
   if (!mine.resumed) await resumeWallet(wallet, mine, Number(state?.height || 0));
@@ -886,7 +886,11 @@ async function scanOnce(wallet) {
   takeBlocks(wallet, fetched, pools);
   if (fetched.length) await mine.cache?.save(mine.blocks);
   const [pending, notes] = await Promise.all([v2Fetch('/deposits').catch(() => null), readV2PendingNotes().catch(() => null)]);
-  for (const d of pending?.deposits || []) { try { wallet.pending(bytes(d.record, 128)); } catch {} }
+  let indexOk = Array.isArray(pending?.deposits);
+  if (indexOk) for (const d of pending.deposits) {
+    try { wallet.pending(bytes(d.record, 128)); } catch { indexOk = false; }
+  }
+  onDepositIndex?.(indexOk);
   let incoming = [];
   if (notes?.leaves?.length && notes?.memos?.length === notes.leaves.length && typeof wallet.pendingNotes === 'function') {
     const short = typeof wallet.shortAddress === 'function' ? wallet.shortAddress() : null;
@@ -895,13 +899,17 @@ async function scanOnce(wallet) {
   }
   return { state, incoming };
 }
-function scanWallet(wallet) {
-  const mine = scanOf(wallet), run = mine.turn.then(() => scanOnce(wallet));
+function scanWallet(wallet, onDepositIndex) {
+  const mine = scanOf(wallet), run = mine.turn.then(() => scanOnce(wallet, onDepositIndex));
   mine.turn = run.then(() => {}, () => {});
   return run;
 }
-async function pendingIncoming(wallet) {
-  const { incoming } = await scanWallet(wallet);
+async function pendingIncoming(wallet, onDepositIndex) {
+  const { incoming } = await scanWallet(wallet, (ok) => {
+    // rows that cannot be read are not "none"
+    try { pendingRows(wallet.shortAddress()); } catch { ok = false; }
+    onDepositIndex?.(ok);
+  });
   const pools = await Promise.all(V2_ASSETS.map((a) => chainPool(a.id, 'spend')));
   const terms = new Map(pools.map((p) => [p.asset, termsFor(p.asset, p.pool, p.shares)]));
   return incoming.map((x) => ({ asset: Number(x.asset), value: String(terms.get(Number(x.asset))?.paidOut(BigInt(x.value)) || 0n) }));
@@ -1707,7 +1715,7 @@ function adapter(root) {
     // lets the user clear a send the node says is still queued (a node that answers so for ever keeps every later send refused): the record
     // goes, and the spend, if it lands after all, is read from the blocks as any other
     clearPending: async (id = null) => { const w = await use(), short = w.shortAddress(); for (const r of pendingRead(short)) if (id == null || String(r.id) === String(id)) pendingDrop(short, r.id); return pendingRead(short); },
-    pendingIncoming: async () => pendingIncoming(await use()),
+    pendingIncoming: async ({ onDepositIndex } = {}) => pendingIncoming(await use(), onDepositIndex),
     send: async (asset, amount, recipient, options = {}) => send(await use(), Number(asset), BigInt(amount), recipient, options),
     force: async (payload, options) => force(await use(), payload, options),
     // exit and call (beta chain, behind `__tacitV2.exitAndCall`): see the block above `adapter`

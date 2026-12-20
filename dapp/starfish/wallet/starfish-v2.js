@@ -333,7 +333,7 @@ export function confirmV2Spend(i) {
 }
 
 export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confirmV2Spend, getWallet = () => null, getAddress = () => null, getEarlierBalances = () => [], connect = () => {}, notify = () => {}, getBinding = () => globalThis.__tacitV2Wallet, resign = null, canResign = () => false, errorText = null } = {}) {
-  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0 };
+  const ui = { root: null, accountRoot: null, mode: V2_ALPHA ? 'send' : 'deposit', asset: V2_ASSETS[0], amount: '', recipient: '', wstEthFromEth: false, ethSwap: false, status: '', busy: false, fee: null, state: null, balances: null, pending: [], incoming: [], progress: null, readAt: 0, old: [], accountOpen: false, readFailed: false, signing: null, noRootKey: null, dropped: new Set(), own: new Set(), landed: new Map(), rowsSeq: 0, depositIndex: '' };
   let readPromise = null;
   let progressTimer = null;
   let retryTimer = null, retries = 0;
@@ -371,6 +371,14 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
   };
   // A deposit is stored as uncertain before its wallet prompt. While this page is sending it, or once it has its hash, that is no warning.
   const unsure = (x) => !!x?.uncertain && !ui.own.has(String(x.id));
+  // Judged when drawn: a deposit this card made since the last read is known before it is in the rows.
+  // One made by a Move or in another tab is not, so the notice says when it was true.
+  const coverage = () => {
+    if (ui.depositIndex === 'failed') return 'Could not check all pending deposits. Check your Ethereum wallet activity before depositing again.';
+    const made = [...ui.own].some((id) => !ui.dropped.has(id) && !ui.landed.has(id));
+    if (ui.depositIndex !== 'ok' || made || ui.pending.some((row) => row.kind === 'deposit')) return '';
+    return 'No pending deposits were saved in this browser at the last check. Newer deposits, or ones from another device or before a reset, may still be pending. Check your Ethereum wallet activity.';
+  };
   const refresh = () => {
     if (!enabled() || readPromise || Date.now() - ui.readAt < 10_000) return readPromise;
     // a balance is the wallet's own (its scan of the chain), never the node's: { [asset id]: value units }
@@ -385,13 +393,14 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       const tracked = card ? card.id === id && ['accepted', 'uncertain'].includes(card.stage) : uncertain;
       if (tracked && !(uncertain && receipt.matched === 'effects')) landed = receipt;
     };
-    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.())]).then(([fee, state, balances, pending, incoming]) => {
+    let indexOk;
+    readPromise = Promise.allSettled([readV2Fee(), readV2State(), Promise.resolve(wallet?.balances?.()), Promise.resolve(wallet?.pending?.({ onStage })), Promise.resolve(wallet?.pendingIncoming?.({ onDepositIndex: ok => { indexOk = ok; } }))]).then(([fee, state, balances, pending, incoming]) => {
       if (fee.status === 'fulfilled') ui.fee = fee.value;
       if (state.status === 'fulfilled') ui.state = state.value;
       if (balances.status === 'fulfilled' && balances.value) ui.balances = balances.value;
       // The rows were read when this refresh began. If a deposit was saved or dismissed since, they are out of date: they are read again.
       stale = seq !== ui.rowsSeq;
-      if (!landed && ['accepted', 'uncertain'].includes(ui.progress?.stage)) landed = ui.landed.get(String(ui.progress.id));
+      if (!landed && ui.progress?.id && !['sending', 'landed'].includes(ui.progress.stage)) landed = ui.landed.get(String(ui.progress.id));
       const showLanded = () => {
         ui.progress = { ...ui.progress, id: landed.id, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
         ui.status = 'info:' + (landed.matched === 'effects' ? EFFECTS : 'Landed on Ethereum.');
@@ -419,6 +428,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
           }
         } else if (landedCard && !next) showLanded();
       }
+      if (!stale && wallet === binding()) ui.depositIndex = indexOk === false || pending.status === 'rejected' || (incoming.status === 'rejected' && !indexOk) ? 'failed' : indexOk ? 'ok' : '';
       if (incoming.status === 'fulfilled' && Array.isArray(incoming.value)) ui.incoming = incoming.value;
       // the node's fee and state are what the tile shows first: when either read failed, the next try is soon (3 s, then slower while it keeps failing)
       ui.readFailed = fee.status !== 'fulfilled' || state.status !== 'fulfilled';
@@ -499,6 +509,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     const recoveries = ui.pending.filter(unsure);
     if (ui.progress?.stage === 'uncertain' && !recoveries.some(row => row.id === ui.progress.id)) recoveries.push(ui.progress);
     const progress = (ui.progress ? progressPanel(ui.mode === 'move' ? 'Move to Starfish' : action, ui.progress) : '')
+      + (ui.mode === 'deposit' && signed && hasRoot() && coverage() ? `<p class="v2-note" data-coverage>${esc(coverage())}</p>` : '')
       + recoveries.map(depositRecovery).join('');
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
@@ -579,6 +590,9 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (stage === 'wallet' && info.id) { ui.own.add(String(info.id)); ui.rowsSeq++; }
       if (stage === 'landed' && info.id) ui.landed.set(String(info.id), { ...(info.receipt || info), id: info.id });
       if (!live()) return;   // a newer press owns the card now
+      // a refresh may see the landing before the wallet's prompt answers
+      const seen = stage === 'accepted' && info.id && ui.landed.get(String(info.id));
+      if (seen) { stage = 'landed'; info = { ...info, receipt: seen }; if (kind === 'deposit') ui.busy = false; }
       const base = { ...(ui.progress || {}), ...info };
       if (stage === 'warning') { notify?.(info.message); ui.status = `error:${info.message}`; render(); return; }
       if (stage === 'wallet') {
@@ -626,6 +640,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (e?.uncertain) {
         // its recovery is listed from here on, whatever the card shows next
         ui.own.delete(String(e.uncertain.id));
+        ui.readAt = 0;   // it may have landed already: the rows are read again at once
         ui.pending = [...ui.pending.filter((x) => String(x.id) !== String(e.uncertain.id)), e.uncertain];
       }
       // A definite refusal should not reappear on a late refresh.
