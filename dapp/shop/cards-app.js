@@ -174,7 +174,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <line class="fut" x1="${xn}" y1="${yn}" x2="${x1}" y2="${y1}"/><line class="past" x1="${x0}" y1="${y0}" x2="${xn}" y2="${yn}"/>
       <circle class="end" cx="${x1}" cy="${y1}" r="3.5"/><circle class="dot" cx="${xn}" cy="${yn}" r="5.5"/>
       ${lab(x1, 14, 'end', `up to ${amountSafe(o.endPrice, o.eth ? 5 : 4)} ${sym}`)}
-      ${lab(Math.min(Math.max(xn, 24), x1 - 24), Math.max(yn - 11, 24), 'middle', 'now', 'now')}
+      ${lab(Math.min(Math.max(xn, 24), x1 - 24), c.frac > 0.7 ? yn + 20 : Math.max(yn - 11, 24), 'middle', 'now', 'now')}
       ${lab(x0, H - 2, 'start', `began ${amountSafe(o.startPrice, o.eth ? 5 : 4)}`)}${lab(x1, H - 2, 'end', `ends in ${leftText(c.left)}`)}</svg>`;
   }
   // how a holder takes an offer, said once above the offers
@@ -187,7 +187,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       : o.anyId && tokenId === null ? `<button class="btn" type="button" data-sellto="${o.id}" aria-expanded="${C.sellTo?.id === String(o.id)}" ${off ? 'disabled' : ''}>Sell a ${esc(name)} card to this offer</button>` : '';
     const note = mineBid ? '<p class="ofhow">This is your offer. Its money stays locked until a holder sells to it, it ends, or you cancel; what is not used comes back.</p>'
       : !o.anyId && !holds ? '<p class="ofhow">Only the holder of this card can sell to this offer.</p>' : '';
-    return `<div class="ofcard${o.climbs ? ' rising' : ''}">
+    return `<div class="ofcard${o.climbs ? ' rising' : ''}${mineBid ? ' mine' : ''}">
       <div class="ofhead"><span class="ofbadge">${o.climbs ? '▲ Rising offer' : 'Offer'}</span><span class="ofwhat">${o.anyId ? `for any ${esc(name)} card` : 'for this card'}</span><span class="ofwho">from ${addrLink(o.bidder)}${mineBid ? ' (you)' : ''}</span></div>
       <div class="ofbody"><div class="ofnow"><span class="ofp">${nowAmt(o)}</span><small>${o.climbs ? 'pays this now, and the price keeps rising' : `a fixed price · ${esc(left)} left`}</small></div>${o.climbs ? climbSvg(o) : ''}</div>
       ${note}${act}</div>`;

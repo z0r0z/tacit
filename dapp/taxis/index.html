@@ -10,6 +10,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/taxis/">
+<link rel="alternate" type="text/markdown" title="Taxis for agents" href="/taxis/llms.txt">
 <meta property="og:url" content="https://tacit.finance/taxis/">
 <meta property="og:title" content="tacit taxis">
 <meta property="og:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
@@ -22,8 +23,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=67b40345">
-<link rel="modulepreload" href="/taxis/ui.js?cb=7ed64dba">
+<link rel="modulepreload" href="/taxis/app.js?cb=633c56c3">
+<link rel="modulepreload" href="/taxis/ui.js?cb=01423b45">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=d9ebaa06">
 <link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
 <link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
@@ -64,6 +65,8 @@ body {
 }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
+.self { text-decoration: none; }
+.self:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
 button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -84,6 +87,7 @@ main { max-width: 760px; }
 .sec { margin: 88px 0 0; padding-top: 22px; border-top: 1px solid var(--hair-2); }
 .sec > h2 { font: 400 clamp(32px, 5vw, 42px)/1 var(--serif); letter-spacing: -.02em; margin: 0 0 12px; }
 .sec > .lead { margin: 0 0 30px; color: var(--mute); max-width: 58ch; font-size: 13.5px; }
+.sec > .lead a { color: var(--ink); }
 .panel { min-width: 0; }
 code, .hex { font: 12px/1.5 var(--mono); }
 code { background: var(--field); border: 1px solid var(--hair); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
@@ -150,6 +154,25 @@ details ul { margin: 6px 0; padding-left: 18px; }
 .needs dt { color: var(--mute); }
 .needs dd { overflow-wrap: anywhere; }
 .needs a { color: var(--ink); }
+.qs { margin: 28px 0 0; border: 1px solid var(--hair-2); border-radius: 10px; padding: 2px 16px; }
+.qs > summary { font: 400 24px/1.2 var(--serif); letter-spacing: -.01em; color: var(--ink); padding: 12px 0; min-height: 0; flex-wrap: wrap; gap: 4px 12px; }
+.qs > summary b { font-weight: 400; }
+.qs > summary span { font: 400 12.5px/1.4 var(--sans, var(--mono)); color: var(--mute); letter-spacing: 0; }
+.qs-body { padding: 0 0 12px; min-width: 0; }
+.qs-intro { margin: 0 0 8px; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
+.qs-path { margin: 0; border-top: 1px solid var(--hair); min-width: 0; }
+.qs-path > summary { font: 400 18px/1.3 var(--serif); color: var(--ink); padding: 10px 0; }
+.qs-path > .qs-intro { padding-left: 20px; }
+.qs-steps { margin: 4px 0 14px; padding: 0 0 0 40px; min-width: 0; }
+.qs-steps > li { margin: 0 0 18px; padding-left: 4px; min-width: 0; }
+.qs-steps > li::marker { color: var(--mute); font: 12px var(--mono); }
+.qs-t { margin: 0; font: 400 15px/1.35 var(--serif); }
+.qs-n { margin: 2px 0 8px; font-size: 12.5px; color: var(--mute); max-width: 68ch; }
+.qs-steps .cmd { margin: 0 0 8px; }
+.qs-steps .cmd pre { padding: 42px 14px 12px; }
+.cmd pre code { background: none; border: 0; border-radius: 0; padding: 0; }
+.qs-row { margin: 0 0 8px; padding-left: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; font-size: 12.5px; }
+.qs-row a { color: var(--ink); }
 @media (max-width: 600px) {
   .nodes { grid-template-columns: minmax(0, 1fr); }
   .nodes li { grid-template-columns: 44px minmax(0, 1fr); column-gap: 16px; padding-bottom: 6px; }
@@ -722,15 +745,15 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </section>
 
     <section class="sec" id="demos" aria-labelledby="dm-h">
-      <h2 id="dm-h">Mainnet demos</h2>
-      <p class="lead">Small amounts of our own coins, on mainnet. Experimental software. Every link is the proof.</p>
+      <h2 id="dm-h"><a class="self" href="#demos">Mainnet demos</a></h2>
+      <p class="lead">Small amounts of our own coins, on mainnet. Experimental software. Every link is the proof.<span data-sources hidden> <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Every file and check, in one place</a>.</span></p>
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
       <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
       <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
     </section>
 
     <section class="sec" id="build" aria-labelledby="bd-h">
-      <h2 id="bd-h">Build with Taxis</h2>
+      <h2 id="bd-h"><a class="self" href="#build">Build with Taxis</a></h2>
       <p class="lead">A gate is a small Rust program that checks one fact a light client can prove. Sats locked to its statement open for a proof that it accepted.</p>
       <ol class="nodes flow four" aria-label="How to build a Taxis lock">
         <li>
@@ -750,6 +773,123 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="txt"><b class="lbl">Open with a proof</b><span class="sub">One signature spends it</span></div>
         </li>
       </ol>
+
+      <details class="qs" id="quickstart">
+        <summary><b>Quick start</b><span>Lock sats to a contract, write a gate, check a lock, use an agent</span></summary>
+        <div class="qs-body">
+          <p class="qs-intro">Commands are for Linux or macOS with git, cargo, forge and python3.</p>
+        <details class="qs-path" id="qs-lock" open>
+          <summary>Lock sats to an Ethereum balance</summary>
+          <p class="qs-intro">From a contract to sats you can spend. Writing the lock (step 6), proving (8) and opening it (9) need a large machine; the runs used 128 cores.</p>
+          <ol class="qs-steps">
+            <li id="qs-contract"><p class="qs-t">Deploy a contract that holds the ETH</p><p class="qs-n">Its balance is the fact the lock reads: a crowdfund, a vault, a pool. Any account works, a contract or not.</p>
+            <div class="cmd"><pre><code>// src/Pot.sol
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+contract Pot { receive() external payable {} }</code></pre></div>
+            <div class="cmd"><pre><code>export EXECUTION_RPC=https://ethereum-rpc.publicnode.com
+export CONSENSUS_RPC=https://ethereum-beacon-api.publicnode.com
+cast wallet import deployer --interactive      # once: asks for your key and stores it encrypted
+forge create src/Pot.sol:Pot --rpc-url $EXECUTION_RPC --account deployer --broadcast</code></pre></div>
+            </li>
+            <li id="qs-files"><p class="qs-t">Get the files</p><p class="qs-n">One public gist holds the gate sources, the lock tool, the checkers and the data of every run.</p>
+            <div class="cmd" data-sources hidden><pre><code data-clone></code></pre></div>
+            </li>
+            <li id="qs-tools"><p class="qs-t">Build the tools</p><p class="qs-n">The lock tool, its statement example, the gate’s host without the prover, and the Bitcoin helper.</p>
+            <div class="cmd"><pre><code>bash rebuild_lock.sh
+(cd praxis-lock &amp;&amp; cargo build --release --locked --features parallel --example balancestatement --example balancestatementfast)
+for f in sources__balance-gate__*; do p=$(echo "${f#sources__}" | sed 's/__/\//g'); mkdir -p "$(dirname "$p")"; cp "$f" "$p"; done
+(cd balance-gate/host &amp;&amp; bash vendor-sp1.sh &amp;&amp; cargo build --release --no-default-features --features mainnet)
+(cd balance-gate/btc &amp;&amp; cargo build --release)</code></pre></div>
+            </li>
+            <li id="qs-terms"><p class="qs-t">Name the condition</p><p class="qs-n">The statement is the exact fact: which account, how much, and whose key may claim. This prints the statement S, its digest and the claimant’s public key, and uses no network.</p>
+            <div class="cmd"><pre><code>ACCOUNT=0xYourContract
+THRESHOLD_WEI=75000000000000000000        # 75 ETH
+SEED=$(openssl rand -hex 32)               # fresh for every lock; keep it
+(umask 077; openssl rand -hex 32 &gt; redeemer.key)      # the claimant’s key: it stays with the claimant
+HOST=balance-gate/host/target/release/balance-gate-host
+$HOST statement --account $ACCOUNT --threshold-wei $THRESHOLD_WEI --seed 0x$SEED --key redeemer.key | tee statement.txt
+S=$(sed -n 's/^S //p' statement.txt)</code></pre></div>
+            </li>
+            <li id="qs-inputs"><p class="qs-t">Make the lock’s five public inputs</p><p class="qs-n">They fix what the lock is encrypted to. 946275 and 8 are the size of the encoded system for this gate, and praxis share checks them before it writes anything. The slower balancestatement finds them itself, in about 16 minutes on a fast core.</p>
+            <div class="cmd"><pre><code>VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7      # the published balance gate
+praxis-lock/target/release/examples/balancestatementfast data__75eth__export-proof.txt $VKEY $S $SEED statement.json 946275 8 | tee inputs.txt
+NONCE=$(sed -n 's/^NONCE //p' inputs.txt)</code></pre></div>
+            </li>
+            <li id="qs-share"><p class="qs-t">Write the lock file</p><p class="qs-n">A 31 GB file on a large machine. MAKER is any 20 bytes; the runs used an Ethereum address.</p>
+            <div class="cmd"><pre><code>MAKER=$(openssl rand -hex 20)
+praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER pot.lock
+head -1 pot.lock.share        # the lock’s point: the Bitcoin output’s internal key</code></pre></div>
+            </li>
+            <li id="qs-bitcoin"><p class="qs-t">Put the sats in</p><p class="qs-n">Each command prints the signed transaction and sends nothing until you add --send. After the refund height the refund key can take the coins back, if the lock never opens.</p>
+            <div class="cmd"><pre><code>BTC=balance-gate/btc/target/release/balance-gate-btc
+$BTC address --point $(head -1 pot.lock.share) --refund-key refund.key --refund-height &lt;height&gt; --out lock.json
+$BTC fund --lock lock.json --key funding.key --utxo &lt;txid:vout&gt; --sats &lt;sats&gt; --fee &lt;sats&gt;</code></pre></div>
+            </li>
+            <li id="qs-prove"><p class="qs-t">When the account holds the threshold: prove</p><p class="qs-n">Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s proving key and circuit in SP1’s circuit directory, and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.</p>
+            <div class="cmd"><pre><code>git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1      # our SP1 build with the BLS12-381 wrap: the branch tip is commit b3baaf10
+SP1=$PWD/our-sp1
+(cd balance-gate/host &amp;&amp; bash use-bls-sp1.sh $SP1 &amp;&amp; cargo build --release)      # the host again, now with the prover
+ELF=/root/w/bg/balance-gate/program/target/elf-compilation/riscv64im-succinct-zkvm-elf/release/balance-gate      # bash rebuild_elf.sh balance builds it there
+export SP1_CIRCUIT_MODE=dev
+$HOST groth16 --elf $ELF --consensus-rpc $CONSENSUS_RPC --execution-rpc $EXECUTION_RPC \
+  --account $ACCOUNT --threshold-wei $THRESHOLD_WEI --seed 0x$SEED --key redeemer.key --nonce $NONCE --other-groth16-key</code></pre></div>
+            </li>
+            <li id="qs-spend"><p class="qs-t">Open the lock and spend</p><p class="qs-n">The proof is a bearer instrument: open and spend on the same machine, at once. D is SP1’s circuit directory.</p>
+            <div class="cmd"><pre><code>D=$HOME/.sp1/circuits/8023db1a697598a2-groth16-dev
+python3 -c "import json;g=json.load(open('gate-groth16.proof.json'))['proof']['Groth16'];open('gate-proof.json','w').write(json.dumps({'public_inputs':g['public_inputs']}));open('gate-raw.hex','w').write(g['raw_proof'])"
+(cd $SP1/crates/recursion/gnark-ffi/go &amp;&amp; go build -o $OLDPWD/export ./export)
+./export $D/groth16_vk.bin gate-raw.hex &gt; export-proof.txt
+praxis-lock/target/release/praxis open export-proof.txt gate-proof.json pot.lock --internal-key $(head -1 pot.lock.share | cut -c3-66)
+$BTC sweep --lock lock.json --opened pot.lock.key --utxo &lt;txid:vout&gt; --to &lt;address&gt; --fee &lt;sats&gt;</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-gate">
+          <summary>Write your own gate</summary>
+          <p class="qs-intro">A gate is three small crates: core (the check and the statement bytes), program (the SP1 guest) and host (fetches the data and proves). Copy one and change the check.</p>
+          <ol class="qs-steps">
+            <li id="qs-gate-copy"><p class="qs-t">Copy a gate and run its tests</p><p class="qs-n">balance-gate, btc-gate (payment) and tripwire-gate are in the gist. The tests run the gate’s rules natively.</p>
+            <div class="cmd"><pre><code>for f in sources__tripwire-gate__*; do p=$(echo "${f#sources__}" | sed 's/__/\//g'); mkdir -p "$(dirname "$p")"; cp "$f" "$p"; done
+(cd tripwire-gate/core &amp;&amp; cargo test --release)</code></pre></div>
+            </li>
+            <li id="qs-gate-edit"><p class="qs-t">Change the check</p><p class="qs-n">core/src/lib.rs holds the check and the statement layout: a tag, the terms, the seed last. program/src/main.rs reads the input, calls the check and commits exactly the statement. host/src/main.rs fetches what the check reads and runs it natively before it proves. Copy the matching examples/*statement.rs of the lock tool and set the tag and the length.</p>
+            </li>
+            <li id="qs-gate-build"><p class="qs-t">Build the guest</p><p class="qs-n">The ELF lands in target/elf-compilation/riscv64im-succinct-zkvm-elf/release/. Its path is part of its bytes, so rebuild_elf.sh builds at the pinned path. Never build a guest with the core’s testkit feature. The vkey that host vkey prints is the lock’s first public input: continue from step 4 of the first path with your host and vkey.</p>
+            <div class="cmd"><pre><code>(cd tripwire-gate/program &amp;&amp; cargo prove build --locked)</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-verify">
+          <summary>Check a lock that exists</summary>
+          <p class="qs-intro">Python 3 only, no packages. groth16_vk.bin is the ceremony’s verifying key (732 bytes, on the gist’s downloads page).</p>
+          <ol class="qs-steps">
+            <li id="qs-verify-run"><p class="qs-t">Run the checkers on the 75 ETH run</p><p class="qs-n">3-VERIFY.md explains each check and links every transaction.</p>
+            <div class="cmd"><pre><code>python3 verify_groth16.py data__75eth__export-proof.txt data__75eth__public_inputs.json
+python3 check_vk.py data__75eth__export-proof.txt groth16_vk.bin
+python3 verify_public_inputs.py data__75eth__statement.json data__75eth__public_inputs.json
+python3 verify_btc_lock.py data__75eth__btc-lock.json</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-open">
+          <summary>Open a lock that exists</summary>
+          <p class="qs-intro">A hosted lock opens on your own machine with the proof of its run: about 180 GB of RAM at the peak, 32 GB of disk.</p>
+          <ol class="qs-steps">
+            <li id="qs-open-run"><p class="qs-t">Open it and check the key</p><p class="qs-n">8-LOCK-TOOL.md has the exact commands for the 75 ETH lock, with the file names and the download. The internal key is internal_key in the lock’s btc-lock.json.</p>
+            <div class="cmd"><pre><code>praxis-lock/target/release/praxis open --internal-key &lt;internal key&gt; &lt;export-proof.txt&gt; &lt;public_inputs.json&gt; &lt;lock file&gt;
+python3 check_lock_key.py &lt;lock file&gt;.key &lt;lock file&gt;.share &lt;btc-lock.json&gt;</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-agents">
+          <summary>Use an agent</summary>
+          <p class="qs-intro">/taxis/llms.txt lists these steps with their commands and the rules an agent keeps: it never reads or sends your key files, and it shows you each Bitcoin transaction before anything is sent.</p>
+          <p class="qs-row"><button type="button" class="btn ghost small" data-agent-prompt>Copy a prompt for your agent</button><a href="/taxis/llms.txt">Open llms.txt</a></p>
+        </details>
+        </div>
+      </details>
 
       <h3 class="gh">Gates on mainnet</h3>
       <ul class="gates">
@@ -787,6 +927,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <dt>Keys</dt><dd>The sealed BLS12-381 <a href="#ceremony">ceremony</a>, with a <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> that re-derives the keys</dd>
         <dt>Bitcoin</dt><dd>One Taproot output, opened by a key-path spend (<a href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki" target="_blank" rel="noopener noreferrer">BIP-341</a>)</dd>
         <dt data-sources hidden>Gates</dt><dd data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></dd>
+        <dt data-sources hidden>Lock tool</dt><dd data-sources hidden><a data-sources-link="file-8-lock-tool-md" href="#" target="_blank" rel="noopener noreferrer">Build it and open a lock</a></dd>
       </dl>
 
       <h3 class="gh">Coming</h3>
@@ -861,7 +1002,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                 <dt>Phase 2</dt><dd>The chain for the wrap circuit, &ldquo;Tacit phase 2: Praxis lock keys&rdquo;: 31 contributions, each with a receipt signed by the coordinator, 15 Dec 23:28 UTC to 16 Dec 18:39 UTC.</dd>
                 <dt>Sealed</dt><dd>The end was mixed with a Bitcoin block and a drand round named before the close (announced 18:40 UTC). The close was signed at 19:01 UTC. Drand quicknet round 34,881,827 came at 19:20 UTC and Bitcoin block 980,451 (<span class="hex">000000000000000000004a1df58240e4930aa917d8476f58b83f078ab87ed1b5</span>) was mined at 20:04 UTC, so neither was known when the chain closed.</dd>
                 <dt>Files</dt><dd>closed head <code>phase2-31</code>, 1,562,102,779 bytes, sha256 <span class="hex">903a3a298ec6029681c769fc760f59f793541995f55cd6eba7269cc450be8fb8</span>; base <span class="hex">bcd6e839f326f9c6bc9e308f3020384c082a3bdd6853eb85877ed8c91b078632</span>; proving key sha256 <span class="hex">e1d73f59bfb73b37983f70e61993b5572ed6bc804a96588b0a48eb43269460e1</span>; verifying key (732 bytes) sha256 <span class="hex">bee8798789a88ad622117d9732f976b22cb4518ca2effcbbdc3a447648c0d850</span>.</dd>
-                <dt>Download</dt><dd>Every chain file is on IPFS: the <a href="https://ipfs.filebase.io/ipfs/QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2" target="_blank" rel="noopener noreferrer">phase 1</a> and <a href="https://ipfs.filebase.io/ipfs/QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9" target="_blank" rel="noopener noreferrer">phase 2</a> manifests list each file&rsquo;s size, sha256 and CID. The wrap circuit the tool reads as its R1CS, <a href="https://ipfs.filebase.io/ipfs/QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc" target="_blank" rel="noopener noreferrer"><code>groth16_circuit.bin</code></a>, is 1,545,308,789 bytes, sha256 <span class="hex">0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78</span>. The files run 1.5 to 9.7&nbsp;GB, and <code>curl -C - -O</code> resumes a cut download.</dd>
+                <dt>Download</dt><dd>Every chain file is on IPFS: the <a href="https://ipfs.filebase.io/ipfs/QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2" target="_blank" rel="noopener noreferrer">phase 1</a> and <a href="https://ipfs.filebase.io/ipfs/QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9" target="_blank" rel="noopener noreferrer">phase 2</a> manifests list each file&rsquo;s size, sha256 and CID. The wrap circuit the tool reads as its R1CS, <a href="https://ipfs.filebase.io/ipfs/QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc" target="_blank" rel="noopener noreferrer"><code>groth16_circuit.bin</code></a>, is 1,545,308,789 bytes, sha256 <span class="hex">0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78</span>. The files run 1.5 to 9.7&nbsp;GB, and <code>curl -C - -O</code> resumes a cut download.<span data-sources hidden> <a data-sources-link="file-7-downloads-md" href="#" target="_blank" rel="noopener noreferrer">The downloads page</a> lists the proving key, the verifying key, the circuit and the lock files with their sizes, hashes and CIDs.</span></dd>
                 <dt>Check it</dt><dd>Both transcripts are public: <a href="https://tacit-p2-wrap.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 2</a> (its <a href="https://tacit-p2-wrap.onrender.com/api/head" target="_blank" rel="noopener noreferrer">head</a> says closed, index 31) and <a href="https://tacit-p1-ceremony.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 1</a>. The <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> and its <a href="https://github.com/z0r0z/tacit/blob/main/ceremony-bls-phase2/verify-ceremony.sh" target="_blank" rel="noopener noreferrer">verify-ceremony.sh</a> re-derive the keys from both.</dd>
               </dl>
               <p>It holds if at least one contributor in each phase discarded their secret.</p>
@@ -969,7 +1110,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <h3>Verify it yourself</h3>
           <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Each command shows what it returned.</p>
           <ol class="cmds" id="cmds"></ol>
-          <p class="mute" data-sources hidden>The gate sources, checker scripts and a rebuild script for the three guest programs are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published here</a>.</p>
+          <p class="mute" data-sources hidden>Every run's statement, proof, key and lock file, the gate sources, the checker scripts and the lock tool are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published in one gist</a>: <a data-sources-link="file-3-verify-md" href="#" target="_blank" rel="noopener noreferrer">the checks and their output</a>, <a data-sources-link="file-7-downloads-md" href="#" target="_blank" rel="noopener noreferrer">the downloads</a> and <a data-sources-link="file-8-lock-tool-md" href="#" target="_blank" rel="noopener noreferrer">the lock tool</a>.</p>
         </div>
       </div>
     </section>
@@ -1009,6 +1150,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=67b40345"></script>
+<script type="module" src="/taxis/app.js?cb=633c56c3"></script>
 </body>
 </html>
