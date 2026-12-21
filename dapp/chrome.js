@@ -476,7 +476,7 @@ function mountSidebar({ main, brand, source, sections, hrefs, reduceMotion }) {
   // Render only the two wave fronts from the Starfish curve scene.
   let drawArt, timer, visible, loading;
   async function createArt() {
-    const { createStage } = await import('/starfish/glyph/engine.js?cb=88650780');
+    const { createStage } = await import('/starfish/glyph/engine.js?cb=e3684813');
     if (signal.aborted) return;
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
