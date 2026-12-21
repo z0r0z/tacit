@@ -16,6 +16,9 @@ export function el(doc, tag, attrs = {}, ...kids) {
   return e;
 }
 const n = (x) => Number(x).toLocaleString('en-US');
+// the address of a part of the page is made from its name; a demo whose name could not be one has no link to itself
+const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const SAFE_ID = /^[a-z0-9_-]{1,60}$/i;
 export const short = (s, a = 8, b = 6) => (String(s).length > a + b + 1 ? `${String(s).slice(0, a)}\u2026${String(s).slice(-b)}` : String(s));
 // "20 Dec 14:27 UTC": the day is shown because a lock's steps can fall on different days
 const UTC = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${d.getUTCDate()} ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
@@ -41,7 +44,7 @@ function stepLi(doc, s, links) {
   if (s.state !== 'pending') {
     if (s.btc?.block) refs.append(ext(doc, explorer(links, 'btcBlock', s.btc.block), `block ${n(s.btc.block)}`));
     if (s.btc?.tx) refs.append(ext(doc, explorer(links, 'btcTx', s.btc.tx), `tx ${short(s.btc.tx)}`, { title: s.btc.tx }));
-    if (s.btc?.tx) { const scan = explorer(links, 'btcTxScan', s.btc.tx); if (scan) refs.append(ext(doc, scan, 'on tacitscan', { title: 'What this transaction did, explained on tacitscan' })); }
+    if (s.btc?.tx && s.scan !== false) { const scan = explorer(links, 'btcTxScan', s.btc.tx); if (scan) refs.append(ext(doc, scan, 'on tacitscan', { title: 'What this transaction did, explained on tacitscan' })); }
     if (s.eth?.block) refs.append(ext(doc, explorer(links, 'ethBlock', s.eth.block), `Ethereum block ${n(s.eth.block)}`));
     if (s.eth?.address) refs.append(ext(doc, explorer(links, 'ethAddress', s.eth.address), short(s.eth.address, 6, 4), { title: s.eth.address }));
     const t = s.at && UTC(s.at); if (t) refs.append(el(doc, 'span', {}, t));
@@ -61,7 +64,8 @@ function factDd(doc, f, links) {
   const dd = el(doc, 'dd', {});
   const href = (f.eth && explorer(links, 'ethAddress', f.eth)) || (f.addr && explorer(links, 'btcAddress', f.addr)) || (f.btcTx && explorer(links, 'btcTx', f.btcTx))
     || (f.ethBlock && explorer(links, 'ethBlock', f.ethBlock)) || (f.btcBlock && explorer(links, 'btcBlock', f.btcBlock)) || (f.gist && explorer(links, 'gist', f.gist));
-  dd.append(href ? ext(doc, href, f.v) : f.v);
+  const here = typeof f.page === 'string' && SAFE_ID.test(f.page) ? `#${f.page}` : null;
+  dd.append(href ? ext(doc, href, f.v) : here ? el(doc, 'a', { href: here }, f.v) : f.v);
   return dd;
 }
 
@@ -126,8 +130,10 @@ export function demoCard(doc, d, links, inside = []) {
   const status = ['done', 'running', 'planned'].includes(d.status) ? d.status : 'planned';
   const steps = Array.isArray(d.steps) ? d.steps : [];
   const ledger = el(doc, 'ol', { class: 'steps' }, steps.map((s) => stepLi(doc, s, links)));
-  const facts = el(doc, 'dl', { class: 'facts' });
-  for (const f of d.facts || []) facts.append(el(doc, 'dt', {}, f.k), factDd(doc, f, links));
+  const facts = el(doc, 'dl', { class: 'facts' }), taken = new Set([`demo-${d.id}`, `demo-${d.id}-h`, `demo-${d.id}-steps`]);
+  // each row has an address of its own (`#demo-eth-75-verify`): a link to it opens "All steps" and lands on the row
+  const rowId = (k) => { const base = `demo-${d.id}-${slug(k) || 'row'}`; let id = base, i = 2; while (taken.has(id)) id = `${base}-${i++}`; taken.add(id); return id; };
+  for (const f of d.facts || []) facts.append(el(doc, 'dt', { id: rowId(f.k) }, f.k), factDd(doc, f, links));
   const chains = [...new Set((Array.isArray(d.chains) ? d.chains : []).filter((c) => c === 'btc' || c === 'eth'))];
   const flow = (Array.isArray(d.flow) ? d.flow : []).slice(0, 3);
   const when = [d.statusText || status, DAY(d.date)].filter(Boolean).join(' \u00b7 ');
@@ -141,12 +147,12 @@ export function demoCard(doc, d, links, inside = []) {
     el(doc, 'div', { class: 'demo-h' },
       el(doc, 'span', { class: 'route' }, chains.length ? el(doc, 'span', { class: 'ic' }, chains.map((c) => icon(doc, LOGO[c]))) : null, d.route || null),
       el(doc, 'span', { class: `chip${status === 'running' ? ' live' : ''}` }, when)),
-    el(doc, 'h3', { id: `demo-${d.id}-h` }, d.title),
+    el(doc, 'h3', { id: `demo-${d.id}-h` }, SAFE_ID.test(String(d.id)) ? el(doc, 'a', { class: 'self', href: `#demo-${d.id}` }, d.title) : d.title),
     d.plain ? el(doc, 'p', { class: 'plain' }, d.plain) : null,
     flow.length ? el(doc, 'ol', { class: 'nodes rail', 'aria-label': 'What happened' }, flow.map((n, i) => railNode(doc, n, steps, links, i === flow.length - 1))) : null,
     pool,
     ...inside.map((f) => foldLine(doc, f, links)),
-    el(doc, 'details', {}, el(doc, 'summary', {}, 'All steps'), el(doc, 'div', { class: 'more-body' },
+    el(doc, 'details', {}, el(doc, 'summary', { id: `demo-${d.id}-steps` }, 'All steps'), el(doc, 'div', { class: 'more-body' },
       d.summary ? el(doc, 'p', { class: 'sum' }, d.summary) : null,
       ledger,
       d.headline ? el(doc, 'p', { class: 'headline' }, d.headline) : null,
@@ -205,6 +211,32 @@ export function mountDeep(doc, { hash = () => doc.defaultView?.location?.hash ||
   doc.defaultView?.addEventListener('hashchange', () => open(hash())?.scrollIntoView?.());
   for (const a of doc.querySelectorAll('a[href^="#"]')) a.addEventListener('click', () => open(a.getAttribute('href')));   // opened before the browser follows the link
   return { open: (h) => !!open(h) };
+}
+
+// ---- a link to a part of the page ----------------------------------------------------------------------------------------------------------------------------
+
+// A link to a part of the page (`#demo-eth-75`, `#demo-eth-75-verify`, `#verify`) has to land on it and show it. The demo list is drawn from data after the page has loaded, so the browser
+// cannot scroll to a card that is not there yet, and what it scrolled to below the list is pushed down when the list comes in; the rows behind "All steps" sit in a closed fold. So the
+// page follows the link itself: when it starts, when the list is in (unless the reader has already moved: `moved`) and when the address changes. `force` scrolls even where the
+// browser has already done so; without it only a target the browser could not reach is scrolled to (the browser's own scroll is smooth, and is left alone).
+const TAB_HASH = /^(decode|life|compare|verify)$/;
+export function landOn(doc, { moved = () => false, force = true } = {}) {
+  if (moved()) return null;
+  let id = ''; try { id = decodeURIComponent(String(doc.defaultView?.location?.hash || '').slice(1)); } catch { return null; }
+  if (!id) return null;
+  const tab = TAB_HASH.test(id), e = doc.getElementById(tab ? 'lab' : id);
+  if (!e) return null;
+  const reachable = e.getClientRects().length > 0;
+  if (e.localName === 'details') e.open = true;
+  for (let p = e.parentElement; p; p = p.parentElement) if (p.localName === 'details') p.open = true;
+  if (tab) doc.getElementById(`t-${id}`)?.click();
+  if (force || tab || !reachable) e.scrollIntoView?.({ block: e.localName === 'dt' ? 'center' : 'start', behavior: force ? 'instant' : 'smooth' });
+  return e;
+}
+
+export function mountLanding(doc) {
+  doc.defaultView?.addEventListener('hashchange', () => landOn(doc, { force: false }));
+  return (opts) => landOn(doc, opts);
 }
 
 // ---- the decoder ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -347,12 +379,14 @@ export function mountTabs(root) {
       if (on && focus) t.focus();
     }
   };
-  root.addEventListener('click', (e) => { const t = e.target.closest?.('[role="tab"]'); if (t) select(t.dataset.tab); });
+  // a tab chosen by the reader goes into the address, so that the address always links to what is on screen (`#verify`); a page that cannot change its address keeps it
+  const remember = (id) => { try { doc.defaultView.history.replaceState(null, '', `#${id}`); } catch { /* left as it is */ } };
+  root.addEventListener('click', (e) => { const t = e.target.closest?.('[role="tab"]'); if (t) { select(t.dataset.tab); remember(t.dataset.tab); } });
   root.addEventListener('keydown', (e) => {
     const i = tabs.indexOf(doc.activeElement); if (i < 0) return;
     const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
     if (to == null) return;
-    e.preventDefault(); select(tabs[(to + tabs.length) % tabs.length].dataset.tab, true);
+    e.preventDefault(); const id = tabs[(to + tabs.length) % tabs.length].dataset.tab; select(id, true); remember(id);
   });
   for (const a of doc.querySelectorAll('[data-tab-link]')) a.addEventListener('click', () => select(a.dataset.tabLink));
   return { select };
@@ -408,6 +442,32 @@ export function mountCommands({ root, commands = COMMANDS, writeText = (t) => na
     });
     return el(doc, 'li', {}, el(doc, 'p', {}, c.title), el(doc, 'div', { class: 'cmd' }, btn, pre, c.out ? el(doc, 'pre', { class: 'exp' }, c.out) : null));
   }));
+}
+
+// the quick start: the gist's address into its clone line, a Copy button on every command block, and the prompt for an agent
+const AGENT_FILE = '/taxis/llms.txt';
+export function agentPrompt(origin) {
+  const o = /^https?:\/\//.test(origin || '') ? origin : 'https://tacit.finance';
+  return `Read ${o}${AGENT_FILE} and follow it to help me lock sats to an Ethereum balance with Taxis. Do not read or send my key files, and show me each Bitcoin transaction before anything is sent.`;
+}
+export function mountQuickstart(doc, { url = SOURCES_URL, writeText = (t) => navigator.clipboard?.writeText(t) } = {}) {
+  const root = doc.getElementById('quickstart');
+  if (!root) return false;
+  const ok = /^https:\/\//.test(url);
+  for (const c of root.querySelectorAll('code[data-clone]')) c.textContent = ok ? `git clone ${url}.git taxis && cd taxis` : '';
+  const press = (btn, label, text) => btn.addEventListener('click', async () => {
+    try { await writeText(text()); btn.textContent = 'Copied'; } catch { btn.textContent = 'Select and copy'; }
+    setTimeout(() => { btn.textContent = label; }, 1600);
+  });
+  for (const box of root.querySelectorAll('.cmd')) {
+    const code = box.querySelector('code');
+    if (!code || box.querySelector('button')) continue;
+    const btn = el(doc, 'button', { type: 'button', class: 'btn ghost small copy', 'aria-label': 'Copy this command' }, 'Copy');
+    press(btn, 'Copy', () => code.textContent);
+    box.prepend(btn);
+  }
+  for (const b of root.querySelectorAll('[data-agent-prompt]')) press(b, b.textContent, () => agentPrompt(doc.defaultView?.location?.origin));
+  return true;
 }
 
 // reveal whatever names the sources, once there is somewhere to send the reader

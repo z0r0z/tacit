@@ -7,10 +7,10 @@
 
 import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from './tacit_wallet_v2.js';
 import {
-  V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, formatValue, formatUnits,
+  V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced, UNCERTAIN_DEPOSIT,
-} from '/starfish/wallet/starfish-v2.js?cb=e38ad887';
+} from '/starfish/wallet/starfish-v2.js?cb=24c0c8d1';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -60,6 +60,7 @@ const SEL = Object.freeze({
   permit2Nonce: '927da105', registryTypeHash: 'fe04b106', approve: '095ea7b3', balanceOf: '70a08231', stale: '4e03f8ed',
   deposit: 'c86a63b1', permit: 'e26b203f', daiPermit: '7eda8e7a', permit2: '0c560a84', ethWst: 'b0508348',
   force: '4965c9d5', reclaim: '1daa57fb', maxForcedLen: 'a7c7a872', forceFee: '67561b06', forceFeeNow: 'e6a772b5',
+  stableSwap: '4738fbd1', stableQuote: '8f79306e',
 });
 
 let cfg = {};
@@ -417,6 +418,53 @@ function swapNote(asset, max, gets) {
 }
 function ethSwapData(asset, spent, refund, deadline, route) {
   return `0x${SWAP_SEL.deposit}${depositTuple(asset, spent, refund)}${word(deadline)}${word(224)}${dynamicBytes(route)}`;
+}
+// DAI paid for in USDC, USDT or USDS (TacitV2StableZap): a Permit2 signature pulls the pay token and the zap swaps
+// it to DAI itself, so only DAI (asset 3) takes this kind. `isSwapKind`'s ETH path is untouched by any of this.
+const isStableKind = (asset, kind) => kind === 'stable-swap' && Number(asset) === 3;
+function stableSwapData(asset, spent, refund, token, amountIn, minDy, nonce, deadline, signature) {
+  const d = depositTuple(asset, spent, refund), s = strip(signature);
+  return `0x${SEL.stableSwap}${d}${addr(token)}${word(amountIn)}${word(minDy)}${word(nonce)}${word(deadline)}${word(352)}${dynamicBytes(s)}`;
+}
+function stableNote(payKey, amountIn, decimals, daiValue) {
+  const symbol = STABLE_PAY.find((p) => p.key === payKey)?.symbol || payKey.toUpperCase();
+  const shown = Number(amountIn) / 10 ** decimals;
+  return `${formatValue(daiValue)} DAI lands private, zapped from ${symbol}: the fee is bought on top of it.\nYou pay up to ${shown.toLocaleString('en-US', { maximumFractionDigits: 6 })} ${symbol}, plus the network fee. The swap to DAI and the deposit are one transaction, and ${symbol} it does not need comes back as DAI.\nIf this deposit is never picked up, it is returned to you in DAI, not ${symbol}, after 7 days.`;
+}
+// Curve prices USDC and USDT into DAI live, through the zap's own view. USDS has no such view here (Uniswap's own
+// quoter reverts by design to return its answer, which is not safe to read from a page the way Curve's view is), so
+// it gets a flat buffer instead: DAI and USDS trade close to 1:1, and this only sizes how much is pulled -- the
+// zap's own floor (`minDy`, set to exactly the DAI this deposit asks for) is what actually protects the deposit.
+const STABLE_SLIPPAGE_BPS = 50n;
+async function stableAmountIn(c, payKey, base) {
+  const token = c[payKey], decimals = STABLE_PAY.find((p) => p.key === payKey)?.decimals ?? 18;
+  const scale = 10n ** BigInt(18 - decimals);
+  let amountIn = (base / scale) * (10_000n + STABLE_SLIPPAGE_BPS) / 10_000n + 1n;
+  if (payKey === 'usds') return amountIn;
+  for (let k = 0; k < 6; k++) {
+    const dy = readWord(await read(c.stableZap, `0x${SEL.stableQuote}${addr(token)}${word(amountIn)}`).catch(() => null));
+    if (dy >= base) return amountIn;
+    amountIn += amountIn / 40n + 1n;
+  }
+  return amountIn;
+}
+async function stableApprovePermit2(token, who, options) {
+  options.onStage?.('approve', { step: 'wallet', amount: 'unlimited' });
+  let hash;
+  try { hash = sentHash(await sendTx({ to: token, data: staticCall(SEL.approve, [addr(PERMIT2), word((1n << 256n) - 1n)]), value: 0n, label: 'Approve spending through Permit2' })); }
+  catch (e) {
+    const text = sendFailureText(e, 3);
+    throw said(/cancelled/.test(text) ? 'You cancelled the approval in your wallet. Nothing was sent.' : text, { cause: e });
+  }
+  options.onStage?.('approve', { step: 'mining', txHash: hash });
+  const until = Date.now() + DAI_APPROVAL_WAIT_MS;
+  for (;;) {
+    if (await daiAllowance(token, who, PERMIT2).catch(() => 0n) > 0n) return;
+    const status = hash && cfg.txStatus ? await Promise.resolve(cfg.txStatus(hash)).catch(() => null) : null;
+    if (status === 'reverted') throw said('The approval failed on Ethereum, so nothing was deposited. Press Deposit to try again.');
+    if (Date.now() >= until) throw said('The approval has not confirmed yet, so nothing was deposited. Once it confirms, press Deposit again.');
+    await pause(Number(cfg.pollMs ?? 3000));
+  }
 }
 function forcedData(payload) { return `0x${SEL.force}${word(32)}${dynamicBytes(hex(payload))}`; }
 function tokenFor(info, asset) {
@@ -1065,8 +1113,8 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   if (value >= 1n << 64n) throw new Error('That amount is too large.');
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
-  // paying with ETH, the amount asked for is what lands private: the fee is bought on top of it
-  if (isSwapKind(asset, kind)) {
+  // paying with ETH or a stablecoin, the amount asked for is what lands private: the fee is bought on top of it
+  if (isSwapKind(asset, kind) || isStableKind(asset, kind)) {
     const want = value;
     value += terms.paidOut(fee);
     for (let k = 0; k < 8; k++) {
@@ -1084,11 +1132,21 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   let swapMax = null;
   if (isSwapKind(asset, kind)) swapMax = (await swapQuote(await initWallet(), Number(asset), value, BigInt(now() + 1800))).max;
   if (swapMax != null) swapMax = swapCeiling(swapMax);
-  await confirmSpend(options, { kind: 'deposit', uncertain: uncertainDeposit(wallet, asset), asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note: swapMax != null ? swapNote(asset, swapMax, BigInt(amount)) : undefined });
+  // paying with a stablecoin: same idea, sized in the pay token's own units instead of ETH
+  let stableMax = null, payToken = null;
+  if (isStableKind(asset, kind)) {
+    payToken = STABLE_PAY.some((p) => p.key === options.payToken) ? options.payToken : null;
+    if (!payToken) throw said('Pick which stablecoin to pay with. Nothing was sent.');
+    stableMax = await stableAmountIn(configuredContracts(), payToken, amountBase(value));
+  }
+  const note = swapMax != null ? swapNote(asset, swapMax, BigInt(amount))
+    : stableMax != null ? stableNote(payToken, stableMax, STABLE_PAY.find((p) => p.key === payToken).decimals, BigInt(amount))
+    : undefined;
+  await confirmSpend(options, { kind: 'deposit', uncertain: uncertainDeposit(wallet, asset), asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note });
   const refund = refundAddress();
   // (each attempt takes its own deposit nonce from the wallet's counter, which is fine: nothing has gone to Ethereum, and the body the transaction names is the last proof's)
   const { spent } = await proveFitting(() => wallet.deposit(terms, shares, value, fee, refund), options);
-  return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind, swapMax };
+  return { feeQuote, state, terms, asset, value, fee, shares, refund, spent, kind, swapMax, stableMax, payToken };
 }
 async function submitDeposit(short, posted, asset, tx, submit = null) {
   let txHash, phase;
@@ -1120,13 +1178,31 @@ async function deposit(wallet, asset, amount, options = {}) {
   assertOpenForDeposits();
   options.onStage?.('sending', { asset, amount: String(amount), kind: 'deposit' });
   const who = owner();
-  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), Number(asset) === 4 || isSwapKind(asset, options.kind) ? options.kind : null, options);
+  const built = await buildDeposit(wallet, Number(asset), BigInt(amount), Number(asset) === 4 || isSwapKind(asset, options.kind) || isStableKind(asset, options.kind) ? options.kind : null, options);
   saveCounters(wallet, wallet.shortAddress());
   const info = await initWallet();
   const c = configuredContracts(), body = built.spent.body();
   const base = amountBase(built.value);
   let data, value = 0n, to = built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap;
-  if (built.asset === 3 && !isSwapKind(built.asset, built.kind)) {
+  if (isStableKind(built.asset, built.kind)) {
+    const token = c[built.payToken];
+    if (!/^0x[0-9a-f]{40}$/i.test(String(c.stableZap || '')) || !/^0x[0-9a-f]{40}$/i.test(String(token || ''))) throw said('Paying with a stablecoin is not available. Nothing was sent.');
+    // the floor the zap must deliver in DAI is the deposit's own amount (what every other branch's calldata encodes via `spent.depositAmount()`,
+    // not the pre-signature `built.value` estimate `base` above was sized from): re-derived here so the swap can never under-fund the deposit it feeds.
+    const stableBase = amountBase(built.spent.depositAmount());
+    // re-sized after the proof, same as the ETH case: the quote is asked for again, and nothing is sent that could pay more than what was confirmed
+    const amountIn = await stableAmountIn(c, built.payToken, stableBase);
+    if (amountIn > built.stableMax) throw said('The price moved while this was proving. Nothing was sent. Press Deposit again for a fresh quote.');
+    if (await daiAllowance(token, who, PERMIT2).catch(() => 0n) <= 0n) await stableApprovePermit2(token, who, options);
+    const nonce = randomNonce(), deadline = BigInt(now() + 1800);
+    options.onStage?.('sign', { amount: String(amountIn) });
+    const sig = await signTypedData({
+      types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }], TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }] },
+      primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId: Number(cfg.chainId || 1), verifyingContract: PERMIT2 },
+      message: { permitted: { token, amount: String(amountIn) }, spender: c.stableZap, nonce: String(nonce), deadline: String(deadline) },
+    }, who);
+    to = c.stableZap; data = stableSwapData(built.asset, built.spent, built.refund, token, amountIn, stableBase, nonce, deadline, sig);
+  } else if (built.asset === 3 && !isSwapKind(built.asset, built.kind)) {
     ({ to, data } = await daiDeposit(built, tokenFor(info, 3), who, c, options));
   } else if (built.asset === 1 && built.kind !== 'wsteth') {
     data = chainDepositData(built.asset, built.spent, built.refund); value = base;
