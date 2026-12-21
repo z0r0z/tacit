@@ -210,7 +210,7 @@ function paintActs() {
   tickBars();
 }
 /// The activity list's markup for these rows (exported for the page's own screenshots and tests).
-export function actsHtml(rows) {
+function actsHtml(rows) {
   return rows.map((r) => {
     const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
     if (!a) return '';
@@ -1257,3 +1257,5 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
 } else {
   card.hidden = true;
 }
+
+export { actsHtml };
