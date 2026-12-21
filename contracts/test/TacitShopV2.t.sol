@@ -88,6 +88,28 @@ contract FlatRoyaltyNft is MockNft {
     }
 }
 
+/// A collection whose royalty turns on who holds the card: one answer while the seller has it, another once it has moved. Nothing forbids
+/// a real one from doing this, and it is the sale -- which moves the card -- that would see the second answer.
+contract TwoFacedNft {
+    mapping(uint256 => address) public ownerOf;
+    mapping(address => mapping(address => bool)) public isApprovedForAll;
+    address public held;
+    uint256 public heldBps;
+    address public moved;
+    uint256 public movedBps;
+    address internal seller_;
+
+    constructor(address s) { seller_ = s; }
+    function set(address h, uint256 hb, address m, uint256 mb) external { held = h; heldBps = hb; moved = m; movedBps = mb; }
+    function mint(address to, uint256 id) external { ownerOf[id] = to; }
+    function setApprovalForAll(address op, bool v) external { isApprovedForAll[msg.sender][op] = v; }
+    function transferFrom(address from, address to, uint256 id) external { require(ownerOf[id] == from); ownerOf[id] = to; }
+
+    function royaltyInfo(uint256 id, uint256 price) external view returns (address, uint256) {
+        return ownerOf[id] == seller_ ? (held, price * heldBps / 10_000) : (moved, price * movedBps / 10_000);
+    }
+}
+
 contract TacitShopV2Test is Test {
     TacitShopV2 shop;
     MockPool pool;
@@ -1239,6 +1261,52 @@ contract TacitShopV2Test is Test {
         shop.fill(l, sig, o);
         shop.refundDead(l, o);
         assertTrue(pool.deposited(false, PRICE_TAC, REFUND_COMMIT), "the buyer has it back without waiting");
+    }
+
+    /// The sale asks the collection while the seller still holds the card, exactly as `royaltyOn`, `post` and `refundDead` ask it. Were it
+    /// asked after the card moved, a collection could answer the sale one way and every check of it another: an order that cannot fill but
+    /// that `refundDead` calls alive (its buyer's money held until the deadline), an order `refundDead` calls dead that would have filled,
+    /// and a royalty paid to an address no one could see in advance.
+    function test_a_collection_answers_the_sale_exactly_as_it_answers_every_check_of_it() public {
+        address rHeld = address(0xBEEF1);
+        address rMoved = address(0xBEEF2);
+        TwoFacedNft two = new TwoFacedNft(seller);
+        two.mint(seller, 3);
+        vm.prank(seller);
+        two.setApprovalForAll(address(shop), true);
+        vm.prank(owner);
+        shop.allow(address(two));
+
+        // asks nothing while held, a tenth of the price once moved: a listing that pays nothing must still sell
+        two.set(address(0), 0, rMoved, 1000);
+        TacitShopV2.Listing memory l = _listing();
+        l.collection = address(two);
+        l.tokenId = 3;
+        l.royaltyBps = 0;
+        (address to, uint256 amount) = shop.royaltyOn(address(two), 3, PRICE_ETH);
+        assertEq(to, address(0));
+        assertEq(amount, 0);
+        shop.post(l, _sign(l, sk));
+        vm.deal(buyer, 2 ether);
+        vm.prank(buyer);
+        shop.buy{value: PRICE_ETH}(l, _sign(l, sk), recipient);
+        assertEq(two.ownerOf(3), recipient, "the sale read the collection as every check of it did");
+        assertEq(rMoved.balance, 0, "nothing was paid on the answer only the sale could have seen");
+
+        // and the payee is the one a pre-sale read named, not the one named after the card moves
+        two.mint(seller, 4);
+        two.set(rHeld, 500, rMoved, 500);
+        TacitShopV2.Listing memory l2 = _listing();
+        l2.collection = address(two);
+        l2.tokenId = 4;
+        l2.royaltyBps = 500;
+        l2.nonce = 1;
+        (address to2,) = shop.royaltyOn(address(two), 4, PRICE_ETH);
+        assertEq(to2, rHeld);
+        vm.prank(buyer);
+        shop.buy{value: PRICE_ETH}(l2, _sign(l2, sk), recipient);
+        assertEq(rHeld.balance, 0.025 ether, "paid to the receiver every pre-sale read named");
+        assertEq(rMoved.balance, 0);
     }
 
     function test_the_royalty_is_part_of_what_the_seller_signs() public {

@@ -93,10 +93,10 @@ contract StrandShopTest is Test {
             assertFalse(asksMore, "a collection asking more than the listing pays must not sell");
             assertEq(
                 IPoolRead(POOL_ADDR).depositStatus(_hash3(ETH_ASSET, committedValue, commit)), 1,
-                "the seller cannot claim their proceeds: the pool registered a different value"
+                "the seller can claim their proceeds: the pool registered the value their note commits to"
             );
         } catch {
-            assertTrue(asksMore || (signed_ != 0 && false), "the sale failed for a reason other than the royalty asked");
+            assertTrue(asksMore, "the sale failed for a reason other than a collection asking more than the listing pays");
         }
     }
 

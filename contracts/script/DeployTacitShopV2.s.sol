@@ -25,7 +25,8 @@ interface IPoolAssetsV2 {
 ///         Build it with the settings the review saw (solc 0.8.37, prague, via_ir, 200 optimizer runs, no metadata hash), not this repo's size-minimising
 ///         foundry.toml, so the verified source matches. SHOP_OWNER defaults to the ops multisig (the owner can only allow a collection or open the shop
 ///         to every collection, for good). Wiring is the first shop's: the fee is 1% (immutable) to the same two addresses. The collections the first shop
-///         sells are allowed here from the start; the royalty is each collection's own (ERC-2981), capped at 10% of the price.
+///         sells are allowed here from the start. A royalty is the share of the price a LISTING pays (at most 10%, `MAX_ROYALTY_BPS`), signed by
+///         the seller and paid to whoever the collection names through ERC-2981; the collection's own answer only bounds a sale, never raises it.
 ///         After it lands: CARDS_SHOP and CARDS_FROM_BLOCK in dapp/shop/cards.js, SHOP_ADDR on tacit-api and on tacit-settle, and each collection with a
 ///         transfer validator (Normies) adds the new address to its operator whitelist.
 contract DeployTacitShopV2 is Script {

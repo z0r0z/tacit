@@ -44,7 +44,9 @@ import {ShopBox, IShopNft, IShopPool, IShopPermit, IShopChain} from "./TacitShop
 ///         that reads two words and nothing more), and is taken from what the seller would have received: the buyer pays the listed price and
 ///         the fee is unchanged. The collection's answer can only hold a sale back, never raise what it pays: a collection that asks for more
 ///         than the listing pays cannot sell through it (the sale reverts, the buyer is refunded, the seller lists again at the new rate), and
-///         neither can one that names no receiver while the listing pays a royalty. So a listing cannot turn a collection's royalty off, and a
+///         neither can one that names no receiver while the listing pays a royalty. So a listing cannot turn off a royalty the shop can read --
+///         `royaltyInfo` on the collection itself, two words, inside `ROYALTY_GAS` -- and a royalty published any other way (a royalty registry
+///         off the collection, an answer that costs more than the limit, one shaped some other way) is one the shop never sees and never pays. A
 ///         collection that lowers its royalty after a listing was signed is still paid what that listing says. A receiver that refuses ETH
 ///         cannot stop a sale (the ETH is forced to it).
 /// @dev    Commitments (a listing's, an order's refund) should be fresh for each listing currency and each order and kept private
@@ -56,8 +58,10 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     /// What the seller signs. A currency whose price is zero is not accepted. `tacCommit` and `ethCommit` are the pool
     /// deposit commitments the proceeds are wrapped under (committing to (price - fee - royalty) / UNIT of that currency); `payTo` is
     /// paid in public instead when the pool refuses the wrap. `expiry` is required (a listing is good up to and including
-    /// it). `nonce` is raised past by `cancelBelow`. `royaltyBps` is the share of the price the listing pays as a royalty, to the
-    /// receiver the collection names; a collection that asks for more than it stops the listing selling.
+    /// it). `nonce` is raised past by `cancelBelow`. `royaltyBps` is the share of the price the listing PAYS as a royalty -- not a ceiling on
+    /// what the collection may take -- to whichever receiver the collection names at the moment of the sale. A collection that asks for more
+    /// than it stops the listing selling; one that asks for less, or asks for nothing at all while still naming a receiver, is paid this share
+    /// anyway. A seller's app sets it from `royaltyOn` and signs it, which is what makes the proceeds knowable in advance.
     struct Listing {
         address collection;
         uint256 tokenId;
@@ -136,8 +140,9 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     uint256 public constant MAX_FEE_BPS = 500;
     /// The most a royalty can ever take of a price, whatever a collection says or a listing allows: 10%.
     uint256 public constant MAX_ROYALTY_BPS = 1000;
-    /// The gas the collection's `royaltyInfo` may use. One that needs more is read as having no royalty (the same answer for every caller:
-    /// the call is never started with less).
+    /// The gas the collection's `royaltyInfo` may use. One that needs more is read as naming no receiver and asking nothing (the same answer
+    /// for every caller: the call is never started with less), so a listing that pays a royalty cannot sell it at all, and one that pays none
+    /// sells it with none.
     uint256 public constant ROYALTY_GAS = 100_000;
     /// The longest a listing can be good for, from now: a listing that ends too far off is refused (a listing that never ended would
     /// come back to life if the card ever returned to its seller).
@@ -295,7 +300,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     //////////////////////////////////////////////////////////////*/
 
     /// @notice Completes a buy: the box named by `o` is collected, the card goes to `o.recipient`, the seller is paid
-    ///         `price - fee` (wrapped into the pool under the listing's note, or in public if the pool refuses it), the fee
+    ///         `price - fee - royalty` (wrapped into the pool under the listing's note, or in public if the pool refuses it), the fee
     ///         goes to its address, and a payment above the price goes to `o.refundTo`. Anyone may call it. It reverts, and
     ///         moves nothing, unless the listing is good, the box holds at least the price, and the card arrives.
     function fill(Listing calldata l, bytes calldata sig, Order calldata o) external nonReentrant {
@@ -435,6 +440,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     /// @notice What a listing at `price` with `royaltyBps` pays as a royalty: the amount a sale takes off the seller's proceeds, so a seller's
     ///         app can work out the note to commit to (price less `feeOn(price)` less this) without trusting its own arithmetic.
     function royaltyDue(uint256 price, uint16 royaltyBps) external pure returns (uint256 royalty) {
+        if (royaltyBps > MAX_ROYALTY_BPS) revert BadListing();
         royalty = price * royaltyBps / 10_000;
         royalty -= royalty % UNIT;
     }
@@ -537,11 +543,14 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         // the seller must hold the card: a collection whose transferFrom ignored `from` could otherwise move another holder's
         // card through the shop's approval
         if (IShopNft(l.collection).ownerOf(l.tokenId) != l.seller) revert NotForSale();
+        // asked while the seller still holds the card, as `post`, `royaltyOn` and `_canFill` all ask it: a collection whose answer turns on
+        // who owns the card would otherwise answer the sale one way and every check of it another, and no refund could be had before the
+        // order's deadline. (Between blocks a collection can still change its answer; this is what keeps one transaction honest with itself.)
+        (address royaltyTo, uint256 royalty) = _checkRoyalty(l, price);
         IShopNft(l.collection).transferFrom(l.seller, recipient, l.tokenId);
         if (IShopNft(l.collection).ownerOf(l.tokenId) != recipient) revert NotDelivered();
         uint256 fee = price * FEE_BPS / 10_000;
         fee -= fee % UNIT;
-        (address royaltyTo, uint256 royalty) = _checkRoyalty(l, price);
         _send(eth, fee, eth ? ETH_FEE_TO : TAC_FEE_TO);
         _send(eth, royalty, royaltyTo);
         // every term here is the listing's own (its price, this shop's fee rate, its royalty share), so this is the amount the seller's
