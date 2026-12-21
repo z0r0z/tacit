@@ -29,21 +29,24 @@ import {ShopBox, IShopNft, IShopPool, IShopPermit, IShopChain} from "./TacitShop
 ///         note when it is exactly what the order said it would pay, and to the order's public refund address otherwise.
 ///
 ///         A pool deposit is bound to the value its note commits to, so a wrap of any other amount would strand it. The shop
-///         therefore wraps only amounts a signer fixed in advance: the seller's proceeds (price less fee, known from the
-///         listing) and an order's whole payment; a payment above the price sends the surplus to the refund address, in public.
+///         therefore wraps only amounts a signer fixed in advance: the seller's proceeds (price less fee and royalty, every one
+///         of them read off the listing) and an order's whole payment; a payment above the price sends the surplus to the refund
+///         address, in public. Nothing a collection, a buyer or a caller does at the time of a sale may change a wrapped amount.
 ///
 ///         WHICH CARDS. At first the owner allows collections one at a time (Zombi, zOrgz). `openToAll` then lifts the
 ///         limit for good: any ERC-721 sells, the collection's own `transferFrom` is the only thing trusted, and a card that is
 ///         not found at the receiving address afterwards reverts the sale. Before that the owner can only add a collection,
 ///         never remove one, and has no say over listings, fees, boxes or money.
-///         ROYALTIES. At each sale the shop asks the collection what its royalty is on that token at that price (ERC-2981 `royaltyInfo`, a call
-///         with a gas limit that reads two words and nothing more). A collection that does not answer pays none. The royalty is paid in the
-///         sale's currency, in public, to the address the collection names, and is taken from what the seller would have received: the buyer
-///         pays the listed price and the fee is unchanged. The seller signs `maxRoyaltyBps`, the most they accept (never above
-///         `MAX_ROYALTY_BPS`): a collection that raises its royalty after a listing was signed cannot take more than the seller agreed to (the
-///         sale reverts, the buyer is refunded, the seller lists again), and a listing cannot turn a collection's royalty off, since a royalty
-///         above what a listing allows stops it selling. A receiver that refuses ETH cannot stop a sale (the ETH is forced to it). The royalty
-///         is on the pool's unit like every amount here, rounded down.
+///         ROYALTIES. A listing pays `royaltyBps` of its price as a royalty (never above `MAX_ROYALTY_BPS`), on the pool's unit like the fee
+///         and rounded down the same way. The seller signs it, so what the sale leaves them is known when they sign it and their note can
+///         commit to it — the amount a sale pays is fixed by the listing alone, never by what the collection answers at the time of the sale.
+///         It is paid in the sale's currency, in public, to the address the collection names (ERC-2981 `royaltyInfo`, a call with a gas limit
+///         that reads two words and nothing more), and is taken from what the seller would have received: the buyer pays the listed price and
+///         the fee is unchanged. The collection's answer can only hold a sale back, never raise what it pays: a collection that asks for more
+///         than the listing pays cannot sell through it (the sale reverts, the buyer is refunded, the seller lists again at the new rate), and
+///         neither can one that names no receiver while the listing pays a royalty. So a listing cannot turn a collection's royalty off, and a
+///         collection that lowers its royalty after a listing was signed is still paid what that listing says. A receiver that refuses ETH
+///         cannot stop a sale (the ETH is forced to it).
 /// @dev    Commitments (a listing's, an order's refund) should be fresh for each listing currency and each order and kept private
 ///         until used: the pool takes a deposit id once, so anyone who knows one and wraps that exact amount under it first (a gift
 ///         the commitment's owner can spend) turns the shop's wrap into a public payment. Nothing is stranded either way.
@@ -51,9 +54,10 @@ import {ShopBox, IShopNft, IShopPool, IShopPermit, IShopChain} from "./TacitShop
 ///         `FEE_BPS` of the price rounded down to a unit; TAC fees go to `TAC_FEE_TO` and ETH fees to `ETH_FEE_TO`.
 contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     /// What the seller signs. A currency whose price is zero is not accepted. `tacCommit` and `ethCommit` are the pool
-    /// deposit commitments the proceeds are wrapped under (committing to (price - fee) / UNIT of that currency); `payTo` is
+    /// deposit commitments the proceeds are wrapped under (committing to (price - fee - royalty) / UNIT of that currency); `payTo` is
     /// paid in public instead when the pool refuses the wrap. `expiry` is required (a listing is good up to and including
-    /// it). `nonce` is raised past by `cancelBelow`. `maxRoyaltyBps` is the most of the price the seller lets a royalty take.
+    /// it). `nonce` is raised past by `cancelBelow`. `royaltyBps` is the share of the price the listing pays as a royalty, to the
+    /// receiver the collection names; a collection that asks for more than it stops the listing selling.
     struct Listing {
         address collection;
         uint256 tokenId;
@@ -65,7 +69,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         address payTo;
         uint64 expiry;
         uint256 nonce;
-        uint16 maxRoyaltyBps;
+        uint16 royaltyBps;
     }
 
     /// What the buyer commits to (it is the box's salt, so every field is bound to the address the money is paid to).
@@ -100,6 +104,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     error BadConfig();
     error RoyaltyTooHigh(uint256 royalty, uint256 allowed);
     error LowGas();
+    error NoRoyaltyTo();
 
     /// `shielded`: the seller's proceeds went into the pool (false: paid in public to the listing's `payTo`). `royalty` went to `royaltyTo`.
     event Sold(
@@ -142,7 +147,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     uint256 public constant FILL_GAS = 1_500_000;
 
     bytes32 internal constant LISTING_TYPEHASH = keccak256(
-        "Listing(address collection,uint256 tokenId,address seller,uint256 priceTac,uint256 priceEth,bytes32 tacCommit,bytes32 ethCommit,address payTo,uint64 expiry,uint256 nonce,uint16 maxRoyaltyBps)"
+        "Listing(address collection,uint256 tokenId,address seller,uint256 priceTac,uint256 priceEth,bytes32 tacCommit,bytes32 ethCommit,address payTo,uint64 expiry,uint256 nonce,uint16 royaltyBps)"
     );
 
     /// TAC (the ERC-20), the confidential pool and TAC's and ETH's asset ids there.
@@ -404,7 +409,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
                     l.payTo,
                     l.expiry,
                     l.nonce,
-                    l.maxRoyaltyBps
+                    l.royaltyBps
                 )
             )
         );
@@ -420,10 +425,18 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         return _box(keccak256(abi.encode(o)));
     }
 
-    /// @notice The royalty a sale of `tokenId` of `collection` at `price` pays, and to whom, as a sale would pay it (zero when the collection
-    ///         names none, or names one the shop would never pay: the shop itself, or to the zero address).
+    /// @notice What `collection` asks for a sale of `tokenId` at `price`, and to whom: the least a listing at that price must pay to sell
+    ///         (a listing pays its own `royaltyBps` of the price, which a seller's app sets from this). Nothing, and no receiver, when the
+    ///         collection names none or names one the shop would never pay (itself, or the zero address).
     function royaltyOn(address collection, uint256 tokenId, uint256 price) external view returns (address to, uint256 amount) {
         return _royalty(collection, tokenId, price);
+    }
+
+    /// @notice What a listing at `price` with `royaltyBps` pays as a royalty: the amount a sale takes off the seller's proceeds, so a seller's
+    ///         app can work out the note to commit to (price less `feeOn(price)` less this) without trusting its own arithmetic.
+    function royaltyDue(uint256 price, uint16 royaltyBps) external pure returns (uint256 royalty) {
+        royalty = price * royaltyBps / 10_000;
+        royalty -= royalty % UNIT;
     }
 
     /// @notice What a fee on `price` is.
@@ -460,7 +473,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         if (l.nonce < minNonce[l.seller]) revert Cancelled();
         if (!open && !allowed[l.collection]) revert NotAllowed();
         if (l.seller == address(0) || l.payTo == address(0) || l.payTo == address(this) || l.nonce == type(uint256).max) revert BadListing();
-        if (l.maxRoyaltyBps > MAX_ROYALTY_BPS) revert BadListing();
+        if (l.royaltyBps > MAX_ROYALTY_BPS) revert BadListing();
     }
 
     /// @dev Whether `sig` is the signer's for `id`. An account with no code: its key. An account with code: its ERC-1271 answer
@@ -488,8 +501,11 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         if (l.nonce < minNonce[l.seller] || l.nonce == type(uint256).max || (!open && !allowed[l.collection])) return false;
         uint256 price = o.eth ? l.priceEth : l.priceTac;
         if (price == 0 || price % UNIT != 0 || o.pay != price || block.timestamp > o.deadline) return false;
-        (, uint256 royalty) = _royalty(l.collection, l.tokenId, price);
-        if (royalty > price * l.maxRoyaltyBps / 10_000) return false;
+        uint256 royalty = price * l.royaltyBps / 10_000;
+        royalty -= royalty % UNIT;
+        (address asks, uint256 asked) = _royalty(l.collection, l.tokenId, price);
+        if (asked > royalty) return false;
+        if (royalty != 0 && asks == address(0)) return false;
         (bool ok, uint256 owner) = _word(l.collection, abi.encodeWithSelector(IShopNft.ownerOf.selector, l.tokenId));
         if (!ok || owner != uint256(uint160(l.seller))) return false;
         (bool okAll, uint256 all) = _word(l.collection, abi.encodeWithSelector(0xe985e9c5, l.seller, address(this)));
@@ -527,21 +543,32 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         (address royaltyTo, uint256 royalty) = _checkRoyalty(l, price);
         _send(eth, fee, eth ? ETH_FEE_TO : TAC_FEE_TO);
         _send(eth, royalty, royaltyTo);
-        // the seller's note was fixed by the listing to the price less the fee and the royalty it was signed with: a royalty that fell since
-        // gives a wrap the pool refuses, and the seller is paid the same amount in public instead (as for any refused wrap)
+        // every term here is the listing's own (its price, this shop's fee rate, its royalty share), so this is the amount the seller's
+        // note was signed to commit to, whatever the collection answered above
         bool shielded = _private(eth, price - fee - royalty, eth ? l.ethCommit : l.tacCommit, l.payTo);
         emit Sold(id, l.collection, l.tokenId, key, recipient, eth, price, fee, royalty, royaltyTo, shielded);
     }
 
-    /// @dev The royalty a sale at `price` pays, and that it is within what the listing allows (a royalty above that reverts).
+    /// @dev What a sale at `price` pays as a royalty, and to whom. The AMOUNT is the listing's own share of the price, rounded down to
+    ///      the unit exactly as the fee is, so the seller's proceeds (price less fee and this) are a pure function of what the seller
+    ///      signed: nothing a collection answers at the time of the sale can move them, which is what lets the seller's note commit to
+    ///      them in advance. The collection's answer only bounds the sale: one that asks for more than the listing pays cannot sell
+    ///      through it, and one that names no receiver for a listing that does pay a royalty cannot either (its `royaltyInfo` is gone,
+    ///      refused, dishonest about its own receiver, or names this shop) — in both the sale reverts and the seller lists again.
     function _checkRoyalty(Listing calldata l, uint256 price) internal view returns (address to, uint256 royalty) {
-        (to, royalty) = _royalty(l.collection, l.tokenId, price);
-        uint256 allowed_ = price * l.maxRoyaltyBps / 10_000;
-        if (royalty > allowed_) revert RoyaltyTooHigh(royalty, allowed_);
+        royalty = price * l.royaltyBps / 10_000;
+        royalty -= royalty % UNIT;
+        (address asks, uint256 asked) = _royalty(l.collection, l.tokenId, price);
+        if (asked > royalty) revert RoyaltyTooHigh(asked, royalty);
+        if (royalty != 0) {
+            to = asks;
+            if (to == address(0)) revert NoRoyaltyTo();
+        }
     }
 
     /// @dev What the collection says its royalty is (ERC-2981 `royaltyInfo(tokenId, price)`): its receiver and amount, the amount rounded
-    ///      down to the pool's unit. Nothing when it does not answer with two words, names the zero address or this shop, or has no code.
+    ///      down to the pool's unit (so a royalty under one unit asks for nothing, the receiver still named). No receiver and nothing when it
+    ///      does not answer with two words, names the zero address or this shop, or has no code.
     ///      The call is started only with its whole gas available, so a caller cannot starve it into "no royalty"; only the two
     ///      words are copied, so what the collection returns can cost no more than they do. Not capped here: callers compare it with
     ///      what the listing allows.
@@ -563,7 +590,6 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         to = address(uint160(a));
         if (to == address(0) || to == address(this)) return (address(0), 0);
         amount = b - b % UNIT;
-        if (amount == 0) return (address(0), 0);
     }
 
     function _refund(Order calldata o) internal {

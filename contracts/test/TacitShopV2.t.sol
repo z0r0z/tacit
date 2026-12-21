@@ -141,7 +141,7 @@ contract TacitShopV2Test is Test {
             payTo: payTo,
             expiry: uint64(block.timestamp + 7 days),
             nonce: 0,
-            maxRoyaltyBps: 0
+            royaltyBps: 0
         });
     }
 
@@ -957,7 +957,7 @@ contract TacitShopV2Test is Test {
         l = _listing();
         l.collection = address(rnft);
         l.tokenId = 9;
-        l.maxRoyaltyBps = uint16(maxBps);
+        l.royaltyBps = uint16(maxBps);
     }
 
     function test_royalty_public_eth_buy_pays_the_creator_out_of_the_sellers_proceeds() public {
@@ -1039,16 +1039,47 @@ contract TacitShopV2Test is Test {
         assertEq(creator.balance + tac.balanceOf(creator), 0);
     }
 
-    function test_a_lowered_royalty_sells_and_pays_only_what_it_says() public {
+    /// A creator that LOWERS its royalty after a listing was signed is still paid what that listing says, and -- what matters -- the seller's
+    /// wrap is the amount their note was signed to commit to. A wrap of any other amount would be taken by the pool and never be claimable.
+    function test_a_lowered_royalty_still_pays_the_listings_share_so_the_sellers_wrap_is_what_it_signed() public {
         _royalty_setup(500);
         TacitShopV2.Listing memory l = _rlisting(500);
         rnft.set(creator, 200);
         TacitShopV2.Order memory o = _order(l, false, recipient);
         _payBox(o, PRICE_TAC);
         shop.fill(l, _sign(l, sk), o);
-        assertEq(tac.balanceOf(creator), 2e18);
-        // the seller's note was fixed to the 5% net: the wrap here is the real net (97), which is what the pool is asked for
-        assertTrue(pool.deposited(false, 97e18, TAC_COMMIT));
+        assertEq(tac.balanceOf(creator), 5e18, "the listing's 5%, not the collection's new 2%");
+        assertTrue(pool.deposited(false, 94e18, TAC_COMMIT), "price - fee - the royalty the seller signed");
+    }
+
+    /// The same for a royalty raised but still inside the listing's share.
+    function test_a_royalty_raised_within_the_listings_share_does_not_move_the_wrap() public {
+        _royalty_setup(200);
+        TacitShopV2.Listing memory l = _rlisting(500);
+        rnft.set(creator, 400);
+        TacitShopV2.Order memory o = _order(l, false, recipient);
+        _payBox(o, PRICE_TAC);
+        shop.fill(l, _sign(l, sk), o);
+        assertEq(tac.balanceOf(creator), 5e18);
+        assertTrue(pool.deposited(false, 94e18, TAC_COMMIT), "unmoved by anything the collection said");
+    }
+
+    /// A listing that pays a royalty cannot sell to nobody: a collection that stops naming a receiver stops the sale instead of
+    /// letting the shop wrap an amount the seller's note does not commit to.
+    function test_a_listing_that_pays_a_royalty_cannot_sell_when_no_receiver_is_named() public {
+        _royalty_setup(500);
+        TacitShopV2.Listing memory l = _rlisting(500);
+        bytes memory sig = _sign(l, sk);
+        rnft.setMode(5); // names the zero address
+        vm.deal(buyer, 1 ether);
+        vm.prank(buyer);
+        vm.expectRevert(TacitShopV2.NoRoyaltyTo.selector);
+        shop.buy{value: PRICE_ETH}(l, sig, recipient);
+        // and the order can be paid back at once rather than waiting for its deadline
+        TacitShopV2.Order memory o = _order(l, false, recipient);
+        _payBox(o, PRICE_TAC);
+        shop.refundDead(l, o);
+        assertTrue(pool.deposited(false, PRICE_TAC, REFUND_COMMIT));
     }
 
     function test_a_collection_without_royaltyInfo_pays_none() public {
@@ -1071,6 +1102,7 @@ contract TacitShopV2Test is Test {
             assertEq(to, address(0), "no receiver");
             assertEq(amount, 0, "no amount");
         }
+        // a listing that pays nothing sells through all of them; one that pays a royalty cannot (there is nobody to pay)
         // and the sale itself goes through, at the 1% fee only
         rnft.setMode(2);
         TacitShopV2.Listing memory l = _rlisting(0);
@@ -1181,7 +1213,7 @@ contract TacitShopV2Test is Test {
         _royalty_setup(500);
         TacitShopV2.Listing memory l = _rlisting(500);
         bytes memory sig = _sign(l, sk);
-        l.maxRoyaltyBps = 1000; // a relay raising what the seller allowed
+        l.royaltyBps = 1000; // a relay raising what the seller allowed
         vm.expectRevert(TacitShopV2.BadSignature.selector);
         shop.post(l, sig);
     }
@@ -1218,7 +1250,7 @@ contract TacitShopV2Test is Test {
         TacitShopV2.Listing memory l = _listing();
         l.collection = address(flat);
         l.tokenId = 3;
-        l.maxRoyaltyBps = 1000;
+        l.royaltyBps = 1000;
         pool.unwrap(false, buyer, PRICE_TAC);
         bytes memory sig = _sign(l, sk);
         vm.startPrank(buyer);
