@@ -100,4 +100,19 @@ await check('no room in Starfish: nothing is signed, on either road', async () =
   assert.equal(r.sent.length, 0);
 });
 
+await check('only an accepted wallet route checks the provider before proving', async () => {
+  const r = rig(), events = [];
+  const beforeWallet = () => { events.push('check'); throw Error('Reload this page'); };
+  const confirm = () => { events.push('accept'); return true; };
+  for (const self of [true, false]) {
+    await assert.rejects(completeEthBox(base(r, { quote: down, self, beforeWallet, confirm })), /Reload/);
+    assert.deepEqual(events.splice(0), ['accept', 'check']);
+    assert.equal(r.sent.length, 0);
+  }
+  await assert.rejects(completeEthBox(base(r, { quote: down, beforeWallet })), /relay is down/);
+  await completeEthBox(base(r, { quote: up(E18 / 10n), confirm, beforeWallet }));
+  assert.deepEqual(events, ['accept']);
+  assert.deepEqual(r.hands, ['tx:0xdata']);
+});
+
 console.log(`${n} checks passed`);

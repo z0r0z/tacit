@@ -17,6 +17,26 @@ const SHOWN_MS = 300;
 // and the wallet could not be connected.
 const guarded = (globalThis[Symbol.for('tacit.promptGuarded')] ||= new WeakSet());
 
+// Keep checks out of the RPC payload. Other copies of this module can use
+// the same installed wrapper, including its quiet period and retry state.
+const wrappers = (globalThis[Symbol.for('tacit.promptWrappers')] ||= new WeakMap());
+export function assertPromptProvider(provider) {
+  const wrapper = wrappers.get(provider);
+  // A different version may have installed a queue without per-attempt checks.
+  if ((guarded.has(provider) && !wrapper) || (wrapper && provider.request !== wrapper.request)) {
+    throw Object.assign(new Error('Wallet provider changed. Reload this page.'), { code: 4100, reloadWallet: true });
+  }
+}
+
+export async function checkedPrompt(provider, args, beforeAsk) {
+  assertPromptProvider(provider);
+  const wrapper = wrappers.get(provider);
+  if (wrapper?.dispatch) return wrapper.dispatch(args, beforeAsk);
+  // Read-only providers have no prompt queue.
+  beforeAsk();
+  return provider.request(args);
+}
+
 // How many prompts this page has put to a wallet that have not been answered. A wallet that is showing a signature request should not also be
 // the page's read node (eth-nodes.js walletNode): its extension has the request to serve, and a hung read queued in front of it is how a prompt
 // fails to appear.
@@ -34,14 +54,15 @@ export function guardProvider(provider, { quiet = QUIET_MS, retryQuiet = RETRY_Q
   if (!provider || typeof provider.request !== 'function' || guarded.has(provider)) return provider;
   const ask = provider.request;
   let answered = 0;
-  const prompted = async (args) => {
+  const prompted = async (args, beforeAsk) => {
     openPrompts++;
-    try { return await promptedNow(args); } finally { openPrompts--; }
+    try { return await promptedNow(args, beforeAsk); } finally { openPrompts--; }
   };
-  const promptedNow = async (args) => {
+  const promptedNow = async (args, beforeAsk) => {
     for (let tries = 0; ; tries++) {
       const wait = answered + (tries ? retryQuiet : quiet) - now();
       if (wait > 0) await sleep(wait);
+      beforeAsk?.();
       const asked = now();
       try {
         const answer = await ask.call(provider, args);
@@ -59,14 +80,20 @@ export function guardProvider(provider, { quiet = QUIET_MS, retryQuiet = RETRY_Q
       }
     }
   };
-  const request = (args) => {
+  const dispatch = (args, beforeAsk) => {
     try {
       if (args?.method === 'eth_sendTransaction') assertNotPausedDeposit(args.params?.[0]);
       if (args?.method === 'wallet_sendCalls') assertNotPausedDeposit(args.params?.[0]?.calls || []);
     } catch (e) { return Promise.reject(e); }
-    return PROMPTS.has(args?.method) ? prompted(args) : ask.call(provider, args);
+    return PROMPTS.has(args?.method) ? prompted(args, beforeAsk) : ask.call(provider, args);
   };
-  try { Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true }); } catch { }
+  const request = args => dispatch(args);
+  try {
+    Object.defineProperty(provider, 'request', { value: request, writable: true, configurable: true });
+    wrappers.set(provider, { request, dispatch });
+  } catch {
+    wrappers.set(provider, { request: ask });
+  }
   guarded.add(provider);
   return provider;
 }

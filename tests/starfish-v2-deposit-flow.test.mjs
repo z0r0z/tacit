@@ -497,10 +497,29 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     assert.match(prompts.at(-1), /500 ETH deposit may have been sent/);
   }
   assert.equal(prompts.length, 2);
+  ctx.walletPrompts = await import('../dapp/wallet-prompts.js');
+  runInNewContext('let reads = {}; ' + slice('function requirePromptGuard(', '// The wallet and its host'), ctx);
   const host = runInNewContext('({' + slice('sendTx: async (', '// the wallet takes') + '})', ctx);
   const page = readFileSync(new URL('../dapp/starfish/wallet/page.js', import.meta.url), 'utf8');
   const at = page.indexOf('async function sendTx(');
   const pageSend = runInNewContext(page.slice(at, page.indexOf('async function waitTx(', at)) + '; sendTx', ctx);
+  // Cancelling a queued send or a refused prompt's retry never leaves a lost-reply row.
+  const { guardProvider } = await import('../dapp/wallet-prompts.js');
+  for (const retry of [false, true]) {
+    reset();
+    T.configure({ sendTx: host.sendTx });
+    let now = 10000, attempts = 0, waited = 0;
+    ctx.S.provider = injected = guardProvider({ request: async ({ method }) => {
+      if (method === 'eth_chainId') return retry ? '0x1' : '0x2';
+      if (method === 'wallet_switchEthereumChain') { now += 500; return; }
+      attempts++;
+      throw Object.assign(Error('denied'), { code: 4001 });
+    } }, { now: () => now, sleep: async ms => { waited = ms; runInNewContext('reads = {}', ctx); } });
+    await assert.rejects(run(300_000n), e => e.dropped && /Nothing was sent/.test(e.message));
+    assert.equal(waited, retry ? 1200 : 600);
+    assert.equal(attempts, retry ? 1 : 0);
+    assert.deepEqual(T.pendingRead(SHORT), []);
+  }
   for (const sendTx of [host.sendTx, pageSend]) for (const failAt of ['disconnected', 'wallet_switchEthereumChain', 'eth_sendTransaction']) {
     reset();
     T.configure({ sendTx });
@@ -510,6 +529,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
       if (method === failAt) throw new Error('offline');
       if (method === 'eth_chainId') return '0x2';
     } };
+    ctx.S.provider = injected;
     if (failAt !== 'eth_sendTransaction') {
       await assert.rejects(run(300_000n), e => e.dropped && /Nothing was sent/.test(e.message));
       assert.ok(!methods.includes('eth_sendTransaction'));
@@ -565,9 +585,16 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     },
   };
   const noop = () => {};
+  // Balance freshness and the deposit notice are distinct elements on the card.
+  const elements = new Map([['sfc-say', el]]);
+  function byId(id) {
+    if (!elements.has(id)) elements.set(id, { value: '', toggleAttribute() {} });
+    return elements.get(id);
+  }
   const card = runInNewContext(part('const RECOVERY =', '// The wallet and its host') +
     part('const stablePay =', 'const stablePaid =') + part('let flow =', 'const waiting =') + part('async function go()', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
-    S: { root: {}, tab: 'deposit', asset: { id: 1 } }, $: () => el, document: { createElement: () => ({}) },
+    walletPrompts: await import('../dapp/wallet-prompts.js'),
+    S: { root: {}, tab: 'deposit', asset: { id: 1 } }, $: byId, document: { createElement: () => ({}) },
     wallet: () => w, typed: () => 1n, zapping: noop, swapping: noop, paint: noop, cheer: noop,
     setTimeout: f => f(), confirmSpend: noop,
     plain: e => { if (e !== depositError) throw e; return e.message; },
