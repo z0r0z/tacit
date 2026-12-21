@@ -9,7 +9,7 @@ import { V2_ALPHA, V2_ASSETS, V2_CONTRACTS, STABLE_PAY, stableZapOf, VALUE_DECIM
 
 const $ = (id) => document.getElementById(id);
 const card = $('sf-card');
-const URLS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'];
+const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
 const WSTETH_COST = '20a67ade';
 const WAIT = 'blocks land every 5 to 20 minutes';
 // under the amount and the fee, on a line of its own (it used to run on after the fee and break mid-phrase)
@@ -101,10 +101,10 @@ function load() {
       readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
       getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
       getLogs: async (filter) => {
-        // public events since the deployment, in windows of 9,500 blocks (the nodes differ in the range they take; the route's gateway takes 20,000), read through the route like every other read
+        // public events since the deployment, in windows of 9,500 blocks (our gateway takes 50,000 and mevblocker takes the rest), read through the route like every other read
         const born = String(filter.address).toLowerCase() === '0x000000000000001a8f86d612db457d7c0252a282' ? 26645808n : 26599069n;
         const given = BigInt(filter.fromBlock && /^0x/.test(filter.fromBlock) ? filter.fromBlock : 0);
-        const node = jr.jsonRpc(['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com', 'https://eth-mainnet.public.blastapi.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
+        const node = jr.jsonRpc(['https://tacit-node-gw.onrender.com/eth', 'https://rpc.mevblocker.io'], logsRoute, { timeoutMs: 8_000 }), head = BigInt(await node('eth_blockNumber', [])), asks = [];
         for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
         return (await Promise.all(asks)).flat();
       },
@@ -433,8 +433,8 @@ async function goReceive(stale, free) {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=ce293fc3'), import('/starfish/wallet/box-complete.js?cb=12571ebc')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=360885c7').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=30281b25'), import('/starfish/wallet/box-complete.js?cb=12571ebc')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=d70e312f').then((t) => t.ethRoom()).catch(() => null) : null;
     if (stale()) return;
     return completeEthBox({
       beforeWallet: requirePromptGuard, room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage,
@@ -988,7 +988,7 @@ function paintMoving() {
     $('sfc-amt-label').textContent = 'You move';
     $('sfc-who').textContent = S.address ? short(S.address) : '';
     card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=360885c7')).then((m) => {
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=d70e312f')).then((m) => {
       if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), {
         beforeWallet: requirePromptGuard, reloadAdvice, wallet, address: () => S.address, provider: () => S.provider, connect: () => go(),
         walletSpend: () => {
@@ -1004,7 +1004,7 @@ function paintMoving() {
   $('sfc-amt-label').textContent = 'You move';
   $('sfc-who').textContent = S.address ? short(S.address) : '';
   card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'tac-v1')));
-  (moveLoad ||= import('/starfish/wallet/move.js?cb=ce293fc3')).then((m) => {
+  (moveLoad ||= import('/starfish/wallet/move.js?cb=30281b25')).then((m) => {
     if (!moving()) return;
     m.mountMove(panel, {
       wallet, address: () => S.address, provider: () => S.provider, amount: moveAmount,
