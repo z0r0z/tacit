@@ -137,6 +137,37 @@ praxis-lock/target/release/praxis open export-proof.txt gate-proof.json pot.lock
 $BTC sweep --lock lock.json --opened pot.lock.key --utxo <txid:vout> --to <address> --fee <sats>
 ```
 
+## Bind the coins to the claimant (open research)
+
+The output also needs the claimant’s key, the one the statement names, so a maker that kept every share cannot spend it, and neither can anyone who gets hold of the proof. Two steps of the path above change; the gate, the proof and the lock file do not. Python 3 only.
+
+### 1. Make the output’s key
+
+The lock’s point plus the claimant’s key, which the statement prints as REDEEMER. It replaces the lock’s point in “Put the sats in”.
+
+```sh
+REDEEMER=$(sed -n 's/^REDEEMER //p' statement.txt)
+POINT=$(python3 claimant_bound.py point --lock-point $(head -1 pot.lock.share) --claimant $REDEEMER | sed -n 's/^point //p')
+$BTC address --point $POINT --refund-key refund.key --refund-height <height> --out lock.json
+```
+
+### 2. Check it before you fund
+
+Each maker’s signature over the lock’s header, the claimant’s key in the statement, and that the address pays the lock’s point plus that key. It reads the first 272 bytes of the lock file, from a path or an https address.
+
+```sh
+python3 claimant_bound.py check --lock pot.lock --share pot.lock.share --statement statement.json --btc lock.json
+```
+
+### 3. Open the lock and spend with both keys
+
+Open as before. The key it writes and the claimant’s key make the spend key, in a new file that stays on the machine.
+
+```sh
+python3 claimant_bound.py secret --lock-key pot.lock.key --claimant-key redeemer.key --out spend.key --btc lock.json
+$BTC sweep --lock lock.json --opened spend.key --utxo <txid:vout> --to <address> --fee <sats>
+```
+
 ## Write your own gate
 
 A gate is three small crates: core (the check and the statement bytes), program (the SP1 guest) and host (fetches the data and proves). Copy one and change the check.
@@ -199,4 +230,4 @@ python3 check_lock_key.py <lock file>.key <lock file>.share <btc-lock.json>
 - 0-README.md: the runs, with an explorer link for every transaction. 3-VERIFY.md: every check, with its command. 5-PINNED.md: hashes and constants. 6-COMPARED.md: how this compares with other Bitcoin designs.
 - 7-DOWNLOADS.md and downloads.json: the ceremony’s files and every lock file, with sizes, sha256 and IPFS ids (fetch_ceremony.py fetches the five proof-system files and checks each sha256; the lock files come with curl -C - in a loop). 8-LOCK-TOOL.md: build the lock tool and open the 75 ETH lock. MANIFEST.sha256: the hash of every file.
 - sources__<path with / as __>: the gate crates and the lock tool. rebuild_elf.sh balance|vending|tripwire rebuilds a gate guest at the pinned path and compares its hash.
-- On the page: #quickstart, #qs-lock, #qs-gate, #qs-verify, #qs-open, #qs-agents, #demos, #build, #verify, #ceremony.
+- On the page: #quickstart, #qs-lock, #qs-bound, #qs-gate, #qs-verify, #qs-open, #qs-agents, #demos, #build, #verify, #ceremony.

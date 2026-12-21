@@ -847,6 +847,24 @@ $BTC sweep --lock lock.json --opened pot.lock.key --utxo &lt;txid:vout&gt; --to 
             </li>
           </ol>
         </details>
+        <details class="qs-path" id="qs-bound">
+          <summary>Bind the coins to the claimant (open research)</summary>
+          <p class="qs-intro">The output also needs the claimant’s key, the one the statement names, so a maker that kept every share cannot spend it, and neither can anyone who gets hold of the proof. Two steps of the path above change; the gate, the proof and the lock file do not. Python 3 only.</p>
+          <ol class="qs-steps">
+            <li id="qs-bound-point"><p class="qs-t">Make the output’s key</p><p class="qs-n">The lock’s point plus the claimant’s key, which the statement prints as REDEEMER. It replaces the lock’s point in “Put the sats in”.</p>
+            <div class="cmd"><pre><code>REDEEMER=$(sed -n 's/^REDEEMER //p' statement.txt)
+POINT=$(python3 claimant_bound.py point --lock-point $(head -1 pot.lock.share) --claimant $REDEEMER | sed -n 's/^point //p')
+$BTC address --point $POINT --refund-key refund.key --refund-height &lt;height&gt; --out lock.json</code></pre></div>
+            </li>
+            <li id="qs-bound-check"><p class="qs-t">Check it before you fund</p><p class="qs-n">Each maker’s signature over the lock’s header, the claimant’s key in the statement, and that the address pays the lock’s point plus that key. It reads the first 272 bytes of the lock file, from a path or an https address.</p>
+            <div class="cmd"><pre><code>python3 claimant_bound.py check --lock pot.lock --share pot.lock.share --statement statement.json --btc lock.json</code></pre></div>
+            </li>
+            <li id="qs-bound-spend"><p class="qs-t">Open the lock and spend with both keys</p><p class="qs-n">Open as before. The key it writes and the claimant’s key make the spend key, in a new file that stays on the machine.</p>
+            <div class="cmd"><pre><code>python3 claimant_bound.py secret --lock-key pot.lock.key --claimant-key redeemer.key --out spend.key --btc lock.json
+$BTC sweep --lock lock.json --opened spend.key --utxo &lt;txid:vout&gt; --to &lt;address&gt; --fee &lt;sats&gt;</code></pre></div>
+            </li>
+          </ol>
+        </details>
         <details class="qs-path" id="qs-gate">
           <summary>Write your own gate</summary>
           <p class="qs-intro">A gate is three small crates: core (the check and the statement bytes), program (the SP1 guest) and host (fetches the data and proves). Copy one and change the check.</p>

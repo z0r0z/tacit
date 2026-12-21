@@ -578,7 +578,7 @@ test('build with Taxis: four steps, the gates that ran on mainnet each linking i
   assert.equal(b.querySelector('a[data-tab-link="decode"]')?.getAttribute('href'), '#lab');
   const rest = b.cloneNode(true); rest.querySelector('#quickstart').remove();
   assert.ok(txt(rest).length < 1800, `the section outside the quick start stays short (${txt(rest).length} characters)`);
-  assert.ok(txt(b.querySelector('#quickstart')).length < 9000, `the quick start stays within a page or two (${txt(b.querySelector('#quickstart')).length} characters)`);
+  assert.ok(txt(b.querySelector('#quickstart')).length < 10000, `the quick start stays within a page or two (${txt(b.querySelector('#quickstart')).length} characters)`);
 });
 
 // ---- the data file ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -784,22 +784,23 @@ test('the build stamps every script of the page, and names no file that is gone'
 // ---- the quick start -----------------------------------------------------------------------------------------------------------------------------------------
 
 const LLMS = read('llms.txt');
-const QS_PATHS = ['qs-lock', 'qs-gate', 'qs-verify', 'qs-open', 'qs-agents'];
+const QS_PATHS = ['qs-lock', 'qs-bound', 'qs-gate', 'qs-verify', 'qs-open', 'qs-agents'];
 // the commands of the quick start as written in the page (the clone line is filled in by a script)
 const blocks = (d) => [...d.querySelectorAll('#quickstart .cmd code')].filter((c) => !c.hasAttribute('data-clone')).map((c) => c.textContent);
 
-test('quick start: one closed dropdown in the build section with five paths, the first open; every step has a title, a note and its commands', () => {
+test('quick start: one closed dropdown in the build section with six paths, the first open; every step has a title, a note and its commands', () => {
   const d = doc(), q = d.getElementById('quickstart');
   assert.equal(q.localName, 'details'); assert.equal(q.open, false); assert.ok(d.getElementById('build').contains(q), 'it sits in the build section');
   const paths = [...q.querySelectorAll(':scope > .qs-body > details')];
-  assert.deepEqual(paths.map((x) => x.id), QS_PATHS); assert.deepEqual(paths.map((x) => x.open), [true, false, false, false, false]);
+  assert.deepEqual(paths.map((x) => x.id), QS_PATHS); assert.deepEqual(paths.map((x) => x.open), [true, false, false, false, false, false]);
   const steps = [...q.querySelectorAll('.qs-steps > li')];
-  assert.equal(steps.length, 14);
+  assert.equal(steps.length, 17);
   for (const li of steps) {
     assert.match(li.id, /^qs-[a-z-]+$/); assert.ok(txt(li.querySelector('.qs-t')).length > 3 && txt(li.querySelector('.qs-n')).length > 20, `${li.id} has a title and a note`);
     if (li.id !== 'qs-gate-edit') assert.ok(li.querySelectorAll('.cmd code').length >= 1, `${li.id} has a command`);
   }
   assert.deepEqual([...d.querySelectorAll('#qs-lock .qs-steps > li')].map((x) => x.id), ['qs-contract', 'qs-files', 'qs-tools', 'qs-terms', 'qs-inputs', 'qs-share', 'qs-bitcoin', 'qs-prove', 'qs-spend']);
+  assert.deepEqual([...d.querySelectorAll('#qs-bound .qs-steps > li')].map((x) => x.id), ['qs-bound-point', 'qs-bound-check', 'qs-bound-spend']);
   assert.equal(d.querySelectorAll('#quickstart pre').length, d.querySelectorAll('#quickstart .cmd').length, 'every code block is a command box that gets a Copy button');
 });
 
@@ -808,7 +809,10 @@ test('quick start: the commands carry what the runs showed they need, send no Bi
   for (const must of ['--no-default-features --features mainnet', 'bash vendor-sp1.sh', 'cargo build --release --locked --features parallel --example balancestatement', '--seed 0x$SEED',
     '--example balancestatement --example balancestatementfast', 'balancestatementfast data__75eth__export-proof.txt', 'statement.json 946275 8', 'praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER', '--nonce $NONCE --other-groth16-key',
     'git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1', 'SP1=$PWD/our-sp1', 'bash use-bls-sp1.sh $SP1', 'forge create src/Pot.sol:Pot', '--account deployer --broadcast', 'pragma solidity ^0.8.30;', 'receive() external payable {}', 'umask 077',
-    'VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7']) assert.ok(all.includes(must), `a command has: ${must}`);
+    'VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7',
+    'python3 claimant_bound.py point --lock-point $(head -1 pot.lock.share) --claimant $REDEEMER', '$BTC address --point $POINT --refund-key refund.key',
+    'python3 claimant_bound.py check --lock pot.lock --share pot.lock.share --statement statement.json --btc lock.json',
+    'python3 claimant_bound.py secret --lock-key pot.lock.key --claimant-key redeemer.key --out spend.key --btc lock.json', '$BTC sweep --lock lock.json --opened spend.key']) assert.ok(all.includes(must), `a command has: ${must}`);
   assert.ok(!/--send\b/.test(all), 'no command in the quick start sends a Bitcoin transaction');
   assert.ok(!/--private-key|--mnemonic|PRIVATE_KEY/i.test(all), 'a key is never given on a command line');
   assert.ok(!/\t/.test(all), 'no tab characters: they do not survive a paste');
@@ -843,6 +847,7 @@ test('quick start: a link into it opens what it points at: the dropdown, a path,
   o = open('#qs-gate'); assert.equal(o('quickstart'), true); assert.equal(o('qs-gate'), true);
   o = open('#qs-open-run'); assert.equal(o('quickstart'), true); assert.equal(o('qs-open'), true); assert.equal(o('qs-gate'), false);
   o = open('#qs-spend'); assert.equal(o('quickstart'), true); assert.equal(o('qs-lock'), true);
+  o = open('#qs-bound-check'); assert.equal(o('quickstart'), true); assert.equal(o('qs-bound'), true); assert.equal(o('qs-gate'), false);
   assert.equal(open('#deep')('deep'), true, 'a link to the tech section opens it too');
 });
 

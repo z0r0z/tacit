@@ -321,7 +321,7 @@ await check('the quick start: closed at first; opens from its summary and from t
   const r = await p.page.request.get(`${base}/taxis/llms.txt`);
   assert.equal(r.status(), 200); assert.match(r.headers()['content-type'], /^text\/plain/); assert.match(await r.text(), /^# Taxis\n/);
   await shot(p.page, 'quickstart'); clean(p); await p.ctx.close();
-  for (const [hash, opened] of [['#quickstart', ['quickstart']], ['#qs-open-run', ['quickstart', 'qs-open']], ['#qs-gate-build', ['quickstart', 'qs-gate']], ['#qs-agents', ['quickstart', 'qs-agents']], ['#qs-spend', ['quickstart', 'qs-lock']]]) {
+  for (const [hash, opened] of [['#quickstart', ['quickstart']], ['#qs-open-run', ['quickstart', 'qs-open']], ['#qs-gate-build', ['quickstart', 'qs-gate']], ['#qs-agents', ['quickstart', 'qs-agents']], ['#qs-spend', ['quickstart', 'qs-lock']], ['#qs-bound-check', ['quickstart', 'qs-bound']]]) {
     const q = await open({ hash });
     await q.page.waitForFunction((h) => { const r = document.querySelector(h).getBoundingClientRect(); return r.top > -4 && r.top < innerHeight * 0.6; }, hash, { timeout: 8000 });
     for (const id of opened) assert.equal(await q.page.locator(`#${id}`).evaluate((d) => d.open), true, `${hash} opens #${id}`);
