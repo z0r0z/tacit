@@ -203,6 +203,13 @@ export function classifyRecipient(value) {
   if (/^[^\s.]+\.(?:wei|eth|xyz|com|org)$/i.test(s)) return { kind: 'name', label: /\.wei$/i.test(s) ? 'Sends privately, if this name has a Starfish address.' : 'Only .wei names can be paid from here.' };
   return { kind: 'unknown', label: 'That recipient format is not recognised.' };
 }
+/// A form that only withdraws (`withdrawOnly`) takes an Ethereum address; a Starfish address or a .wei name is paid privately, from Send.
+const WITHDRAW_ONLY = 'Withdraw pays an Ethereum address (0x…). To pay a tacit2: address or a .wei name privately, use Send.';
+export function withdrawRecipient(value) {
+  const r = classifyRecipient(value);
+  if (r.kind === 'empty') return { kind: 'empty', label: 'The Ethereum address (0x…) the money goes to. The amount and time are public.' };
+  return r.kind === 'ethereum' ? r : { kind: 'unknown', label: WITHDRAW_ONLY };
+}
 
 // The node counts value in units of 1e-8 of a token (`least`, `tip`, `pool` and `cap` in GET /fee and /state) and fees in shares (`fee`,
 // `leastFee`, `depositFee`): neither is wei. An asset with no cap has the u64 maximum.
@@ -503,7 +510,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!ui.root) return;
     if (!enabled()) { ui.root.innerHTML = ''; return; }
     syncOld();
-    const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = classifyRecipient(ui.recipient);
+    const a = ui.asset, f = feeAsset(ui.fee, a), room = roomFor(ui.fee, ui.state, a), rec = ui.withdrawOnly ? withdrawRecipient(ui.recipient) : classifyRecipient(ui.recipient);
     const capLine = !room ? (ui.readFailed ? 'The node did not answer. Trying again…' : ui.mode === 'deposit' ? 'Checking room…' : '') : ui.mode !== 'deposit' ? '' : room.room == null ? 'No cap' : room.room > 0n ? `Room for ${Number(formatValue(room.room, 6)).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${a.symbol} right now` : `${a.symbol} is full right now`;
     // Three significant digits: the fee moves with gas, so more would only be noise.
     const fv = feeShown(f, ui.mode), feeLine = fv == null ? 'Reading…' : `${Number(formatValue(fv)).toLocaleString('en-US', { maximumSignificantDigits: 3 })} ${a.symbol}`;
@@ -511,8 +518,8 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       ? `<small>Pool rates can change before your deposit lands. Starfish refunds any unused ${esc(a.symbol)} to your Ethereum address. If the transfer fails, the contract records a credit for that address.</small>` : '';
     const oldLine = ui.old.find((x) => String(x.asset || x.key).toLowerCase() === a.key);
     const signed = signedIn();
-    const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
-    const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" enterkeyhint="go" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
+    const action = ui.mode === 'deposit' ? 'Deposit' : V2_ALPHA || ui.withdrawOnly ? 'Withdraw' : ui.mode === 'send' ? 'Send privately' : 'Move to Starfish';
+    const recipient = ui.mode === 'send' ? `<label class="v2-field v2-amount-field"><span>${V2_ALPHA || ui.withdrawOnly ? 'To Ethereum address' : 'Recipient'}</span><input id="v2-recipient" enterkeyhint="go" autocomplete="off" spellcheck="false" value="${esc(ui.recipient)}" placeholder="${V2_ALPHA || ui.withdrawOnly ? '0x…' : 'tacit2:… or 0x…'}"><small id="v2-recipient-note" class="${rec.kind === 'unknown' ? 'v2-error' : ''}">${V2_ALPHA && !ui.recipient ? '' : esc(rec.label)}</small></label>` : '';
     const wstEthChoice = ui.mode !== 'deposit' ? ''
       : a.id === 4 ? `<label class="v2-check"><input id="v2-eth-wsteth" type="checkbox"${ui.wstEthFromEth ? ' checked' : ''}> Pay with ETH: staked at Lido or swapped, whichever is cheaper, into this much wstETH in the same transaction</label>`
       : a.id === 2 || a.id === 3 ? `<label class="v2-check"><input id="v2-eth-swap" type="checkbox"${ui.ethSwap ? ' checked' : ''}${ui.payStable ? ' disabled' : ''}> Pay with ETH, swapped into this much ${a.symbol} in the same transaction</label>` : '';
@@ -591,6 +598,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (!signedIn()) return connect?.();
     if (ui.busy) return;
     if (!ui.amount && ui.mode !== 'move') return setStatus('Enter an amount.', true);
+    if (ui.mode === 'send' && ui.withdrawOnly && classifyRecipient(ui.recipient).kind !== 'ethereum') return setStatus(WITHDRAW_ONLY, true);
     if (ui.mode === 'send' && classifyRecipient(ui.recipient).kind === 'unknown') return setStatus('Enter a Starfish, tacit1, Ethereum, name or stealth recipient.', true);
     if (!hasRoot()) {
       // after a reload the page holds the sign-in without its Starfish key: ask for the one signature that brings it back, then go on with what was pressed
@@ -727,7 +735,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       ui.amountError = error;
     }
     if (e.target.id === 'v2-freeze-entry') ui.freezeEntry = e.target.value;
-    if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } const b = !V2_ALPHA && ui.mode === 'send' && signedIn() && ui.root?.querySelector('[data-v2-go]'); if (b) b.textContent = r.kind === 'ethereum' ? 'Withdraw' : 'Send privately'; }
+    if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = ui.withdrawOnly ? withdrawRecipient(ui.recipient) : classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } const b = !V2_ALPHA && !ui.withdrawOnly && ui.mode === 'send' && signedIn() && ui.root?.querySelector('[data-v2-go]'); if (b) b.textContent = r.kind === 'ethereum' ? 'Withdraw' : 'Send privately'; }
     if (e.target.id === 'v2-eth-wsteth') ui.wstEthFromEth = e.target.checked;
     if (e.target.id === 'v2-eth-swap') { ui.ethSwap = e.target.checked; if (ui.ethSwap) ui.payStable = ''; render(); }
     if (e.target.id === 'v2-pay-stable') { ui.payStable = e.target.value; if (ui.payStable) ui.ethSwap = false; render(); }
