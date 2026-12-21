@@ -87,6 +87,7 @@ const mocks = {
           finish: status => resolve({ receipt: { status }, txHash: '0x' + '11'.repeat(32) }), reject });
       }),
     };
+    window.mockWallet = w;
     window.__tacitV2Wallet = { forRoot: () => w };`,
 };
 try {
@@ -460,12 +461,15 @@ try {
     assert.equal(await page.evaluate(() => deposits.length), 1);
 
     // A mode change during the pre-submit delay must not reinterpret the amount.
-    for (const token of ['usdc', 'usdt', 'usds']) {
+    for (const token of ['usdc', 'usdt', 'usds', 'usde', 'bold']) {
       await page.goto('https://test.invalid/starfish/index.html');
       await page.waitForFunction(() => window.reads?.length === 1);
       await finish(0, 4);
+      if (token === 'usde' || token === 'bold') {
+        await page.evaluate(() => { window.__tacitV2.contracts = { stableZap2: '0x' + '66'.repeat(20) }; });
+      }
       await page.evaluate(key => document.querySelector(`[data-asset="${key}"]`).click(), token);
-      const units = token === 'usds' ? 1250000000000000000n : 1250000n;
+      const units = ['usds', 'usde', 'bold'].includes(token) ? 1250000000000000000n : 1250000n;
       for (const [i, mode] of ['in', 'out'].entries()) {
         const other = mode === 'in' ? 'out' : 'in';
         await page.click(`[data-smode="${mode}"]`);
@@ -494,13 +498,79 @@ try {
         }, [i, other, units]);
         assert.deepEqual(sent, { asset: 3, amount: 125000000n, kind: 'stable-swap',
           payToken: token, payExact: mode === 'in' ? units : undefined });
-        assert.equal(await notice(), `Sign for ${mode === 'in' ? 'exactly' : 'up to'} 1.25 ${token.toUpperCase()} in your wallet.`);
+        assert.equal(await notice(), `Sign for ${mode === 'in' ? 'exactly' : 'up to'} 1.25 ${token === 'usde' ? 'USDe' : token.toUpperCase()} in your wallet.`);
         assert.equal(await amount.inputValue(), '2');
         assert.equal(await page.locator('[data-smode]:disabled').count(), 2);
         await page.evaluate(index => index ? deposits[index].accept() : deposits[index].finish('refused'), i);
         assert.equal(await page.locator('[data-smode]:enabled').count(), 2);
       }
     }
+
+    // Stable withdrawals keep the original output and recipient while the pending scan runs.
+    await page.goto('https://test.invalid/starfish/index.html');
+    await page.waitForFunction(() => window.reads?.length === 1);
+    await finish(0, 4);
+    const recipient = '0x' + '12'.repeat(20);
+    await page.evaluate(to => {
+      mockWallet.pending = () => new Promise(resolve => { window.finishPending = resolve; });
+      mockWallet.exitToStable = async (units, key, dest, opts) => {
+        window.exit = { units, key, dest };
+        opts.onStage('accepted');
+      };
+      document.querySelector('[data-tab="withdraw"]').click();
+      document.querySelector('[data-asset="dai"]').click();
+      document.querySelector('[data-out="bold"]').click();
+      document.querySelector('#sfc-to').value = to;
+    }, recipient);
+    await amount.fill('1.25');
+    await page.click('#sfc-go');
+    await tick(50);
+    await page.waitForFunction(() => window.finishPending);
+    await page.evaluate(() => {
+      document.querySelector('[data-out="usde"]').click();
+      document.querySelector('#sfc-to').value = '0x' + '22'.repeat(20);
+      finishPending();
+    });
+    assert.deepEqual(await page.evaluate(() => window.exit), { units: 125000000n, key: 'bold', dest: recipient });
+    assert.match(await notice(), /Finish swap/);
+
+    // A previous wallet's pending swap read must not be shown on reconnect.
+    await page.evaluate(() => {
+      mockWallet.intents = async () => [{ escrow: 'old', note: 'old swap', intent: { amount: '10000000000' } }];
+      mockWallet.intentStatus = () => new Promise(resolve => { window.finishStatus = resolve; });
+      document.querySelector('[data-tab="deposit"]').click();
+    });
+    await page.waitForFunction(() => window.finishStatus);
+    await disconnect();
+    await page.evaluate(() => {
+      mockWallet.intents = async () => [{ escrow: 'new', note: 'new swap', intent: { amount: '10000000000' } }];
+      mockWallet.intentStatus = async () => ({ state: 'ready' });
+    });
+    await page.click('#sfc-go');
+    const swaps = page.locator('#sfc-swaps');
+    await swaps.locator('button').waitFor();
+    await page.evaluate(() => finishStatus({ state: 'ready' }));
+    assert.match(await swaps.textContent(), /^new swap/);
+
+    // Disconnect while the action is still looking up its intent. The old row
+    // must disappear, and the completed lookup cannot prompt the next wallet.
+    await page.evaluate(() => {
+      window.executions = 0;
+      mockWallet.executeIntent = async () => { executions++; };
+      mockWallet.intents = () => new Promise(resolve => { window.finishLookup = resolve; });
+    });
+    await swaps.locator('button').click();
+    await page.waitForFunction(() => window.finishLookup);
+    await disconnect();
+    assert.equal(await swaps.textContent(), '');
+    await page.evaluate(() => {
+      mockWallet.intents = async () => [];
+      finishLookup([{ escrow: 'new', intent: {} }]);
+    });
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => document.querySelector('#sfc-who').textContent.includes('cd'));
+    assert.equal(await page.evaluate(() => executions), 0);
+    assert.equal(await swaps.textContent(), '');
 
     // Exercise the real Tornado panel and shared completion helper with a
     // simulated funded box and an unavailable relay.
