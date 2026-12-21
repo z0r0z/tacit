@@ -31,9 +31,11 @@ try {
     // Observe actual Web Lock decisions, including a competing tab losing the lock.
     const request = navigator.locks.request.bind(navigator.locks);
     window.decisions = [];
-    navigator.locks.request = (name, opts, cb) => request(name, opts, lock => {
+    navigator.locks.request = (name, opts, cb) => request(name, opts, async lock => {
+      // Wait for any work the losing tab started before checking for duplicate submissions.
+      const result = await cb(lock);
       window.decisions.push([name, !!lock]);
-      return cb(lock);
+      return result;
     });
     window.addEventListener('DOMContentLoaded', async () => {
       const { mountMove, MOVE_BASE, readRec } = await import('/starfish/wallet/move.js');

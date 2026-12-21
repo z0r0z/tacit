@@ -25,7 +25,7 @@ alone, `--offline` cuts the network as CI does. What it cannot see is a behaviou
 Run each command from the repository root. The browser suites use installed Chrome and
 the root Playwright Core dependency. The first four suites start with fresh browser storage
 at 390 or 1280 px. The shared helper serves the dapp from disk, blocks service workers
-and closes WebSockets. Move uses its own offline fixture with multiple tabs sharing
+and closes page WebSockets. Move uses its own offline fixture with multiple tabs sharing
 one fresh context to test browser locks. The Node preload blocks external connections
 from the test process.
 
@@ -56,7 +56,8 @@ node --require ./tools/noweb.cjs tests/starfish-box-persistence.test.mjs
 
 The browser workflow runs the first five suites. The Starfish JS workflow runs the
 four Node suites. Browser fixtures simulate accounts, wallet actions, relays and chain
-observations. These tests do not sign, generate proofs, verify live settlement or recover funds.
+observations. The relay suite signs with a throwaway test key. No transactions are broadcast.
+These fixtures do not generate proofs, verify live settlement or recover funds.
 The gift stack and Move fork suites have separate setup requirements.
 
 
