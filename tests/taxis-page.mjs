@@ -306,11 +306,11 @@ await check('the build section: a gate links its demo card, the ceremony link op
   await shot(p.page, 'build'); clean(p); await p.ctx.close();
 });
 
-await check('the claimant-bound card: its "All steps" hold four steps with the two transactions and no tacitscan link; its "Build it" row opens the quick start path, and the path links back to the card', async () => {
+await check('the claimant-bound card: its "All steps" hold four steps with the two transactions, each linked to its tacitscan page; its "Build it" row opens the quick start path, and the path links back to the card', async () => {
   const p = await open({}), card = '#demo-claimant-bound';
   await p.page.click(`${card} details > summary`);
   assert.equal(await p.page.locator(`${card} ol.steps > li.done`).count(), 4);
-  assert.deepEqual(await p.page.locator(`${card} ol.steps a`).evaluateAll((as) => as.map((a) => a.href).filter((h) => h.startsWith('https://tacitscan.io/'))), [], 'no tacitscan link while the explorer has no page for these transactions');
+  assert.deepEqual(await p.page.locator(`${card} ol.steps a`).evaluateAll((as) => as.map((a) => a.href).filter((h) => h.startsWith('https://tacitscan.io/'))), ['https://tacitscan.io/tx/6a540eca197dac790b8429453c209a54db8c20b5b4301d34ba447ba8819a913d', 'https://tacitscan.io/tx/e10f2b490d5adfad27b056af8aaf2a32e8f850306706f6602c50617180a9fc28'], 'each of the two transactions links to its tacitscan page');
   assert.equal(await p.text(`${card} .headline`), 'Funded in Bitcoin block 981,052; spent in block 981,053.');
   assert.equal(await p.page.locator(`${card} .rail > li.pending`).count(), 0);
   const back = p.page.locator(`${card} dl.facts a[href="#qs-bound"]`);

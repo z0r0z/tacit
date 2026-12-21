@@ -245,7 +245,7 @@ test('demo rows: the first run is one line inside the 75 ETH card, with its id a
   assert.equal(cardsOf(self).cards.length, 5, 'a demo cannot sit inside itself');
 });
 
-test('demo rows: the claimant-bound output is a card of its own: a proof on the first and last node and none in the middle, no tacitscan link while the explorer has no page for its transactions, a row for the gist and a row for the quick start', () => {
+test('demo rows: the claimant-bound output is a card of its own: a proof on the first and last node and none in the middle, a tacitscan link on each of its two transactions, a row for the gist and a row for the quick start', () => {
   const { cards, d } = cardsOf(), c = cards[3];
   assert.equal(c.id, 'demo-claimant-bound');
   const tx = (id) => `https://mempool.space/tx/${id}`;
@@ -254,7 +254,7 @@ test('demo rows: the claimant-bound output is a card of its own: a proof on the 
   assert.equal(c.querySelectorAll('.rail > li.pending').length, 0);
   const det = c.querySelector('details'), links = [...det.querySelectorAll('a')].map((a) => a.getAttribute('href'));
   for (const [t, block] of [[BOUND_FUNDING, 981052], [BOUND_SPEND, 981053]]) { assert.ok(links.includes(tx(t)), `tx ${t.slice(0, 8)}`); assert.ok(links.includes(`https://mempool.space/block/${block}`), `block ${block}`); }
-  assert.ok(!links.some((h) => h.startsWith('https://tacitscan.io/')), 'no tacitscan link: the explorer has no page for these two transactions yet');
+  assert.deepEqual(links.filter((h) => h.startsWith('https://tacitscan.io/')), [`https://tacitscan.io/tx/${BOUND_FUNDING}`, `https://tacitscan.io/tx/${BOUND_SPEND}`], 'each of the two transactions links to its tacitscan page');
   assert.equal(c.querySelectorAll('ol.steps li.s.done').length, 4);
   const refs = [...c.querySelectorAll('.refs')].map((r) => txt(r)).join(' | ');
   for (const t of ['21 Dec 11:15 UTC', '21 Dec 11:24 UTC']) assert.ok(refs.includes(t), `a step shows ${t}`);
