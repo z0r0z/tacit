@@ -95,7 +95,8 @@ for (const act of ['run', 'refund']) {
 test('an empty escrow alone does not say whether the swap is pending or complete', async () => {
   const f = fixture('run');
   f.have = 0;
-  for (const row of [f.read(), { ...f.read(), status: 'pending' }, { ...f.read(), status: 'pending', txHash: hash }]) {
+  assert.equal((await w.intentStatus(f.read())).state, 'waiting');
+  for (const row of [{ ...f.read(), status: 'pending' }, { ...f.read(), status: 'pending', txHash: hash }]) {
     for (const receipt of [null, { transactionHash: hash, status: '0x0' }]) {
       f.receipt = receipt;
       assert.equal((await w.intentStatus(row)).state, 'empty');
@@ -193,5 +194,103 @@ test('funded rows precede legacy history, page reads stay bounded and retries ne
     consent = true;
     await panel.runSwap('7', 'refund');
     assert.equal(sends, 1);
+  } finally { window.close(); }
+});
+
+test('the card marks preparation and actual dispatch, including a lost provider reply', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const start = source.indexOf('sendTx: async');
+  const sender = source.slice(start, source.indexOf('// the wallet takes', start));
+  // Also run the session guard when combined with the wallet reliability changes.
+  const helpers = source.includes('function requirePromptGuard()')
+    ? source.slice(source.indexOf('function requirePromptGuard()'), source.indexOf('function load()')) : '';
+  const events = [];
+  const p = { request: async ({ method }) => {
+    events.push(method);
+    if (method === 'eth_chainId') return '0x1';
+    throw Error('lost');
+  } };
+  const sendTx = runInNewContext(helpers + '\n({' + sender + '}).sendTx', {
+    S: { address: addr, root: {}, provider: p }, provider: () => p, reads: {},
+    walletPrompts: { checkedPrompt(provider, args, check) { check(); return provider.request(args); } },
+  });
+  const f = fixture('run');
+  w.configure({ sendTx: tx => sendTx({ ...tx, onWalletPhase(phase) {
+    events.push(phase); tx.onWalletPhase(phase);
+  } }) });
+  await assert.rejects(f.submit(), /may have sent/);
+  assert.deepEqual(events, ['prepare', 'eth_chainId', 'submit', 'eth_sendTransaction']);
+  assert.equal(f.read().status, 'pending');
+});
+
+test('a late completion read cannot mark another attempt or a disconnected wallet done', async () => {
+  const f = fixture('run');
+  await f.submit();
+  f.have = 0;
+  f.receipt = { transactionHash: hash, status: '0x1' };
+  const row = f.read();
+  await w.refreshIntent(owner, row, () => false);
+  assert.equal(f.read().status, 'pending');
+  f.full = true;
+  await assert.rejects(w.refreshIntent(owner, row, current), /save/);
+  assert.equal(f.read().status, 'pending');
+  f.full = false;
+  f.saved = JSON.stringify([{ ...JSON.parse(f.saved)[0], attempt: 'new' }]);
+  await assert.rejects(w.refreshIntent(owner, row, current), /changed/);
+  assert.equal(f.read().attempt, 'new');
+  assert.equal(f.read().status, 'pending');
+});
+
+test('saved swaps lead pending receipts, confirming a page never skips older funded rows', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const { window } = new JSDOM('<div id="sfc-swaps"></div>');
+  const { document } = window, box = document.querySelector('div');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
+  const S = { root: {}, swaps: [], tab: 'deposit' };
+  const f = fixture('run'), [original] = JSON.parse(f.saved);
+  const rows = Array.from({ length: 15 }, (_, i) => ({
+    ...original, escrow: '0x' + (i + 1).toString(16).padStart(40, '0'), note: 'swap ' + i,
+    ...(i >= 2 ? { status: 'pending', txHash: hash } : {}),
+  }));
+  f.saved = JSON.stringify(rows);
+  f.receipt = { transactionHash: hash, status: '0x1' };
+  let reads = 0;
+  const api = {
+    intents: async () => w.intentsRead(owner),
+    intentStatus: async (r, live) => {
+      reads++;
+      f.have = ['swap 0', 'swap 2'].includes(r.note) ? 1000 : 0;
+      return w.refreshIntent(owner, r, live);
+    },
+  };
+  const panel = runInNewContext(section + '\n({paintSwaps, refresh() { swapsAt = 0; swapsFetch(); }})', {
+    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const button = text => Array.from(box.querySelectorAll('button')).find(b => b.textContent === text);
+  try {
+    panel.paintSwaps(); await flush();
+    assert.equal(reads, 6);
+    assert.ok(button('Finish swap'));
+    assert.match(box.textContent, /waiting for its block to land/);
+    assert.doesNotMatch(box.textContent, /wallet activity/);
+    button('More swaps').click(); await flush();
+    assert.equal(reads, 12);
+    button('More swaps').click(); await flush();
+    assert.equal(reads, 15);
+    assert.ok(button('Review swap'));
+    const kept = JSON.parse(f.saved);
+    assert.equal(kept.length, rows.length);
+    assert.equal(kept.filter(r => r.status === 'done').length, 12);
+    assert.deepEqual(kept[14].intent, { ...original.intent, canceller: '0x' + '00'.repeat(20) });
+    button('Previous swaps').click(); await flush();
+    button('Previous swaps').click(); await flush();
+    assert.ok(button('Review swap'));
+    assert.equal(f.calls, 0);
   } finally { window.close(); }
 });

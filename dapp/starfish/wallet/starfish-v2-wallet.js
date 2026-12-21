@@ -1687,7 +1687,7 @@ async function intentStatus(row) {
     }
   }
   const state = have >= asked && !late ? 'ready' : have > 0n && late ? 'refundable' : have > 0n ? 'short'
-    : row.status === 'done' ? 'done' : 'empty';
+    : row.status === 'done' ? 'done' : row.status === 'saved' ? 'waiting' : 'empty';
   return { state, have, asked, review };
 }
 
@@ -1702,6 +1702,16 @@ function replaceIntent(short, before, after) {
   if (!intentsWrite(short, rows) || encoded(intentsReadWhole(short)[i]) !== encoded(after)) {
     throw new Error('Could not save the swap status. Check your wallet before trying again.');
   }
+}
+
+// Retain the full preimage and keep checking the balance even after a
+// matching successful receipt. A later deposit can fund the escrow again.
+async function refreshIntent(short, row, current) {
+  const st = await intentStatus(row);
+  if (row.status === 'pending' && st.state === 'done' && current()) {
+    replaceIntent(short, row, { ...row, status: 'done' });
+  }
+  return st;
 }
 
 async function settleIntent(short, row, act, reviewed, current) {
@@ -1950,7 +1960,7 @@ function adapter(root) {
     refundIntent: async (intent, token) => refundIntent(intent, token),
     intents: async () => intentsRead((await use()).shortAddress()),
     exitToStable: async (amount, key, to, options = {}) => exitToStable(await use(), BigInt(amount), key, to, options),
-    intentStatus: async (row) => intentStatus(row),
+    intentStatus: async (row, current) => current ? refreshIntent((await use()).shortAddress(), row, current) : intentStatus(row),
     settleIntent: async (row, act, reviewed, current) => settleIntent((await use()).shortAddress(), row, act, reviewed, current),
     reclaim: async (id) => reclaim(await use(), id),
     register: async () => register(await use()),
@@ -1972,7 +1982,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { intentStatus, settleIntent, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { intentStatus, refreshIntent, settleIntent, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

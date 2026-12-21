@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b0ac5144'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=c0fcbd3e'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -612,9 +612,9 @@ function outLine(n, v, a) {
 // Swaps to finish: a Withdraw as a stablecoin leaves an intent that anyone can run once its block has landed. They are kept in this browser (the wallet writes them BEFORE the exit is sent),
 // and run from the connected wallet, which pays the gas. After the deadline, whatever the escrow still holds can be taken back to the address the withdrawal named.
 // Keep each refresh bounded, but allow access to older intents including legacy done rows.
-let swapsAt = 0, swapsBusy = false, swapsPage = 0, swapsOlder = false;
+let swapsAt = 0, swapsBusy = false, swapsPage = 0, swapsOlder = false, swapsOrder = new Map();
 function resetSwaps() {
-  swapsAt = 0; swapsBusy = false; swapsOlder = false; swapsPage = 0; S.swaps = [];
+  swapsAt = 0; swapsBusy = false; swapsOlder = false; swapsPage = 0; swapsOrder.clear(); S.swaps = [];
 }
 function swapsFetch() {
   const root = S.root, w = root ? wallet() : null;
@@ -623,15 +623,22 @@ function swapsFetch() {
   swapsBusy = token; swapsAt = Date.now(); renderSwaps();
   const current = () => root === S.root && token === swapsBusy;
   (async () => {
-    // Check saved and pending rows first. Legacy done rows still need a
-    // balance check, but must not crowd known unfinished swaps off page one.
     const rows = (await w.intents()).reverse(), out = [];
-    rows.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'));
     if (!current()) return;
+    // Re-rank on page one. Keep escrow positions stable while paging through
+    // history, so a newly confirmed swap cannot pull unseen rows past us.
+    if (!swapsPage) {
+      const rank = r => r.status === 'saved' ? 0 : r.status === 'done' ? 2 : 1;
+      rows.sort((a, b) => rank(a) - rank(b));
+      swapsOrder = new Map(rows.map((r, i) => [r.escrow, i]));
+    } else {
+      const rank = r => swapsOrder.get(r.escrow) ?? swapsOrder.size;
+      rows.sort((a, b) => rank(a) - rank(b));
+    }
     const start = swapsPage * 6;
     for (const r of rows.slice(start, start + 6)) {
       let st = null;
-      try { st = await w.intentStatus(r); } catch { /* unread: no action */ }
+      try { st = await w.intentStatus(r, current); } catch { /* unread: no action */ }
       if (!current()) return;
       if (st?.state !== 'done') out.push({ row: r, escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'unknown', review: st?.review });
     }
@@ -645,7 +652,7 @@ function renderSwaps() {
   box.replaceChildren(...rows.map((r) => {
     const row = document.createElement('div'), what = document.createElement('span');
     const action = r.state === 'ready' || r.state === 'refundable';
-    const label = r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unavailable. Check the private route and try again later' : 'escrow empty. Check wallet activity for the outcome';
+    const label = r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unavailable. Check the private route and try again later' : r.state === 'waiting' ? 'waiting for its block to land, or already finished' : 'escrow empty. Check wallet activity for the outcome';
     what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${label}${action && r.review ? '. A previous transaction may still confirm. Check wallet activity.' : ''}`;
     row.append(what);
     if (action) {
