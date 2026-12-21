@@ -42,5 +42,9 @@
   "deployBlock": 25998736,
   "verified": true,
   "_note": "gen5 immutable suite, live 2026-09-18 (deploy block 25998736). Addresses and deployBlock mirror contracts/deployments/1-createx.json, which the deploy script writes and which is the source of truth for them; this file is the hand-maintained superset that additionally carries the vkeys, asset ids and reflection/beacon genesis parameters (sourced from deployments/launch-v1-final.env and contracts/sp1/confidential/elf-vkey-pin.json). Update BOTH at every redeploy. Canonical token addresses are minter-derived, so they change with the pool; asset ids other than cUSD are pool-independent (cUSD is keccak(\"tacit-cdp-debt-v1\" | engine) and changes with the engine).",
-  "_previous_pool": "0x0000000098A73197B3255aD9db1ed8544410f5Ba"
+  "_previous_pool": "0x0000000098A73197B3255aD9db1ed8544410f5Ba",
+  "shop": "0x0000000000013C24454E1172517f8aEa9856711f",
+  "shopV2": "0x0000000049dB6f5269312ebD5f6c0eB7589fd1ef",
+  "shopV2Block": 26682107,
+  "shopV2Salt": "0x9f24b92f854cd003096904000000000000000000000000000000000000000000"
 }
