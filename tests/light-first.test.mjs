@@ -14,6 +14,7 @@ const { hedgedRpc, nodeHealth } = await import('../dapp/trade/rpc.js');
 
 const OURS = ETH_NODES.find((u) => u.includes('tacit-node-gw'));
 const FIRST_HISTORY = ETH_NODES.find((u) => !u.includes('tacit-node-gw'));
+const hex = (n) => '0x' + n.toString(16);
 const A = '0x' + 'ab'.repeat(20);
 const firstAsked = async (method, params, hosts = ETH_NODES, extra = {}) => {
   const hits = [];
@@ -32,16 +33,16 @@ test('the cheap latest-state reads go to the light node first', async () => {
 test('our node is first for everything it can answer: receipts, transactions, blocks, numbered-block state, proofs, logs within its window', async () => {
   for (const [m, p] of [['eth_getTransactionReceipt', ['0x' + '11'.repeat(32)]], ['eth_getTransactionByHash', ['0x' + '11'.repeat(32)]], ['eth_getBlockByNumber', ['latest', false]], ['eth_getBlockByHash', ['0x' + '22'.repeat(32), false]], ['eth_getProof', [A, [], 'latest']], ['eth_getBalance', [A, '0x1900000']], ['eth_call', [{ to: A, data: '0x' }, '0x1900000']]])
     assert.equal(await firstAsked(m, p), OUR_ID, `${m} is asked of our node first`);
-  assert.equal(await firstAsked('eth_getLogs', [{ address: A, fromBlock: '0x18cba70', toBlock: '0x18d0000' }], ETH_LOG_NODES), OUR_ID, 'a log range inside its window and its span');
+  assert.equal(await firstAsked('eth_getLogs', [{ address: A, fromBlock: hex(26_000_000), toBlock: hex(26_014_999) }], ETH_LOG_NODES), OUR_ID, 'a log range inside its window and its span');
 });
 
-test('a log range wider than 45,000 blocks, or starting before block 25,998,000, is not asked of our node while another can answer it', async () => {
-  const hex = (n) => '0x' + n.toString(16);
-  const wide = [{ address: A, fromBlock: hex(26_000_000), toBlock: hex(26_046_000) }];                     // 46,001 blocks
+test('a log range wider than 15,000 blocks, or starting before block 25,998,000, is not asked of our node while another can answer it', async () => {
+  const wide = [{ address: A, fromBlock: hex(26_000_000), toBlock: hex(26_015_000) }];                     // 15,001 blocks
+  assert.equal(refuses(OURS, 'eth_getLogs', wide), true, 'one block over the gateway limit');
   const old = [{ address: A, fromBlock: hex(25_997_000), toBlock: hex(25_998_500) }];                      // starts before the kept history
   const early = [{ address: A, fromBlock: 'earliest', toBlock: hex(25_999_000) }];
   for (const f of [wide, old, early]) assert.notEqual(await firstAsked('eth_getLogs', f, ETH_LOG_NODES), OUR_ID, JSON.stringify(f));
-  assert.equal(refuses(OURS, 'eth_getLogs', [{ fromBlock: hex(25_998_000), toBlock: hex(25_998_000 + 44_999) }]), false, '45,000 blocks from the first kept block');
+  assert.equal(refuses(OURS, 'eth_getLogs', [{ fromBlock: hex(25_998_000), toBlock: hex(25_998_000 + 14_999) }]), false, '15,000 blocks from the first kept block');
   assert.equal(refuses(OURS, 'eth_getLogs', [{ fromBlock: hex(25_997_999), toBlock: hex(25_998_100) }]), true, 'one block before it');
 });
 
