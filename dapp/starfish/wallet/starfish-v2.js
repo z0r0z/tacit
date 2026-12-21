@@ -275,7 +275,7 @@ function forceButtons(progress) {
   const isDeposit = progress.kind === 'deposit' && progress.reclaim, held = isDeposit && progress.onChain === true;
   if (isDeposit && progress.onChain === false) return '';
   const canReclaim = held && (progress.reclaimNow || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)));
-  const reclaim = canReclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Reclaim my deposit</button>' : '';
+  const reclaim = canReclaim ? '<button type="button" class="v2-link v2-reclaim" data-v2-reclaim>Take it back</button>' : '';
   if (spentRefusal(progress)) return `<button type="button" class="v2-link v2-force" data-v2-review-force>Review direct submission</button>${reclaim}`;
   return `<button type="button" class="v2-link v2-force" data-v2-force>Send it yourself</button>${reclaim}<small class="v2-force-copy">${progress.stage === 'refused' ? 'You can post this to Ethereum yourself.' : 'If no block has taken it after an hour, you can post it to Ethereum yourself.'} That costs gas and an ETH escrow (at least 0.001 ETH, paid to the leader whose block takes it), and the spend is then public and linked to your address.</small>`;
 }
@@ -303,17 +303,25 @@ function progressPanel(label, progress) {
     // past its estimate a block is not late, it is in line: they land every 5 to 20 minutes, so say how long it has been and that it is safe
     title = waited >= estimate ? `Accepted, waiting for a block (${waited} min so far)` : `Accepted, landing in ~${estimate} min`;
     detail = (waited >= estimate ? 'Blocks land every 5 to 20 minutes and take the spends in line. Yours is in the queue and safe: you do not need to resend. ' : '') + 'The node checked the proof and the notes. Your spent notes are locked, so they cannot be spent twice.';
+    if (progress.kind === 'deposit' && progress.txHash && waited >= 15 && (progress.leader || ['missing', 'unreachable'].includes(progress.receipt?.status))) {
+      title = 'Waiting for a block';
+      detail = 'Your deposit is safe on Ethereum. Keep this page open and it will be resent.';
+    }
     const forceReady = progress.forceReady || Date.now() >= Number(progress.acceptedAt || 0) + V2_FORCE_DELAY_SECONDS * 1000;
     if (forceReady || progress.payload) force = forceButtons(progress);
   } else if (progress.stage === 'refused') {
     title = 'Submission refused';
     const why = String(progress.receipt?.error || progress.error || '').trim();
     detail = [why && !/[.!?]$/.test(why) ? `${why}.` : why, REFUSAL].filter(Boolean).join(' ');
-    if (progress.kind === 'deposit' && progress.reclaim && progress.onChain === true) detail += progress.reclaimNow || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)) ? ' The contract holds your deposit: you can reclaim it now.' : Number(progress.reclaimAt) > 0 ? ` The contract holds your deposit: you can reclaim it from ${new Date(Number(progress.reclaimAt) * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.` : '';
+    if (progress.kind === 'deposit' && progress.reclaim && progress.onChain === true) detail += progress.reclaimNow || (Number(progress.reclaimAt) > 0 && Date.now() / 1000 >= Number(progress.reclaimAt)) ? ' Your deposit is safe on Ethereum, and you can take it back now.' : Number(progress.reclaimAt) > 0 ? ` Your deposit is safe on Ethereum. If it isn't picked up, you can take it back from ${new Date(Number(progress.reclaimAt) * 1000).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} UTC.` : '';
     force = forceButtons(progress);
   } else if (progress.stage === 'retrying') {
     title = 'Sending again';
-    detail = 'Your wallet is checking the same signed spend again.';
+    detail = progress.kind === 'deposit' ? 'Resending your deposit to the leader…' : 'Resending the same signed spend to the leader…';
+  } else if (progress.stage === 'restarting') {
+    title = 'Waiting for the leader';
+    detail = progress.kind === 'deposit' ? 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.' : 'The leader is restarting. Your spend is kept here and will be resent automatically.';
+    if (progress.payload) force = '<button type="button" class="v2-link" data-v2-resend>Resend now</button>';
   } else if (progress.stage === 'forced') {
     title = 'Sent it yourself';
     detail = 'Posted to Ethereum. It is waiting for a block to take it.';
@@ -415,7 +423,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
         const newest = ui.pending.reduce((a, b) => (Number(b.acceptedAt || 0) >= Number(a?.acceptedAt || 0) ? b : a), null);
         const next = current || (!ui.busy && newest);
         if (next && (!ui.progress || ui.progress.stage !== 'sending')) {
-          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.status === 'retrying' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
+          ui.progress = { ...next, stage: next.status === 'landed' ? 'landed' : next.leader === 'restarting' || next.status === 'unreachable' ? 'restarting' : next.status === 'retrying' || next.leader === 'resending' || next.status === 'missing' ? 'retrying' : next.status === 'refused' || next.status === 'unsent' ? 'refused' : 'accepted', estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, next) };
           ui.status = ui.progress.stage === 'refused' ? 'error:' + REFUSAL : `info:${ui.progress.stage === 'landed' ? (next.receipt?.matched === 'effects' ? effectsText(next.receipt) : 'Landed.') : `Accepted, landing in ~${minutesFor(ui.progress.estimateSeconds)} min.`}`;
         } else if (landed && !next && !ui.busy && ui.progress === card && wallet === binding()) {
           ui.progress = { ...card, stage: 'landed', receipt: landed, height: landed.height, txHash: txHashOf(landed) };
@@ -653,6 +661,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     finally { ui.busy = false; render(); }
   };
   const onClick = (e) => {
+    if (e.target.closest?.('[data-v2-resend]')) { const w = binding(), p = ui.progress; if (w?.resend && p?.id) w.resend(p.id).then((r) => { ui.status = `info:${r?.status === 'restarting' ? 'The leader is still restarting. It will be resent automatically.' : 'Resent. Waiting for the next block.'}`; ui.readAt = 0; render(); }, (err) => { ui.status = `error:${err?.message || err}`; render(); }); return; }
     if (e.target.closest?.('[data-v2-reclaim]')) { reclaimPending(); return; }
     const mode = e.target.closest?.('[data-v2-mode]')?.dataset.v2Mode;
     if (mode) { ui.mode = mode; ui.status = ''; render(); return; }

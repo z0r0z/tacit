@@ -186,32 +186,49 @@ function tickBars() {
 setInterval(() => { if (!document.hidden) tickBars(); }, 1000);
 const ENDED = {
   refused: 'The node refused this. Nothing has left your balance.',
-  reclaimable: 'The node refused this deposit. You can take it back in the wallet.',
   failed: 'Ethereum refused the transaction. Nothing was deposited.',
   superseded: 'This did not go through: its funds moved in another spend.',
 };
+// A deposit that is on Ethereum but not yet in a block is safe whatever the leader does: these say where it stands, calmly (no red), and what happens next.
+const utcDate = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' UTC';
+function calmLine(r) {
+  const id = String(r.id).replace(/[^\w:-]/g, '');
+  if (r.state === 'restarting') return '<p data-calm>The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.</p>';
+  if (r.state === 'resending') return '<p data-calm>Resending your deposit to the leader…</p>';
+  if (r.state === 'stalled') return `<p data-calm>Your deposit is safe on Ethereum. Keep this page open and it will be resent. <button type="button" class="sfc-mini" data-resend="${id}">Resend now</button></p>`;
+  if (r.state === 'held') return `<p data-calm>Your deposit is safe on Ethereum and waiting for a block.${r.reclaimAt ? ` If it isn't picked up, you can take it back from ${utcDate(r.reclaimAt)}.` : ''}</p>`;
+  if (r.state === 'reclaimable') return `<p data-calm>Your deposit is safe on Ethereum. No block has taken it in yet. <button type="button" class="sfc-mini" data-reclaim="${id}">Take it back</button></p>`;
+  if (r.state === 'notmade') return '<p data-calm>The deposit transaction didn\'t go through, so nothing was taken.</p>';
+  return '';
+}
 function paintActs() {
   const ul = $('sfc-acts'), rows = (S.root && S.view?.rows) || [];
   // Written only when it changed: a list rewritten on every keystroke swallowed clicks on its buttons.
-  const html = rows.map((r) => {
+  const html = actsHtml(rows);
+  ul.hidden = !rows.length;
+  if (ul.dataset.html !== html) { ul.dataset.html = html; ul.innerHTML = html; }
+  tickBars();
+}
+/// The activity list's markup for these rows (exported for the page's own screenshots and tests).
+export function actsHtml(rows) {
+  return rows.map((r) => {
     const a = V2_ASSETS.find((x) => x.id === Number(r.asset));
     if (!a) return '';
     const amount = `${r.kind === 'deposit' ? '+' : '\u2212'}${fmt(BigInt(r.units))} ${a.symbol}`;
+    const calm = calmLine(r);
     const body = ENDED[r.state]
-      ? `<p data-bad>${ENDED[r.state]}${r.state === 'reclaimable' ? ' <a href="/starfish/wallet/">Open wallet</a>' : ''}</p>`
+      ? `<p data-bad>${ENDED[r.state]}</p>`
+      : r.state === 'notmade' ? calm
       : r.state === 'landed'
         ? '<div class="sfc-prog" data-done><b><i></i></b><p><span>Done</span><em></em></p></div>'
-        : `<div class="sfc-prog" data-t0="${since(r)}"${r.state === 'sent' ? ' data-sent' : ''}><b><i></i></b><p><span></span><em></em></p></div>`;
+        : `<div class="sfc-prog" data-t0="${since(r)}"${r.state === 'sent' ? ' data-sent' : ''}><b><i></i></b><p><span></span><em></em></p></div>${calm}`;
     // Box deposits can name the box itself as the refund address.
     const change = r.kind === 'deposit' && r.state === 'landed'
       ? `<p>A small ${a.symbol} payment can be change from this deposit. Starfish returns any amount above the final cost to the refund address, or records a credit there.</p>` : '';
     const tx = /^0x[0-9a-f]{64}$/i.test(r.txHash || '') ? `<p><a href="https://etherscan.io/tx/${r.txHash}" target="_blank" rel="noopener noreferrer">View transaction</a></p>` : '';
-    const x = r.state === 'sent' || r.state === 'waiting' || r.state === 'open' ? '' : `<button type="button" data-dismiss="${String(r.id).replace(/[^\w-]/g, '')}" aria-label="Dismiss">\u00d7</button>`;
+    const x = ['sent', 'waiting', 'open', 'restarting', 'resending', 'stalled', 'held', 'reclaimable'].includes(r.state) ? '' : `<button type="button" data-dismiss="${String(r.id).replace(/[^\w-]/g, '')}" aria-label="Dismiss">\u00d7</button>`;
     return `<li data-state="${r.state}"><div><span>${KINDS[r.kind] || 'Spend'}</span><b>${amount}</b>${x}</div>${body}${change}${tx}</li>`;
   }).join('');
-  ul.hidden = !rows.length;
-  if (ul.dataset.html !== html) { ul.dataset.html = html; ul.innerHTML = html; }
-  tickBars();
 }
 function balanceRow(a) {
   const t = S.view?.totals?.[a.id], e = S.view?.earned?.[a.id], small = [];
@@ -1108,6 +1125,8 @@ async function go() {
     const onStage = (stage, info = {}) => {
       if (flowDone || mine !== flow) return;
       if (stage === 'warning') say(info.message, { bad: true });
+      else if (stage === 'restarting') say(info.before ? 'The leader is restarting. Nothing has been sent yet: this waits for it and tries again.' : 'The leader is restarting. Your deposit is safe on Ethereum and will be resent automatically.');
+      else if (stage === 'retrying') say(t === 'deposit' ? 'Resending your deposit to the leader…' : 'Resending to the leader…');
       else if (stage === 'wallet') say('Confirm the deposit in your wallet.');
       else if (stage === 'approve') say(info.step === 'mining' ? 'Waiting for the approval to confirm. The deposit comes next.' : sp ? `Step 1 of 2: let Permit2 move your ${sp.symbol}, once, in your wallet.` : `Step 1 of 2: approve exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
       else if (stage === 'sign') say(sp ? `Sign for ${S.stableIn ? 'exactly' : 'up to'} ${payText(info.amount, sp)} ${sp.symbol} in your wallet.` : `Sign for exactly ${formatValue(BigInt(info.amount))} DAI in your wallet.`);
@@ -1170,6 +1189,12 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (outBtn && !S.lock) { S.outStable = outBtn.dataset.out || null; S.outQ = null; say(''); paint(); }
     const swapBtn = e.target.closest('[data-swap]');
     if (swapBtn && !S.lock) runSwap(swapBtn.dataset.swap, swapBtn.dataset.act);
+    const resendBtn = e.target.closest('[data-resend]'), takeBtn = e.target.closest('[data-reclaim]');
+    if ((resendBtn || takeBtn) && !S.lock && S.root) {
+      const w = wallet(), id = (resendBtn || takeBtn).dataset[resendBtn ? 'resend' : 'reclaim'];
+      (resendBtn ? w.resend(id).then((r) => say(r?.status === 'restarting' ? 'The leader is still restarting. It will be resent automatically.' : 'Resent. Waiting for the next block.')) : w.reclaim(id).then(() => say('Sent. Your deposit goes back to its refund address once Ethereum confirms.')))
+        .catch((err) => say(plain(err), { bad: true })).finally(() => balances());
+    }
     const toolBtn = e.target.closest('[data-swap-tool]');
     if (toolBtn && !S.lock) swapTool(toolBtn.dataset.swapTool);
     const smode = e.target.closest('[data-smode]');

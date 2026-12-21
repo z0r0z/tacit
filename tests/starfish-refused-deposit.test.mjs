@@ -63,7 +63,7 @@ test('3: Reclaim and "Send it yourself" show only for a deposit the contract hol
   assert.match(U.forceButtons({ ...base, onChain: true, reclaimNow: true }), /data-v2-reclaim/);
   assert.match(U.forceButtons({ ...base, onChain: true, reclaimNow: true }), /data-v2-force/);
   assert.doesNotMatch(U.forceButtons({ ...base, onChain: true, reclaimAt: Date.now() / 1000 + 3600 }), /data-v2-reclaim/, 'too soon: no reclaim button');
-  assert.match(U.progressPanel('Deposit', { ...base, onChain: true, reclaimAt: Math.floor(Date.now() / 1000) + 3600 }), /reclaim it from/);
+  assert.match(U.progressPanel('Deposit', { ...base, onChain: true, reclaimAt: Math.floor(Date.now() / 1000) + 3600 }), /take it back from/);
   assert.doesNotMatch(U.progressPanel('Deposit', { ...base, onChain: false }), /can reclaim|data-v2-reclaim/);
   assert.match(U.progressPanel('Deposit', { ...base, onChain: false }), /may be reclaimed now/, 'the reason is shown');
 });
