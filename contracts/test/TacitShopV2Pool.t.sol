@@ -67,23 +67,26 @@ contract StrandShopTest is Test {
         TacitShopV2.Listing memory l = TacitShopV2.Listing({
             collection: address(coll), tokenId: 1, seller: seller, priceTac: 0, priceEth: PRICE,
             tacCommit: bytes32(0), ethCommit: commit, payTo: address(0xA11CE),
-            expiry: uint64(block.timestamp + 1 days), nonce: 0, royaltyBps: maxBps
+            expiry: uint64(block.timestamp + 1 days), nonce: 0, feeBps: 100, royaltyBps: maxBps
         });
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(sk, shop.listingId(l));
         vm.prank(buyer);
         shop.buy{value: PRICE}(l, abi.encodePacked(r, s, v), address(0xCAFE));
     }
 
-    /// Whatever the collection answers at the time of the sale, the value wrapped for the seller is the one their listing fixes, so the id
-    /// their proof reproduces is the id the pool registered. A wrap of any other value is taken by the pool and never claimable again.
-    function test_the_sellers_wrap_is_always_the_value_their_listing_fixed(uint16 signed_, uint16 moved, bool lower) public {
+    /// Whatever the collection answers at the time of the sale, AND whatever rate the shop's owner moves the fee to, the value wrapped for
+    /// the seller is the one their listing fixes, so the id their proof reproduces is the id the pool registered. A wrap of any other value
+    /// is taken by the pool and never claimable again. These are the only two levers that touch a seller's proceeds.
+    function test_the_sellers_wrap_is_always_the_value_their_listing_fixed(uint16 signed_, uint16 moved, bool lower, uint16 newFee) public {
         signed_ = uint16(bound(signed_, 0, 1000));
         moved = uint16(bound(moved, 0, 1000));
+        newFee = uint16(bound(newFee, 0, 100)); // a rate above what the listing signed stops it selling; tested in the unit suite
         uint256 due = (PRICE * signed_ / 10_000);
         due -= due % UNIT;
-        uint256 committedValue = (PRICE - 0.01 ether - due) / UNIT;
-        bytes32 commit = keccak256(abi.encode("seller note", signed_, moved, lower));
+        uint256 committedValue = (PRICE - 0.01 ether - due) / UNIT; // the listing's own 1% fee, not the shop's new rate
+        bytes32 commit = keccak256(abi.encode("seller note", signed_, moved, lower, newFee));
 
+        shop.setFee(newFee); // the owner moves the rate the shop asks, after the listing was signed
         coll.set(creator, signed_);
         // the creator moves the rate after the listing is signed, either way
         coll.set(creator, lower ? (moved > signed_ ? signed_ : moved) : moved);

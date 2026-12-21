@@ -163,7 +163,7 @@ contract TacitShopV2Test is Test {
             payTo: payTo,
             expiry: uint64(block.timestamp + 7 days),
             nonce: 0,
-            royaltyBps: 0
+            feeBps: 100, royaltyBps: 0
         });
     }
 
@@ -1307,6 +1307,76 @@ contract TacitShopV2Test is Test {
         shop.buy{value: PRICE_ETH}(l2, _sign(l2, sk), recipient);
         assertEq(rHeld.balance, 0.025 ether, "paid to the receiver every pre-sale read named");
         assertEq(rMoved.balance, 0);
+    }
+
+    /// The owner sets the rate the shop ASKS of a new listing. It never changes what a listing already signed, because the seller's note
+    /// commits to `price - fee - royalty`: a sale that took a different fee would wrap a value their proof can never reproduce.
+    function test_the_owner_can_change_the_rate_asked_but_not_what_a_listing_already_pays() public {
+        TacitShopV2.Listing memory l = _listing(); // signed at the deploy rate, 1%
+        TacitShopV2.Order memory o = _order(l, false, recipient);
+        _payBox(o, PRICE_TAC);
+        vm.prank(owner);
+        shop.setFee(10); // the shop now asks a tenth of what it did
+        assertEq(shop.feeBps(), 10);
+        assertEq(shop.feeOn(PRICE_TAC), 0.1e18, "what the shop asks of a NEW listing");
+        assertEq(shop.feeDue(PRICE_TAC, 100), 1e18, "what THIS listing pays");
+        shop.fill(l, _sign(l, sk), o);
+        assertEq(tac.balanceOf(reserve), 1e18, "the listing's own 1%, not the shop's new rate");
+        assertTrue(pool.deposited(false, 99e18, TAC_COMMIT), "the value the seller's note commits to, untouched by the change");
+    }
+
+    /// A rate raised past what a listing signed stops that listing selling, and its buyer is paid back at once rather than at the deadline.
+    function test_a_rate_raised_past_a_listing_stops_it_and_frees_its_buyer() public {
+        TacitShopV2.Listing memory l = _listing();
+        bytes memory sig = _sign(l, sk);
+        TacitShopV2.Order memory o = _order(l, false, recipient);
+        _payBox(o, PRICE_TAC);
+        vm.prank(owner);
+        shop.setFee(200);
+        vm.expectRevert(abi.encodeWithSelector(TacitShopV2.FeeTooHigh.selector, 200, 100));
+        shop.fill(l, sig, o);
+        vm.expectRevert(abi.encodeWithSelector(TacitShopV2.FeeTooHigh.selector, 200, 100));
+        shop.post(l, sig);
+        shop.refundDead(l, o);
+        assertTrue(pool.deposited(false, PRICE_TAC, REFUND_COMMIT), "the buyer has it back without waiting");
+        assertEq(nft.ownerOf(7), seller);
+    }
+
+    /// A listing may sign any rate up to the ceiling, and the shop's own rate can never pass it.
+    function test_the_fee_ceiling_holds_against_the_owner_and_against_a_listing() public {
+        vm.prank(owner);
+        vm.expectRevert(TacitShopV2.BadConfig.selector);
+        shop.setFee(501);
+        vm.prank(owner);
+        shop.setFee(500);
+        assertEq(shop.feeBps(), 500);
+
+        TacitShopV2.Listing memory l = _listing();
+        l.feeBps = 501;
+        bytes memory sig = _sign(l, sk);
+        vm.expectRevert(TacitShopV2.BadListing.selector);
+        shop.post(l, sig);
+        vm.expectRevert(TacitShopV2.BadListing.selector);
+        shop.feeDue(PRICE_TAC, 501);
+        vm.expectRevert(TacitShopV2.BadListing.selector);
+        shop.royaltyDue(PRICE_TAC, 1001);
+    }
+
+    /// Only the owner moves the rate, and the role itself hands over (solady's two steps), so ops can pass it on.
+    function test_only_the_owner_sets_the_rate_and_the_role_hands_over() public {
+        vm.expectRevert();
+        shop.setFee(0);
+
+        address next = address(0xFEE0);
+        vm.prank(owner);
+        shop.transferOwnership(next);
+        assertEq(shop.owner(), next);
+        vm.prank(next);
+        shop.setFee(25);
+        assertEq(shop.feeBps(), 25);
+        vm.prank(owner);
+        vm.expectRevert();
+        shop.setFee(0);
     }
 
     function test_the_royalty_is_part_of_what_the_seller_signs() public {

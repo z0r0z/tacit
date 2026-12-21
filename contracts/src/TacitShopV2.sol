@@ -53,7 +53,8 @@ import {ShopBox, IShopNft, IShopPool, IShopPermit, IShopChain} from "./TacitShop
 ///         until used: the pool takes a deposit id once, so anyone who knows one and wraps that exact amount under it first (a gift
 ///         the commitment's owner can spend) turns the shop's wrap into a public payment. Nothing is stranded either way.
 /// @dev    Prices are in the pool's unit (10^10 wei of TAC or ETH, `UNIT`), so a payment can be wrapped exactly. The fee is
-///         `FEE_BPS` of the price rounded down to a unit; TAC fees go to `TAC_FEE_TO` and ETH fees to `ETH_FEE_TO`.
+///         the listing's own `feeBps` of the price rounded down to a unit (the owner sets the rate the shop ASKS of a new listing, never
+///         above `MAX_FEE_BPS`, and never what one already signed); TAC fees go to `TAC_FEE_TO` and ETH fees to `ETH_FEE_TO`.
 contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     /// What the seller signs. A currency whose price is zero is not accepted. `tacCommit` and `ethCommit` are the pool
     /// deposit commitments the proceeds are wrapped under (committing to (price - fee - royalty) / UNIT of that currency); `payTo` is
@@ -73,6 +74,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         address payTo;
         uint64 expiry;
         uint256 nonce;
+        uint16 feeBps;
         uint16 royaltyBps;
     }
 
@@ -109,6 +111,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     error RoyaltyTooHigh(uint256 royalty, uint256 allowed);
     error LowGas();
     error NoRoyaltyTo();
+    error FeeTooHigh(uint256 fee, uint256 allowed);
 
     /// `shielded`: the seller's proceeds went into the pool (false: paid in public to the listing's `payTo`). `royalty` went to `royaltyTo`.
     event Sold(
@@ -133,6 +136,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     event Rescued(bytes32 indexed order, address indexed token, uint256 amount);
     event Allowed(address indexed collection);
     event Opened();
+    event FeeSet(uint16 bps);
 
     /// 10^10 wei: the pool's unit for TAC and for ETH, the grain of every price and of every wrap.
     uint256 public constant UNIT = 1e10;
@@ -152,7 +156,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     uint256 public constant FILL_GAS = 1_500_000;
 
     bytes32 internal constant LISTING_TYPEHASH = keccak256(
-        "Listing(address collection,uint256 tokenId,address seller,uint256 priceTac,uint256 priceEth,bytes32 tacCommit,bytes32 ethCommit,address payTo,uint64 expiry,uint256 nonce,uint16 royaltyBps)"
+        "Listing(address collection,uint256 tokenId,address seller,uint256 priceTac,uint256 priceEth,bytes32 tacCommit,bytes32 ethCommit,address payTo,uint64 expiry,uint256 nonce,uint16 feeBps,uint16 royaltyBps)"
     );
 
     /// TAC (the ERC-20), the confidential pool and TAC's and ETH's asset ids there.
@@ -165,9 +169,13 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     address public immutable ETH_FEE_TO;
     /// The Tacit chain, so a fill or refund can pay out an exit credited to a box in the same call (zero: none).
     address public immutable CHAIN;
-    uint256 public immutable FEE_BPS;
+
     bytes32 internal immutable BOX_INIT_HASH = keccak256(type(ShopBox).creationCode);
 
+    /// The fee rate the shop asks of a new listing, which the owner may change within `MAX_FEE_BPS`. It is not what any
+    /// LISTING pays: each listing signs its own rate and pays that, so a change here reaches only listings signed after it
+    /// (and stops a listing that signed a lower rate from selling, until its seller lists again).
+    uint16 public feeBps;
     /// Collections the owner has allowed, and whether every collection is allowed (one way: it never closes).
     mapping(address => bool) public allowed;
     bool public open;
@@ -187,12 +195,12 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         address tacFeeTo,
         address ethFeeTo,
         address chain,
-        uint256 feeBps,
+        uint256 feeBps_,
         address[] memory collections
     ) {
         if (owner_ == address(0) || tac.code.length == 0 || address(pool).code.length == 0) revert BadConfig();
         if (tacFeeTo == address(0) || ethFeeTo == address(0) || (chain != address(0) && chain.code.length == 0)) revert BadConfig();
-        if (tacAsset == 0 || ethAsset == 0 || tacAsset == ethAsset || feeBps > MAX_FEE_BPS) revert BadConfig();
+        if (tacAsset == 0 || ethAsset == 0 || tacAsset == ethAsset || feeBps_ > MAX_FEE_BPS) revert BadConfig();
         _initializeOwner(owner_);
         TAC = tac;
         POOL = pool;
@@ -201,7 +209,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         TAC_FEE_TO = tacFeeTo;
         ETH_FEE_TO = ethFeeTo;
         CHAIN = chain;
-        FEE_BPS = feeBps;
+        feeBps = uint16(feeBps_);
         for (uint256 i; i < collections.length; ++i) {
             allowed[collections[i]] = true;
             emit Allowed(collections[i]);
@@ -254,6 +262,14 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         emit Allowed(collection);
     }
 
+    /// @notice Sets the fee rate asked of listings signed from now on, never above `MAX_FEE_BPS`. It changes no listing already
+    ///         signed: each pays the rate its seller signed, which is what lets a seller's note commit to their proceeds.
+    function setFee(uint16 bps) external onlyOwner {
+        if (bps > MAX_FEE_BPS) revert BadConfig();
+        feeBps = bps;
+        emit FeeSet(bps);
+    }
+
     /// @notice Lets any ERC-721 sell, for good.
     function openToAll() external onlyOwner {
         open = true;
@@ -273,8 +289,8 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         _sane(l, id);
         if ((l.priceTac == 0 || l.priceTac % UNIT != 0) && (l.priceEth == 0 || l.priceEth % UNIT != 0)) revert NotForSale();
         if (!_sigOk(l.seller, id, sig)) revert BadSignature();
-        if (l.priceTac != 0 && l.priceTac % UNIT == 0) _checkRoyalty(l, l.priceTac);
-        if (l.priceEth != 0 && l.priceEth % UNIT == 0) _checkRoyalty(l, l.priceEth);
+        if (l.priceTac != 0 && l.priceTac % UNIT == 0) { _checkFee(l, l.priceTac); _checkRoyalty(l, l.priceTac); }
+        if (l.priceEth != 0 && l.priceEth % UNIT == 0) { _checkFee(l, l.priceEth); _checkRoyalty(l, l.priceEth); }
         emit Listed(id, l.collection, l.tokenId, l, sig);
     }
 
@@ -414,6 +430,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
                     l.payTo,
                     l.expiry,
                     l.nonce,
+                    l.feeBps,
                     l.royaltyBps
                 )
             )
@@ -445,9 +462,17 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         royalty -= royalty % UNIT;
     }
 
-    /// @notice What a fee on `price` is.
+    /// @notice What a fee on `price` would be at the rate the shop asks right now: the least a listing at that price must sign to sell.
     function feeOn(uint256 price) external view returns (uint256 fee) {
-        fee = price * FEE_BPS / 10_000;
+        fee = price * feeBps / 10_000;
+        fee -= fee % UNIT;
+    }
+
+    /// @notice What a listing at `price` with `feeBps_` pays as a fee: the amount a sale takes off the seller's proceeds, so a seller's app
+    ///         can work out the note to commit to (price less this less `royaltyDue`) without trusting its own arithmetic.
+    function feeDue(uint256 price, uint16 feeBps_) external pure returns (uint256 fee) {
+        if (feeBps_ > MAX_FEE_BPS) revert BadListing();
+        fee = price * feeBps_ / 10_000;
         fee -= fee % UNIT;
     }
 
@@ -479,7 +504,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         if (l.nonce < minNonce[l.seller]) revert Cancelled();
         if (!open && !allowed[l.collection]) revert NotAllowed();
         if (l.seller == address(0) || l.payTo == address(0) || l.payTo == address(this) || l.nonce == type(uint256).max) revert BadListing();
-        if (l.royaltyBps > MAX_ROYALTY_BPS) revert BadListing();
+        if (l.royaltyBps > MAX_ROYALTY_BPS || l.feeBps > MAX_FEE_BPS) revert BadListing();
     }
 
     /// @dev Whether `sig` is the signer's for `id`. An account with no code: its key. An account with code: its ERC-1271 answer
@@ -505,6 +530,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     function _canFill(Listing calldata l, Order calldata o) internal view returns (bool) {
         if (done[o.listing] || block.timestamp > l.expiry || l.expiry > block.timestamp + MAX_LISTING_LIFE) return false;
         if (l.nonce < minNonce[l.seller] || l.nonce == type(uint256).max || (!open && !allowed[l.collection])) return false;
+        if (feeBps > l.feeBps || l.feeBps > MAX_FEE_BPS) return false;
         if (l.royaltyBps > MAX_ROYALTY_BPS || l.seller == address(0) || l.payTo == address(0) || l.payTo == address(this)) return false;
         uint256 price = o.eth ? l.priceEth : l.priceTac;
         if (price == 0 || price % UNIT != 0 || o.pay != price || block.timestamp > o.deadline) return false;
@@ -549,14 +575,23 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
         (address royaltyTo, uint256 royalty) = _checkRoyalty(l, price);
         IShopNft(l.collection).transferFrom(l.seller, recipient, l.tokenId);
         if (IShopNft(l.collection).ownerOf(l.tokenId) != recipient) revert NotDelivered();
-        uint256 fee = price * FEE_BPS / 10_000;
-        fee -= fee % UNIT;
+        uint256 fee = _checkFee(l, price);
         _send(eth, fee, eth ? ETH_FEE_TO : TAC_FEE_TO);
         _send(eth, royalty, royaltyTo);
         // every term here is the listing's own (its price, this shop's fee rate, its royalty share), so this is the amount the seller's
         // note was signed to commit to, whatever the collection answered above
         bool shielded = _private(eth, price - fee - royalty, eth ? l.ethCommit : l.tacCommit, l.payTo);
         emit Sold(id, l.collection, l.tokenId, key, recipient, eth, price, fee, royalty, royaltyTo, shielded);
+    }
+
+    /// @dev What a sale at `price` pays as a fee: the listing's own share of the price, rounded down to the unit, so the seller's proceeds
+    ///      stay a pure function of what they signed even though the owner can change the rate the shop asks. A listing that signed less
+    ///      than the shop now asks cannot sell (its seller lists again at the new rate); one that signed more pays what it signed.
+    function _checkFee(Listing calldata l, uint256 price) internal view returns (uint256 fee) {
+        uint16 asked = feeBps;
+        if (asked > l.feeBps) revert FeeTooHigh(asked, l.feeBps);
+        fee = price * l.feeBps / 10_000;
+        fee -= fee % UNIT;
     }
 
     /// @dev What a sale at `price` pays as a royalty, and to whom. The AMOUNT is the listing's own share of the price, rounded down to

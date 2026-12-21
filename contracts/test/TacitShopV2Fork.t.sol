@@ -56,7 +56,7 @@ contract TacitShopV2ForkTest is Test {
     function _listing(address col, uint256 id, uint16 maxBps) internal view returns (TacitShopV2.Listing memory l) {
         l = TacitShopV2.Listing({
             collection: col, tokenId: id, seller: seller, priceTac: 1_000e18, priceEth: 1 ether, tacCommit: bytes32(uint256(1)),
-            ethCommit: bytes32(uint256(2)), payTo: address(0xA11CE), expiry: uint64(block.timestamp + 1 days), nonce: 0, royaltyBps: maxBps
+            ethCommit: bytes32(uint256(2)), payTo: address(0xA11CE), expiry: uint64(block.timestamp + 1 days), nonce: 0, feeBps: 100, royaltyBps: maxBps
         });
     }
 

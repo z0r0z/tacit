@@ -39,7 +39,8 @@ contract DeployTacitShopV2 is Script {
     bytes32 constant ETH_ASSET = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34;
     address constant BUYBACK = 0x6919cbEf0e70AFFA02Ae02c86c532A137154f250; // the ETH fee: TacBuyback turns it into TAC for the reserve
     address constant CHAIN = 0x00000000000A9147fFd8d41D152d730cA5F84E6c; // the Tacit chain (TacitBlocks): exits to a box are taken in by a fill
-    uint256 constant FEE_BPS = 100;
+    /// The rate the shop ASKS of a new listing at deploy; the owner may change it within MAX_FEE_BPS, and it never changes a listing already signed.
+    uint256 constant FEE_BPS = 50;
 
     // the collections the first shop sells (all verified allowed on it), so a listing of any of them works here from the first block
     address constant ZOMBI = 0x000000000000765241E6295cd414DEaBd647A1a1;
@@ -95,7 +96,7 @@ contract DeployTacitShopV2 is Script {
         vm.stopBroadcast();
 
         shop = TacitShopV2(payable(deployed));
-        require(shop.owner() == owner && shop.TAC() == TAC && address(shop.POOL()) == POOL && shop.FEE_BPS() == FEE_BPS, "wiring mismatch");
+        require(shop.owner() == owner && shop.TAC() == TAC && address(shop.POOL()) == POOL && shop.feeBps() == FEE_BPS, "wiring mismatch");
         require(shop.TAC_FEE_TO() == OPS && shop.ETH_FEE_TO() == BUYBACK && shop.CHAIN() == CHAIN, "fee or chain wiring mismatch");
         require(shop.MAX_ROYALTY_BPS() == 1000 && !shop.open(), "royalty or open mismatch");
         for (uint256 i; i < collections.length; ++i) {
