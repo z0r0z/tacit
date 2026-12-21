@@ -548,9 +548,25 @@ try {
     });
     await page.click('#sfc-go');
     const swaps = page.locator('#sfc-swaps');
-    await swaps.locator('button').waitFor();
+    await swaps.locator('[data-swap]').waitFor();
     await page.evaluate(() => finishStatus({ state: 'ready' }));
-    assert.match(await swaps.textContent(), /^new swap/);
+    assert.match(await swaps.locator('[data-swap]').locator('..').textContent(), /^new swap/);
+    assert.doesNotMatch(await swaps.textContent(), /old swap/);
+
+    // Recover immediately despite the recent status read. A second lookup
+    // that completes after disconnect must not report into the next session.
+    await page.evaluate(() => {
+      mockWallet.recoverIntents = async () => {
+        mockWallet.intents = async () => [{ escrow: 'restored', note: 'restored swap', intent: { amount: '10000000000' } }];
+        return ['restored'];
+      };
+    });
+    await swaps.locator('[data-swap-tool="recover"]').click();
+    await swaps.locator('[data-swap="restored"]').waitFor();
+    assert.match(await notice(), /Found 1 swap/);
+    await page.evaluate(() => { mockWallet.recoverIntents = () => new Promise(resolve => { window.finishRecovery = resolve; }); });
+    await swaps.locator('[data-swap-tool="recover"]').click();
+    await page.waitForFunction(() => window.finishRecovery);
 
     // Disconnect while the action is still looking up its intent. The old row
     // must disappear, and the completed lookup cannot prompt the next wallet.
@@ -559,18 +575,21 @@ try {
       mockWallet.executeIntent = async () => { executions++; };
       mockWallet.intents = () => new Promise(resolve => { window.finishLookup = resolve; });
     });
-    await swaps.locator('button').click();
+    await swaps.locator('[data-swap]').click();
     await page.waitForFunction(() => window.finishLookup);
     await disconnect();
     assert.equal(await swaps.textContent(), '');
     await page.evaluate(() => {
       mockWallet.intents = async () => [];
-      finishLookup([{ escrow: 'new', intent: {} }]);
+      finishLookup([{ escrow: 'restored', intent: {} }]);
     });
     await page.click('#sfc-go');
     await page.waitForFunction(() => document.querySelector('#sfc-who').textContent.includes('cd'));
+    await page.evaluate(() => finishRecovery(['restored']));
+    assert.doesNotMatch(await notice(), /Found 1 swap/);
     assert.equal(await page.evaluate(() => executions), 0);
-    assert.equal(await swaps.textContent(), '');
+    assert.equal(await swaps.locator('[data-swap]').count(), 0);
+    assert.doesNotMatch(await swaps.textContent(), /new swap|old swap|restored swap/);
 
     // Exercise the real Tornado panel and shared completion helper with a
     // simulated funded box and an unavailable relay.
