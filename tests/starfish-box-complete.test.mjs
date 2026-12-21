@@ -32,6 +32,15 @@ await check('relay up: the relay sends it, the box is the refund and the tip com
   assert.equal(r.asked.length, 0);
 });
 
+await check('the connected-wallet warning stays off both relay routes', async () => {
+  for (const auto of [true, false]) {
+    const r = rig();
+    await completeEthBox(base(r, { auto, quote: up(E18 / 100n), walletSpend: () => assert.fail('wallet prompt') }));
+    assert.equal(r.sent[0].o.confirm, undefined);
+    assert.equal(r.asked.length, 0);
+  }
+});
+
 await check('relay down: the wallet is offered only after a question, and declining sends nothing', async () => {
   const r = rig();
   await assert.rejects(completeEthBox(base(r, { quote: down })), /relay is down/);

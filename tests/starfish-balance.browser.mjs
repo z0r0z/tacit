@@ -64,7 +64,11 @@ const mocks = {
       view: () => new Promise((resolve, reject) => reads.push((n, rows = []) =>
         n == null ? reject(Error('offline')) : resolve({ rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
       boxAt: async i => '0x' + i.toString(16).padStart(40, '0'),
-      completeBox: async () => {
+      hasUncertainDeposit: () => window.checkUncertain?.() ?? false,
+      completeBox: async (_, asset, amount, options) => {
+        if (window.uncertainBox && options.confirm && !await options.confirm({
+          kind: 'complete-box', asset: 'ETH', amount, fee: '100', uncertain: { amount: '10000000' },
+        })) throw Error('Cancelled. Nothing was sent.');
         window.proofs++;
         throw Object.assign(Error('Try again'), { dropped: true, cause: { reloadWallet: true } });
       },
@@ -410,6 +414,34 @@ try {
       assert.match(await notice(), uncertain ? /Check activity/ : /Reload this page/);
     }
 
+    // The old rejection stays silent. Only the reopened wallet can supply a warning.
+    await page.reload();
+    await page.waitForFunction(() => window.reads?.length === 1);
+    await finish(0, 4);
+    await amount.fill('0.1');
+    await page.click('#sfc-go');
+    await tick(50);
+    await page.waitForFunction(() => deposits.length === 1);
+    await disconnect();
+    await page.evaluate(() => {
+      deposits[0].reject(Object.assign(Error('old notice'), { uncertain: true }));
+      window.checkUncertain = () => new Promise(resolve => { window.answer = resolve; });
+    });
+    assert.equal(await notice(), '');
+    await page.click('#sfc-go');
+    await page.waitForFunction(() => window.answer);
+    await disconnect();
+    await page.evaluate(() => { window.checkUncertain = () => false; });
+    await page.click('#sfc-go');
+    await page.evaluate(() => answer(true));
+    assert.equal(await notice(), '');
+    await disconnect();
+    await page.evaluate(() => { window.checkUncertain = () => true; });
+    await page.click('#sfc-go');
+    assert.match(await notice(), /may have been sent.*Check your wallet activity/);
+    assert.equal(await page.locator('#sfc-say a').getAttribute('href'), '/starfish/wallet/');
+    assert.equal(await page.evaluate(() => deposits.length), 1);
+
     // A mode change during the pre-submit delay must not reinterpret the amount.
     for (const token of ['usdc', 'usdt', 'usds']) {
       await page.goto('https://test.invalid/starfish/index.html');
@@ -474,6 +506,25 @@ try {
     await self.click();
     await reloadNotice();
     assert.equal(await page.evaluate(() => proofs), 1);
+
+    for (const button of [self, page.getByRole('button', { name: 'Move into Starfish', exact: true })]) {
+      await page.reload();
+      await page.evaluate(() => {
+        window.uncertainBox = true;
+        window.confirm = text => { confirmations.push(text); return !text.includes('may have been sent'); };
+      });
+      await button.click();
+      await page.waitForFunction(() => document.querySelector('#sfc-tornado .sfm-say')?.textContent.includes('Nothing was sent'));
+      const prompts = await page.evaluate(() => confirmations);
+      assert.equal(prompts.length, 2);
+      assert.match(prompts[0], /Continue with your wallet/);
+      assert.match(prompts[1], /earlier 0.1 ETH deposit may have been sent.*separate deposit/);
+      assert.equal(await page.evaluate(() => proofs), 0);
+      await page.evaluate(() => { window.confirm = () => true; });
+      await button.click();
+      await reloadNotice();
+      assert.equal(await page.evaluate(() => proofs), 1);
+    }
 
     // A cached module has the original exports, without checkedPrompt.
     await page.route('https://test.invalid/wallet-prompts.js', route => route.fulfill({

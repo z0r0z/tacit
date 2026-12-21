@@ -14,7 +14,7 @@ import { makeFlow, newSession, describeNote } from '/fixed-pool-flow.js';
 import { workerProver } from '/fixed-pool-prover.js';
 import { MAX_FEE_PERCENT } from '/fixed-pool-paymaster.js';
 import { earnControl, claimControl, linkBox } from '/starfish/wallet/points-link.js?cb=90968b6d';
-import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=39f54d05';
+import { completeEthBox } from '/starfish/wallet/box-complete.js?cb=12571ebc';
 
 export const TORNADO_BASE = 0x54430000;
 export const ETH = 1, UNIT = 10n ** 10n;
@@ -133,10 +133,10 @@ export async function withdrawToBox(noteText, box, say) {
 /// Completes box `b` into Starfish with what it holds, less the relay's tip.
 /// The relay sends it, with the box as the refund address, so no Ethereum account shows. `self` completes it from the connected wallet instead (asked first: that wallet is then public on the deposit);
 /// `auto` is the page's own retry, which never asks and so never takes that road.
-export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000, self = false, auto = false, beforeWallet } = {}) {
+export async function completeFromBox(w, b, { say = () => {}, confirm = () => false, pollMs = 4000, self = false, auto = false, beforeWallet, walletSpend } = {}) {
   const [s, room] = await Promise.all([boxState(b.address), ethRoom()]);
   return completeEthBox({
-    w, index: TORNADO_BASE + b.n, address: b.address, held: s.held, room, self, auto, beforeWallet, confirm, say, read,
+    w, index: TORNADO_BASE + b.n, address: b.address, held: s.held, room, self, auto, beforeWallet, walletSpend, confirm, say, read,
     quote: () => relayQuote('/starfish-move/quote-eth'),
     submit: (data, o) => relaySubmit(data, { pollMs, ...o }),
     onStage: (stage, info = {}) => { if (stage === 'warning') say(info.message); },
@@ -203,7 +203,7 @@ export function mountTornado(root, env) {
   function finish(b, { self = false, auto = false } = {}) {
     const run = () => act(async (w) => {
       if (self) m.env.beforeWallet?.();
-      await completeFromBox(w, b, { say, beforeWallet: m.env.beforeWallet, confirm: (t) => globalThis.confirm(t), self, auto });
+      await completeFromBox(w, b, { say, beforeWallet: m.env.beforeWallet, walletSpend: m.env.walletSpend?.(), confirm: (t) => globalThis.confirm(t), self, auto });
       writeRec(S.short, null);
       Object.assign(S, { rec: null, done: true, scanned: false });
       say('');

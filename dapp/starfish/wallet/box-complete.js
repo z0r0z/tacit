@@ -11,7 +11,7 @@ const show = (wei) => { const s = (Number(wei) / 1e18).toFixed(6).replace(/0+$/,
 /// quote(): the relay's { relay, tip } or a throw. submit(data, { onSent }): hands the signed call to the relay, answers its transaction hash.
 /// room: wei Starfish takes now, or null. self: complete from the connected wallet (asks first). auto: never ask, so a relay that is down just ends it.
 /// confirm(text): true to go on. spend: the wallet's own question before it proves (optional). → what the wallet's completeBox answers.
-export async function completeEthBox({ w, index, address, held, asset = 1, sym = 'ETH', quote, submit, room = null, self = false, auto = false, beforeWallet, confirm = () => false, spend = null, say = () => {}, onStage = () => {}, read = undefined }) {
+export async function completeEthBox({ w, index, address, held, asset = 1, sym = 'ETH', quote, submit, room = null, self = false, auto = false, beforeWallet, confirm = () => false, spend = null, walletSpend = spend, say = () => {}, onStage = () => {}, read = undefined }) {
   held = BigInt(held);
   let q = null, down = '';
   if (!self) { try { q = await quote(); } catch (e) { down = String(e?.message || 'The relay is not answering right now.'); } }
@@ -33,6 +33,8 @@ export async function completeEthBox({ w, index, address, held, asset = 1, sym =
     throw said(self ? `Nothing was sent. Your ${sym} stays in your box.` : `${down} Your ${sym} stays in your box. Press again when the relay is back.`);
   }
   beforeWallet?.();
+  // A connected wallet may need a warning that does not apply to private relay submissions.
+  if (walletSpend) extra.confirm = walletSpend;
   say('Proving on this device…');
   return w.completeBox(index, asset, units, extra);
 }

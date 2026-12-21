@@ -81,7 +81,7 @@ async function sendMainnet(p, tx, beforeSend) {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=2c6606e4'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=9ab83d49'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -146,6 +146,18 @@ async function connect() {
   say('');
   paint();
   balances();
+  warnOnReopen();
+}
+
+// Read only this wallet's saved records. A late reply belongs to the old session.
+async function warnOnReopen() {
+  const session = reads, mine = flow;
+  try {
+    const w = wallet();
+    if (await w?.hasUncertainDeposit?.() && session === reads && mine === flow && w === wallet() && !$('sfc-say').textContent) {
+      say('An earlier deposit may have been sent. Check your wallet activity before depositing again.', { bad: true, wallet: true });
+    }
+  } catch { /* A failed local read must not block opening the wallet. */ }
 }
 
 // A wallet opened here before comes back open, with nothing asked.
@@ -164,6 +176,7 @@ async function resume() {
   S.root = got.root;
   paint();
   balances();
+  warnOnReopen();
 }
 
 // The front page's TAC coins (reward-pop.js), without its points figure.
@@ -401,8 +414,8 @@ async function goReceive(stale, free) {
   const self = S.self === true;
   // Every asset goes the private way: the relay sends it and the box is the refund address, so this wallet is not named. The wallet sends it only if the relay is down or the owner presses "Complete with my wallet", and asks first.
   const r = await (async () => {
-    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=55720c0b'), import('/starfish/wallet/box-complete.js?cb=39f54d05')]);
-    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=139641aa').then((t) => t.ethRoom()).catch(() => null) : null;
+    const [{ relayQuote, relaySubmit }, { completeEthBox }] = await Promise.all([import('/starfish/wallet/move.js?cb=55720c0b'), import('/starfish/wallet/box-complete.js?cb=12571ebc')]);
+    const room = id === 1 ? await import('/starfish/wallet/tornado.js?cb=e41214f1').then((t) => t.ethRoom()).catch(() => null) : null;
     if (stale()) return;
     return completeEthBox({
       beforeWallet: requirePromptGuard, room, w: wallet(), index: b.index, address: b.address, held: b.units * 10n ** 10n, asset: id, sym: S.asset.symbol, self, onStage,
@@ -819,8 +832,14 @@ function paintMoving() {
     $('sfc-amt-label').textContent = 'You move';
     $('sfc-who').textContent = S.address ? short(S.address) : '';
     card.querySelectorAll('[data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === 'eth-tornado')));
-    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=139641aa')).then((m) => {
-      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), { beforeWallet: requirePromptGuard, reloadAdvice, wallet, address: () => S.address, provider: () => S.provider, connect: () => go() });
+    (tornadoLoad ||= import('/starfish/wallet/tornado.js?cb=e41214f1')).then((m) => {
+      if (moving() && S.move === 'tornado') m.mountTornado($('sfc-tornado'), {
+        beforeWallet: requirePromptGuard, reloadAdvice, wallet, address: () => S.address, provider: () => S.provider, connect: () => go(),
+        walletSpend: () => {
+          const session = reads;
+          return info => session === reads && (!info.uncertain || confirmSpend(info));
+        },
+      });
     }, () => { tornadoLoad = null; say('This could not be loaded. Check your connection and try again.', { bad: true }); });
     return;
   }
