@@ -1464,6 +1464,9 @@ async function balances(wallet) {
   for (const p of pools) out[p.asset] = String(termsFor(p.asset, p.pool, p.shares).paidOut(BigInt(wallet.balance(p.asset))));
   return out;
 }
+function spendNotes(wallet, asset) {
+  return json(wallet.notes()).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+}
 // What one spend of this wallet's notes of `asset` can send, in the value units `send` takes, at the pool's rate and the node's fee now. A spend takes up to two notes (the smallest
 // that covers it, else the two largest: Wallet::select), so a wallet in more than two notes moves less in one spend than it holds. `balances()` is what an EXIT of everything would pay,
 // 10 bps under its worth, and a send is not an exit: the most a send can move is the notes' worth less the fee, not the balance less the fee. Both are the wallet's own arithmetic
@@ -1475,7 +1478,7 @@ async function sendable(wallet, asset) {
   const { terms } = await poolTerms(wallet, Number(asset), 'spend');
   try {
     const fee = BigInt(feeEntry(await readV2Fee(), asset).fee ?? terms.leastFee());
-    const shares = json(wallet.notes()).filter((n) => Number(n.asset) === Number(asset) && n.spent == null && BigInt(n.value) > 0n).map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    const shares = spendNotes(wallet, asset);
     // the largest amount whose shares `cover` holds: `bought` only grows with the amount
     const unitsFor = (cover) => {
       let lo = 0n, hi = cover * 4n + 1_000n;
@@ -1773,7 +1776,14 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   if (!current()) throw new Error('Wallet changed before the withdrawal.');
   // Check the pending spend, fee and note limits before paying to announce.
   // send() checks them again because they can change while publication mines.
-  await prepareSend(wallet, Number(asset), value, escrow, { ...options, onStage: null });
+  const quote = await prepareSend(wallet, Number(asset), value, escrow, { ...options, onStage: null });
+  try {
+    const [first = 0n, second = 0n] = spendNotes(wallet, asset);
+    const needed = BigInt(quote.shares) + quote.fee;
+    if (needed >= (1n << 64n) || needed > first + second) {
+      throw said('Not enough in two notes to cover this amount and the fee. Try a smaller withdrawal.');
+    }
+  } finally { quote.terms.free?.(); }
   if (!current()) throw new Error('Wallet changed before the withdrawal.');
   const short = wallet.shortAddress();
   const rows = intentsReadWhole(short);

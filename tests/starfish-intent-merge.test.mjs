@@ -139,12 +139,16 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
   const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
   const { readFileSync } = await import('node:fs');
   glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
-  for (const mode of ['self', 'publish', 'local', 'stale']) {
+  for (const mode of ['self', 'publish', 'local', 'stale', 'empty', 'three', 'short', 'expired']) {
     const events = [], store = new Map();
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
       getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
     } });
-    const adapter = { ...wallet, height: () => 0n, notes: () => '[]',
+    const adapter = { ...wallet, height: () => 0n, notes: () => JSON.stringify([
+        ...(mode === 'empty' ? [] : mode === 'three' ? [400000000,400000000,400000000]
+          : [500000000,mode === 'short' ? 501999999 : 502000000]).map(value => ({asset:3,value})),
+        {asset:3,value:2000000000,spent:0}, {asset:2,value:2000000000},
+      ]),
       exit() { events.push('exit'); throw Error('stop at build'); } };
     globalThis.__tacitV2 = { routeFetch: async url => {
       const path = new URL(url, 'https://offline.invalid').pathname.split('/').pop();
@@ -165,6 +169,7 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
       intentReceipt: async h => {
         events.push('read');
         if (h !== hash) return {};
+        if (mode === 'expired') { const now = Date.now(); Date.now = () => now + 600001; return receipt; }
         if (++reads === 1) throw Error('503');
         return receipt;
       },
@@ -175,6 +180,19 @@ test('exitAndCall respects consent, retries only receipt reads and backs up befo
       publishIntent() { events.push('consent'); active = mode !== 'stale'; return mode !== 'local'; },
       backupIntent(text) { assert.equal(JSON.parse(text).intents[0].escrow, escrow); events.push('backup'); },
     });
+    if (['empty','three','short'].includes(mode)) {
+      await assert.rejects(exit(), /Not enough in two notes/);
+      assert.deepEqual(events, ['consent']);
+      assert.deepEqual(rows(), []);
+      continue;
+    }
+    if (mode === 'expired') {
+      const now = Date.now;
+      try { await assert.rejects(exit(), /unconfirmed/); } finally { Date.now = now; }
+      assert.deepEqual(events, ['consent','publish','read']);
+      assert.equal(rows()[0].status, 'saved');
+      continue;
+    }
     await assert.rejects(exit(), mode === 'stale' ? /Wallet changed/ : /stop at build/);
     if (mode === 'stale') {
       assert.deepEqual(events, ['consent']);
