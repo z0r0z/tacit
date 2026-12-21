@@ -21,6 +21,9 @@
 .v2-amount input { min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; font: 400 34px/1 var(--serif); letter-spacing: -.02em; }
 .v2-amount input:focus { border: 0; }
 .v2-amount b { color: var(--mute); font: 12px var(--mono); }
+.v2-pay-stable-row { display: flex; align-items: center; gap: 8px; }
+.v2-pay-stable-row svg { width: 22px; height: 22px; border-radius: 50%; flex: none; }
+.v2-pay-stable-row select { flex: 1; min-width: 0; }
 .v2-field small { color: var(--mute); font-size: 11px; line-height: 1.45; }
 .v2-fee { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 10px 0 2px; color: var(--mute); font-size: 12px; }
 .v2-fee b { color: var(--ink); font-weight: 500; }

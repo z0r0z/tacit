@@ -3,7 +3,7 @@
 export const STAGES = [
   { id: 'statement', title: 'Statement', cap: 'write the terms down', text: 'The terms are fixed as a short byte string S: what to check, where, and who may claim. S is public, and its hash is what the proof will have to commit.' },
   { id: 'lock', title: 'Lock', cap: 'encrypt a key to them', text: 'A fresh Bitcoin key is encrypted so that only an accepting proof for S brings it out: a 31 GB file. A Taproot output pays to the matching public key; one timelocked refund leaf is the only other way out.' },
-  { id: 'event', title: 'Event', cap: 'it happens elsewhere', text: 'The thing happens on its own chain: an account reaches a balance, a payment confirms, a coin is spent. Nobody signs anything for the lock.' },
+  { id: 'event', title: 'Event', cap: 'it happens elsewhere', text: 'The thing happens on its own chain: an account reaches a balance, a payment confirms, a coin is spent. No oracle or committee attests to it.' },
   { id: 'proof', title: 'Proof', cap: 'a SNARK that it happened', text: 'A program (a gate) runs in the SP1 zkVM against public data and commits exactly S. A Groth16 proof of that run is made and checked against the ceremony\u2019s key.' },
   { id: 'open', title: 'Open', cap: 'the secret key comes out', text: 'The proof is fed to the lock file. If it is accepting, the secret key comes out, and its public point must equal the lock\u2019s.' },
   { id: 'sweep', title: 'Sweep', cap: 'spend it on Bitcoin', text: 'The key signs an ordinary Taproot key-path spend: one 64-byte signature on chain, and nothing about the lock visible.' },

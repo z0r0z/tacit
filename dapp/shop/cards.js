@@ -34,10 +34,15 @@ export const COLLECTIONS = [
   { address: AEON, key: 'aeon', name: 'Project AEON', first: 1, last: 3333 },
   { address: FACE, key: 'face', name: 'FACE Contributors', first: 1, last: 1000 },   // (a scan for a holder's cards reads ids up to `last`; the holdings API reads the logs, so it finds any id)
 ];
-// Collections whose ids are 256-bit salts, not a numbered run: the vanity-address market (VanityMarket, philogy's CREATE3 address tokens: a token is the right to deploy any
-// contract to one address). They are never scanned by id (a holder's tokens come from Blockscout) and their picture is drawn from the address itself.
+// Collections that are never scanned by id (a holder's tokens come from Blockscout, each checked against the contract's own ownerOf): the vanity-address market (VanityMarket,
+// philogy's CREATE3 address tokens: a token is the right to deploy any contract to one address, its picture drawn from the address itself), the two name services whose ids are
+// 256-bit name hashes (WNS .wei, GNS .gwei: the picture and the name are in tokenURI on chain), and Normies (6,829 pixel people, the picture and traits on chain in tokenURI).
 export const VANITY_MARKET = '0x000000000000b361194cfe6312EE3210d53C15AA';
-export const WIDE = [{ address: VANITY_MARKET, key: 'vanity', name: 'Vanity addresses' }];
+export const NORMIES = '0x9eb6e2025b64f340691e424b7fe7022ffde12438';
+export const WNS = '0x0000000000696760e15f265e828db644a0c242eb';            // Wei Name Service: .wei names, id = namehash
+export const GNS = '0x9d51d507bc7264d4fe8ad1cf7fe191933a0a81d6';            // Gwei Name Service: .gwei names, id = namehash
+export const WIDE = [{ address: VANITY_MARKET, key: 'vanity', name: 'Vanity addresses' }, { address: NORMIES, key: 'normies', name: 'Normies' },
+  { address: WNS, key: 'wns', name: '.wei names' }, { address: GNS, key: 'gns', name: '.gwei names' }];
 export const CARD_TOPICS = {
   listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
   sold: '0x355a0781c6b4df8ad26af209e2e9b083bc0f17116f577b338b2157ceb7305cc6',      // Sold(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, bytes32 order, address recipient, bool eth, uint256 price, uint256 fee, bool shielded)
@@ -271,13 +276,16 @@ export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['vanity', 'Addresses']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['normies', 'Normies'], ['wns', '.wei'], ['gns', '.gwei'], ['vanity', 'Addresses']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
   if (sameAddress(collection, MILADY)) return 'milady';
   if (sameAddress(collection, AEON)) return 'aeon';
   if (sameAddress(collection, FACE)) return 'face';
   if (sameAddress(collection, VANITY_MARKET)) return 'vanity';
+  if (sameAddress(collection, NORMIES)) return 'normies';
+  if (sameAddress(collection, WNS)) return 'wns';
+  if (sameAddress(collection, GNS)) return 'gns';
   if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
   return 'other';
 }
@@ -293,6 +301,9 @@ export function cardName(collection, tokenId) {
   if (k === 'aeon') return `AEON #${id}`;
   if (k === 'face') return `FACE #${id}`;
   if (k === 'vanity') return 'Vanity address';
+  if (k === 'normies') return `Normie #${id}`;
+  if (k === 'wns') return '.wei name';
+  if (k === 'gns') return '.gwei name';
   return `#${id}`;
 }
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
