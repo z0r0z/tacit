@@ -1,6 +1,6 @@
 // Receive uses one counter across assets. After a restore a TAC box can be
 // several indices in, outside the separate range used by the V1 Move panel.
-import { formatUnits } from '/starfish/wallet/starfish-v2.js?cb=1effc4aa';
+import { formatUnits } from '/starfish/wallet/starfish-v2.js?cb=052a81d8';
 
 const SIZE = 5;
 const address = value => typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value) && BigInt(value) !== 0n;
