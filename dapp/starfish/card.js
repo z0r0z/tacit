@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=e4aff0bd'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=e64c8982'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -621,8 +621,11 @@ function swapsFetch() {
 }
 function renderSwaps() {
   const box = $('sfc-swaps'), rows = S.root ? S.swaps : [];
-  box.hidden = !rows.length || S.tab === 'receive';
-  box.replaceChildren(...rows.map((r) => {
+  box.hidden = !S.root || S.tab !== 'withdraw' && !rows.length || S.tab === 'receive';
+  const tools = document.createElement('div');
+  tools.className = 'sfc-swaps-tools';
+  for (const [act, label] of [['recover', 'Recover swaps'], ['backup', 'Back up swaps'], ['restore', 'Restore a backup']]) { const b = document.createElement('button'); b.type = 'button'; b.dataset.swapTool = act; b.textContent = label; tools.append(b); }
+  box.replaceChildren(tools, ...rows.map((r) => {
     const row = document.createElement('div'), what = document.createElement('span');
     what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unread' : 'waiting for its block to land'}`;
     row.append(what);
@@ -636,6 +639,32 @@ function renderSwaps() {
   }));
 }
 function paintSwaps() { renderSwaps(); swapsFetch(); }
+// A swap's details (its intent) are the one thing its refund needs. They are published on Ethereum when the withdrawal is sent (or kept only here, by choice),
+// so "Recover swaps" reads them back with the wallet alone; a backup file restores the ones that were kept here only.
+function saveSwapsFile(text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = `tacit-v2-swaps-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function swapTool(act) {
+  const w = S.root ? wallet() : null;
+  if (!w || S.busy) return;
+  try {
+    if (act === 'backup') { saveSwapsFile(await w.exportIntents()); say('Backup saved. Keep the file: it can refund a swap if this browser forgets it.'); return; }
+    if (act === 'restore') {
+      const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'application/json,.json';
+      pick.onchange = async () => { try { const n = await w.importIntents(await pick.files[0].text()); say(n ? `Restored ${n} swap${n === 1 ? '' : 's'}.` : 'Those swaps are already here.'); swapsAt = 0; paintSwaps(); } catch (e) { say(plain(e), { bad: true }); } };
+      pick.click(); return;
+    }
+    say('Looking for your swaps on Ethereum…');
+    const to = String($('sfc-to')?.value || '').trim();
+    const found = await w.recoverIntents({ addresses: /^0x[0-9a-f]{40}$/i.test(to) ? [to] : [] });
+    say(found.length ? `Found ${found.length} swap${found.length === 1 ? '' : 's'}. Finish or refund ${found.length === 1 ? 'it' : 'them'} below.` : 'No published swaps for this account. To look for swaps paid to another address, type it as the recipient first.');
+    swapsAt = 0; paintSwaps();
+  } catch (e) { say(plain(e), { bad: true }); }
+}
+const publishIntent = async ({ to }) => globalThis.confirm(`Publish this swap's details on Ethereum?\n\nThey let you finish or refund the swap from any browser with your wallet alone. Publishing is one small transaction from your connected account, which links that account to ${to} on Ethereum.\n\nCancel keeps the details only in this browser and saves a backup file.`);
 async function runSwap(escrow, act) {
   const w = S.root ? wallet() : null;
   if (!w || S.busy) return;
@@ -1099,7 +1128,8 @@ async function go() {
     const options = { kind, onStage, confirm: confirmSpend };
     if (sp) { options.payToken = sp.key; if (S.stableIn) options.payExact = stablePaid(); }
     const so = stableOutPick();
-    const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, options) : await w.send(id, amount, to, options);
+    const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, publishIntent }) : await w.send(id, amount, to, options);
+    if (so && r && r.published === false) w.exportIntents().then(saveSwapsFile).catch(() => {});   // kept here only: a backup file is the other copy
     if (mine !== flow) return;
     if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
     else if (r?.receipt?.status === 'landed') say('');
@@ -1140,6 +1170,8 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     if (outBtn && !S.lock) { S.outStable = outBtn.dataset.out || null; S.outQ = null; say(''); paint(); }
     const swapBtn = e.target.closest('[data-swap]');
     if (swapBtn && !S.lock) runSwap(swapBtn.dataset.swap, swapBtn.dataset.act);
+    const toolBtn = e.target.closest('[data-swap-tool]');
+    if (toolBtn && !S.lock) swapTool(toolBtn.dataset.swapTool);
     const smode = e.target.closest('[data-smode]');
     if (smode) { S.stableIn = smode.dataset.smode === 'in'; S.stable = null; $('sfc-amt').value = ''; paint(); }
     if (chip) { const sc = STABLE_PAY.find((p) => p.key === chip.dataset.asset); S.payStable = sc ? sc.key : null; if (sc) { S.payEth = false; S.swap = null; } S.stable = null; S.move = chip.dataset.asset === 'eth-tornado' ? 'tornado' : chip.dataset.asset === 'tac-v1'; S.asset = assetOf(sc ? 'dai' : S.move === 'tornado' ? 'eth' : S.move ? 'tac' : chip.dataset.asset); $('sfc-amt').value = ''; paint(); }
