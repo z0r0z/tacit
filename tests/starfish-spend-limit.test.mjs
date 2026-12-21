@@ -265,3 +265,20 @@ for (const source of ['recover', 'restore']) {
     assert.deepEqual(JSON.parse(W.exportIntents(wallet)).intents.map(r => r.escrow), [first, escrow]);
   });
 }
+
+test('publication removes only a known unsent draft and preserves an ambiguous submission', async () => {
+  for (const phase of ['prepare', 'submit', 'unknown']) {
+    const { rows, swap, calls } = swapFixture();
+    const error = Object.assign(new Error('request already pending'), { code: -32002 });
+    W.configure({ sendTx: async ({ onWalletPhase }) => {
+      if (phase !== 'unknown') onWalletPhase('prepare');
+      if (phase === 'submit') onWalletPhase('submit');
+      throw error;
+    } });
+    await assert.rejects(swap(), e => phase === 'prepare'
+      ? e.cause === error && /request open/.test(e.message)
+      : /unconfirmed/.test(e.message));
+    assert.deepEqual(rows().map(r => r.status), phase === 'prepare' ? [] : ['saved']);
+    assert.equal(calls.some(Array.isArray), false);
+  }
+});
