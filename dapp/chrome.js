@@ -218,7 +218,7 @@
       ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
     "defi": ["DeFi", "Swap, farm and stake, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", ""],
-      ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
+      ["farm", "Pools", "/farm/", "Explore liquidity and earn fees."],
       ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", ""],
