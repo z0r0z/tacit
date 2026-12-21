@@ -81,7 +81,7 @@ async function sendMainnet(p, tx, beforeSend) {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=9ab83d49'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=dc917e83'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -149,7 +149,7 @@ async function connect() {
   warnOnReopen();
 }
 
-// Read only this wallet's saved records. A late reply belongs to the old session.
+// Only the reopening session may show the result of the receipt check.
 async function warnOnReopen() {
   const session = reads, mine = flow;
   try {
@@ -157,7 +157,7 @@ async function warnOnReopen() {
     if (await w?.hasUncertainDeposit?.() && session === reads && mine === flow && w === wallet() && !$('sfc-say').textContent) {
       say('An earlier deposit may have been sent. Check your wallet activity before depositing again.', { bad: true, wallet: true });
     }
-  } catch { /* A failed local read must not block opening the wallet. */ }
+  } catch { /* A failed read must not block opening the wallet. */ }
 }
 
 // A wallet opened here before comes back open, with nothing asked.

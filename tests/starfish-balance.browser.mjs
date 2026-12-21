@@ -64,8 +64,10 @@ const mocks = {
       view: () => new Promise((resolve, reject) => reads.push((n, rows = []) =>
         n == null ? reject(Error('offline')) : resolve({ rows, balances: { 1: String(BigInt(n) * 100000000n) } }))),
       boxAt: async i => '0x' + i.toString(16).padStart(40, '0'),
-      hasUncertainDeposit: () => window.checkUncertain?.() ?? false,
+      hasUncertainDeposit: () => window.checkUncertain?.() ?? (sessionStorage.reopen === 'wait'
+        ? new Promise(resolve => { window.resolveNotice = resolve; }) : sessionStorage.reopen === 'yes'),
       completeBox: async (_, asset, amount, options) => {
+        if (window.pauseBox) await new Promise(resolve => { window.resumeBox = resolve; });
         if (window.uncertainBox && options.confirm && !await options.confirm({
           kind: 'complete-box', asset: 'ETH', amount, fee: '100', uncertain: { amount: '10000000' },
         })) throw Error('Cancelled. Nothing was sent.');
@@ -414,6 +416,21 @@ try {
       assert.match(await notice(), uncertain ? /Check activity/ : /Reload this page/);
     }
 
+    // Automatic resume checks the wallet too, without overwriting another notice.
+    await page.evaluate(() => { sessionStorage.reopen = 'yes'; });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#sfc-say')?.textContent.includes('may have been sent'));
+    assert.equal(await page.locator('#sfc-say a').getAttribute('href'), '/starfish/wallet/');
+    await page.evaluate(() => { sessionStorage.reopen = 'wait'; });
+    await page.reload();
+    await page.waitForFunction(() => !!window.resolveNotice);
+    await page.evaluate(() => {
+      sessionStorage.removeItem('reopen');
+      document.querySelector('#sfc-say').textContent = 'Newer status';
+      resolveNotice(true);
+    });
+    assert.equal(await notice(), 'Newer status');
+
     // The old rejection stays silent. Only the reopened wallet can supply a warning.
     await page.reload();
     await page.waitForFunction(() => window.reads?.length === 1);
@@ -525,6 +542,16 @@ try {
       await reloadNotice();
       assert.equal(await page.evaluate(() => proofs), 1);
     }
+
+    // The wallet was approved, but its session ended before the proof question.
+    await page.reload();
+    await page.evaluate(() => { window.pauseBox = window.uncertainBox = true; });
+    await self.click();
+    await page.waitForFunction(() => !!window.resumeBox);
+    await disconnect();
+    await page.evaluate(() => resumeBox());
+    assert.equal(await page.evaluate(() => confirmations.length), 1);
+    assert.equal(await page.evaluate(() => proofs), 0);
 
     // A cached module has the original exports, without checkedPrompt.
     await page.route('https://test.invalid/wallet-prompts.js', route => route.fulfill({

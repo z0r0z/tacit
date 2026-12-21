@@ -755,6 +755,9 @@ async function waitReceipt(recordOrId, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }
+function exactLanding(receipt, id) {
+  return receipt?.status === 'landed' && receipt.id === id && receipt.matched !== 'effects';
+}
 async function reconcilePending(wallet, options = {}) {
   const short = wallet.shortAddress(), rows = pendingRead(short), out = [];
   for (const row of rows) {
@@ -762,7 +765,7 @@ async function reconcilePending(wallet, options = {}) {
     if (options.startup && row.uncertain) { out.push(row); continue; }
     const record = { ...row, short };
     const receipt = await readReceipt(record.id);
-    const exact = receipt?.status === 'landed' && receipt.id === record.id && receipt.matched !== 'effects';
+    const exact = exactLanding(receipt, record.id);
     if (!exact) {
       const failed = await revertedDeposit(short, row);
       if (failed) { out.push(failed); continue; }
@@ -1377,8 +1380,25 @@ async function send(wallet, asset, amount, recipient, options = {}) {
 }
 const spent_shares = (spent) => spent.depositShares();
 // A deposit no block took in goes back to its refund address (the contract's `reclaim`, anyone may call it once it is allowed).
-function hasUncertainDeposit(wallet) {
-  return pendingRead(wallet.shortAddress()).some(row => row.kind === 'deposit' && row.uncertain && !row.reviewed);
+// The card can check receipts, but only the regular reconciliation path should
+// retire a recovery record and report the landing. Never repost from this check.
+async function hasUncertainDeposit(wallet) {
+  const short = wallet.shortAddress();
+  const unresolved = () => pendingRead(short).filter(row => row.kind === 'deposit' && row.uncertain && !row.reviewed);
+  const rows = unresolved();
+  if (!rows.length) return false;
+  const landed = new Map();
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(resolve, 5000, null); });
+  try {
+    for (const row of rows) {
+      const receipt = await Promise.race([readReceipt(row.id), deadline]);
+      if (!exactLanding(receipt, row.id)) break;
+      landed.set(row.id, row.payload);
+    }
+    // Another tab may have reviewed, replaced or added a record during the read.
+    return unresolved().some(row => landed.get(row.id) !== row.payload);
+  } finally { clearTimeout(timer); }
 }
 
 // Acknowledging an outcome quiets the warning only. Keep the exact-match

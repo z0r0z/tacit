@@ -275,6 +275,56 @@ test('wallet: the deposit index counts as checked only when every record is read
   assert.deepEqual(await check({}), [false]);
   assert.deepEqual(await check(null), [false]);
 });
+test('wallet: reopening checks only unresolved deposits and leaves recovery for the wallet page', async () => {
+  const { v2WalletFactory } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+  const store = globalThis.localStorage = memStorage();
+  const root = new Uint8Array(32).fill(8);
+  const factory = v2WalletFactory(), a = factory.forRoot(root), other = factory.forRoot(new Uint8Array(32).fill(9));
+  const key = 'tacit-v2-pending:' + await a.shortAddress();
+  await other.ready;
+  const row = { kind: 'deposit', id: h32(99), payload: 'aa', uncertain: true };
+  const save = (...rows) => store.setItem(key, JSON.stringify(rows));
+  const original = globalThis.__tacitV2.routeFetch;
+  const calls = [];
+  let reply;
+  globalThis.__tacitV2.routeFetch = async (url, options) => {
+    calls.push([options.method || 'GET', url.split('/').at(-1)]);
+    return reply ? { ok: true, json: async () => reply } : { ok: false, status: 503 };
+  };
+  try {
+    save({ ...row, uncertain: false }, { ...row, reviewed: true }, { ...row, kind: 'send' });
+    assert.equal(await a.hasUncertainDeposit(), false);
+    save(row);
+    assert.equal(await other.hasUncertainDeposit(), false);
+    assert.deepEqual(calls, []);
+    const reopened = v2WalletFactory().forRoot(root);
+    await reopened.ready;
+    assert.deepEqual(calls, [], 'startup preserves uncertain rows for the first visible refresh');
+    for (reply of [null, { status: 'queued' }, { status: 'landed', id: h32(98) },
+      { status: 'landed', id: row.id, matched: 'effects' }]) {
+      assert.equal(await reopened.hasUncertainDeposit(), true);
+    }
+    reply = { status: 'landed', id: row.id };
+    assert.equal(await reopened.hasUncertainDeposit(), false);
+    assert.equal(store.getItem(key), JSON.stringify([row]));
+    assert.deepEqual(calls, Array(5).fill(['GET', row.id]));
+    save(row, { ...row, id: h32(98) });
+    assert.equal(await reopened.hasUncertainDeposit(), true, 'another deposit remains unresolved');
+    save(row);
+    globalThis.__tacitV2.routeFetch = async () => {
+      save({ ...row, payload: 'bb' });
+      return { ok: true, json: async () => reply };
+    };
+    assert.equal(await reopened.hasUncertainDeposit(), true, 'a replacement record was not checked');
+    globalThis.__tacitV2.routeFetch = () => new Promise(() => {});
+    const timer = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...args) => timer(fn, ms === 5000 ? 1 : ms, ...args);
+    try {
+      assert.equal(await reopened.hasUncertainDeposit(), true, 'a silent node cannot suppress the warning');
+    } finally { globalThis.setTimeout = timer; }
+  } finally { globalThis.__tacitV2.routeFetch = original; }
+});
+
 test('wallet: the page is told through the adapter, and unreadable saved rows are not "none"', async () => {
   const { v2WalletFactory } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
   const store = globalThis.localStorage = memStorage();

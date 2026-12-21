@@ -545,10 +545,10 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
     assert.equal(lost.uncertain, true);
     receipts = [{ status: 'refused', error: 'expired' }];
     assert.deepEqual(await T.reconcilePending(wallet), [lost]);
-    assert.equal(T.hasUncertainDeposit(wallet), true);
-    assert.equal(T.hasUncertainDeposit({ shortAddress: () => 'other' }), false);
+    assert.equal(await T.hasUncertainDeposit(wallet), true);
+    assert.equal(await T.hasUncertainDeposit({ shortAddress: () => 'other' }), false);
     T.reviewDeposit(wallet, ID);
-    assert.equal(T.hasUncertainDeposit(wallet), false);
+    assert.equal(await T.hasUncertainDeposit(wallet), false);
     const [reviewed] = await T.reconcilePending(wallet);
     assert.equal(reviewed.reviewed, true);
     assert.equal(reviewed.uncertain, true);
