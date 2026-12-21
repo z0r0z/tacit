@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=c0fcbd3e'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=1177c108'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -627,8 +627,12 @@ function swapsFetch() {
     if (!current()) return;
     // Re-rank on page one. Keep escrow positions stable while paging through
     // history, so a newly confirmed swap cannot pull unseen rows past us.
+    if (swapsPage && rows.some(r => r.status === 'saved' && !swapsOrder.has(r.escrow))) swapsPage = 0;
     if (!swapsPage) {
-      const rank = r => r.status === 'saved' ? 0 : r.status === 'done' ? 2 : 1;
+      // Reserve space for the latest attempt even with a backlog of unsent
+      // withdrawals, and always lead with the newest saved withdrawal.
+      const saved = rows.find(r => r.status === 'saved'), pending = rows.find(r => r.status === 'pending');
+      const rank = r => r === saved ? 0 : r === pending ? 1 : r.status === 'saved' ? 2 : r.status === 'done' ? 4 : 3;
       rows.sort((a, b) => rank(a) - rank(b));
       swapsOrder = new Map(rows.map((r, i) => [r.escrow, i]));
     } else {
@@ -652,7 +656,14 @@ function renderSwaps() {
   box.replaceChildren(...rows.map((r) => {
     const row = document.createElement('div'), what = document.createElement('span');
     const action = r.state === 'ready' || r.state === 'refundable';
-    const label = r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unavailable. Check the private route and try again later' : r.state === 'waiting' ? 'waiting for its block to land, or already finished' : 'escrow empty. Check wallet activity for the outcome';
+    const label = {
+      ready: 'its block has landed',
+      refundable: 'time ran out, take the DAI back',
+      short: 'the escrow holds less than the swap needs',
+      unsaved: 'local swap record could not be updated. Check browser storage and refresh',
+      waiting: 'waiting for its block to land, or already finished',
+      empty: 'escrow empty. Check wallet activity for the outcome',
+    }[r.state] || 'status unavailable. Check the private route and try again later';
     what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${label}${action && r.review ? '. A previous transaction may still confirm. Check wallet activity.' : ''}`;
     row.append(what);
     if (action) {
@@ -1113,7 +1124,7 @@ async function go() {
     if (t === 'withdraw' && !to) throw new Error('Enter the Ethereum address to withdraw to.');
     if (t === 'withdraw' && classifyRecipient(to).kind !== 'ethereum') throw new Error('Enter an Ethereum address.');
     if (t === 'send' && !/^v2-/.test(classifyRecipient(to).kind) && !/^[^\s.]+\.wei$/i.test(to)) throw new Error(classifyRecipient(to).kind === 'ethereum' ? 'Use Withdraw to pay an Ethereum address.' : 'Enter a .wei name or a tacit2: address.');
-    const w = wallet();
+    const w = wallet(), swapRoot = S.root;
     let id = S.asset.id, kind = null;
     if (zapping()) {
       // the typed ETH buys wstETH by the cheaper of Lido's mint and a swap; the wstETH fee is bought on top, so it comes out of what lands
@@ -1134,7 +1145,8 @@ async function go() {
       else if (stage === 'proof') say(info.fits === false ? 'Proving again…' : t !== 'deposit' ? 'Proved. Sending…' : id === 3 ? 'Proved. Checking your DAI…' : id !== 1 && !kind ? `Proved. Sign the ${assetOf(S.asset.key).symbol} permit in your wallet.` : 'Proved. Confirm in your wallet.');
       else if (stage === 'accepted') {
         say(t === 'deposit' ? 'Deposit sent. You can close this page.' : t === 'send' ? 'Sent. It shows as done here once its block lands.' : stableOutPick() ? 'Withdrawal sent. When its block lands, press Finish swap below to get your coin.' : 'Withdrawal sent. It shows as done here once its block lands.');
-        if (stableOutPick()) setTimeout(paintSwaps, 800);
+        // free() repaints immediately. Invalidate an older page's in-flight read first.
+        if (so && swapRoot === S.root) resetSwaps();
         $('sfc-amt').value = '';
         if (t === 'deposit') cheer();
         free();

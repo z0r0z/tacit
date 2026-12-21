@@ -234,11 +234,11 @@ test('a late completion read cannot mark another attempt or a disconnected walle
   await w.refreshIntent(owner, row, () => false);
   assert.equal(f.read().status, 'pending');
   f.full = true;
-  await assert.rejects(w.refreshIntent(owner, row, current), /save/);
+  assert.equal((await w.refreshIntent(owner, row, current)).state, 'unsaved');
   assert.equal(f.read().status, 'pending');
   f.full = false;
   f.saved = JSON.stringify([{ ...JSON.parse(f.saved)[0], attempt: 'new' }]);
-  await assert.rejects(w.refreshIntent(owner, row, current), /changed/);
+  assert.equal((await w.refreshIntent(owner, row, current)).state, 'unsaved');
   assert.equal(f.read().attempt, 'new');
   assert.equal(f.read().status, 'pending');
 });
@@ -293,4 +293,85 @@ test('saved swaps lead pending receipts, confirming a page never skips older fun
     assert.ok(button('Review swap'));
     assert.equal(f.calls, 0);
   } finally { window.close(); }
+});
+
+test('mixed histories keep the latest attempt visible and new withdrawals supersede old pages', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const { window } = new JSDOM('<div id="sfc-swaps"></div><input id="sfc-amt">');
+  const { document } = window, box = document.querySelector('div');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
+  const accepted = source.indexOf('When its block lands');
+  const stage = source.slice(source.lastIndexOf('const onStage =', accepted), source.indexOf('    };', accepted) + 6);
+  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  const rows = Array.from({ length: 9 }, (_, i) => ({ escrow: String(i), note: 'row ' + i, status: i === 8 ? 'pending' : 'saved', intent: { amount: 10n ** 10n } }));
+  let release, stall = false;
+  const api = {
+    intents: async () => rows.slice(),
+    intentStatus: async r => {
+      if (stall) return new Promise(resolve => { release = resolve; });
+      return { state: r.status === 'pending' ? 'ready' : r.escrow === '5' ? 'unsaved' : 'waiting' };
+    },
+  };
+  const panel = runInNewContext(section + '\n' + stage + '\n({paintSwaps, onStage, refresh() { swapsAt = 0; swapsFetch(); }})', {
+    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
+    t: 'withdraw', mine: 1, flow: 1, flowDone: false, stale: () => false, swapRoot: S.root, so: {}, stableOutPick: () => ({}),
+    say() {}, balances() {}, free() { panel.paintSwaps(); },
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const button = text => Array.from(box.querySelectorAll('button')).find(b => b.textContent === text);
+  const add = id => rows.push({ ...rows[0], escrow: id, note: id });
+  try {
+    panel.paintSwaps(); await flush();
+    assert.match(box.textContent, /^row 7/);
+    assert.ok(button('Finish swap'));
+    assert.match(box.textContent, /browser storage/);
+    assert.doesNotMatch(box.textContent, /private route/);
+    button('More swaps').click(); await flush();
+    assert.ok(button('Previous swaps'));
+    add('other tab');
+    panel.refresh(); await flush();
+    assert.match(box.textContent, /^other tab/);
+    assert.ok(!button('Previous swaps'));
+    stall = true;
+    button('More swaps').click(); await flush();
+    assert.equal(typeof release, 'function');
+    stall = false;
+    add('this tab');
+    panel.onStage('accepted'); await flush();
+    assert.match(box.textContent, /^this tab/);
+    release({ state: 'ready' }); await flush();
+    assert.match(box.textContent, /^this tab/);
+    assert.ok(!button('Previous swaps'));
+  } finally { window.close(); }
+});
+
+test('real wallet adapter only persists verified completion for a current card read', async () => {
+  const { readFileSync } = await import('node:fs');
+  const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+  glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+  const { v2WalletFactory } = await import('../dapp/starfish/wallet/starfish-v2-wallet.js');
+  const f = fixture('run');
+  await f.submit();
+  f.have = 0;
+  f.receipt = { transactionHash: hash, status: '0x1' };
+  const address = b => '0x' + b.repeat(20);
+  w.configure({
+    chainId: 1, owner: () => addr,
+    contracts: { chain: address('aa'), zap: address('a1'), boxes: address('a2'), registry: address('a3'), tac: null, switchedTac: null, dai: null, wsteth: null, boxHash: null },
+    read: async () => '0x' + '00'.repeat(12) + '11'.repeat(20),
+  });
+  const wallet = v2WalletFactory().forRoot(new Uint8Array(32).fill(7));
+  const [row] = await wallet.intents();
+  await wallet.intentStatus(row, () => false);
+  assert.equal(f.read().status, 'pending');
+  f.full = true;
+  assert.equal((await wallet.intentStatus(row, current)).state, 'unsaved');
+  assert.equal(f.read().status, 'pending');
+  f.full = false;
+  assert.equal((await wallet.intentStatus(row, current)).state, 'done');
+  assert.equal(f.read().status, 'done');
+  assert.deepEqual(f.read().intent, row.intent);
 });

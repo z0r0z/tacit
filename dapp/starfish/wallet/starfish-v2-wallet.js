@@ -1709,7 +1709,8 @@ function replaceIntent(short, before, after) {
 async function refreshIntent(short, row, current) {
   const st = await intentStatus(row);
   if (row.status === 'pending' && st.state === 'done' && current()) {
-    replaceIntent(short, row, { ...row, status: 'done' });
+    try { replaceIntent(short, row, { ...row, status: 'done' }); }
+    catch { return { state: 'unsaved' }; } // Retain the existing row and retry on the next refresh.
   }
   return st;
 }
