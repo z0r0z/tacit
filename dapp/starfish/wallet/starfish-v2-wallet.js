@@ -100,10 +100,10 @@ function readWord(result, index = 0) {
 }
 // A chain read the wallet builds its keys and box addresses on: at least POOL_QUORUM endpoints must give the same word (`cfg.readEach`), and a
 // failed read is an error, never a zero that would be remembered (a wrong token or box hash makes a box address nobody can recover).
-async function readWordQuorum(to, selector) {
-  if (typeof cfg.readEach === 'function') {
+async function readWordQuorum(to, selector, readEach = cfg.readEach) {
+  if (typeof readEach === 'function') {
     const seen = new Map();
-    for (const x of await cfg.readEach(to, `0x${selector}`)) {
+    for (const x of await readEach(to, `0x${selector}`)) {
       if (x == null || strip(x).length < 64) continue;
       const w = strip(x).slice(0, 64).toLowerCase();
       seen.set(w, (seen.get(w) || 0) + 1);
@@ -1670,17 +1670,70 @@ async function exitToStable(wallet, amount, key, to, options = {}) {
   if (!/^0x[0-9a-f]{40}$/i.test(String(to || ''))) throw new Error('Enter an Ethereum address. Nothing was sent.');
   return exitAndCall(wallet, 3, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: `DAI → ${key.toUpperCase()}`, plan: (dai) => stableExitPlan(key, to, dai) }, options);
 }
-/// Where a stored intent stands: the DAI its escrow holds (a read by quorum), compared with what it asks for.
+/// A wallet hash only means submitted. Older versions marked that as done, so always
+/// check the escrow, even for old done rows. Never erase the preimage on a read.
 async function intentStatus(row) {
-  const have = BigInt(`0x${await readWordQuorum(DAI_TOKEN, `70a08231${addr(row.escrow)}`)}`);
+  const have = BigInt(`0x${await readWordQuorum(DAI_TOKEN, `70a08231${addr(row.escrow)}`, cfg.intentReads)}`);
   const asked = BigInt(row.intent.amount), late = BigInt(now()) > BigInt(row.intent.deadline);
-  const state = row.status === 'done' ? 'done' : have >= asked && !late ? 'ready' : have > 0n && late ? 'refundable' : have > 0n ? 'short' : 'waiting';
-  return { state, have, asked };
+  let review = row.status !== 'saved';
+  if (row.status === 'pending' && row.txHash) {
+    const receipt = await cfg.intentReceipt(row.txHash);
+    if (receipt != null) {
+      if (receipt.transactionHash?.toLowerCase() !== row.txHash.toLowerCase() || !['0x0', '0x1'].includes(receipt.status)) {
+        throw new Error('Cannot verify this swap receipt.');
+      }
+      if (receipt.status === '0x1' && !have) return { state: 'done', have, asked };
+      review = receipt.status !== '0x0';
+    }
+  }
+  const state = have >= asked && !late ? 'ready' : have > 0n && late ? 'refundable' : have > 0n ? 'short'
+    : row.status === 'done' ? 'done' : review ? 'pending' : 'waiting';
+  return { state, have, asked, review };
 }
-function intentMark(short, escrow, status) {
+
+// Compare the complete row before replacing it. An earlier tab's slow response
+// must not overwrite a more recent attempt. Keep other intents from the latest read.
+function replaceIntent(short, before, after) {
   const rows = intentsReadWhole(short);
-  const i = rows.findIndex((r) => r.escrow === escrow);
-  if (i >= 0) { rows[i] = { ...rows[i], status }; intentsWrite(short, rows); }
+  const i = rows.findIndex((r) => r.escrow === before.escrow);
+  const encoded = (r) => r && JSON.stringify({ ...r, intent: intentJson(r.intent) });
+  if (encoded(rows[i]) !== encoded(before)) throw new Error('This swap changed. Check it again.');
+  rows[i] = after;
+  if (!intentsWrite(short, rows) || encoded(intentsReadWhole(short)[i]) !== encoded(after)) {
+    throw new Error('Could not save the swap status. Check your wallet before trying again.');
+  }
+}
+
+async function settleIntent(short, row, act, reviewed, current) {
+  const run = async () => {
+    const st = await intentStatus(row);
+    if (!current() || (act === 'refund' ? 'refundable' : 'ready') !== st.state || (st.review && !reviewed)) {
+      throw new Error('Swap status changed. Check it again.');
+    }
+    const pending = { ...row, status: 'pending', txHash: null, attempt: String(randomNonce()) };
+    replaceIntent(short, row, pending);
+    let sent;
+    try {
+      sent = act === 'refund' ? await refundIntent(row.intent, DAI_TOKEN) : await executeIntent(row.intent);
+    } catch (e) {
+      if (e?.code === 4001) {
+        replaceIntent(short, pending, row);
+        throw e;
+      }
+    }
+    const hash = sent?.txHash;
+    if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash)) {
+      throw new Error('The wallet may have sent this transaction. Check wallet activity before trying again.');
+    }
+    replaceIntent(short, pending, { ...pending, txHash: hash });
+    return hash;
+  };
+  // Avoid overlapping prompts for this escrow across tabs where Web Locks are available.
+  if (!globalThis.navigator?.locks) return run();
+  return navigator.locks.request(`swap:${row.escrow}`, { ifAvailable: true }, (lock) => {
+    if (!lock) throw new Error('This swap is already open in another tab.');
+    return run();
+  });
 }
 // ───────────── Deposit boxes: completing and reclaiming ─────────────
 // What a box's owner signs names the boxes contract's `epoch(owner, asset)`, which moves with every completion and reclaim of that box, so it is read just before
@@ -1897,7 +1950,7 @@ function adapter(root) {
     intents: async () => intentsRead((await use()).shortAddress()),
     exitToStable: async (amount, key, to, options = {}) => exitToStable(await use(), BigInt(amount), key, to, options),
     intentStatus: async (row) => intentStatus(row),
-    intentMark: async (escrow, status) => intentMark((await use()).shortAddress(), escrow, status),
+    settleIntent: async (row, act, reviewed, current) => settleIntent((await use()).shortAddress(), row, act, reviewed, current),
     reclaim: async (id) => reclaim(await use(), id),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
@@ -1918,7 +1971,7 @@ function adapter(root) {
     get rootKey() { return rootKey; },
   };
 }
-export const __test = { scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
+export const __test = { intentStatus, settleIntent, scanOf, view, announce, boxEpoch, completeBox, reclaimBox, completeCall, reclaimBoxCall, BOX_SEL, freezeCall, freezeChain, FREEZE_SEL, proveFitting, forcedLimit, PROOF_ATTEMPTS, encodeIntent, intentCall, refundCall, checkIntent, escrowFor, exitAndCall, executeIntent, refundIntent, intentsRead, CALLS_SEL, setSpender: (f) => { spendTo = f; }, MAX_FORCE_FEE_WEI, forceFee, chainPool, poolTerms, send, checkTypedAddress, checksumAddress, confirmSpend, force, scanWallet, needsRepost, verifyBlocks, checkExodusPayout, checkForcedFits, exodusCoverage, deposit, waitReceipt, reconcilePending, sendFailureText, pendingRead, pendingPut, MAX_FORCED_LEN, PUBLISHED_TOPIC, configure: (o) => { cfg = { ...cfg, ...o }; } };
 export function configureV2Wallet(options = {}) { cfg = { ...cfg, ...options }; }
 export function v2WalletFactory() {
   // a root's keys are per deployment (the wasm wallet derives them from the chain id and the landing contract), so a wallet made for one is never handed back for another

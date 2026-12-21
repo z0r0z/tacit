@@ -29,11 +29,14 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=501c80ae'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b5df1b4a'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
     const rpc = jr.jsonRpc(URLS, routed);
+    const swapRoute = walletRpcFetch(1, { sensitive: () => true });
+    const swapRpc = jr.jsonRpc(URLS, swapRoute);
+    const swapEach = URLS.map((u) => jr.jsonRpc([u], swapRoute));
     const each = URLS.map((u) => jr.jsonRpc([u], routed));
     const callData = (to, data) => [{ to, data }, 'latest'];
     const read = (to, data) => rpc('eth_call', callData(to, data));
@@ -56,11 +59,14 @@ function load() {
         for (let a = given > born ? given : born; a <= head; a += 9500n) asks.push(node('eth_getLogs', [{ ...filter, fromBlock: '0x' + a.toString(16), toBlock: a + 9499n < head ? '0x' + (a + 9499n).toString(16) : 'latest' }]));
         return (await Promise.all(asks)).flat();
       },
+      intentReads: async (to, data) => (await Promise.allSettled(swapEach.map((r) => r('eth_call', callData(to, data))))).map((r) => r.status === 'fulfilled' ? r.value : null),
+      intentReceipt: (hash) => swapRpc('eth_getTransactionReceipt', [hash]),
       txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
       sendTx: async ({ to, data, value = 0n }) => {
-        const p = provider();
+        const p = provider(), root = S.root;
         if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
         if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+        if (root !== S.root) throw new Error('Wallet changed. Nothing was sent.');
         return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
       },
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
@@ -603,53 +609,79 @@ function outLine(n, v, a) {
 
 // Swaps to finish: a Withdraw as a stablecoin leaves an intent that anyone can run once its block has landed. They are kept in this browser (the wallet writes them BEFORE the exit is sent),
 // and run from the connected wallet, which pays the gas. After the deadline, whatever the escrow still holds can be taken back to the address the withdrawal named.
-const DAI_ADDR = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
-let swapsAt = 0, swapsBusy = false;
+// Keep each refresh bounded, but allow access to older intents including legacy done rows.
+let swapsAt = 0, swapsBusy = false, swapsPage = 0, swapsOlder = false;
+function resetSwaps() {
+  swapsAt = 0; swapsBusy = false; swapsOlder = false; swapsPage = 0; S.swaps = [];
+}
 function swapsFetch() {
-  const w = S.root ? wallet() : null;
+  const root = S.root, w = root ? wallet() : null;
   if (!w || typeof w.intents !== 'function' || swapsBusy || Date.now() - swapsAt < 15_000) return;
-  swapsBusy = true; swapsAt = Date.now();
+  const token = {};
+  swapsBusy = token; swapsAt = Date.now();
+  const current = () => root === S.root && token === swapsBusy;
   (async () => {
-    const out = [];
-    for (const r of (await w.intents()).filter((x) => x.status !== 'done').slice(-6)) {
+    const rows = (await w.intents()).reverse(), out = [];
+    if (!current()) return;
+    const start = swapsPage * 6;
+    for (const r of rows.slice(start, start + 6)) {
       let st = null;
-      try { st = await w.intentStatus(r); } catch { /* unread: shown as waiting */ }
-      out.push({ escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'waiting' });
+      try { st = await w.intentStatus(r); } catch { /* unread: no action */ }
+      if (!current()) return;
+      if (st?.state !== 'done') out.push({ row: r, escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'unknown', review: st?.review });
     }
+    swapsOlder = rows.length > start + 6;
     S.swaps = out;
-  })().catch(() => {}).finally(() => { swapsBusy = false; renderSwaps(); });
+  })().catch(() => {}).finally(() => { if (current()) { swapsBusy = false; renderSwaps(); } });
 }
 function renderSwaps() {
   const box = $('sfc-swaps'), rows = S.root ? S.swaps : [];
-  box.hidden = !rows.length || S.tab === 'receive';
+  box.hidden = !S.root || (!rows.length && !swapsPage && !swapsOlder) || S.tab === 'receive';
   box.replaceChildren(...rows.map((r) => {
     const row = document.createElement('div'), what = document.createElement('span');
-    what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unread' : 'waiting for its block to land'}`;
+    const action = r.state === 'ready' || r.state === 'refundable';
+    const label = r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unread' : r.state === 'pending' ? 'waiting for confirmation' : 'waiting for its block to land';
+    what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${label}${action && r.review ? '. A previous transaction may still confirm. Check wallet activity.' : ''}`;
     row.append(what);
-    if (r.state === 'ready' || r.state === 'refundable') {
+    if (action) {
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.swap = r.escrow; b.dataset.act = r.state === 'ready' ? 'run' : 'refund';
-      b.textContent = r.state === 'ready' ? 'Finish swap' : 'Refund';
+      b.textContent = r.review ? (r.state === 'ready' ? 'Review swap' : 'Review refund') : r.state === 'ready' ? 'Finish swap' : 'Refund';
+      b.disabled = !!S.busy;
       row.append(b);
     }
     return row;
   }));
+  for (const step of [-1, 1]) {
+    if (step < 0 ? !swapsPage : !swapsOlder) continue;
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = step < 0 ? 'Newer swaps' : 'Older swaps';
+    b.disabled = !!S.busy;
+    b.onclick = () => {
+      if (S.busy || swapsBusy) return;
+      swapsPage += step; swapsAt = 0; swapsOlder = false; S.swaps = []; paintSwaps();
+    };
+    box.append(b);
+  }
 }
 function paintSwaps() { renderSwaps(); swapsFetch(); }
 async function runSwap(escrow, act) {
-  const w = S.root ? wallet() : null;
-  if (!w || S.busy) return;
-  S.busy = true; paint();
+  const root = S.root, w = root ? wallet() : null;
+  const entry = S.swaps.find((x) => x.escrow === escrow);
+  if (!w || !entry || S.busy) return;
+  const current = () => root === S.root;
+  if (entry.review && !globalThis.confirm('Check wallet activity first. If the earlier transaction is pending, cancel here. Trying again may cost gas twice. Request another transaction?')) return;
+  S.busy = true; swapsBusy = false; swapsAt = Date.now(); paint();
   try {
-    const row = (await w.intents()).find((x) => x.escrow === escrow);
-    if (!row) throw new Error('This swap is not kept in this browser. Nothing was sent.');
     say(act === 'refund' ? 'Confirm the refund in your wallet.' : 'Confirm the swap in your wallet.');
-    if (act === 'refund') await w.refundIntent(row.intent, DAI_ADDR); else await w.executeIntent(row.intent);
-    await w.intentMark(escrow, 'done');
-    say(act === 'refund' ? 'Refund sent. The DAI goes back to the address you named.' : 'Swap sent. Your coin arrives once it confirms.');
-    swapsAt = 0;
-  } catch (e) { say(plain(e), { bad: true }); }
-  finally { S.busy = false; paint(); }
+    await w.settleIntent(entry.row, act, !!entry.review, current);
+    if (current()) say(act === 'refund' ? 'Refund sent. Waiting for confirmation.' : 'Swap sent. Waiting for confirmation.');
+  } catch (e) { if (current()) say(plain(e), { bad: true }); }
+  finally {
+    S.busy = false;
+    if (current()) { swapsBusy = false; swapsAt = 0; S.swaps = []; }
+    paint();
+  }
 }
 let swapTimer = null;
 // Once TAC has switched, the TAC zap still buys the old TAC, which the chain no longer takes: paying for TAC in ETH is then not offered.
@@ -1117,7 +1149,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const how = e.target.closest('[data-how]'), pay = e.target.closest('[data-pay]');
     if (pay) { S.payEth = pay.dataset.pay === 'eth'; S.payPicked = S.asset.id; paint(); }
     const gone = e.target.closest('[data-dismiss]');
-    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint(); }
+    if (e.target.closest('#sfc-who') && S.root && confirm('Disconnect this wallet from Starfish on this device?')) { forget(); S.address = null; S.provider = null; S.root = null; resetSwaps(); S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint(); }
     const pct = e.target.closest('[data-pct]');
     if (pct) usePct(Number(pct.dataset.pct));
     if (e.target.closest('#sfc-name-go')) publishName();
@@ -1167,7 +1199,7 @@ if (!V2_ALPHA && !new URL(location.href).searchParams.has('alpha')) {
     const a = e.detail?.accounts?.[0];
     if (a && String(a).toLowerCase() === S.address) return;
     if (S.address || e.detail?.accounts) forget();
-    S.address = null; S.provider = null; S.root = null; S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint();
+    S.address = null; S.provider = null; S.root = null; resetSwaps(); S.balances = null; S.view = null; S.boxes = {}; clearReadNote(); say(''); paint();
   });
   window.addEventListener('beforeunload', (e) => { if (S.lock) { e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - readAt < 15_000) return; fee(); balances(); });
