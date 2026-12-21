@@ -633,19 +633,18 @@ function swapsFetch() {
     // history, so a newly confirmed swap cannot pull unseen rows past us.
     if (swapsPage && rows.some(r => r.status === 'saved' && !swapsOrder.has(r.escrow))) swapsPage = 0;
     if (!swapsPage) {
-      // Put the latest new withdrawal and attempt first. Keep up to five
-      // observed actions in view, leaving room to check unseen or older rows.
+      // Keep watching the newest withdrawal and attempt even before funding.
+      // Reserve one of the six reads for older records, including later funding.
       const saved = rows.find(r => r.status === 'saved'), pending = rows.find(r => r.status === 'pending');
       const seen = r => swapChecks.get(r.escrow);
-      const byAge = (a, b) => (seen(a)?.order ?? 0) - (seen(b)?.order ?? 0);
-      const active = new Set(rows.filter(r => seen(r)?.action).sort(byAge).slice(0, 5));
-      const rank = r => {
-        if (!seen(r) && r === saved) return 0;
-        if (!seen(r) && r === pending) return 1;
-        if (active.has(r)) return 2;
-        return r.status === 'done' ? 4 : 3;
-      };
-      rows.sort((a, b) => rank(a) - rank(b) || byAge(a, b) || Number(b.status === 'saved') - Number(a.status === 'saved'));
+      const priority = new Set([saved, pending].filter(Boolean));
+      for (const r of rows) {
+        if (priority.size === 5) break;
+        if (seen(r)?.action) priority.add(r);
+      }
+      const rank = r => r === saved ? 0 : r === pending ? 1 : priority.has(r) ? 2 : r.status === 'done' ? 4 : 3;
+      rows.sort((a, b) => rank(a) - rank(b) || (priority.has(a) ? 0 :
+        (seen(a)?.order ?? 0) - (seen(b)?.order ?? 0) || Number(b.status === 'saved') - Number(a.status === 'saved')));
       swapsOrder = new Map(rows.map((r, i) => [r.escrow, i]));
     } else {
       const rank = r => swapsOrder.get(r.escrow) ?? swapsOrder.size;
@@ -656,7 +655,7 @@ function swapsFetch() {
       let st = null;
       try { st = await w.intentStatus(r, current); } catch { /* unread: no action */ }
       if (!current()) return;
-      swapChecks.set(r.escrow, { order: ++swapSequence, action: st?.state === 'ready' || st?.state === 'refundable' });
+      swapChecks.set(r.escrow, { order: ++swapSequence, action: st ? st.state === 'ready' || st.state === 'refundable' : swapChecks.get(r.escrow)?.action });
       if (st?.state !== 'done') out.push({ row: r, escrow: r.escrow, note: r.note || 'Swap', dai: BigInt(r.intent.amount) / 10n ** 10n, state: st?.state || 'unknown', review: st?.review });
     }
     swapsOlder = rows.length > start + 6;

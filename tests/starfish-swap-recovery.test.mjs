@@ -392,15 +392,17 @@ test('page one rotates stale rows fairly and keeps observed funded swaps in view
   const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
   const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
   const S = { root: {}, swaps: [], tab: 'withdraw' };
-  let rows, funded, reads;
+  let rows, funded, reads, unread, delayed, release;
   const api = {
     intents: async () => rows.slice(),
     intentStatus: async r => {
       reads.push(r.escrow);
-      return { state: funded.has(r.escrow) ? 'ready' : r.status === 'saved' ? 'waiting' : 'empty' };
+      if (r.escrow === unread) throw Error('temporarily unavailable');
+      if (r.escrow === delayed) return new Promise(resolve => { release = resolve; });
+      return { state: funded.has(r.escrow) ? (r.escrow === '29' ? 'refundable' : 'ready') : r.status === 'saved' ? 'waiting' : 'empty' };
     },
   };
-  const panel = runInNewContext(section + '\n({resetSwaps, refresh() { swapsAt = 0; swapsFetch(); }})', {
+  const panel = runInNewContext(section + '\n({resetSwaps, hintCount: () => swapChecks.size, refresh() { swapsAt = 0; swapsFetch(); }})', {
     S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String,
   });
   async function refresh() {
@@ -426,6 +428,35 @@ test('page one rotates stale rows fairly and keeps observed funded swaps in view
       assert.deepEqual(reads.slice(0, 2), ['5', String(5 + pending)]);
       for (let i = 0; i < 4; i++) assert.deepEqual(new Set(await refresh()), funded);
     }
+    // Both newest rows must remain visible while their escrows await funding.
+    for (const older of [7, 13, 30]) {
+      history(older + 1, 1);
+      const newest = [String(older), String(older + 1)];
+      funded = new Set();
+      await refresh();
+      funded = new Set(newest);
+      assert.deepEqual(await refresh(), newest);
+      assert.deepEqual(reads.slice(0, 2), newest);
+    }
+    history(31, 1);
+    funded = new Set(['29', '28', '27', '26', '25']);
+    await refresh();
+    funded.add('30');
+    funded.add('31');
+    assert.deepEqual((await refresh()).slice(0, 2), ['30', '31']);
+    // A failed read hides the action without evicting the scheduling hint.
+    unread = '29';
+    assert.ok(!(await refresh()).includes(unread));
+    unread = undefined;
+    assert.ok((await refresh()).includes('29'));
+    // Reset during the read must not populate the next session's hints.
+    delayed = '30';
+    reads = [];
+    panel.refresh(); await new Promise(resolve => setImmediate(resolve));
+    panel.resetSwaps();
+    release({ state: 'refundable' }); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(panel.hintCount(), 0);
+    delayed = undefined;
     history(16, 1);
     funded = new Set(['16', '15', '14', '13', '12']);
     const seen = new Set();
