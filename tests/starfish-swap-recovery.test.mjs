@@ -322,10 +322,10 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));
   const button = text => Array.from(box.querySelectorAll('button')).find(b => b.textContent === text);
-  const add = id => rows.push({ ...rows[0], escrow: id, note: id });
+  const add = (id, status = 'saved') => rows.push({ ...rows[0], escrow: id, note: id, status });
   try {
     panel.paintSwaps(); await flush();
-    assert.match(box.textContent, /^row 7/);
+    assert.match(box.querySelector('span').textContent, /^row 7/);
     assert.ok(button('Finish swap'));
     assert.match(box.textContent, /browser storage/);
     assert.match(box.textContent, /status changed in this browser/);
@@ -340,7 +340,13 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
     S.root = previousRoot;
     add('other tab');
     panel.refresh(); await flush();
-    assert.match(box.textContent, /^other tab/);
+    assert.match(box.querySelector('span').textContent, /^other tab/);
+    assert.ok(!button('Previous swaps'));
+    button('More swaps').click(); await flush();
+    assert.ok(button('Previous swaps'));
+    add('published withdrawal', 'announced');
+    panel.refresh(); await flush();
+    assert.match(box.querySelector('span').textContent, /^published withdrawal/);
     assert.ok(!button('Previous swaps'));
     stall = true;
     button('More swaps').click(); await flush();
@@ -348,9 +354,9 @@ test('mixed histories keep the latest attempt visible and new withdrawals supers
     stall = false;
     add('this tab');
     panel.onStage('accepted'); await flush();
-    assert.match(box.textContent, /^this tab/);
+    assert.match(box.querySelector('span').textContent, /^this tab/);
     release({ state: 'ready' }); await flush();
-    assert.match(box.textContent, /^this tab/);
+    assert.match(box.querySelector('span').textContent, /^this tab/);
     assert.ok(!button('Previous swaps'));
   } finally { window.close(); }
 });
@@ -470,5 +476,52 @@ test('page one rotates stale rows fairly and keeps observed funded swaps in view
     funded.add('11');
     for (let i = 0; i < 12; i++) await refresh();
     assert.deepEqual(new Set(await refresh()), funded);
+  } finally { window.close(); }
+});
+
+test('Withdraw can restore an empty browser, page seven swaps and ignore a late recovery', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const { JSDOM } = await import('./_jsdom.mjs');
+  const { window } = new JSDOM('<div id="sfc-swaps"></div>');
+  const { document } = window, box = document.querySelector('div');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const section = source.slice(source.indexOf('let swapsAt ='), source.indexOf('let swapTimer ='));
+  const S = { root: {}, swaps: [], tab: 'withdraw' };
+  const rows = [], messages = [];
+  let picker, release;
+  window.HTMLInputElement.prototype.click = function () { picker = this; };
+  const api = {
+    intents: async () => rows.slice(),
+    intentStatus: async () => ({ state: 'ready' }),
+    importIntents: async text => {
+      assert.equal(text, 'backup');
+      rows.push(...Array.from({ length: 7 }, (_, i) => ({ escrow: String(i), status: 'saved', intent: { amount: 10n ** 10n } })));
+      return rows.length;
+    },
+    recoverIntents: () => new Promise(resolve => { release = resolve; }),
+  };
+  const panel = runInNewContext(section + '\n({paintSwaps, swapTool, resetSwaps})', {
+    S, wallet: () => api, document, $: id => document.getElementById(id), fmt: String, plain: String,
+    say: text => messages.push(text),
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    panel.paintSwaps(); await flush();
+    assert.equal(box.hidden, false);
+    assert.deepEqual([...box.querySelectorAll('[data-swap-tool]')].map(b => b.dataset.swapTool), ['recover', 'backup', 'restore']);
+    await panel.swapTool('restore');
+    Object.defineProperty(picker, 'files', { value: [{ text: async () => 'backup' }] });
+    await picker.onchange(); await flush();
+    assert.equal(messages.at(-1), 'Restored 7 swaps.');
+    assert.equal(box.querySelectorAll('[data-swap]').length, 6);
+    [...box.querySelectorAll('button')].find(b => b.textContent === 'More swaps').click(); await flush();
+    assert.equal(box.querySelector('[data-swap]').dataset.swap, '0');
+    const pending = panel.swapTool('recover');
+    S.root = null; panel.resetSwaps(); panel.paintSwaps();
+    assert.equal(box.hidden, true);
+    messages.length = 0;
+    release(['0']); await pending;
+    assert.deepEqual(messages, []);
   } finally { window.close(); }
 });
