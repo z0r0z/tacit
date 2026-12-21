@@ -6,28 +6,28 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://tacit-evm-pool-rpc.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit taxis</title>
-<meta name="description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, a live tracker and a research corner.">
+<meta name="description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/taxis/">
+<link rel="alternate" type="text/markdown" title="Taxis for agents" href="/taxis/llms.txt">
 <meta property="og:url" content="https://tacit.finance/taxis/">
 <meta property="og:title" content="tacit taxis">
-<meta property="og:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, a live tracker and a research corner.">
+<meta property="og:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="tacit taxis">
-<meta name="twitter:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, a live tracker and a research corner.">
+<meta name="twitter:description" content="Bitcoin coins that open when a program accepts a proof about another chain: mainnet demos, and how to build your own.">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=db596370">
-<link rel="modulepreload" href="/taxis/ui.js?cb=a16c0e48">
-<link rel="modulepreload" href="/taxis/tracker.js?cb=fe8c3213">
-<link rel="modulepreload" href="/taxis/btc-live.js?cb=2c31bae8">
-<link rel="modulepreload" href="/taxis/life.js?cb=fcd73c2c">
-<link rel="modulepreload" href="/taxis/decode.js?cb=9a831591">
+<link rel="modulepreload" href="/taxis/app.js?cb=9c4a787d">
+<link rel="modulepreload" href="/taxis/ui.js?cb=0f2e026a">
+<link rel="modulepreload" href="/taxis/tracker.js?cb=4af59123">
+<link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
+<link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -65,6 +65,8 @@ body {
 }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
+.self { text-decoration: none; }
+.self:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
 button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -72,6 +74,8 @@ button, select, input, textarea { font: inherit; color: inherit; letter-spacing:
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .tk { width: 28px; height: 28px; display: block; flex: none; border-radius: 50%; }
 .shell { max-width: 1040px; margin: 0 auto; padding-bottom: 72px; }
+/* the page reads as one left-aligned column under the site's header */
+main { max-width: 760px; }
 
 /* header (the site's chrome adds the rest) */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
@@ -79,155 +83,202 @@ button, select, input, textarea { font: inherit; color: inherit; letter-spacing:
 .brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 
-/* shared pieces */
-.k { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.sec { margin: 72px 0 0; }
-.sec > h2 { font: 400 clamp(30px, 5vw, 44px)/1.02 var(--serif); letter-spacing: -.02em; margin: 0 0 10px; }
-.sec > .lead { margin: 0 0 24px; color: var(--mute); max-width: 62ch; font-size: 13.5px; }
-.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 20px; padding: 26px; min-width: 0; }
-@media (max-width: 520px) { .panel { padding: 20px 16px; border-radius: 18px; } }
+/* shared pieces: rules and type, no boxes */
+.sec { margin: 88px 0 0; padding-top: 22px; border-top: 1px solid var(--hair-2); }
+.sec > h2 { font: 400 clamp(32px, 5vw, 42px)/1 var(--serif); letter-spacing: -.02em; margin: 0 0 12px; }
+.sec > .lead { margin: 0 0 30px; color: var(--mute); max-width: 58ch; font-size: 13.5px; }
+.sec > .lead a { color: var(--ink); }
+.panel { min-width: 0; }
 code, .hex { font: 12px/1.5 var(--mono); }
-code { background: var(--field); border: 1px solid var(--hair); border-radius: 6px; padding: 1px 5px; overflow-wrap: anywhere; }
+code { background: var(--field); border: 1px solid var(--hair); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
 .hex { overflow-wrap: anywhere; word-break: break-all; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tap); padding: 0 22px; border-radius: 12px; border: 1px solid var(--orange); background: var(--orange); color: var(--on-orange); font-weight: 500; text-decoration: none; cursor: pointer; transition: transform .2s, filter .15s; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tap); padding: 0 22px; border-radius: 10px; border: 1px solid var(--orange); background: var(--orange); color: var(--on-orange); font-weight: 500; font-size: 13.5px; text-decoration: none; cursor: pointer; transition: filter .15s, transform .15s; }
 .btn:hover { filter: brightness(1.06); text-decoration: none; }
 .btn:active { transform: scale(.97); }
 .btn:focus-visible { outline-color: var(--ink); }
-.btn.ghost { background: transparent; color: var(--ink); border-color: var(--hair-2); min-height: 38px; padding: 0 14px; font-weight: 400; font-size: 12.5px; border-radius: 10px; }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--hair-2); min-height: 38px; padding: 0 14px; font-weight: 400; font-size: 12.5px; border-radius: 8px; }
 .btn.ghost:hover { border-color: var(--ink); filter: none; }
 .btn.small { min-height: 34px; padding: 0 12px; font-size: 12px; }
-details > summary { cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; padding: 6px 0; min-height: 32px; display: flex; align-items: center; gap: 8px; width: fit-content; }
+details > summary { cursor: pointer; list-style: none; color: var(--mute); font-size: 12.5px; padding: 4px 0; min-height: 30px; display: flex; align-items: center; gap: 8px; width: fit-content; }
 details > summary::-webkit-details-marker { display: none; }
-details > summary::before { content: '+'; display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--hair-2); border-radius: 50%; font-size: 13px; line-height: 1; color: var(--mute); flex: none; }
+details > summary::before { content: '+'; display: inline-block; width: 12px; text-align: center; font-size: 15px; line-height: 1; color: var(--mute); flex: none; }
 details[open] > summary::before { content: '\2212'; }
 details > summary:hover { color: var(--ink); }
-details > .more-body { padding: 6px 0 4px 26px; }
+details > .more-body { padding: 6px 0 4px 20px; }
 details p, details li, details dd { font-size: 13px; max-width: 70ch; }
 details ul { margin: 6px 0; padding-left: 18px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); border: 1px solid var(--hair-2); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+/* a status is a word, not a badge: the orange dot says "live" */
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute); white-space: nowrap; }
 .chip.live::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); animation: pulse 2.4s ease-in-out infinite; }
-.chip.live { color: var(--ink); border-color: var(--orange); }
+.chip.live { color: var(--ink); }
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* the head of the page */
-.hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 36px 56px; align-items: center; padding: 44px 0 4px; }
-@media (max-width: 860px) { .hero { grid-template-columns: 1fr; padding-top: 28px; } }
-.hero h1 { font: 400 clamp(46px, 8vw, 84px)/.94 var(--serif); letter-spacing: -.03em; margin: 0 0 18px; }
+.hero { padding: 64px 0 0; }
+.hero h1 { font: 400 clamp(50px, 9vw, 92px)/.92 var(--serif); letter-spacing: -.035em; margin: 0 0 26px; text-wrap: balance; }
 .hero h1 em { font-style: italic; }
-.hero .lede { margin: 0; font-size: 15px; line-height: 1.65; max-width: 46ch; }
-.credit { margin: 22px 0 0; font-size: 12.5px; line-height: 1.6; max-width: 56ch; color: var(--mute); }
-.credit a { color: var(--ink); text-decoration-thickness: 1.5px; }
-.jump { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 20px 0 0; font-size: 12.5px; }
-.jump a { color: var(--mute); text-decoration: none; padding: 4px 0; min-height: 28px; }
-.jump a:hover { color: var(--ink); text-decoration: underline; }
-.flow { width: 100%; max-width: 340px; height: auto; display: block; margin: 0 auto; overflow: visible; }
-.flow .ln { stroke: var(--hair-2); stroke-width: 1.5; fill: none; }
-.flow .nd { fill: var(--card); stroke: var(--ink); stroke-width: 1.5; }
-.flow .nn { font: 500 12px var(--mono); fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
-.flow .tt { font: 500 14px var(--mono); fill: var(--ink); }
-.flow .cc { font: 400 11px var(--mono); fill: var(--mute); }
-.flow .dot { fill: var(--orange); animation: ride 10s linear infinite; }
-.flow .nd { animation: lit 10s ease-in-out infinite; animation-delay: calc(var(--i) * 1.667s); }
-@keyframes ride { 0% { transform: translateY(0); opacity: 0; } 4% { opacity: 1; } 94% { opacity: 1; } 100% { transform: translateY(310px); opacity: 0; } }
-@keyframes lit { 0%, 14%, 100% { fill: var(--card); } 4%, 9% { fill: var(--orange); } }
-.why { margin: 22px 0 0; max-width: 62ch; }
-.why summary { color: var(--ink); }
+.hero .lede { margin: 0; font-size: 15px; line-height: 1.65; max-width: 50ch; }
 
-/* the live tracker */
-.tkp { display: grid; gap: 22px; }
-.tk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.tk-big { display: flex; align-items: baseline; gap: 10px 14px; flex-wrap: wrap; margin: 0; }
-.tk-big .n { font: 400 clamp(52px, 11vw, 96px)/.95 var(--serif); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.tk-big .u { font: 400 clamp(20px, 3vw, 28px)/1 var(--serif); color: var(--mute); }
-.tk-big .of { font-size: 13px; color: var(--mute); margin-left: auto; }
-@media (max-width: 520px) { .tk-big .of { margin-left: 0; width: 100%; } }
-.bar { position: relative; height: 16px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
-.bar i { position: absolute; inset: 0 auto 0 0; width: 0; min-width: 3px; border-radius: inherit; background: var(--orange); transition: width .9s cubic-bezier(.2,.7,.2,1); }
-.bar-l { display: flex; justify-content: space-between; margin: 6px 2px 0; font-size: 11px; color: var(--mute); }
-.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
-@media (max-width: 640px) { .tiles { grid-template-columns: 1fr; gap: 8px; } }
-.tile { border: 1px solid var(--hair); border-radius: 14px; padding: 12px 14px; background: var(--field); min-width: 0; }
-.tile dt { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.tile dd { margin: 2px 0 0; font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.tile dd small { display: block; font-size: 11.5px; color: var(--mute); }
-.tk-act { display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; }
-.tk-act .btn:not(.ghost) { padding-block: 8px; text-align: left; }
-.tk-act .btn:not(.ghost) > span:first-child { text-wrap: balance; }   /* on a phone the long label breaks in two even halves, not one word on a line of its own */
-.tk-note { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 60ch; }
-.tk-msg { margin: 0; font-size: 12.5px; color: var(--mute); min-height: 1.4em; }
-.tk-msg.err { color: var(--err); }
-.tkp .rule { margin: 0; font-size: 13.5px; }
-.tkp .rule b { font-weight: 500; }
-.skel .n { opacity: .25; }
-.skel .bar i { visibility: hidden; }
+/* three nodes joined by arrows: the idea in the head of the page, and the three steps of every demo */
+.nodes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.nodes li { display: grid; align-content: start; min-width: 0; }
+.nodes .top { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding-right: 10px; }
+.nodes .txt { display: grid; gap: 2px; align-content: start; min-width: 0; padding-right: 14px; }
+.nodes .ln { flex: 1; height: 1px; min-width: 14px; background: var(--hair-2); position: relative; }
+.nodes .ln::after { content: ''; position: absolute; right: 0; top: -3px; width: 6px; height: 6px; border-top: 1px solid var(--ink); border-right: 1px solid var(--ink); transform: rotate(45deg); opacity: .5; }
+.ic { position: relative; flex: none; display: inline-flex; align-items: center; }
+.ic .tk { width: 40px; height: 40px; }
+.ic .tk + .tk { margin-left: -12px; box-shadow: 0 0 0 3px var(--paper); }
+.ic .badge { position: absolute; right: -7px; bottom: -4px; width: 24px; height: 24px; padding: 5px; border-radius: 50%; background: var(--paper); border: 1px solid var(--hair-2); color: var(--ink); }
+.line { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.flow { margin: 44px 0 0; }
+.flow .lbl { font: 400 24px/1.1 var(--serif); letter-spacing: -.01em; }
+.flow .sub { font-size: 12.5px; color: var(--mute); }
 
-/* the three demos */
-.demos { display: grid; gap: 18px; }
-.demo { display: grid; gap: 14px; }
-.demo-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.demo h3 { font: 400 clamp(26px, 4vw, 34px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0; }
-.demo h3 em { font-style: italic; color: var(--mute); }
-.demo .sum { margin: 0; font-size: 13.5px; max-width: 70ch; }
-.steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 0; }
-.s { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; padding: 0 0 14px; }
-.s:last-child { padding-bottom: 0; }
-.s::before { content: ''; position: absolute; left: 10px; top: 20px; bottom: 0; width: 1px; background: var(--hair-2); }
-.s:last-child::before { display: none; }
-.s > i { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--hair-2); background: var(--card); margin-top: 1px; position: relative; }
+/* build with Taxis: four steps, the gates that ran on mainnet, one gate's entry point, what a builder needs, what is next */
+.nodes.four { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 36px 0 0; }
+.nodes.four .lbl { font-size: 22px; }
+.gh { margin: 38px 0 8px; font: 400 12px/1.4 var(--mono); color: var(--mute); }
+.gates { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
+.gates li { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; align-items: center; gap: 2px 16px; padding: 14px 0; border-bottom: 1px solid var(--hair); min-width: 0; }
+.gates .ic .tk { width: 26px; height: 26px; }
+.gates .ic .tk + .tk { margin-left: -7px; box-shadow: 0 0 0 2px var(--paper); }
+.gates .gn { display: block; font: 400 22px/1.1 var(--serif); letter-spacing: -.01em; }
+.gates .gf { display: block; margin-top: 2px; font-size: 12.5px; color: var(--mute); max-width: 58ch; }
+.gates .pf { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 14px; font-size: 12px; color: var(--mute); text-align: right; }
+.gates .pf a { color: var(--ink); }
+.gate-code { margin: 0; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 8px; background: var(--field); font: 12px/1.6 var(--mono); overflow-x: auto; white-space: pre; }
+.gate-cap { margin: 10px 0 0; font-size: 12.5px; color: var(--mute); max-width: 62ch; }
+.needs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 22px; margin: 0; border-top: 1px solid var(--hair); font-size: 13px; }
+.needs dt, .needs dd { margin: 0; padding: 9px 0; border-bottom: 1px solid var(--hair); }
+.needs dt { color: var(--mute); }
+.needs dd { overflow-wrap: anywhere; }
+.needs a { color: var(--ink); }
+.qs { margin: 28px 0 0; border: 1px solid var(--hair-2); border-radius: 10px; padding: 2px 16px; }
+.qs > summary { font: 400 24px/1.2 var(--serif); letter-spacing: -.01em; color: var(--ink); padding: 12px 0; min-height: 0; flex-wrap: wrap; gap: 4px 12px; }
+.qs > summary b { font-weight: 400; }
+.qs > summary span { font: 400 12.5px/1.4 var(--sans, var(--mono)); color: var(--mute); letter-spacing: 0; }
+.qs-body { padding: 0 0 12px; min-width: 0; }
+.qs-intro { margin: 0 0 8px; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
+.qs-path { margin: 0; border-top: 1px solid var(--hair); min-width: 0; }
+.qs-path > summary { font: 400 18px/1.3 var(--serif); color: var(--ink); padding: 10px 0; }
+.qs-path > .qs-intro { padding-left: 20px; }
+.qs-steps { margin: 4px 0 14px; padding: 0 0 0 40px; min-width: 0; }
+.qs-steps > li { margin: 0 0 18px; padding-left: 4px; min-width: 0; }
+.qs-steps > li::marker { color: var(--mute); font: 12px var(--mono); }
+.qs-t { margin: 0; font: 400 15px/1.35 var(--serif); }
+.qs-n { margin: 2px 0 8px; font-size: 12.5px; color: var(--mute); max-width: 68ch; }
+.qs-steps .cmd { margin: 0 0 8px; }
+.qs-steps .cmd pre { padding: 42px 14px 12px; }
+.cmd pre code { background: none; border: 0; border-radius: 0; padding: 0; }
+.qs-row { margin: 0 0 8px; padding-left: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; font-size: 12.5px; }
+.qs-row a { color: var(--ink); }
+@media (max-width: 600px) {
+  .nodes { grid-template-columns: minmax(0, 1fr); }
+  .nodes li { grid-template-columns: 44px minmax(0, 1fr); column-gap: 16px; padding-bottom: 6px; }
+  .nodes .top { flex-direction: column; align-items: flex-start; margin: 0; padding: 0; gap: 4px; align-self: stretch; }
+  .nodes .ln { flex: 1; width: 1px; min-width: 1px; height: auto; min-height: 16px; margin-left: 19px; }
+  .nodes .ln::after { right: auto; left: -3px; top: auto; bottom: 0; transform: rotate(135deg); }
+  .nodes .txt { padding: 6px 0 14px; }
+  .flow li { grid-template-columns: 70px minmax(0, 1fr); }
+  .rail li { grid-template-columns: 44px minmax(0, 1fr); }
+  .nodes.four { grid-template-columns: minmax(0, 1fr); }
+  .gates li { grid-template-columns: 52px minmax(0, 1fr); }
+  .gates .pf { grid-column: 2; justify-content: flex-start; text-align: left; }
+  .needs { grid-template-columns: minmax(0, 1fr); }
+  .needs dt { border-bottom: 0; padding-bottom: 0; }
+  .needs dd { padding-top: 2px; }
+}
+
+/* the demos: a name, one sentence, the three nodes with a link to the proof of each, and every step behind a "+" */
+.demos { display: grid; }
+.demo { display: block; padding: 36px 0 30px; border-top: 1px solid var(--hair); }
+.demo:first-child { border-top: 0; padding-top: 6px; }
+.demo-h { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; margin: 0 0 10px; }
+.route { display: inline-flex; align-items: center; gap: 9px; flex: none; color: var(--mute); font-size: 12.5px; }
+.route .ic .tk { width: 22px; height: 22px; }
+.route .ic .tk + .tk { margin-left: -4px; box-shadow: 0 0 0 2px var(--paper); }
+.demo-h .chip { margin-left: auto; }
+.demo h3 { font: 400 clamp(30px, 4.8vw, 40px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0 0 8px; }
+.demo .plain { margin: 0 0 26px; font-size: 14.5px; max-width: 62ch; }
+.rail .lbl { font-size: 13px; font-weight: 500; }
+.rail .fig { font: 400 26px/1.05 var(--serif); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.rail .pf { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--mute); }
+.rail .pf a { color: var(--ink); }
+.rail li.pending { opacity: .45; }
+.pool { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 14px 0 0; font-size: 13px; color: var(--mute); }
+.pool b { font: 400 24px/1 var(--serif); color: var(--ink); font-variant-numeric: tabular-nums; }
+.pool a { color: var(--ink); margin-left: 4px; }
+.demo details { margin-top: 16px; }
+.demo .shows { margin: 0 0 10px; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
+.demo .shows b { color: var(--ink); font-weight: 500; }
+.demo .first { margin: 14px 0 0; font-size: 13px; color: var(--mute); max-width: 62ch; }
+.demo .first b { color: var(--ink); font-weight: 500; }
+.demo .first .pf { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 6px; }
+.demo .first .pf a { color: var(--ink); }
+.steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); max-width: 70ch; }
+.s { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 16px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
+.s > i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--hair-2); margin-top: .62em; }
 .s.done > i { background: var(--ink); border-color: var(--ink); }
-.s.done > i::after { content: ''; position: absolute; left: 6px; top: 3px; width: 5px; height: 9px; border: solid var(--card); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .s.active > i { background: var(--orange); border-color: var(--orange); box-shadow: 0 0 0 4px color-mix(in srgb, var(--orange) 24%, transparent); animation: halo 2.6s ease-in-out infinite; }
 @keyframes halo { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--orange) 8%, transparent); } }
-.s b { font-weight: 500; font-size: 13.5px; }
+.s > div { display: grid; grid-template-columns: 11.5em minmax(0, 1fr); gap: 1px 24px; min-width: 0; }
+.s b { grid-column: 1; grid-row: 1 / span 3; font-weight: 500; font-size: 13px; }
 .s.pending b { color: var(--mute); font-weight: 400; }
-.s .note { display: block; font-size: 12.5px; color: var(--mute); max-width: 66ch; }
-.s .refs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 2px; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.s .note, .s .refs { grid-column: 2; }
+.s .note { display: block; font-size: 12.5px; color: var(--mute); max-width: 64ch; }
+.s .refs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .s .refs a { color: var(--ink); }
-.src { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; border: 1px solid var(--hair); border-radius: 999px; padding: 0 7px; color: var(--mute); }
-.headline { margin: 2px 0 0; font: italic 400 20px/1.25 var(--serif); }
-.demo .shows { margin: 0; font-size: 12.5px; color: var(--mute); max-width: 70ch; }
-.demo .shows b { color: var(--ink); font-weight: 500; }
+.src { font-size: 11.5px; color: var(--mute); font-style: italic; }
+@media (max-width: 640px) { .s > div { grid-template-columns: 1fr; } .s b { grid-row: auto; } .s .note, .s .refs { grid-column: 1; } }
+.headline { margin: 18px 0 0; font: italic 400 22px/1.25 var(--serif); }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin: 6px 0 0; font-size: 12.5px; }
 .facts dt { color: var(--mute); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .facts { grid-template-columns: 1fr; gap: 0; } .facts dd { margin-bottom: 8px; } }
-.live-box { border: 1px dashed var(--hair-2); border-radius: 14px; padding: 12px 14px; display: grid; gap: 4px; background: color-mix(in srgb, var(--field) 60%, transparent); }
-.live-box h4 { margin: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); font-weight: 400; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.live-row { display: grid; grid-template-columns: 10.5em minmax(0, 1fr); gap: 2px 12px; font-size: 12.5px; }
-.live-row > span:first-child { color: var(--mute); }
-@media (max-width: 520px) { .live-row { grid-template-columns: 1fr; margin-bottom: 4px; } }
 
-/* the technology */
-.tech { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-@media (max-width: 900px) { .tech { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .tech { grid-template-columns: 1fr; } }
-.card { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.card h3 { margin: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 400; color: var(--mute); }
-.card .big { margin: 0; font: 400 27px/1.05 var(--serif); letter-spacing: -.015em; }
-.card .one { margin: 2px 0 6px; font-size: 13px; }
-.card details { margin-top: auto; }
+/* the tech and the lab stay one tap away, closed */
+.deep { margin: 72px 0 0; padding-top: 18px; border-top: 1px solid var(--hair-2); }
+.deep > summary { font: 400 clamp(26px, 4vw, 32px)/1.1 var(--serif); letter-spacing: -.015em; color: var(--ink); padding: 6px 0; }
+.deep > summary::before { font: 400 20px/1 var(--mono); width: 16px; }
+.more { margin: 26px 0 0; font-size: 12.5px; }
+.more a { color: var(--mute); }
+.more a:hover { color: var(--ink); }
+.deep > .sec { margin-top: 56px; }
+.deep > summary + .sec { border-top: 0; margin-top: 30px; padding-top: 0; }
+.deep + .credits { margin-top: 44px; }
+.demo:last-child { padding-bottom: 6px; }
+
+/* the technology: a spec sheet, a term and its line */
+.tech { display: grid; border-top: 1px solid var(--hair); }
+.card { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 2px 24px; padding: 20px 0; border-bottom: 1px solid var(--hair); min-width: 0; }
+.card h3 { grid-column: 1; grid-row: 1 / span 4; margin: 0; padding-top: .5em; font-size: 12px; font-weight: 400; color: var(--mute); }
+.card > :not(h3) { grid-column: 2; min-width: 0; }
+.card .big { margin: 0; font: 400 27px/1.1 var(--serif); letter-spacing: -.015em; }
+.card .one { margin: 4px 0 6px; font-size: 13px; max-width: 62ch; }
 .card .hashes { display: grid; gap: 10px; margin: 8px 0 0; }
 .card .hashes p { margin: 0; font-size: 12px; }
 .card .hashes b { font-weight: 500; display: block; font-size: 12.5px; }
 .card dl.facts { margin-top: 2px; }
+@media (max-width: 640px) { .card { grid-template-columns: 1fr; } .card h3 { grid-row: auto; padding-top: 0; } .card > :not(h3) { grid-column: 1; } }
 
 /* the lab */
-.tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--hair); border-radius: 14px; background: var(--field); width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; margin: 0 0 20px; }
+.tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--hair-2); margin: 0 0 24px; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
-@media (max-width: 560px) { .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; overflow: visible; } .tabs button { padding: 0 8px; } }
-.tabs button { flex: none; min-height: 38px; padding: 0 16px; border: 0; border-radius: 10px; background: none; color: var(--mute); cursor: pointer; font-size: 13px; }
-.tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 16%, transparent); }
+.tabs button { flex: none; min-height: 40px; padding: 0 0 8px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 0; background: none; color: var(--mute); cursor: pointer; font-size: 13px; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
 @media (hover: hover) { .tabs button:hover { color: var(--ink); } }
 @media (pointer: coarse) { .tabs button { min-height: var(--tap); } }
+@media (max-width: 560px) { .tabs { gap: 18px; } }
 .tab h3 { font: 400 26px/1.1 var(--serif); margin: 0 0 6px; letter-spacing: -.01em; }
 .tab > p { font-size: 13px; max-width: 66ch; margin: 0 0 14px; }
 .field { display: grid; gap: 6px; margin: 0 0 14px; }
-.field label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-textarea, input[type="text"] { width: 100%; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; padding: 10px 12px; font: 12px/1.5 var(--mono); resize: vertical; min-height: 44px; }
+.field label { font-size: 12px; color: var(--mute); }
+textarea, input[type="text"] { width: 100%; background: var(--field); border: 1px solid var(--hair-2); border-radius: 8px; padding: 10px 12px; font: 12px/1.5 var(--mono); resize: vertical; min-height: 44px; }
 textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); outline-offset: 1px; border-color: var(--orange); }
 .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; align-items: center; }
 .pick > span { font-size: 12px; color: var(--mute); }
-.hexmap { display: block; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 12px; background: var(--field); font: 12px/1.9 var(--mono); overflow-wrap: anywhere; word-break: break-all; margin: 0 0 12px; }
+.hexmap { display: block; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 8px; background: var(--field); font: 12px/1.9 var(--mono); overflow-wrap: anywhere; word-break: break-all; margin: 0 0 12px; }
 .hexmap span { border-radius: 4px; padding: 1px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .hexmap span:nth-child(odd) { background: color-mix(in srgb, var(--orange) 24%, transparent); }
 .hexmap span:nth-child(even) { background: color-mix(in srgb, var(--orange) 9%, transparent); }
@@ -235,7 +286,7 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .kind { margin: 0 0 8px; font-size: 13px; }
 .kind b { font-weight: 500; }
 .fl { list-style: none; margin: 0; padding: 0; display: grid; font-size: 12.5px; }
-.fl li { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr) 6.5em; gap: 4px 16px; padding: 9px 8px; margin: 0 -8px; border-bottom: 1px solid var(--hair); border-radius: 8px; align-items: baseline; }
+.fl li { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr) 6.5em; gap: 4px 16px; padding: 9px 8px; margin: 0 -8px; border-bottom: 1px solid var(--hair); border-radius: 6px; align-items: baseline; }
 .fl li:last-child { border-bottom: 0; }
 .fl li b { font-weight: 500; }
 .fl li small { display: block; color: var(--mute); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
@@ -243,7 +294,7 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .fl li.on, .fl li:focus-visible { background: color-mix(in srgb, var(--orange) 14%, transparent); outline-offset: -2px; }
 @media (max-width: 640px) { .fl li { grid-template-columns: 1fr; gap: 2px; } .fl .rg { text-align: left; } }
 .scroll { overflow-x: auto; margin: 0 -2px; padding: 0 2px; }
-.res { margin: 12px 0 0; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--hair-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.res { margin: 12px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--hair-2); font-size: 12.5px; overflow-wrap: anywhere; }
 .res.good { border-color: var(--ink); background: color-mix(in srgb, var(--orange) 14%, transparent); }
 .res.bad { border-color: var(--err); color: var(--err); }
 .res .hex { display: block; color: var(--ink); margin-top: 2px; }
@@ -252,19 +303,19 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .life-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .life-pick button[aria-pressed="true"], .pick button[aria-pressed="true"] { border-color: var(--ink); background: var(--hair); }
 .track { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
-.track button { width: 100%; height: 100%; text-align: left; border: 1px solid var(--hair); border-radius: 12px; padding: 8px 10px; background: var(--field); cursor: pointer; display: grid; gap: 2px; align-content: start; min-height: 64px; transition: border-color .15s, background-color .2s; }
+.track button { width: 100%; height: 100%; text-align: left; border: 1px solid var(--hair); border-radius: 8px; padding: 8px 10px; background: var(--field); cursor: pointer; display: grid; gap: 2px; align-content: start; min-height: 64px; transition: border-color .15s, background-color .2s; }
 .track button b { font-weight: 500; font-size: 12.5px; }
 .track button small { font-size: 11px; color: var(--mute); line-height: 1.3; }
 .track button .num { font-size: 11px; color: var(--mute); }
 .track li.past button { border-color: var(--hair-2); }
 .track li.now button { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, var(--field)); }
 @media (max-width: 760px) { .track { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.life-body { border: 1px solid var(--hair); border-radius: 14px; padding: 14px 16px; background: var(--field); min-height: 120px; }
+.life-body { border: 1px solid var(--hair); border-radius: 8px; padding: 14px 16px; background: var(--field); min-height: 120px; }
 .life-body h4 { margin: 0 0 4px; font: 400 22px/1.1 var(--serif); }
 .life-body p { margin: 0 0 6px; font-size: 13px; max-width: 66ch; }
 .life-body .tm { font-size: 12.5px; color: var(--mute); }
 .life-body .tm b { color: var(--ink); font-weight: 500; }
-.scale { display: flex; height: 12px; border-radius: 8px; overflow: hidden; margin: 12px 0 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); gap: 2px; }
+.scale { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 12px 0 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); gap: 2px; }
 .scale i { display: block; background: color-mix(in srgb, var(--ink) 30%, transparent); transition: background-color .3s; min-width: 3px; }
 .scale i.now { background: var(--orange); }
 .scale-l { font-size: 11px; color: var(--mute); margin: 0; }
@@ -272,7 +323,7 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .life-ctl .tot { margin-left: auto; font-size: 12px; color: var(--mute); }
 
 .cmp { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.cmp th { text-align: left; font-weight: 400; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); padding: 0 14px 8px 0; border-bottom: 1px solid var(--hair); }
+.cmp th { text-align: left; font-weight: 400; font-size: 12px; color: var(--mute); padding: 0 14px 8px 0; border-bottom: 1px solid var(--hair); }
 .cmp td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--hair); vertical-align: top; }
 .cmp tr:last-child td { border-bottom: 0; }
 .cmp td:first-child { font-weight: 500; white-space: nowrap; }
@@ -282,9 +333,9 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
   .cmp thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .cmp tr { padding: 10px 0; border-bottom: 1px solid var(--hair); }
   .cmp td { border: 0; padding: 2px 0; }
-  .cmp td[data-l]::before { content: attr(data-l); display: block; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+  .cmp td[data-l]::before { content: attr(data-l); display: block; font-size: 11px; color: var(--mute); }
   .cmp td:first-child { white-space: normal; font-size: 14px; }
-  .cmp tr.us { padding: 10px 8px; border-radius: 10px; background: color-mix(in srgb, var(--orange) 12%, transparent); }
+  .cmp tr.us { padding: 10px 8px; border-radius: 8px; background: color-mix(in srgb, var(--orange) 12%, transparent); }
   .cmp tr.us td { background: none; }
 }
 .where { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 12.5px; }
@@ -294,34 +345,11 @@ textarea:focus, input[type="text"]:focus { outline: 2px solid var(--orange); out
 .cmds li { min-width: 0; }
 .cmds li > p { margin: 0 0 6px; font-size: 13px; }
 .cmd { position: relative; min-width: 0; }
-.cmd pre { margin: 0; padding: 12px 14px; padding-right: 74px; border: 1px solid var(--hair); border-radius: 12px; background: var(--field); font: 12px/1.55 var(--mono); overflow-x: auto; white-space: pre; }
+.cmd pre { margin: 0; padding: 12px 14px; padding-right: 74px; border: 1px solid var(--hair); border-radius: 8px; background: var(--field); font: 12px/1.55 var(--mono); overflow-x: auto; white-space: pre; }
 .cmd pre.exp { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; color: var(--mute); }
 .cmd .copy { position: absolute; top: 8px; right: 8px; }
-.cmd .copy + pre.exp { }
 
-/* the demos at a glance, under the hero */
-.strip { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
-@media (max-width: 860px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 440px) { .strip { grid-template-columns: 1fr; } }
-@media (max-width: 860px) { .hero > .strip { order: 1; } .hero > .flow { order: 2; } }   /* one column: the demos come before the picture */
-.st { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 14px 16px 16px; border: 1px solid var(--hair); border-radius: 16px; background: var(--card); color: var(--ink); text-decoration: none; }
-.st.live { border-color: color-mix(in srgb, var(--orange) 55%, var(--hair)); }
-.st .r { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.st b { font: 400 18px/1.2 var(--serif); letter-spacing: -.01em; }
-.st .m { font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
-.st .fig { font-size: 13px; font-variant-numeric: tabular-nums; }
-.st .fig i { font-style: normal; color: var(--mute); }
-.st .bar { height: 8px; }
-.st:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (hover: hover) { .st:hover { border-color: var(--mute); } }
-/* a demo card on a wide screen: the story on the left, the steps on the right */
-@media (min-width: 900px) {
-  .demo { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: repeat(6, auto) 1fr; column-gap: 44px; align-items: start; }
-  .demo > * { grid-column: 1; }
-  .demo > .steps { grid-column: 2; grid-row: 1 / -1; margin-top: 0; }
-}
-
-.credits { margin: 72px 0 0; padding: 22px 0 0; border-top: 1px solid var(--hair); font-size: 12.5px; color: var(--mute); display: grid; gap: 8px; max-width: 76ch; }
+.credits { margin: 88px 0 0; padding: 22px 0 0; border-top: 1px solid var(--hair-2); font-size: 12.5px; color: var(--mute); display: grid; gap: 8px; max-width: 76ch; }
 .credits p { margin: 0; }
 .credits a { color: var(--ink); }
 
@@ -329,7 +357,6 @@ noscript .panel { margin: 16px 0 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
-  .flow .dot { display: none; }
 }
 </style>
 <!-- chrome:head:begin inline -->
@@ -643,6 +670,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#F7931A"/><path fill="#FFF" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
+    <symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol>
+    <symbol id="i-proof" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="15.25"/><path d="M10 9.5A1.5 1.5 0 0 1 11.5 8H17l5 5v10.5a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M17 8v5h5"/><path d="M13.2 18.4l2.3 2.3 4-4.7"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-1.9"/></symbol>
+    <symbol id="i-code" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="15.25"/><path d="M13.2 11.5L8.7 16l4.5 4.5"/><path d="M18.8 11.5l4.5 4.5-4.5 4.5"/></symbol>
   </defs>
 </svg>
 <div class="shell">
@@ -692,105 +725,260 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
     <section class="hero" aria-labelledby="h">
-      <div>
-        <p class="k">Taxis · mainnet demos and a research corner</p>
-        <h1 id="h">Bitcoin that opens on a <em>proof</em>.</h1>
-        <p class="lede">A Taxis lock is a Bitcoin coin that opens only when a program accepts a proof of a fact on Ethereum or on Bitcoin itself. The program is the contract.</p>
-        <p class="credit">Taxis applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template.</p>
-        <details class="why">
-          <summary>Why Bitcoin Script can&rsquo;t do this, and what exists today</summary>
-          <div class="more-body">
-            <p>Script sees a signature, a hash, a height or time, and the transaction that spends the coin. It never sees another coin, another chain, or whether some other output was spent. So &ldquo;open this coin when X happens elsewhere&rdquo; has needed someone to watch and sign.</p>
-            <ul>
-              <li><b>Hash locks and timelocks (HTLC)</b>: the condition is a secret, or the clock.</li>
-              <li><b>Multisig and escrow</b>: someone signs, and decides.</li>
-              <li><b>DLC oracles</b>: an oracle signs an outcome.</li>
-              <li><b>BitVM</b>: a proof is checked by pre-signed transactions and a challenge game, with bonded operators.</li>
-              <li><b>Covenant proposals</b> (CTV, APO, CAT, TXHASH): constrain the spending transaction; none reads another coin or chain.</li>
-            </ul>
-            <p>A Taxis lock replaces the signer with a proof: no oracle, no signer set, no bond, no dispute game. Trust moves into a sealed ceremony and two light clients, laid out in <a href="#tech">the tech</a>, and the <a href="#lab" data-tab-link="compare">lab</a> puts the two designs side by side.</p>
-          </div>
-        </details>
-        <nav class="jump" aria-label="On this page"><a href="#tracker">Live tracker</a><a href="#demos">Demos</a><a href="#tech">The tech</a><a href="#lab">Lab</a></nav>
-      </div>
-      <svg class="flow" viewBox="0 0 320 372" role="img" aria-labelledby="flow-t flow-d">
-        <title id="flow-t">How a Taxis lock lives</title>
-        <desc id="flow-d">Six steps: write the statement, write the lock, an event happens on another chain, a proof of the event is made, the lock opens, and the coin is spent on Bitcoin.</desc>
-        <path class="ln" d="M28 46V324"/>
-        <g>
-          <circle class="nd" style="--i:0" cx="28" cy="30" r="15"/><text class="nn" x="28" y="30">1</text><text class="tt" x="58" y="26">Statement</text><text class="cc" x="58" y="43">write the terms down</text>
-          <circle class="nd" style="--i:1" cx="28" cy="92" r="15"/><text class="nn" x="28" y="92">2</text><text class="tt" x="58" y="88">Lock</text><text class="cc" x="58" y="105">encrypt a key to them</text>
-          <circle class="nd" style="--i:2" cx="28" cy="154" r="15"/><text class="nn" x="28" y="154">3</text><text class="tt" x="58" y="150">Event</text><text class="cc" x="58" y="167">it happens on another chain</text>
-          <circle class="nd" style="--i:3" cx="28" cy="216" r="15"/><text class="nn" x="28" y="216">4</text><text class="tt" x="58" y="212">Proof</text><text class="cc" x="58" y="229">a SNARK that it happened</text>
-          <circle class="nd" style="--i:4" cx="28" cy="278" r="15"/><text class="nn" x="28" y="278">5</text><text class="tt" x="58" y="274">Open</text><text class="cc" x="58" y="291">the secret key comes out</text>
-          <circle class="nd" style="--i:5" cx="28" cy="340" r="15"/><text class="nn" x="28" y="340">6</text><text class="tt" x="58" y="336">Sweep</text><text class="cc" x="58" y="353">spend it on Bitcoin</text>
-        </g>
-        <circle class="dot" cx="28" cy="30" r="4"/>
-      </svg>
-      <div class="strip" id="strip" aria-label="The demos at a glance">
-        <a class="st live" id="st-live" href="#tracker">
-          <span class="r"><span>Ethereum to Bitcoin</span><span class="chip live">Live</span></span>
-          <b>The 75 ETH lock</b>
-          <span class="fig"><span id="st-eth">&ndash;</span> <i>of <span id="st-of">75</span> ETH in the Starfish pool</i></span>
-          <div class="bar" aria-hidden="true"><i id="st-fill"></i></div>
-        </a>
-      </div>
-    </section>
-
-    <section class="sec" id="tracker" aria-labelledby="tk-h">
-      <p class="k">Live tracker</p>
-      <h2 id="tk-h">Will the Starfish pool reach 75&nbsp;ETH?</h2>
-      <p class="lead">One of our Ethereum-balance locks opens when <span id="tk-name">the Starfish beta pool</span> holds <b>75 ETH or more</b> (not exactly 75). This reads the pool&rsquo;s balance straight from Ethereum.</p>
-      <div class="panel tkp skel" id="tk" data-state="loading">
-        <div class="tk-head">
-          <span class="chip live" id="tk-state">Reading Ethereum</span>
-          <span class="chip" id="tk-chain">Ethereum mainnet</span>
-        </div>
-        <p class="tk-big" aria-live="polite"><span class="n" id="tk-eth">&ndash;</span><span class="u">ETH</span><span class="of">of <span id="tk-of">75</span> ETH</span></p>
-        <div>
-          <div class="bar" id="tk-bar" role="progressbar" aria-label="Pool balance against the 75 ETH threshold" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Loading"><i id="tk-fill"></i></div>
-          <div class="bar-l"><span>0</span><span id="tk-pct">&nbsp;</span><span id="tk-of2">75 ETH</span></div>
-        </div>
-        <dl class="tiles">
-          <div class="tile"><dt>Still to go</dt><dd><span id="tk-togo">&ndash;</span> ETH</dd></div>
-          <div class="tile"><dt>Final balance</dt><dd><span id="tk-final">&ndash;</span> ETH<small>the figure the lock counts</small></dd></div>
-          <div class="tile"><dt>Updated</dt><dd><span id="tk-upd">&ndash;</span><small id="tk-blk">&nbsp;</small></dd></div>
-        </dl>
-        <p class="tk-msg" id="tk-msg" role="status"></p>
-        <div class="tk-act">
-          <a class="btn" id="tk-cta" href="/starfish/"><span id="tk-cta-t">Add ETH on Starfish to help it cross</span><span aria-hidden="true">&nbsp;&rarr;</span></a>
-          <button class="btn ghost" id="tk-refresh" type="button">Refresh now</button>
-        </div>
-        <p class="tk-note">Starfish is a beta. Deposit caps apply and rise over time; caps never limit withdrawals. See the caps and what Starfish is on <a href="/starfish/">its own page</a>. Taxis never holds or moves ETH: this page only reads the balance.</p>
-        <details>
-          <summary>How this is counted</summary>
-          <div class="more-body">
-            <p class="rule">The rule is <b>75 ETH or more</b>, not exactly 75. The lock opens for a proof that this address held at least 75 ETH in a <b>finalized</b> Ethereum state; Ethereum finalizes a block about 13 minutes after it lands, so a balance that has just crossed is shown as reached, then as final.</p>
-            <p>The address is <a id="tk-addr" href="https://etherscan.io/address/0x000000000000001a8f86d612db457d7c0252a282" target="_blank" rel="noopener noreferrer"><code>0x000000000000001a8f86d612db457d7c0252a282</code></a>, the Starfish beta&rsquo;s chain contract, where its deposits are held. Deposits add to this balance and withdrawals take from it, so it can also fall; the lock needs one finalized moment at or above 75 ETH.</p>
-            <p>The figure is read from public Ethereum nodes through the site&rsquo;s own route, about every <span id="tk-every">45</span> seconds while this tab is open. A research demo; nothing here is an offer or a recommendation.</p>
-          </div>
-        </details>
-        <div id="tk-result" hidden></div>
-      </div>
-      <noscript><div class="panel"><p>The live tracker needs JavaScript. The rule: the lock opens when 0x000000000000001a8f86d612db457d7c0252a282 holds 75 ETH or more.</p></div></noscript>
+      <h1 id="h">Bitcoin that opens on a <em>proof</em>.</h1>
+      <p class="lede">Lock Bitcoin to a fact on Ethereum or on Bitcoin. When the fact is true, a proof opens the lock. No oracle, no signer set, no bonds.</p>
+      <ol class="nodes flow" aria-label="How a Taxis lock works">
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">A fact</b><span class="sub">on Ethereum or Bitcoin</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#i-proof"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">A proof</b><span class="sub">shows it is true</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="badge line" aria-hidden="true"><use href="#i-unlock"/></svg></span></div>
+          <div class="txt"><b class="lbl">The lock opens</b><span class="sub">and the Bitcoin moves</span></div>
+        </li>
+      </ol>
+      <p class="more"><a href="#build">Build your own</a></p>
     </section>
 
     <section class="sec" id="demos" aria-labelledby="dm-h">
-      <p class="k">On mainnet so far</p>
-      <h2 id="dm-h">Three demos</h2>
-      <p class="lead">Small amounts of our own coins on mainnet, run on our own boxes. Experimental software. Block links go to a public explorer, and each step says whether it was read from the chain or taken from our run log.</p>
+      <h2 id="dm-h"><a class="self" href="#demos">Mainnet demos</a></h2>
+      <p class="lead">Small amounts of our own coins, on mainnet. Experimental software. Every link is the proof.<span data-sources hidden> <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Every file and check, in one place</a>.</span></p>
       <div class="demos" id="demo-list"><div class="panel"><p class="mute">Loading the demos&hellip;</p></div></div>
-      <noscript><div class="panel"><p>The demo cards need JavaScript: they are drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
+      <noscript><div class="panel"><p>The demo list needs JavaScript: it is drawn from one data file, <a href="/taxis/demos.json">demos.json</a>.</p></div></noscript>
+      <p class="more"><a href="#lab" data-tab-link="compare">How this differs from what Bitcoin can already do</a></p>
     </section>
 
+    <section class="sec" id="build" aria-labelledby="bd-h">
+      <h2 id="bd-h"><a class="self" href="#build">Build with Taxis</a></h2>
+      <p class="lead">A gate is a small Rust program that checks one fact a light client can prove. Sats locked to its statement open for a proof that it accepted.</p>
+      <ol class="nodes flow four" aria-label="How to build a Taxis lock">
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#i-code"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">Write a gate</b><span class="sub">Rust, run in SP1</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">Name a statement</b><span class="sub">What must be true</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="badge line" aria-hidden="true"><use href="#i-lock"/></svg></span><span class="ln" aria-hidden="true"></span></div>
+          <div class="txt"><b class="lbl">Lock the sats</b><span class="sub">One Taproot output</span></div>
+        </li>
+        <li>
+          <div class="top"><span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="badge line" aria-hidden="true"><use href="#i-unlock"/></svg></span></div>
+          <div class="txt"><b class="lbl">Open with a proof</b><span class="sub">One signature spends it</span></div>
+        </li>
+      </ol>
+
+      <details class="qs" id="quickstart">
+        <summary><b>Quick start</b><span>Lock sats to a contract, write a gate, check a lock, use an agent</span></summary>
+        <div class="qs-body">
+          <p class="qs-intro">Commands are for Linux or macOS with git, cargo, forge and python3.</p>
+        <details class="qs-path" id="qs-lock" open>
+          <summary>Lock sats to an Ethereum balance</summary>
+          <p class="qs-intro">From a contract to sats you can spend. Writing the lock (step 6), proving (8) and opening it (9) need a large machine; the runs used 128 cores.</p>
+          <ol class="qs-steps">
+            <li id="qs-contract"><p class="qs-t">Deploy a contract that holds the ETH</p><p class="qs-n">Its balance is the fact the lock reads: a crowdfund, a vault, a pool. Any account works, a contract or not.</p>
+            <div class="cmd"><pre><code>// src/Pot.sol
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+contract Pot { receive() external payable {} }</code></pre></div>
+            <div class="cmd"><pre><code>export EXECUTION_RPC=https://ethereum-rpc.publicnode.com
+export CONSENSUS_RPC=https://ethereum-beacon-api.publicnode.com
+cast wallet import deployer --interactive      # once: asks for your key and stores it encrypted
+forge create src/Pot.sol:Pot --rpc-url $EXECUTION_RPC --account deployer --broadcast</code></pre></div>
+            </li>
+            <li id="qs-files"><p class="qs-t">Get the files</p><p class="qs-n">One public gist holds the gate sources, the lock tool, the checkers and the data of every run.</p>
+            <div class="cmd" data-sources hidden><pre><code data-clone></code></pre></div>
+            </li>
+            <li id="qs-tools"><p class="qs-t">Build the tools</p><p class="qs-n">The lock tool, its statement example, the gate’s host without the prover, and the Bitcoin helper.</p>
+            <div class="cmd"><pre><code>bash rebuild_lock.sh
+(cd praxis-lock &amp;&amp; cargo build --release --locked --features parallel --example balancestatement --example balancestatementfast)
+for f in sources__balance-gate__*; do p=$(echo "${f#sources__}" | sed 's/__/\//g'); mkdir -p "$(dirname "$p")"; cp "$f" "$p"; done
+(cd balance-gate/host &amp;&amp; bash vendor-sp1.sh &amp;&amp; cargo build --release --no-default-features --features mainnet)
+(cd balance-gate/btc &amp;&amp; cargo build --release)</code></pre></div>
+            </li>
+            <li id="qs-terms"><p class="qs-t">Name the condition</p><p class="qs-n">The statement is the exact fact: which account, how much, and whose key may claim. This prints the statement S, its digest and the claimant’s public key, and uses no network.</p>
+            <div class="cmd"><pre><code>ACCOUNT=0xYourContract
+THRESHOLD_WEI=75000000000000000000        # 75 ETH
+SEED=$(openssl rand -hex 32)               # fresh for every lock; keep it
+(umask 077; openssl rand -hex 32 &gt; redeemer.key)      # the claimant’s key: it stays with the claimant
+HOST=balance-gate/host/target/release/balance-gate-host
+$HOST statement --account $ACCOUNT --threshold-wei $THRESHOLD_WEI --seed 0x$SEED --key redeemer.key | tee statement.txt
+S=$(sed -n 's/^S //p' statement.txt)</code></pre></div>
+            </li>
+            <li id="qs-inputs"><p class="qs-t">Make the lock’s five public inputs</p><p class="qs-n">They fix what the lock is encrypted to. 946275 and 8 are the size of the encoded system for this gate, and praxis share checks them before it writes anything. The slower balancestatement finds them itself, in about 16 minutes on a fast core.</p>
+            <div class="cmd"><pre><code>VKEY=0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7      # the published balance gate
+praxis-lock/target/release/examples/balancestatementfast data__75eth__export-proof.txt $VKEY $S $SEED statement.json 946275 8 | tee inputs.txt
+NONCE=$(sed -n 's/^NONCE //p' inputs.txt)</code></pre></div>
+            </li>
+            <li id="qs-share"><p class="qs-t">Write the lock file</p><p class="qs-n">A 31 GB file on a large machine. MAKER is any 20 bytes; the runs used an Ethereum address.</p>
+            <div class="cmd"><pre><code>MAKER=$(openssl rand -hex 20)
+praxis-lock/target/release/praxis share data__75eth__export-proof.txt statement.json $SEED $MAKER pot.lock
+head -1 pot.lock.share        # the lock’s point: the Bitcoin output’s internal key</code></pre></div>
+            </li>
+            <li id="qs-bitcoin"><p class="qs-t">Put the sats in</p><p class="qs-n">Each command prints the signed transaction and sends nothing until you add --send. After the refund height the refund key can take the coins back, if the lock never opens.</p>
+            <div class="cmd"><pre><code>BTC=balance-gate/btc/target/release/balance-gate-btc
+$BTC address --point $(head -1 pot.lock.share) --refund-key refund.key --refund-height &lt;height&gt; --out lock.json
+$BTC fund --lock lock.json --key funding.key --utxo &lt;txid:vout&gt; --sats &lt;sats&gt; --fee &lt;sats&gt;</code></pre></div>
+            </li>
+            <li id="qs-prove"><p class="qs-t">When the account holds the threshold: prove</p><p class="qs-n">Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s files in SP1’s circuit directory (fetch_ceremony.py, below, puts the five there and checks each against its published sha256), and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.</p>
+            <div class="cmd"><pre><code>git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1      # our SP1 build with the BLS12-381 wrap: the branch tip is commit b3baaf10
+SP1=$PWD/our-sp1
+python3 fetch_ceremony.py      # the ceremony files for the prover, 10.4 GB, into ~/.sp1/circuits/8023db1a697598a2-groth16-dev, each checked against its sha256; run it again to carry on after a stop
+(cd balance-gate/host &amp;&amp; bash use-bls-sp1.sh $SP1 &amp;&amp; cargo build --release)      # the host again, now with the prover
+ELF=/root/w/bg/balance-gate/program/target/elf-compilation/riscv64im-succinct-zkvm-elf/release/balance-gate      # bash rebuild_elf.sh balance builds it there
+export SP1_CIRCUIT_MODE=dev
+$HOST groth16 --elf $ELF --consensus-rpc $CONSENSUS_RPC --execution-rpc $EXECUTION_RPC \
+  --account $ACCOUNT --threshold-wei $THRESHOLD_WEI --seed 0x$SEED --key redeemer.key --nonce $NONCE --other-groth16-key</code></pre></div>
+            </li>
+            <li id="qs-spend"><p class="qs-t">Open the lock and spend</p><p class="qs-n">The proof is a bearer instrument: open and spend on the same machine, at once. D is SP1’s circuit directory.</p>
+            <div class="cmd"><pre><code>D=$HOME/.sp1/circuits/8023db1a697598a2-groth16-dev
+python3 -c "import json;g=json.load(open('gate-groth16.proof.json'))['proof']['Groth16'];open('gate-proof.json','w').write(json.dumps({'public_inputs':g['public_inputs']}));open('gate-raw.hex','w').write(g['raw_proof'])"
+(cd $SP1/crates/recursion/gnark-ffi/go &amp;&amp; go build -o $OLDPWD/export ./export)
+./export $D/groth16_vk.bin gate-raw.hex &gt; export-proof.txt
+praxis-lock/target/release/praxis open export-proof.txt gate-proof.json pot.lock --internal-key $(head -1 pot.lock.share | cut -c3-66)
+$BTC sweep --lock lock.json --opened pot.lock.key --utxo &lt;txid:vout&gt; --to &lt;address&gt; --fee &lt;sats&gt;</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-bound">
+          <summary>Bind the coins to the claimant (open research)</summary>
+          <p class="qs-intro">The output also needs the claimant’s key, the one the statement names, so a maker that kept every share cannot spend it, and neither can anyone who gets hold of the proof. Two steps of the path above change; the gate, the proof and the lock file do not. Python 3 only. It ran on mainnet: <a href="#demo-claimant-bound">the demo</a>.</p>
+          <ol class="qs-steps">
+            <li id="qs-bound-point"><p class="qs-t">Make the output’s key</p><p class="qs-n">The lock’s point plus the claimant’s key, which the statement prints as REDEEMER. It replaces the lock’s point in “Put the sats in”.</p>
+            <div class="cmd"><pre><code>REDEEMER=$(sed -n 's/^REDEEMER //p' statement.txt)
+POINT=$(python3 claimant_bound.py point --lock-point $(head -1 pot.lock.share) --claimant $REDEEMER | sed -n 's/^point //p')
+$BTC address --point $POINT --refund-key refund.key --refund-height &lt;height&gt; --out lock.json</code></pre></div>
+            </li>
+            <li id="qs-bound-check"><p class="qs-t">Check it before you fund</p><p class="qs-n">Each maker’s signature over the lock’s header, the claimant’s key in the statement, and that the address pays the lock’s point plus that key. It reads the first 272 bytes of the lock file, from a path or an https address.</p>
+            <div class="cmd"><pre><code>python3 claimant_bound.py check --lock pot.lock --share pot.lock.share --statement statement.json --btc lock.json</code></pre></div>
+            </li>
+            <li id="qs-bound-spend"><p class="qs-t">Open the lock and spend with both keys</p><p class="qs-n">Open as before. The key it writes and the claimant’s key make the spend key, in a new file that stays on the machine.</p>
+            <div class="cmd"><pre><code>python3 claimant_bound.py secret --lock-key pot.lock.key --claimant-key redeemer.key --out spend.key --btc lock.json
+$BTC sweep --lock lock.json --opened spend.key --utxo &lt;txid:vout&gt; --to &lt;address&gt; --fee &lt;sats&gt;</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-gate">
+          <summary>Write your own gate</summary>
+          <p class="qs-intro">A gate is three small crates: core (the check and the statement bytes), program (the SP1 guest) and host (fetches the data and proves). Copy one and change the check.</p>
+          <ol class="qs-steps">
+            <li id="qs-gate-copy"><p class="qs-t">Copy a gate and run its tests</p><p class="qs-n">balance-gate, btc-gate (payment) and tripwire-gate are in the gist. The tests run the gate’s rules natively.</p>
+            <div class="cmd"><pre><code>for f in sources__tripwire-gate__*; do p=$(echo "${f#sources__}" | sed 's/__/\//g'); mkdir -p "$(dirname "$p")"; cp "$f" "$p"; done
+(cd tripwire-gate/core &amp;&amp; cargo test --release)</code></pre></div>
+            </li>
+            <li id="qs-gate-edit"><p class="qs-t">Change the check</p><p class="qs-n">core/src/lib.rs holds the check and the statement layout: a tag, the terms, the seed last. program/src/main.rs reads the input, calls the check and commits exactly the statement. host/src/main.rs fetches what the check reads and runs it natively before it proves. Copy the matching examples/*statement.rs of the lock tool and set the tag and the length.</p>
+            </li>
+            <li id="qs-gate-build"><p class="qs-t">Build the guest</p><p class="qs-n">The ELF lands in target/elf-compilation/riscv64im-succinct-zkvm-elf/release/. Its path is part of its bytes, so rebuild_elf.sh builds at the pinned path. Never build a guest with the core’s testkit feature. The vkey that host vkey prints is the lock’s first public input: continue from step 4 of the first path with your host and vkey.</p>
+            <div class="cmd"><pre><code>(cd tripwire-gate/program &amp;&amp; cargo prove build --locked)</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-verify">
+          <summary>Check a lock that exists</summary>
+          <p class="qs-intro">Python 3 only, no packages. groth16_vk.bin is the ceremony’s verifying key (732 bytes, on the gist’s downloads page).</p>
+          <ol class="qs-steps">
+            <li id="qs-verify-run"><p class="qs-t">Run the checkers on the 75 ETH run</p><p class="qs-n">3-VERIFY.md explains each check and links every transaction.</p>
+            <div class="cmd"><pre><code>python3 verify_groth16.py data__75eth__export-proof.txt data__75eth__public_inputs.json
+python3 check_vk.py data__75eth__export-proof.txt groth16_vk.bin
+python3 verify_public_inputs.py data__75eth__statement.json data__75eth__public_inputs.json
+python3 verify_btc_lock.py data__75eth__btc-lock.json</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-open">
+          <summary>Open a lock that exists</summary>
+          <p class="qs-intro">A hosted lock opens on your own machine with the proof of its run: about 180 GB of RAM at the peak, 32 GB of disk.</p>
+          <ol class="qs-steps">
+            <li id="qs-open-run"><p class="qs-t">Open it and check the key</p><p class="qs-n">8-LOCK-TOOL.md has the exact commands for the 75 ETH lock, with the file names and the download. The internal key is internal_key in the lock’s btc-lock.json.</p>
+            <div class="cmd"><pre><code>praxis-lock/target/release/praxis open --internal-key &lt;internal key&gt; &lt;export-proof.txt&gt; &lt;public_inputs.json&gt; &lt;lock file&gt;
+python3 check_lock_key.py &lt;lock file&gt;.key &lt;lock file&gt;.share &lt;btc-lock.json&gt;</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-agents">
+          <summary>Use an agent</summary>
+          <p class="qs-intro">/taxis/llms.txt lists these steps with their commands and the rules an agent keeps: it never reads or sends your key files, and it shows you each Bitcoin transaction before anything is sent.</p>
+          <p class="qs-row"><button type="button" class="btn ghost small" data-agent-prompt>Copy a prompt for your agent</button><a href="/taxis/llms.txt">Open llms.txt</a></p>
+        </details>
+        </div>
+      </details>
+
+      <h3 class="gh">Gates on mainnet</h3>
+      <ul class="gates">
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">Balance</b><span class="gf">An Ethereum account holds at least an amount of ETH.</span></span>
+          <span class="pf"><a href="#demo-eth-75">75 ETH lock</a><a href="#demo-eth-canary">First run</a></span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">Payment</b><span class="gf">A Bitcoin payment of at least a price reaches a script.</span></span>
+          <span class="pf"><a href="#demo-vending">Vending lock</a></span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">Spent coin</b><span class="gf">A named Bitcoin coin is spent.</span></span>
+          <span class="pf"><a href="#demo-tripwire">Tripwire lock</a></span>
+        </li>
+      </ul>
+      <p class="gate-cap">Each gate also checks a signature by the claimant&rsquo;s key, so only the claimant can make the proof.</p>
+
+      <h3 class="gh">A gate</h3>
+      <pre class="gate-code">pub fn main() {
+    let input = TripInput::decode(&amp;sp1_zkvm::io::read_vec()).expect("the program's input");
+    let s = check_trip(&amp;input.terms, &amp;input.witness).expect("the tripwire gate does not open");
+    sp1_zkvm::io::commit_slice(&amp;s);
+}</pre>
+      <p class="gate-cap">The tripwire gate&rsquo;s entry point: read the input, run the checks, commit exactly the statement or stop.</p>
+
+      <h3 class="gh">What you need</h3>
+      <dl class="needs">
+        <dt>Prover</dt><dd><a href="https://github.com/succinctlabs/sp1" target="_blank" rel="noopener noreferrer">SP1</a> 6.2, the zkVM the gates run in</dd>
+        <dt>Ethereum</dt><dd><a href="https://github.com/a16z/helios/tree/0.12.1" target="_blank" rel="noopener noreferrer">Helios</a> 0.12.1, the light client that runs inside the proof</dd>
+        <dt>Lock</dt><dd>Praxis witness encryption: the <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">paper</a>, and <a href="https://github.com/psivesely/praxis-lean" target="_blank" rel="noopener noreferrer">praxis-lean</a>, its Lean 4 formalization</dd>
+        <dt>Keys</dt><dd>The sealed BLS12-381 <a href="#ceremony">ceremony</a>, with a <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> that re-derives the keys</dd>
+        <dt>Bitcoin</dt><dd>One Taproot output, opened by a key-path spend (<a href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki" target="_blank" rel="noopener noreferrer">BIP-341</a>)</dd>
+        <dt data-sources hidden>Gates</dt><dd data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></dd>
+        <dt data-sources hidden>Lock tool</dt><dd data-sources hidden><a data-sources-link="file-8-lock-tool-md" href="#" target="_blank" rel="noopener noreferrer">Build it and open a lock</a></dd>
+      </dl>
+
+      <h3 class="gh">Coming</h3>
+      <ul class="gates">
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>
+          <span><b class="gn">Storage gate</b><span class="gf">One field of one contract&rsquo;s storage slot.</span></span>
+          <span class="pf">Next</span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg></span>
+          <span><b class="gn">txBTC</b><span class="gf">Bitcoin as a token on Ethereum, backed by Taxis locks.</span></span>
+          <span class="pf">In development</span>
+        </li>
+        <li>
+          <span class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></span>
+          <span><b class="gn">Tacit V2</b><span class="gf">The bridge between Ethereum and Bitcoin for tETH and ERC-20s, with adapters for Taxis assets like txBTC.</span></span>
+          <span class="pf">Deployment pending</span>
+        </li>
+      </ul>
+      <p class="more"><a href="#lab" data-tab-link="decode">Decode a statement in the lab</a></p>
+    </section>
+
+    <details class="deep" id="deep">
+      <summary>The tech and the lab</summary>
+
     <section class="sec" id="tech" aria-labelledby="te-h">
-      <p class="k">The tech</p>
-      <h2 id="te-h">What it is made of</h2>
-      <p class="lead">Six parts. Each is one sentence; open Details for the numbers.</p>
+      <h2 id="te-h">The tech</h2>
       <div class="tech">
 
         <article class="card">
-          <h3>The curve</h3>
+          <h3>Curve</h3>
           <p class="big">BLS12-381</p>
           <p class="one">A pairing-friendly curve, the one Ethereum&rsquo;s validators sign with. The proofs and the lock live on it.</p>
           <details>
@@ -798,19 +986,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="more-body">
               <p>A Groth16 proof is checked with a pairing, so it needs a curve that has one. Ours are made on BLS12-381. A Praxis lock is a ciphertext for &ldquo;an accepting Groth16 proof exists&rdquo;, so the lock lives on the same curve.</p>
               <p>The Bitcoin side does not use it: a Taxis output is an ordinary Taproot output with secp256k1 Schnorr keys.</p>
-              <p>The lock&rsquo;s parameters follow the paper&rsquo;s encoding.</p>
+              <p>The lock&rsquo;s parameters are re-derived for BLS12-381 from the paper&rsquo;s conditions, and a test recomputes them.</p>
             </div>
           </details>
         </article>
 
         <article class="card">
-          <h3>The proofs</h3>
+          <h3>Proofs</h3>
           <p class="big">SP1 + Groth16</p>
-          <p class="one">One small Rust program per demo runs in the SP1 zkVM; its run is wrapped in a Groth16 proof.</p>
+          <p class="one">A gate runs in the SP1 zkVM; its run is wrapped in a Groth16 proof.</p>
           <details>
             <summary>Details</summary>
             <div class="more-body">
-              <p>Each program (a &ldquo;gate&rdquo;) reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. Making one takes 11 to 22 minutes on 100+ cores. The proofs here are small and succinct; they hide nothing.</p>
+              <p>A gate reads public data, checks a condition and commits exactly the statement S, or fails. The wrap circuit has 15,973,406 constraints and five public inputs: the program&rsquo;s key, the digest of S, exit code 0, SP1&rsquo;s recursion root and a nonce that pins the lock. Making a proof takes minutes on a 128-core machine.</p>
               <div class="hashes">
                 <p><b>Balance gate</b>ELF 1,885,672 bytes, sha256<br><span class="hex">e96ff6a56bb0a0615011e62540bee9263abbc797c90aaa32bd3dbbab135dc1fd</span><br>program key <span class="hex">0x00fc90f59909a6caf12346755490d3fe45315a2f55feb028bacc5c1151393fe7</span></p>
                 <p><b>Vending gate</b>ELF 206,832 bytes, sha256<br><span class="hex">10fceddd456c68528087c3bee90f775e72e91b4af293621cc9f8cca66b12195d</span><br>program key <span class="hex">0x00d53c9814f755005ece54bfd66aa4fc72d5205b0c07a45ec4c037d285ae73aa</span></p>
@@ -821,8 +1009,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           </details>
         </article>
 
-        <article class="card">
-          <h3>The ceremony</h3>
+        <article class="card" id="ceremony">
+          <h3>Ceremony</h3>
           <p class="big">31 contributions</p>
           <p class="one">The proving keys come from a sealed two-phase setup; one honest contributor in each phase is enough.</p>
           <details>
@@ -833,6 +1021,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                 <dt>Phase 2</dt><dd>The chain for the wrap circuit, &ldquo;Tacit phase 2: Praxis lock keys&rdquo;: 31 contributions, each with a receipt signed by the coordinator, 15 Dec 23:28 UTC to 16 Dec 18:39 UTC.</dd>
                 <dt>Sealed</dt><dd>The end was mixed with a Bitcoin block and a drand round named before the close (announced 18:40 UTC). The close was signed at 19:01 UTC. Drand quicknet round 34,881,827 came at 19:20 UTC and Bitcoin block 980,451 (<span class="hex">000000000000000000004a1df58240e4930aa917d8476f58b83f078ab87ed1b5</span>) was mined at 20:04 UTC, so neither was known when the chain closed.</dd>
                 <dt>Files</dt><dd>closed head <code>phase2-31</code>, 1,562,102,779 bytes, sha256 <span class="hex">903a3a298ec6029681c769fc760f59f793541995f55cd6eba7269cc450be8fb8</span>; base <span class="hex">bcd6e839f326f9c6bc9e308f3020384c082a3bdd6853eb85877ed8c91b078632</span>; proving key sha256 <span class="hex">e1d73f59bfb73b37983f70e61993b5572ed6bc804a96588b0a48eb43269460e1</span>; verifying key (732 bytes) sha256 <span class="hex">bee8798789a88ad622117d9732f976b22cb4518ca2effcbbdc3a447648c0d850</span>.</dd>
+                <dt>Download</dt><dd>Every chain file is on IPFS: the <a href="https://ipfs.filebase.io/ipfs/QmVMR7RmpFSaKvWijTLQAvwFzNgkSRam28ztHmzW2cisu2" target="_blank" rel="noopener noreferrer">phase 1</a> and <a href="https://ipfs.filebase.io/ipfs/QmWLmVApxty789rA5sztR9Rn8S7BFREqhGDFUqeQLPRsJ9" target="_blank" rel="noopener noreferrer">phase 2</a> manifests list each file&rsquo;s size, sha256 and CID. The wrap circuit the tool reads as its R1CS, <a href="https://ipfs.filebase.io/ipfs/QmYLPebHDhd9tXX1BkonqjpRNCwejGagsMaMwo5QZii4nc" target="_blank" rel="noopener noreferrer"><code>groth16_circuit.bin</code></a>, is 1,545,308,789 bytes, sha256 <span class="hex">0e9730237d1daba6b6c068774c3bc855510bb86eb79d20003b312b9bcb95fe78</span>. The files run 1.5 to 9.7&nbsp;GB, and <code>curl -C - -O</code> resumes a cut download.<span data-sources hidden> <a data-sources-link="file-7-downloads-md" href="#" target="_blank" rel="noopener noreferrer">The downloads page</a> lists the proving key, the verifying key, the circuit and the lock files with their sizes, hashes and CIDs.</span></dd>
                 <dt>Check it</dt><dd>Both transcripts are public: <a href="https://tacit-p2-wrap.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 2</a> (its <a href="https://tacit-p2-wrap.onrender.com/api/head" target="_blank" rel="noopener noreferrer">head</a> says closed, index 31) and <a href="https://tacit-p1-ceremony.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">phase 1</a>. The <a href="https://github.com/z0r0z/tacit/tree/main/ceremony-bls-phase2" target="_blank" rel="noopener noreferrer">tool</a> and its <a href="https://github.com/z0r0z/tacit/blob/main/ceremony-bls-phase2/verify-ceremony.sh" target="_blank" rel="noopener noreferrer">verify-ceremony.sh</a> re-derive the keys from both.</dd>
               </dl>
               <p>It holds if at least one contributor in each phase discarded their secret.</p>
@@ -841,7 +1030,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The lock</h3>
+          <h3>Lock</h3>
           <p class="big">Praxis</p>
           <p class="one">Witness encryption: a Bitcoin secret key encrypted so that only an accepting proof brings it out.</p>
           <details>
@@ -855,7 +1044,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The Bitcoin side</h3>
+          <h3>Bitcoin side</h3>
           <p class="big">Plain Taproot</p>
           <p class="one">One Taproot output with a timelocked refund leaf. On chain it looks like any other payment.</p>
           <details>
@@ -868,14 +1057,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </article>
 
         <article class="card">
-          <h3>The light clients</h3>
+          <h3>Light clients</h3>
           <p class="big">Ethereum and Bitcoin</p>
           <p class="one">Two light clients inside the proof: Ethereum&rsquo;s sync committee for the balance demo, and Bitcoin&rsquo;s header chain for the other two.</p>
           <details>
             <summary>Details</summary>
             <div class="more-body">
               <p>The program starts from a pinned finalized checkpoint (epoch 496,889, slot 15,900,448, block root <span class="hex">0xa3dafdce30c0ecfa1a49309fa350b94b25a2deb1438874e6e874a4dda8e653df</span>; any beacon node will confirm it). It walks the sync committees forward, accepts a header only with a two-thirds committee signature on finality, then checks the account&rsquo;s balance against that header&rsquo;s state root.</p>
-              <p>It uses helios 0.12.1, with Ethereum&rsquo;s fork schedule pinned through Fulu. Each committee handoff costs about 22 million cycles, one every 27 hours or so, so waiting makes the proof heavier. The redeemer&rsquo;s signature is inside the proof: only the redeemer can make it.</p>
+              <p>It uses helios 0.12.1, with Ethereum&rsquo;s fork schedule pinned through Fulu. Each light-client update costs about 22 million cycles, and a new sync committee takes over about every 27 hours, so waiting makes the proof heavier. The redeemer&rsquo;s signature is inside the proof: only the redeemer can make it.</p>
               <p>The Bitcoin gates check proof-of-work headers from the checkpoint named in the statement and accept headers only inside that checkpoint&rsquo;s 2016-block epoch. Before you fund or pay, compare the checkpoint named in the statement with your own node.</p>
             </div>
           </details>
@@ -885,8 +1074,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </section>
 
     <section class="sec" id="lab" aria-labelledby="lab-h">
-      <p class="k">Research corner</p>
-      <h2 id="lab-h">The lab</h2>
+      <h2 id="lab-h">Lab</h2>
       <p class="lead">Everything runs in your browser. Nothing you paste is sent anywhere.</p>
       <div class="panel">
         <div class="tabs" role="tablist" aria-label="Lab tools" id="lab-tabs">
@@ -926,7 +1114,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
                 <tr><td data-l="Tool">DLC</td><td data-l="A coin opens when">an oracle signs an outcome</td><td data-l="What it needs or costs">A trusted oracle.</td></tr>
                 <tr><td data-l="Tool">BitVM, BitVM2</td><td data-l="A coin opens when">a computation, even a SNARK verifier, survives a challenge game</td><td data-l="What it needs or costs">Pre-signed transaction graphs; BitVM2 bridges add bonded operators and a committee of pre-signers; the cost lands on chain when someone disputes.</td></tr>
                 <tr><td data-l="Tool">Covenant proposals (CTV, APO, CAT+CSFS, TXHASH)</td><td data-l="A coin opens when">the spending transaction has the shape the coin demands</td><td data-l="What it needs or costs">New opcodes, so a soft fork. They constrain the spend; they do not read another coin or another chain.</td></tr>
-                <tr class="us"><td data-l="Tool">Taxis lock</td><td data-l="A coin opens when">a program accepts a proof of a fact on another chain or about another coin</td><td data-l="What it needs or costs">No oracle, signer set, bond or dispute game. New cryptography, a 31 GB lock file, about 180 GB of RAM to open, an early scheme, and one maker to trust.</td></tr>
+                <tr class="us"><td data-l="Tool">Taxis lock</td><td data-l="A coin opens when">a program accepts a proof of a fact on another chain or about another coin</td><td data-l="What it needs or costs">No oracle, signer set, bond or dispute game. What it asks for: a 31 GB lock file, about 180 GB of RAM to open, and one maker who writes the lock.</td></tr>
               </tbody>
             </table>
           </div>
@@ -939,15 +1127,17 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
         <div class="tab" role="tabpanel" id="tab-verify" aria-labelledby="t-verify" hidden>
           <h3>Verify it yourself</h3>
-          <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Output shown is what came back on 19 December 2026.</p>
+          <p>You need <code>curl</code>, <code>jq</code> and <code>cast</code> (Foundry). Swap the public endpoints for your own if you like. Each command shows what it returned.</p>
           <ol class="cmds" id="cmds"></ol>
-          <p class="mute" data-sources hidden>The gate sources, checker scripts and a rebuild script for the three guest programs are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published here</a>.</p>
+          <p class="mute" data-sources hidden>Every run's statement, proof, key and lock file, the gate sources, the checker scripts and the lock tool are <a data-sources-link href="#" target="_blank" rel="noopener noreferrer">published in one gist</a>: <a data-sources-link="file-3-verify-md" href="#" target="_blank" rel="noopener noreferrer">the checks and their output</a>, <a data-sources-link="file-7-downloads-md" href="#" target="_blank" rel="noopener noreferrer">the downloads</a> and <a data-sources-link="file-8-lock-tool-md" href="#" target="_blank" rel="noopener noreferrer">the lock tool</a>.</p>
         </div>
       </div>
     </section>
 
+    </details>
+
     <section class="credits" aria-label="Credits">
-      <p><b>Taxis</b> is our name for these locks: a pun on Tacit and Praxis (<i>taxis</i> is also Greek for an arrangement). Built on the Praxis witness-encryption scheme of Tse, Vanjani and Vesely (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>) and Hair and Sahai&rsquo;s rank-gap template; proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
+      <p><b>Taxis</b> is our name for these locks, a pun on Tacit and Praxis. It applies the approach of <a href="/tacit-v1">Tacit&rsquo;s two-way Bitcoin&ndash;Ethereum bridge</a> to single Bitcoin outputs, with the witness-encryption scheme from <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">Praxis: Practical Witness Encryption for NP</a> by David Tse, Nikhil Vanjani and Psi Vesely (ePrint 2026/2971), after Hair and Sahai&rsquo;s rank-gap template. Proofs by SP1 (Succinct) with the helios light client; ceremony tools on gnark.</p>
       <p>Every figure here is read from a chain or a run log, and each step says which. The demo data is one file: <a href="/taxis/demos.json">demos.json</a>.</p>
       <p data-sources hidden><a data-sources-link href="#" target="_blank" rel="noopener noreferrer">Sources and checker scripts</a></p>
     </section>
@@ -979,6 +1169,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=db596370"></script>
+<script type="module" src="/taxis/app.js?cb=9c4a787d"></script>
 </body>
 </html>

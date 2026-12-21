@@ -98,9 +98,10 @@ export function blockReady({ waiting, forced = 0, firstSeen, now, baseFee, minSp
   return waiting >= target || waited >= waitMs;
 }
 
-/// Whether a wallet can pay for a landing (twice the base fee and the tip, over `gas`): null when it can, else { have, need }.
+/// Whether a wallet can pay for a landing (the base fee and the tip, over `gas`): null when it can, else { have, need }. Landing is the
+/// cheapest thing the leader does: during the beta, stalling it over a margin above its own cost costs more uptime than the margin is worth.
 export function landCover({ have, base, tip, gas }) {
-  const need = BigInt(gas) * (2n * BigInt(base) + BigInt(tip));
+  const need = BigInt(gas) * (BigInt(base) + BigInt(tip));
   return BigInt(have) >= need ? null : { have: BigInt(have), need };
 }
 
@@ -157,21 +158,17 @@ export const shortfallAccount = ({ due, spends }) => (due && !(Number(spends) > 
 /// it, `cost` what landing costs (blockCostWei). A block whose tips cover its cost is always built. One that does not draws on the daily
 /// subsidy `budget` (wei, null for no limit): it is built while what the window has spent plus its shortfall stays within the budget. `forced`
 /// (an entry is due, and a chain that nothing lands on opens its exodus) is built whatever its shortfall, and counts against the budget. `paused`
-/// (the operator's kill switch) and a wallet below `minBalance` (wei, null for none) build nothing at all: a block already proven is still landed.
-/// `soft` (SOFT_LIMITS=1, the demo days): the budget and the minimum balance only warn (`warn` in the answer, ok stays true) and never stop a build, so costs and
-/// subsidies can be worked out by hand; the operator's pause and the landing wallet check (landCover) stay hard.
+/// (the operator's kill switch) builds nothing at all: a block already proven is still landed. A wallet below `minBalance` (wei, null for none),
+/// or one that would leave less than `minBalance` subsidizing a block that does not pay for itself, only warns (`warn` in the answer, `ok` stays
+/// true): landing is the cheapest thing the leader does, and during the beta, stalling it over a balance margin costs more uptime than the
+/// margin is worth; `landCover`, the check that the wallet can pay for the landing it is about to send, is what actually stops one, and stays hard.
 export function blockPays({ worth, cost, spent = 0n, budget = null, forced = false, have = null, minBalance = null, paused = false, soft = false }) {
   const shortfall = BigInt(cost) > BigInt(worth) ? BigInt(cost) - BigInt(worth) : 0n;
   if (paused) return { ok: false, why: 'paused by the operator', shortfall };
   let warn;
-  if (minBalance != null && have != null && BigInt(have) < BigInt(minBalance)) {
-    if (!soft) return { ok: false, why: 'the leader wallet is below its minimum balance', shortfall };
-    warn = 'the leader wallet is below its minimum balance';
-  }
+  if (minBalance != null && have != null && BigInt(have) < BigInt(minBalance)) warn = 'the leader wallet is below its minimum balance';
   if (shortfall === 0n || forced) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
-  // a soft limit only warns, but a block that does not pay for itself is never built past two hard stops: the wallet keeps what three landings
-  // cost (a due forced entry must still be served), and the subsidy never runs past four times its daily budget
-  if (soft && have != null && BigInt(have) < BigInt(cost) * 3n) return { ok: false, why: 'the leader wallet holds less than three blocks cost, kept for forced entries', shortfall };
+  // a soft limit only warns, but the daily subsidy still hard-stops past four times its budget: a deliberate spending ceiling, not a low-balance stall
   if (soft && budget != null && BigInt(spent) + shortfall > BigInt(budget) * 4n) return { ok: false, why: 'the block does not pay for itself and four times the daily subsidy is spent', shortfall };
   if (budget == null) return warn ? { ok: true, shortfall, warn } : { ok: true, shortfall };
   if (BigInt(spent) + shortfall > BigInt(budget)) {
