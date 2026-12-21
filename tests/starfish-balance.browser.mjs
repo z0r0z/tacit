@@ -438,6 +438,8 @@ try {
         const sent = await page.evaluate(([index, next, pay]) => {
           const { asset, amount, kind, payToken, payExact, onStage } = deposits[index];
           document.querySelector(`[data-smode="${next}"]`).click();
+          // A native click stops at the disabled button. Exercise the delegated lock guard too.
+          document.querySelector(`[data-smode="${next}"]`).dispatchEvent(new MouseEvent('click', { bubbles: true }));
           onStage('sign', { amount: pay });
           return { asset, amount, kind, payToken, payExact };
         }, [i, other, units]);
