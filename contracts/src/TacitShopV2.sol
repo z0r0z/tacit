@@ -499,6 +499,7 @@ contract TacitShopV2 is Ownable, EIP712, ReentrancyGuard {
     function _canFill(Listing calldata l, Order calldata o) internal view returns (bool) {
         if (done[o.listing] || block.timestamp > l.expiry || l.expiry > block.timestamp + MAX_LISTING_LIFE) return false;
         if (l.nonce < minNonce[l.seller] || l.nonce == type(uint256).max || (!open && !allowed[l.collection])) return false;
+        if (l.royaltyBps > MAX_ROYALTY_BPS || l.seller == address(0) || l.payTo == address(0) || l.payTo == address(this)) return false;
         uint256 price = o.eth ? l.priceEth : l.priceTac;
         if (price == 0 || price % UNIT != 0 || o.pay != price || block.timestamp > o.deadline) return false;
         uint256 royalty = price * l.royaltyBps / 10_000;

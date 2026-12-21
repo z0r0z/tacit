@@ -1164,6 +1164,24 @@ contract TacitShopV2Test is Test {
         assertGt(sold, 0, "the sweep never sold: the test proves nothing");
     }
 
+    /// The sharper form of the same attack: a listing that pays NO royalty, on a collection that asks for one. Starving the
+    /// collection's answer would read as "asks nothing" and let the card sell royalty-free. No gas limit may do it.
+    function test_no_gas_limit_sells_a_royalty_collection_on_a_listing_that_pays_none() public {
+        _royalty_setup(500);
+        rnft.setMode(7); // about 70,000 gas to answer
+        TacitShopV2.Listing memory l = _rlisting(0);
+        bytes memory sig = _sign(l, sk);
+        vm.deal(buyer, 1 ether);
+        for (uint256 g = 150_000; g <= 700_000; g += 2_500) {
+            uint256 snap = vm.snapshotState();
+            vm.prank(buyer);
+            (bool ok,) = address(shop).call{value: PRICE_ETH, gas: g}(abi.encodeCall(shop.buy, (l, sig, recipient)));
+            assertFalse(ok, "a listing that pays no royalty sold a collection that asks for one");
+            assertEq(rnft.ownerOf(9), seller);
+            vm.revertToState(snap);
+        }
+    }
+
     function test_a_creator_that_refuses_eth_cannot_stop_a_sale() public {
         _royalty_setup(500);
         address refuser = address(new NoEth());
@@ -1207,6 +1225,20 @@ contract TacitShopV2Test is Test {
         vm.expectRevert(abi.encodeWithSelector(TacitShopV2.RoyaltyTooHigh.selector, 0.25 ether, 0.05 ether));
         shop.buy{value: PRICE_ETH}(l, sig, recipient);
         assertEq(shop.MAX_ROYALTY_BPS(), 1000);
+    }
+
+    /// A listing the shop would never fill (its share is above the ceiling, or it names nowhere to pay a refused wrap) lets a paid
+    /// order be paid back at once, rather than making its buyer wait for the deadline.
+    function test_an_order_on_a_listing_that_can_never_fill_is_paid_back_at_once() public {
+        _royalty_setup(0);
+        TacitShopV2.Listing memory l = _rlisting(1001); // above MAX_ROYALTY_BPS
+        TacitShopV2.Order memory o = _order(l, false, recipient);
+        _payBox(o, PRICE_TAC);
+        bytes memory sig = _sign(l, sk);
+        vm.expectRevert(TacitShopV2.BadListing.selector);
+        shop.fill(l, sig, o);
+        shop.refundDead(l, o);
+        assertTrue(pool.deposited(false, PRICE_TAC, REFUND_COMMIT), "the buyer has it back without waiting");
     }
 
     function test_the_royalty_is_part_of_what_the_seller_signs() public {
