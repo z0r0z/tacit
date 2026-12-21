@@ -276,6 +276,18 @@ async function daiApprove(token, who, spender, base, options) {
     await pause(Number(cfg.pollMs ?? 3000));
   }
 }
+// What became of a sent transaction: 'mined' or 'reverted' once its receipt is read (cfg.txStatus), or null when no receipt came within `waitMs`
+// or no reader is configured (the caller goes on: only a revert is a reason to stop).
+async function txOutcome(hash, waitMs = 180_000) {
+  if (!hash || !cfg.txStatus) return null;
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const status = await Promise.resolve(cfg.txStatus(hash)).catch(() => null);
+    if (status === 'mined' || status === 'reverted') return status;
+    if (Date.now() >= until) return null;
+    await pause(Number(cfg.pollMs ?? 3000));
+  }
+}
 async function daiDeposit(built, token, who, c, options) {
   const base = amountBase(built.spent.depositAmount());
   if (readWord(await read(token, `0x${SEL.balanceOf}${addr(who)}`)) < base) throw said('Not enough DAI in your wallet for this deposit. Nothing was sent.');
