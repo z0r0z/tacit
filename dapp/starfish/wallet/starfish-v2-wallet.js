@@ -1085,9 +1085,12 @@ async function scanOnce(wallet) {
   }
   return { state, incoming };
 }
+// The page around the wallet may show what the last scan reached (the one-file wallet's badge does): an event, never anything of the keys.
+const scanned = (detail) => { try { globalThis.dispatchEvent?.(new CustomEvent('tacit:v2-scan', { detail })); } catch { /* no events here */ } };
 function scanWallet(wallet) {
   const mine = scanOf(wallet), run = mine.turn.then(() => scanOnce(wallet));
   mine.turn = run.then(() => {}, () => {});
+  run.then((r) => scanned({ height: Number(wallet.height()), to: Number(r?.state?.height || 0), error: '' }), (e) => scanned({ height: Number(wallet.height()), error: String(e?.message || e).slice(0, 160) }));
   return run;
 }
 async function pendingIncoming(wallet) {
