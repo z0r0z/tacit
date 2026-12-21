@@ -232,6 +232,10 @@ h1.mark small { align-self: center; margin-left: .1em; padding: 6px 11px; font: 
 .sfc-swaps > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line, #2c3236); border-radius: 8px; }
 .sfc-swaps > div span { min-width: 0; color: var(--mute); }
 .sfc-swaps button { flex: none; min-height: 32px; padding: 4px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.sfc-swaps > .sfc-swaps-tools { justify-content: flex-start; flex-wrap: wrap; border: 0; padding: 0; gap: 6px; }
+.sfc-swaps-tools button { background: none; border: 1px solid var(--line, #2c3236); border-radius: 8px; color: var(--mute); }
+#sfc-out button { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 10px; align-items: center; }
+#sfc-out button svg { grid-row: 1 / span 2; width: 28px; height: 28px; }
 .sfc-how button small { font-size: 11px; line-height: 1.35; color: var(--mute); }
 .sfc-how button[aria-pressed="true"] { color: var(--ink); border-color: var(--kem); background: color-mix(in srgb, var(--kem) 9%, transparent); }
 .sfc-how button[aria-pressed="true"] b { font-weight: 500; }
@@ -435,7 +439,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
 <link rel="modulepreload" href="/starfish/tracker-config.js?cb=4452d892">
 <link rel="modulepreload" href="/starfish/tracker-core.js?cb=5a513525">
 <link rel="modulepreload" href="/starfish/tracker-store.js?cb=01ad3313">
-<link rel="modulepreload" href="/starfish/card.js?cb=e60279c7">
+<link rel="modulepreload" href="/starfish/card.js?cb=77eca971">
 <link rel="modulepreload" href="/private-route.js?cb=bb913964">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/starfish/wallet/config.js?cb=32e13e24">
@@ -491,7 +495,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
     <div class="sfc-how" id="sfc-pay" role="group" aria-label="What to pay with" hidden><button type="button" data-pay="token" aria-pressed="true"><b id="sfc-pay-token">Pay with DAI</b><small>from your wallet</small></button><button type="button" data-pay="eth" aria-pressed="false"><b>Pay with ETH</b><small id="sfc-pay-eth">swapped in the same transaction</small></button></div>
     <label class="sfc-field" id="sfc-to-row" hidden><span id="sfc-to-label">To</span><input class="txt" id="sfc-to" enterkeyhint="go" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
     <div class="sfc-self" id="sfc-self" hidden><span>A fresh address keeps it unlinked.</span><button type="button" id="sfc-mine">Use my wallet</button></div>
-    <div class="sfc-how" id="sfc-out" role="group" aria-label="What to receive" hidden><button type="button" data-out="" aria-pressed="true"><b>Receive DAI</b><small>as it is</small></button><button type="button" data-out="usdc" aria-pressed="false"><b>Receive USDC</b><small>swapped on the way out</small></button><button type="button" data-out="usdt" aria-pressed="false"><b>Receive USDT</b><small>swapped on the way out</small></button><button type="button" data-out="usds" aria-pressed="false"><b>Receive USDS</b><small>swapped on the way out</small></button><button type="button" data-out="usde" aria-pressed="false"><b>Receive USDe</b><small>swapped on the way out</small></button><button type="button" data-out="bold" aria-pressed="false"><b>Receive BOLD</b><small>swapped on the way out</small></button></div>
+    <div class="sfc-how" id="sfc-out" role="group" aria-label="What to receive" hidden><button type="button" data-out="" aria-pressed="true"><svg aria-hidden="true"><use href="#tk-dai"/></svg><b>Receive DAI</b><small>as it is</small></button><button type="button" data-out="usdc" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usdc"/></svg><b>Receive USDC</b><small>swapped on the way out</small></button><button type="button" data-out="usdt" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usdt"/></svg><b>Receive USDT</b><small>swapped on the way out</small></button><button type="button" data-out="usds" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usds"/></svg><b>Receive USDS</b><small>swapped on the way out</small></button><button type="button" data-out="usde" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-usde"/></svg><b>Receive USDe</b><small>swapped on the way out</small></button><button type="button" data-out="bold" aria-pressed="false"><svg aria-hidden="true"><use href="#tk-bold"/></svg><b>Receive BOLD</b><small>swapped on the way out</small></button></div>
     <div class="sfc-swaps" id="sfc-swaps" hidden></div>
     <div class="sfc-box" id="sfc-box" hidden><code id="sfc-box-addr"></code><div><span id="sfc-box-has"></span><button type="button" id="sfc-box-copy">Copy</button></div><div class="sfc-box-note"><button type="button" id="sfc-box-self" hidden>Complete with my wallet instead</button></div></div>
     <div id="sfc-move" hidden></div>
@@ -617,7 +621,7 @@ footer .sf-ext { display: inline-flex; flex-wrap: wrap; align-items: baseline; g
   <span class="sf-ext"><span>Community analytics</span><a href="https://tacitscope.xyz/#starfish" target="_blank" rel="noopener noreferrer">Tacitscope<span aria-hidden="true"> &#8599;</span></a><a href="https://tacitscan.io/starfish" target="_blank" rel="noopener noreferrer">Tacitscan<span aria-hidden="true"> &#8599;</span></a></span>
 </footer>
 <script type="module" src="/starfish/tracker.js?cb=398a63b5"></script>
-<script type="module" src="/starfish/card.js?cb=e60279c7"></script>
+<script type="module" src="/starfish/card.js?cb=77eca971"></script>
 <script type="module" src="/starfish/glyphs.js?cb=58f3ef33"></script>
 </body>
 </html>

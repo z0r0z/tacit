@@ -1254,7 +1254,7 @@ async function resolveRecipient(raw) {
   if (/^0x[0-9a-f]{40}$/i.test(s)) return null;
   throw new Error('Enter a whole or short Starfish address, or a registered tacit1 address.');
 }
-async function send(wallet, asset, amount, recipient, options = {}) {
+async function prepareSend(wallet, asset, amount, recipient, options = {}) {
   await scanWallet(wallet);
   const waiting = pendingRead(wallet.shortAddress()).find((x) => x.kind === 'send' && x.status !== 'landed');
   if (waiting) throw new Error('An earlier spend is still landing. It is locked in this wallet until the block arrives.');
@@ -1269,6 +1269,10 @@ async function send(wallet, asset, amount, recipient, options = {}) {
   const feeUnits = checkFee(terms, asset, fee, value, options);
   const typed = /^0x[0-9a-f]{40}$/i.test(raw);
   if (typed) { checkTypedAddress(raw); await assertPayable(raw); }
+  return { value, feeUnits, typed, raw, terms, shares, fee, resolved };
+}
+async function send(wallet, asset, amount, recipient, options = {}) {
+  const { value, feeUnits, typed, raw, terms, shares, fee, resolved } = await prepareSend(wallet, asset, amount, recipient, options);
   await confirmSpend(options, {
     kind: 'send', asset: tokenName(asset), amount: String(value), fee: String(feeUnits),
     recipient: typed ? checksumAddress(raw) : raw.length > 80 ? `${raw.slice(0, 24)}…${raw.slice(-12)} (${raw.length} characters)` : raw,
@@ -1638,23 +1642,28 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
     swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
+  const current = options.current || (() => true);
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
+  // Resolve the privacy choice before creating a draft. A refused or stale
+  // prompt must not leave a withdrawal waiting for a block that will never come.
+  const me = String(owner() || '').toLowerCase(), linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
+  let publish = options.announce;
+  if (publish == null) publish = !linked ? true : typeof options.publishIntent === 'function' ? await options.publishIntent({ to: intent.to, refund: intent.refund, escrow }) : false;
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
+  // Check the pending spend, fee and note limits before paying to announce.
+  // send() checks them again because they can change while publication mines.
+  await prepareSend(wallet, Number(asset), value, escrow, { ...options, onStage: null });
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
   const short = wallet.shortAddress();
   const rows = intentsReadWhole(short);
   if (rows.some(r => String(r.escrow).toLowerCase() === escrow)) throw new Error('This swap is already saved. Check its status before trying again.');
   rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
   const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
   if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');
-  // The intent is also published on Ethereum before the spend is sent (the router's `announce`, which moves nothing), so it can be recovered from
-  // the chain with the wallet alone if this browser's copy is lost: an escrow cannot be refunded without its intent. Sent from the connected
-  // account, the announcement links that account to the intent's addresses; when they differ, `options.publishIntent({ to, refund })` decides
-  // (true: publish; false: keep only this browser's copy), and with no such answer the copy is kept here only.
-  const me = String(owner() || '').toLowerCase(), linked = [intent.to, intent.refund].some((a) => String(a).toLowerCase() !== me);
-  let publish = options.announce;
-  if (publish == null) publish = !linked ? true : typeof options.publishIntent === 'function' ? await options.publishIntent({ to: intent.to, refund: intent.refund, escrow }) : false;
-  if (options.current && !options.current()) throw new Error('Wallet changed before the withdrawal.');
-  if (publish === true) await publishSwap(short, rows.at(-1), c.calls, options.current);
-  if (options.current && !options.current()) throw new Error('Wallet changed before the withdrawal.');
-  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: null });
+  if (publish === true) await publishSwap(short, rows.at(-1), c.calls, current);
+  else options.backupIntent?.(exportIntents(wallet));
+  if (!current()) throw new Error('Wallet changed before the withdrawal.');
+  const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: () => current() });
   return { ...posted, intent, escrow, published: publish === true };
 }
 // An announcement is not a swap attempt. Only a matching successful receipt
@@ -1676,13 +1685,19 @@ async function publishSwap(short, row, router, current = () => true) {
       forget();
       throw said('You cancelled publishing the swap details. No withdrawal was sent.', { cause: e });
     }
+    if (/\buser (?:rejected|denied|cancelled|canceled)\b/i.test(String(e?.message || ''))) {
+      throw said('Publication appears cancelled. No withdrawal was sent. Check your Ethereum wallet before trying again.');
+    }
     throw unknown();
   }
   if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash)) throw unknown();
   const until = Date.now() + 10 * 60_000;
   while (current() && Date.now() < until) {
     let receipt;
-    try { receipt = await cfg.intentReceipt(hash); } catch { throw unknown(); }
+    // A temporary private-route outage is not evidence of a failed transaction.
+    // Poll the same hash only. Never resubmit or fall back to a public route.
+    try { receipt = await cfg.intentReceipt(hash); } catch { receipt = null; }
+    if (!current() || Date.now() >= until) throw unknown();
     if (receipt === null) { await pause(Number(cfg.pollMs ?? 3000)); continue; }
     if (typeof receipt?.transactionHash !== 'string' || receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) throw unknown();
     if (receipt.status === '0x0') { forget(); throw said('Ethereum refused the swap publication. No withdrawal was sent.'); }

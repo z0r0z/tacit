@@ -111,3 +111,80 @@ test('an explicit rejection clears the draft without polling Ethereum', async ()
   assert.equal(reads, 0);
   assert.deepEqual(rows(), []);
 });
+
+test('publication stops at the deadline even when the private route keeps failing', async () => {
+  fixture();
+  let sends = 0, reads = 0;
+  const now = Date.now;
+  T.configure({ sendTx: async () => { sends++; return hash; }, intentReceipt: async () => {
+    reads++;
+    Date.now = () => now() + 600001;
+    throw Error('offline');
+  } });
+  try { await assert.rejects(publish(), /unconfirmed/); } finally { Date.now = now; }
+  assert.equal(reads, 1);
+  assert.equal(sends, 1);
+  assert.equal(rows()[0].status, 'saved');
+});
+
+test('a rejection message without a code keeps the draft for review', async () => {
+  fixture();
+  T.configure({ sendTx: async () => { throw Error('User rejected the request.'); } });
+  await assert.rejects(publish(), /appears cancelled/);
+  assert.equal(rows()[0].status, 'saved');
+});
+
+// Run the real exit path with shipped WASM pricing, stopping just before proof creation.
+test('exitAndCall respects consent, retries only receipt reads and backs up before a local exit', async () => {
+  const glue = await import('../dapp/starfish/wallet/tacit_wallet_v2.js');
+  const { readFileSync } = await import('node:fs');
+  glue.initSync({ module: readFileSync(new URL('../dapp/starfish/wallet/tacit_wallet_v2_bg.wasm', import.meta.url)) });
+  for (const mode of ['self', 'publish', 'local', 'stale']) {
+    const events = [], store = new Map();
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
+    } });
+    const adapter = { ...wallet, height: () => 0n, notes: () => '[]',
+      exit() { events.push('exit'); throw Error('stop at build'); } };
+    globalThis.__tacitV2 = { routeFetch: async url => {
+      const path = new URL(url, 'https://offline.invalid').pathname.split('/').pop();
+      const data = { state: { height: 0 }, fee: { assets: [{ asset: 3, fee: '2000000' }] },
+        deposits: { deposits: [] }, 'pending-notes': { leaves: [], memos: [] } };
+      assert.ok(path in data, path);
+      return { ok: true, json: async () => data[path] };
+    } };
+    let active = true, reads = 0;
+    T.configure({ owner: account, exitAndCall: true, readEach: undefined, pollMs: 0,
+      keccak: () => word('0x01'),
+      read: async (_, data) => {
+        if (data.startsWith('0xf4c04d8f')) return word(escrow);
+        if (data.startsWith('0xb5217bb4')) return word('0x5f5e100') + word('0x5f5e100').slice(2);
+        return word('0x01');
+      },
+      sendTx: async tx => { assert.ok(tx.data.startsWith('0xaff907e9')); events.push('publish'); return hash; },
+      intentReceipt: async h => {
+        events.push('read');
+        if (h !== hash) return {};
+        if (++reads === 1) throw Error('503');
+        return receipt;
+      },
+    });
+    const fields = { nonce: 1n, deadline: Math.floor(Date.now()/1000) + 3600, to: mode === 'self' ? account : other, refund: account };
+    const exit = () => T.exitAndCall(adapter, 3, 1000000000n, fields, {
+      current: () => active,
+      publishIntent() { events.push('consent'); active = mode !== 'stale'; return mode !== 'local'; },
+      backupIntent(text) { assert.equal(JSON.parse(text).intents[0].escrow, escrow); events.push('backup'); },
+    });
+    await assert.rejects(exit(), mode === 'stale' ? /Wallet changed/ : /stop at build/);
+    if (mode === 'stale') {
+      assert.deepEqual(events, ['consent']);
+      assert.deepEqual(rows(), []);
+      continue;
+    }
+    assert.deepEqual(events, mode === 'local' ? ['consent','backup','exit']
+      : [...(mode === 'self' ? [] : ['consent']), 'publish','read','read','exit']);
+    assert.equal(rows()[0].status, mode === 'local' ? 'saved' : 'announced');
+    await assert.rejects(exit(), /already saved/);
+    assert.equal(events.filter(e => e === 'exit').length, 1);
+  }
+});

@@ -525,3 +525,27 @@ test('Withdraw can restore an empty browser, page seven swaps and ignore a late 
     assert.deepEqual(messages, []);
   } finally { window.close(); }
 });
+
+test('withdrawal card passes consent and saves the local backup before a lost reply', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const source = readFileSync(new URL('../dapp/starfish/card.js', import.meta.url), 'utf8');
+  const start = source.indexOf('const current = () => swapRoot === S.root');
+  const code = source.slice(start, source.indexOf('if (mine !== flow) return;', start));
+  const S = { root: {} }, recorded = [];
+  const context = { S, swapRoot: S.root, mine: 1, flow: 1, t: 'withdraw', so: {key:'bold'},
+    amount: 1n, to: 'recipient', options: {}, publishIntent: () => false, saveSwapsFile: text => recorded.push(text),
+    w: { async exitToStable(amount, key, to, options) {
+      assert.equal(options.current(), true);
+      assert.equal(await options.publishIntent({to}), false);
+      options.backupIntent('backup');
+      S.root = {};
+      assert.equal(options.current(), false);
+      assert.throws(() => options.backupIntent('late'), /Wallet changed/);
+      assert.throws(() => options.publishIntent({to}), /Wallet changed/);
+      throw Error('lost reply');
+    } },
+  };
+  await assert.rejects(runInNewContext('(async()=>{'+code+'})()', context), /lost reply/);
+  assert.deepEqual(recorded, ['backup']);
+});

@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=e878da94'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=578ecdd4'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -679,7 +679,7 @@ function renderSwaps() {
       short: 'the escrow holds less than the swap needs',
       changed: 'swap status changed in this browser. Refresh to check it again',
       unsaved: 'local swap record could not be updated. Check browser storage and refresh',
-      waiting: 'waiting for its block to land, or already finished',
+      waiting: 'escrow empty. The withdrawal may be waiting for its block to land, already finished or never sent',
       empty: 'escrow empty. Check wallet activity for the outcome',
     }[r.state] || 'status unavailable. Check the private route and try again later';
     what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${label}${action && r.review ? '. A previous transaction may still confirm. Check wallet activity.' : ''}`;
@@ -1223,11 +1223,17 @@ async function go() {
     if (sp) { options.payToken = sp.key; if (S.stableIn) options.payExact = stablePaid(); }
     const so = stableOutPick();
     const current = () => swapRoot === S.root && mine === flow;
-    const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, { ...options, current, publishIntent: info => {
-      if (!current()) throw new Error('Wallet changed before swap publication.');
-      return publishIntent(info);
-    } }) : await w.send(id, amount, to, options);
-    if (so && r && r.published === false && swapRoot === S.root) w.exportIntents().then(text => { if (swapRoot === S.root) saveSwapsFile(text); }).catch(() => {});   // kept here only: a backup file is the other copy
+    const r = t === 'deposit' ? await w.deposit(id, amount, options) : so ? await w.exitToStable(amount, so.key, to, {
+      ...options, current,
+      publishIntent(info) {
+        if (!current()) throw new Error('Wallet changed before swap publication.');
+        return publishIntent(info);
+      },
+      backupIntent(text) {
+        if (!current()) throw new Error('Wallet changed before saving the backup.');
+        saveSwapsFile(text);
+      },
+    }) : await w.send(id, amount, to, options);
     if (mine !== flow) return;
     if (r?.receipt?.status === 'refused') say('The node refused this. Check it before trying again.', { bad: true, wallet: true });
     else if (r?.receipt?.status === 'landed') say('');
