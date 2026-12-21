@@ -149,6 +149,18 @@ export function assetOf(value) {
   return V2_ASSETS.find((a) => a.key === value || a.symbol.toLowerCase() === String(value || '').toLowerCase() || String(a.id) === String(value)) || V2_ASSETS[0];
 }
 
+// A typed amount -> { value: the number as a plain decimal string ('' when none), error: why it is refused ('' when taken) }. Digits with one
+// point; a lone decimal comma ("2,5") is read as the point. Thousands separators, signs, currency marks and exponents are refused, not guessed.
+export function readAmount(raw) {
+  const t = String(raw ?? '').trim();
+  if (!t) return { value: '', error: '' };
+  if (/^\d*\.?\d*$/.test(t) && t !== '.') return { value: t, error: '' };
+  if (/^\d+,(\d{1,2}|\d{4,})$/.test(t) || /^,\d+$/.test(t)) return { value: t.replace(',', '.'), error: '' };
+  if (/[eE]/.test(t)) return { value: '', error: 'Type the amount as a plain number (1000, not 1e3).' };
+  if (/^-/.test(t)) return { value: '', error: 'An amount cannot be negative.' };
+  if (/[,\s']/.test(t)) return { value: '', error: 'Type the amount without thousands separators, with a point for decimals: 1000.50.' };
+  return { value: '', error: 'Type the amount as a plain number, such as 25 or 0.5.' };
+}
 export function parseUnits(value, decimals = 18) {
   const s = String(value ?? '').trim();
   if (!/^\d+(?:\.\d+)?$/.test(s)) throw new Error('Enter an amount.');
@@ -518,7 +530,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     // a draw that comes while the user types keeps the field, the caret and the selection
     const held = typeof document !== 'undefined' && ui.root.contains?.(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
     const keep = held ? { id: held.id, from: held.selectionStart, to: held.selectionEnd } : null;
-    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off" value="${esc(ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${stableChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small>${change}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
+    ui.root.innerHTML = `<div class="v2-shell"><div class="v2-head"><div><span class="v2-kicker">Private money</span><h2>${V2_ALPHA ? 'Withdraw from alpha' : 'Starfish beta'}</h2></div><span class="v2-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.9 9.7 Q12.0 -3.0 14.1 9.7 Q26.8 7.8 15.4 13.7 Q21.2 25.2 12.0 16.2 Q2.8 25.2 8.6 13.7 Q-2.8 7.8 9.9 9.7z"/><circle cx="12" cy="12.6" r="1"/></svg></span></div><div class="v2-mode"${V2_ALPHA ? ' hidden' : ''} role="tablist" aria-label="Starfish action">${V2_ALPHA ? '' : `<button type="button" role="tab" aria-selected="${ui.mode === 'deposit'}" data-v2-mode="deposit">Deposit</button>`}<button type="button" role="tab" aria-selected="${ui.mode === 'send'}" data-v2-mode="send">Send or withdraw</button></div><div class="v2-form"><div class="v2-assets" role="group" aria-label="Asset">${V2_ASSETS.map((x) => `<button type="button" data-v2-asset="${x.key}" aria-pressed="${x.key === a.key}" title="${esc(x.name)}"><svg aria-hidden="true"><use href="#tk-${x.key}"/></svg>${esc(x.symbol)}</button>`).join('')}</div><label class="v2-field v2-amount-field"><span>Amount</span><span class="v2-amount"><input id="v2-amount" enterkeyhint="go" inputmode="decimal" autocomplete="off"${ui.amountError ? ' aria-invalid="true" class="v2-error"' : ''} value="${esc(ui.amountText ?? ui.amount)}" placeholder="0"><b>${esc(a.symbol)}</b></span></label>${wstEthChoice}${stableChoice}${recipient}<div class="v2-fee"><span>Fee <button type="button" class="v2-info" data-v2-fee aria-label="Show fee details">i</button></span><b>${esc(feeLine)}</b><small>${V2_ALPHA ? '' : esc(capLine)}</small>${change}</div>${oldNudge}${bindLine}<button type="button" class="v2-go" data-v2-go ${ui.busy ? 'disabled' : ''}>${esc(goLabel)}</button>${ui.status && !echoed ? `<p class="v2-status ${statusBad() ? 'v2-error' : ''}" role="status">${esc(statusText())}</p>` : ''}${progress}</div></div>`;
     if (keep) { const el = ui.root.querySelector?.(`#${keep.id}`); if (el) { try { el.focus({ preventScroll: true }); if (keep.from != null) el.setSelectionRange(keep.from, keep.to); } catch {} } }
     clearTimeout(progressTimer);
     if (ui.progress?.stage === 'accepted') {
@@ -597,6 +609,12 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
       if (stage === 'wallet') {
         ui.progress = { ...base, stage: 'sending', wallet: true };
         ui.status = 'info:Confirm the deposit in your wallet. Nothing moves until you do.';
+      } else if (stage === 'approve') {
+        ui.progress = { ...base, stage: 'sending', wallet: info.step !== 'mining' };
+        ui.status = info.step === 'mining' ? 'info:Waiting for the approval to confirm on Ethereum. The deposit comes next.' : 'info:Approve the amount for Permit2 in your wallet. Nothing moves until you do.';
+      } else if (stage === 'sign') {
+        ui.progress = { ...base, stage: 'sending', wallet: true };
+        ui.status = 'info:Sign the transfer in your wallet. Nothing moves until you send the deposit.';
       } else if (stage === 'accepted') {
         const acceptedAt = Number(info.acceptedAt || base.acceptedAt || Date.now());
         ui.progress = { ...base, stage, wallet: false, acceptedAt, forceReady: info.forceReady || Date.now() >= acceptedAt + V2_FORCE_DELAY_SECONDS * 1000, estimateSeconds: landingEstimateSeconds(ui.fee, ui.state, info.receipt || info) };
@@ -686,7 +704,7 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
     if (e.target.closest?.('[data-v2-exodus-confirm]')) { ui.exodusAsk = false; startExodus(); return; }
     if (e.target.closest?.('[data-v2-freeze]')) { startFreeze(); return; }
     const chip = e.target.closest?.('[data-v2-asset]');
-    if (chip) { ui.asset = assetOf(chip.dataset.v2Asset); ui.amount = ''; render(); return; }
+    if (chip) { ui.asset = assetOf(chip.dataset.v2Asset); ui.amount = ''; ui.amountText = ''; ui.amountError = ''; render(); return; }
     if (e.target.closest?.('[data-v2-refresh]')) { ui.readAt = 0; refresh(); return; }
     if (e.target.closest?.('[data-v2-withdraw]')) { setStatus('Withdrawals stay in the earlier flow for now.', false); return; }
     if (e.target.closest?.('[data-v2-fee]')) {
@@ -698,12 +716,15 @@ export function createV2Ui({ confirmAnyway = confirmForce, confirmSpend = confir
   };
   const onInput = (e) => {
     if (e.target.id === 'v2-amount') {
-      // Digits and one decimal point: a comma becomes the point, anything else is dropped as it is typed.
-      const el = e.target, v = el.value;
-      let dot = false;
-      const next = [...v.replace(/,/g, '.')].filter((c) => (c === '.' ? !dot && (dot = true) : /\d/.test(c))).join('');
-      if (next !== v) { const at = Math.max(0, (el.selectionStart ?? v.length) - (v.length - next.length)); el.value = next; el.setSelectionRange(at, at); }
-      ui.amount = next;
+      // What is typed is never changed: a plain number is taken, anything else is refused with its reason (a number rewritten as it is typed can
+      // turn 1,000 into 1 or 1e3 into 13 without the user seeing it).
+      const el = e.target, { value, error } = readAmount(el.value);
+      ui.amount = value; ui.amountText = el.value;
+      el.toggleAttribute('aria-invalid', !!error);
+      el.classList.toggle('v2-error', !!error);
+      if (error && error !== ui.amountError) notify?.(error);
+      if (!error && ui.amountError) notify?.('');
+      ui.amountError = error;
     }
     if (e.target.id === 'v2-freeze-entry') ui.freezeEntry = e.target.value;
     if (e.target.id === 'v2-recipient') { ui.recipient = e.target.value; const n = ui.root?.querySelector('#v2-recipient-note'), r = classifyRecipient(ui.recipient); if (n) { n.textContent = r.label; n.classList.toggle('v2-error', r.kind === 'unknown'); } const b = !V2_ALPHA && ui.mode === 'send' && signedIn() && ui.root?.querySelector('[data-v2-go]'); if (b) b.textContent = r.kind === 'ethereum' ? 'Withdraw' : 'Send privately'; }

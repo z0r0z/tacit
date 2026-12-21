@@ -492,23 +492,34 @@ async function stableAmountIn(c, payKey, base) {
   }
   return amountIn;
 }
-async function stableApprovePermit2(token, who, options) {
-  options.onStage?.('approve', { step: 'wallet', amount: 'unlimited' });
-  let hash;
-  try { hash = sentHash(await sendTx({ to: token, data: staticCall(SEL.approve, [addr(PERMIT2), word((1n << 256n) - 1n)]), value: 0n, label: 'Approve spending through Permit2' })); }
-  catch (e) {
-    const text = sendFailureText(e, 3);
-    throw said(/cancelled/.test(text) ? 'You cancelled the approval in your wallet. Nothing was sent.' : text, { cause: e });
-  }
-  options.onStage?.('approve', { step: 'mining', txHash: hash });
-  const until = Date.now() + DAI_APPROVAL_WAIT_MS;
-  for (;;) {
-    if (await daiAllowance(token, who, PERMIT2).catch(() => 0n) > 0n) return;
-    const status = hash && cfg.txStatus ? await Promise.resolve(cfg.txStatus(hash)).catch(() => null) : null;
-    if (status === 'reverted') throw said('The approval failed on Ethereum, so nothing was deposited. Press Deposit to try again.');
-    if (Date.now() >= until) throw said('The approval has not confirmed yet, so nothing was deposited. Once it confirms, press Deposit again.');
-    await pause(Number(cfg.pollMs ?? 3000));
-  }
+const USDT_TOKEN = '0xdac17f958d2ee523a2206206994597c13d831ec7';
+// Lets Permit2 move `needed` of `token` (exactly that much, never an unlimited amount). USDT refuses to change an allowance that is not zero, so
+// it is set to zero first. Each approval is waited for on Ethereum.
+async function stableApprovePermit2(token, who, options, needed) {
+  needed = BigInt(needed);
+  const have = await daiAllowance(token, who, PERMIT2).catch(() => 0n);
+  if (have >= needed) return;
+  const approve = async (amount, label) => {
+    options.onStage?.('approve', { step: 'wallet', amount: String(amount) });
+    let hash;
+    try { hash = sentHash(await sendTx({ to: token, data: staticCall(SEL.approve, [addr(PERMIT2), word(amount)]), value: 0n, label })); }
+    catch (e) {
+      const text = sendFailureText(e, 3);
+      throw said(/cancelled/.test(text) ? 'You cancelled the approval in your wallet. Nothing was sent.' : /refused this deposit/.test(text) ? 'Your wallet could not send the approval for Permit2. Nothing was deposited.' : text, { cause: e });
+    }
+    options.onStage?.('approve', { step: 'mining', txHash: hash });
+    const until = Date.now() + DAI_APPROVAL_WAIT_MS;
+    for (;;) {
+      const now = await daiAllowance(token, who, PERMIT2).catch(() => null);
+      if (now != null && (amount === 0n ? now === 0n : now >= amount)) return;
+      const status = hash && cfg.txStatus ? await Promise.resolve(cfg.txStatus(hash)).catch(() => null) : null;
+      if (status === 'reverted') throw said('The approval failed on Ethereum, so nothing was deposited. Press Deposit to try again.');
+      if (Date.now() >= until) throw said('The approval has not confirmed yet, so nothing was deposited. Once it confirms, press Deposit again.');
+      await pause(Number(cfg.pollMs ?? 3000));
+    }
+  };
+  if (have > 0n && String(token).toLowerCase() === USDT_TOKEN) await approve(0n, 'Reset the USDT allowance for Permit2 (USDT needs this first)');
+  await approve(needed, 'Approve this amount for Permit2');
 }
 function forcedData(payload) { return `0x${SEL.force}${word(32)}${dynamicBytes(hex(payload))}`; }
 function tokenFor(info, asset) {
@@ -1163,6 +1174,7 @@ function sendFailureText(e, asset) {
   if (e?.lowFunds || /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i.test(m)) return Number(asset) === 1 ? 'Not enough ETH for this deposit and its network fee. Nothing was sent.' : 'Not enough ETH to pay the network fee. Nothing was sent.';
   let known = ''; try { known = typeof cfg.revertText === 'function' ? cfg.revertText(e) || '' : ''; } catch {}
   if (known) return `${String(known).replace(/\s+$/, '')} Nothing was sent.`;
+  if (/allowance|TRANSFER_FROM_FAILED|AllowanceExpired|InsufficientAllowance|transfer amount exceeds allowance/i.test(m)) return 'Permit2 is not allowed to move enough of that coin from your account, so nothing moved. Press Deposit again to approve the amount.';
   if (/revert|out of gas|intrinsic gas|unpredictable_gas_limit|always failing/i.test(m)) return 'Ethereum refused this deposit when your wallet checked it, so nothing moved. The pool rate or the cap may have just changed. Press again for a fresh quote.';
   if (/failed to fetch|network|load failed|timed? ?out|timeout|rate.?limit|too many requests|\b[45]\d\d\b|rpc|archive|storage|estimate ?gas|gas required|econn|offline/i.test(m)) return 'Your wallet could not reach Ethereum to set up this deposit. Nothing was sent. Try again in a moment.';
   return 'Your wallet could not send the deposit. Nothing was sent. Try again.';
@@ -1253,7 +1265,7 @@ async function deposit(wallet, asset, amount, options = {}) {
     const amountIn = exact ? BigInt(options.payExact) : await stableAmountIn(c, built.payToken, stableBase);
     if (exact && await stableOut(c, built.payToken, amountIn) < stableBase) throw said('The price moved while this was proving. Nothing was sent. Press Deposit again for a fresh quote.');
     if (amountIn > built.stableMax) throw said('The price moved while this was proving. Nothing was sent. Press Deposit again for a fresh quote.');
-    if (await daiAllowance(token, who, PERMIT2).catch(() => 0n) <= 0n) await stableApprovePermit2(token, who, options);
+    await stableApprovePermit2(token, who, options, amountIn);
     const nonce = randomNonce(), deadline = BigInt(now() + 1800);
     options.onStage?.('sign', { amount: String(amountIn) });
     const sig = await signTypedData({
@@ -1309,6 +1321,12 @@ async function deposit(wallet, asset, amount, options = {}) {
   }
   pendingPut(short, { id: posted.pending.id, txHash: sentHash(txHash) });
   addRow(activityStore(), short, { id: posted.pending.id, kind: 'deposit', asset: built.asset, units: String(built.terms.paidOut(built.shares - built.fee)), at: Date.now(), txHash: sentHash(txHash), marks: marksOf(built.spent.payload()) });
+  // the deposit counts as accepted only once Ethereum has run its transaction: one that reverted moved nothing, and says so
+  if (await txOutcome(sentHash(txHash)) === 'reverted') {
+    pendingDrop(short, posted.pending.id);
+    try { dropRow(activityStore(), short, posted.pending.id); } catch { /* the row stays, the scan shows no deposit */ }
+    throw said('Ethereum ran the deposit transaction and refused it, so nothing moved (only its network fee was paid). Try again with a fresh quote.', { dropped: true, droppedId: posted.pending.id, reverted: true });
+  }
   options.onStage?.('accepted', { ...posted.pending, receipt: posted, txHash });
   const receipt = await waitReceipt(posted.pending, { ...options, short });
   return { ...posted, receipt, txHash, body: hex(body), refund: hex(built.refund), value: built.value, proof: built.spent };
@@ -1894,7 +1912,12 @@ export async function stableExitPlan(key, to, daiWei) {
 /// (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to `to` as DAI (`refund`).
 async function exitToStable(wallet, amount, key, to, options = {}) {
   outTokenOf(key);
-  if (!/^0x[0-9a-f]{40}$/i.test(String(to || ''))) throw new Error('Enter an Ethereum address. Nothing was sent.');
+  to = String(to || '').trim();
+  if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error('Enter an Ethereum address. Nothing was sent.');
+  if (/^0x0{40}$/i.test(to)) throw new Error('That is the zero address: nothing sent to it can be taken out. Nothing was sent.');
+  // the same checks as a plain withdrawal: a mistyped checksum, or one of Starfish's own contracts or tokens, is refused before anything is proven
+  checkTypedAddress(to);
+  await assertPayable(to);
   return exitAndCall(wallet, 3, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: `DAI → ${key.toUpperCase()}`, plan: (dai) => stableExitPlan(key, to, dai) }, options);
 }
 /// Where a stored intent stands: the DAI its escrow holds (a read by quorum), compared with what it asks for.
