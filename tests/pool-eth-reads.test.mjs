@@ -105,29 +105,32 @@ test('the connected wallet is asked once every public node has failed, for reads
 test('two readers in a page (the same module loaded twice) ask the nodes for a range of logs once', async () => {
   mem.clear();
   const head = 30_000_000;
-  const w = world({ [ETH_NODES[0]]: () => 'reset', ...Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method, params) => {
+  const ranges = [];
+  const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method, params) => {
     if (method === 'eth_blockNumber') return '0x' + head.toString(16);
-    if (method === 'eth_getLogs') return [];
+    if (method === 'eth_getLogs') { ranges.push([Number(params[0].fromBlock), Number(params[0].toBlock)]); return []; }
     return '0x0';
-  }])) });
+  }])));
   const a = w.ux(), b = w.ux();
   const ask = (ux) => ux.fetchEvents({ fromBlock: head - 120_000, toBlock: head });
   await Promise.all([ask(a), ask(b)]);
-  const logCalls = w.asked.filter(([, m]) => m === 'eth_getLogs');
-  assert.equal(logCalls.length, 3, 'a hundred and twenty thousand blocks in three ranges, each asked once though two readers wanted it');
-  // asked again soon after: each reader re-reads only the last blocks, which are not final yet, and the two share that one read
+  assert.deepEqual(ranges, Array.from({ length: 9 }, (_, i) => {
+    const start = head - 120_000 + i * 15_000;
+    return [start, Math.min(start + 14_999, head)];
+  }), 'two readers share eight gateway chunks and the final block');
+  ranges.length = 0;
   await Promise.all([ask(a), ask(b)]);
-  assert.equal(w.asked.filter(([, m]) => m === 'eth_getLogs').length, 4, 'one more read, for both');
+  assert.deepEqual(ranges, [[head - 63, head]], 'one shared read of the unfinalized tail');
 });
 
-test('a deep read of logs goes to our own node first (45,000 blocks, kept from block 25,998,000), and the nodes a browser gets 429s from (mevblocker, BuidlGuidl: last resorts) are not asked while it serves', async () => {
+test('a deep read of logs stays on our own node while it serves', async () => {
   mem.clear();
   const head = 30_000_000;
   const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? '0x' + head.toString(16) : method === 'eth_getLogs' ? [] : '0x0')])));
   await w.ux().fetchEvents({ fromBlock: head - 30_000, toBlock: head });
-  const first = w.asked.find(([, m]) => m === 'eth_getLogs')[0];
-  assert.ok(first.includes('tacit-node-gw'), 'our node is the first asked for a 30,000-block range: ' + first);
-  assert.ok(w.asked.filter(([u, m]) => m === 'eth_getLogs' && /mevblocker|buidlguidl|nodereal/.test(u)).length === 0, 'and neither the 429 nodes nor the shared key are asked at all while it served');
+  const logs = w.asked.filter(([, m]) => m === 'eth_getLogs');
+  assert.equal(logs.length, 3);
+  assert.ok(logs.every(([u]) => u.includes('tacit-node-gw')));
 });
 
 test('log nodes are tried wide first, the shared key among the wide ones last; the nodes of a few blocks follow, and the last resorts come after all of them', async () => {
@@ -140,10 +143,10 @@ test('log nodes are tried wide first, the shared key among the wide ones last; t
   }])));
   await w.ux().fetchEvents({ fromBlock: head - 3_000, toBlock: head }).catch(() => {});
   const seen = [...new Set(order)];
-  const at = (frag) => seen.findIndex((u) => u.includes(frag));
-  assert.ok(at('rpc.mevblocker.io') >= 0 && at('nodereal') >= 0 && at('stakely') >= 0, 'every node was tried: ' + seen.join(' '));
-  assert.ok(at('nodereal') < at('stakely') && at('nodereal') < at('1rpc.io'), 'the shared key (wide) before the nodes of 25 and 50 blocks');
-  assert.ok(at('stakely') < at('rpc.mevblocker.io') && at('1rpc.io') < at('rpc.mevblocker.io') && at('nodereal') < at('rpc.mevblocker.io'), 'mevblocker (429s from a browser) after every other node');
+  assert.deepEqual(new Set(seen), new Set(ETH_LOG_NODES));
+  assert.deepEqual(seen.map((u) => new URL(u).host + (u.endsWith('/fast') ? '/fast' : '')), [
+    'tacit-node-gw.onrender.com', 'eth-mainnet.nodereal.io', 'ethereum-json-rpc.stakely.io', 'rpc.mevblocker.io', 'rpc.mevblocker.io/fast',
+  ]);
 });
 
 test('a node that is certain to refuse a range is not asked, and one whose quota is used up is not asked again during its rest', async () => {
@@ -170,11 +173,20 @@ test('the connected wallet serves a log read of the pool\'s own events when ever
   const head = 30_000_000, bad = Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? '0x' + head.toString(16) : 'reset')]));
   // the pool's events by kind: nothing in the filter says whose key is reading
   const w = world(bad), ux = w.ux(), seen = [];
-  ux.useWallet(() => ({ request: async ({ method, params }) => { seen.push([method, JSON.stringify(params[0].topics || [])]); return []; } }));
+  const publicReads = () => new Set(w.asked.filter(([, m]) => m === 'eth_getLogs').map(([u]) => u));
+  ux.useWallet(() => ({ request: async ({ method, params }) => {
+    seen.push({ method, filter: params[0], tried: publicReads() });
+    return [];
+  } }));
   const events = await ux.fetchEvents({ fromBlock: head - 8_000, toBlock: head });
   assert.ok(Array.isArray(events));
-  assert.ok(seen.length > 0 && seen.every(([m]) => m === 'eth_getLogs'), 'the wallet was asked, for logs only: ' + JSON.stringify(seen));
-  assert.ok(w.asked.filter(([, m]) => m === 'eth_getLogs').length >= ETH_LOG_NODES.length - 1, 'every public node was tried first');
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0].tried, new Set(ETH_LOG_NODES), 'public nodes tried before the wallet');
+  const hex = (n) => '0x' + n.toString(16);
+  assert.deepEqual(seen.map(({ method, filter }) => [method, filter.fromBlock, filter.toBlock]), [
+    ['eth_getLogs', hex(head - 8_000), hex(head - 3_001)],
+    ['eth_getLogs', hex(head - 3_000), hex(head)],
+  ]);
   // a filter on an address (an account derived from the Tacit key) is never sent to the wallet's provider, which would learn whose account it is:
   // cbtcBonds reads the engine's postings for the key's own accounts
   const nodes3 = { ...bad };
@@ -183,6 +195,15 @@ test('the connected wallet serves a log read of the pool\'s own events when ever
   await assert.rejects(() => ux2.cbtcBonds('0x' + '07'.repeat(32), { btcHistory: { lockOutputs: [] } }), /./, 'with every public node down the read fails rather than going to the wallet');
   assert.deepEqual(seen2.filter(([m]) => m === 'eth_getLogs'), [], 'the wallet was never asked for logs that name an account');
   assert.ok(w2.asked.some(([, m]) => m === 'eth_getLogs'), 'the public nodes were tried');
+});
+
+test('a wallet that becomes WalletConnect after one log chunk is not asked for the next', async () => {
+  mem.clear();
+  const head = 30_000_000, calls = [];
+  const ux = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (m) => m === 'eth_blockNumber' ? '0x' + head.toString(16) : 'reset']))).ux();
+  ux.useWallet(() => ({ isWalletConnect: calls.length > 0, request: async ({ method }) => { calls.push(method); return []; } }));
+  await assert.rejects(() => ux.fetchEvents({ fromBlock: head - 5_000, toBlock: head }));
+  assert.deepEqual(calls, ['eth_getLogs']);
 });
 
 test('a node\'s widest range of logs is learned from its refusal and kept for the next page', async () => {
@@ -310,7 +331,7 @@ test('the newest blocks of the wallet\'s pass are asked for again: a deposit tha
   assert.equal(await ux.nextWrapIndex({ walletPriv: TAC_KEY, ticker: 'TAC' }), 1, 'index 1 is free again');
 });
 
-test('a record kept in the browser counts only once its own pass has finished; until then the history is read from the nodes', async () => {
+test('a wrap lookup waits for the stored pool scan to finish before using its history', async () => {
   mem.clear();
   const head = DEPLOY + 200_000, asks = [], logs = twoWraps(head);
   // the browser kept a pass up to head - 100 (index 0's deposit inside it); this page's pass is under way, asking the nodes for the blocks since
@@ -326,9 +347,14 @@ test('a record kept in the browser counts only once its own pass has finished; u
   }])));
   const ux = w.uxWith({ logStore: { get: async (key) => (key.includes('|[[') ? record : null), put: async () => {}, del: async () => {} } }); // the record is the pass of every event (its topics are one list)
   const pass = ux.fetchEvents({ include: ['wraps'] });
-  await new Promise((r) => setTimeout(r, 50));
-  const idx = await ux.nextWrapIndex({ walletPriv: TAC_KEY, ticker: 'TAC' });
-  assert.equal(idx, 2);
-  assert.ok(asks.some(([, from, , kind]) => kind === 'asset' && from === DEPLOY), 'the asset\'s deposits were read from the deploy block: ' + JSON.stringify(asks.filter((a) => a[3] === 'asset').slice(0, 2)));
-  release(); await pass;
+  await new Promise(setImmediate);
+  assert.deepEqual(asks.map(([, ...range]) => range), [[head - 99, head, 'all']]);
+  const lookup = ux.nextWrapIndex({ walletPriv: TAC_KEY, ticker: 'TAC' });
+  // Let the mocked head read finish while the pool scan is still blocked.
+  await new Promise(setImmediate);
+  assert.equal(asks.length, 1, 'no parallel asset scan or premature use of the stored record');
+  release();
+  await pass;
+  assert.equal(await lookup, 2, 'both the stored and the new deposit count');
+  assert.deepEqual(asks.slice(1).map(([, ...range]) => range), [[head - 63, head, 'asset']]);
 });

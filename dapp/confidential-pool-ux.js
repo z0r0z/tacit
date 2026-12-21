@@ -431,13 +431,16 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         const byUrl = new Map(wide.map((e) => [e.url, e]));
         const ordered = _logHealth.order(wide.map((e) => e.url)).map((u) => byUrl.get(u));
         const refused = (ep) => refuses(ep.url, 'eth_getLogs', [{ fromBlock: '0x' + start.toString(16), toBlock: '0x' + Math.min(to, start + Math.min(ep.span, to - start + 1) - 1).toString(16) }], to);
-        const eps = [...ordered.filter((ep) => !refused(ep) && !_logHealth.quotaRest(ep.url)), ...(_namesNoOne(params) && _wallet.usable('eth_getLogs', [params]) ? [_walletEp] : [])];
+        const eps = [...ordered.filter((ep) => !refused(ep) && !_logHealth.quotaRest(ep.url)), ...(_namesNoOne(params) ? [_walletEp] : [])];
         for (const ep of eps) {
           let span = Math.min(to - start + 1, ep.span);
           for (let tries = 0; tries < 16 && !got; tries++) {
             const end = start + span - 1;
+            const filter = { ...params, fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16) };
+            // The wallet checks both block bounds. Check the actual chunk, including any narrower retry.
+            if (ep.wallet && !_wallet.usable('eth_getLogs', [filter])) break;
             try {
-              const logs = await _post(ep, 'eth_getLogs', [{ ...params, fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16) }], 25000);
+              const logs = await _post(ep, 'eth_getLogs', [filter], 25000);
               got = { logs: Array.isArray(logs) ? logs : [], end };
               _logHealth.ok(ep.url);
             } catch (e) {
