@@ -1575,13 +1575,13 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   const posted = await spendTo(wallet, Number(asset), value, escrow, { ...options, confirm: null });
   return { ...posted, intent, escrow };
 }
-async function sendIntent(name, intent, extra = '', label) {
+async function sendIntent(name, intent, extra = '', label, onWalletPhase) {
   const c = requireCalls();
   const data = name === 'refund' ? refundCall(intent, extra) : intentCall(name, intent);
-  return { txHash: await sendTx({ to: c.calls, data, value: 0n, label }) };
+  return { txHash: await sendTx({ to: c.calls, data, value: 0n, label, onWalletPhase }) };
 }
-const executeIntent = (intent) => sendIntent('execute', intent, '', 'Run the exit-and-call intent');
-const refundIntent = (intent, token = '0x' + '00'.repeat(20)) => sendIntent('refund', intent, token, 'Refund an exit-and-call intent');
+const executeIntent = (intent, onWalletPhase) => sendIntent('execute', intent, '', 'Run the exit-and-call intent', onWalletPhase);
+const refundIntent = (intent, token = '0x' + '00'.repeat(20), onWalletPhase) => sendIntent('refund', intent, token, 'Refund an exit-and-call intent', onWalletPhase);
 
 // ───────────── Withdraw as a stablecoin: DAI out, swapped by the router's intent ─────────────
 // A Withdraw of DAI can exit to the escrow of an intent whose one call swaps that DAI into USDC, USDT or USDS and pays it to the address typed. Curve's 3pool has no receiver
@@ -1687,7 +1687,7 @@ async function intentStatus(row) {
     }
   }
   const state = have >= asked && !late ? 'ready' : have > 0n && late ? 'refundable' : have > 0n ? 'short'
-    : row.status === 'done' ? 'done' : review ? 'pending' : 'waiting';
+    : row.status === 'done' ? 'done' : 'empty';
   return { state, have, asked, review };
 }
 
@@ -1712,11 +1712,12 @@ async function settleIntent(short, row, act, reviewed, current) {
     }
     const pending = { ...row, status: 'pending', txHash: null, attempt: String(randomNonce()) };
     replaceIntent(short, row, pending);
-    let sent;
+    let sent, phase;
+    const onWalletPhase = (p) => { phase = p; };
     try {
-      sent = act === 'refund' ? await refundIntent(row.intent, DAI_TOKEN) : await executeIntent(row.intent);
+      sent = act === 'refund' ? await refundIntent(row.intent, DAI_TOKEN, onWalletPhase) : await executeIntent(row.intent, onWalletPhase);
     } catch (e) {
-      if (e?.code === 4001) {
+      if (e?.code === 4001 || e?.code === 'ACTION_REJECTED' || phase === 'prepare') {
         replaceIntent(short, pending, row);
         throw e;
       }

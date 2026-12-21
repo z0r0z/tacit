@@ -29,7 +29,7 @@ const say = (text, { bad = false, wallet = false } = {}) => {
 // The wallet and its host, made once, on the first Connect.
 function load() {
   return (lib ||= Promise.all([
-    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b5df1b4a'),
+    import('/vendor/tacit-deps.min.js'), import('/evm-wallet.js?cb=cd64dca0'), import('/json-rpc.js?cb=03f17406'), import('/starfish/wallet/starfish-v2-wallet.js?cb=b0ac5144'),
   ]).then(([d, ew, jr, wm]) => {
     const routed = walletRpcFetch(1);
     const logsRoute = walletRpcFetch(1);   // the block records are read through the route too, on a route of their own: when a heavy log read fails it, only log reads rest, not the card's other reads
@@ -62,11 +62,13 @@ function load() {
       intentReads: async (to, data) => (await Promise.allSettled(swapEach.map((r) => r('eth_call', callData(to, data))))).map((r) => r.status === 'fulfilled' ? r.value : null),
       intentReceipt: (hash) => swapRpc('eth_getTransactionReceipt', [hash]),
       txStatus: async (hash) => { const r = await rpc('eth_getTransactionReceipt', [hash]); return !r ? null : r.status === '0x1' ? 'mined' : 'reverted'; },
-      sendTx: async ({ to, data, value = 0n }) => {
+      sendTx: async ({ to, data, value = 0n, onWalletPhase }) => {
+        onWalletPhase?.('prepare');
         const p = provider(), root = S.root;
         if (!p || !S.address) throw new Error('Connect an Ethereum wallet first.');
         if (BigInt(await p.request({ method: 'eth_chainId' })) !== 1n) await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
         if (root !== S.root) throw new Error('Wallet changed. Nothing was sent.');
+        onWalletPhase?.('submit');
         return p.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, value: '0x' + BigInt(value).toString(16) }] });
       },
       // the wallet takes the permit's signature as its 65 bytes; evm-wallet answers it split
@@ -618,10 +620,13 @@ function swapsFetch() {
   const root = S.root, w = root ? wallet() : null;
   if (!w || typeof w.intents !== 'function' || swapsBusy || Date.now() - swapsAt < 15_000) return;
   const token = {};
-  swapsBusy = token; swapsAt = Date.now();
+  swapsBusy = token; swapsAt = Date.now(); renderSwaps();
   const current = () => root === S.root && token === swapsBusy;
   (async () => {
+    // Check saved and pending rows first. Legacy done rows still need a
+    // balance check, but must not crowd known unfinished swaps off page one.
     const rows = (await w.intents()).reverse(), out = [];
+    rows.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'));
     if (!current()) return;
     const start = swapsPage * 6;
     for (const r of rows.slice(start, start + 6)) {
@@ -640,7 +645,7 @@ function renderSwaps() {
   box.replaceChildren(...rows.map((r) => {
     const row = document.createElement('div'), what = document.createElement('span');
     const action = r.state === 'ready' || r.state === 'refundable';
-    const label = r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unread' : r.state === 'pending' ? 'waiting for confirmation' : 'waiting for its block to land';
+    const label = r.state === 'ready' ? 'its block has landed' : r.state === 'refundable' ? 'time ran out, take the DAI back' : r.state === 'short' ? 'the escrow holds less than the swap needs' : r.state === 'unknown' ? 'status unavailable. Check the private route and try again later' : 'escrow empty. Check wallet activity for the outcome';
     what.textContent = `${r.note}, ${fmt(r.dai)} DAI: ${label}${action && r.review ? '. A previous transaction may still confirm. Check wallet activity.' : ''}`;
     row.append(what);
     if (action) {
@@ -652,11 +657,16 @@ function renderSwaps() {
     }
     return row;
   }));
+  if (swapsOlder) {
+    const hint = document.createElement('p');
+    hint.textContent = 'More swaps are stored here. Check the next page for swaps you may still need to finish or refund.';
+    box.append(hint);
+  }
   for (const step of [-1, 1]) {
     if (step < 0 ? !swapsPage : !swapsOlder) continue;
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = step < 0 ? 'Newer swaps' : 'Older swaps';
-    b.disabled = !!S.busy;
+    b.type = 'button'; b.textContent = step < 0 ? 'Previous swaps' : 'More swaps';
+    b.disabled = !!S.busy || !!swapsBusy;
     b.onclick = () => {
       if (S.busy || swapsBusy) return;
       swapsPage += step; swapsAt = 0; swapsOlder = false; S.swaps = []; paintSwaps();
