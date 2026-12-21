@@ -254,15 +254,20 @@ function forceButtons(progress) {
 const REFUSAL = 'The node refused this submission. Check your wallet history before sending again.';
 const EFFECTS = 'The node found matching activity on Ethereum. It could not confirm the exact submission.';
 
+// The progress card is one slot shared by every kind of spend: say what it is actually doing, not always "deposit".
+function actionNoun(kind) {
+  return kind === 'deposit' ? 'deposit' : kind === 'withdraw' ? 'withdrawal' : kind === 'exit-and-call' ? 'exit' : kind === 'send' ? 'send' : 'spend';
+}
+
 function progressPanel(label, progress) {
   if (!progress) return '';
-  const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds);
+  const pct = progressPercent(progress), estimate = minutesFor(progress.estimateSeconds), noun = actionNoun(progress.kind);
   let title = 'Sending';
   let detail = 'Your wallet is proving the spend on this device.';
   let force = '';
   if (progress.stage === 'sending' && progress.wallet) {
     title = 'Waiting for your wallet';
-    detail = 'Confirm the deposit in your wallet. Nothing moves until you do.';
+    detail = `Confirm the ${noun} in your wallet. Nothing moves until you do.`;
   } else if (progress.stage === 'accepted') {
     const waited = Math.floor(Math.max(0, Date.now() - Number(progress.acceptedAt || Date.now())) / 60000);
     // past its estimate a block is not late, it is in line: they land every 5 to 20 minutes, so say how long it has been and that it is safe
