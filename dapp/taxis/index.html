@@ -23,8 +23,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /taxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/taxis/app.js?cb=ff3cbadf">
-<link rel="modulepreload" href="/taxis/ui.js?cb=86318ab4">
+<link rel="modulepreload" href="/taxis/app.js?cb=9c4a787d">
+<link rel="modulepreload" href="/taxis/ui.js?cb=0f2e026a">
 <link rel="modulepreload" href="/taxis/tracker.js?cb=4af59123">
 <link rel="modulepreload" href="/taxis/life.js?cb=2e86a5e6">
 <link rel="modulepreload" href="/taxis/decode.js?cb=9978c37e">
@@ -827,9 +827,10 @@ head -1 pot.lock.share        # the lock’s point: the Bitcoin output’s inter
 $BTC address --point $(head -1 pot.lock.share) --refund-key refund.key --refund-height &lt;height&gt; --out lock.json
 $BTC fund --lock lock.json --key funding.key --utxo &lt;txid:vout&gt; --sats &lt;sats&gt; --fee &lt;sats&gt;</code></pre></div>
             </li>
-            <li id="qs-prove"><p class="qs-t">When the account holds the threshold: prove</p><p class="qs-n">Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s proving key and circuit in SP1’s circuit directory, and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.</p>
+            <li id="qs-prove"><p class="qs-t">When the account holds the threshold: prove</p><p class="qs-n">Needs our SP1 build with the BLS12-381 wrap (commit b3baaf10), the ceremony’s files in SP1’s circuit directory (fetch_ceremony.py, below, puts the five there and checks each against its published sha256), and a large machine. The circuit() and prove_test() functions of lock-run.sh in the gist hold the exact commands as they ran.</p>
             <div class="cmd"><pre><code>git clone --depth 1 --branch bls12-port https://github.com/z0r0z/sp1 our-sp1      # our SP1 build with the BLS12-381 wrap: the branch tip is commit b3baaf10
 SP1=$PWD/our-sp1
+python3 fetch_ceremony.py      # the ceremony files for the prover, 10.4 GB, into ~/.sp1/circuits/8023db1a697598a2-groth16-dev, each checked against its sha256; run it again to carry on after a stop
 (cd balance-gate/host &amp;&amp; bash use-bls-sp1.sh $SP1 &amp;&amp; cargo build --release)      # the host again, now with the prover
 ELF=/root/w/bg/balance-gate/program/target/elf-compilation/riscv64im-succinct-zkvm-elf/release/balance-gate      # bash rebuild_elf.sh balance builds it there
 export SP1_CIRCUIT_MODE=dev
@@ -843,6 +844,24 @@ python3 -c "import json;g=json.load(open('gate-groth16.proof.json'))['proof']['G
 ./export $D/groth16_vk.bin gate-raw.hex &gt; export-proof.txt
 praxis-lock/target/release/praxis open export-proof.txt gate-proof.json pot.lock --internal-key $(head -1 pot.lock.share | cut -c3-66)
 $BTC sweep --lock lock.json --opened pot.lock.key --utxo &lt;txid:vout&gt; --to &lt;address&gt; --fee &lt;sats&gt;</code></pre></div>
+            </li>
+          </ol>
+        </details>
+        <details class="qs-path" id="qs-bound">
+          <summary>Bind the coins to the claimant (open research)</summary>
+          <p class="qs-intro">The output also needs the claimant’s key, the one the statement names, so a maker that kept every share cannot spend it, and neither can anyone who gets hold of the proof. Two steps of the path above change; the gate, the proof and the lock file do not. Python 3 only. It ran on mainnet: <a href="#demo-claimant-bound">the demo</a>.</p>
+          <ol class="qs-steps">
+            <li id="qs-bound-point"><p class="qs-t">Make the output’s key</p><p class="qs-n">The lock’s point plus the claimant’s key, which the statement prints as REDEEMER. It replaces the lock’s point in “Put the sats in”.</p>
+            <div class="cmd"><pre><code>REDEEMER=$(sed -n 's/^REDEEMER //p' statement.txt)
+POINT=$(python3 claimant_bound.py point --lock-point $(head -1 pot.lock.share) --claimant $REDEEMER | sed -n 's/^point //p')
+$BTC address --point $POINT --refund-key refund.key --refund-height &lt;height&gt; --out lock.json</code></pre></div>
+            </li>
+            <li id="qs-bound-check"><p class="qs-t">Check it before you fund</p><p class="qs-n">Each maker’s signature over the lock’s header, the claimant’s key in the statement, and that the address pays the lock’s point plus that key. It reads the first 272 bytes of the lock file, from a path or an https address.</p>
+            <div class="cmd"><pre><code>python3 claimant_bound.py check --lock pot.lock --share pot.lock.share --statement statement.json --btc lock.json</code></pre></div>
+            </li>
+            <li id="qs-bound-spend"><p class="qs-t">Open the lock and spend with both keys</p><p class="qs-n">Open as before. The key it writes and the claimant’s key make the spend key, in a new file that stays on the machine.</p>
+            <div class="cmd"><pre><code>python3 claimant_bound.py secret --lock-key pot.lock.key --claimant-key redeemer.key --out spend.key --btc lock.json
+$BTC sweep --lock lock.json --opened spend.key --utxo &lt;txid:vout&gt; --to &lt;address&gt; --fee &lt;sats&gt;</code></pre></div>
             </li>
           </ol>
         </details>
@@ -1150,6 +1169,6 @@ python3 check_lock_key.py &lt;lock file&gt;.key &lt;lock file&gt;.share &lt;btc-
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/taxis/app.js?cb=ff3cbadf"></script>
+<script type="module" src="/taxis/app.js?cb=9c4a787d"></script>
 </body>
 </html>

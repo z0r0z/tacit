@@ -2,7 +2,7 @@
 // its history. What it shows is worked out in shop/market-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history.
 import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=6223144b';
 import { floorBest } from '/shop/offers.js?cb=3c93be10';
-import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, marketLine, activeRows, RANGES, rangeDays, cleanPoints, pickPoints, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=a82e897d';
+import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, marketLine, activeRows, RANGES, rangeDays, cleanPoints, pickPoints, withFloors, axisEnds, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=40676cda';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================
@@ -52,14 +52,18 @@ const CSS = `
 .mk-leg i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--mk-tac); vertical-align: 3px; margin-right: 5px; }
 .mk-leg i.e { border-top: 2px dashed var(--mk-eth); }
 .mk-plot { position: relative; margin: 6px 0 0; }
-.mk-plot svg { display: block; width: 100%; height: auto; max-height: 170px; touch-action: pan-y; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.mk-plot svg { display: block; width: 100%; height: 150px; touch-action: pan-y; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .mk-plot svg:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .mk-plot .l { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .mk-plot .l.t { stroke: var(--mk-tac); } .mk-plot .l.e { stroke: var(--mk-eth); stroke-dasharray: 5 4; }
 .mk-plot .a { fill: var(--mk-tac); opacity: .13; }
-.mk-plot .dt { fill: var(--mk-tac); } .mk-plot .de { fill: var(--mk-eth); }
+/* the plot fills its width (preserveAspectRatio none), so a point is a zero-length line with round caps: a circle would be stretched into an oval */
+.mk-plot .dt, .mk-plot .de, .mk-plot .hv { fill: none; stroke-linecap: round; stroke-width: 5; vector-effect: non-scaling-stroke; }
+.mk-plot svg.few .dt, .mk-plot svg.few .de { stroke-width: 7; }
+.mk-plot .dt { stroke: var(--mk-tac); } .mk-plot .de { stroke: var(--mk-eth); }
 .mk-plot .x { stroke: var(--ink); stroke-opacity: .5; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.mk-plot .hv { fill: var(--paper); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.mk-plot .hv { stroke-width: 11; } .mk-plot .hv.core { stroke: var(--paper); stroke-width: 6; }
+.mk-ax { display: flex; justify-content: space-between; margin: 4px 2px 0; font-size: 11px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .mk-tip { min-height: 18px; margin: 6px 0 0; font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mk-sum { margin: 4px 0 0; font-size: 12px; color: var(--mute); }
 .mk-note { margin: 8px 0 0; font-size: 12.5px; color: var(--mute); }
@@ -146,23 +150,30 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     return `<details class="mk-fold" data-mk-fold${M.open ? ' open' : ''}><summary class="mk-line">${head}<span class="mk-more">By collection</span></summary>
       <table class="mk-tab"><caption class="sr" hidden>Collections that sold</caption><thead><tr><th scope="col">Collection</th><th scope="col">Floor</th><th scope="col">Listed</th><th scope="col">24 h</th><th scope="col" class="opt">7 d</th></tr></thead><tbody>${body}</tbody></table></details>`;
   }
+  // both currencies' lines; a currency whose floor never moved is a level line, and when both are level they sit apart (each has its own scale: one on the other would hide it)
+  function geoFor(ps) {
+    const tac = lineFor(ps, 'floorTac'), eth = lineFor(ps, 'floorEth');
+    if (tac.dots.length && eth.dots.length && tac.lo === tac.hi && eth.lo === eth.hi) return { tac: lineFor(ps, 'floorTac', { flatAt: 0.62 }), eth: lineFor(ps, 'floorEth', { flatAt: 0.38 }) };
+    return { tac, eth };
+  }
   function chartFor(row) {
     const h = M.hist[`${row.c}:${M.days}`], ranges = `<div class="mk-r" role="group" aria-label="Chart range">${RANGES.map(([n, t]) => `<button type="button" data-mk-days="${n}" aria-pressed="${M.days === n}">${t}</button>`).join('')}</div>`;
     const head = `<div class="mk-ct"><h4>Floor price</h4>${ranges}</div>`;
     if (!h || h.state === 'wait' && !h.points) return `<div class="mk-chart">${head}<p class="mk-note" role="status">Reading the history…</p></div>`;
     if (h.state === 'building') return `<div class="mk-chart">${head}<p class="mk-note">The price history builds up hour by hour: it starts here.</p></div>`;
-    const ps = pickPoints(h.points, M.days, nowSec());
+    const ps = withFloors(pickPoints(h.points, M.days, nowSec()));
     if (!ps.length) return `<div class="mk-chart">${head}<p class="mk-note">The price history builds up hour by hour: nothing in this window yet.</p></div>`;
     // a few points make a line that says nothing: until there are enough, one quiet line instead of a chart that takes half the screen
     if (ps.length < FEW) return `<div class="mk-chart mk-few"><p class="mk-note">Floor price history builds up hour by hour (${ps.length} ${ps.length === 1 ? 'point' : 'points'} so far); the chart appears once there is enough.</p></div>`;
-    const geo = { tac: lineFor(ps, 'floorTac'), eth: lineFor(ps, 'floorEth') };
+    const geo = geoFor(ps);
     if (!geo.tac.dots.length && !geo.eth.dots.length) return `<div class="mk-chart">${head}<p class="mk-note">${esc(summaryText(ps, M.days))}</p></div>`;
     const sum = summaryText(ps, M.days), few = ps.length < FEW;
-    const lay = (g, cls, dc) => `${cls === 't' && g.area ? `<path class="a" d="${g.area}"/>` : ''}${g.d ? `<path class="l ${cls}" d="${g.d}"/>` : ''}${g.dots.length <= 60 ? g.dots.map((q) => `<circle class="${dc}" cx="${q.x}" cy="${q.y}" r="${few ? 3.5 : 2.2}"/>`).join('') : ''}`;
+    const lay = (g, cls, dc) => `${cls === 't' && g.area ? `<path class="a" d="${g.area}"/>` : ''}${g.d ? `<path class="l ${cls}" d="${g.d}"/>` : ''}${g.dots.length <= 60 ? g.dots.map((q) => `<path class="${dc}" d="M${q.x} ${q.y}h0"/>`).join('') : ''}`;
     const rng = (g, sym, dp) => (g.lo === null ? '' : g.lo === g.hi ? `${esc(amountText(g.lo, dp))} ${sym}` : `${esc(amountText(g.lo, dp))} – ${esc(amountText(g.hi, dp))} ${sym}`);
     return `<div class="mk-chart">${head}
       <div class="mk-leg">${geo.tac.dots.length ? `<span><i></i>TAC floor ${rng(geo.tac, 'TAC', 2)}</span>` : ''}${geo.eth.dots.length ? `<span><i class="e"></i>ETH floor ${rng(geo.eth, 'ETH', 4)}</span>` : ''}</div>
-      <div class="mk-plot"><svg viewBox="0 0 600 140" role="img" tabindex="0" aria-label="${esc(sum)} Use the left and right arrow keys to read each point." data-mk-n="${ps.length}">${lay(geo.eth, 'e', 'de')}${lay(geo.tac, 't', 'dt')}<line class="x" x1="0" x2="0" y1="0" y2="140" visibility="hidden"/></svg></div>
+      <div class="mk-plot"><svg viewBox="0 0 600 140" preserveAspectRatio="none" class="${few ? 'few' : ''}" role="img" tabindex="0" aria-label="${esc(sum)} Use the left and right arrow keys to read each point." data-mk-n="${ps.length}">${lay(geo.eth, 'e', 'de')}${lay(geo.tac, 't', 'dt')}<line class="x" x1="0" x2="0" y1="0" y2="140" visibility="hidden"/></svg>
+        <div class="mk-ax" aria-hidden="true">${axisEnds(ps).map((t, i) => `<span>${t}${i ? ' UTC' : ''}</span>`).join('')}</div></div>
       <div class="mk-tip" aria-live="polite" data-mk-tip>${few ? '' : 'Point at the chart to read a time and its floor.'}</div>
       <p class="mk-sum">${esc(sum)}</p>${few ? `<p class="mk-note">The price history builds up hour by hour: ${ps.length} ${ps.length === 1 ? 'point' : 'points'} so far.</p>` : ''}</div>`;
   }
@@ -183,8 +194,8 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
   // ---- hover / keys on the chart ----
   // the drawn points of the chart now showing: their indexes and x positions (a point is on the chart when either currency has a floor in it)
   function plot() {
-    const h = M.hist[`${M.rowC}:${M.days}`], ps = h?.points ? pickPoints(h.points, M.days, nowSec()) : [];
-    const g = lineFor(ps, 'floorTac'), ge = lineFor(ps, 'floorEth'), at = new Map();
+    const h = M.hist[`${M.rowC}:${M.days}`], ps = h?.points ? withFloors(pickPoints(h.points, M.days, nowSec())) : [];
+    const { tac: g, eth: ge } = geoFor(ps), at = new Map();
     for (const q of [...ge.dots, ...g.dots]) at.set(q.i, q.x);
     const xs = [...at.entries()].sort((a, b) => a[0] - b[0]);
     return { ps, g, ge, xs };
@@ -200,9 +211,11 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     for (const [geo, cls] of [[g, 'tac'], [ge, 'eth']]) {
       const q = geo.dots.find((z) => z.i === i);
       if (!q) continue;
-      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      c.setAttribute('class', 'hv'); c.setAttribute('cx', q.x); c.setAttribute('cy', q.y); c.setAttribute('r', 4.5); c.style.stroke = `var(--mk-${cls})`;
-      svg.append(c);
+      for (const k of ['hv', 'hv core']) {      // a ring: the currency's colour, then the paper over its middle
+        const c = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        c.setAttribute('class', k); c.setAttribute('d', `M${q.x} ${q.y}h0`); if (k === 'hv') c.style.stroke = `var(--mk-${cls})`;
+        svg.append(c);
+      }
     }
     tip.textContent = pointText(p);
   }
