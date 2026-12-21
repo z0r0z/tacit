@@ -7,10 +7,10 @@
 
 import initWasm, { AssetTerms, Wallet, seedFromRoot, shortAddressMatches } from './tacit_wallet_v2.js';
 import {
-  V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, formatValue, formatUnits,
+  V2_ALPHA, V2_ASSETS, V2_CONTRACTS, V2_REGISTRY_SCHEME, VALUE_DECIMALS, V2_FORCE_DELAY_SECONDS, STABLE_PAY, stableZapOf, formatValue, formatUnits,
   v2Fetch, readV2Fee, readV2State, readV2PendingNotes, readV2Receipt, postV2Address, postV2Spend,
   postV2Forced,
-} from '/starfish/wallet/starfish-v2.js?cb=1effc4aa';
+} from '/starfish/wallet/starfish-v2.js?cb=052a81d8';
 import { addRow, commitRows, dropRow, earnedFor, marksOf, newLeaves, poolsOf, readRows, renameRow, settleRows, totalsOf } from '/starfish/wallet/activity.js?cb=15a53344';
 import { makeScanCache } from '/starfish/wallet/scan-cache.js?cb=996e4c06';
 
@@ -434,7 +434,7 @@ const STABLE_SLIPPAGE_BPS = 50n;
 // The DAI (in wei) an amount of the pay token buys now: Curve's own view for USDC and USDT, USDS at par (as `stableAmountIn` sizes it).
 async function stableOut(c, payKey, amountIn) {
   if (payKey === 'usds') return amountIn;
-  return readWord(await read(c.stableZap, `0x${SEL.stableQuote}${addr(c[payKey])}${word(amountIn)}`));
+  return readWord(await read(stableZapOf(c, payKey), `0x${SEL.stableQuote}${addr(c[payKey])}${word(amountIn)}`));
 }
 // USDS goes into DAI through Uniswap's one DAI/USDS pool (0.3%), which is thin: a swap bigger than the DAI it holds cannot fill, and the zap's exact-output swap then reverts. Three quarters
 // of the DAI the pool holds is taken as the most that comes in as USDS at one time (a read by quorum); a deposit above it is refused here, before any signature, with the way out.
@@ -445,6 +445,20 @@ export async function usdsRoom() {
 async function checkUsdsRoom(daiWei) {
   const room = await usdsRoom();
   if (BigInt(daiWei) > room) throw said(`The USDS pool holds little DAI right now: about ${formatValue(room / UNIT)} DAI at most can come in as USDS at once. Use USDC or USDT for more. Nothing was sent.`);
+}
+// USDe is paid out of one Curve pool whose DAI side is small (about 60k DAI), and BOLD goes through a deep BOLD/USDC pool: the same three-quarters rule, read off the pool's own balance by quorum. → DAI wei.
+const USDE_POOL = '0xF36a4BA50C603204c3FC6d2dA8b78A7b69CBC67d', BOLD_POOL = '0xEFc6516323FbD28e80B85A497B65A86243a54B3E', USDC_TOKEN = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+export async function stableRoom(key) {
+  if (key === 'usds') return usdsRoom();
+  if (key === 'usde') return BigInt(`0x${await readWordQuorum(DAI_TOKEN, `70a08231${addr(USDE_POOL)}`)}`) * 75n / 100n;
+  if (key === 'bold') return BigInt(`0x${await readWordQuorum(USDC_TOKEN, `70a08231${addr(BOLD_POOL)}`)}`) * 10n ** 12n * 75n / 100n;
+  return null;
+}
+async function checkStableRoom(key, daiWei) {
+  if (key === 'usds') return checkUsdsRoom(daiWei);
+  if (key !== 'usde' && key !== 'bold') return;
+  const room = await stableRoom(key);
+  if (BigInt(daiWei) > room) throw said(`The ${key === 'usde' ? 'USDe' : 'BOLD'} pool holds little ${key === 'usde' ? 'DAI' : 'USDC'} right now: about ${formatValue(room / UNIT)} DAI at most can come in as ${key === 'usde' ? 'USDe' : 'BOLD'} at once. Use USDC or USDT for more. Nothing was sent.`);
 }
 // Paying an exact amount: what lands is sized off its own quote, less the same cushion, and nothing is bought on top.
 const stableLandsFor = (out) => out * (10_000n - STABLE_SLIPPAGE_BPS) / 10_000n / 10_000_000_000n;
@@ -458,8 +472,9 @@ async function stableAmountIn(c, payKey, base) {
   const scale = 10n ** BigInt(18 - decimals);
   let amountIn = (base / scale) * (10_000n + STABLE_SLIPPAGE_BPS) / 10_000n + 1n;
   if (payKey === 'usds') { await checkUsdsRoom(base); return amountIn; }
+  await checkStableRoom(payKey, base);
   for (let k = 0; k < 6; k++) {
-    const dy = readWord(await read(c.stableZap, `0x${SEL.stableQuote}${addr(token)}${word(amountIn)}`).catch(() => null));
+    const dy = readWord(await read(stableZapOf(c, payKey), `0x${SEL.stableQuote}${addr(token)}${word(amountIn)}`).catch(() => null));
     if (dy >= base) return amountIn;
     amountIn += amountIn / 40n + 1n;
   }
@@ -1057,7 +1072,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
     const key = STABLE_PAY.some((p) => p.key === options.payToken) ? options.payToken : null;
     if (!key || BigInt(options.payExact) <= 0n) throw said('Pick which stablecoin to pay with. Nothing was sent.');
     value = stableLandsFor(await stableOut(configuredContracts(), key, BigInt(options.payExact)));
-    if (key === 'usds') await checkUsdsRoom(amountBase(value));
+    await checkStableRoom(key, amountBase(value));
     if (value <= 0n) throw said('That is too small to swap and deposit. Nothing was sent.');
   } else if (isSwapKind(asset, kind) || isStableKind(asset, kind)) {
     const want = value;
@@ -1106,7 +1121,8 @@ async function deposit(wallet, asset, amount, options = {}) {
   let data, value = 0n, to = built.kind === 'eth-wsteth' ? c.zap : built.asset === 1 ? c.chain : c.zap;
   if (isStableKind(built.asset, built.kind)) {
     const token = c[built.payToken];
-    if (!/^0x[0-9a-f]{40}$/i.test(String(c.stableZap || '')) || !/^0x[0-9a-f]{40}$/i.test(String(token || ''))) throw said('Paying with a stablecoin is not available. Nothing was sent.');
+    const zap = stableZapOf(c, built.payToken);
+    if (!zap || !/^0x[0-9a-f]{40}$/i.test(String(token || ''))) throw said('Paying with a stablecoin is not available. Nothing was sent.');
     // the floor the zap must deliver in DAI is the deposit's own amount (what every other branch's calldata encodes via `spent.depositAmount()`,
     // not the pre-signature `built.value` estimate `base` above was sized from): re-derived here so the swap can never under-fund the deposit it feeds.
     const stableBase = amountBase(built.spent.depositAmount());
@@ -1121,9 +1137,9 @@ async function deposit(wallet, asset, amount, options = {}) {
     const sig = await signTypedData({
       types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }], TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }] },
       primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId: Number(cfg.chainId || 1), verifyingContract: PERMIT2 },
-      message: { permitted: { token, amount: String(amountIn) }, spender: c.stableZap, nonce: String(nonce), deadline: String(deadline) },
+      message: { permitted: { token, amount: String(amountIn) }, spender: zap, nonce: String(nonce), deadline: String(deadline) },
     }, who);
-    to = c.stableZap; data = stableSwapData(built.asset, built.spent, built.refund, token, amountIn, stableBase, nonce, deadline, sig);
+    to = zap; data = stableSwapData(built.asset, built.spent, built.refund, token, amountIn, stableBase, nonce, deadline, sig);
   } else if (built.asset === 3 && !isSwapKind(built.asset, built.kind)) {
     ({ to, data } = await daiDeposit(built, tokenFor(info, 3), who, c, options));
   } else if (built.asset === 1 && built.kind !== 'wsteth') {
@@ -1573,7 +1589,18 @@ const refundIntent = (intent, token = '0x' + '00'.repeat(20)) => sendIntent('ref
 // exit's amount is visible: the ordinary withdrawal stays the private-looking one. The mechanism ran on mainnet with real funds (contracts/starfish/script/ProveStableZapOut.s.sol).
 const DAI_TOKEN = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
 const CURVE_3POOL = '0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7', SWAP_ROUTER02 = '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45', QUOTER2 = '0x61fFE014bA17989E743c5F6cB21bF9697530B21e';
-const STABLE_OUT = Object.freeze({ usdc: { kind: 'curve', j: 1n }, usdt: { kind: 'curve', j: 2n }, usds: { kind: 'uni', fee: 3000n } });
+// Venues out of DAI. 'curve': one swap on a Curve pool whose four-argument `exchange` pays its caller (the escrow; the intent sweeps it to `to`): the 3pool for USDC and USDT, the USDe/DAI pool for USDe
+// (DAI is its coin 1). 'bold': two swaps in the same call list, DAI to USDC on the 3pool and USDC to BOLD on Curve's BOLD/USDC pool. 'uni': Uniswap's SwapRouter02, which pays `recipient` itself.
+const STABLE_OUT = Object.freeze({
+  usdc: { kind: 'curve', pool: CURVE_3POOL, i: 0n, j: 1n, dec: 12n },
+  usdt: { kind: 'curve', pool: CURVE_3POOL, i: 0n, j: 2n, dec: 12n },
+  usds: { kind: 'uni', fee: 3000n, dec: 0n },
+  usde: { kind: 'curve', pool: '0xF36a4BA50C603204c3FC6d2dA8b78A7b69CBC67d', i: 1n, j: 0n, dec: 0n },
+  bold: { kind: 'bold', pool: '0xEFc6516323FbD28e80B85A497B65A86243a54B3E', dec: 0n },
+});
+// BOLD's first hop (DAI to USDC, 3pool) is floored this tight, and the second hop is sized to that floor: the call list cannot size a later call from an earlier one's result, so the USDC the first hop
+// returns above its floor stays in the escrow and is swept to `to` as USDC (about BOLD_HOP1_BPS of the amount: the first hop is quoted that much above its floor; its minimum is one unit because an intent needs a floor above zero on every output, so a first hop that pays exactly its floor leaves nothing to sweep and the run reverts whole, safe, to be run again). The final BOLD floor is the quote of the second hop less BOLD_HOP2_BPS.
+const BOLD_HOP1_BPS = 10n, BOLD_HOP2_BPS = 40n;
 const OUT_SLIPPAGE_BPS = 50n, OUT_DEADLINE_SECONDS = 6 * 3600;
 const outTokenOf = (key) => { const t = configuredContracts()[key]; if (!STABLE_OUT[key] || !/^0x[0-9a-f]{40}$/i.test(String(t || ''))) throw new Error('That token cannot be received here. Nothing was sent.'); return t; };
 /// The HIGHEST answer of the endpoints that agreed enough to be heard: a quote that is too low would set too low a floor (a price a sandwich could take), one too high only makes the swap
@@ -1585,28 +1612,58 @@ async function readMaxWord(to, data) {
   if (words.length < (typeof cfg.readEach === 'function' ? POOL_QUORUM : 1)) throw new Error('Too few Ethereum endpoints answered for a price. Try again in a minute; nothing was sent.');
   return words.reduce((a, b) => (a > b ? a : b));
 }
-/// What `daiWei` of DAI buys of the token, by the venue this page uses for it (Curve's own view, or Uniswap's quoter). → bigint (token units).
+/// The quote of one Curve pool's own view: `get_dy(i, j, dx)`, the dearest answer of the endpoints that agree.
+const curveDy = (pool, i, j, dx) => readMaxWord(pool, `5e0d443f${word(i)}${word(j)}${word(dx)}`);
+/// What `daiWei` of DAI buys of the token, by the venue this page uses for it (Curve's own view, two of them chained for BOLD, or Uniswap's quoter). → bigint (token units).
 export async function stableOutQuote(key, daiWei) {
   const r = STABLE_OUT[key], token = outTokenOf(key), dx = BigInt(daiWei);
   if (dx <= 0n) return 0n;
-  return r.kind === 'curve'
-    ? readMaxWord(CURVE_3POOL, `5e0d443f${word(0)}${word(r.j)}${word(dx)}`)
-    : readMaxWord(QUOTER2, `c6a5026a${addr(DAI_TOKEN)}${addr(token)}${word(dx)}${word(r.fee)}${word(0)}`);
+  if (r.kind === 'curve') return curveDy(r.pool, r.i, r.j, dx);
+  if (r.kind === 'bold') {
+    const usdc = (await curveDy(CURVE_3POOL, 0n, 1n, dx)) * (10000n - BOLD_HOP1_BPS) / 10000n;
+    return usdc > 0n ? curveDy(r.pool, 1n, 0n, usdc) : 0n;
+  }
+  return readMaxWord(QUOTER2, `c6a5026a${addr(DAI_TOKEN)}${addr(token)}${word(dx)}${word(r.fee)}${word(0)}`);
+}
+/// Whether the venue is too thin for `daiWei`: a quote more than 2% under par means a partial fill, which the swap would then fail. BOLD is not worth a dollar to the cent (it trades a little above), so its
+/// check compares the rate at the full amount with the rate at a tenth of it (a deep pool barely moves). → { quoted, thin }
+export async function stableOutCheck(key, daiWei) {
+  const r = STABLE_OUT[key], dx = BigInt(daiWei), quoted = await stableOutQuote(key, dx);
+  if (r.kind !== 'bold') return { quoted, thin: quoted * 10n ** r.dec * 100n < dx * 98n };
+  const probe = dx / 10n;
+  if (probe <= 0n) return { quoted, thin: false };
+  const probeQ = await stableOutQuote(key, probe);
+  return { quoted, thin: quoted * probe * 100n < probeQ * dx * 98n };
 }
 /// The calls and floors of the swap intent for `daiWei` of DAI (the amount the intent asks of its escrow) paid to `to`: the quote less OUT_SLIPPAGE_BPS is the floor.
 export async function stableExitPlan(key, to, daiWei) {
   const r = STABLE_OUT[key], token = outTokenOf(key), dx = BigInt(daiWei);
-  const quoted = await stableOutQuote(key, dx), floor = quoted * (10000n - OUT_SLIPPAGE_BPS) / 10000n;
-  if (floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
-  // a pool too thin for the amount quotes a partial fill, which the swap would then fail: refuse a quote more than 2% under par
-  const dec = key === 'usds' ? 0n : 12n;
-  if (quoted * 10n ** dec * 100n < dx * 98n) throw new Error(`The ${key.toUpperCase()} pool is too thin for this much right now. Try less, or receive ${key === 'usds' ? 'USDC or USDT' : 'DAI'}. Nothing was sent.`);
+  const { quoted, thin } = await stableOutCheck(key, dx);
+  if (quoted <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
+  if (thin) throw new Error(`The ${key === 'usde' ? 'USDe' : key.toUpperCase()} pool is too thin for this much right now. Try less, or receive ${key === 'usds' ? 'USDC or USDT' : key === 'usde' || key === 'bold' ? 'USDC, USDT or DAI' : 'DAI'}. Nothing was sent.`);
   if (r.kind === 'curve') {
-    return { calls: [{ target: CURVE_3POOL, value: 0n, token: DAI_TOKEN, amount: dx, push: false, data: `0x3df02124${word(0)}${word(r.j)}${word(dx)}${word(floor)}` }], outTokens: [token], minOuts: [floor], swap: { key, quoted, floor } };
+    const floor = quoted * (10000n - OUT_SLIPPAGE_BPS) / 10000n;
+    if (floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
+    return { calls: [{ target: r.pool, value: 0n, token: DAI_TOKEN, amount: dx, push: false, data: `0x3df02124${word(r.i)}${word(r.j)}${word(dx)}${word(floor)}` }], outTokens: [token], minOuts: [floor], swap: { key, quoted, floor } };
   }
+  if (r.kind === 'bold') {
+    // hop 1 floor = the 3pool's quote less BOLD_HOP1_BPS; hop 2 swaps exactly that floor; the BOLD floor is hop 2's quote less BOLD_HOP2_BPS (about OUT_SLIPPAGE_BPS in all); any USDC above hop 1's floor is swept too
+    const usdcIn = (await curveDy(CURVE_3POOL, 0n, 1n, dx)) * (10000n - BOLD_HOP1_BPS) / 10000n;
+    const hop2 = usdcIn > 0n ? await curveDy(r.pool, 1n, 0n, usdcIn) : 0n, floor = hop2 * (10000n - BOLD_HOP2_BPS) / 10000n;
+    if (usdcIn <= 0n || floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
+    return {
+      calls: [
+        { target: CURVE_3POOL, value: 0n, token: DAI_TOKEN, amount: dx, push: false, data: `0x3df02124${word(0)}${word(1)}${word(dx)}${word(usdcIn)}` },
+        { target: r.pool, value: 0n, token: USDC_TOKEN, amount: usdcIn, push: false, data: `0x3df02124${word(1)}${word(0)}${word(usdcIn)}${word(floor)}` },
+      ],
+      outTokens: [token, USDC_TOKEN], minOuts: [floor, 1n], swap: { key, quoted: hop2, floor },
+    };
+  }
+  const floor = quoted * (10000n - OUT_SLIPPAGE_BPS) / 10000n;
+  if (floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
   return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: DAI_TOKEN, amount: dx, push: false, data: `0x04e45aaf${addr(DAI_TOKEN)}${addr(token)}${word(r.fee)}${addr(to)}${word(dx)}${word(floor)}${word(0)}` }], outTokens: [], minOuts: [], swap: { key, quoted, floor } };
 }
-/// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt or usds) to the Ethereum address `to`. The exit lands in the escrow; the swap runs when `executeIntent` is sent for it
+/// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt, usds, usde or bold) to the Ethereum address `to`. The exit lands in the escrow; the swap runs when `executeIntent` is sent for it
 /// (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to `to` as DAI (`refund`).
 async function exitToStable(wallet, amount, key, to, options = {}) {
   outTokenOf(key);
