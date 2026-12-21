@@ -566,7 +566,7 @@ for (const failure of [new TypeError('Failed to fetch'), new Error('Network requ
   };
   const noop = () => {};
   const card = runInNewContext(part('const RECOVERY =', '// The wallet and its host') +
-    part('let flow =', 'const waiting =') + part('async function go()', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
+    part('const stablePay =', 'const stablePaid =') + part('let flow =', 'const waiting =') + part('async function go()', 'if (!V2_ALPHA') + '; ({ go, balances, say })', {
     S: { root: {}, tab: 'deposit', asset: { id: 1 } }, $: () => el, document: { createElement: () => ({}) },
     wallet: () => w, typed: () => 1n, zapping: noop, swapping: noop, paint: noop, cheer: noop,
     setTimeout: f => f(), confirmSpend: noop,

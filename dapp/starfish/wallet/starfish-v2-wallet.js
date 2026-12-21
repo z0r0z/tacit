@@ -436,6 +436,18 @@ function stableNote(payKey, amountIn, decimals, daiValue) {
 // it gets a flat buffer instead: DAI and USDS trade close to 1:1, and this only sizes how much is pulled -- the
 // zap's own floor (`minDy`, set to exactly the DAI this deposit asks for) is what actually protects the deposit.
 const STABLE_SLIPPAGE_BPS = 50n;
+// The DAI (in wei) an amount of the pay token buys now: Curve's own view for USDC and USDT, USDS at par (as `stableAmountIn` sizes it).
+async function stableOut(c, payKey, amountIn) {
+  if (payKey === 'usds') return amountIn;
+  return readWord(await read(c.stableZap, `0x${SEL.stableQuote}${addr(c[payKey])}${word(amountIn)}`));
+}
+// Paying an exact amount: what lands is sized off its own quote, less the same cushion, and nothing is bought on top.
+const stableLandsFor = (out) => out * (10_000n - STABLE_SLIPPAGE_BPS) / 10_000n / 10_000_000_000n;
+function stableExactNote(payKey, pay, decimals, landed) {
+  const symbol = STABLE_PAY.find((p) => p.key === payKey)?.symbol || payKey.toUpperCase();
+  const shown = Number(pay) / 10 ** decimals;
+  return `You pay exactly ${shown.toLocaleString('en-US', { maximumFractionDigits: 6 })} ${symbol}, plus the network fee. About ${formatValue(landed)} DAI lands private, after the node fee. Any DAI the swap returns above the deposit comes back to your wallet. The swap to DAI and the deposit are one transaction.`;
+}
 async function stableAmountIn(c, payKey, base) {
   const token = c[payKey], decimals = STABLE_PAY.find((p) => p.key === payKey)?.decimals ?? 18;
   const scale = 10n ** BigInt(18 - decimals);
@@ -1114,7 +1126,12 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   const terms = termsFor(asset, chain.pool, chain.shares), f = feeEntry(feeQuote, asset);
   const fee = BigInt(f.depositFee ?? terms.feeForTip(BigInt(f.tip ?? 0), false) ?? 0);
   // paying with ETH or a stablecoin, the amount asked for is what lands private: the fee is bought on top of it
-  if (isSwapKind(asset, kind) || isStableKind(asset, kind)) {
+  if (isStableKind(asset, kind) && options.payExact != null) {
+    const key = STABLE_PAY.some((p) => p.key === options.payToken) ? options.payToken : null;
+    if (!key || BigInt(options.payExact) <= 0n) throw said('Pick which stablecoin to pay with. Nothing was sent.');
+    value = stableLandsFor(await stableOut(configuredContracts(), key, BigInt(options.payExact)));
+    if (value <= 0n) throw said('That is too small to swap and deposit. Nothing was sent.');
+  } else if (isSwapKind(asset, kind) || isStableKind(asset, kind)) {
     const want = value;
     value += terms.paidOut(fee);
     for (let k = 0; k < 8; k++) {
@@ -1137,9 +1154,10 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
   if (isStableKind(asset, kind)) {
     payToken = STABLE_PAY.some((p) => p.key === options.payToken) ? options.payToken : null;
     if (!payToken) throw said('Pick which stablecoin to pay with. Nothing was sent.');
-    stableMax = await stableAmountIn(configuredContracts(), payToken, amountBase(value));
+    stableMax = options.payExact != null ? BigInt(options.payExact) : await stableAmountIn(configuredContracts(), payToken, amountBase(value));
   }
   const note = swapMax != null ? swapNote(asset, swapMax, BigInt(amount))
+    : stableMax != null && options.payExact != null ? stableExactNote(payToken, stableMax, STABLE_PAY.find((p) => p.key === payToken).decimals, terms.paidOut(shares - fee))
     : stableMax != null ? stableNote(payToken, stableMax, STABLE_PAY.find((p) => p.key === payToken).decimals, BigInt(amount))
     : undefined;
   await confirmSpend(options, { kind: 'deposit', uncertain: uncertainDeposit(wallet, asset), asset: tokenName(asset), amount: String(value), fee: String(feeUnits), note });
@@ -1191,7 +1209,9 @@ async function deposit(wallet, asset, amount, options = {}) {
     // not the pre-signature `built.value` estimate `base` above was sized from): re-derived here so the swap can never under-fund the deposit it feeds.
     const stableBase = amountBase(built.spent.depositAmount());
     // re-sized after the proof, same as the ETH case: the quote is asked for again, and nothing is sent that could pay more than what was confirmed
-    const amountIn = await stableAmountIn(c, built.payToken, stableBase);
+    const exact = options.payExact != null;
+    const amountIn = exact ? BigInt(options.payExact) : await stableAmountIn(c, built.payToken, stableBase);
+    if (exact && await stableOut(c, built.payToken, amountIn) < stableBase) throw said('The price moved while this was proving. Nothing was sent. Press Deposit again for a fresh quote.');
     if (amountIn > built.stableMax) throw said('The price moved while this was proving. Nothing was sent. Press Deposit again for a fresh quote.');
     if (await daiAllowance(token, who, PERMIT2).catch(() => 0n) <= 0n) await stableApprovePermit2(token, who, options);
     const nonce = randomNonce(), deadline = BigInt(now() + 1800);
