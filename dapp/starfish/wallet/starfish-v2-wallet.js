@@ -436,6 +436,16 @@ async function stableOut(c, payKey, amountIn) {
   if (payKey === 'usds') return amountIn;
   return readWord(await read(c.stableZap, `0x${SEL.stableQuote}${addr(c[payKey])}${word(amountIn)}`));
 }
+// USDS goes into DAI through Uniswap's one DAI/USDS pool (0.3%), which is thin: a swap bigger than the DAI it holds cannot fill, and the zap's exact-output swap then reverts. Three quarters
+// of the DAI the pool holds is taken as the most that comes in as USDS at one time (a read by quorum); a deposit above it is refused here, before any signature, with the way out.
+const USDS_POOL = '0xe9F1E2EF814f5686C30ce6fb7103d0F780836C67';
+export async function usdsRoom() {
+  return BigInt(`0x${await readWordQuorum('0x6B175474E89094C44Da98b954EedeAC495271d0F', `70a08231${addr(USDS_POOL)}`)}`) * 75n / 100n;
+}
+async function checkUsdsRoom(daiWei) {
+  const room = await usdsRoom();
+  if (BigInt(daiWei) > room) throw said(`The USDS pool holds little DAI right now: about ${formatValue(room / UNIT)} DAI at most can come in as USDS at once. Use USDC or USDT for more. Nothing was sent.`);
+}
 // Paying an exact amount: what lands is sized off its own quote, less the same cushion, and nothing is bought on top.
 const stableLandsFor = (out) => out * (10_000n - STABLE_SLIPPAGE_BPS) / 10_000n / 10_000_000_000n;
 function stableExactNote(payKey, pay, decimals, landed) {
@@ -447,7 +457,7 @@ async function stableAmountIn(c, payKey, base) {
   const token = c[payKey], decimals = STABLE_PAY.find((p) => p.key === payKey)?.decimals ?? 18;
   const scale = 10n ** BigInt(18 - decimals);
   let amountIn = (base / scale) * (10_000n + STABLE_SLIPPAGE_BPS) / 10_000n + 1n;
-  if (payKey === 'usds') return amountIn;
+  if (payKey === 'usds') { await checkUsdsRoom(base); return amountIn; }
   for (let k = 0; k < 6; k++) {
     const dy = readWord(await read(c.stableZap, `0x${SEL.stableQuote}${addr(token)}${word(amountIn)}`).catch(() => null));
     if (dy >= base) return amountIn;
@@ -1047,6 +1057,7 @@ async function buildDeposit(wallet, asset, amount, kind = null, options = {}) {
     const key = STABLE_PAY.some((p) => p.key === options.payToken) ? options.payToken : null;
     if (!key || BigInt(options.payExact) <= 0n) throw said('Pick which stablecoin to pay with. Nothing was sent.');
     value = stableLandsFor(await stableOut(configuredContracts(), key, BigInt(options.payExact)));
+    if (key === 'usds') await checkUsdsRoom(amountBase(value));
     if (value <= 0n) throw said('That is too small to swap and deposit. Nothing was sent.');
   } else if (isSwapKind(asset, kind) || isStableKind(asset, kind)) {
     const want = value;
@@ -1507,7 +1518,6 @@ let spendTo = (wallet, asset, amount, escrow, options) => send(wallet, asset, am
 /// Exits `amount` (value units, as `send`) of `asset` to the escrow of an intent made from `fields` ({ bounty, calls, outTokens, minOuts, to, refund, deadline, nonce?, canceller? }) and keeps the
 /// intent in this browser BEFORE the spend is sent (an intent lost is an escrow that can only be refunded by someone who has it: `announce` publishes it). → { intent, escrow, ...posted }.
 async function exitAndCall(wallet, asset, amount, fields, options = {}) {
-  throw said('Not available on this page. Nothing was sent.');
   const c = requireCalls();
   await scanWallet(wallet);
   const { terms } = await poolTerms(wallet, Number(asset));
@@ -1519,6 +1529,8 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   // exit that pays one unit less than the quote short for good. So the intent asks for the quote less that room and a couple of units; what the escrow holds above it goes to the refund address.
   const room = INTENT_ROOM_UNITS + proceeds * POOL_AGREE_BPS / 10_000n, asked = proceeds - room;
   if (asked <= 0n) throw new Error('This exit is too small to leave room for the pool rate to move. Nothing was sent.');
+  // `fields.plan(askedWei)` builds the calls and floors from the amount the escrow will certainly hold (what a swap must be sized to), after it is known
+  if (typeof fields.plan === 'function') fields = { ...fields, ...(await fields.plan(asked * UNIT)) };
   const intent = {
     asset: `0x${word(Number(asset))}`, amount: asked * UNIT, bounty: BigInt(fields.bounty ?? 0), calls: fields.calls || [], outTokens: fields.outTokens || [], minOuts: (fields.minOuts || []).map(BigInt),
     to: fields.to || fields.refund, refund: fields.refund, deadline: BigInt(fields.deadline), nonce: fields.nonce != null ? BigInt(fields.nonce) : randomNonce(),
@@ -1535,11 +1547,12 @@ async function exitAndCall(wallet, asset, amount, fields, options = {}) {
   await confirmSpend(options, {
     kind: 'exit-and-call', asset: tokenName(asset), amount: String(value), exitProceeds: String(proceeds), intentAmount: String(asked), escrow, bounty: String(intent.bounty), deadline: String(intent.deadline),
     calls: intent.calls.map((k) => ({ target: k.target, value: String(k.value), token: k.token, amount: String(k.amount), data: k.data })), outputs: intent.outTokens.map((t, n) => ({ token: t, min: String(intent.minOuts[n]) })), to: intent.to, refund: intent.refund, canceller: intent.canceller,
+    swap: fields.swap ? { key: fields.swap.key, quoted: String(fields.swap.quoted), floor: String(fields.swap.floor) } : undefined,
     note: 'Public: the calls, the outputs, whoever runs them and the exact amount are visible on Ethereum. A private send is the ordinary one.',
   });
   const short = wallet.shortAddress();
   const rows = intentsReadWhole(short).filter((r) => r.escrow !== escrow);
-  rows.push({ escrow, intent, createdAt: now(), status: 'saved' });
+  rows.push({ escrow, intent, createdAt: now(), status: 'saved', note: fields.note ? String(fields.note).slice(0, 80) : undefined });
   const kept = intentsWrite(short, rows) ? intentsRead(short) : null;
   if (!kept || kept.length !== rows.length || !rows.every((r) => kept.some((k) => k.escrow === r.escrow))) throw new Error('This browser could not save the intent, so nothing was sent: an exit to an escrow whose intent is lost cannot be refunded by you. Enable browser storage and try again.');
   if (options.announce === true) await sendTx({ to: c.calls, data: intentCall('announce', intent), value: 0n, label: 'Publish the exit-and-call intent' });
@@ -1553,6 +1566,65 @@ async function sendIntent(name, intent, extra = '', label) {
 }
 const executeIntent = (intent) => sendIntent('execute', intent, '', 'Run the exit-and-call intent');
 const refundIntent = (intent, token = '0x' + '00'.repeat(20)) => sendIntent('refund', intent, token, 'Refund an exit-and-call intent');
+
+// ───────────── Withdraw as a stablecoin: DAI out, swapped by the router's intent ─────────────
+// A Withdraw of DAI can exit to the escrow of an intent whose one call swaps that DAI into USDC, USDT or USDS and pays it to the address typed. Curve's 3pool has no receiver
+// argument (the escrow receives, the intent's own sweep forwards it to `to`); Uniswap's SwapRouter02 pays `recipient` directly. PUBLIC by nature (the swap is on Ethereum), and the
+// exit's amount is visible: the ordinary withdrawal stays the private-looking one. The mechanism ran on mainnet with real funds (contracts/starfish/script/ProveStableZapOut.s.sol).
+const DAI_TOKEN = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
+const CURVE_3POOL = '0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7', SWAP_ROUTER02 = '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45', QUOTER2 = '0x61fFE014bA17989E743c5F6cB21bF9697530B21e';
+const STABLE_OUT = Object.freeze({ usdc: { kind: 'curve', j: 1n }, usdt: { kind: 'curve', j: 2n }, usds: { kind: 'uni', fee: 3000n } });
+const OUT_SLIPPAGE_BPS = 50n, OUT_DEADLINE_SECONDS = 6 * 3600;
+const outTokenOf = (key) => { const t = configuredContracts()[key]; if (!STABLE_OUT[key] || !/^0x[0-9a-f]{40}$/i.test(String(t || ''))) throw new Error('That token cannot be received here. Nothing was sent.'); return t; };
+/// The HIGHEST answer of the endpoints that agreed enough to be heard: a quote that is too low would set too low a floor (a price a sandwich could take), one too high only makes the swap
+/// fail its floor, so the dearest is taken. → bigint.
+async function readMaxWord(to, data) {
+  const words = [];
+  if (typeof cfg.readEach === 'function') { for (const x of await cfg.readEach(to, `0x${data}`)) if (x != null && strip(x).length >= 64) words.push(BigInt(`0x${strip(x).slice(0, 64)}`)); }
+  else { const x = strip(await read(to, `0x${data}`)); if (x.length >= 64) words.push(BigInt(`0x${x.slice(0, 64)}`)); }
+  if (words.length < (typeof cfg.readEach === 'function' ? POOL_QUORUM : 1)) throw new Error('Too few Ethereum endpoints answered for a price. Try again in a minute; nothing was sent.');
+  return words.reduce((a, b) => (a > b ? a : b));
+}
+/// What `daiWei` of DAI buys of the token, by the venue this page uses for it (Curve's own view, or Uniswap's quoter). → bigint (token units).
+export async function stableOutQuote(key, daiWei) {
+  const r = STABLE_OUT[key], token = outTokenOf(key), dx = BigInt(daiWei);
+  if (dx <= 0n) return 0n;
+  return r.kind === 'curve'
+    ? readMaxWord(CURVE_3POOL, `5e0d443f${word(0)}${word(r.j)}${word(dx)}`)
+    : readMaxWord(QUOTER2, `c6a5026a${addr(DAI_TOKEN)}${addr(token)}${word(dx)}${word(r.fee)}${word(0)}`);
+}
+/// The calls and floors of the swap intent for `daiWei` of DAI (the amount the intent asks of its escrow) paid to `to`: the quote less OUT_SLIPPAGE_BPS is the floor.
+export async function stableExitPlan(key, to, daiWei) {
+  const r = STABLE_OUT[key], token = outTokenOf(key), dx = BigInt(daiWei);
+  const quoted = await stableOutQuote(key, dx), floor = quoted * (10000n - OUT_SLIPPAGE_BPS) / 10000n;
+  if (floor <= 0n) throw new Error('The swap quote came back empty. Nothing was sent.');
+  // a pool too thin for the amount quotes a partial fill, which the swap would then fail: refuse a quote more than 2% under par
+  const dec = key === 'usds' ? 0n : 12n;
+  if (quoted * 10n ** dec * 100n < dx * 98n) throw new Error(`The ${key.toUpperCase()} pool is too thin for this much right now. Try less, or receive ${key === 'usds' ? 'USDC or USDT' : 'DAI'}. Nothing was sent.`);
+  if (r.kind === 'curve') {
+    return { calls: [{ target: CURVE_3POOL, value: 0n, token: DAI_TOKEN, amount: dx, push: false, data: `0x3df02124${word(0)}${word(r.j)}${word(dx)}${word(floor)}` }], outTokens: [token], minOuts: [floor], swap: { key, quoted, floor } };
+  }
+  return { calls: [{ target: SWAP_ROUTER02, value: 0n, token: DAI_TOKEN, amount: dx, push: false, data: `0x04e45aaf${addr(DAI_TOKEN)}${addr(token)}${word(r.fee)}${addr(to)}${word(dx)}${word(floor)}${word(0)}` }], outTokens: [], minOuts: [], swap: { key, quoted, floor } };
+}
+/// Withdraws `amount` (value units) of DAI as `key` (usdc, usdt or usds) to the Ethereum address `to`. The exit lands in the escrow; the swap runs when `executeIntent` is sent for it
+/// (by anyone, after the block lands). What the exit pays above the swap's input, and everything if the intent is never run, goes to `to` as DAI (`refund`).
+async function exitToStable(wallet, amount, key, to, options = {}) {
+  outTokenOf(key);
+  if (!/^0x[0-9a-f]{40}$/i.test(String(to || ''))) throw new Error('Enter an Ethereum address. Nothing was sent.');
+  return exitAndCall(wallet, 3, amount, { bounty: 0n, calls: [], outTokens: [], minOuts: [], to, refund: to, deadline: BigInt(now() + OUT_DEADLINE_SECONDS), note: `DAI → ${key.toUpperCase()}`, plan: (dai) => stableExitPlan(key, to, dai) }, options);
+}
+/// Where a stored intent stands: the DAI its escrow holds (a read by quorum), compared with what it asks for.
+async function intentStatus(row) {
+  const have = BigInt(`0x${await readWordQuorum(DAI_TOKEN, `70a08231${addr(row.escrow)}`)}`);
+  const asked = BigInt(row.intent.amount), late = BigInt(now()) > BigInt(row.intent.deadline);
+  const state = row.status === 'done' ? 'done' : have >= asked && !late ? 'ready' : have > 0n && late ? 'refundable' : have > 0n ? 'short' : 'waiting';
+  return { state, have, asked };
+}
+function intentMark(short, escrow, status) {
+  const rows = intentsReadWhole(short);
+  const i = rows.findIndex((r) => r.escrow === escrow);
+  if (i >= 0) { rows[i] = { ...rows[i], status }; intentsWrite(short, rows); }
+}
 // ───────────── Deposit boxes: completing and reclaiming ─────────────
 // What a box's owner signs names the boxes contract's `epoch(owner, asset)`, which moves with every completion and reclaim of that box, so it is read just before
 // signing and passed to the wasm wallet. The alpha's boxes contract was deployed before the epoch: nothing is read there, and the wasm wallet signs its older messages.
@@ -1766,6 +1838,9 @@ function adapter(root) {
     executeIntent: async (intent) => executeIntent(intent),
     refundIntent: async (intent, token) => refundIntent(intent, token),
     intents: async () => intentsRead((await use()).shortAddress()),
+    exitToStable: async (amount, key, to, options = {}) => exitToStable(await use(), BigInt(amount), key, to, options),
+    intentStatus: async (row) => intentStatus(row),
+    intentMark: async (escrow, status) => intentMark((await use()).shortAddress(), escrow, status),
     reclaim: async (id) => reclaim(await use(), id),
     register: async () => register(await use()),
     exodus: async (to, options = {}) => exodus(await use(), to, options),
